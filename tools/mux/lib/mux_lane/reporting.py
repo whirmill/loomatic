@@ -109,7 +109,9 @@ def status(args: argparse.Namespace) -> int:
             situation = lane_situation(name, pane, agent_state, agent_error, bool(result_file), fresh and result,
                                        marker, note,
                                        listing=listing)
-        armed = running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
+        # A wait here, or one another machine forwarded here (held there: its `.remote-pid`, forwarded.py).
+        armed = (running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
+                 or running_wait(state_path(name, ".remote-pid"), name))
         job = situation.job if situation else None
         told_result, owed = delivery(marker, fresh, result_file, situation)
         marks = []
@@ -146,9 +148,15 @@ def status(args: argparse.Namespace) -> int:
     if "" not in heavy:
         heavy[""] = heavy_report()
     forwarded_warnings: list[str] = []
-    if ctx.FORWARDED is None:  # the lanes this machine forwarded: one `status` per machine, there (fan-out)
+    # The lanes this machine forwarded: one `status` per machine, there (fan-out). A plain lane has none under it.
+    if ctx.FORWARDED is None and not (mine and sub is None):
         from .forwarding import status_rows
-        found, forwarded_warnings = status_rows(args, sub.pane if sub is not None else (own or {}).get("pane_id"))
+        coordinators = None  # every pointer: --all, or no caller pane
+        if mine or (own and not args.all):  # the caller's tree: its pane and its shown local lanes' (coordinators)
+            coordinators = {sub.pane if sub is not None else own["pane_id"]}
+            coordinators |= {str(record["pane_id"]) for _, record, *_ in shown
+                             if record.get("pane_id") and not record.get("machine")}
+        found, forwarded_warnings = status_rows(coordinators)
         rows += found
     if args.json:
         print(json.dumps(rows, indent=2))

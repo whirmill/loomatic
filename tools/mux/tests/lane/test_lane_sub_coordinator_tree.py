@@ -1107,8 +1107,7 @@ class RemoteHerdrTestCase(_SubCoordAssertionsMixin, unittest.TestCase):
             "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
             "LANE_HEAVY_BIN": str(heavy),
         }
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "FAKE_REMOTE_PROTOCOL",
-                    "CLAUDE_CONFIG_DIR"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "CLAUDE_CONFIG_DIR"):
             self.env.pop(key, None)
         for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k != "LANE_HEAVY_BIN"]:
             del self.env[key]

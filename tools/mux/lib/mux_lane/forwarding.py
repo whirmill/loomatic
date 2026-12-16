@@ -23,6 +23,7 @@ import base64
 import contextlib
 import json
 import os
+import secrets
 import shlex
 import shutil
 import socket
@@ -42,7 +43,7 @@ from . import ctx
 from .config import CHECKPOINT_EXIT, FORWARD_INTERFACE, LANE_NAME, PUT_MAX
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
-from .forwarded import FILE_MARK, TRAILER
+from .forwarded import FILE_MARK, SEEN_DIGEST, TRAILER
 from .ledger import coordinator_pane, last_seq
 from .processes import running_wait
 from .quota import marker_path
@@ -215,18 +216,24 @@ def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, .
             rows = [row for row in data.get("events") or [] if isinstance(row, dict) and isinstance(row.get("seq"), int)]
             next_seq = floor
             lines = []
+            rows = [row for row in rows if row.get("ev") not in skip_events]  # skipped before numbering: no gap
             for row in rows:
                 next_seq += 1
                 mapping[row["seq"]] = next_seq
             for row in rows:
-                if row.get("ev") in skip_events:
-                    continue
                 fixed = renumbered(row, mapping, (("seq",), ("send",), ("of",)))
                 lines.append(json.dumps(fixed, ensure_ascii=False))
             if lines:
                 events_file.parent.mkdir(parents=True, exist_ok=True)
                 with events_file.open("a", encoding="utf-8") as handle:
                     handle.write("".join(line + "\n" for line in lines))
+            seen = data.get("seen")
+            if (isinstance(seen, str) and SEEN_DIGEST.fullmatch(seen) and pointer(lane) is None
+                    and (state_dir() / f"{lane}.lane").exists()):
+                # A lane of this machine (a watch's local group): its delivered result is seen here, where laneguard
+                # looks (state.mark_seen). A forwarded lane's stays with its machine's laneguard rules (guard.py).
+                with contextlib.suppress(OSError):
+                    mux_shared.replace_file(state_dir() / f"{lane}.seen", seen)
             before = (shipped.get(lane) or {}).get("sent")
             now = mux_shared.read_json(state_dir() / f"{lane}.sent")
             after = renumbered(data.get("sent"), mapping)
@@ -303,8 +310,8 @@ def caller() -> dict:
     return data
 
 
-def envelope(command: Command, target: Target) -> dict:
-    return {"interface": FORWARD_INTERFACE, "argv": command.argv, "backend": target.backend,
+def envelope(command: Command, target: Target, nonce: str) -> dict:
+    return {"interface": FORWARD_INTERFACE, "nonce": nonce, "argv": command.argv, "backend": target.backend,
             "caller": {**caller(), "target": target.label, **command.caller},
             "files": command.files, "cursors": command.cursors, "expect": command.expect, "start": command.start,
             "held": command.held}
@@ -346,7 +353,8 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
     target never ran it: unreachable, no zsh, no lane there, a lane that predates forwarding, another interface."""
     for lane in command.lanes:
         command.cursors.setdefault(lane, cursor(lane))
-    line = json.dumps(envelope(command, target), ensure_ascii=False) + "\n"
+    nonce = secrets.token_hex(16)  # the trailer that echoes it is the target's own (forwarded.trailer)
+    line = json.dumps(envelope(command, target, nonce), ensure_ascii=False) + "\n"
     argv = forward_argv(target)
     out: list[str] = []
     err: list[str] = []
@@ -357,7 +365,10 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
             if raw.startswith(TRAILER):
                 with contextlib.suppress(ValueError):
                     data = json.loads(raw[len(TRAILER):])
-                    if isinstance(data, dict):
+                    # This call's nonce; or none on a refusal sent before the envelope was read (another interface,
+                    # an unreadable envelope), which applies nothing here.
+                    if isinstance(data, dict) and (data.get("nonce") == nonce or (
+                            "nonce" not in data and data.get("error") in ("interface", "envelope"))):
                         trailer.append(data)
                 continue
             out.append(raw)
@@ -508,31 +519,33 @@ def close(name: str, record: dict, args: argparse.Namespace) -> tuple[bool, str 
     return False, None
 
 
-def status_rows(args: argparse.Namespace, own: str | None) -> tuple[list[dict], list[str]]:
+def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
     """The forwarded lanes' rows, one `status --json` per machine (fan-out), each row marked with its machine;
-    (rows, warnings for machines that did not answer). By default the pointers this coordinator started, with --all
-    every pointer here."""
+    (rows, warnings for machines that did not answer). The pointers whose coordinator is one of `coordinators` (the
+    caller's pane and the panes of the local lanes its status shows: a sub-coordinator's forwarded lanes too); every
+    pointer here for None."""
     groups: dict[str, list[tuple[str, dict]]] = {}
     for lane, record in pointers():
-        if args.all or not own or record.get("coordinator") == own:
+        if coordinators is None or record.get("coordinator") in coordinators:
             groups.setdefault(str(record["machine"]), []).append((lane, record))
     rows: list[dict] = []
     warnings = []
     for label, lanes in sorted(groups.items()):
         command = Command(["status", "--json", "--all"], lanes=[lane for lane, _ in lanes])
+        failed = False  # this machine's own answer, never an earlier machine's
         try:
             answer = call(target_of(lanes[0][1]), command, timeout=SHORT_S, relay=False)
             found = json.loads(answer.stdout or "[]")
         except (LaneError, ValueError) as error:
             warnings.append(f"on {label}: {error}")
-            found = []
+            found, failed = [], True
         by_name = {row.get("lane"): row for row in found if isinstance(row, dict)}
         for lane, record in lanes:
             row = by_name.get(lane)
             if row is None or row.get("pane_id") != record.get("pane_id"):
                 row = {"lane": lane, "pane_id": record.get("pane_id"), "kind": record.get("kind"),
                        "state": "unknown: not listed there (closed, or the name is another lane's: lane close drops "
-                                "the pointer)" if found or not warnings else f"unknown: {label} not answering",
+                                "the pointer)" if not failed else f"unknown: {label} not answering",
                        "marks": [], "warnings": [], "result": None, "result_file": None, "owed": [], "told": None,
                        "jobs": None, "heavy": [], "depth": record.get("depth") or 1, "parent": record.get("parent"),
                        "role": record.get("role"), "fallback": None, "branch": record.get("branch"),
@@ -544,10 +557,17 @@ def status_rows(args: argparse.Namespace, own: str | None) -> tuple[list[dict], 
 
 
 def checked_lane(lane: str) -> dict | None:
-    """The pointer of a lane name; LaneError when a lane of that name also runs here (a conflict a user made)."""
+    """The pointer of a lane name; LaneError when a lane of that name also runs here (a conflict a user made), or
+    its start record here is a lane mirrored to another machine before forwarding (#220: its route is retired, and
+    its pane ID is that machine's, never one to drive here)."""
     record = pointer(lane)
-    if record is not None and (Path(pointer_path(lane)).with_suffix(".lane")).exists():
+    local = state_dir() / f"{lane}.lane"
+    if record is not None and local.exists():
         raise LaneError(f"{lane}: both a lane here and a pointer to {record['machine']}: close one of them")
+    if record is None and LANE_NAME.fullmatch(lane or "") and isinstance(
+            mirrored := mux_shared.read_json(local), dict) and mirrored.get("machine"):
+        raise LaneError(f"{lane}: started on {mirrored['machine']} before remote lanes were forwarded (#220): its "
+                        f"route is retired; close it there by hand, then remove its record here ({local})")
     return record
 
 
@@ -641,6 +661,13 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
     done: Queue = Queue()
     running: dict[str, subprocess.Popen] = {}
     lock = threading.Lock()
+    ending: list[str] = []  # the first group's label, once its outcome ends the others
+
+    def end(proc: subprocess.Popen) -> None:
+        with contextlib.suppress(OSError):
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
+            proc.terminate()
 
     def one(label: str, target: Target, group: list[str], expect: dict) -> None:
         argv = ["watch", *group, "--foreground", "--timeout-min", f"{minutes:g}", *coalesce.split()]
@@ -649,6 +676,9 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         def started(proc: subprocess.Popen) -> None:
             with lock:
                 running[label] = proc
+                late = bool(ending) and ending[0] != label
+            if late:  # spawned after the first outcome: ended at once, never left to run out its timeout
+                end(proc)
         try:
             answer = call(target, command, timeout=minutes * 60 + WAIT_SLACK_S, relay=False, started=started)
         except LaneError as error:
@@ -660,12 +690,10 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         threading.Thread(target=one, args=(label, target, group, expect), daemon=True).start()
     finished = [done.get()]
     with lock:
+        ending.append(finished[0][0])
         others = [proc for label, proc in running.items() if label != finished[0][0]]
     for proc in others:
-        with contextlib.suppress(OSError):
-            if proc.stdin and not proc.stdin.closed:
-                proc.stdin.close()
-            proc.terminate()
+        end(proc)
     deadline = time.monotonic() + 10
     while len(finished) < len(groups) and time.monotonic() < deadline:
         with contextlib.suppress(Exception):

@@ -243,6 +243,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             start_role()
             from .forwarded import forwarded, forwarded_route
             if (envelope := forwarded()) is not None:
+                if args.machine:  # one hop: a start forwarded here runs here, never forwarded on
+                    raise LaneError(f"a start forwarded from {envelope.machine} runs on this machine: --machine "
+                                    f"{args.machine} is refused here; nothing was started")
                 # A start forwarded here: the route and role label the coordinator resolved (never resolved here)
                 # and the parent lane it runs for (ctx.SUB), before the depth check, which applies here too.
                 forwarded_route(args, envelope)
@@ -352,6 +355,19 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     return None
 
 
+def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """send and wait (sending.py): a refusal before anything is armed (a forwarded lane's machine unreachable, its
+    `lane` missing or of another interface, a name both here and forwarded, no backend chosen) is told and exits 1,
+    as a forwarded wait that fails does, never a traceback. Never the error's own code: a wait's exit codes have
+    meanings of their own (2: not armed over an unacknowledged result, 4: a checkpoint)."""
+    from .sending import send_or_wait as run
+    try:
+        return run(args, parser)
+    except LaneError as error:
+        print(f"{ctx.TOOL} {args.command} {args.lane}: {error}", file=sys.stderr, flush=True)
+        return 1
+
+
 def run_argv(argv: list[str]) -> int:
     """A command forwarded here (forwarded.py): parsed and run as `lane <argv>`, its exit code."""
     parser = build_parser()
@@ -359,7 +375,6 @@ def run_argv(argv: list[str]) -> int:
         args = parser.parse_args(argv)
         code = plain_command(args, parser)
         if code is None:
-            from .sending import send_or_wait
             code = send_or_wait(args, parser)
     except SystemExit as stop:
         code = stop.code if isinstance(stop.code, int) else 1
@@ -401,5 +416,4 @@ def main() -> int:
     code = plain_command(args, parser)
     if code is not None:
         return code
-    from .sending import send_or_wait
     return send_or_wait(args, parser)

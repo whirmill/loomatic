@@ -26,7 +26,7 @@ from .backend import lane_backend, launcher_label, named
 from . import backend_herdr, backend_rex  # noqa: F401
 from .events import EventsUnavailable, Waker
 from .following import COALESCE_S, MULTI_LANE_COALESCE_S, Held, follow_events, reconcile
-from .forwarding import any_forwarded, fan_out_watch
+from .forwarding import any_forwarded, checked_lane, fan_out_watch
 from .engine import (
     ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
@@ -521,6 +521,9 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         parser.error("no Codex thread: run it from a Codex shell command or pass --thread; "
                      "Claude Code, Pi and Antigravity watch with --foreground")
     lanes = list(dict.fromkeys(args.lanes))
+    if ctx.FORWARDED is None:  # a name both here and forwarded is refused before anything, as by every command
+        for lane in lanes:
+            checked_lane(lane)
     log_path = state_path(lanes[0], ".log")
     if args.foreground and async_list():
         print(f"{ctx.TOOL} watch: {ASYNC_REFUSAL}", file=sys.stderr)

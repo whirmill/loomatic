@@ -15,8 +15,8 @@ Covers:
 - Wake paths:
   - Pi `lane_wait` runs `~/.local/bin/lane` (fallback `lane`, never `herdr-lane`) and wakes with
     customType `"lane"`.
-  - Process scan (`mux_lane.processes.waits_on`) and laneguard count `lane wait`, `lane watch`, and
-    `lane remote lanes --lane <lane>` as armed.
+  - Process scan (`mux_lane.processes.waits_on`) and laneguard count `lane wait`, `lane watch`, and a wait
+    forwarded here (`lane forwarded --interface N`, its `.remote-pid` naming the lane) as armed.
   - Laneguard notice hints say `lane watch <lanes>` / `lane wait <lane>`, never `herdr-lane`.
 - Repository guard: tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`,
   `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy`, or `HERDR_SERVICE_|HERDR_JOB_|HERDR_CALL_S` outside the explicit
@@ -182,7 +182,8 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
                              timeout=30)
         assert put.returncode == 0, put.stdout + put.stderr
         assert (new_dir / "demo/brief.md").is_file()
-        envelope = {"argv": ["status"], "backend": "herdr", "caller": {"machine": "mac", "pane": "w9:p1"}}
+        envelope = {"argv": ["status"], "backend": "herdr", "caller": {"machine": "mac", "pane": "w9:p1"},
+                    "nonce": "0" * 32}
         forwarded = subprocess.run([str(LANE), "forwarded", "--interface", "1"], input=json.dumps(envelope) + "\n",
                                    env=clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home),
                                                  FAKE_STATE=str(state_file), FAKE_LOG=str(root / "herdr.log")),

@@ -11,7 +11,8 @@ variable: an SSH session has none), the named lanes must be the instances the ca
 records (state.OVERLAY_SUFFIXES) and quota markers live in a scratch directory seeded with the caller's cursors, so a
 forwarded wait never advances this machine's `.sent` or `.seen`. The last line of stdout is the trailer
 (TRAILER + JSON): the scratch records and the new events, which the caller applies only once it delivered the
-outcome, and the identity of each named lane's record here. A held command (a wait, a watch, a send that waits)
+outcome, and the identity of each named lane's record here; it echoes the envelope's nonce, so the caller never takes a
+trailer-like line the command printed (a pane's text, a file's). A held command (a wait, a watch, a send that waits)
 stops when its stdin closes: the caller went away.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ import binascii
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -45,6 +47,8 @@ ENVELOPE_MAX = 8 << 20  # bytes of one envelope line: a brief, a prompt file or 
 # The commands a caller forwards here (forwarding.FORWARDED_COMMANDS).
 COMMANDS = frozenset({"start", "brief", "send", "wait", "watch", "read", "result", "close", "status", "put",
                       "history"})
+NONCE = re.compile(r"[0-9a-f]{32}")  # an envelope's per-call token (forwarding.call: secrets.token_hex(16))
+SEEN_DIGEST = re.compile(r"[0-9a-f]{64}")  # a `.seen` marker: the delivered result file's sha256
 REFUSED_EXIT = 2  # an envelope refused before the command ran (interface, stale instance, invalid envelope)
 
 
@@ -60,6 +64,7 @@ class Envelope:
     expect: dict = field(default_factory=dict)
     start: dict = field(default_factory=dict)
     held: bool = False
+    nonce: str | None = None  # the caller's per-call token, echoed in the trailer (forwarding.call)
 
     @property
     def machine(self) -> str:
@@ -78,6 +83,10 @@ def forwarded() -> Envelope | None:
 
 
 def trailer(data: dict) -> None:
+    """The trailer line, with the envelope's nonce once one was read: the caller takes only the trailer that echoes
+    its own (a line the command printed that looks like one, from a pane or a file, never counts)."""
+    if (envelope := forwarded()) is not None and envelope.nonce:
+        data = {**data, "nonce": envelope.nonce}
     print(TRAILER + json.dumps(data, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
@@ -123,15 +132,20 @@ def read_envelope(raw: bytes) -> Envelope:
     bad = [lane for lane in [*parts["cursors"], *parts["expect"]] if not LANE_NAME.fullmatch(lane)]
     if bad:
         raise ValueError(f"not lane names: {', '.join(bad)}")
+    nonce = data.get("nonce")
+    if not (isinstance(nonce, str) and NONCE.fullmatch(nonce)):
+        raise ValueError("the envelope carries no valid nonce")
     return Envelope(argv, backend, parts["caller"], files, parts["cursors"], parts["expect"], parts["start"],
-                    bool(data.get("held")))
+                    bool(data.get("held")), nonce)
 
 
 def materialize(envelope: Envelope, scratch: Path) -> list[str]:
     """The command's words with each file mark replaced by a scratch file holding the caller's file."""
     paths: list[str] = []
     for index, item in enumerate(envelope.files):
-        name = Path(str(item.get("name") or f"file{index}")).name or f"file{index}"
+        name = Path(str(item.get("name") or "")).name
+        if name in ("", ".", ".."):  # a file name, never a directory's
+            name = f"file{index}"
         directory = scratch / f"file{index}"
         directory.mkdir(mode=0o700)
         path = directory / name
@@ -205,6 +219,9 @@ def collect(envelope: Envelope, seeded: dict[str, int], lanes: list[str]) -> dic
         cursors[lane] = {"sent": read_json(state_path(lane, ".sent")),
                          "events": [row for row in events(lane) if isinstance(row.get("seq"), int)
                                     and row["seq"] > floor]}
+        with contextlib.suppress(OSError):  # the result the command delivered (a watch's local group: forwarding.apply)
+            if SEEN_DIGEST.fullmatch(seen := state_path(lane, ".seen").read_text().strip()):
+                cursors[lane]["seen"] = seen
     quota = []
     directory = (ctx.OVERLAY or Path("/nonexistent")) / ".quota"
     with contextlib.suppress(OSError):
@@ -308,8 +325,14 @@ def cleanup(scratch: Path, lanes: list[str]) -> None:
 def forwarded_route(args, envelope: Envelope) -> None:
     """A forwarded start's route as the coordinator resolved it: its role label and fallback for the record, and what
     this machine's billing check needs (its own table, whether the role had a table route, the explicit flags)."""
+    from .config import ROLES
+    from .errors import LaneError
     route = envelope.start
-    args.role = route.get("role") if isinstance(route.get("role"), str) else None
+    role = route.get("role")
+    if role is not None and role not in ROLES:  # the coordinator's argparse knows only these
+        raise LaneError(f"the forwarded start names an unknown role {role!r} (known: {', '.join(ROLES)}); nothing was "
+                        "started here")
+    args.role = role
     args.route_plan = None
     if (parent := forwarded_parent(envelope)) is not None:
         ctx.SUB = parent
@@ -317,7 +340,9 @@ def forwarded_route(args, envelope: Envelope) -> None:
         args.fallback_from = route["fallback_from"]
     if args.role is not None:
         explicit = tuple(str(item) for item in route.get("explicit") or [])
-        args.billing_plan = types.SimpleNamespace(path=table_path(), routed=route.get("routed") is not False,
+        # Fails closed: only a coordinator that says the role had a table route makes it a routed one (a listed
+        # metered route needs it); a missing or malformed field is an unrouted role.
+        args.billing_plan = types.SimpleNamespace(path=table_path(), routed=route.get("routed") is True,
                                                   explicit=explicit)
 
 
@@ -328,7 +353,11 @@ def forwarded_parent(envelope: Envelope):
     from .api import Sub
     from .errors import LaneError
     parent = envelope.start.get("parent")
+    caller_lane = envelope.caller.get("lane")
     if parent is None:
+        if caller_lane is not None:  # a coordinator lane forwards its own lane as the parent: never one without it
+            raise LaneError(f"the forwarded start comes from lane {caller_lane!r} but names no parent lane; nothing "
+                            "was started here")
         return None
     name, depth = parent.get("name") if isinstance(parent, dict) else None, parent.get("depth") if isinstance(
         parent, dict) else None
@@ -336,6 +365,10 @@ def forwarded_parent(envelope: Envelope):
     if (not isinstance(name, str) or not LANE_NAME.fullmatch(name) or type(depth) is not int or depth < 1
             or not isinstance(generation, str) or not generation or envelope.coordinator is None):
         raise LaneError(f"the forwarded start names an invalid parent lane ({parent!r}); nothing was started here")
+    if caller_lane != name:
+        raise LaneError(f"the forwarded start names parent lane {name!r} but comes from "
+                        f"{'lane ' + repr(caller_lane) if caller_lane is not None else 'no lane'}; nothing was started "
+                        "here")
     return Sub(name, envelope.coordinator, False, None, depth)
 
 

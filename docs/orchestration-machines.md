@@ -53,7 +53,8 @@ checkout under test) and writes one JSON line on its stdin, the envelope: the co
 words never cross a shell), the launcher's backend, the caller (its machine label, its pane, its lane for a coordinator
 lane, the target label), the local files the command reads (`--task`, `--file`, put's source) inline, the caller's
 cursors (below) and, for `start`, the route resolved here. The command runs there as a local one and prints its output;
-its last stdout line, the trailer, carries its exit code and what changed in the caller's records.
+its last stdout line, the trailer, carries its exit code and what changed in the caller's records, and echoes the
+envelope's per-call nonce: the caller takes no other trailer-like line (one the command printed from a pane or a file).
 
 - `lane start <name> --machine <label> --kind … --cwd <path there>`: the role is resolved on the coordinator (its
   route, the quota markers and the declared fallback, never re-resolved there) and the resolved tuple and role label
@@ -92,8 +93,8 @@ its last stdout line, the trailer, carries its exit code and what changed in the
   bounded (`LANE_FORWARD_TIMEOUT_S`, default 300 s; a wait or watch at its own timeout plus 120 s). An unreachable
   machine during a wait ends that wait with the error and the re-arm command; the lane itself is not touched.
 - Questions and blockers reach the coordinator like local ones: a dialog wakes the wait as `blocked`, a `RESULT:
-  BLOCKED` question ends it, and the laneguard plugin on the lane's machine notifies a blocked lane, or a fresh result,
-  nobody waits on. Herdr forwards a saved machine's notifications, agent states and workspaces to the coordinator's TUI
+  BLOCKED` question ends it, and the laneguard plugin on the lane's machine notifies a blocked lane nobody waits on (a
+  fresh result is not its to announce: the delivery record is the coordinator's). Herdr forwards a saved machine's notifications, agent states and workspaces to the coordinator's TUI
   even in the background, so the user never has to watch a remote pane.
 - Every saved machine needs zsh; nothing falls back to another shell. Where SSH works but zsh is missing (umbrelOS drops
   it on every OS update), the login shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and the call

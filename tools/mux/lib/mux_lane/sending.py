@@ -157,7 +157,9 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             failure = (submitted.stdout + submitted.stderr).strip() or f"send on {remote['machine']} failed"
             log(path, f"sent to {args.lane} on {remote['machine']}: {failure[:300]}")
             print(failure, file=None if args.foreground else sys.stderr)
-            return 0 if args.foreground else 1
+            # A refusal there (a stale pointer: the name is another lane's) sent nothing and arms nothing: exit 1, as
+            # a forwarded wait's; a failed submission keeps the local send's exit (0 with --foreground).
+            return 1 if submitted.refused or not args.foreground else 0
         log(path, f"sent to {args.lane} on {remote['machine']}")
         if no_wait:
             print(submitted.stdout.rstrip("\n"))

@@ -8,7 +8,7 @@ Moved from test_lane_machines.py (FAKE_HERDR, FAKE_CLAUDE) unchanged, for the su
 from __future__ import annotations
 
 FAKE_HERDR = r'''#!/usr/bin/env python3
-import glob, json, os, subprocess, sys
+import glob, json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 where = "box2" if os.environ.get("FAKE_ON_PEER") else "local"
@@ -92,17 +92,6 @@ elif cmd in ("pane rename", "agent start", "pane close"):
             fail("agent_launch_failed")
         open(session_file("started-" + args[2]), "w").close()
     if cmd == "pane close":
-        if os.environ.get("FAKE_CONTEND_DURING_CLOSE"):
-            base = Path(os.environ["XDG_STATE_HOME"]) / "lane"
-            current = json.loads((base / "fix-x.mirror").read_text())
-            def rpc(op, *args):
-                result = subprocess.run(["lane", "remote", op, "--protocol", "6", "--lane", "fix-x", *args],
-                                        capture_output=True, text=True, check=True, timeout=5)
-                return json.loads(result.stdout)
-            release = rpc("release", "--pane", pane, "--data",
-                          json.dumps({"generation": current["generation"], "session": session}))
-            record = rpc("record", "--data", json.dumps({"pane_id": "w1:p8", "generation": "other"}))
-            Path(os.environ["FAKE_DIR"], "contenders.json").write_text(json.dumps([release, record]))
         open(session_file("gone"), "w").close()
     out({})
 elif cmd == "pane run":  # no JSON answer, like herdr 0.9.5
@@ -138,7 +127,7 @@ else:
 
 FAKE_CLAUDE = '#!/bin/sh\necho \'{"loggedIn": true}\'\n'
 
-# ssh: log the call, fail like a host that is down (FAKE_SSH_DOWN), else run the remote command as box2: its state
+# ssh: log the call, fail like a host that is down (FAKE_SSH_DOWN; the target me@gone always), else run the remote command as box2: its state
 # (FAKE_PEER_STATE), its config (FAKE_PEER_CONFIG), home (FAKE_PEER_HOME) and LANE_MAX_DEPTH (FAKE_PEER_LANE_MAX_DEPTH)
 # when given, and none of the caller's pane, lane or harness variables.
 FORWARD_SSH = r"""#!/bin/sh
@@ -148,6 +137,7 @@ target=""
 while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; *) target="$1"; shift ;; esac; done
 echo "ssh $target: $last" >> "$FAKE_LOG"
 if [ -n "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255; fi
+if [ "$target" = "me@gone" ]; then echo "ssh: connect to host gone port 22: Connection refused" >&2; exit 255; fi
 peer_home="${FAKE_PEER_HOME:-$HOME}"
 peer_config="${FAKE_PEER_CONFIG:-$XDG_CONFIG_HOME}"
 peer_depth="${FAKE_PEER_LANE_MAX_DEPTH:-${LANE_MAX_DEPTH:-}}"
@@ -184,65 +174,15 @@ exec sh -c "$last"
 
 
 MACHINE_ZSH = r'''#!/bin/sh
-# zsh -lc '<command>': run it with sh, optionally pretending the remote speaks another protocol.
+# zsh -lc '<command>': run it with sh, as the peer (its state directory).
 [ "$1" = "-lc" ] || exit 2
-command="$2"
-# A lane there of another protocol answers only with its own.
-if [ -n "$FAKE_REMOTE_PROTOCOL" ]; then echo "{\"error\": \"protocol\", \"protocol\": $FAKE_REMOTE_PROTOCOL}"; exit 0; fi
-# An older lane there: it knows no origin, fresh, checkpoints, read, lanes or status-batch op (argparse
-# refuses them).
-if [ -n "$FAKE_OLD" ]; then case "$command" in *"remote origin"*|*"remote fresh"*|*"remote checkpoints"*|*"remote read"*|*"remote lanes"*|*"remote status-batch"*)
-  echo "lane remote: error: argument op: invalid choice" >&2; exit 2 ;; esac; fi
-# FAKE_NO_BATCH: a peer without status-batch alone (its other ops answer).
-case "$command" in *"remote status-batch"*) if [ -n "$FAKE_NO_BATCH" ]; then
-  echo "lane remote: error: argument op: invalid choice" >&2; exit 2; fi ;; esac
-case "$command" in *"remote release"*|*"remote close-mirror"*)
-  if [ -n "$FAKE_ASSERT_NAME_RESERVED" ] && [ ! -s "$XDG_STATE_HOME/lane/fix-x.lane" ]; then
-    echo '{"ok":false,"released":false,"error":"coordinator lost its reservation before release"}'; exit 0
-  fi
-esac
 export XDG_STATE_HOME="$FAKE_PEER_STATE" FAKE_ON_PEER=1
-case "$command" in
-  *"remote seen"*)
-    if [ -n "$FAKE_SLOW_SEEN" ]; then
-      python3 -c 'import json, os, pathlib, time
-sent = json.loads((pathlib.Path(os.environ["FAKE_COORD_STATE"]) / "lane/fix-x.sent").read_text())
-pathlib.Path(os.environ["FAKE_DIR"], "seen-saw-delivered.json").write_text(json.dumps({"delivered": bool(sent.get("delivered"))}))
-time.sleep(float(os.environ["FAKE_SLOW_SEEN"]))'
-    fi ;;
-  *"remote preflight"*)
-    # A preflight without the version fields, heavy report and herdr path (FAKE_OLD, or the FAKE_RELEASE peers
-    # whose `version` answers differently): the coordinator asks `version` and `heavy` on their own.
-    if [ -n "$FAKE_OLD$FAKE_BARE_PREFLIGHT" ] || [ "$FAKE_RELEASE" = old ] || [ "$FAKE_RELEASE" = unscoped ]; then
-      sh -c "$command" | python3 -c 'import json, os, sys
-answer = json.loads(sys.stdin.read().splitlines()[-1])
-bare = os.environ.get("FAKE_OLD") or os.environ.get("FAKE_BARE_PREFLIGHT") or os.environ.get("FAKE_RELEASE") in ("old", "unscoped")
-for key in ("protocol", "guarded_close", "guarded_close_session", "rex_mirror", "heavy", "herdr") if bare else (): answer.pop(key, None)
-print(json.dumps(answer))'; exit 0
-    fi ;;
-  *"remote version"*)
-    if [ "$FAKE_RELEASE" = old ]; then echo '{"protocol":6}'; exit 0; fi
-    if [ "$FAKE_RELEASE" = unscoped ]; then echo '{"protocol":6,"guarded_close":true}'; exit 0; fi
-    # A guarded peer from before lane jobs: it advertises no lane_jobs.
-    if [ "$FAKE_RELEASE" = nojobs ]; then echo '{"protocol":6,"guarded_close":true,"guarded_close_session":true,"rex_mirror":true}'; exit 0; fi ;;
-  *"remote release"*)
-    if [ "$FAKE_RELEASE" = old ]; then exec python3 "$FAKE_DIR/old-release.py"; fi ;;
-  *"remote close-mirror"*)
-    case "$FAKE_RELEASE" in
-      old) echo 'unsupported close-mirror' >&2; exit 2 ;;
-      refusal) echo '{"ok":false,"closed":false,"released":true,"error":"peer refused"}'; exit 0 ;;
-      wrong-generation) echo '{"ok":true,"closed":true,"pane":"w1:p2","released":true,"session":"default","generation":"wrong"}'; exit 0 ;;
-      wrong-absence-generation) echo '{"ok":true,"absent":true,"closed":false,"pane":"w1:p2","released":false,"session":"default","generation":"wrong"}'; exit 0 ;;
-      lost-reply) sh -c "$command" >/dev/null || exit $?; echo 'SSH connection lost after peer call' >&2; exit 255 ;;
-    esac ;;
-esac
-exec sh -c "$command"
+exec sh -c "$2"
 '''
 
 
 # ssh <options> <target> <command> and zsh -lc <command>: run the command here, as the host (its state directory,
-# FAKE_ON_PEER), or fail as an unreachable host; FAKE_PEER_OLD answers `version` as a lane that predates
-# Rex mirrors, FAKE_PEER_RECORD_FAILS refuses the mirror record.
+# FAKE_ON_PEER), or fail as an unreachable host.
 REX_HOST_SSH = r"""#!/bin/sh
 for last; do :; done
 target=""
@@ -254,30 +194,8 @@ exec sh -c "$last"
 
 
 REX_HOST_ZSH = r"""#!/bin/sh
+# zsh -lc '<command>': run it with sh, as the host (its state directory).
 [ "$1" = "-lc" ] || exit 2
-command="$2"
-if [ -n "$FAKE_REMOTE_PROTOCOL" ]; then echo "{\"error\": \"protocol\", \"protocol\": $FAKE_REMOTE_PROTOCOL}"; exit 0; fi
-case "$command" in
-  *"remote seen"*)
-    if [ -n "$FAKE_SLOW_SEEN" ]; then
-      python3 -c 'import json, os, pathlib, time
-sent = json.loads((pathlib.Path(os.environ["FAKE_COORD_LANES"]) / "lane-r.sent").read_text())
-pathlib.Path(os.environ["FAKE_SEEN_PROBE"]).write_text(json.dumps({"delivered": bool(sent.get("delivered"))}))
-time.sleep(float(os.environ["FAKE_SLOW_SEEN"]))'
-    fi ;;
-esac
 export XDG_STATE_HOME="$FAKE_PEER_XDG" FAKE_ON_PEER=1
-case "$command" in
-  *"remote preflight"*) if [ -n "$FAKE_PEER_OLD" ]; then  # an older preflight: no version fields
-    sh -c "$command" | python3 -c 'import json, sys
-answer = json.loads(sys.stdin.read().splitlines()[-1])
-for key in ("protocol", "guarded_close", "guarded_close_session", "rex_mirror", "heavy", "herdr"): answer.pop(key, None)
-print(json.dumps(answer))'; exit 0; fi
-    ;;
-  *"remote version"*) if [ -n "$FAKE_PEER_OLD" ]; then
-    echo '{"protocol":6,"guarded_close":true,"guarded_close_session":true}'; exit 0; fi ;;
-  *"remote record"*) if [ -n "$FAKE_PEER_RECORD_FAILS" ]; then
-    echo '{"ok":false,"error":"peer lane name is busy"}'; exit 0; fi ;;
-esac
-exec sh -c "$command"
+exec sh -c "$2"
 """
