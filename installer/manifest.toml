@@ -415,15 +415,16 @@ target = "~/.local/lib/mux/mux_rex"
 type = "dir"
 backup = true
 
+# Before mux_dispatch: `mux hosts` (mux_dispatch/hosts.py) imports its host lister (mux_herdr.hosts).
 [[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_dispatch"
-target = "~/.local/lib/mux/mux_dispatch"
+source = "tools/mux/lib/mux_herdr"
+target = "~/.local/lib/mux/mux_herdr"
 type = "dir"
 backup = true
 
 [[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_herdr"
-target = "~/.local/lib/mux/mux_herdr"
+source = "tools/mux/lib/mux_dispatch"
+target = "~/.local/lib/mux/mux_dispatch"
 type = "dir"
 backup = true
 

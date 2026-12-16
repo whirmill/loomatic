@@ -11,7 +11,7 @@ The orchestration tools on Rex and Herdr (workspace member `loomatic-mux`, stand
 | `mux-job` | `bin/mux-job` over `lib/mux_job`, `lib/mux_rex/job.py`, `lib/mux_herdr/job.py` and the providers | `~/.local/bin/mux-job` (mux) |
 | `mux-service` | `bin/mux-service` over `lib/mux_service`, `lib/mux_rex/service.py` | `~/.local/bin/mux-service` (mux) |
 | `mux-layout` | `bin/mux-layout` over `lib/mux_layout_plan.py`, `lib/mux_layout_presets.py`, `lib/mux_rex/layout.py` | `~/.local/bin/mux-layout` (mux) |
-| `mux` | `bin/mux` (`mux backend`, `mux notify` over `lib/mux_notify.py`) | `~/.local/bin/mux` (mux) |
+| `mux` | `bin/mux` (`mux backend`, `mux hosts` over `lib/mux_dispatch/hosts.py`, `lib/mux_rex/hosts.py`, `lib/mux_herdr/hosts.py`, `mux notify` over `lib/mux_notify.py`) | `~/.local/bin/mux` (mux) |
 | `herdr-job`, `herdr-layout`, `herdr-service` | `bin/herdr-*`, the Herdr backends the `mux-*` commands exec | `~/.local/bin/` (herdr) |
 | `git-ff-default` | `bin/git-ff-default` | `~/.local/bin/git-ff-default` (git) |
 
