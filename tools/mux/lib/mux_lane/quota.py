@@ -1,5 +1,5 @@
-"""Quota markers: a route whose provider said its quota is spent, so `lane start --role` takes the role's
-declared fallback until the marker expires (and never a declared fallback that carries one itself).
+"""Quota markers: a route whose provider said its quota is spent, so `lane start --role` skips it in the role's
+route chain until the marker expires (every entry: routing.py, starting.routed_check).
 
 A marker lives on the coordinator's machine, in state_dir()/.quota/ (a dot directory: never a lane directory,
 never listed or removed by prune), one JSON file per route keyed by kind and model
@@ -14,7 +14,7 @@ harness (DETECTORS, `classify`). Two sources, never anything else:
   the lane FAILED (engine.harness_error), matched against that harness's own banner, which must start with its
   glyph (agy's `⚠`, Codex's `■`, Claude's `⎿`): the lane's prose and the indented lines of its tools' output carry
   none, so never a marker. A known limit: Claude Code shows a tool result's first line after the same `⎿`, so a
-  tool whose first output line is exactly Claude's banner text, on the last lines of a settled screen, would
+  tool whose first output line starts with Claude's banner text, on the last lines of a settled screen, would
   match.
 
 `status` never writes one; `lane quota mark` sets one by hand (Herdr's Pi reports no structured error).
@@ -99,7 +99,8 @@ DETECTORS: tuple[Detector, ...] = (
     # agy, captured live: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ..."
     _row("agy", SCREEN, WINDOW, "Antigravity individual quota", r"^⚠\ufe0f?\s*Individual quota reached\b"),
     # Claude Code 2.1.341's texts, from the strings in its binary only: "You've hit your limit", "You've hit your
-    # usage limit", "Usage limit reached"; only after its glyph (⎿), never the lane's own prose or output lines.
+    # usage limit", "Usage limit reached"; only after its glyph (⎿), never the lane's prose or the indented lines of
+    # its tools' output (the known residual: a tool result's first line, shown after the same ⎿; module docstring).
     _row("claude", SCREEN, WINDOW, "Claude usage limit",
          r"^⎿\s*(?:You've hit your (?:usage )?limit|Usage limit reached)\b"),
     # Codex 0.177.1's, from the strings in its binary only (a typographic apostrophe): "You’ve hit your usage
@@ -264,13 +265,14 @@ def until_text(until: float | None, now: float | None = None) -> str:
     return f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(until))} (in {left // 60}h {left % 60:02d}m)"
 
 
-def declared_fallback(role: str) -> bool | None:
-    """Whether the routing table declares [roles.<role>.fallback]; None when it cannot be read here."""
+def chain_length(role: str) -> int | None:
+    """How many routes the role's chain in the routing table holds (0: no [roles.<role>]); None when it cannot be
+    read here."""
     try:
-        route = load_table(table_path()).get(role)
+        chain = load_table(table_path()).get(role)
     except LaneError:
         return None
-    return route is not None and route.fallback is not None
+    return len(chain or ())
 
 
 def unrouted(role: str) -> bool:
@@ -288,23 +290,28 @@ def unrouted(role: str) -> bool:
 
 
 def recovery(lane: str, record: dict) -> str:
-    """The exact steps that move a failed lane to its role's fallback; nothing runs them automatically. When
-    it already ran on that fallback (there is no second one), its role declares none or has no route at all (a
-    coordinator started on explicit flags), it says so instead."""
+    """The exact steps that restart a failed lane on its role's chain, whose walk now skips the marked route;
+    nothing runs them automatically. When the lane ran on its chain's last entry (no further route), its role
+    declares one route only or has no route at all (a coordinator started on explicit flags), it says so instead."""
+    from .results import route_of
     tool = ctx.TOOL
     role = record.get("role")
     manual = ("Never restarted automatically: close it and start the work on another route yourself, or wait for "
               "the reset.")
     if not role:
-        return f" {lane} was started without --role: no declared fallback applies to it. {manual}"
-    if isinstance(record.get("fallback"), dict):
-        return f" {lane} already ran on role {role}'s declared fallback: there is no second one. {manual}"
+        return f" {lane} was started without --role: no route chain applies to it. {manual}"
     if unrouted(str(role)):
         return (f" Role {role} has no route ([roles.{role}]) in {table_path()}: {lane} was started on explicit "
-                f"--kind, --model and --effort, so no declared fallback applies to it. {manual}")
-    if declared_fallback(str(role)) is False:
-        return f" Role {role} declares no [roles.{role}.fallback] in {table_path()}. {manual}"
-    start = [tool, "start", lane, "--role", str(role), "--fallback", "--cwd", str(record.get("cwd") or "<cwd>")]
+                f"--kind, --model and --effort, so no route chain applies to it. {manual}")
+    length = chain_length(str(role))
+    taken = route_of(record)
+    index = taken["index"] if taken is not None and type(taken.get("index")) is int else 1
+    if length == 1:
+        return (f" Role {role} declares one route in {table_path()} (no fallback in [[roles.{role}.routes]]). "
+                f"{manual}")
+    if length is not None and index >= length:
+        return f" {lane} ran on route {index}/{length}, the last of role {role}'s chain: there is no further one. {manual}"
+    start = [tool, "start", lane, "--role", str(role), "--cwd", str(record.get("cwd") or "<cwd>")]
     if record.get("branch"):  # the same branch's worktree, and the branch kept in the new record
         start += ["--wt-branch", str(record["branch"])]
     if record.get("machine"):
@@ -314,7 +321,8 @@ def recovery(lane: str, record: dict) -> str:
                 + " (its existing brief, resent as is)")
     else:
         send = f"{tool} send {lane} <its prompt again> (it had no brief from {tool} brief)"
-    return f" Recovery, never automatic: 1. {tool} close {lane}; 2. {shlex.join(start)}; 3. {send}."
+    return (f" Recovery, never automatic: 1. {tool} close {lane}; 2. {shlex.join(start)} (its walk skips the marked "
+            f"route); 3. {send}.")
 
 
 def on_failure(lane: str, detail: object, via: str) -> tuple[str, dict]:
@@ -347,20 +355,20 @@ def on_failure(lane: str, detail: object, via: str) -> tuple[str, dict]:
                 f"{ctx.TOOL} quota mark {key}." + recovery(lane, record)), {"quota": {"key": key, "error": str(error)}}
     then = "until it is cleared" if until is None else "until then"
     return (f" QUOTA: {key} reports {what}; marker set until {until_text(until, now)} ({how}, from its "
-            f"{found.source} error): a {ctx.TOOL} start --role whose primary is that route takes its declared "
-            f"fallback {then} ({ctx.TOOL} quota clear {key} lifts it)." + recovery(lane, record)), \
+            f"{found.source} error): a {ctx.TOOL} start --role skips that route in its role's chain {then} "
+            f"({ctx.TOOL} quota clear {key} lifts it)." + recovery(lane, record)), \
         {"quota": {"key": key, "until": None if until is None else round(until, 3), "how": how, "class": found.cls,
                    "origin": found.source}}
 
 
 def target_key(target: str) -> tuple[str, str | None]:
-    """`quota mark|clear <role|key>`: a role's primary route (its routing table), else a route key."""
+    """`quota mark|clear <role|key>`: a role's primary route (entry 1 of its chain), else a route key."""
     if target in ROLES:
         path = table_path()
-        route = load_table(path).get(target)
-        if route is None:
+        chain = load_table(path).get(target)
+        if not chain:
             raise LaneError(f"{path} has no [roles.{target}]")
-        return route.kind, route.model
+        return chain[0].kind, chain[0].model
     kind, model = split_key(target)
     if kind == "pi" and not model:
         raise LaneError("a pi key names its model: pi/<provider>/<model>")
@@ -432,7 +440,7 @@ def quota_main(args: argparse.Namespace) -> int:
         data = write_marker(kind, model, until, source="mark", how=how)
         then = "until it is cleared" if data["until"] is None else "until then"
         print(f"{data['key']}: marked out of quota until {until_text(data['until'], now)}: {ctx.TOOL} start --role "
-              f"on that route takes its declared fallback {then} ({ctx.TOOL} quota clear {data['key']})")
+              f"skips that route in its role's chain {then} ({ctx.TOOL} quota clear {data['key']})")
         return 0
     if timed:
         raise LaneError("quota clear takes no --hours, --until or --until-cleared")

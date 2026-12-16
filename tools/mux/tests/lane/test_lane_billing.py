@@ -3,6 +3,9 @@
 [[billing.listed]]) and the one validator every attempted route passes before its login check."""
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -13,7 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import LifecycleTestCase, ROOT, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
 
 # A metered review route (an aggregator: billed per use) and a subscription ops route on Pi.
 LISTED = """
@@ -144,13 +147,136 @@ class BillingStartTests(LifecycleTestCase):
             with self.subTest(flags=flags):
                 self.refused(self.start("lane-z", *flags, text=table("allow")), words)
 
-    def test_a_declared_fallback_passes_the_same_validator(self) -> None:
-        # A subscription Pi fallback whose thinking suffix is above max_effort: the table accepts it (its
-        # provider is a subscription), the validator refuses the route when --fallback takes it.
-        text = ('[roles.review]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n[roles.review.fallback]\n'
-                'kind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon:xhigh"\n')
-        self.refused(self.start("lane-z", "--role", "review", "--fallback", text=text),
+    def test_a_chain_entry_passes_the_same_validator(self) -> None:
+        # A subscription Pi entry 2 whose thinking suffix is above max_effort: the table accepts it (its provider is
+        # a subscription), the validator refuses the route when --route 2 takes it, and when the walk reaches it
+        # (fail closed: never skipped). The deprecated single fallback is read as the same entry 2.
+        chain = ('[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n[[roles.review.routes]]\n'
+                 'kind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon:xhigh"\n')
+        legacy = ('[roles.review]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n[roles.review.fallback]\n'
+                  'kind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon:xhigh"\n')
+        for text in (chain, legacy):
+            with self.subTest(text=text):
+                self.refused(self.start("lane-z", "--role", "review", "--route", "2", text=text),
+                             "pi thinking suffix xhigh is above max_effort high")
+        marked = self.run_tool("quota", "mark", "agy/gemini-4-neon-high", "--hours", "1", **self.routing(chain))
+        self.assertEqual(marked.returncode, 0, marked.stderr)
+        self.refused(self.start("lane-z", "--role", "review", text=chain),
                      "pi thinking suffix xhigh is above max_effort high")
+
+    def chain(self, mode: str, *entries: str, listed: str = LISTED) -> str:
+        """A table whose review role is a chain of `entries` (kind/model pairs), the ops route beside it."""
+        routes = "".join(f'[[roles.review.routes]]\nkind = "{kind}"\nmodel = "{model}"\n\n'
+                         for kind, _, model in (entry.partition(" ") for entry in entries))
+        return (f'[billing]\nmetered = "{mode}"\n' + listed + "\n" + routes
+                + '[roles.ops]\nkind = "pi"\nmodel = "openai-codex/gpt-6.1-sol"\neffort = "medium"\n')
+
+    def test_a_listed_metered_entry_is_taken_by_the_walk_and_reported_with_its_billing(self) -> None:
+        # #221: a metered route may be a fallback entry once listed; the walk takes it by itself when the entries
+        # before it are skipped, and says so on one FALLBACK: line followed by its billing: line.
+        text = self.chain("listed", "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a")
+        marked = self.run_tool("quota", "mark", "review", "--hours", "1", **self.routing(text))
+        self.assertEqual(marked.returncode, 0, marked.stderr)
+        result = self.start("rev-m", "--role", "review", text=text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        [at] = [number for number, line in enumerate(lines) if line.startswith("FALLBACK:")]
+        self.assertIn("FALLBACK: role review: agy / gemini-4-neon-high -> route 2/2 pi / "
+                      "openrouter-alt/vendor/model-a: skipped agy / gemini-4-neon-high (quota marker "
+                      "agy/gemini-4-neon-high until", lines[at])
+        self.assertTrue(lines[at + 1].startswith("billing: metered route pi openrouter-alt/vendor/model-a "), lines)
+        self.assertIn('allowed (metered = "listed"', lines[at + 1])
+        self.assertTrue(lines[at + 2].startswith("role review route 2/2: pi / openrouter-alt/vendor/model-a"), lines)
+        record = json.loads((Path(self.tmp.name) / "xdg/lane/rev-m.lane").read_text())
+        self.assertEqual((record["kind"], record["model"]), ("pi", "openrouter-alt/vendor/model-a"))
+        self.assertEqual((record["route"]["index"], record["route"]["of"]), (2, 2))
+        self.assertEqual([item["route"] for item in record["route"]["skipped"]],
+                         [{"kind": "agy", "model": "gemini-4-neon-high"}])
+
+    def test_an_unlisted_metered_fallback_entry_refuses_the_table_in_every_mode(self) -> None:
+        # #221: the listing is the consent for a route a start takes by itself, whatever `metered` says; the table
+        # is refused when it loads, so even another role's start stops. The deprecated single fallback too: no
+        # longer refused for its provider (PI_SUBSCRIPTIONS' ban is gone), only when unlisted.
+        words = ("needs a [[billing.listed]] with role review, provider openrouter, model vendor/model-b")
+        legacy = ('[roles.review]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n[roles.review.fallback]\n'
+                  'kind = "pi"\nmodel = "openrouter/vendor/model-b"\n')
+        for mode in ("deny", "listed", "allow"):
+            for text in (self.chain(mode, "agy gemini-4-neon-high", "pi openrouter/vendor/model-b"),
+                         self.chain(mode, "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a",
+                                    "pi openrouter/vendor/model-b"),
+                         f'[billing]\nmetered = "{mode}"\n' + LISTED + "\n" + legacy):
+                with self.subTest(mode=mode, text=text):
+                    self.refused(self.start("lane-z", "--role", "ops", text=text), words)
+        # Listed, the same routes load: the legacy fallback included (a warning names its deprecation).
+        listed = LISTED + LISTED.replace("openrouter-alt", "openrouter").replace("model-a", "model-b")
+        for text in (self.chain("listed", "agy gemini-4-neon-high", "pi openrouter/vendor/model-b", listed=listed),
+                     '[billing]\nmetered = "listed"\n' + listed + "\n" + legacy
+                     + '[roles.ops]\nkind = "pi"\nmodel = "openai-codex/gpt-6.1-sol"\n'):
+            with self.subTest(listed=text):
+                result = self.start("lane-ok", "--role", "ops", text=text)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.run_tool("close", "lane-ok", "--force")
+        self.assertIn("[roles.review.fallback] is deprecated", result.stderr)
+
+    def test_deny_still_stops_a_walk_that_reaches_a_listed_metered_entry(self) -> None:
+        # metered = "deny" stays the kill switch: the listed entry loads, other roles start, and a walk that reaches
+        # it stops with the refusal (fail closed), never skipping to the subscription entry after it.
+        text = self.chain("deny", "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a",
+                          "pi openai-codex/gpt-6.1-sol")
+        ops = self.start("lane-o", "--role", "ops", text=text)
+        self.assertEqual(ops.returncode, 0, ops.stderr)
+        self.assertEqual(self.run_tool("quota", "mark", "review", "--hours", "1", **self.routing(text)).returncode, 0)
+        result = self.start("lane-z", "--role", "review", text=text)
+        self.refused(result, 'metered route pi openrouter-alt/vendor/model-a (provider openrouter-alt is no '
+                             'subscription: billed per use) is refused: metered = "deny"')
+        self.assertIn("role review: skipped agy / gemini-4-neon-high (quota marker", result.stderr)
+        self.assertNotIn("FALLBACK", result.stdout)
+
+    def test_no_marker_state_reaches_an_unlisted_metered_route(self) -> None:
+        # Principle 7, as a property: over every order of a chain of two subscriptions, a listed and an unlisted
+        # metered route, and every set of marked entries, a start either is refused (the table, or billing when
+        # the walk reaches the unlisted route as entry 1) or takes a route that is never the unlisted one.
+        import itertools
+        import unittest.mock
+        routing = lane_module("routing")
+        starting = sys.modules.get("mux_lane.starting") or __import__("mux_lane.starting").starting
+        errors = sys.modules["mux_lane.errors"]
+        routes = {"sub-a": ("agy", "gemini-4-neon-high"), "sub-b": ("pi", "openai-codex/gpt-6.1-sol"),
+                  "listed": ("pi", "openrouter-alt/vendor/model-a"), "unlisted": ("pi", "openrouter/vendor/model-b")}
+        table = Path(self.tmp.name) / "property.toml"
+        outcomes = {"table": 0, "billing": 0, "taken": 0, "skipped": 0}
+        for order in itertools.permutations(routes):
+            table.write_text(self.chain("listed", *(" ".join(routes[name]) for name in order)))
+            for marked in itertools.chain.from_iterable(itertools.combinations(order, n) for n in range(5)):
+                with self.subTest(order=order, marked=marked):
+                    args = argparse.Namespace(role="review", kind=None, model=None, effort=None, route=None,
+                                              no_fallback=False, resume=None, cwd=str(self.cwd))
+                    try:
+                        args.route_plan = routing.plan(args, table)
+                    except errors.LaneError as error:
+                        self.assertIn("needs a [[billing.listed]]", str(error))
+                        self.assertNotEqual(order[0], "unlisted")
+                        outcomes["table"] += 1
+                        continue
+                    held = {routes[name] for name in marked}
+                    active = (lambda kind, model, now=None: {"key": f"{kind}/{model}", "until": None}
+                              if (kind, model) in held else None)
+
+                    def check(args: argparse.Namespace) -> dict:
+                        return {"login": "ok", "cwd": args.cwd, "billing": routing.check_billing(args)}
+
+                    with unittest.mock.patch.object(starting.quota, "active", active), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        try:
+                            starting.routed_check(args, check=check)
+                        except errors.LaneError as error:
+                            words = "is refused" if "metered" in str(error) else "every route of its chain is skipped"
+                            self.assertIn(words, str(error))
+                            outcomes["billing" if words == "is refused" else "skipped"] += 1
+                            continue
+                    self.assertNotEqual((args.kind, args.model), routes["unlisted"])
+                    outcomes["taken"] += 1
+        self.assertTrue(all(outcomes.values()), outcomes)  # every branch ran
 
     def test_a_bad_billing_table_is_refused(self) -> None:
         for extra, words in (

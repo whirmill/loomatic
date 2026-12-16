@@ -22,7 +22,7 @@ def engine(its: bool = False) -> str:
 
 USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
-  lane start  <name> (--kind agy|claude|codex|pi | --role R [--fallback | --no-fallback]) --cwd PATH
+  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
                     [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
@@ -40,6 +40,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
                     [--service RULE]... [--forge TEXT] [--result PATH]
   lane prune  [--days N] [--dry-run] [--json]
   lane quota  [list [--json] | mark ROLE|KEY [--hours N|--until TIME|--until-cleared] | clear [ROLE|KEY]]
+  lane route  [ROLE] [--json]
   lane remote (pause [REASON] | resume | status [--json])
   lane whoami
   lane help   [<topic>]
@@ -68,13 +69,14 @@ route it took, once. Explicit --model and --effort win and pin that route; an ex
 --kind must be the role's own. A missing table or entry, an unknown or nested key, a list,
 a pi route without a model and an xhigh or max effort in the table are refused before
 anything is created; only `--role coordinator` without [roles.coordinator] (or without a
-table) starts instead on explicit --kind, --model and --effort, all three, with no fallback.
+table) starts instead on explicit --kind, --model and --effort, all three, with no chain.
 
 Every start, with or without --role, passes the table's [billing] settings (the defaults
 without a table) before its login check: an effort or Pi `:<thinking>` suffix above
 max_effort (default high), a pi --model without <provider>/<model>, and a metered route (a Pi
 provider billed per use) unless `metered` allows it ("deny" by default, "listed", "allow")
-are refused before anything is created; a metered route never starts with --machine.
+are refused before anything is created; with --machine they are checked there, against
+that machine's settings.
 
 `--role coordinator` starts a coordinator lane (a sub-coordinator): its record holds
 orchestrate=true and its depth (a root's lane 1), so it may start lanes of its own (one deeper,
@@ -85,19 +87,24 @@ anything is created, and a lane started without the role never starts lanes (a p
 check: the caller's own record names role coordinator). Every other command (brief, send, wait,
 watch, read, result, close, put, prune, quota) works from any lane.
 
-A role may declare one fallback, [roles.<role>.fallback] (kind, model, effort; never
-identical to the role's route; a pi one is <provider>/<model> on a subscription,
-google-ai-ultra or openai-codex). `start --role` takes it only when the primary's
-login check answers that it is not logged in (on --machine, there; never for a missing
-cwd or CLI, a timeout, a signal, a crash or a usage error) or an unexpired quota marker
-names the primary (`quota --help`; a fallback with its own marker stops the start
-instead), checks the fallback's own login (there too), then
-prints `FALLBACK: role R: <primary> -> <fallback>: <reason>` and records the switch in the
-start record, its start event (`history`), `status` and `result`. --fallback takes the
-declared fallback as it is (no --kind, --model or --effort), --no-fallback never switches;
-both need --role, exclude each other and are refused with --resume, which never switches
-harness. A failed fallback stops the start with both reasons. Nothing else is ever
-substituted, and a running lane is never restarted on another route.
+A role may declare a route chain, [[roles.<role>.routes]]: entry 1 its primary, the
+others its declared fallbacks, in order (at most 6, never two identical; a single
+[roles.<role>] is a chain of one; the former [roles.<role>.fallback] is read for this
+release as entry 2, with a deprecation warning; a role mixing both shapes is refused). A
+fallback entry on a metered route must be in [[billing.listed]] for that role, else the
+table is refused. `start --role` walks the chain: it skips an entry an unexpired quota
+marker names (`quota --help`) or whose login check answers that it is not logged in (on
+--machine, there), and stops on anything else: a billing refusal, a missing cwd or CLI, a
+timeout, a signal, a crash or a usage error. Once an entry passes, a start on any entry
+but 1 prints one `FALLBACK: role R: <entry 1> -> route k/N <route>: skipped <route>
+(<reason>); ...` line, then the `billing:` line of a metered route, and records the entry
+taken and every skip (`route`) in the start record, its start event (`history`), `status`
+and `result`; every entry skipped stops the start, naming each reason. --route N takes
+entry N as it is (no --kind, --model or --effort; a marker on it only warned about),
+--no-fallback, explicit --model/--effort and --resume pin entry 1 (no walk); --route and
+--no-fallback need --role, exclude each other and are refused with --resume, which never
+switches harness. --fallback is retired: use --route N. `route [ROLE]` shows the chain.
+Nothing else is ever substituted, and a running lane is never restarted on another route.
 
 Lane names are unique: `start` refuses a name that has a start record here (pick
 another, or release a finished lane with `close` first) or a live agent of that
@@ -375,7 +382,7 @@ repeatable.""",
 provider reported its quota spent, each with its expiry. A marker is keyed by kind and model
 (`pi/google-ai-ultra/gemini-4-neon`; the kind alone for a route without a model), lives in
 <state dir>/.quota/ on the coordinator's machine and holds for every machine it starts
-lanes on. While it holds, `start --role` on that route takes the role's declared fallback.
+lanes on. While it holds, `start --role` skips that route in the role's chain.
 
 A wait or watch sets one when a lane fails and the very error that failed it is a quota
 error of its harness: Pi's structured message on Rex (its program status `error`), or the
@@ -384,18 +391,24 @@ Codex's "■ You've hit your usage limit", Claude's "You've hit your limit" / "U
 reached"); never the lane's own words, never `status`. It holds until the reset time the
 message gives ("Resets in 34h46m5s", "Try again in ~42 min"), within 5 min..35 days, else
 for its class: a usage window 5 h (LANE_QUOTA_HOURS), a monthly allowance 24 h, a key out of
-credits (402) until `quota clear`. A role's declared fallback with its own marker is
-skipped too: the start stops (--fallback starts it anyway, with a warning). `quota` lists
-each marker's source (wait or watch, structured or screen) and the exact line. That outcome
-then names the
-recovery: close the lane, start it again with --role R --fallback and the same --cwd,
---machine, and resend its existing brief (none when it already ran on that
-fallback or its role declares none); nothing restarts a lane by itself.
+credits (402) until `quota clear`. Every entry of a chain is skipped on its own marker;
+--route N starts a marked entry anyway, with a warning. `quota` lists each marker's source
+(wait or watch, structured or screen) and the exact line. That outcome then names the
+recovery: close the lane, start it again with --role R and the same --cwd, --machine
+(its walk skips the marked route), and resend its existing brief (none when it ran on its
+chain's last entry or its role declares one route); nothing restarts a lane by itself.
 
 `quota mark <role|key> [--hours N | --until TIME | --until-cleared]` sets one by hand (a
 role: its primary route; for Herdr, whose Pi reports no structured error): --hours up to
 840 (35 days; default LANE_QUOTA_HOURS, 5), --until an ISO time, --until-cleared until
 `quota clear [<role|key>]`, which removes one or all.""",
+    "route": """`route [ROLE]` shows this machine's route chains (every role in the routing table, or
+ROLE's), read-only: each entry with its billing verdict (subscription, metered and allowed,
+or refused with the reason), its active quota marker and whether a start now could take
+it, then the entry `start --role` would take now, or why it would stop (every entry
+marked, or the first unmarked one refused by billing). Logins are not checked: a start
+still skips an entry whose login check answers "logged out". --json prints the same as
+JSON. Markers are this machine's: on a coordinator, they hold for its --machine starts.""",
     "prune": """`prune` removes this machine's released lane directories: only with release
 evidence for a lane that ran here (<lane>.released, written when a confirmed,
 generation-stamped lane is released by `close` here; a lane another machine
@@ -445,8 +458,8 @@ Rex host or Herdr machine first) the lane runs on that machine, in that machine'
 own `lane`: the command is forwarded there over SSH (`lane forwarded`, one
 interface number: a machine with another refuses before anything and names the
 machine to sync), its words and its local files (--task, --file, put's source)
-in one JSON line on stdin. The role is resolved here (its route, quota markers
-and declared fallback), never there; billing, login, --cwd (a path there), the
+in one JSON line on stdin. The role is resolved here (its route chain and the
+quota markers), never there; billing, login, --cwd (a path there), the
 load admission and the same-origin trust are checked there, against this
 machine's trust decision and that machine's billing settings. The lane opens in
 the session or workspace there labeled like yours (created without focus when

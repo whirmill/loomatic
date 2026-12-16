@@ -19,7 +19,7 @@ from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
 from .errors import LaneError
 from .jobs import Job, ProcessListing, own_job
 from .processes import running_wait
-from .results import fallback_text, lane_result
+from .results import lane_result, route_of, route_text
 from .scope import is_child
 from .state import digest, lane_records, last_line, read_json, sent_marker, state_path, use_record
 from .texts import engine
@@ -131,7 +131,7 @@ def status(args: argparse.Namespace) -> int:
         busy = [slot for slot in (heavy[label] or {}).get("slots") or [] if slot.get("busy")]
         rows.append({"lane": name, "machine": label or None, "pane_id": pane, "kind": record.get("kind"),
                      "branch": record.get("branch"),  # recorded by a --wt-branch start: no multiplexer call
-                     "role": record.get("role"), "fallback": record.get("fallback"),  # the route start took
+                     "role": record.get("role"), "route": route_of(record),  # the chain entry start took
                      # its place in the tree: 1 a root's lane, its coordinator lane's + 1 below (`parent`); none: 1
                      "depth": depth if type(depth := record.get("depth")) is int else 1,
                      "parent": record.get("parent"),
@@ -187,8 +187,8 @@ def status(args: argparse.Namespace) -> int:
             print(f"  parent: {row['parent']} (depth {row['depth']})")
         if row["branch"]:
             print(f"  branch: {row['branch']}")
-        if isinstance(row["fallback"], dict):
-            print(f"  route: {fallback_text(row['role'], row['fallback'])}")
+        if isinstance(row["route"], dict):
+            print(f"  route: {route_text(row['role'], row['route'])}")
         if row["result_file"]:
             print(f"  result: {row['result_file']}: {row['result']}")
         if row["told"]:
@@ -352,8 +352,8 @@ def event_line(row: dict) -> str:
         parts.append(f"pane {row.get('pane')} {row.get('kind') or ''} in {row.get('cwd')}".replace("  ", " "))
         if row.get("machine"):
             parts.append(f"on {row['machine']}")
-        if isinstance(row.get("fallback"), dict):
-            parts.append(fallback_text(row.get("role"), row["fallback"]))
+        if (route := route_of(row)) is not None:
+            parts.append(route_text(row.get("role"), route))
     elif ev == "failed" and isinstance(row.get("quota"), dict):
         parts.append(repr(row.get("line") or ""))
         spent = row["quota"]
