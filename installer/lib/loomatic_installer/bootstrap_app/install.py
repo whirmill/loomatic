@@ -22,6 +22,7 @@ import colab_llm
 import loomatic_paths
 
 from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, dedupe, sync_order
+from .profiles import missing_manual_steps
 from .npm import RETIRED_NODE_COMMANDS, RETIRED_NODE_PATHS
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
@@ -302,6 +303,14 @@ class InstallMixin:
             )
         return items
 
+    def report_manual_steps(self) -> None:
+        """One line per manual prerequisite of the profile this home lacks (profiles.missing_manual_steps)."""
+        if self.profile is None:
+            return
+        for step in missing_manual_steps(self.profile, self.home):
+            self.runner.log(f"Manual step: {step.name} is not installed ({', '.join(step.commands)} in ~/.local/bin "
+                            f"or on PATH); see {step.step}")
+
     def print_next_steps(self, selected_components: set[str]) -> None:
         steps: list[str] = []
         if "zsh" in selected_components:
@@ -321,7 +330,9 @@ class InstallMixin:
             steps.append(f"Choose {MUX_BACKEND_MEANING}: mux backend set rex|herdr (or install --mux-backend; "
                          f"{MUX_BACKEND_LINUX}). There is no built-in one: until then, outside a session, lane start, "
                          "mux-job run, mux-service start and mux-layout stop with this hint")
-        if "zsh" in selected_components:
+        if "bash-login" in selected_components:
+            steps.append("Log in again: ~/.bash_profile starts zsh for interactive login shells")
+        elif "zsh" in selected_components:
             steps.append('If your login shell is not zsh yet, run: chsh -s "$(command -v zsh)"')
             steps.append("Open a new zsh session or run: exec zsh")
 
@@ -428,6 +439,7 @@ class InstallMixin:
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
+        self.report_manual_steps()
         self.report_pending_sudo()  # last, so it is the line a post-merge summary shows
         self.report_pending_packages()
 
@@ -450,8 +462,6 @@ class InstallMixin:
             required = self.component_dependencies(selected_components)
             dependencies = dedupe([*dependencies, *required])
             selected_dependencies.update(required)
-        if "zsh" in selected_components and not skip_dependency_install:
-            selected_dependencies.add("antigen")
         # A selected dependency may install its prerequisites even when they
         # were not explicitly selected. Preflight only that reachable set.
         pending = list(selected_dependencies)
@@ -488,6 +498,9 @@ class InstallMixin:
             # The package lists after the manifest's dependencies (uv among them), before any configuration is written.
             self.install_package_lists(selected_components)
             self._run_components -= set(self.withheld_components)  # it brings none of its optional skills yet
+        elif not deps_only and self.profile is not None and not self.profile.package_steps:
+            self.runner.log(f"Profile {self.profile.name}: no package step runs (no dependency install, package list, "
+                            "fetch or root command); a missing manual prerequisite is named with its step")
         elif not deps_only:
             self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
                             f"{EXPLICIT_INSTALL}")
@@ -521,8 +534,8 @@ class InstallMixin:
             self.report_skipped_local_pi_dependencies()
 
         if "zsh" in selected_components:
-            # Antigen is an external installer effect (a configuration-only run only reports it).
-            self.install_antigen()
+            # Antigen is a manual prerequisite: every run checks it and names its command when it is missing.
+            self.check_antigen()
             self.clear_zsh_runtime_artifacts()
         self.ensure_local_templates(selected_components)
         self.print_next_steps(selected_components)

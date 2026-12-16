@@ -140,7 +140,8 @@ gate runs once, where it can:
   `[verify] FLAKY` line. Its `forge-task finish` closes the stage's issues and
   runs the `[post_merge]` sync on the saved machines; when the promotion
   changes a package list (`[post_merge.packages]`), it prints the explicit
-  install command for each machine it synced, which the owner runs there.
+  install command for each machine it synced, which the owner runs there. A machine whose install record names
+  the access-only profile is skipped by name (`[post_merge.skip]`; [Profiles](bootstrap.md#profiles)).
 - `nightly` runs every unit on macOS and Ubuntu nightly and on demand
   (`workflow_dispatch`).
 - After each promotion merges, the runtime probes run on `main`: `python3

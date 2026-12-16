@@ -170,12 +170,6 @@ class DependenciesMixin:
             adopt = ["--adopt"] if installer_config.get("adopt") else []
             self.runner.run(["brew", "install", "--cask", *adopt, installer_config["package"]])
             return
-        if method == "download-file":
-            self.install_downloaded_file(
-                url=self.download_url_for_host(installer_config),
-                target_path=installer_config["target"],
-            )
-            return
         if method == "archive-release":
             binary_path = installer_config.get("binary_path")
             if not binary_path:

@@ -283,9 +283,12 @@ class PythonPinMixin:
                 return str(python)
             rejected.append(str(python))
         if getattr(self, "skip_dependency_install", False):
+            profile = getattr(self, "profile", None)
+            how = (f"the {profile.name} profile installs none" if profile is not None and not profile.package_steps
+                   else f"an explicit install puts it there: {EXPLICIT_INSTALL}")
             return self.pin_fallback(f"{'[dry-run] ' if self.runner.dry_run else ''}{CONFIGURATION_ONLY} CPython {pin} "
-                                     f"({PYTHON_PIN_FILE}) is not in {where} and is not installed; an explicit install "
-                                     f"puts it there: {EXPLICIT_INSTALL}", warn=False, rejected=rejected)
+                                     f"({PYTHON_PIN_FILE}) is not in {where} and is not installed; {how}", warn=False,
+                                     rejected=rejected)
         uv = self.uv_executable()
         command = [uv or "uv", "python", "install", pin, "--install-dir", str(install_dir), "--no-bin", "--no-config",
                    "--no-cache", *(["--reinstall"] if rejected else [])]

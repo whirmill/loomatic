@@ -9,7 +9,6 @@ from loomatic_paths import STATE
 
 NON_PACKAGE = {
     "archive-release",
-    "download-file",
 }
 FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
 MANAGED_METHODS = {"archive-release"}
@@ -21,10 +20,6 @@ PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
 
 def _is_digest(value: object) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value.lower())
-
-
-def _is_commit(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 40 and all(char in "0123456789abcdef" for char in value.lower())
 
 
 def _installer_urls(installer: dict[str, Any]) -> list[str]:
@@ -202,8 +197,6 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 continue
             if any(marker in url for marker in FLOATING_URL_MARKERS for url in urls):
                 issues.append(f"{prefix} uses a floating download URL")
-            if installer.get("method") == "download-file" and not _is_commit(installer.get("revision")):
-                issues.append(f"{prefix}.revision must be an immutable commit SHA")
             digest = installer.get("sha256")
             if isinstance(digest, str):
                 if len(urls) != 1 or not _is_digest(digest):

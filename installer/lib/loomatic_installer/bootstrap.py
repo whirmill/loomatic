@@ -30,6 +30,7 @@ from typing import Any
 from bootstrap_app import BootstrapApp
 from bootstrap_app.dependencies import PENDING_EXIT
 from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
+from bootstrap_app.profiles import DEFAULT_PROFILE, PROFILES, RECORD_KEY, Profile, load_profile
 from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
     CUSTOM_KINDS,
     INSTALL_RECORD,
@@ -62,8 +63,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                          help="Configuration only: sync the files of the machine's selection (without --components, "
                               "the pinned selection or the defaults, every installed opt-in component and the "
                               "remembered overlay's selection) and run no package effect (no dependency install, "
-                              "pinned CPython, antigen download or npm ci); each skipped one is named with the "
+                              "pinned CPython or npm ci); each skipped one is named with the "
                               "explicit command that runs it.")
+    install.add_argument("--profile", metavar="NAME",
+                         help=f"The install profile ({PROFILES}/NAME.toml), recorded in the install record so later "
+                              "installs without --profile reapply it (default: the recorded one, else full). full: "
+                              "every component, the platform defaults. access-only: a home-only host without root, "
+                              "the zsh configuration started from ~/.bash_profile and nothing else (no package step, "
+                              "fetch or root command); zsh, antigen, Rex and Herdr are manual steps (docs/bootstrap.md).")
     install.add_argument("--deps-only", action="store_true", help="Install dependencies only.")
     install.add_argument("--dry-run", action="store_true",
                          help="Log planned actions; planning still reads local files and can run commands. "
@@ -256,6 +263,65 @@ def select_pinning(app: BootstrapApp, args: argparse.Namespace, packages_raw: st
         raise BootstrapError("--pin-selection needs --components LIST (the selection it pins)")
 
 
+def install_exit(app: BootstrapApp) -> int:
+    """An install's exit: PENDING_EXIT when package-manager steps were left for an interactive run (synced otherwise,
+    but not complete; forge-task reports it as pending), else 0."""
+    return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
+
+
+def select_profile(app: BootstrapApp, profile_arg: str | None, repo_root: Path, manifest: dict[str, Any]) -> Profile:
+    """This install's profile: --profile NAME, else the install record's, else full. Every refusal happens here,
+    before anything is written; a given but empty NAME is refused as unknown, never read as no --profile."""
+    recorded = app.read_install_record().get(RECORD_KEY)
+    recorded = recorded if isinstance(recorded, str) and recorded else None
+    given = profile_arg is not None
+    name = profile_arg if given else recorded or DEFAULT_PROFILE
+    try:
+        profile = load_profile(repo_root, name, manifest)
+    except ValueError as error:
+        hint = "" if given else f" (recorded in {app.install_record_path()}; pass --profile NAME)"
+        raise BootstrapError(f"profile: {error}{hint}") from error
+    if given and recorded and recorded != name:
+        app.runner.log(f"Profile: {name} (was {recorded})")
+    elif name != DEFAULT_PROFILE:
+        app.runner.log(f"Profile: {name}{'' if given else ' (the install record names it; --profile full leaves it)'}")
+    app.profile = profile
+    return profile
+
+
+def restricted_install(app: BootstrapApp, args: argparse.Namespace, profile: Profile) -> int:
+    """An install under a profile that lists its components (access-only): exactly those, or the --components subset
+    of them; no dependency, overlay, pinned selection or mux backend (each refused before anything is written), and
+    no package step when the profile has none."""
+    assert profile.components is not None
+    refused = [flag for flag, given in (
+        ("--deps-only", args.deps_only), ("--dependencies", bool(split_selector(args.dependencies or knob_value("DEPENDENCIES") or ""))),
+        ("--pin-selection", args.pin_selection), ("--unpin-selection", args.unpin_selection),
+        ("--mux-backend", bool(args.mux_backend)), ("--overlay", bool(args.overlay) and args.overlay != "none"),
+        ("--overlay-machine", bool(args.overlay_machine))) if given]
+    if refused:
+        raise BootstrapError(f"the {profile.name} profile syncs only {', '.join(profile.components)}: "
+                             f"{', '.join(refused)} is not available with it")
+    if app.read_install_record().get("overlay") and args.overlay != "none":
+        raise BootstrapError(f"the {profile.name} profile applies no overlay, and the install record remembers one: "
+                             "pass --overlay none to forget it")
+    if args.overlay == "none":
+        app.overlay_record = {}
+    packages_raw = args.packages or knob_value("PACKAGES")
+    components = list(profile.components)
+    if split_selector(packages_raw or ""):
+        components = app.resolve_components(packages_raw)
+        if outside := [name for name in components if name not in profile.components]:
+            raise BootstrapError(f"the {profile.name} profile syncs only {', '.join(profile.components)}, not "
+                                 f"{', '.join(outside)}")
+    if outside := [name for name in app.implied_components(components) if name not in profile.components]:
+        raise BootstrapError(f"the {profile.name} profile's components imply {', '.join(outside)}, outside it")
+    app.apply_install(components=components, dependencies=[],
+                      skip_dependency_install=args.skip_dependency_install or not profile.package_steps,
+                      deps_only=False)
+    return install_exit(app)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     repo_root = Path(__file__).resolve().parents[3]
@@ -320,6 +386,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "deps" and args.deps_command == "install":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
+        if (profile := select_profile(app, None, repo_root, manifest)).restricted:
+            raise BootstrapError(f"the {profile.name} profile installs no dependency (docs/bootstrap.md, "
+                                 "\"access-only (a no-root Linux host)\")")
         dependency_raw = args.dependencies or knob_value("DEPENDENCIES")
         dependencies = app.resolve_dependencies(dependency_raw, no_components="deps install installs no component")
         app.apply_install(
@@ -328,9 +397,11 @@ def main(argv: list[str] | None = None) -> int:
             skip_dependency_install=False,
             deps_only=True,
         )
-        return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
+        return install_exit(app)
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
+    if select_profile(app, args.profile, repo_root, manifest).restricted:
+        return restricted_install(app, args, app.profile)
     select_overlay(app, args)
     packages_raw = args.packages or knob_value("PACKAGES")
     dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
@@ -409,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         deps_only=args.deps_only,
     )
     # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
-    return PENDING_EXIT if app.pending_sudo or app.pending_packages else 0
+    return install_exit(app)
 
 
 if __name__ == "__main__":
