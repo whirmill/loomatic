@@ -263,9 +263,10 @@ from mux_job import core
 class Store:
     def update(self, *args, **changes):
         return None
-class Backend:
+class Core:  # the runner's JobCore: its records, no provider call
     store = Store()
-runner = core.Runner(Backend(), "size", "token", [sys.executable, "-c", sys.argv[3]])
+    provider = None
+runner = core.Runner(Core(), "size", "token", [sys.executable, "-c", sys.argv[3]])
 log = core.Log(Path(sys.argv[2]), 1e6)
 code = runner.execute(log)
 log.close()
@@ -280,8 +281,9 @@ from mux_job import core
 class Store:
     def update(self, *args, **changes):
         return None
-class Backend:
+class Core:  # the runner's JobCore: its records, no provider call
     store = Store()
+    provider = None
 # A loaded machine: the runner is not scheduled before the job wrote and exited.
 real_select = core.select.select
 def late_select(*args):
@@ -295,7 +297,7 @@ for run in range(int(sys.argv[3])):
     late = [True]
     path = Path(sys.argv[2]) / f"{run}.log"
     log = core.Log(path, 1e6)
-    code = core.Runner(Backend(), "quick", "token", ["sh", "-c", "echo one; echo two >&2; echo three"]).execute(log)
+    code = core.Runner(Core(), "quick", "token", ["sh", "-c", "echo one; echo two >&2; echo three"]).execute(log)
     log.close()
     if code or path.read_text() != "one\\ntwo\\nthree\\n":
         lost.append((run, code, path.read_text()))
@@ -367,10 +369,11 @@ class RunnerTerminalTest(unittest.TestCase):
             "    from mux_job import core\n"
             "    class Store:\n"
             "        def update(self, *args, **changes): return None\n"
-            "    class Backend:\n"
+            "    class Core:\n"
             "        store = Store()\n"
+            "        provider = None\n"
             "    lg = core.Log(log_path, 100000)\n"
-            "    rc = core.Runner(Backend(), 'stdin', 'token', [sys.executable, '-c', job_code]).execute(lg)\n"
+            "    rc = core.Runner(Core(), 'stdin', 'token', [sys.executable, '-c', job_code]).execute(lg)\n"
             "    lg.close()\n"
             "    os._exit(rc)\n"
             "deadline = time.monotonic() + 10\n"
@@ -417,10 +420,11 @@ class RunnerTerminalTest(unittest.TestCase):
             "        if 'job_pgid' in changes:\n"
             "            pgid_path.write_text(str(changes['job_pgid']))\n"
             "        return None\n"
-            "class Backend:\n"
+            "class Core:\n"
             "    store = Store()\n"
+            "    provider = None\n"
             "lg = core.Log(Path(sys.argv[2]), 8192)\n"
-            "rc = core.Runner(Backend(), 'flood', 'token', ['sh', '-c', 'yes & sleep 0.1; exit 0']).execute(lg)\n"
+            "rc = core.Runner(Core(), 'flood', 'token', ['sh', '-c', 'yes & sleep 0.1; exit 0']).execute(lg)\n"
             "lg.close()\n"
             "sys.exit(rc)\n"
         )
@@ -633,8 +637,10 @@ class RexJobTest(unittest.TestCase):
                      f"XDG_STATE_HOME={self.state_home}", "MUX_JOB_POLL_S=0.05", "MUX_JOB_CLOSE_DELAY_S=0"):
             self.assertIn(flag, options)
         token = self.record("build")["token"]
-        self.assertEqual(command, [sys.executable, "-B", str(JOB), "runner", "build", "--token", token, "--",
-                                   "sh", "-c", "echo compiling; echo 'secret=hunter2' >&2; echo ok"])
+        # Only the runner, as on Herdr: it reads the command from the record (no arguments in a process listing).
+        self.assertEqual(command, [sys.executable, "-B", str(JOB), "runner", "build", "--token", token])
+        self.assertEqual(self.record("build")["command"],
+                         ["sh", "-c", "echo compiling; echo 'secret=hunter2' >&2; echo ok"])
         waited = self.wait("build")
         text = result.read_text()
         self.assertEqual(waited.stdout.rstrip("\n"), text.rstrip("\n"))
@@ -1192,7 +1198,7 @@ class RexJobTest(unittest.TestCase):
     def test_wait_log_is_private(self) -> None:
         # A failed codex queue logs to wait.log, 0600 like the other state files.
         code = (f"import os, sys; os.umask(0o022); sys.path.insert(0, {str(LIB)!r}); from mux_rex import job; "
-                "job.JobCore(job.Rex()).wake_codex('thread-1', 'outcome')")
+                "job.job_core().wake_codex('thread-1', 'outcome')")
         subprocess.run([sys.executable, "-B", "-c", code], env=self.env(PATH="/nonexistent"), check=True, timeout=60)
         wait_log = self.state_home / "mux-job/rex/wait.log"
         self.assertIn("codex queue --thread thread-1 failed", wait_log.read_text())
@@ -1203,7 +1209,7 @@ class RexJobTest(unittest.TestCase):
         # terminal, and wait.log keeps it either way.
         import fcntl
         code = (f"import sys; sys.path.insert(0, {str(LIB)!r}); from mux_rex import job; "
-                "job.JobCore(job.Rex()).wake_codex('thread-1', 'outcome line')")
+                "job.job_core().wake_codex('thread-1', 'outcome line')")
         spool = self.state_home / "lane/notices.jsonl"
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
@@ -1226,7 +1232,7 @@ class RexJobTest(unittest.TestCase):
                                                                                       "failed"), 2)
 
     def test_a_detaching_wait_remembers_the_rex_terminal_and_its_anchor_before_it_forks(self) -> None:
-        # The wiring of Backend.before_detach in mux-job wait (the detach itself is stubbed),
+        # The wiring of provider.prepare_notify in mux-job wait (the detach itself is stubbed),
         # and no REX_BLOCK, or Herdr nested in the Rex block, remembers no terminal.
         self.run_job("quick", "true")
         code = (f"import json, os, sys; sys.path.insert(0, {str(LIB)!r}); import mux_shared; "
@@ -1273,11 +1279,12 @@ class RexJobTest(unittest.TestCase):
         rows = json.loads(self.cli("status", "cross", "--json", REX_SESSION=SESSION).stdout)["jobs"]
         self.assertIs(rows[0]["window_open"], True)
         probe = (f"import json, sys; sys.path.insert(0, {str(LIB)!r}); from mux_rex import job; "
-                 f"before = job.block_open({block!r}); "
-                 f"captured = job.rex('capture', '-b', {block!r}, '--trim', '--unwrap'); "
-                 f"ws = job.Rex().default_workspace(); "
-                 f"job.close_block({block!r}); "
-                 f"after = job.block_open({block!r}); "
+                 f"rex = job.job_core().provider; "
+                 f"before = rex.pane_alive({block!r}); "
+                 f"captured = rex.capture({block!r}); "
+                 f"ws = rex.own_workspace(); "
+                 f"rex.close_pane({block!r}); "
+                 f"after = rex.pane_alive({block!r}); "
                  f"print(json.dumps({{'before': before, 'captured': captured, 'ws': ws, 'after': after}}))")
         done = subprocess.run([sys.executable, "-B", "-c", probe], env=self.env(REX_SESSION=SESSION),
                               capture_output=True, text=True, check=True, timeout=30)

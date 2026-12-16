@@ -1,4 +1,4 @@
-"""Rex backend of mux-job: a one-shot background shell job in its own owned Rex window (docs/mux.md, "mux-job").
+"""mux-job on the Rex provider: a one-shot background shell job in its own owned Rex window (docs/mux.md, "mux-job").
 
   mux-job run <name> [--cwd DIR] [--keep-open] [--notify] [--workspace SESSION] -- <command>...
   mux-job wait <name>... [--timeout-min N] [--foreground | --thread ID]
@@ -63,121 +63,27 @@ State: ${XDG_STATE_HOME:-~/.local/state}/mux-job/rex/ (0700): <name>.json, <name
 """
 from __future__ import annotations
 
-import contextlib
-import os
 import sys
 from pathlib import Path
 
 if __package__ in (None, ""):  # run as a file: the window's runner
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import mux_shared  # noqa: E402
 from mux_job import core  # noqa: E402
 from mux_job.core import JobCore, JobError, Record, summarize  # noqa: E402,F401  (JobCore, summarize: for tests)
-from mux_rex import client  # noqa: E402
-from mux_rex.service import program_status  # noqa: E402
 
-APP = "mux-job"
 SELF = Path(__file__).resolve()
-StateFileWatcher = core.StateFileWatcher  # the wait's watcher, shared with the Herdr backend (for the tests)
-REX = client.Client(("MUX_JOB_REX",), "rex not found: install Rex, or set MUX_JOB_REX to its CLI", JobError)
-rex_bin = REX.binary
-rex = REX.run  # explicit block-targeted calls strip REX_BLOCK/REX_SESSION; `whoami` keeps them (keep_scope)
-rex_json = REX.json
-block_open = REX.block_open
-osc9 = mux_shared.osc9  # every OSC 9 notification is mux_shared's
+StateFileWatcher = core.StateFileWatcher  # the wait's watcher, shared with the Herdr provider (for the tests)
+osc9 = core.mux_shared.osc9  # every OSC 9 notification is mux_shared's
 
 
-def close_block(block: str | None) -> None:
-    if block and block_open(block):
-        with contextlib.suppress(JobError):
-            rex("block", "close", block)
-
-
-class Rex(core.Backend):
-    name = "rex"
-    place = "window"
-    workspace_metavar = "SESSION"
-    pane_env = "REX_BLOCK"
-    knob_prefixes = ("MUX_JOB_",)
-    runner_file = SELF
-    doc = __doc__ or ""
-
-    def default_workspace(self) -> str:
-        if not os.environ.get("REX_BLOCK"):
-            raise JobError("not in a Rex terminal (REX_BLOCK is unset): pass --workspace SESSION")
-        try:
-            session = rex_json("whoami", "--json").get("session_id")
-        except JobError as error:
-            raise JobError(f"cannot tell your Rex session ({error}); pass --workspace SESSION") from None
-        if not session:
-            raise JobError("cannot tell your Rex session (rex whoami names none); pass --workspace SESSION")
-        return str(session)
-
-    def stray(self, workspace: str, name: str) -> str | None:
-        windows = rex_json("window", "ls", "-s", workspace, "--json", "--short=false").get("windows") or []
-        stray = next((str(row.get("window_id")) for row in windows if row.get("label") == f"job-{name}"), None)
-        if not stray:
-            return None
-        return (f"window {stray} is labeled job-{name} but {core.PROG} has no record of it (left over or started by "
-                f"hand); read it (rex capture -w {stray} -s {workspace}) and close it yourself, then run again")
-
-    def launch(self, name: str, token: str, workspace: str, cwd: Path, runner: list[str]) -> Record:
-        flags = ["--env", f"MUX_JOB_REX={rex_bin()}"]
-        for key, value in self.runner_env().items():
-            flags += ["--env", f"{key}={value}"]
-        created = rex_json("window", "new", "-s", workspace, f"job-{name}", "-c", str(cwd), "--focus=false",
-                           "--interactive", "--json", *flags, "--", *runner)
-        block = str((created.get("block_ids") or [""])[0])
-        if not block:
-            raise JobError("rex window new returned no block")
-        return {"session_id": workspace, "block_id": block, "window_id": str(created.get("window_id") or "")}
-
-    def ids(self, data: Record) -> Record:
-        return {key: data.get(key) for key in ("block_id", "window_id", "session_id")}
-
-    def handle(self, data: Record) -> str | None:
-        return data.get("block_id")
-
-    def is_open(self, data: Record) -> bool:
-        return block_open(data.get("block_id"))
-
-    def close(self, data: Record) -> None:
-        close_block(data.get("block_id"))
-
-    def where(self, data: Record) -> str:
-        return (f"window job-{data.get('name')} ({data.get('window_id')}, block {data.get('block_id')}, "
-                f"session {data.get('session_id')})")
-
-    def pane_open(self, pane: str) -> bool:
-        return block_open(pane)
-
-    def runner_ids(self) -> Record:
-        block = os.environ.get("REX_BLOCK")
-        return {"block_id": block} if block else {}
-
-    def report(self, name: str, state: str, msg: str = "") -> None:
-        sys.stdout.write(program_status(state, msg, APP))
-        sys.stdout.flush()
-
-    def notify_terminal(self, name: str, state: str, msg: str) -> None:
-        sys.stdout.write(osc9(msg))
-        sys.stdout.flush()
-
-    def notice(self, title: str, body: str) -> None:
-        # Rex has no notification call: OSC 9 on the caller's terminal (remembered before the wait detached). With no
-        # terminal to take it, wake_codex's wait.log keeps it (the retired lane guard's spool is gone).
-        mux_shared.terminal_notice(f"{title}: {body}")
-
-    def before_detach(self) -> None:
-        mux_shared.remember_terminal()
-
-    def close_own(self, data: Record) -> None:
-        close_block(os.environ.get("REX_BLOCK"))
+def job_core() -> JobCore:
+    """mux-job on the Rex provider (mux_rex.provider: a window per job, OSC 7501 and OSC 9 notices)."""
+    return JobCore(core.provider("rex"), __doc__ or "", SELF)
 
 
 def main(argv: list[str]) -> int:
-    return JobCore(Rex()).main(argv)
+    return job_core().main(argv)
 
 
 if __name__ == "__main__":

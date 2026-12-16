@@ -1,14 +1,17 @@
-"""mux-job's backend-neutral core: records, the runner, wait, status, log, stop, clean, prune (docs/mux.md, mux-job).
+"""mux-job's provider-neutral core: records, the runner, wait, status, log, stop, clean, prune (docs/mux.md, mux-job).
 
-A backend (mux_rex/job.py on Rex, mux_herdr/job.py on Herdr) says where a job runs (a Rex window, a Herdr
-tab), how it is opened, checked and closed, how the runner reports its state, and which event stream wakes a
-wait; everything else is here, the same on both: the CLI and its subcommands, the state layout
+It runs over a provider (mux_provider.Provider: Rex or Herdr), the one interface to the multiplexer: the job's
+window or tab is the provider's open_pane (labeled job-<name>), checked with locate and pane_alive, closed with
+close_pane; the runner reports with sidebar_status and notify, and a native difference is a capability (Rex's
+program status in the sidebar: there an end notifies only with --notify, elsewhere always). Everything else is here,
+the same on both: the CLI and its subcommands, the state layout
 (${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/, 0700: <name>.json, <name>.log, <name>.result), the
 result file (`RESULT: done` / `RESULT: BLOCKED exit N`), auto-close at the end (failed jobs too, after the
 error report), the stop and teardown rules, the owner each record keeps (lane, generation, pane), the
 lane-scoped clean and overwrite guard, the expiry (prune), and the lane-guard behaviour (a job is not a lane).
-The backend module runs JobCore(<its Backend>()).main(argv), so the backend is the core's own, never a module
-global; the job's runner is that backend module run as a file.
+The entry modules (mux_rex/job.py, mux_herdr/job.py: herdr-job) run JobCore(<their provider>, doc, runner file)
+.main(argv), so the provider is the core's own, never a module global; the job's runner is that entry module run as
+a file, and reads its command from the record.
 """
 from __future__ import annotations
 
@@ -30,9 +33,13 @@ import time
 from pathlib import Path
 from typing import Any, ClassVar
 
+import mux_provider
 import mux_shared
+from mux_provider import Provider
+from mux_shared import Capability
 
 PROG = "mux-job"
+SOURCE = "loomatic:mux-job"  # who reports a job's status (Rex's program status app: mux-job)
 NAME = re.compile(r"[a-z][a-z0-9-]{0,27}")
 # STOP_S: SIGTERM's grace before SIGKILL; KILL_S: how long `stop` then waits for the group to go; STOP_RECORD_S: how
 # long it waits after the close for the runner to record the end.
@@ -62,12 +69,24 @@ class JobError(Exception):
         self.status = status
 
 
+def job_error(message: str, code: str | None = None) -> JobError:
+    """The provider's error factory: a JobError with the multiplexer's code (mux_provider.code_of)."""
+    error = JobError(message)
+    error.code = code  # type: ignore[attr-defined]
+    return error
+
+
+def provider(name: str) -> Provider:
+    """mux-job's provider `name` (its seam: MUX_JOB_REX, MUX_JOB_HERDR), raising JobError."""
+    return mux_provider.provider(name, "mux-job", job_error)
+
+
 STAT_POLL_S = mux_shared.WATCH_POLL_S  # Linux (and forced stat-poll) interval for watching local state files
 WAIT_STAT_POLL_ENV = "MUX_JOB_WAIT_STAT_POLL"  # set to "1" to force stat-poll mode (e.g. testing on macOS)
 
 
 class EventStream:
-    """A backend's event stream as a wake-up for `wait`: next() is True on an event about one of the keys (the
+    """A wake-up for `wait`: next() is True on an event about one of the keys (the
     jobs' window or pane IDs), False at the timeout, None once the stream ended."""
 
     OPEN: ClassVar[list[EventStream]] = []  # the streams a signal ending the wait must close (os._exit skips `finally`)
@@ -110,121 +129,40 @@ class StateFileWatcher(EventStream):
         self._watch.close()
 
 
-class Backend:
-    """Where a job runs. Subclasses set the attributes and implement the methods."""
+# Knobs: MUX_JOB_* on both providers ---------------------------------------------------------
 
-    name = ""  # rex | herdr: the state subdirectory and the record's `backend`
-    place = "window"  # what a job runs in, in messages: window (Rex) or tab (Herdr)
-    workspace_metavar = "SESSION"
-    pane_env = ""  # the caller's terminal ID, recorded as the job's owner pane: REX_BLOCK (Rex), HERDR_PANE_ID (Herdr)
-    knob_prefixes: tuple[str, ...] = ("MUX_JOB_",)  # the first set wins
-    runner_file: Path = Path()
-    doc = ""
+KNOB_PREFIX = "MUX_JOB_"
 
-    @property
-    def capabilities(self) -> frozenset[mux_shared.Capability]:
-        """This backend's capabilities (mux_shared.CAPABILITIES, docs/mux.md's table)."""
-        return mux_shared.backend_capabilities(self.name)
 
-    def default_workspace(self) -> str:
-        raise NotImplementedError
+def knob(name: str) -> float:
+    value = os.environ.get(f"{KNOB_PREFIX}{name}")
+    if value:
+        try:
+            return float(value)
+        except ValueError:
+            raise JobError(f"{KNOB_PREFIX}{name}={value!r} is not a number") from None
+    return KNOBS[name]
 
-    def find_workspace(self, target: str) -> str:
-        """The workspace --workspace names (Herdr: an ID or a label, as its tab needs an ID); Rex takes either."""
-        return target
 
-    def stray(self, workspace: str, name: str) -> str | None:
-        """A refusal when something labeled job-<name> is open that no record owns."""
-        raise NotImplementedError
+def switch(name: str) -> str | None:
+    """A non-numeric setting, e.g. AUTO_PRUNE."""
+    return os.environ.get(f"{KNOB_PREFIX}{name}") or None
 
-    def launch(self, name: str, token: str, workspace: str, cwd: Path, runner: list[str]) -> Record:
-        """Open the job's window or tab running `runner`; the IDs to record (handle() reads them back)."""
-        raise NotImplementedError
 
-    def ids(self, data: Record) -> Record:
-        """The record's IDs for `status --json`."""
-        raise NotImplementedError
+def knob_env() -> dict[str, str]:
+    """The knobs set here, for the runner's environment."""
+    return {f"{KNOB_PREFIX}{name}": f"{knob(name):g}" for name in KNOBS if os.environ.get(f"{KNOB_PREFIX}{name}")}
 
-    def handle(self, data: Record) -> str | None:
-        """The ID of the job's terminal (Rex block, Herdr pane) that open checks, close and events use."""
-        raise NotImplementedError
 
-    def is_open(self, data: Record) -> bool:
-        """Whether the job's window or tab is open; JobError when it cannot tell."""
-        raise NotImplementedError
+def runner_env() -> dict[str, str]:
+    """What the runner's environment needs from here: the state directory and the knobs set."""
+    env = {"XDG_STATE_HOME": os.environ["XDG_STATE_HOME"]} if os.environ.get("XDG_STATE_HOME") else {}
+    return {**env, **knob_env()}
 
-    def close(self, data: Record) -> None:
-        """Close the job's window or tab when open; never fails the caller."""
-        raise NotImplementedError
 
-    def where(self, data: Record) -> str:
-        """`window job-<name> (window W, block B, session S)` or its Herdr equivalent."""
-        raise NotImplementedError
-
-    def pane_open(self, pane: str) -> bool:
-        """Whether a terminal (the owner pane: a Rex block, a Herdr pane) still exists; JobError when it cannot
-        tell."""
-        raise NotImplementedError
-
-    def runner_ids(self) -> Record:
-        """In the runner: its own IDs from its environment, recorded when it starts."""
-        return {}
-
-    def report(self, name: str, state: str, msg: str = "") -> None:
-        """In the runner: working, done, error or clear, shown by the multiplexer (status, notification)."""
-        raise NotImplementedError
-
-    def notify_terminal(self, name: str, state: str, msg: str) -> None:
-        """In the runner: direct terminal notification for a `--notify` job (Rex: OSC 9)."""
-
-    def close_own(self, data: Record) -> None:
-        """In the runner: close its own window or tab."""
-        raise NotImplementedError
-
-    def events_for(self, names: list[str]) -> EventStream | None:
-        """What wakes a wait on `names`: the jobs' own records changing (StateFileWatcher, the same on both
-        backends: no multiplexer connection); a window or tab closed before its runner wrote is the wait's
-        EVENT_BACKSTOP_S check."""
-        return StateFileWatcher(self.store.private_dir(), names)
-
-    def notice(self, title: str, body: str) -> None:
-        """Tell the user something nobody else will (a Codex thread a wait could not wake): Rex shows an OSC 9
-        notification on the caller's terminal, Herdr a notification."""
-
-    def before_detach(self) -> None:
-        """In a wait about to detach: keep what a notice from the detached process needs (Rex: the caller's
-        terminal)."""
-
-    @property
-    def store(self) -> Store:
-        """This backend's records and files."""
-        return Store(self.name)
-
-    # Knobs: MUX_JOB_* on both backends ---------------------------------------------------------
-
-    def knob(self, name: str) -> float:
-        for prefix in self.knob_prefixes:
-            value = os.environ.get(f"{prefix}{name}")
-            if value:
-                try:
-                    return float(value)
-                except ValueError:
-                    raise JobError(f"{prefix}{name}={value!r} is not a number") from None
-        return KNOBS[name]
-
-    def switch(self, name: str) -> str | None:
-        """A non-numeric setting under the backend's prefixes (the first set wins), e.g. AUTO_PRUNE."""
-        return next((value for prefix in self.knob_prefixes if (value := os.environ.get(f"{prefix}{name}"))), None)
-
-    def knob_env(self) -> dict[str, str]:
-        """The knobs set here, for the runner's environment (under the backend's first prefix)."""
-        return {f"{self.knob_prefixes[0]}{name}": f"{self.knob(name):g}" for name in KNOBS
-                if any(os.environ.get(f"{prefix}{name}") for prefix in self.knob_prefixes)}
-
-    def runner_env(self) -> dict[str, str]:
-        """What the runner's environment needs from here: the state directory and the knobs set."""
-        env = {"XDG_STATE_HOME": os.environ["XDG_STATE_HOME"]} if os.environ.get("XDG_STATE_HOME") else {}
-        return {**env, **self.knob_env()}
+def label_of(name: object) -> str:
+    """The job's window or tab (and pane) label."""
+    return f"job-{name}"
 
 
 def clock(at: float) -> str:
@@ -349,7 +287,7 @@ def summarize(command: list[str]) -> str:
 # Records and files --------------------------------------------------------------------------
 
 class Store:
-    """A backend's records and files: ${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/ (0700)."""
+    """A provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/mux-job/<provider>/ (0700)."""
 
     def __init__(self, backend: str) -> None:
         self.backend = backend
@@ -631,9 +569,10 @@ def give_terminal(pgid: int) -> bool:
 
 
 class Runner:
-    def __init__(self, backend: Backend, name: str, token: str, command: list[str]) -> None:
-        self.backend, self.store = backend, backend.store
+    def __init__(self, core: JobCore, name: str, token: str, command: list[str]) -> None:
+        self.core, self.provider, self.store = core, core.provider, core.store
         self.name, self.token, self.command = name, token, command
+        self.ids: Record = {}  # the record's IDs and this runner's own (provider.own_ids)
         self.child: subprocess.Popen[bytes] | None = None
         self.hung_up = False
         self.summary = summarize(command)
@@ -643,16 +582,27 @@ class Runner:
         sys.stdout.flush()
 
     def report(self, state: str, msg: str = "") -> None:
+        """The job's state beside its pane (sidebar_status): Rex's program status message, or the title that
+        stands for the pane where the status takes its label's place (job-<name>: ..., no log hint)."""
+        title = f"{label_of(self.name)}{msg.split('. Log:')[0][len(self.name):]}" if msg else ""
         with contextlib.suppress(JobError, OSError):
-            self.backend.report(self.name, state, msg)
+            self.provider.sidebar_status(self.ids, label_of(self.name), SOURCE, state, msg, title=title)
 
-    def notify_terminal(self, state: str, msg: str) -> None:
+    def alert(self, state: str, msg: str, asked: bool) -> None:
+        """The end, as a notification: with --notify, or always where the sidebar shows no program's status (the
+        program-status capability: only Rex's notifies an end by itself)."""
+        if not asked and mux_provider.has(self.provider, Capability.PROGRAM_STATUS):
+            return
+        title = f"Job {self.name} {'done' if state == 'done' else 'failed'}"
         with contextlib.suppress(JobError, OSError):
-            self.backend.notify_terminal(self.name, state, msg)
+            self.provider.notify(title, msg, sound="done" if state == "done" else "request", here=True)
 
     def close_own(self, data: Record) -> None:
+        """Close its own window or tab, verified as any close is (a moved pane has a new ID)."""
         with contextlib.suppress(JobError, OSError):
-            self.backend.close_own(data)
+            found = self.provider.locate({**data, **self.provider.own_ids()}, label_of(self.name))
+            if found:
+                self.provider.close_pane(str(found[self.provider.id_keys[0]]))
 
     def signal_job(self, signum: int) -> None:
         child = self.child
@@ -669,7 +619,7 @@ class Runner:
         signal.signal(signal.SIGTERM, lambda signum, _: self.signal_job(signum))
         # Ctrl-C is the job's: it decides how to end. A handler, not SIG_IGN, which the job would inherit.
         signal.signal(signal.SIGINT, lambda *_: None)
-        ids = self.backend.runner_ids()
+        ids = self.provider.own_ids()
         began = time.time()
         with self.store.locked():
             data = self.store.read_record(self.name)
@@ -680,7 +630,8 @@ class Runner:
         if not data or data.get("token") != self.token:
             self.say("no record of this run (a newer run replaced it, or it was cleaned); not running it")
             return 1
-        if not self.command:  # Herdr types only the runner: the command comes from the record
+        self.ids = {**data, **ids}
+        if not self.command:  # the launch passes only the runner: the command comes from the record
             self.command = [str(word) for word in data.get("command") or []]
             self.summary = summarize(self.command)
         if data.get("stopping_at"):
@@ -692,7 +643,7 @@ class Runner:
         if not self.command:
             self.say("its record holds no command; not running it")
             return 2
-        log = Log(self.store.path_of(self.name, ".log"), self.backend.knob("LOG_MAX_BYTES"))
+        log = Log(self.store.path_of(self.name, ".log"), knob("LOG_MAX_BYTES"))
         self.lane_markers(data)
         self.report("working", f"{self.name}: {self.summary} running since {hhmmss(began)}")
         self.say(f"running {self.summary} since {hhmmss(began)}; log {self.store.path_of(self.name, '.log')}")
@@ -821,7 +772,7 @@ class Runner:
         stopped = bool(mine and data and data.get("stopping_at"))
         state = "stopped" if stopped else "gone" if self.hung_up else "done" if code == 0 else "failed"
         lines = self.store.log_tail(self.name, RESULT_LINES)
-        why = {"stopped": f"stopped by {PROG} stop", "gone": f"its {self.backend.place} was closed (hangup)"}.get(state)
+        why = {"stopped": f"stopped by {PROG} stop", "gone": f"its {self.provider.place} was closed (hangup)"}.get(state)
         text = [f"{PROG} {self.name}: exit {code} after {seconds(ended - began)} ({self.summary})" + (f"; {why}" if why else ""),
                 f"started {clock(began)}, ended {clock(ended)}; cwd {data.get('cwd') if data else os.getcwd()}",
                 f"log: {self.store.path_of(self.name, '.log')} ({PROG} log {self.name})"]
@@ -849,26 +800,24 @@ class Runner:
         if state == "done":
             msg = f"{self.name}: {self.summary} finished at {when} (exit 0, {seconds(ended - began)})"
             self.report("done", msg)
-            if notify_user:
-                self.notify_terminal("done", msg)
+            self.alert("done", msg, notify_user)
         elif not stopped:
             msg = (f"{self.name}: {self.summary} failed at {when} (exit {code}, {seconds(ended - began)}). "
                    f"Log: {PROG} log {self.name}")
             self.report("error", msg)
-            if notify_user:
-                self.notify_terminal("error", msg)
+            self.alert("error", msg, notify_user)
         if self.hung_up or stopped or not mine:
             return code
         assert data is not None
         if not data.get("keep_open"):
             # A failed job closes too, after its error report: the log and result stay on disk.
             stays = "the log and result stay" if code == 0 else f"the log and result stay: {PROG} log {self.name}"
-            self.say(f"exit {code} after {seconds(ended - began)}; closing this {self.backend.place} ({stays})")
+            self.say(f"exit {code} after {seconds(ended - began)}; closing this {self.provider.place} ({stays})")
             # The multiplexer records the done or error report before it goes.
-            time.sleep(self.backend.knob("CLOSE_DELAY_S"))
+            time.sleep(knob("CLOSE_DELAY_S"))
             self.close_own(data)
             return code
-        self.say(f"exit {code} after {seconds(ended - began)}; this {self.backend.place} stays open (--keep-open; "
+        self.say(f"exit {code} after {seconds(ended - began)}; this {self.provider.place} stays open (--keep-open; "
                  f"close it: {PROG} clean {self.name})")
         self.store.update(self.name, self.token, shell_pid=os.getpid())
         shell = os.environ.get("SHELL") or "/bin/zsh"
@@ -882,8 +831,8 @@ class Runner:
 
 # Helpers of wait, stop and prune ----------------------------------------------------------
 
-# The asynchronous-list check and the detach: mux_shared's, one copy with the lane engine's (a Rex job remembers the
-# caller's terminal in Backend.before_detach).
+# The asynchronous-list check and the detach: mux_shared's, one copy with the lane engine's (a wait about to detach
+# keeps what its notices need first: provider.prepare_notify).
 async_list = mux_shared.async_list
 detach = mux_shared.detach
 
@@ -904,26 +853,72 @@ def ago(at: float, now: float) -> str:
     return f"{value / 86400:.1f} d" if value >= 86400 else seconds(value)
 
 
-# The operations, over one backend -----------------------------------------------------------
+# The operations, over one provider ----------------------------------------------------------
 
 class JobCore:
-    """mux-job over `backend`: the backend module runs JobCore(<its backend>()).main(argv)."""
+    """mux-job over `provider`: an entry module runs JobCore(<its provider>, its doc, itself).main(argv)."""
 
-    def __init__(self, backend: Backend) -> None:
-        self.backend = backend
-        self.store = backend.store
+    def __init__(self, provider: Provider, doc: str = "", runner_file: Path | None = None) -> None:
+        self.provider = provider
+        self.doc = doc or __doc__ or ""
+        self.runner_file = runner_file or Path(__file__).resolve()
+        self.store = Store(provider.name)
+
+    knob = staticmethod(knob)
+
+    # the job's window or tab ----------------------------------------------------------------
+
+    def handle(self, data: Record) -> str | None:
+        """The ID of the job's terminal (Rex block, Herdr pane) that open checks and closes use."""
+        value = data.get(self.provider.id_keys[0])
+        return str(value) if value else None
+
+    def locate(self, data: Record) -> Record | None:
+        """The job's window or tab where it is now (provider.locate: a moved one is followed, and its new IDs
+        recorded); None when it is gone; JobError when the provider cannot tell."""
+        if not self.handle(data):
+            return None
+        found = self.provider.locate(data, label_of(data.get("name")))
+        if found is not None:
+            moved = {key: found.get(key) for key in self.provider.id_keys if found.get(key) != data.get(key)}
+            if moved:
+                if data.get("token"):
+                    with contextlib.suppress(OSError):
+                        self.store.update(str(data.get("name")), str(data.get("token")), **moved)
+                data.update(moved)
+        return found
+
+    def close(self, data: Record) -> None:
+        """Close the job's window or tab when open; never fails the caller."""
+        with contextlib.suppress(JobError):
+            found = self.locate(data)
+            if found:
+                self.provider.close_pane(str(found[self.provider.id_keys[0]]))
+
+    def where(self, data: Record) -> str:
+        return self.provider.where(label_of(data.get("name")), data)
+
+    def stray(self, workspace: str, name: str) -> str | None:
+        """A refusal when something labeled job-<name> is open that no record owns."""
+        label = label_of(name)
+        rows = [row for row in self.provider.list_panes(workspace) if row.label == label]
+        if not rows:
+            return None
+        subject, reading = self.provider.read_hint(rows[0], workspace)
+        return (f"{subject} is labeled {label} but {PROG} has no record of it (left over or started by hand); "
+                f"read it ({reading}) and close it yourself, then run again")
 
     # run ----------------------------------------------------------------------------------
 
     def is_open(self, data: Record) -> bool:
-        return bool(self.backend.handle(data)) and self.backend.is_open(data)
+        return self.locate(data) is not None
 
     def window_gone(self, data: Record) -> bool:
         """A job that never got a runner and whose window or tab closed (it failed to start, or was closed)."""
-        if data.get("runner_pid") or not self.backend.handle(data):
+        if data.get("runner_pid") or not self.handle(data):
             return False
         try:
-            return not self.backend.is_open(data)
+            return not self.is_open(data)
         except JobError:
             return False
 
@@ -934,7 +929,7 @@ class JobCore:
         nothing."""
         lane = mux_shared.lane_var() or (mux_shared.UNNAMED_LANE if mux_shared.in_lane_env() else "")
         fields = {"owner_lane": lane, "owner_generation": mux_shared.lane_var("_GENERATION") if lane else None,
-                  "owner_pane": os.environ.get(self.backend.pane_env) if self.backend.pane_env else None}
+                  "owner_pane": os.environ.get(self.provider.pane_env) if self.provider.pane_env else None}
         return {key: value for key, value in fields.items() if value}
 
     def owner_of(self, data: Record, panes: dict[str, bool | None] | None = None) -> tuple[str, str | None]:
@@ -950,7 +945,7 @@ class JobCore:
             panes = {} if panes is None else panes
             if pane not in panes:
                 try:
-                    panes[pane] = self.backend.pane_open(str(pane))
+                    panes[pane] = self.provider.pane_alive(str(pane))
                 except JobError:
                     panes[pane] = None
             if panes[pane] is None:
@@ -968,9 +963,9 @@ class JobCore:
                 return candidate
         return f"{name[:20].rstrip('-')}-{secrets.token_hex(3)}"
 
-    def runner_argv(self, name: str, token: str, command: list[str]) -> list[str]:
-        """The runner's command line; without `command` it runs the one its record holds."""
-        return [sys.executable, "-B", str(self.backend.runner_file), "runner", name, "--token", token,
+    def runner_argv(self, name: str, token: str, command: list[str] | None = None) -> list[str]:
+        """The runner's command line; without `command` (the launch's) it runs the one its record holds."""
+        return [sys.executable, "-B", str(self.runner_file), "runner", name, "--token", token,
                 *(["--", *command] if command else [])]
 
     def run(self, args: argparse.Namespace) -> int:
@@ -978,7 +973,8 @@ class JobCore:
         cwd = Path(args.cwd).expanduser().resolve() if args.cwd else Path.cwd()
         if not cwd.is_dir():
             raise JobError(f"--cwd {cwd} is not a directory")
-        workspace = self.backend.find_workspace(args.workspace) if args.workspace else self.backend.default_workspace()
+        workspace = (self.provider.resolve_workspace(args.workspace) if args.workspace
+                     else self.provider.own_workspace())
         token = secrets.token_hex(4)
         summary = summarize(args.command)
         replaced = ""
@@ -988,7 +984,7 @@ class JobCore:
             if old:
                 state = state_of(old)
                 if state not in FINAL and not self.window_gone(old):
-                    raise JobError(f"{name} is still {state} ({self.backend.where(old)}); wait for it "
+                    raise JobError(f"{name} is still {state} ({self.where(old)}); wait for it "
                                    f"({PROG} wait {name}) or stop it ({PROG} stop {name})")
                 owner = other_live_lane(old)
                 if owner:
@@ -997,22 +993,25 @@ class JobCore:
                                    f"this run does not replace them. Use a different name, for example "
                                    f"{self.free_name(name)}")
                 if self.is_open(old):
-                    self.backend.close(old)
-                    replaced = f" (closed the {self.backend.place} of its previous run, {state})"
+                    self.close(old)
+                    replaced = f" (closed the {self.provider.place} of its previous run, {state})"
                 self.store.remove_files(name)
-            refusal = self.backend.stray(workspace, name)
+            refusal = self.stray(workspace, name)
             if refusal:
                 raise JobError(refusal)
-            data: Record = {"backend": self.backend.name, "name": name, "token": token, "cwd": str(cwd),
+            data: Record = {"backend": self.provider.name, "name": name, "token": token, "cwd": str(cwd),
                             "command": args.command, "summary": summary, "keep_open": bool(args.keep_open),
                             "notify": bool(args.notify), "created_at": time.time(), "state": "starting",
                             "log": str(self.store.path_of(name, ".log")),
                             "result": str(self.store.path_of(name, ".result")), **self.owner_fields()}
             self.store.write_record(name, data)
             # The log exists (empty, 0600) from now on.
-            Log(self.store.path_of(name, ".log"), self.backend.knob("LOG_MAX_BYTES")).close()
+            Log(self.store.path_of(name, ".log"), knob("LOG_MAX_BYTES")).close()
         try:
-            ids = self.backend.launch(name, token, workspace, cwd, self.runner_argv(name, token, args.command))
+            # Only the runner: it reads the command from the record (no length limit on a line Herdr types, and
+            # no arguments in a process listing or the shell's history).
+            ids = self.provider.open_pane(workspace, label_of(name), cwd, self.runner_argv(name, token),
+                                          {**self.provider.child_env(), **runner_env()})
         except JobError:
             with self.store.locked():
                 current = self.store.read_record(name)
@@ -1020,7 +1019,7 @@ class JobCore:
                     self.store.remove_files(name)
             raise
         data = self.store.update(name, token, **ids) or {**data, **ids}
-        print(f"started job {name}: {summary} in {self.backend.where(data)}{replaced}\n"
+        print(f"started job {name}: {summary} in {self.where(data)}{replaced}\n"
               f"log: {self.store.path_of(name, '.log')}\nresult: {self.store.path_of(name, '.result')}\n"
               f"wait: {PROG} wait {name} (--foreground in a shell; Pi: job_wait); status: {PROG} status {name}; "
               f"stop: {PROG} stop {name}")
@@ -1050,17 +1049,19 @@ class JobCore:
         if data["state"] != "gone" or result.exists():
             with contextlib.suppress(OSError):
                 return result.read_text().rstrip("\n")
-        return (f"{PROG} {name}: its {self.backend.place} closed or its runner died before it finished, so it left "
+        return (f"{PROG} {name}: its {self.provider.place} closed or its runner died before it finished, so it left "
                 f"no result (state gone). Log: {self.store.path_of(name, '.log')} ({PROG} log {name}); run it again "
                 f"if needed.\n"
                 f"RESULT: BLOCKED gone")
 
     def wait_for(self, names: list[str], minutes: float) -> str:
         deadline = time.monotonic() + minutes * 60
-        poll = self.backend.knob("POLL_S")
+        poll = knob("POLL_S")
         events: EventStream | None = None
         with contextlib.suppress(OSError, JobError):
-            events = self.backend.events_for(names)
+            # The jobs' own records wake it (the same on both providers: no multiplexer connection); a window or
+            # tab closed before its runner wrote is the EVENT_BACKSTOP_S check.
+            events = StateFileWatcher(self.store.private_dir(), names)
         try:
             while True:
                 found = self.finished_now(names)
@@ -1079,8 +1080,8 @@ class JobCore:
                             f"({PROG} status; {PROG} log <name>), then wait again ({PROG} wait {' '.join(names)}) or "
                             f"stop ({PROG} stop <name>); never drop it.")
                 if events is not None:
-                    keys = ({str(self.backend.handle(data)) for name in names
-                             if (data := self.store.read_record(name)) and self.backend.handle(data)}
+                    keys = ({str(self.handle(data)) for name in names
+                             if (data := self.store.read_record(name)) and self.handle(data)}
                             if events.needs_keys else set())
                     got = events.next(keys, min(left, EVENT_BACKSTOP_S if (keys or not events.needs_keys) else poll))
                     if got is None:
@@ -1093,7 +1094,7 @@ class JobCore:
                 events.close()
 
     def wake_codex(self, thread: str, message: str) -> None:
-        """codex queue the outcome; when that fails, tell the user (the backend's notice) and log it."""
+        """codex queue the outcome; when that fails, tell the user (the provider's notify) and log it."""
         note = ""
         try:
             done = subprocess.run(["codex", "queue", "--thread", thread, "--message", message], capture_output=True,
@@ -1105,7 +1106,7 @@ class JobCore:
             note = str(error)
         title = f"{PROG} wait could not wake Codex thread {thread}"
         with contextlib.suppress(JobError, OSError):
-            self.backend.notice(title, message)
+            self.provider.notify(title, message, sound="request")
         log = self.store.private_dir() / "wait.log"
         with contextlib.suppress(OSError), os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600),
                                                      "a") as handle:
@@ -1146,7 +1147,7 @@ class JobCore:
                 signal.signal(signum, stopped)
             print(self.wait_for(names, args.timeout_min), flush=True)
             return 0
-        self.backend.before_detach()
+        self.provider.prepare_notify()
         if not detach():
             print(f"armed: {PROG} wait {' '.join(names)} wakes Codex thread {args.thread} within {args.timeout_min:g} "
                   f"min (codex queue: a Codex on the shared app-server only; in embedded Codex use --foreground)")
@@ -1170,7 +1171,8 @@ class JobCore:
         row: Record = {"name": name, "state": state, "summary": data.get("summary"), "exit_code": data.get("exit_code"),
                        "started_at": started, "ended_at": data.get("ended_at"),
                        "duration_s": data.get("duration_s") if state in FINAL else round(now - started, 3),
-                       "window_open": window, **self.backend.ids(data), "cwd": data.get("cwd"),
+                       "window_open": window, **{key: data.get(key) for key in self.provider.id_keys},
+                       "cwd": data.get("cwd"),
                        "keep_open": data.get("keep_open"),
                        "log": str(self.store.path_of(name, ".log")), "result": str(self.store.path_of(name, ".result"))
                        if self.store.path_of(name, ".result").exists() else None}
@@ -1194,7 +1196,7 @@ class JobCore:
         for row in rows:
             detail = f"exit {row['exit_code']}, " if row["exit_code"] is not None else ""
             detail += seconds(float(row["duration_s"] or 0))
-            place = self.backend.place
+            place = self.provider.place
             window = {True: f"{place} open", False: f"{place} closed", None: f"{place} unknown"}[row["window_open"]]
             hint = f"wait: {PROG} wait {row['name']}" if row["state"] not in FINAL else f"log: {PROG} log {row['name']}"
             owner = f"owner {row['owner']}" + (f" ({row['owner_state']})"
@@ -1215,7 +1217,7 @@ class JobCore:
         for signum in (signal.SIGTERM, signal.SIGKILL):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pgid, signum)
-            deadline = time.monotonic() + self.backend.knob("STOP_S" if signum == signal.SIGTERM else "KILL_S")
+            deadline = time.monotonic() + knob("STOP_S" if signum == signal.SIGTERM else "KILL_S")
             while time.monotonic() < deadline:
                 if state_of(self.store.read_record(name) or {}) in FINAL and not group_alive(pgid):
                     return
@@ -1235,16 +1237,16 @@ class JobCore:
                 continue
             state = state_of(data)
             if state in FINAL:
-                print(f"{name}: already {state}; nothing to stop ({PROG} clean {name} closes its {self.backend.place})")
+                print(f"{name}: already {state}; nothing to stop ({PROG} clean {name} closes its {self.provider.place})")
                 continue
             pgid = data.get("job_pgid")
             if pgid:
                 self.end_group(name, int(pgid))
             target = {**data, **(self.store.read_record(name) or {})}
-            if self.backend.handle(target):
-                self.backend.close(target)
+            if self.handle(target):
+                self.close(target)
             # A runner hung up by the close records the end itself: give it a moment, then read the record again.
-            deadline = time.monotonic() + self.backend.knob("STOP_RECORD_S")
+            deadline = time.monotonic() + knob("STOP_RECORD_S")
             while time.monotonic() < deadline:
                 current = self.store.read_record(name) or {}
                 if state_of(current) in FINAL or not current.get("runner_pid"):
@@ -1269,10 +1271,10 @@ class JobCore:
                                              f"{PROG} {name}: stopped by {PROG} stop before it recorded an end "
                                              f"({latest.get('summary')})\nRESULT: BLOCKED exit 143\n")
             latest = self.store.read_record(name) or {}
-            still = bool(self.backend.handle(target)) and self.backend.is_open(target)
+            still = bool(self.handle(target)) and self.is_open(target)
             code = latest.get("exit_code")
-            print(f"{name}: stopped (exit {143 if code is None else code}); {self.backend.place} "
-                  f"{'still open: ' + str(self.backend.handle(target)) if still else 'closed'}; "
+            print(f"{name}: stopped (exit {143 if code is None else code}); {self.provider.place} "
+                  f"{'still open: ' + str(self.handle(target)) if still else 'closed'}; "
                   f"log {self.store.path_of(name, '.log')}")
             failed |= int(still)
         return failed
@@ -1302,9 +1304,9 @@ class JobCore:
                 continue
             was_open = self.is_open(data)
             if was_open:
-                self.backend.close(data)
+                self.close(data)
             if self.is_open(data):
-                print(f"{name}: {self.backend.where(data)} is still open")
+                print(f"{name}: {self.where(data)} is still open")
                 failed = 1
                 continue
             removed = []
@@ -1313,7 +1315,7 @@ class JobCore:
                     current = self.store.read_record(name)
                     if current and current.get("token") == data.get("token"):
                         removed = self.store.remove_files(name)
-            print(f"{name}: {state}; " + (f"{self.backend.place} closed" if was_open else f"no {self.backend.place}") +
+            print(f"{name}: {state}; " + (f"{self.provider.place} closed" if was_open else f"no {self.provider.place}") +
                   (f"; removed {', '.join(removed)}" if removed else "; files kept"))
         if others:
             print(f"left {len(others)} job{'s' if len(others) != 1 else ''} of other owners alone (inside lane "
@@ -1327,9 +1329,9 @@ class JobCore:
         finished (done first) while the records exceed PRUNE_MAX_JOBS or their files PRUNE_MAX_BYTES. Never a running
         job, never an open --keep-open window, never one whose window it cannot check."""
         now = time.time()
-        limits = {"done": self.backend.knob("PRUNE_DONE_H") * 3600}
-        other_limit = self.backend.knob("PRUNE_FAILED_D") * 86400
-        max_jobs, max_bytes = self.backend.knob("PRUNE_MAX_JOBS"), self.backend.knob("PRUNE_MAX_BYTES")
+        limits = {"done": knob("PRUNE_DONE_H") * 3600}
+        other_limit = knob("PRUNE_FAILED_D") * 86400
+        max_jobs, max_bytes = knob("PRUNE_MAX_JOBS"), knob("PRUNE_MAX_BYTES")
         rows: list[tuple[str, Record, str, float, int]] = []  # name, record, state, ended, bytes
         count = size = 0
         for name in self.store.all_names():
@@ -1367,13 +1369,13 @@ class JobCore:
         for (name, data, state, ended, _), why, was_open in chosen:
             what = f"{name}: {state}, ended {ago(ended, now)} ago ({why})"
             if dry_run:
-                print(f"{what}; would remove" + (f" and close its {self.backend.place}" if was_open else ""))
+                print(f"{what}; would remove" + (f" and close its {self.provider.place}" if was_open else ""))
                 continue
             if was_open:
-                self.backend.close(data)
+                self.close(data)
                 if self.is_open(data):
                     if not auto:
-                        print(f"{what}; {self.backend.where(data)} is still open: kept")
+                        print(f"{what}; {self.where(data)} is still open: kept")
                     continue
             with self.store.locked():
                 current = self.store.read_record(name)
@@ -1387,15 +1389,15 @@ class JobCore:
                 print(f"{PROG}: pruned {len(pruned)} expired job{'s' if len(pruned) != 1 else ''} "
                       f"({', '.join(pruned)}; {PROG} prune --dry-run shows what is next)", file=sys.stderr)
         elif not chosen:
-            print(f"nothing to prune (done jobs go after {self.backend.knob('PRUNE_DONE_H'):g} h, failed, stopped or "
-                  f"gone ones after {self.backend.knob('PRUNE_FAILED_D'):g} days, the oldest finished past "
+            print(f"nothing to prune (done jobs go after {knob('PRUNE_DONE_H'):g} h, failed, stopped or "
+                  f"gone ones after {knob('PRUNE_FAILED_D'):g} days, the oldest finished past "
                   f"{max_jobs:g} jobs or {max_bytes / 1024 ** 2:g} MiB)")
         return 0
 
     def auto_prune(self) -> None:
         """The automatic prune of run and clean: at most every PRUNE_EVERY_S, off with MUX_JOB_AUTO_PRUNE=0; it never
         fails its caller."""
-        if self.backend.switch("AUTO_PRUNE") == "0":
+        if switch("AUTO_PRUNE") == "0":
             return
         with contextlib.suppress(JobError, OSError):
             stamp = self.store.private_dir() / ".pruned"
@@ -1410,8 +1412,8 @@ class JobCore:
     # Entry point --------------------------------------------------------------------------
 
     def parser(self) -> argparse.ArgumentParser:
-        doc = self.backend.doc
-        place = self.backend.place
+        doc = self.doc
+        place = self.provider.place
         top = argparse.ArgumentParser(prog=PROG, description=doc.split("\n\n")[0], epilog=doc.split("\n\n", 1)[1],
                                       formatter_class=argparse.RawDescriptionHelpFormatter)
         commands = top.add_subparsers(dest="action", required=True, metavar="{run,wait,status,log,stop,clean,prune}")
@@ -1422,7 +1424,7 @@ class JobCore:
                            help=f"keep the {place} open at the end (a login shell), whatever the exit")
         begin.add_argument("--notify", action="store_true",
                            help="emit a terminal notification on finish or failure (OSC 9 on Rex)")
-        begin.add_argument("--workspace", metavar=self.backend.workspace_metavar, help=f"where to open the {place}")
+        begin.add_argument("--workspace", metavar=self.provider.workspace_metavar, help=f"where to open the {place}")
         waiting = commands.add_parser("wait", help="wait for the first of the jobs to finish")
         waiting.add_argument("names", nargs="+")
         waiting.add_argument("--timeout-min", type=float, default=60)
@@ -1460,12 +1462,12 @@ class JobCore:
         for name in [getattr(args, "name", None), *(getattr(args, "names", None) or [])]:
             if name is not None and not NAME.fullmatch(name):
                 top.error(f"{name!r}: a job name is lowercase kebab, at most 28 characters (the "
-                          f"{self.backend.place} is job-<name>)")
+                          f"{self.provider.place} is job-<name>)")
         try:
             if args.action == "run":
                 return self.run(args)
             if args.action == "runner":
-                return Runner(self.backend, args.name, args.token, args.command).run()
+                return Runner(self, args.name, args.token, args.command).run()
             if args.action == "wait":
                 return self.wait(args, top)
             if args.action == "status":
