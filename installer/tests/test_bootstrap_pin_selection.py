@@ -28,8 +28,9 @@ import skill_selection
 import bootstrap_app.install as bootstrap_install
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 # Pre-existing install record keys (installer/lib/loomatic_installer/bootstrap_app/selection.py; "commit" in a record an
 # earlier Loomatic wrote). Any pinned selection field recorded in installed.json lives outside these standard keys.
@@ -141,7 +142,7 @@ class PinSelectionTests(unittest.TestCase):
         stderr_buf = io.StringIO()
         with (
             mock.patch.dict(os.environ, clean_env, clear=True),
-            mock.patch.object(bootstrap, "__file__", str(self.repo / "installer/lib/loomatic_installer/bootstrap.py")),
+            mock.patch.object(bootstrap, "REPO_ROOT", self.repo),
             mock.patch.object(BootstrapApp, "doctor", return_value={"issues": []}),
             mock.patch.object(BootstrapApp, "install_dependency", autospec=True,
                               side_effect=lambda _self, name: installed_deps.append(name)),

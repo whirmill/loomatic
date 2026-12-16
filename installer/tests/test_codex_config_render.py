@@ -8,11 +8,13 @@ from pathlib import Path
 import tomllib
 import unittest
 
+from fixture_tree import fixture_repo
 from render_codex_config import MANAGED_MARKER, render_codex_config, restrict_project_skills
 
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    """The repository the renders read: the fixture repository (fixture_tree.py; never the checkout's, #228)."""
+    return fixture_repo()
 
 
 def fail(message: str) -> None:

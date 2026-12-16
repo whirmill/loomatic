@@ -18,8 +18,9 @@ from unittest.mock import patch
 from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest, parse_args
 from bootstrap_manifest import PINNED_COMPONENTS
 from loomatic_paths import INSTALL_RECORD
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}

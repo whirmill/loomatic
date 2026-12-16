@@ -14,8 +14,9 @@ from pathlib import Path
 import engram_config
 import worktrunk_config
 from bootstrap import BootstrapApp, BootstrapError
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 HERDR = {"type": "command", "command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10}
 CLAUDE_ASYNC_EVENTS = {"UserPromptSubmit", "Notification", "Stop"}

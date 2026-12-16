@@ -19,8 +19,9 @@ import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
 from harness_config import HOOK_PYTHON, hook_python_missing
 from render_contracts import render
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BASELINE = json.loads((REPO / antigravity_config.SETTINGS_SOURCE).read_text())
 HERDR = {"herdr": {"PreInvocation": [{"command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10,
@@ -76,7 +77,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
             settings, hooks = self.seed(home)
             (home / ".gemini/oauth_creds.json").write_text("{}")  # never read or touched
             self.install(self.app(home))
-            self.assertEqual((home / ".gemini/GEMINI.md").read_text(), render("antigravity"))
+            self.assertEqual((home / ".gemini/GEMINI.md").read_text(), render("antigravity", REPO / "contracts"))
             skill = home / ".gemini/config/skills/engram-memory/SKILL.md"
             self.assertEqual(skill.read_bytes(), (REPO / antigravity_config.SKILL_SOURCE).read_bytes())
             self.assertEqual((home / ".gemini/config/skills/forge-pr-workflow/scripts/forge_task.py").stat().st_mode & 0o777, 0o755)
@@ -163,13 +164,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
                                  [] if skip else [{"antigravity", "agent-shell"}])
                 self.assertEqual(app.package_selection(["antigravity"])["mise"], ["http:antigravity-cli", "aqua:max-sixty/worktrunk"])
                 self.assertEqual(app.implied_components(["antigravity"]), ["antigravity", "agent-shell"])
-
-    def test_self_update_opt_out_is_exported_by_the_managed_shell_env(self) -> None:
-        # antigravity.google/docs/cli/troubleshooting: set AGY_CLI_DISABLE_AUTO_UPDATE=true in the
-        # shell profile; agy has no settings.json key for it.
-        env = (REPO / "dotfiles/zsh/.config/zsh/env.zsh").read_text()
-        self.assertIn("\nexport AGY_CLI_DISABLE_AUTO_UPDATE=true\n", env)
-        self.assertNotIn("autoUpdate", json.dumps(BASELINE))
 
     def test_runtime_check_reads_a_synced_home_and_reports_drift(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

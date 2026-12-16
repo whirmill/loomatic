@@ -23,8 +23,9 @@ import claude_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
 from harness_config import HOOK_PYTHON
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BASELINE = claude_config.read_settings(REPO / "dotfiles/claude/.claude/settings.json")
 # The never-used Claude Code tools the baseline removes from every session's context, and the skills left

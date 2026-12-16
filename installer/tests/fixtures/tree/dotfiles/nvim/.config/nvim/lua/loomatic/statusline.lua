@@ -1,0 +1,2 @@
+-- A fixture module.
+return {}

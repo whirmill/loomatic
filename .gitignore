@@ -33,6 +33,9 @@ dotfiles/codex/.codex/state_*.sqlite*
 dotfiles/codex/.codex/tmp/
 dotfiles/codex/.codex/vendor_imports/
 dotfiles/codex/.codex/config.local.toml
+# The installer suites' fixture Codex sources (installer/tests/fixtures/tree, #228).
+!installer/tests/fixtures/tree/dotfiles/codex/.codex/
+!installer/tests/fixtures/tree/dotfiles/codex/.codex/**
 
 # Colab source-only allowlist: runtime must never enter the repository.
 tools/gpu/providers/colab/.ssh/

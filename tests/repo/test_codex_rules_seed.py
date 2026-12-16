@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Codex rules seed (~/.codex/rules/default.rules, written only when missing) allows read-mostly commands of
-the toolbelt and the forge only: no rule for one vendor account or service CLI a public user may not have."""
+the toolbelt and the forge only: no rule for one vendor account or service CLI a public user may not have. (Moved
+from installer/tests by #228: it reads the checkout's seed.)"""
 from __future__ import annotations
 
 import ast

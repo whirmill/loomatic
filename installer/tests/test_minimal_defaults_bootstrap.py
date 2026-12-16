@@ -27,8 +27,9 @@ from bootstrap_manifest import validate_manifest
 from bootstrap_platforms import BasePlatform, LinuxPlatform, MacOSPlatform
 from gate_python import system_path
 from loomatic_paths import INSTALL_RECORD
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST_PATH = REPO / "installer/manifest.toml"
 
 DEFAULT_COMPONENTS_WITH_REX = [
@@ -183,6 +184,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for item in patches:
                 stack.enter_context(item)
+            stack.enter_context(patch.object(bootstrap, "REPO_ROOT", REPO))
             stack.enter_context(contextlib.redirect_stdout(output))
             try:
                 rc = bootstrap.main(["install", "--yes", "--dry-run", "--home", str(home), *extra_args])
