@@ -1465,7 +1465,7 @@ what the suites need:
 | CPython 3.14 (uv-managed, SQLite 3.5x) | the tests; Ubuntu's Python 3.12 and SQLite 3.45 behave differently where tests pin behaviour (argparse, mimetypes, pathlib, WAL checkpoints) | `astral-sh/setup-uv` (uv 0.13.9, the bootstrap pin), `uv python install --default` (`.python-version`) |
 | pytest, pytest-xdist, ruff, the test kit | the runner and the lint | `uv sync --locked` (the `dev` group of `pyproject.toml`, `uv.lock`) |
 | Node 24.24.0 | the `.mjs` tests and the Pi extensions the suites load (TypeScript type stripping) | `actions/setup-node`, the version Pi is pinned to; `npm ci` for the Pi packages |
-| basedpyright 1.39.9 | `check_lane_types.py` and the mux conformance tests, which fail in CI without it (a workstation without it skips) | npm, the `npm:basedpyright` pin of `installer/mise.toml` and its `minimum_release_age` as `--before` (unit-mux's tools shard) |
+| basedpyright 1.39.9 | `check_lane_types.py` and the mux provider contract suite's typing cases, which fail in CI without it (a workstation without it skips) | npm, the `npm:basedpyright` pin of `installer/mise.toml` and its `minimum_release_age` as `--before` (unit-mux's tools shard) |
 | Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
 | zsh | the shell startup tests and the zsh-driven fakes (dotfiles, mux, installer, forge, gpu) | apt, with the `compaudit` permission fix; macOS: system zsh |
 | bash 4+, coreutils `timeout` | the kits' flows on macOS (nightly) | Homebrew |

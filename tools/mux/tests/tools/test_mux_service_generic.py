@@ -11,9 +11,9 @@ and exit lines, its respawn backoff, a Ctrl-C by hand, a hangup, a stop, the lan
 it, and how it tells the user by the program-status capability (a status report and an OSC 9 notice on a failure where
 the provider shows a program's status, a notification per transition where it does not).
 
-The subprocess suites of each provider (test_mux_rex_service, test_herdr_service: the hooks of a pane an older
-herdr-service started, test_mux_conformance_service) run it end to end; the providers' own primitives are the
-contract suite's (test_mux_provider_contract.py).
+The scenarios the retired subprocess suites (test_mux_rex_service, test_mux_conformance_service) ran once per
+provider run here once (#211); the providers' own primitives are the contract suite's (test_mux_provider_contract.py),
+and the hooks of a pane an older herdr-service started the Herdr provider's suite's (test_mux_herdr_provider.py).
 """
 from __future__ import annotations
 

@@ -337,13 +337,15 @@ Hermetic tests: `installer/tests/test_package_lists.py`.
 
 Run them with `uv run --locked pytest <files>`. `installer/tests/test_herdr_bootstrap.py`
 covers preferences, key bindings, backup, dry-run and runtime preservation without
-a live server or sound; `tools/mux/tests/tools/test_herdr_layout.py` checks the templates against
-a fake server that enforces Herdr's move rules; `tools/mux/tests/lane/test_lane_core.py` and
+a live server or sound; `tools/mux/tests/tools/test_mux_herdr_provider.py` checks the templates against
+a fake server that enforces Herdr's move rules (the commands over both providers: the provider contract suite's
+layout cases); `tools/mux/tests/lane/test_lane_core.py` and
 `tools/mux/tests/lane/test_lane_*.py` cover `lane`; `installer/tests/test_orchestration.py`
 the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
-and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins (laneguard's hook end to end also in
-`tools/mux/tests/tools/test_mux_herdr_provider.py`, its handler in `tools/mux/tests/lane/test_lane_guard.py`); `tools/mux/tests/tools/test_herdr_service.py`
-`herdr-service`; `tools/mux/tests/tools/test_mux_herdr_job.py` `herdr-job`; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
+and `tools/mux/tests/tools/test_mux_herdr_provider.py` the two plugins (laneguard's hook end to end, its handler in
+`tools/mux/tests/lane/test_lane_guard.py`) and `herdr-service` on the panes an older one started (the generic service
+in `tools/mux/tests/tools/test_mux_service_generic.py`); `tools/mux/tests/tools/test_mux_job_generic.py` `herdr-job`'s
+core and `tools/mux/tests/tools/test_mux_provider_contract.py` the Herdr provider's primitives; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
 `tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
 check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
 provider's live smoke, which replaced `check_herdr_runtime.py`, #211) checks the
