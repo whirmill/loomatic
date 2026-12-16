@@ -436,7 +436,8 @@ class OverlayTests(unittest.TestCase):
             common = load_overlay(self.overlay, self.home, env={}, catalog=catalog).selection
         except BootstrapError as error:
             self.fail(f"a retired dependency name was refused: {error}")
-        self.assertEqual((common.components, common.dependencies), (("extra",), ("tool",)))
+        # Its carriers are kept apart from the components the overlay lists (a command-line list leaves them out).
+        self.assertEqual((common.components, common.retired_components, common.dependencies), ((), ("extra",), ("tool",)))
         self.assertEqual(len(common.deprecations), 2, common.deprecations)
         self.assertIn("overlay: [selection] dependencies: 'old-tool' is no longer a dependency: the package lists "
                       "install it with the component extra", common.deprecations[0])
@@ -444,14 +445,21 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("'manual-tool' is no longer a dependency: it is a documented manual step now",
                       common.deprecations[1])
         box2 = load_overlay(self.overlay, self.home, machine="box2", env={}, catalog=catalog).selection
-        self.assertEqual(box2.components, ("extra", "kit", "other"))
+        self.assertEqual(box2.retired_components, ("extra", "kit", "other"))
         self.assertIn("[machines.box2.selection] dependencies: 'old-pair'", box2.deprecations[-1])
-        # Logged once each, on stderr, when the overlay is set.
+        # Logged once each, on stderr, when an install adds the overlay's selection.
         errors = io.StringIO()
         with quiet(), contextlib.redirect_stderr(errors):
-            self.app(manifest, dry_run=True).set_overlay(self.overlay, None)
+            app = self.app(manifest, dry_run=True)
+            app.set_overlay(self.overlay, None)
+            self.assertEqual(errors.getvalue(), "")
+            app.add_overlay_selection(["base"], ["git"], components_given=False, dependencies_given=False)
         self.assertEqual([line.split(": ", 2)[:2] for line in errors.getvalue().splitlines()],
                          [["[bootstrap] Deprecated", "overlay"]] * 2)
+        # A retired name listed twice is one retired name: one line, its carriers once.
+        self.manifest('[selection]\ndependencies = ["old-pair", "old-pair"]\n')
+        twice = load_overlay(self.overlay, self.home, env={}, catalog=catalog).selection
+        self.assertEqual((len(twice.deprecations), twice.retired_components), (1, ("kit", "other")))
         # A retired name only for dependencies, and any other unknown name still fails closed.
         for text, pattern in (('[selection]\ncomponents = ["old-tool"]\n', "components: unknown 'old-tool'"),
                               ('[selection]\ndependencies = ["old-tool", "nope"]\n', "dependencies: unknown 'nope'")):
@@ -466,13 +474,21 @@ class OverlayTests(unittest.TestCase):
         self.assertNotIn("retired.dependencies.pair is still a dependency or an alias", validate_manifest(manifest))
         self.manifest('[selection]\ndependencies = ["pair"]\n')
         selection = load_overlay(self.overlay, self.home, env={}, catalog=SelectionCatalog.of(manifest)).selection
-        self.assertEqual((selection.components, selection.dependencies), (("extra",), ("tool", "git")))
+        self.assertEqual((selection.retired_components, selection.dependencies), (("extra",), ("tool", "git")))
         self.assertEqual(len(selection.deprecations), 1, selection.deprecations)
         app = self.app(manifest, dry_run=True)
         with contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(app.resolve_dependencies("pair"), ["tool", "git"])
         self.assertEqual(app.retired_dependency_components, ["extra"])
         self.assertIn("--dependencies: 'pair'", errors.getvalue())
+        # A name given twice is one retired name (one line); none selects nothing, the carriers neither (no line).
+        for raw, expected, carriers, lines in (("pair,pair", ["tool", "git"], ["extra"], 1), ("pair,none", [], [], 0)):
+            with self.subTest(raw=raw):
+                app = self.app(manifest, dry_run=True)
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(app.resolve_dependencies(raw), expected)
+                self.assertEqual(app.retired_dependency_components, carriers)
+                self.assertEqual(len(errors.getvalue().splitlines()), lines, errors.getvalue())
         # Without carriers an alias key would only hide the alias: refused.
         self.assertIn("retired.dependencies.pair is still a dependency or an alias",
                       validate_manifest({**SELECTABLE, "retired": {"dependencies": {"pair": []}}}))
@@ -536,6 +552,46 @@ class OverlayTests(unittest.TestCase):
         app.overlay = None
         self.assertEqual(app.add_overlay_selection(["base"], ["git"], components_given=False,
                                                    dependencies_given=False), (["base"], ["git"]))
+
+    def test_a_command_line_list_leaves_out_the_components_of_the_overlays_retired_dependency_names(self) -> None:
+        # The carriers of a retired name come from the overlay's dependencies list: like the rest of the overlay's
+        # selection, --components or --dependencies (the command line) wins, and the deprecation line says so.
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"old-tool": ["extra"], "pair": ["other"],
+                                                               "manual-tool": []}}}
+        self.manifest('[selection]\ndependencies = ["old-tool", "pair", "manual-tool"]\n')
+        for components_given, dependencies_given, flag in ((False, True, "--dependencies (or LOOMATIC_DEPENDENCIES)"),
+                                                           (True, False, "--components (or LOOMATIC_PACKAGES)"),
+                                                           (True, True, "--components (or LOOMATIC_PACKAGES)"),
+                                                           (False, False, None)):
+            with self.subTest(components_given=components_given, dependencies_given=dependencies_given):
+                app = self.app(manifest, dry_run=True)
+                output, errors = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    app.set_overlay(self.overlay, None)
+                    components, dependencies = app.add_overlay_selection(
+                        ["base"], ["git"], components_given=components_given, dependencies_given=dependencies_given)
+                lines = errors.getvalue().splitlines()
+                self.assertEqual(len(lines), 3, lines)
+                self.assertIn("'manual-tool' is no longer a dependency: it is a documented manual step", lines[2])
+                if flag is None:
+                    self.assertEqual(components, ["base", "extra", "other"])
+                    self.assertIn("components extra, other added to the defaults", output.getvalue())
+                    self.assertIn("'old-tool' is no longer a dependency: the package lists install it with the "
+                                  "component extra", lines[0])
+                    self.assertIn("selected instead", lines[0])
+                    self.assertIn("selected alongside the alias's remaining members", lines[1])
+                    continue
+                self.assertEqual(components, ["base"])
+                self.assertEqual(dependencies, ["git", "tool"] if not dependencies_given else ["git"])
+                self.assertIn(f"components extra, other for its retired dependency names not added, {flag} chooses",
+                              output.getvalue())
+                for line in lines[:2]:
+                    self.assertNotIn("selected instead", line)
+                    self.assertNotIn("selected alongside", line)
+                    self.assertIn(f"; {flag} chooses this run's ", line)
+                    self.assertIn("so this run adds none of them for it", line)
+                self.assertIn("name extra in [selection] components and drop 'old-tool'", lines[0])
+                self.assertIn("name other in [selection] components too and keep 'pair'", lines[1])
 
     # The command line, with the real manifest
 

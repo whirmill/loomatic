@@ -538,7 +538,8 @@ from a `--components` list typed by hand:
   the former `kubernetes-azure` alias) is accepted in `dependencies`, and in
   `--dependencies`, with one `Deprecated:` line on stderr each: it selects the
   component that carries it now (`kubernetes-azure`), or nothing when it became
-  a manual step (`az-log-analytics`); name the component in `components`
+  a manual step (`az-log-analytics`), unless `--components` or `--dependencies`
+  chooses the run's selection; name the component in `components`
   instead. A label matching no `[machines.<label>]` table, whether it
   holds `files`, `selection` or both, is refused as for the files.
 - **When a selection change lands.** The remembered overlay is reread on every
@@ -864,7 +865,11 @@ dependency, an alias nor a retired name still fails closed. `preview` shows the 
 `deps install`, `install --deps-only`, `doctor` and `deps doctor` select no component: for a retired name they install
 or check nothing (only an alias's remaining members), and the line names the install command instead, for example
 `...; deps install installs no component, so nothing is selected for it; install it with installer/sync.py install
---yes --components kubernetes-azure`. A home whose install record lists every former dependency a
+--yes --components kubernetes-azure`. The command line wins over an overlay as everywhere else: with `--components` or
+`--dependencies` (or their environment knobs) given, the components an overlay's retired names select are not added,
+and their lines say so (`...; --dependencies (or LOOMATIC_DEPENDENCIES) chooses this run's dependencies, so this run
+adds none of them for it; ...`). A name given twice is one name (one line), and `none` among `--dependencies` selects
+nothing, a retired name's components included. A home whose install record lists every former dependency a
 component adopts (`adopts_dependencies`) counts as having that component, so its selection carries over.
 
 | Former name | Now selects |

@@ -1278,7 +1278,9 @@ class RetiredDependencyNameTests(unittest.TestCase):
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
             # full keeps its members (dependencies) and selects herdr, nvim and the toolkit; each opt-in tool its own
             # component.
-            self.assertEqual(plan.selection.components, ("herdr", "nvim", "toolkit", *self.FORMER[1:]))
+            # (Kept apart from the components the overlay lists, none here: a command-line list leaves them out.)
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             ((), ("herdr", "nvim", "toolkit", *self.FORMER[1:])))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
             errors = io.StringIO()
