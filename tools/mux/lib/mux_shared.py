@@ -1011,7 +1011,7 @@ class Seam:
 
 
 # The `lane` records live in the lane state directory whatever the backend (each start record names its backend),
-# and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (the LaneBackend Protocol).
+# and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (providers: mux_provider.LaneProvider).
 # mux-layout on Herdr talks to Herdr's socket (HERDR_SOCKET_PATH), not to a CLI.
 SEAMS: dict[str, dict[str, Seam]] = {
     "lane": {
