@@ -67,10 +67,6 @@ class ManagedEntriesRuleTests(unittest.TestCase):
                                       label=f"{harness} hooks")
         return kept, err.getvalue()
 
-    @staticmethod
-    def local_groups(groups: list[dict]) -> list[dict]:
-        return groups
-
     def test_every_managed_form_of_the_retired_script_goes(self) -> None:
         for harness in ("claude", "codex"):
             with self.subTest(harness=harness):
@@ -78,7 +74,7 @@ class ManagedEntriesRuleTests(unittest.TestCase):
                           {"matcher": "^Bash$", "hooks": [advice(self.home, harness)]}]
                 hooks, err = self.synced(harness, {"PreToolUse": groups})
                 self.assertNotIn("foreground_advice", json.dumps(hooks))
-                self.assertEqual(self.local_groups(hooks["PreToolUse"]), [LOCAL_BEFORE, LOCAL_AFTER])
+                self.assertEqual(hooks["PreToolUse"], [LOCAL_BEFORE, LOCAL_AFTER])
                 self.assertNotIn("foreground_advice", err)
 
     def test_unrelated_hooks_matchers_keys_and_order_stay(self) -> None:
@@ -88,7 +84,7 @@ class ManagedEntriesRuleTests(unittest.TestCase):
                          "hooks": [FIRST, advice(self.home, harness), LAST]}
                 hooks, _ = self.synced(harness, {"PreToolUse": [LOCAL_BEFORE, mixed, LOCAL_AFTER],
                                                  "Stop": [{"hooks": [LAST]}]})
-                self.assertEqual(self.local_groups(hooks["PreToolUse"]),
+                self.assertEqual(hooks["PreToolUse"],
                                  [LOCAL_BEFORE, {"matcher": "^(Bash|Edit)$", "description": "mine", "hooks": [FIRST, LAST]},
                                   LOCAL_AFTER])
                 self.assertEqual(hooks["Stop"], [{"hooks": [LAST]}])
@@ -111,7 +107,7 @@ class ManagedEntriesRuleTests(unittest.TestCase):
                                                            "command": advice(self.home, harness)["command"]
                                                            + " | tee '/tmp/my-advice.log'"}]}]
                 hooks, err = self.synced(harness, {"PreToolUse": edited})
-                self.assertEqual(self.local_groups(hooks["PreToolUse"]), edited)
+                self.assertEqual(hooks["PreToolUse"], edited)
                 lines = [line for line in err.splitlines() if "foreground_advice.py" in line]
                 self.assertEqual(len(lines), 2, err)
                 for line in lines:
@@ -132,6 +128,7 @@ class ManagedEntriesRuleTests(unittest.TestCase):
                 edited = [{"matcher": "^Bash$", "hooks": [retired]},
                           {"matcher": "^Bash$", "hooks": [{"type": "command", "command": guard}]}]
                 hooks, err = self.synced(harness, {"PreToolUse": edited})
+                self.assertIn("PreToolUse", hooks)  # an edited invocation keeps its event: a failed assertion, no KeyError
                 kept = [group for group in hooks["PreToolUse"] if group in edited]
                 self.assertEqual(kept, edited)
                 self.assertEqual(len([line for line in err.splitlines()
