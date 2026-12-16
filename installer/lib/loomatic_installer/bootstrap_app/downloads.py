@@ -1,4 +1,4 @@
-"""Downloaded binaries, archives and fonts."""
+"""Verified downloads: a file (antigen) and release archives (Worktrunk)."""
 from __future__ import annotations
 
 import contextlib
@@ -95,20 +95,6 @@ class DownloadsMixin:
             temporary.unlink()
         temporary.symlink_to(source)
         os.replace(temporary, target)
-
-    def install_downloaded_binary(self, *, url: str, binary: str) -> None:
-        install_dir = self.home / ".local/bin"
-        target = install_dir / binary
-        if target.exists() or shutil.which(binary):
-            self.runner.log(f"{binary} already present at {shutil.which(binary) or target}")
-            return
-        if self.runner.dry_run:
-            self.runner.log(f"Would install {binary} from {url} into {target}")
-            return
-
-        self.ensure_directory(install_dir)
-        # Written through a temporary sibling and one rename: the path is never a truncated executable.
-        atomic_write_bytes(target, bootstrap_downloads.fetch(url, sha256=self.manifest_digest_for_url(url)), mode=0o755)
 
     def install_downloaded_file(self, *, url: str, target_path: str) -> None:
         target = expand_user_path(target_path, self.home)

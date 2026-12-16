@@ -50,9 +50,9 @@ find_up_file() {
 }
 
 # mise activation for every kind of zsh: Herdr panes, lanes' `zsh -lc`
-# commands, `ssh -t` shells (#171, F7: Node comes from mise, nvm is retired).
+# commands, `ssh -t` shells (#171, F7: Node comes from mise).
 # The user's own mise configuration (~/.config/mise, a project's mise.toml,
-# .tool-versions or .nvmrc as mise reads them) puts its tools first on PATH and
+# .tool-versions or a version file mise reads) puts its tools first on PATH and
 # follows `cd` and each prompt; the bootstrap's own pinned tools are links and
 # shims in ~/.local/bin and need none of it. A no-op without mise on PATH (an
 # access-only home) and with LOOMATIC_MISE_ACTIVATE=0. Interactive TTY shells
