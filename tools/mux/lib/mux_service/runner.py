@@ -71,9 +71,10 @@ class Notices:
             self.provider.notify(f"Service {self.name}", msg, here=True)
 
     def tell(self, title: str, body: str) -> None:
-        """A notification, where the provider shows no program status."""
+        """A notification, where the provider shows no program status; uncut (`whole`), as herdr-service sent them:
+        its last words are the next step (a restart or stop hint)."""
         if not self.status:
-            self.provider.notify(title, body, sound="request")
+            self.provider.notify(title, body, sound="request", whole=True)
 
     def hints(self, data: Record) -> tuple[str, str]:
         prog, via = self.core.prog, self.core.via(data)
@@ -525,7 +526,8 @@ def legacy_exited(core: ServiceCore, name: str, code: int, respawn: bool, token:
         if core.active_token(store.read_record(name), token):
             _, restart = notices.hints(data)
             core.provider.notify(f"Service {name}: its pane runs an unknown hook protocol {proto}",
-                                 f"Exit code {code}; not respawned. Restart it to retype its line: {restart}")
+                                 f"Exit code {code}; not respawned. Restart it to retype its line: {restart}",
+                                 whole=True)
         return 1
     with store.locked():
         data = store.read_record(name)

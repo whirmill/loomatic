@@ -261,7 +261,7 @@ server, a shell outside Herdr) the helpers fall back to polling and say so in th
   `start --ready` waits for the runner to mark the service up (the regex on the service's own output after the run's
   marker, a bounded tail of 200 lines per poll) and reports at once a service that exits or whose pane closes. An
   older pane's typed line still runs `herdr-service exited` after its command; laneguard hooks
-  `pane.closed`/`pane.exited` for recorded service panes (`herdr-service closed`).
+  `pane.closed`/`pane.exited` for recorded service panes (`mux-service closed` with `MUX_BACKEND=herdr`, below).
 - `lane-heavy` keeps its 2 s flock check but shows a queued command in the sidebar (`pane report-metadata`), cleared
   when it gets a slot or gives up.
 

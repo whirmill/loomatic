@@ -651,7 +651,7 @@ def test_closed_records_a_gone_pane_once_and_needs_the_pane_state_hook(made, hom
     assert svc.main(["closed", pane]) == 0
     assert svc.store.read_record("web")["gone_at"]
     assert fake.notices == [("Service web: its pane closed", f"Pane {pane} closed while the service ran (closed by "
-                             "hand, or its shell ended). Restart: mux-service restart web", "request", False)]
+                             "hand, or its shell ended). Restart: mux-service restart web", "request", False, True)]
     assert svc.main(["closed", pane]) == 0 and len(fake.notices) == 1  # once
     # A pane still there (a stale event about a reused ID), a stop under way, an exit already told: quiet.
     svc.store.write_record("api", {"command": ["true"], "token": "a1", "pane_id": fake.add_pane("svc-api")})
@@ -789,7 +789,7 @@ def test_exits_are_told_by_the_program_status_capability(made, home, capfd, sign
     states = [(row["state"], row["text"]) for row in fake.sidebar]
     assert states[-1][0] == "error" and states[-1][1].startswith("api exited with code 3 at ")
     assert states[-1][1].endswith(". Last output: Traceback: port 8000 already in use. Restart: mux-service restart api")
-    assert [(title, here) for title, _, _, here in fake.notices] == [("Service api", True)]  # beside it, on failure
+    assert [(title, here) for title, _, _, here, _ in fake.notices] == [("Service api", True)]  # beside it, on failure
     # A clean exit reports done, with no notice.
     pane, token = record_run(svc, fake, "ok", health="up")
     run_runner(svc, "ok", token, "true")
@@ -801,8 +801,9 @@ def test_without_program_status_each_transition_is_a_notification(made, home, si
     pane, token = record_run(svc, fake, "tunnel", health="up")
     fake.panes[pane].screen = "Traceback: port 8000 already in use\n"
     run_runner(svc, "tunnel", token, "sh", "-c", "exit 3")
-    [(title, body, sound, here)] = fake.notices
-    assert (title, sound, here, fake.sidebar) == ("Service tunnel exited", "request", False, [])
+    [(title, body, sound, here, whole)] = fake.notices
+    # Uncut (whole), as herdr-service sent its notifications: the hint at the end is the next step.
+    assert (title, sound, here, whole, fake.sidebar) == ("Service tunnel exited", "request", False, True, [])
     assert body.startswith("Exit code 3 at ")
     assert body.endswith(f"; pane {pane} is idle. Last output: Traceback: port 8000 already in use Restart: "
                          "mux-service restart tunnel")
@@ -829,7 +830,7 @@ def test_respawn_backs_off_tells_once_and_never_gives_up(made, home, capfd, sign
         assert "(exit 1); restarting in 0.1 s." in errors[0]
         assert len(fake.notices) == 1
     else:
-        downs = [(title, body) for title, body, _, _ in fake.notices if "down" in title]
+        downs = [(title, body) for title, body, _, _, whole in fake.notices if "down" in title and whole]
         assert [title for title, _ in downs] == ["Service tunnel is down; restarting in 0.1 s"]  # once, not per exit
         assert "(exit 1)." in downs[0][1] and "It keeps respawning (backoff up to 0.4 s) and tells once it is back " \
                                               "up. Stop it: mux-service stop tunnel" in downs[0][1]
@@ -875,10 +876,11 @@ def test_a_hangup_records_the_pane_gone_and_tells(made, home, signals, no_exec, 
     if status:
         assert fake.sidebar[-1]["state"] == "error"
         assert fake.sidebar[-1]["text"].startswith("web terminated unexpectedly (pane closed by hand at ")
-        assert [here for *_, here in fake.notices] == [True]
+        assert [here for _, _, _, here, _ in fake.notices] == [True]
     else:
         assert fake.notices == [("Service web: its pane closed", f"Pane {pane} closed while the service ran (closed "
-                                 "by hand, or its shell ended). Restart: mux-service restart web", "request", False)]
+                                 "by hand, or its shell ended). Restart: mux-service restart web", "request", False,
+                                 True)]
 
 
 @pytest.mark.parametrize("status", [True, False], ids=["program-status", "without"])
@@ -895,7 +897,8 @@ def test_up_is_told_once_and_back_up_after_down(made, home, status) -> None:
         assert fake.notices == []
     else:
         assert fake.sidebar == []
-        [(title, body, _, _)] = fake.notices  # the first up is no news; back up is
+        [(title, body, _, _, whole)] = fake.notices  # the first up is no news; back up is
+        assert whole
         assert title == "Service web is back up" and body.startswith("Up again at ")
         assert body.endswith(". Stop it: mux-service stop web")
 
