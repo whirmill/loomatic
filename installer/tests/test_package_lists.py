@@ -553,9 +553,9 @@ class PackageListTableTests(unittest.TestCase):
         # check_herdr_runtime.py, check_rex_runtime.py and check_worktrunk_runtime.py compare the installed version
         # with installer/mise.toml's.
         tools = read_toml("installer/mise.toml")["tools"]
-        for probe, attribute, pinned in (("check_herdr_runtime", "PINNED", tools.get("github:herdrdev/herdr")),
-                                         ("check_rex_runtime", "PIN", tools.get("http:rex", {}).get("version")),
-                                         ("check_worktrunk_runtime", "PIN", tools.get(WORKTRUNK))):
+        for probe, attribute, pinned in (("check_herdr_runtime", "PINNED", version(tools["github:herdrdev/herdr"])),
+                                         ("check_rex_runtime", "PIN", version(tools["http:rex"])),
+                                         ("check_worktrunk_runtime", "PIN", version(tools[WORKTRUNK]))):
             with self.subTest(probe):
                 module = importlib.import_module(probe)
                 self.assertEqual((getattr(module, attribute, None), pinned),

@@ -23,9 +23,18 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT / "tests/testkit/src"))
 
 from lane_markers import without_lane_markers  # noqa: E402
+
+
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as filter_bins), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
 # wt's pin: installer/mise.toml's key, which the worktrunk component and every harness install (#171).
 KEY = "aqua:max-sixty/worktrunk"
-PIN = str(tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"][KEY])
+PIN = mise_pin(KEY)
 CONFIG = ROOT / "dotfiles/worktrunk/.config/worktrunk/config.toml"
 BRANCH = "test/runtime-check"
 
