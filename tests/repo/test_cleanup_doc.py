@@ -114,6 +114,46 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.read_json(path), {"loomatic-engram": {"b": 2}, "mine": {"c": 3}})
 
+    # Claude Code and Codex: the retired scripts' hook entries.
+
+    def hook(self, script: str) -> dict:
+        return {"type": "command", "command": f"'{self.home}/.local/lib/loomatic/python3' -I '{self.home}/{script}'"}
+
+    def test_retired_hook_entries_go_and_every_other_hook_stays(self) -> None:
+        advice, guard = self.hook(".local/lib/mux/foreground_advice.py"), self.hook(".local/lib/mux/lane_authority.py")
+        unattended = self.hook(".local/lib/herdr/unattended.py")
+        former = {"type": "command", "command": f"'{self.home}/.local/lib/dotfiles/python3' -I '/x/engram_hook.py'"}
+        mine = {"type": "command", "command": "my-hook"}
+        prompt = {"type": "prompt", "prompt": "Is the task done?"}
+        agent = {"type": "agent", "agent": "reviewer"}
+        hooks = {"PreToolUse": [{"matcher": "^Bash$", "hooks": [advice]},
+                                {"matcher": "^(Bash|Edit)$", "description": "mine", "hooks": [mine, guard, prompt]},
+                                {"matcher": "^Edit$", "hooks": []}],
+                 "Stop": [{"hooks": [unattended, former]}],
+                 "SubagentStop": [{"hooks": [agent]}],
+                 "SessionStart": [{"hooks": [mine]}, {"matcher": "x"}]}
+        kept = {"PreToolUse": [{"matcher": "^(Bash|Edit)$", "description": "mine", "hooks": [mine, prompt]},
+                               {"matcher": "^Edit$", "hooks": []}],
+                "SubagentStop": [{"hooks": [agent]}],
+                "SessionStart": [{"hooks": [mine]}, {"matcher": "x"}]}
+        claude = self.write_json(".claude/settings.json", {"model": "m", "hooks": hooks})
+        codex = self.write_json(".codex/hooks.json", {"hooks": hooks})
+        result = self.run_sh(block("foreground_advice|lane_authority"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.read_json(claude), {"model": "m", "hooks": kept})
+        self.assertEqual(self.read_json(codex), {"hooks": kept})
+
+    def test_settings_without_a_hooks_object_stay_as_they_are(self) -> None:
+        for settings in ({"model": "m"}, {"hooks": None}, {"hooks": []}, {"hooks": {"Stop": None}}):
+            with self.subTest(settings=settings):
+                claude = self.write_json(".claude/settings.json", settings)
+                codex = self.write_json(".codex/hooks.json", settings)
+                result = self.run_sh(block("foreground_advice|lane_authority"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.read_json(claude), settings)
+                self.assertEqual(self.read_json(codex), settings)
+
     # Pi: the package entries and the dropped models, and a settings.json without the key.
 
     PI_SETTINGS = ".pi/agent/settings.json"

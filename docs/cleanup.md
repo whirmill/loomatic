@@ -161,15 +161,21 @@ jqi 'if .env.CLAUDE_CODE_EFFORT_LEVEL == "high" then del(.env.CLAUDE_CODE_EFFORT
 The hook entries of the retired scripts (the foreground advice, the lane authority guard and the removed YOLO mode's
 `~/.local/lib/herdr/unattended.py`) and every hook command an earlier sync wrote on the former interpreter link
 `~/.local/lib/dotfiles/python3`. The command drops those hook
-entries, then any matcher group and event they leave empty; every other hook stays. Then run a configuration sync
+entries, then any matcher group and event they leave empty; every other hook (a prompt or agent hook included), group
+and event stays, and a file without a hooks object stays as it is. Then run a configuration sync
 (`installer/sync.py install --yes --skip-dependency-install`), which writes the current form of each managed hook.
 
 ```sh
 for file in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
-  jqi 'if has("hooks") then .hooks |= with_entries(.value |= map(.hooks |= map(select(.command | test(
-      "/\\.local/lib/(mux/(foreground_advice|lane_authority)|herdr/unattended)\\.py|/\\.local/lib/dotfiles/python3")
-      | not))
-      | select(.hooks | length > 0)) | select(.value | length > 0)) else . end' "$file"
+  jqi 'def retired: type == "object" and (.command | type) == "string" and (.command | test(
+         "/\\.local/lib/(mux/(foreground_advice|lane_authority)|herdr/unattended)\\.py|/\\.local/lib/dotfiles/python3"));
+       def holds: type == "object" and (.hooks | type) == "array" and any(.hooks[]; retired);
+       if (.hooks | type) == "object" then .hooks |= with_entries(
+         if (.value | type) == "array" and any(.value[]; holds) then
+           .value |= map(if holds then .hooks |= map(select(retired | not)) | select(.hooks | length > 0) else . end)
+           | select(.value | length > 0)
+         else . end)
+       else . end' "$file"
 done
 ```
 
