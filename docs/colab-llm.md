@@ -290,7 +290,7 @@ former state still holds a job record or a live SSH socket (stop the job and the
    Unmodified code is updated through the hash receipts. A modified managed file or
    an unrecognized collision stops the plan **before any write**: keep your copy
    and reconcile by hand, without deleting the receipt to get around the check. An
-   old `~/gpu colab-qwen` (the kit before its import) is never adopted automatically: if it exists, stop its GPU
+   old `~/colab-qwen` (the kit before its import) is never adopted automatically: if it exists, stop its GPU
    first and migrate only the customizations you need, without deleting keys,
    tokens or state.
 3. Personal profiles and prompts stay intact. Compare them with

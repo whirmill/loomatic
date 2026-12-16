@@ -65,9 +65,8 @@ and `kubernetes-azure` only install packages (pinned dependencies or package-lis
    leaves auth, sessions, trust and runtime state alone: `sync_codex` (renders
    `~/.codex/config.toml`, preserving `[projects]` trust and applying
    `config.local.toml` last), `sync_pi`, `sync_claude`, `sync_antigravity`,
-   `sync_engram`, `sync_worktrunk`, `sync_orchestration`, `sync_colab_llm`,
-   `sync_vast_llm` and `sync_azure_llm` (`CUSTOM_KINDS` in
-   `installer/lib/loomatic_installer/bootstrap_app/core.py`).
+   `sync_engram`, `sync_worktrunk`, `sync_orchestration` and `sync_gpu_kit`
+   (`CUSTOM_KINDS` in `installer/lib/loomatic_installer/bootstrap_app/core.py`).
 5. Every managed file is written in one rename and what it replaces goes to the
    run's backup directory; a failed install is not rolled back (stage 8b, #171).
    SIGTERM and SIGHUP stop it after its cleanups (exit 128 + signal), and a
