@@ -271,19 +271,20 @@ def install_exit(app: BootstrapApp) -> int:
 
 def select_profile(app: BootstrapApp, profile_arg: str | None, repo_root: Path, manifest: dict[str, Any]) -> Profile:
     """This install's profile: --profile NAME, else the install record's, else full. Every refusal happens here,
-    before anything is written."""
+    before anything is written; a given but empty NAME is refused as unknown, never read as no --profile."""
     recorded = app.read_install_record().get(RECORD_KEY)
     recorded = recorded if isinstance(recorded, str) and recorded else None
-    name = profile_arg or recorded or DEFAULT_PROFILE
+    given = profile_arg is not None
+    name = profile_arg if given else recorded or DEFAULT_PROFILE
     try:
         profile = load_profile(repo_root, name, manifest)
     except ValueError as error:
-        hint = "" if profile_arg else f" (recorded in {app.install_record_path()}; pass --profile NAME)"
+        hint = "" if given else f" (recorded in {app.install_record_path()}; pass --profile NAME)"
         raise BootstrapError(f"profile: {error}{hint}") from error
-    if profile_arg and recorded and recorded != name:
+    if given and recorded and recorded != name:
         app.runner.log(f"Profile: {name} (was {recorded})")
     elif name != DEFAULT_PROFILE:
-        app.runner.log(f"Profile: {name}{'' if profile_arg else ' (the install record names it; --profile full leaves it)'}")
+        app.runner.log(f"Profile: {name}{'' if given else ' (the install record names it; --profile full leaves it)'}")
     app.profile = profile
     return profile
 

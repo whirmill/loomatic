@@ -173,6 +173,14 @@ class AccessOnlyProfileTests(InstallerHome):
         unknown = self.install("--yes", "--profile", "nope")
         self.assertEqual(unknown.returncode, 1)
         self.assertIn("unknown profile 'nope' (profiles: access-only, full;", unknown.stderr)
+        # An empty name (a wrapper's unset variable) is refused as well, never read as no --profile: on a fresh
+        # home it would otherwise run a full install, on an access-only one reapply the record.
+        empty = self.install("--yes", "--profile", "")
+        self.assertEqual(empty.returncode, 1, empty.stdout + empty.stderr)
+        self.assertIn("unknown profile '' (profiles: access-only, full;", empty.stderr)
+        self.assertNotIn("recorded in", empty.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(self.package_calls(), "")
 
     def test_a_components_subset_of_the_profile_is_allowed(self) -> None:
         done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
