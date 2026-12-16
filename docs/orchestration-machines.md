@@ -110,17 +110,24 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
 A protocol change (a new forwarding interface, a changed record) reaches every machine at once, so no new remote lane
 may be allocated while the machines are synced:
 
-1. `lane remote pause "<reason>"` on every coordinator machine (each one that starts or receives remote lanes). It
-   writes a marker in that machine's lane state directory (`.remote-pause/pause.json`: the reason, who paused, the
-   machine and the coordinator pane or lane, and the time). While it holds, `lane start --machine M` there is refused
-   before any SSH, and a start another machine forwards there is refused there before any login, worktree or pane.
-   A pause has no expiry; `lane status` shows a one-line note while it holds, `lane remote status [--json]` prints it.
+1. `lane remote pause "<reason>"` on every participating machine: every coordinator machine (one that starts remote
+   lanes) and every remote target (one that only receives them). It writes a marker in that machine's lane state
+   directory (`.remote-pause/pause.json`: the reason, who paused, the machine and the coordinator pane or lane, and the
+   time). While it holds, `lane start --machine M` there is refused before any SSH, and a start another machine
+   forwards there is refused there before any login, worktree or pane. A pause has no expiry; `lane status` shows a
+   one-line note while it holds, `lane remote status [--json]` prints it. A marker that is there but cannot be read
+   (its permissions, a broken link, a damaged file) is a pause too, naming the problem: only a missing one is not.
+   On the first cutover from a version without the pause, a machine refuses on its own marker only once it runs this
+   version: pause the coordinators first, they refuse before anything crosses SSH.
 2. Drain or close the remote lanes: commands on lanes that already exist (`read`, `result`, `send`, `wait`, `watch`,
    `close`, `status`) are never refused, nor are local starts.
 3. Sync every machine (`python3 installer/sync.py install --yes --skip-dependency-install`, or the post-merge
-   `forge_task.py finish` runs on every saved Rex host and Herdr machine).
-4. Run the cutover test: the change's own live check across the machines.
-5. `lane remote resume` on every machine you paused.
+   `forge_task.py finish` runs on every saved Rex host and Herdr machine), and check that each one's sync succeeded
+   (`forge_task.py finish` reports each machine) before resuming any.
+4. `lane remote resume` on every machine you paused.
+5. Run the cutover test: the change's own live check across the machines, now that remote starts are allowed again.
+   A live check that must run while the machines are still paused uses its own state directory (`XDG_STATE_HOME`)
+   on each machine, never the real one, where the pause refuses it.
 
 `lane remote` was the retired wire command of mirrored lanes (protocol 6): a call of it always names one of its own
 ops and `--protocol` (none of them pause, resume or status), so it is still answered with protocol 7.

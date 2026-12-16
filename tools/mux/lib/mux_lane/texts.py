@@ -430,9 +430,11 @@ machine forwards here is refused here before any login, worktree or pane. Comman
 on lanes that already exist (read, result, send, wait, watch, close, status) are
 never refused, so the remote lanes can be drained; local starts are not refused
 either. A pause has no expiry: it holds until `remote resume` lifts it. `status`
-shows a one-line note while it holds; `remote status [--json]` prints it. Pause
-and resume are refused inside a worker lane, as start is. Pause on every
-coordinator machine before a cutover (docs/orchestration-machines.md).""",
+shows a one-line note while it holds; `remote status [--json]` prints it. A
+marker that is there but cannot be read is a pause too, naming the problem; only
+a missing one is not. Pause and resume are refused inside a worker lane, as start
+is. Pause every participating machine (each coordinator and each machine that
+only receives remote lanes) before a cutover (docs/orchestration-machines.md).""",
     "whoami": """`whoami` prints your own pane: the one whose agent session is yours
 (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID.""",
 }
