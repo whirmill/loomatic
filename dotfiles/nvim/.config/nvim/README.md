@@ -47,7 +47,7 @@ windows, and `x` for diagnostics.
 From the repository root, refresh managed files without package installation:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --skip-dependency-install
+python3 installer/sync.py install --yes --skip-dependency-install
 ```
 
 For a complete isolated setup, including plugins, missing Mason tools, parsers,

@@ -137,6 +137,35 @@ def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, obje
     return record
 
 
+# The files that may still name the removed stubs (#171 review): the docs' history of their retirement, the frozen hook
+# lines earlier installs wrote (fixtures the first sync must replace) and the migration tests' fallback for a checkout
+# older than installer/sync.py. Anything else is a live reference: a command that no longer exists.
+RETIRED_STUB = re.compile(r"scripts/(bootstrap|render_contracts)\.py")
+STUB_HISTORY = {
+    "docs/bootstrap.md": "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
+    "installer/tests/hook_fixtures.py": "",
+    "installer/tests/test_python_hygiene.py": "",
+    "installer/tests/test_pi_core_migration.py": "",
+    "installer/tests/test_pi_packages_migration.py": "",
+    "installer/tests/test_sync_entry.py": "",
+    "tests/repo/compare_staged_homes.py": "",
+}
+
+
+class RetiredStubTests(unittest.TestCase):
+    def test_nothing_runs_the_removed_forwarding_stubs(self) -> None:
+        found = subprocess.run(["git", "grep", "-n", "-E", RETIRED_STUB.pattern], cwd=ROOT, capture_output=True,
+                               text=True, check=False)
+        self.assertIn(found.returncode, (0, 1), found.stderr)
+        live = []
+        for line in found.stdout.splitlines():
+            path, _, text = line.partition(":")
+            history = STUB_HISTORY.get(path)
+            if history is None or (history and not re.search(history, text.partition(":")[2])):
+                live.append(line)
+        self.assertEqual(live, [], "a live reference to a removed forwarding stub: name installer/sync.py")
+
+
 class SyncEntryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="sync-entry-")
