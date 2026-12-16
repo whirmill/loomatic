@@ -84,7 +84,7 @@ def test_run_opens_a_labeled_pane_with_only_the_runner_and_records_its_ids(home:
 
 def test_a_workspace_is_resolved_by_the_provider_and_outside_a_pane_one_is_needed(home: Path) -> None:
     fake = provider()
-    fake.workspaces["ws2"] = "other"
+    fake.workspaces_by_id["ws2"] = "other"
     jobs = core.JobCore(fake)
     run_job(jobs, home, "lint", "true", workspace="other")
     assert jobs.store.read_record("lint")["workspace_id"] == "ws2"
@@ -108,7 +108,7 @@ def test_a_stray_labeled_pane_is_refused_with_the_providers_read_hint(home: Path
 def test_a_stray_labeled_pane_in_another_workspace_is_refused_too(home: Path) -> None:
     # The job records are this machine's, whatever workspace a job opened in: the stray check lists every one.
     fake = provider()
-    fake.workspaces["ws2"] = "other"
+    fake.workspaces_by_id["ws2"] = "other"
     stray = fake.add_pane("job-api", "ws2")
     jobs = core.JobCore(fake)
     with pytest.raises(core.JobError, match=f"pane {stray} is labeled job-api but mux-job has no record of it"):

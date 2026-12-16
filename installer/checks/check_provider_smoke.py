@@ -9,8 +9,9 @@ verify runs it as the herdr probe), and the provider contract suite (tools/mux/t
 holds what each primitive does against the fakes.
 
 --provider herdr. After every Herdr bump: the helpers call only the CLI commands, flags and JSON fields listed here
-(git-ff-default reads pane list's cwds too), herdr-layout the socket methods below, and lane, herdr-service and
-herdr-job the event subscriptions below (herdr_events). It reads `--help`, then makes read-only calls and opens one
+(git-ff-default reads pane list's cwds too), herdr-layout the socket methods below, and lane the event
+subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
+herdr-service waited on before its generic runner, #211). It reads `--help`, then makes read-only calls and opens one
 event subscription on the Herdr server: inside Herdr its own (the current pane), outside Herdr (a Rex pane, a plain
 terminal) the one `herdr status server --json` finds running (HERDR_SOCKET_PATH, else ~/.config/herdr/herdr.sock; its
 first pane), and the Herdr provider's read-only primitives there (list_hosts, list_panes, describe of that pane). With no server running
@@ -107,7 +108,7 @@ VALUES = {("agent", "wait", "--until"): ("idle", "working", "blocked", "done", "
 # layout.set_split_ratio and its presets' tab.create, pane.split, pane.rename and
 # pane.send_input mutate and are covered by its fake-server tests.
 READ_METHODS = ("pane.layout", "layout.export", "tab.list", "pane.list")
-# events.subscribe subscriptions lane and herdr-service open (pane-scoped ones take the current pane).
+# events.subscribe subscriptions herdr_events documents (pane-scoped ones take the current pane).
 SUBSCRIPTIONS = ("pane.agent_status_changed", "pane.exited", "pane.closed", "pane.moved", "pane.updated",
                  "pane.output_matched")
 PLUGINS = ("loomatic.autoname", "loomatic.laneguard")

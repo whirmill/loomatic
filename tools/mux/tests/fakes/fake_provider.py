@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mux_provider import ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, pick_workspace
+from mux_provider import WORKSPACE_GONE, ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, pick_workspace
 from mux_shared import Capability
 
 
@@ -34,6 +34,7 @@ class FakePane:
     keys: list[str] = field(default_factory=list)
     screen: str = ""
     agent: str | None = None
+    busy: bool = False  # a program, not the pane's shell, holds its foreground
 
 
 class FakeStream:
@@ -54,6 +55,94 @@ class FakeStream:
         return None
 
 
+class FakeLayout:
+    """mux_layout_plan.LayoutBackend in memory: each workspace's tabs as layout trees (the panes' order), the moves
+    applied to them, the focus kept."""
+
+    scope = "workspace"
+
+    def __init__(self, provider: FakeProvider) -> None:
+        self.provider = provider
+        self.tabs: dict[str, Any] = {}  # tab ID -> its tree
+        self.labels: dict[str, str] = {}  # tab ID -> its label
+        self.focused: str | None = None
+
+    def fail(self, message: str) -> Exception:
+        return self.provider.error(message, None)
+
+    def add_tab(self, tab: str, tree: Any, label: str = "") -> None:
+        self.tabs[tab], self.labels[tab] = tree, label
+
+    def tab_of(self, main: str) -> str:
+        from mux_layout_plan import leaves
+
+        found = next((tab for tab, tree in self.tabs.items() if main in leaves(tree)), None)
+        if found is None:
+            raise self.fail(f"{main} is in no fake tab")
+        return found
+
+    def tab_leaves(self, tab: str) -> list[str]:
+        from mux_layout_plan import leaves
+
+        return leaves(self.tabs[tab])
+
+    def area(self, tab: str, main: str) -> Any:
+        from mux_layout_plan import Area
+
+        return Area(200, 60)
+
+    def arrange(self, tab: str, main: str, target: Any) -> None:
+        self.tabs[tab] = target
+
+    def offload(self, tab: str, others: list[str]) -> None:
+        from mux_layout_plan import leaves
+
+        main = next(pane for pane in leaves(self.tabs[tab]) if pane not in others)
+        self.tabs[tab] = main
+        for pane in others:
+            self.add_tab(f"t-{pane}", pane, self.provider.panes[pane].label if pane in self.provider.panes else "")
+
+    def other_tabs(self, main: str) -> dict[str, str]:
+        home = self.tab_of(main)
+        return {tab: self.labels.get(tab, "") for tab in self.tabs if tab != home}
+
+    def tab_panes(self, tab_id: str) -> list[str]:
+        return self.tab_leaves(tab_id)
+
+    def bring(self, main: str, incoming: list[str]) -> None:
+        from mux_layout_plan import leaves, plan
+
+        home = self.tab_of(main)
+        for tab in [tab for tab in self.tabs if tab != home]:
+            left = [pane for pane in leaves(self.tabs[tab]) if pane not in incoming]
+            if left:
+                from mux_layout_plan import chain
+
+                self.tabs[tab] = chain(left, "right")
+            else:
+                del self.tabs[tab]
+        others = [pane for pane in leaves(self.tabs[home]) if pane != main] + incoming
+        self.tabs[home] = plan("main-left", main, others, self.area(home, main))
+
+    def gather_destination(self, source: str, target: str) -> str:
+        from mux_layout_plan import pick
+
+        home = self.tab_of(source)
+        panes = {pane: (self.provider.panes[pane].label if pane in self.provider.panes else "")
+                 for tab in self.tabs if tab != home for pane in self.tab_leaves(tab)}
+        self.source = home
+        return pick(self, "a pane of another tab of this workspace", target, panes)
+
+    def source_panes(self, source: str) -> list[str]:
+        return self.tab_leaves(self.source)
+
+    def focus(self, pane: str) -> None:
+        self.focused = pane
+
+    def open_preset(self, preset: Any, main: str) -> str:
+        return f"opened {getattr(preset, 'name', preset)}"
+
+
 class FakeProvider:
     """mux_provider.Provider in memory. `error` is the calling tool's error factory (message, code)."""
 
@@ -62,6 +151,7 @@ class FakeProvider:
     place: str = "pane"
     workspace_metavar: str = "WORKSPACE"
     pane_env: str = "FAKE_PANE_ID"
+    pane_noun: str = "pane"
     id_keys: tuple[str, ...] = ("pane_id", "workspace_id")
 
     def __init__(self, capabilities: frozenset[Capability] = frozenset(), error: ErrorFactory = ProviderError,
@@ -69,7 +159,7 @@ class FakeProvider:
         self.capabilities = capabilities
         self.error = error
         self.own = own  # this process's pane ID, None outside one
-        self.workspaces = dict(workspaces or {"ws1": "work"})  # ID -> label
+        self.workspaces_by_id = dict(workspaces or {"ws1": "work"})  # ID -> label
         self.panes: dict[str, FakePane] = {}
         self.calls: list[tuple[Any, ...]] = []
         self.notices: list[tuple[str, str, str, bool]] = []
@@ -78,6 +168,7 @@ class FakeProvider:
         self.pending: list[Event] = []
         self.prepared = 0
         self.serial = itertools.count(1)
+        self.tabs = FakeLayout(self)  # the layout of its tabs (layout())
 
     def _call(self, *call: Any) -> None:
         self.calls.append(call)
@@ -113,18 +204,32 @@ class FakeProvider:
         if not self.own:
             raise self.error("not in a fake pane: pass --workspace", None)
         pane = self.panes.get(self.own)
-        return pane.workspace if pane else next(iter(self.workspaces))
+        return pane.workspace if pane else next(iter(self.workspaces_by_id))
 
     def resolve_workspace(self, target: str) -> str:
         self._call("resolve_workspace", target)
-        rows = [{"workspace_id": key, "label": label} for key, label in self.workspaces.items()]
+        rows = [{"workspace_id": key, "label": label} for key, label in self.workspaces_by_id.items()]
         return pick_workspace(rows, target, "workspace_id", "fake workspace", "fake workspaces", self.error)
+
+    def workspaces(self) -> dict[str, str]:
+        self._call("workspaces")
+        return dict(self.workspaces_by_id)
 
     # panes
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
         self._call("open_pane", workspace, label)
-        if workspace not in self.workspaces:
-            raise self.error(f"no fake workspace {workspace}", "workspace_not_found")
+        if workspace not in self.workspaces_by_id:
+            raise self.error(f"no fake workspace {workspace}", WORKSPACE_GONE)
+        pane = self.add_pane(label, workspace, argv=list(argv), env=dict(env), cwd=str(cwd))
+        return {"pane_id": pane, "workspace_id": workspace}
+
+    def open_workspace(self, workspace_label: str, label: str, cwd: Path, argv: list[str],
+                       env: Mapping[str, str]) -> Ids:
+        self._call("open_workspace", workspace_label, label)
+        workspace = f"ws{len(self.workspaces_by_id) + 1}"
+        while workspace in self.workspaces_by_id:
+            workspace += "x"
+        self.workspaces_by_id[workspace] = workspace_label
         pane = self.add_pane(label, workspace, argv=list(argv), env=dict(env), cwd=str(cwd))
         return {"pane_id": pane, "workspace_id": workspace}
 
@@ -142,6 +247,10 @@ class FakeProvider:
         self._call("pane_alive", pane)
         return pane in self.panes
 
+    def pane_busy(self, pane: str) -> bool:
+        self._call("pane_busy", pane)
+        return bool(self.panes[pane].busy) if pane in self.panes else False
+
     def list_panes(self, workspace: str | None = None) -> list[Pane]:
         self._call("list_panes", workspace)
         return [Pane(pane.pane_id, pane.label, None, pane.workspace) for pane in self.panes.values()
@@ -154,7 +263,7 @@ class FakeProvider:
     def describe(self, pane: str) -> tuple[str, str]:
         self._call("describe", pane)
         found = self.panes.get(pane)
-        return (self.workspaces.get(found.workspace, ""), found.label) if found else ("", "")
+        return (self.workspaces_by_id.get(found.workspace, ""), found.label) if found else ("", "")
 
     # input and screen
     def send_text(self, pane: str, text: str) -> None:
@@ -192,6 +301,11 @@ class FakeProvider:
 
     def prepare_notify(self) -> None:
         self.prepared += 1
+
+    # layout
+    def layout(self, main: str) -> FakeLayout:
+        self._call("layout", main)
+        return self.tabs
 
     # machines
     def list_hosts(self, timeout: float = 30.0) -> HostListing:

@@ -9,21 +9,19 @@ against both backends' fakes, plus direct ServiceCore lifecycle tests:
 - `mux-service closed` follows Capability.PANE_STATE_HOOK (docs/mux.md):
   - on Rex (lacks pane-state-hook): exits 69 naming the gap, leaves record unchanged
   - on Herdr (has pane-state-hook): exits 0, records gone_at for a closed pane and surfaces it in `list`
-- ServiceCore routes start/restart/stop/list/closed through a minimal Backend subclass
+
+Both run the generic runner (mux_service.runner): the Rex fake's window runs it, the Herdr fake's tab shell execs the
+line typed into it (FAKE_HERDR_PANES). How ServiceCore routes each action over a provider is the generic suite's
+(test_mux_service_generic.py, in process over the fake provider).
 """
 from __future__ import annotations
 
-import argparse
-import io
 import json
-import os
 import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
@@ -34,16 +32,9 @@ HERDR_BIN = ROOT / "tools/mux/bin"
 SERVICE_LAUNCHER = ROOT / "tools/mux/bin/mux-service"
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from fake_mux_fixtures import FAKE_SHELL, write_fakes  # noqa: E402
+from fake_mux_fixtures import FAKE_HERDR_PANES, FAKE_SHELL, write_fakes  # noqa: E402
 from gate_python import system_path  # noqa: E402
-from mux_service import core as service_core  # noqa: E402
 from mux_shared import BACKEND_NAMES, EX_UNAVAILABLE, Capability, has_capability, seam, seam_env  # noqa: E402
-from test_herdr_service import (  # noqa: E402
-    FAKE_HERDR as FAKE_HERDR_SERVICE,
-    FAKE_LANE as FAKE_HERDR_LANE,
-    FAKE_LOGIN_SHELL,
-    FAKE_PS,
-)
 from test_mux_rex_service import FAKE_REX as FAKE_REX_SERVICE  # noqa: E402
 
 REX_SESSION = "session:01-svc-conf"
@@ -87,15 +78,11 @@ class ServiceHarness:
                 "log": str(self.log_file),
             }), encoding="utf-8")
         else:
-            write_fakes(
-                self.bin_dir,
-                {"herdr": FAKE_HERDR_SERVICE, "lane": FAKE_HERDR_LANE,
-                 "ps": FAKE_PS, "login-shell": FAKE_LOGIN_SHELL},
-            )
+            write_fakes(self.bin_dir, {"herdr": FAKE_HERDR_PANES, "fake-shell": FAKE_SHELL})
             self.state_file.write_text(json.dumps({
                 "workspaces": [{"workspace_id": "w1", "label": "work"}],
-                "panes": {},
-                "created": [],
+                "panes": {HERDR_CALLER: {"tab_id": "w1:t0", "workspace_id": "w1", "label": "coord", "pid": 0}},
+                "serial": 1, "pids": [], "dir": str(tmp), "log": str(self.log_file),
             }), encoding="utf-8")
 
     def env(self, **extra: str) -> dict[str, str]:
@@ -124,8 +111,8 @@ class ServiceHarness:
             built.update({
                 "HERDR_PANE_ID": HERDR_CALLER,
                 "HERDR_ENV": "1",
-                "FAKE_STATE": str(self.state_file),
-                "FAKE_LOG": str(self.log_file),
+                "SHELL": str(self.bin_dir / "fake-shell"),
+                "FAKE_HERDR_STATE": str(self.state_file),
                 "HERDR_SOCKET_PATH": str(self.tmp / "no-herdr.sock"),
             })
         built.update(extra)
@@ -155,7 +142,7 @@ class ServiceHarness:
         state = json.loads(self.state_file.read_text(encoding="utf-8"))
         if self.backend == "rex":
             return set(state["blocks"].keys())
-        return set(state["panes"].keys())
+        return set(state["panes"].keys()) - {HERDR_CALLER}
 
     def drop_handle(self, handle: str) -> None:
         """Simulate the user closing the service's window/pane by hand in the fake state."""
@@ -167,11 +154,13 @@ class ServiceHarness:
             if block:
                 state["windows"] = [w for w in state["windows"] if w["window_id"] != block["window_id"]]
         else:
-            state["panes"].pop(handle, None)
+            pane = state["panes"].pop(handle, None)
+            if pane and pane.get("pid"):
+                hygiene.kill(pane["pid"], group=True)  # gone without a word: only the hook can tell
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
     def cleanup(self) -> None:
-        if self.backend == "rex" and self.state_file.is_file():
+        if self.state_file.is_file():
             state = json.loads(self.state_file.read_text(encoding="utf-8"))
             for pid in state.get("pids", []):
                 hygiene.kill(pid, group=True)
@@ -280,66 +269,3 @@ def test_service_closed_obeys_pane_state_hook_capability(harness: ServiceHarness
         assert "nothing was changed (not a lane result)" in res.stderr
         assert harness.record("api") == before, "refused `closed` must not modify the service record"
         assert harness.run("stop", "api").returncode == 0
-
-
-# ---------------------------------------------------------------------------
-# Direct ServiceCore lifecycle conformance
-# ---------------------------------------------------------------------------
-
-class _StubBackend(service_core.Backend):
-    prog = "stub-service"
-    state_parts = ("stub-service",)
-    doc = "Stub service.\n\nDetailed help."
-
-    def __init__(self, backend_name: str) -> None:
-        self.name = backend_name
-        self.calls: list[tuple[str, object]] = []
-
-    def start(self, args: argparse.Namespace) -> int:
-        self.calls.append(("start", args.name))
-        return 0
-
-    def relaunch(self, name: str, data: service_core.Record, workspace: str | None, given: dict | None) -> int:
-        self.calls.append(("relaunch", (name, workspace, data.get("command"))))
-        return 0
-
-    def stop_one(self, name: str) -> int:
-        self.calls.append(("stop_one", name))
-        return 0
-
-    def state_of(self, name: str, data: service_core.Record) -> tuple[str, bool]:
-        return ("running", True)
-
-    def handle_text(self, data: service_core.Record) -> str:
-        return str(data.get("handle", "-"))
-
-    def hidden(self, args: argparse.Namespace) -> int:
-        self.calls.append(("hidden", (args.action, args.pane)))
-        return 0
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_service_core_dispatches_lifecycle_and_gates_closed(backend: str, tmp_path: Path) -> None:
-    stub = _StubBackend(backend)
-    core = service_core.ServiceCore(stub)
-    with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(tmp_path)}):
-        core.store.write_record("svc", {"command": ["sleep", "5"], "handle": "h1"})
-
-        assert core.main(["restart", "svc"]) == 0
-        assert ("relaunch", ("svc", None, ["sleep", "5"])) in stub.calls
-
-        assert core.main(["stop", "svc"]) == 0
-        assert ("stop_one", "svc") in stub.calls
-
-        out, err = io.StringIO(), io.StringIO()
-        if has_capability(backend, Capability.PANE_STATE_HOOK):
-            with redirect_stdout(out), redirect_stderr(err):
-                rc = core.main(["closed", "h1", "--name", "svc"])
-            assert rc == 0
-            assert ("hidden", ("closed", "h1")) in stub.calls
-        else:
-            with redirect_stdout(out), redirect_stderr(err), pytest.raises(SystemExit) as raised:
-                core.main(["closed", "h1", "--name", "svc"])
-            assert raised.value.code == EX_UNAVAILABLE == 69
-            assert Capability.PANE_STATE_HOOK.flag in err.getvalue()
-            assert ("hidden", ("closed", "h1")) not in stub.calls

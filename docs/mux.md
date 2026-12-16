@@ -11,7 +11,7 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
 | `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots and one first-come, first-served queue for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#heavy-commands-and-machine-load)) |
 | `mux-layout` | `herdr-layout` | `mux_rex.layout`: both thin adapters (`HerdrLayout`, `RexLayout`) over `mux_layout_plan`, the planner and the commands' lifecycle |
-| `mux-service` | `herdr-service` | `mux_rex.service`: both thin adapters over `mux_service.core`, which holds the lifecycle |
+| `mux-service` | `herdr-service` | `mux_rex.service`: both thin entries over `mux_service.core` (the lifecycle) and `mux_service.runner` (the runner), on their provider |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
 | `mux backend set rex\|herdr` | this machine's choice, in `~/.config/mux/config.toml` | |
@@ -57,24 +57,28 @@ builds one for a tool's seam. Its primitives:
 
 | Group | Primitives |
 |---|---|
-| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID) |
-| panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive` (the ID only: never proof the pane is still the program's), `list_panes` (one workspace, or every one), `close_pane`, `describe` (its workspace's and its own label) |
+| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID), `workspaces` (every workspace's ID and label) |
+| panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command; a gone workspace is the `WORKSPACE_GONE` error), `open_workspace` (a new workspace, unfocused, whose one pane runs a command: `rex new`, or Herdr's workspace with its idle shell pane closed), `pane_busy` (a program, not the pane's shell, holds its foreground), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive` (the ID only: never proof the pane is still the program's), `list_panes` (one workspace, or every one), `close_pane`, `describe` (its workspace's and its own label) |
 | input and screen | `send_text`, `send_keys`, `capture` |
 | agents | `agent_state`, `events` (the event stream about some panes) |
 | outputs | `notify` (a notification: Herdr's, or OSC 9 on Rex), `sidebar_status` (a program's status beside its pane: OSC 7501 on Rex, pane metadata on Herdr) |
+| layout | `layout` (the tab layout around a pane, `mux_layout_plan.LayoutBackend`: Rex's control API, Herdr's server socket), which `mux-layout`'s commands run on |
 | machines | `list_hosts` (the saved machines, as [`mux hosts --json`](#backend-choice)'s host records: `backend`, `name`, `id`, `enabled`, `ssh_target`, `unusable`) |
 
 Each primitive's contract (arguments, return value, errors, timeouts, a gone pane, what "alive" means) is the
 `Provider` docstring in `mux_provider.py`; every provider, the in-memory fake included, keeps it, and the contract suite
 holds them to it. The capability query is `mux_provider.has` (and `require`, the exit-69 refusal) over the table below. The generic
-logic of `mux-job` (`mux_job/core.py`), `lane-heavy`'s queued status and the notifier's terminal names call only the
-provider; `mux-service`, `mux-layout` and the lane engine follow in the later phases of
+logic of `mux-job` (`mux_job/core.py`), `mux-service` (`mux_service/core.py`: the lifecycle; `mux_service/runner.py`:
+the runner in the service's pane), `mux-layout` (`mux_layout_plan`'s commands over `Provider.layout`), `lane-heavy`'s
+queued status and the notifier's terminal names call only the provider; the lane engine follows in a later phase of
 [#211](https://github.com/whirmill/loomatic/issues/211). A capability can change what the generic logic does, never
 how: a job's end notifies with `--notify` where the provider shows a program's status by itself (`program-status`,
-Rex), and always where it does not (Herdr). Tests: the provider contract suite
+Rex), and always where it does not (Herdr); a service's runner reports its state as a program status where the
+provider shows one (an OSC 9 notice beside a failure), and tells each transition as a notification where it does not. Tests: the provider contract suite
 (`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
 Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too), the generic suites in process against the in-memory fake provider
-(`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_provider_tools.py`), and one live smoke
+(`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_service_generic.py`,
+`test_mux_provider_tools.py`), and one live smoke
 per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
 with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
 `installer/sync.py verify` runs the Herdr one, which replaced `check_herdr_runtime.py`).
@@ -429,7 +433,7 @@ mux-service stop web
   what follows it, so there is no typed command line to match by mistake). A service that does not
   get ready exits 1 with its last output and stays up; one that exits or whose window closes during
   the wait is reported at once. It refuses a name whose block is open, and a window labeled
-  `svc-<name>` it has no record of.
+  `svc-<name>` it has no record of, in any session.
 - The runner runs the command and, with `--respawn SECONDS`, runs it again after each exit: SECONDS
   after a run that lasted `MUX_SERVICE_FAST_S` (60), else doubling up to `MUX_SERVICE_BACKOFF_MAX_S`
   (300), never giving up. A Ctrl-C typed in the window stops it for good, also during the respawn

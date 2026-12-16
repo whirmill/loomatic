@@ -13,12 +13,10 @@ start time. Standard library only, plus mux_shared (the bundled CLI's path).
 """
 from __future__ import annotations
 
-import calendar
 import json
 import os
 import shutil
 import subprocess
-import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -31,7 +29,7 @@ UNREACHABLE = 4  # ...for a server it could not reach (a host down, the network 
 NO_AUTOSTART = "--autostart=false"
 SCOPE_ENV = ("REX_BLOCK", "REX_SESSION")
 REX_APP_BIN = mux_shared.REX_APP_BIN  # Rex's bundled CLI on macOS, relative to the home directory
-LSTART_FORMAT = "%a %b %d %H:%M:%S %Y"  # `ps -o lstart=` with LC_ALL=C
+LSTART_FORMAT = mux_shared.LSTART_FORMAT
 DEFAULT_TIMEOUT_S = 30.0
 
 
@@ -264,35 +262,7 @@ def ps_env() -> dict[str, str]:
     return {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
 
 
-def pid_identity(pid: Any) -> tuple[bool, str]:
-    """(alive_not_zombie, lstart) via `ps -o stat=,lstart=` (macOS BSD ps + Linux procps-ng, UTC)."""
-    if not pid_alive(pid):
-        return False, ""
-    try:
-        done = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True,
-                              timeout=10, check=False, env=ps_env())
-    except (OSError, subprocess.TimeoutExpired):
-        return True, ""
-    line = done.stdout.strip()
-    if done.returncode != 0 or not line:
-        return False, ""
-    parts = line.split(None, 1)
-    if parts[0].startswith("Z"):
-        return False, ""
-    return True, parts[1].strip() if len(parts) == 2 else ""
-
-
-def pid_started(pid: Any) -> str:
-    """Process start timestamp in UTC (`ps -o lstart=`), or "" if gone."""
-    alive, started = pid_identity(pid)
-    return started if alive else ""
-
-
-def parse_lstart(value: Any) -> int | None:
-    """Parse a UTC `ps -o lstart=` timestamp into epoch seconds, or None if unparseable."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return calendar.timegm(time.strptime(value.strip(), LSTART_FORMAT))
-    except ValueError:
-        return None
+# The runner identity of mux-service (its runner's PID and start time) is mux_shared's, for every provider.
+pid_identity = mux_shared.pid_identity
+pid_started = mux_shared.pid_started
+parse_lstart = mux_shared.parse_lstart

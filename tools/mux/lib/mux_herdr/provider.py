@@ -100,6 +100,7 @@ class HerdrProvider:
     place = "tab"
     workspace_metavar = "WORKSPACE"
     pane_env = "HERDR_PANE_ID"
+    pane_noun = "pane"
     id_keys: tuple[str, ...] = ("pane_id", "tab_id", "workspace_id")
     capabilities: frozenset[mux_shared.Capability] = mux_shared.backend_capabilities("herdr")
 
@@ -162,9 +163,15 @@ class HerdrProvider:
         return pid if isinstance(pid, int) and pid > 0 else None
 
     def owned(self, ids: Mapping[str, Any], pane: str, found_label: object, label: str) -> bool:
-        """Whether `pane` is the recorded one: labeled `label` and its shell the recorded one (pane_pid)."""
+        """Whether `pane` is the recorded one: labeled `label` and its shell the recorded one (pane_pid). A pane
+        labeled so whose shell Herdr cannot name is the provider's error (it cannot tell), never a guess."""
         pid = ids.get("pane_pid")
-        return (isinstance(pid, int) and pid > 0 and found_label == label and self.shell_pid(pane) == pid)
+        if not (isinstance(pid, int) and pid > 0 and found_label == label):
+            return False
+        shell = self.shell_pid(pane)
+        if shell is None and self.pane_info(pane) is not None:
+            raise self.error(f"cannot verify shell identity for {pane}; inspect it before retrying", None)
+        return shell == pid
 
     # identity and workspaces ------------------------------------------------------------------------------
 
@@ -191,6 +198,11 @@ class HerdrProvider:
         """A workspace by ID, else by its one label (`tab create` takes an ID)."""
         return pick_workspace(self.herdr("workspace", "list").get("workspaces"), target, "workspace_id",
                               "Herdr workspace", "herdr workspace list", self.error)
+
+    def workspaces(self) -> dict[str, str]:
+        rows = self.herdr("workspace", "list").get("workspaces") or []
+        return {str(row["workspace_id"]): str(row.get("label") or "") for row in rows
+                if isinstance(row, dict) and row.get("workspace_id")}
 
     # panes ------------------------------------------------------------------------------------------------
 
@@ -220,6 +232,24 @@ class HerdrProvider:
             raise
         return {"workspace_id": workspace, "tab_id": tab, "pane_id": pane, "pane_pid": pid}
 
+    def open_workspace(self, workspace_label: str, label: str, cwd: Path, argv: list[str],
+                       env: Mapping[str, str]) -> Ids:
+        """`workspace create` (no focus), the pane's tab opened in it (open_pane), then the workspace's initial idle
+        shell pane closed, whether the tab opened or not."""
+        made = self.herdr("workspace", "create", "--label", workspace_label, "--cwd", str(cwd), "--no-focus")
+        found = made.get("workspace")
+        workspace = str(found.get("workspace_id") or "") if isinstance(found, dict) else ""
+        root = made.get("root_pane")
+        idle = str(root.get("pane_id") or "") if isinstance(root, dict) else ""
+        try:
+            if not workspace:
+                raise self.error("herdr workspace create returned no workspace_id", None)
+            return self.open_pane(workspace, label, cwd, argv, env)
+        finally:
+            if idle:
+                with contextlib.suppress(Exception):
+                    self.herdr("pane", "close", idle)
+
     def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
         """The recorded pane if it is still the program's, else (herdr-layout moved it: a new ID) the pane labeled
         `label` whose shell is the recorded one: the IDs where it is now; None when it is gone."""
@@ -247,6 +277,17 @@ class HerdrProvider:
 
     def pane_alive(self, pane: str) -> bool:
         return self.pane_info(pane) is not None
+
+    def pane_busy(self, pane: str) -> bool:
+        """Whether a foreground process of the pane is not its shell (`pane process-info`)."""
+        try:
+            info = self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}
+        except Exception as error:
+            if getattr(error, "code", None) == "pane_not_found":
+                return False
+            raise
+        shell = info.get("shell_pid")
+        return any(isinstance(row, dict) and row.get("pid") != shell for row in info.get("foreground_processes") or [])
 
     def list_panes(self, workspace: str | None = None) -> list[Pane]:
         """The panes of `workspace` (`pane list` answers for every workspace; each row names its own), every pane
@@ -358,6 +399,18 @@ class HerdrProvider:
 
     def prepare_notify(self) -> None:
         """A Herdr notification needs nothing from the caller's terminal."""
+
+    # layout -----------------------------------------------------------------------------------------------
+
+    def layout(self, main: str) -> Any:
+        """mux_herdr.layout's HerdrLayout over the server's socket (HERDR_SOCKET_PATH: a pane's, or a key command's);
+        `main` is named on each call."""
+        from mux_herdr.layout import Herdr, HerdrLayout
+
+        socket_path = os.environ.get("HERDR_SOCKET_PATH")
+        if not socket_path:
+            raise self.error("not in Herdr (HERDR_SOCKET_PATH is unset): its layout is the server's socket API", None)
+        return HerdrLayout(Herdr(socket_path))
 
     # machines ---------------------------------------------------------------------------------------------
 
