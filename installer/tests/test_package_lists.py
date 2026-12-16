@@ -1550,6 +1550,23 @@ class PackageStepTests(unittest.TestCase):
                 inodes = {name: (bin_dir / name).stat().st_ino for name in ("pi", "playwright-cli")}
                 self.assertTrue((self.home / ".local/state/loomatic/browser-debug.installed").is_file())
 
+    def test_a_link_into_mises_installs_becomes_the_shim_without_a_backup(self) -> None:
+        # An earlier link of a mise version of the Playwright CLI (into MISE_DATA_DIR/installs, the way link_mise_tool
+        # links other keys): replaced by the managed shim, not moved to the backup.
+        earlier = self.installs / "npm-playwright-cli/0.1.24/bin/playwright-cli"
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text("#!/bin/sh\n")
+        link = self.home / ".local/bin/playwright-cli"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(earlier)
+        with mock.patch.object(BootstrapApp, "install_dependency"):
+            code, output = self.install(self.linux(), "browser-debug")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(link.read_text(), self.node_shim("browser", PLAYWRIGHT_KEY))
+        self.assertEqual(self.backups("playwright-cli"), [])
+        self.assertNotIn(f"Backing up {link}", output)
+
     def upgraded_node_home(self) -> None:
         """A home an earlier Loomatic installed Pi and the Playwright CLI into: nvm's Node, npm's ~/.local copies, the
         managed pi shim and the npm --prefix link running on them, and a record listing nvm and both CLIs."""
