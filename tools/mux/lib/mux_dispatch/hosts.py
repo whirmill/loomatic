@@ -17,6 +17,7 @@ import argparse
 import dataclasses
 import importlib
 import json
+import math
 import sys
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -27,8 +28,8 @@ from .core import BACKENDS, EX_UNAVAILABLE, MuxError, select_backend
 
 SCHEMA = 1
 DEFAULT_TIMEOUT_S = 30.0
+MAX_TIMEOUT_S = 86400.0  # a day: far past any listing, and well inside what select() can wait
 LISTERS = {"rex": "mux_rex.hosts", "herdr": "mux_herdr.hosts"}  # each provider's host lister: list_hosts(env, timeout)
-HOST_FIELDS = tuple(field.name for field in dataclasses.fields(mux_shared.Host))
 
 
 def list_hosts(backend: str, env: Mapping[str, str], timeout: float) -> mux_shared.HostListing:
@@ -99,8 +100,8 @@ def positive(value: str) -> float:
         seconds = float(value)
     except ValueError:
         seconds = 0.0
-    if not seconds > 0:
-        raise argparse.ArgumentTypeError(f"not a positive number of seconds: {value!r}")
+    if not (math.isfinite(seconds) and 0 < seconds <= MAX_TIMEOUT_S):  # never nan, inf or an overflowing wait
+        raise argparse.ArgumentTypeError(f"not a positive number of seconds up to {MAX_TIMEOUT_S:g}: {value!r}")
     return seconds
 
 

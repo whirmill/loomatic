@@ -5,6 +5,7 @@ rex and herdr. Its consumer, forge-task finish's machine list, is tested in tool
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,7 +13,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import mux_herdr.hosts
+import mux_shared
 from fake_mux_fixtures import mux_launchers
 from gate_python import system_path
 
@@ -193,6 +197,62 @@ class MuxHostsTest(unittest.TestCase):
                          "cannot list the saved Herdr machines: herdr machine list timed out after 0.5 s")
         self.assertEqual(document["hosts"], [])
         self.assertEqual(self.run_hosts("--timeout", "0").returncode, 2)
+
+    def test_a_literal_json_null_is_unexpected_json_and_empty_output_no_rows(self) -> None:
+        # As forge's own listing did before mux hosts: an empty output is no rows, a JSON null is not a host list.
+        self.write_fake("rex")
+        (self.base / "rex.out").write_text("null")
+        self.herdr("null")
+        document = self.registry(status=1)
+        self.assertEqual({name: listing["error"] for name, listing in document["listings"].items()},
+                         {"rex": "rex hosts failed: unexpected JSON",
+                          "herdr": "herdr machine list failed: unexpected JSON"})
+        (self.base / "rex.out").write_text("")
+        self.herdr("")
+        document = self.registry(status=0)
+        self.assertEqual(({listing["status"] for listing in document["listings"].values()}, document["hosts"]),
+                         ({"listed"}, []))
+
+    def test_hostile_cli_output_is_a_failed_listing_never_a_crash(self) -> None:
+        # Not UTF-8, nested past the JSON parser's depth, a failure whose stderr is not UTF-8: each is that backend's
+        # failed listing, and mux still prints its document.
+        self.write_fake("rex")
+        (self.base / "rex.out").write_text("[" * 100_000)
+        self.write_fake("herdr")
+        (self.base / "herdr.out").write_bytes(b"\x80\x81 not utf-8")
+        document = self.registry(status=1)
+        self.assertEqual({name: listing["error"] for name, listing in document["listings"].items()},
+                         {"rex": "rex hosts failed: its output is not JSON",
+                          "herdr": "herdr machine list failed: its output is not JSON"})
+        (self.base / "herdr.err").write_bytes(b"boom \xff\n")
+        (self.base / "herdr.code").write_text("1")
+        self.assertEqual(self.registry(status=1)["listings"]["herdr"]["error"], "herdr machine list failed: boom \ufffd")
+
+    def test_a_flooding_cli_is_cut_at_the_output_cap(self) -> None:
+        # A CLI that never stops printing is killed once past MAX_LISTING_BYTES, long before the timeout.
+        (self.bin / "herdr").write_text("#!/bin/sh\nexec yes '[1]'\n")
+        (self.bin / "herdr").chmod(0o755)
+        started = time.monotonic()
+        document = self.registry("--timeout", "20", status=1)
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(document["listings"]["herdr"]["error"],
+                         f"herdr machine list failed: its output is over {mux_shared.MAX_LISTING_BYTES} bytes")
+
+    def test_the_timeout_is_a_finite_bounded_number_of_seconds(self) -> None:
+        self.herdr([])
+        for value in ("inf", "+inf", "nan", "-1", "0", "1e9"):
+            done = self.run_hosts("--json", "--timeout", value)
+            self.assertEqual(done.returncode, 2, (value, done.stderr))
+            self.assertIn("not a positive number of seconds", done.stderr)
+        self.assertEqual(self.run_hosts("--json", "--timeout", "86400").returncode, 0)
+
+    def test_herdr_without_a_path_is_looked_up_on_the_default_path(self) -> None:
+        # As rex's lookup (client.find_rex): an environment without PATH searches os.defpath, never the current dir.
+        (self.bin / "herdr").write_text('#!/bin/sh\necho \'[{"id": "m1", "target": "me@m1"}]\'\n')
+        (self.bin / "herdr").chmod(0o755)
+        with mock.patch.object(os, "defpath", str(self.bin)):
+            listing = mux_herdr.hosts.list_hosts({"HOME": str(self.home)}, 10)
+        self.assertEqual((listing.status, [host.ssh_target for host in listing.hosts]), ("listed", ["me@m1"]))
 
     def test_the_plain_listing(self) -> None:
         self.rex([{"label": "box3", "endpoints": ["ssh://me@box3"]},

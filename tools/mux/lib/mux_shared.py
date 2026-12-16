@@ -4,8 +4,8 @@ saved machine (ssh_argv, ssh_run), a remote's `host/owner/repo` key, the Rex not
 (OSC 9 on the caller's terminal), a wait's asynchronous-list check and detach (async_list, detach), the file watcher
 (FileWatcher), the exit-69 placeholder for an unimplemented combination (not_implemented), the two backends as the
 code knows them: their capabilities (Capability, CAPABILITIES, require_capability: docs/mux.md's table) and each
-tool's seams (SEAMS, seam_env), and the machine registry's records (Host, HostListing, host_listing_json: the end of
-this file, for `mux hosts` and its per-backend listers).
+tool's seams (SEAMS, seam_env), and the machine registry's records (Host, HostListing, host_listing_json over
+bounded_run: the end of this file, for `mux hosts` and its per-backend listers).
 
 Imported by the lane engine (mux_lane), mux-job, mux-service, the laneguard plugin, mux_heavy (which lane-heavy
 runs), the notifier (mux_notify), the lane session hook (lane_session) and herdr_shared (which re-exports these names
@@ -21,6 +21,7 @@ import json
 import os
 import re
 import select
+import selectors
 import shlex
 import shutil
 import signal
@@ -1095,31 +1096,74 @@ class HostListing:
     hosts: tuple[Host, ...] = ()
 
 
+MAX_LISTING_BYTES = 4 << 20  # one listing command's stdout beyond this is a failure, not a host list
+STDERR_KEEP_BYTES = 4096  # the start of a listing command's stderr kept for its error; the rest is read and dropped
+
+
+class OutputTooLarge(Exception):
+    """A bounded command printed more than its limit on stdout (bounded_run)."""
+
+
+def bounded_run(argv: list[str], timeout: float, env: Mapping[str, str], limit: int) -> tuple[int, bytes, bytes]:
+    """(exit status, stdout, the start of stderr) of argv, stdin closed. Raises subprocess.TimeoutExpired past
+    `timeout` seconds and OutputTooLarge past `limit` bytes of stdout, the command killed either way: neither a hung
+    nor a flooding command holds the caller or its memory. OSError when it cannot start."""
+    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env=dict(env))
+    deadline = time.monotonic() + timeout
+    out, err = bytearray(), bytearray()
+    with process, selectors.DefaultSelector() as selector:
+        try:
+            selector.register(process.stdout, selectors.EVENT_READ, out)  # type: ignore[arg-type]
+            selector.register(process.stderr, selectors.EVENT_READ, err)  # type: ignore[arg-type]
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                for key, _ in selector.select(remaining):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    elif key.data is out:
+                        out += chunk
+                        if len(out) > limit:
+                            raise OutputTooLarge(f"its output is over {limit} bytes")
+                    else:
+                        err += chunk[:max(0, STDERR_KEEP_BYTES - len(err))]
+            status = process.wait(max(0.0, deadline - time.monotonic()))
+        except BaseException:
+            process.kill()  # never waits for the pipes: a child it left behind may still hold them
+            process.wait()
+            raise
+    return status, bytes(out), bytes(err)
+
+
 def host_listing_json(argv: list[str], backend: str, command: str, timeout: float, env: Mapping[str, str], *,
-                      missing_status: int | None = None) -> tuple[Any, HostListing | None]:
+                      empty: Any, missing_status: int | None = None) -> tuple[Any, HostListing | None]:
     """(the parsed JSON stdout of a listing command, None), or (None, the HostListing of its failure). Bounded at
-    `timeout` seconds, stdin closed; `missing_status`: an exit status that means the CLI is not really installed
-    (the managed rex shim without Rex.app exits 127). Empty output is no rows."""
+    `timeout` seconds and MAX_LISTING_BYTES of stdout, stdin closed; `missing_status`: an exit status that means the
+    CLI is not really installed (the managed rex shim without Rex.app exits 127). Empty output is `empty` (the
+    command's own shape with no rows); a literal JSON null is null, which the lister rejects as unexpected JSON."""
     kind = HOST_KINDS[backend]
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
-                                env=dict(env))
+        returncode, stdout, stderr = bounded_run(argv, timeout, env, MAX_LISTING_BYTES)
     except FileNotFoundError:
         return None, HostListing(backend, command, "missing", f"{argv[0]} not found")
     except subprocess.TimeoutExpired:
         return None, HostListing(backend, command, "failed",
                                  f"cannot list the saved {kind}s: {command} timed out after {timeout:g} s")
+    except OutputTooLarge as error:
+        return None, HostListing(backend, command, "failed", f"{command} failed: {error}")
     except (OSError, subprocess.SubprocessError) as error:
         return None, HostListing(backend, command, "failed", f"cannot list the saved {kind}s: {error}")
-    if missing_status is not None and result.returncode == missing_status:
+    if missing_status is not None and returncode == missing_status:
         return None, HostListing(backend, command, "missing", f"{argv[0]} exited {missing_status} (not installed)")
-    detail = " ".join(result.stderr.split())[:200]
-    if result.returncode != 0:
-        return None, HostListing(backend, command, "failed",
-                                 f"{command} failed: {detail or f'exit {result.returncode}'}")
-    if not result.stdout.strip():
-        return None, None
+    detail = " ".join(stderr.decode(errors="replace").split())[:200]
+    if returncode != 0:
+        return None, HostListing(backend, command, "failed", f"{command} failed: {detail or f'exit {returncode}'}")
+    if not stdout.strip():
+        return empty, None
     try:
-        return json.loads(result.stdout), None
-    except ValueError:
+        return json.loads(stdout), None
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or nested past the parser's depth
         return None, HostListing(backend, command, "failed", f"{command} failed: its output is not JSON")

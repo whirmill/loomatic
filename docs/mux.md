@@ -141,7 +141,7 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
 `mux hosts [--json] [--timeout SECONDS]` lists the saved machines of both backends: the Rex hosts (`rex hosts --json
 --autostart=false --timeout=10s`) and the Herdr machines (`herdr machine list --json`). Each backend has one host
 lister (`mux_rex/hosts.py`, `mux_herdr/hosts.py`: `list_hosts(env, timeout)`); `mux_dispatch/hosts.py` runs both in
-parallel, each bounded at `--timeout` (default 30 s). It never connects to a machine and never starts a server, and it
+parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a machine and never starts a server, and it
 needs no [backend choice](#backend-choice): with none, `backend` is null and both backends are still listed.
 `forge-task finish` reads it for its [saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
 
@@ -167,7 +167,8 @@ needs no [backend choice](#backend-choice): with none, `backend` is null and bot
   `MUX_BACKEND` or `config.toml` value that is no backend: `mux backend` reports it, `mux hosts` warns on stderr).
 - `"listings"`: one entry per backend, always both. `"command"` names the listing; `"status"` is `"listed"`,
   `"missing"` (its CLI is not installed, or the managed rex shim exits 127 without Rex.app) or `"failed"` (it exited
-  non-zero, timed out, or printed no JSON or JSON of another shape); `"error"` says why when not listed.
+  non-zero, timed out, printed more than 4 MiB, no JSON or JSON of another shape, a literal `null` included; an
+  empty output is no hosts); `"error"` says why when not listed.
 - `"hosts"`: Rex hosts, then Herdr machines (a fixed order, not a preference), each backend's in its own order, never
   merged: a machine both backends saved appears twice. `"name"` is the backend's label (a Herdr row without one: its
   id, else its target); `"id"` the backend's own key (Rex's host id, the `herdr machine` id) or null; `"enabled"`

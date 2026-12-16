@@ -7,6 +7,7 @@ take as its destination (blank, option-like, with whitespace) is listed with `ss
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from collections.abc import Mapping
@@ -27,9 +28,7 @@ def usable_target(target: object) -> str | None:
 
 
 def hosts_of(data: Any) -> list[mux_shared.Host] | None:
-    """The saved machines of `herdr machine list --json`'s output; None when it is not that shape."""
-    if data is None:
-        return []
+    """The saved machines of `herdr machine list --json`'s output; None when it is not that shape (a JSON null too)."""
     if not isinstance(data, list):
         return None
     hosts = []
@@ -45,11 +44,11 @@ def hosts_of(data: Any) -> list[mux_shared.Host] | None:
 
 
 def list_hosts(env: Mapping[str, str], timeout: float) -> mux_shared.HostListing:
-    """The saved Herdr machines: herdr on env's PATH."""
-    binary = shutil.which("herdr", path=env.get("PATH", ""))
+    """The saved Herdr machines: herdr on env's PATH (os.defpath without one, as mux_rex's find_rex)."""
+    binary = shutil.which("herdr", path=env.get("PATH", os.defpath))
     if binary is None:
         return mux_shared.HostListing("herdr", COMMAND, "missing", "herdr not found on PATH")
-    data, failed = mux_shared.host_listing_json([binary, *ARGS], "herdr", COMMAND, timeout, env)
+    data, failed = mux_shared.host_listing_json([binary, *ARGS], "herdr", COMMAND, timeout, env, empty=[])
     if failed is not None:
         return failed
     hosts = hosts_of(data)

@@ -21,9 +21,7 @@ SHIM_WITHOUT_APP = 127  # the managed rex shim's exit status without Rex.app: no
 
 
 def hosts_of(data: Any) -> list[mux_shared.Host] | None:
-    """The saved hosts of `rex hosts --json`'s output; None when it is not that shape."""
-    if data is None:
-        return []
+    """The saved hosts of `rex hosts --json`'s output; None when it is not that shape (a JSON null too)."""
     if not isinstance(data, dict):
         return None
     rows = data.get("hosts")
@@ -55,7 +53,7 @@ def list_hosts(env: Mapping[str, str], timeout: float) -> mux_shared.HostListing
     binary = client.find_rex(env=env, executable=True)
     if binary is None:
         return mux_shared.HostListing("rex", COMMAND, "missing", "rex not found (PATH, Rex.app)")
-    data, failed = mux_shared.host_listing_json([binary, *ARGS], "rex", COMMAND, timeout, env,
+    data, failed = mux_shared.host_listing_json([binary, *ARGS], "rex", COMMAND, timeout, env, empty={},
                                                 missing_status=SHIM_WITHOUT_APP)
     if failed is not None:
         return failed
