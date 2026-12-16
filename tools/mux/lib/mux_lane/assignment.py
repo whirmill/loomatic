@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import contextlib
 import re
 import subprocess
@@ -14,53 +13,35 @@ from . import ctx
 from .api import screen_text
 from .config import LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
-from .remote import remote
 from .state import (
-    lane_dir, put_local, state_path, update_record, use_lane_machine,
+    lane_dir, put_local, state_path, update_record, use_lane_record,
 )
-from .texts import COORDINATOR_RULE, STANDING_RULES, engine, tool_words
+from .texts import COORDINATOR_RULE, STANDING_RULES, tool_words
 
 
 def read_lane(lane: str, lines: int | None) -> int:
-    """`lane read`: the lane's recent screen, read on the lane's machine."""
-    use_lane_machine(lane)
-    if ctx.MACHINE:
-        answer = remote("read", "--lane", lane, *(["--lines", str(lines)] if lines else []), timeout=60)
-        text, error = answer.get("text"), answer.get("error") or (None if "text" in answer else "no answer")
-    else:
-        text, error = screen_text(lane, lines)
+    """`lane read`: the lane's recent screen (a lane on another machine: forwarded there, cli)."""
+    use_lane_record(lane)
+    text, error = screen_text(lane, lines)
     if text is None:
-        where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
-        raise LaneError(f"cannot read lane {lane}{where} ({error}): {ctx.TOOL} status shows whether its pane is gone")
+        raise LaneError(f"cannot read lane {lane} ({error}): {ctx.TOOL} status shows whether its pane is gone")
     sys.stdout.write(text if text.endswith("\n") or not text else text + "\n")
     return 0
 
 
 def put_data(lane: str, name: str, data: bytes) -> tuple[str, bool]:
-    """Write `data` into the lane's directory on its machine: (path there, whether it replaced one)."""
-    if not ctx.MACHINE:
-        target, replaced = put_local(lane, name, data)
-        return str(target), replaced
-    if len(data) > PUT_MAX:
-        raise LaneError(f"put: {len(data)} bytes is above the {PUT_MAX}-byte bound")
-    answer = remote("put", "--lane", lane, "--data", name, data=base64.b64encode(data).decode(), timeout=120)
-    if not answer.get("file"):
-        raise LaneError(f"put on {ctx.MACHINE['label']} failed: {answer.get('error') or 'no answer'}")
-    return answer["file"], bool(answer.get("replaced"))
+    """Write `data` into the lane's directory here: (its path, whether it replaced one)."""
+    target, replaced = put_local(lane, name, data)
+    return str(target), replaced
 
 
 def new_result_file(lane: str) -> Path:
-    """A result file name for a new task, in the lane's directory on its machine."""
+    """A result file name for a new task, in the lane's directory (here, where the lane runs)."""
     if not LANE_NAME.fullmatch(lane):
         raise LaneError("a new result file needs the lane's name, not a pane ID")
-    if ctx.MACHINE:
-        directory = remote("dir", "--lane", lane, timeout=60).get("dir")
-        if not directory:
-            raise LaneError(f"{engine()} on {ctx.MACHINE['label']} allocated no directory (sync the mux component there)")
-    else:
-        directory = lane_dir(lane)
-        directory.mkdir(parents=True, exist_ok=True)
-    return Path(directory) / f"result-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    directory = lane_dir(lane)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"result-{time.strftime('%Y%m%d-%H%M%S')}.md"
 
 
 def kickoff(record: dict) -> str:
@@ -72,7 +53,7 @@ def kickoff(record: dict) -> str:
 
 def brief(args: argparse.Namespace) -> int:
     """`lane brief`: the lane's assignment from the task and the standing rules, stored on its machine."""
-    record = use_lane_machine(args.lane)
+    record = use_lane_record(args.lane)
     if not record.get("pane_id"):
         raise LaneError(f"{args.lane}: no start record here ({ctx.TOOL} start creates it)")
     try:
@@ -84,7 +65,7 @@ def brief(args: argparse.Namespace) -> int:
     if missing:
         raise LaneError(f"{args.task} has no section headed {' or '.join(missing)} (`## Objective`, `## Acceptance`)")
     cwd, branch = record.get("cwd"), args.branch or record.get("branch")
-    if not branch and not ctx.MACHINE and cwd:
+    if not branch and cwd:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             branch = subprocess.run(["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True,
                                     timeout=10).stdout.strip()
@@ -93,9 +74,11 @@ def brief(args: argparse.Namespace) -> int:
     result = args.result or new_result_file(args.lane)
     forge = args.forge or ("commit locally only; no push, issue, PR or merge" if args.writes
                            else "none: no commit, push, issue, PR or merge")
+    # A lane started from another machine (forwarded, #220): its coordinator is there.
+    remote = bool(record.get("coordinator_machine"))
     fields = [("Coordinator", (f"pane {record['coordinator']}" if record.get("coordinator") else "the pane that prompts you")
-               + (", on another machine: reach it only through your result file and checkpoints" if ctx.MACHINE else "")),
-              ("Machine", ctx.MACHINE["label"] if ctx.MACHINE else None), ("Working directory", cwd), ("Branch", branch),
+               + (", on another machine: reach it only through your result file and checkpoints" if remote else "")),
+              ("Machine", record.get("machine_label") if remote else None), ("Working directory", cwd), ("Branch", branch),
               ("Ownership", "writer" if args.writes else "read-only: change nothing but your result file and checkpoints"),
               ("You may write", "; ".join(args.writes or []) or None), ("Forge and Git authority", forge),
               ("Load these skills", ", ".join(args.skill or []) or None),
@@ -109,7 +92,7 @@ def brief(args: argparse.Namespace) -> int:
     record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(brief=path, brief_result=str(result)))
     if record is None:
         raise LaneError(f"{args.lane}: its start record is gone (closed meanwhile?); the brief stays at {path}")
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    where = f" on {record['machine_label']}" if remote and record.get("machine_label") else ""
     print(f"brief: {path}{where}\nresult: {result}{where}\nprompt: {kickoff(record)}\n"
           f"next: {ctx.TOOL} send {args.lane} --brief --timeout-min <n> (Claude Code: its own run_in_background "
           "command; Pi: lane_wait with that prompt and result_file)")
@@ -117,8 +100,9 @@ def brief(args: argparse.Namespace) -> int:
 
 
 def put(lane: str, source: Path, name: str | None) -> int:
-    """`lane put`: copy a local file into the lane's directory on the lane's machine."""
-    if not use_lane_machine(lane):
+    """`lane put`: copy a file into the lane's directory (from another machine: forwarded here, its bytes in the
+    envelope)."""
+    if not use_lane_record(lane):
         raise LaneError(f"{lane}: no start record here ({ctx.TOOL} start creates it)")
     try:
         data = source.expanduser().read_bytes()
@@ -130,6 +114,7 @@ def put(lane: str, source: Path, name: str | None) -> int:
     if len(data) > PUT_MAX:
         raise LaneError(f"put: {len(data)} bytes is above the {PUT_MAX}-byte bound")
     target, replaced = put_data(lane, name, data)
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    record = use_lane_record(lane)
+    where = f" on {record['machine_label']}" if record.get("coordinator_machine") and record.get("machine_label") else ""
     print(f"{target}{where}" + (" (replaced the earlier copy)" if replaced else ""))
     return 0

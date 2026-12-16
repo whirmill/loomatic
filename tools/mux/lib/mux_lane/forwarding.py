@@ -23,6 +23,7 @@ import base64
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -32,12 +33,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from queue import Queue
 
 import mux_provider
 import mux_shared
 
 from . import ctx
-from .config import FORWARD_INTERFACE, LANE_NAME, PUT_MAX
+from .config import CHECKPOINT_EXIT, FORWARD_INTERFACE, LANE_NAME, PUT_MAX
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
 from .forwarded import FILE_MARK, TRAILER
@@ -303,7 +305,7 @@ def caller() -> dict:
 
 def envelope(command: Command, target: Target) -> dict:
     return {"interface": FORWARD_INTERFACE, "argv": command.argv, "backend": target.backend,
-            "caller": {**caller(), **command.caller},
+            "caller": {**caller(), "target": target.label, **command.caller},
             "files": command.files, "cursors": command.cursors, "expect": command.expect, "start": command.start,
             "held": command.held}
 
@@ -327,7 +329,6 @@ def forward_argv(target: Target) -> list[str]:
     if target.local:
         return [*launcher(), *words]
     # LANE_REMOTE_TOOL: the words that run the lane engine there (a checkout under test); default its `lane`.
-    import shlex
     tool = shlex.split(mux_shared.lane_env("REMOTE_TOOL") or "lane")
     assert target.ssh_target
     return mux_shared.ssh_argv(target.ssh_target, [*tool, *words], held=True)
@@ -601,7 +602,6 @@ def forward_wait(args: argparse.Namespace, record: dict) -> tuple[str, int, Pend
     """A forwarded lane's wait: `wait --foreground` there (held: it stops when this side goes away), against this
     machine's cursor and never advancing the target's; (its outcome message, its exit code, the records to take once
     delivered)."""
-    from .config import CHECKPOINT_EXIT
     target = target_of(record)
     argv = ["wait", args.lane, "--foreground", "--no-detach", "--timeout-min", f"{args.timeout_min:g}"]
     if args.until_file:
@@ -629,7 +629,6 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
     machine's cursors and none advancing its target's, this machine's own lanes in a local child the same way. The
     first outcome ends the others (their stdin closes: each stops where it runs); every group that finished with an
     outcome by then is reported, and its records are taken once the message is delivered (the Pending list)."""
-    from queue import Queue
     groups: dict[str, tuple[Target, list[str], dict]] = {}
     for lane in lanes:
         record = pointer(lane)

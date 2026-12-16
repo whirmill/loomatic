@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import re
 import sys
@@ -11,8 +10,7 @@ from pathlib import Path
 from . import ctx, ledger
 from .config import DONE_LINE, RESULT_LINE, RESULT_TEXT_MAX
 from .errors import LaneError
-from .remote import remote
-from .state import digest, known_result_file, mark_seen, sent_marker, use_lane_machine
+from .state import digest, known_result_file, mark_seen, sent_marker, use_lane_record
 
 
 def result_line(path: Path, marker: dict) -> str | None:
@@ -31,9 +29,7 @@ def result_line(path: Path, marker: dict) -> str | None:
 
 
 def lane_result(path: Path, marker: dict, text: bool = False) -> dict:
-    """The result file seen from the lane's machine: its fresh and final RESULT: lines (and text)."""
-    if ctx.MACHINE:
-        return remote("result", "--file", str(path), "--marker", json.dumps(marker), *(["--text"] if text else []))
+    """The result file, here where the lane runs: its fresh and final RESULT: lines (and text)."""
     return {"file": str(path), "exists": path.exists(), "line": result_line(path, marker),
             "final": result_line(path, {"time": 0.0}), **({"text": result_text(path)} if text else {})}
 
@@ -65,7 +61,7 @@ def fallback_text(role: object, fallback: dict) -> str:
 
 def show_result(lane: str, path: Path | None, lines: int) -> int:
     """`lane result`: the lane's result file read on its machine, with whether it is complete."""
-    record = use_lane_machine(lane)
+    record = use_lane_record(lane)
     marker = sent_marker(lane)
     # The start record's file, else the one its last delivery named (an agent `start` did not record).
     path = path or known_result_file(lane, marker)
@@ -73,7 +69,7 @@ def show_result(lane: str, path: Path | None, lines: int) -> int:
         raise LaneError(f"lane {lane} has no recorded result file (send --until-file or --new-result records "
                         "it): pass --file PATH")
     seen = lane_result(path, marker, text=True)
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    where = f" on {record['machine_label']}" if record.get("coordinator_machine") and record.get("machine_label") else ""
     if not seen.get("exists"):
         header = "missing (not written yet)"
     elif seen.get("line"):
@@ -93,18 +89,14 @@ def show_result(lane: str, path: Path | None, lines: int) -> int:
     if rows:
         print("\n".join(rows))
     if seen.get("line"):  # read: laneguard need not announce it, and the coordinator has it (ledger)
-        sha = None if ctx.MACHINE else digest(path)
+        sha = digest(path)
         ledger.told(lane, "read", float(marker.get("time") or 0), via="result", pid=os.getpid(), line=seen["line"],
-                    sha256=sha, file=str(path), machine=ctx.MACHINE["label"] if ctx.MACHINE else None,
+                    sha256=sha, file=str(path), machine=record.get("machine_label") if where else None,
                     delivered={"line": seen["line"], "sha256": sha}, only_undelivered=True)
         try:  # read: watch and wait arm again
             ledger.acknowledge(lane, via="result", sha256=sha, strict=True)
         except (OSError, LaneError) as error:
             print(f"{lane}: its result was read but not acknowledged ({error}): run {ctx.TOOL} result {lane} again.",
                   file=sys.stderr)
-        if ctx.MACHINE:
-            with contextlib.suppress(LaneError):
-                remote("seen", "--lane", lane, "--file", str(path), timeout=60)
-        else:
-            mark_seen(lane, path)
+        mark_seen(lane, path)
     return 0

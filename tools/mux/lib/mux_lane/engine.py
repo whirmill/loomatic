@@ -1,4 +1,4 @@
-"""A lane's situation, decided one way for `wait`, `watch`, the remote `watch`/`poll` ops and `status`.
+"""A lane's situation, decided one way for `wait`, `watch` and `status` (forwarded ones too, on a lane's machine).
 
 `judge` classifies one observation of a lane into exactly one outcome; a `Tracker` follows one
 lane across observations (events, backstops or polls) and keeps what an observation alone does
@@ -15,14 +15,14 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .api import lane_look, lane_screen, mirror_route
+from .api import lane_look, lane_screen
 from .backend import lane_backend, using
 from .checkpoints import checkpoint_counts, checkpoint_news
 from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_TAIL
 from .jobs import Job, own_job
 from .kinds import Outcome
 from .results import result_line
-from .state import digest, log, read_json, sent_marker, state_path, try_locked, write_json
+from .state import digest, log, sent_marker, state_path, try_locked, write_json
 
 SETTLED_STATES = ("idle", "done")
 # Every outcome, most important first. The first seven end a wait or a watch (when not reported yet,
@@ -158,9 +158,6 @@ class Tracker:
                  result_unsettled: bool | None = None) -> None:
         self.lane, self.path, self.marker = lane, path, marker
         self.backend = lane_backend(lane)  # its start record's multiplexer: every read goes there
-        # On a lane's machine (no start record here), a Herdr mirror's own session: every read goes there too.
-        mirror = read_json(state_path(lane, ".mirror")) if not state_path(lane, ".lane").exists() else None
-        self.route = {key: mirror[key] for key in ("backend", "session") if key in mirror} if mirror else None
         self.note: str | None = None  # what its multiplexer said with the state (harness error, dialog text)
         spec = marker.get("checkpoints")
         self.spec = spec if isinstance(spec, dict) and (spec.get("lane") or spec.get("file")) else None
@@ -188,8 +185,8 @@ class Tracker:
 
     @contextlib.contextmanager
     def on_backend(self) -> Iterator[None]:
-        """The calls inside on the lane's multiplexer (and, for a Herdr mirror, its session)."""
-        with using(self.backend), mirror_route(self.route):
+        """The calls inside on the lane's multiplexer."""
+        with using(self.backend):
             yield
 
     def refresh(self) -> None:

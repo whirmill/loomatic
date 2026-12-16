@@ -265,6 +265,13 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
         seeded = seed(envelope)
         lanes = named_lanes(envelope)
         if envelope.held:
+            ctx.AT_STOP.append(lambda: cleanup(scratch, lanes))  # a stopped wait exits without the finally below
+            for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # until the wait installs its own
+                signal.signal(signum, stopped_early)
+            # Where the lane guard and `status` here see the wait (the forwarded one's own `.pid` is a scratch one).
+            for lane in lanes:
+                with contextlib.suppress(OSError):
+                    (state_dir() / f"{lane}.remote-pid").write_text(json.dumps({"pid": os.getpid(), "lane": lane}))
             watch_stdin()
         code = 1
         ctx.FORWARD_RESULT = {}
@@ -276,7 +283,26 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
         return code
     finally:
         ctx.OVERLAY = None
-        shutil.rmtree(scratch, ignore_errors=True)
+        cleanup(scratch, named_lanes(envelope) if envelope.held else [])
+
+
+def stopped_early(signum: int, _frame: object) -> None:
+    """A held command stopped before its wait or watch armed its own stop path: clean up and end. A second stop
+    signal (the caller's and its group's arrive together) never interrupts the cleanup."""
+    for other in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(other, signal.SIG_IGN)
+    ctx.run_at_stop()
+    os._exit(128 + signum)
+
+
+def cleanup(scratch: Path, lanes: list[str]) -> None:
+    """A forwarded command's end: its scratch directory, and the `.remote-pid` markers that still name it."""
+    shutil.rmtree(scratch, ignore_errors=True)
+    for lane in lanes:
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            marker = state_dir() / f"{lane}.remote-pid"
+            if json.loads(marker.read_text()).get("pid") == os.getpid():
+                marker.unlink()
 
 
 def forwarded_route(args, envelope: Envelope) -> None:

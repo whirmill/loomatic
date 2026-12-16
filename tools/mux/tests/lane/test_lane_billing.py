@@ -13,7 +13,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-import test_lane_machines as machines  # noqa: E402
 from test_lane_core import LifecycleTestCase, ROOT, no_auto_prune  # noqa: E402
 
 # A metered review route (an aggregator: billed per use) and a subscription ops route on Pi.
@@ -168,29 +167,6 @@ class BillingStartTests(LifecycleTestCase):
     def test_the_example_table_ships_the_prudent_defaults(self) -> None:
         data = tomllib.loads((ROOT / "tools/mux/routing.example.toml").read_text())
         self.assertEqual(data.get("billing"), {"metered": "deny", "max_effort": "high"})
-
-
-class BillingMachineTests(unittest.TestCase):
-    """A metered route on --machine is refused before the remote login (remote forwarding comes later)."""
-
-    setUp = machines.MachineLaneTests.setUp
-    tearDown = machines.MachineLaneTests.tearDown
-    run_tool = machines.MachineLaneTests.run_tool
-    lines = machines.MachineLaneTests.lines
-
-    def test_a_remote_metered_start_is_refused_before_the_remote_login(self) -> None:
-        config = self.base / "config"
-        (config / "mux").mkdir(parents=True)
-        (config / "mux/routing.toml").write_text(table("allow", LISTED))
-        for flags in (["--kind", "pi", "--model", "zai/glm-5.3-flash"], ["--role", "review"]):
-            with self.subTest(flags=flags):
-                result = self.run_tool("start", "fix-x", *flags, "--cwd", str(self.worktree), "--machine", "box2",
-                                       XDG_CONFIG_HOME=str(config))
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("is refused with --machine box2: a metered route starts only on this machine",
-                              result.stderr)
-                self.assertEqual([line for line in self.lines() if "lane remote" in line], [])
-                self.assertFalse((self.state / "lane/fix-x.lane").exists())
 
 
 NO_AUTO_PRUNE = no_auto_prune()

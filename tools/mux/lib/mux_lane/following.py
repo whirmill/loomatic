@@ -1,4 +1,4 @@
-"""Following lanes on Herdr's event bus until the engine reports one: the loop `wait`, `watch` and the remote ops share."""
+"""Following lanes on Herdr's event bus until the engine reports one: the loop `wait` and `watch` share."""
 from __future__ import annotations
 
 import contextlib
@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from mux_provider import EventStream
 
-from .api import lane_look, mirror_route
+from .api import lane_look
 from .backend import named, using
 from .config import CHECKPOINT_BACKSTOP_S, FILE_BACKSTOP_S, REMOTE_BACKSTOP_S
 from .engine import Tracker, Verdict
@@ -89,17 +89,7 @@ def trackers_backend(trackers: list[Tracker]):
     names = {tracker.backend for tracker in trackers}
     if len(names) != 1:
         raise EventsUnavailable("lanes on more than one multiplexer (Herdr and Rex): polled")
-    if len({tracker_session(tracker) for tracker in trackers}) != 1:
-        # A lane's machine's mirrors pinned to different Herdr sessions: one bus covers only one session.
-        raise EventsUnavailable("lanes on more than one Herdr session: polled")
     return named(names.pop())
-
-
-def tracker_session(tracker: Tracker) -> str | None:
-    """The Herdr session a tracker's reads are pinned to (Tracker.on_backend), None: the process's own."""
-    route = tracker.route or {}
-    session = None if route.get("backend") == "rex" else route.get("session")
-    return None if session == "default" else session
 
 
 def follow_events(trackers: list[Tracker], deadline: float, alive: Callable[[], bool] | None = None,
@@ -126,7 +116,7 @@ def follow_events(trackers: list[Tracker], deadline: float, alive: Callable[[], 
     socket or method).
     """
     mux = trackers_backend(trackers)
-    with using(mux.name), mirror_route(trackers[0].route if trackers else None):
+    with using(mux.name):
         mux.check_events()
         return follow_on(mux, trackers, deadline, alive, strict, stop, tick, held, linger)
 

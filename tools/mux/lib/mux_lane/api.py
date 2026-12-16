@@ -18,9 +18,9 @@ import mux_heavy
 import mux_shared
 
 from . import ctx
-from .backend import LocalPanes, chosen_name, current, current_name, record_backend
+from .backend import LocalPanes, chosen_name, current, record_backend
 from .backend_herdr import (  # noqa: F401  (Herdr's transport, re-exported for its callers)
-    call_bound, herdr, herdr_argv, herdr_json, herdr_session, mirror_route, pane_run, pinned_herdr,
+    call_bound, herdr, herdr_argv, herdr_json, herdr_session, pane_run, pinned_herdr,
 )
 from .config import LANE_NAME
 from .errors import LaneError
@@ -61,32 +61,21 @@ def own_pane_env() -> str | None:
     return os.environ.get(current().pane_env) or None
 
 
-def panes(local: bool = False) -> list[dict]:
+def panes() -> list[dict]:
     """The live panes ({pane_id, label, ...}) of the lane's server; LaneError when it cannot be asked."""
-    return current().panes(local)
+    return current().panes()
 
 
-def live_panes(local: bool = False) -> set[str]:
-    return {item["pane_id"] for item in panes(local)}
+def live_panes() -> set[str]:
+    return {item["pane_id"] for item in panes()}
 
 
-def live_lanes(label: str | None, skip: str, here: LocalPanes | None = None) -> list[tuple[str, dict]]:
-    """The start records here of the other live lanes on machine `label` (None: this one).
-
-    A remote machine's lanes are asked there, those of the multiplexer being started on (a Herdr machine's,
-    or a Rex host's); this machine's are each asked on the multiplexer their record names (a Herdr lane counts
-    when a Rex lane starts, and the reverse), on `here` when the caller already listed them. A multiplexer that
-    cannot be asked counts as having no live lane."""
-    records = [(lane, record) for lane, record in lane_records() if lane != skip and record.get("machine") == label]
-    if label:
-        records = [row for row in records if (record_backend(row[1]) or "herdr") == current_name()]
-        if not records:  # none to find there: no pane list over SSH
-            return []
-        try:
-            found = live_panes()
-        except LaneError:
-            return []
-        return [row for row in records if row[1].get("pane_id") in found]
+def live_lanes(skip: str, here: LocalPanes | None = None) -> list[tuple[str, dict]]:
+    """The start records here of the other live lanes of this machine, each asked on the multiplexer its record
+    names (a Herdr lane counts when a Rex lane starts, and the reverse), on `here` when the caller already listed
+    them. A multiplexer that cannot be asked counts as having no live lane. (A lane this machine forwarded to
+    another is that machine's: it is counted there.)"""
+    records = [(lane, record) for lane, record in lane_records() if lane != skip and not record.get("machine")]
     here = here or LocalPanes()
     return [row for row in records if row[1].get("pane_id") in (here.live(record_backend(row[1]) or "herdr") or ())]
 
@@ -96,8 +85,8 @@ def wait_state(target: str, until: tuple[str, ...] | None, timeout_ms: int) -> t
     return current().wait_state(target, until, timeout_ms)
 
 
-def agent_name(pane: str, local: bool = False) -> str | None:
-    return current().agent_name(pane, local)
+def agent_name(pane: str) -> str | None:
+    return current().agent_name(pane)
 
 
 def named_agent(name: str) -> str | None:
@@ -154,7 +143,7 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
     if mux_shared.in_lane_env() or mux_shared.lane_var("_SHIMS"):
         return UNNAMED_LANE
     # Records whose pane lives on this machine's server (a remote lane's start record does not).
-    local = [(name, record) for name, record in lane_records() if not record.get("machine")] + lane_records(".mirror")
+    local = [(name, record) for name, record in lane_records() if not record.get("machine")]
     if not local:
         return None
     here = here or LocalPanes()
@@ -175,19 +164,19 @@ def caller_lane(here: LocalPanes | None = None) -> str | None:
 @dataclass(frozen=True)
 class Sub:
     """A coordinator lane (a sub-coordinator) the caller runs in, as its own record names it: its name, its pane
-    (its lanes' `coordinator`), whether that record is a mirror (a sub started from another machine), its pane's
+    (its lanes' `coordinator`), whether its coordinator is on another machine (a sub forwarded here), its pane's
     workspace (its lanes' `coordinator_workspace`) and its depth (1 for a root's lane; its lanes are one deeper,
     starting.depth_refusal bounds them)."""
     name: str
     pane: str
-    mirror: bool
+    remote: bool  # its coordinator is on another machine (a sub forwarded here)
     workspace: str | None = None
     depth: int = 1
 
 
 def role_record(lane: str) -> tuple[dict | None, bool, str | None]:
-    """Lane `lane`'s record on this machine: its start record when it runs here, else its mirror (a lane started
-    from another machine). (record, is mirror, None) or (None, False, why not)."""
+    """Lane `lane`'s start record on this machine (a lane started here, or forwarded here by another machine):
+    (record, its coordinator is on another machine, None) or (None, False, why not)."""
     try:
         start = json.loads(state_path(lane, ".lane").read_text())
     except FileNotFoundError:
@@ -196,15 +185,11 @@ def role_record(lane: str) -> tuple[dict | None, bool, str | None]:
         return None, False, "its start record is unreadable"
     if start is not None and not isinstance(start, dict):
         return None, False, "its start record is unreadable"
-    if start is not None and not start.get("machine"):
-        return start, False, None
-    try:
-        mirror = json.loads(state_path(lane, ".mirror").read_text())
-    except FileNotFoundError:
+    if start is None:
         return None, False, "it has no record here"
-    except (OSError, ValueError):
-        return None, False, "its mirror record is unreadable"
-    return (mirror, True, None) if isinstance(mirror, dict) else (None, False, "its mirror record is unreadable")
+    if start.get("machine"):
+        return None, False, f"it runs on {start['machine']} (mirrored there before #220)"
+    return start, bool(start.get("coordinator_machine")), None
 
 
 def coordinator_lane(lane: str) -> tuple[Sub | None, str]:
@@ -216,7 +201,7 @@ def coordinator_lane(lane: str) -> tuple[Sub | None, str]:
         return None, "its name is gone"
     if not isinstance(lane, str) or not LANE_NAME.fullmatch(lane):
         return None, "LOOMATIC_LANE is not a valid lane name"
-    record, mirror, error = role_record(lane)
+    record, remote, error = role_record(lane)
     if record is None:
         return None, str(error)
     depth = record.get("depth")
@@ -228,7 +213,7 @@ def coordinator_lane(lane: str) -> tuple[Sub | None, str]:
     if not isinstance(pane, str) or not pane:
         return None, "its record names no pane"
     workspace = record.get("workspace_id")
-    return Sub(lane, pane, mirror, workspace if isinstance(workspace, str) and workspace else None, depth), ""
+    return Sub(lane, pane, remote, workspace if isinstance(workspace, str) and workspace else None, depth), ""
 
 
 def start_role(here: LocalPanes | None = None) -> Sub | None:
@@ -290,13 +275,10 @@ def heavy_report(*, live: bool = False, cpu: bool = False) -> dict | None:
 
 
 def screen_text(lane: str, lines: int | None) -> tuple[str | None, str | None]:
-    """The lane's recent screen from its multiplexer (Herdr: this machine's, or the lane machine's through
-    `herdr --machine` when MACHINE is set): (text, None) or (None, error)."""
+    """The lane's recent screen from its multiplexer here: (text, None) or (None, error)."""
     return current().screen_text(lane, lines)
 
 
 def recorded_lane(pane: str) -> str | None:
-    """The lane whose record here names this pane: its start record (a local lane), else its mirror record (a
-    lane started from another machine runs here, its start record on the coordinator's machine)."""
-    return next((lane for suffix in (".lane", ".mirror") for lane, data in lane_records(suffix)
-                 if data.get("pane_id") == pane), None)
+    """The lane whose start record here names this pane (a lane started here, or forwarded here)."""
+    return next((lane for lane, data in lane_records() if data.get("pane_id") == pane), None)

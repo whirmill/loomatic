@@ -14,7 +14,7 @@ from .config import KNOWN_SETTLED, SETTLED_UNTIL
 from .errors import LaneError
 from .scope import children
 from .state import (
-    identity_fields, lane_claim, log, prune_state, records_locked, same_identity, set_machine, start_record, state_path,
+    identity_fields, lane_claim, log, prune_state, records_locked, same_identity, use_record, start_record, state_path,
     write_json,
 )
 
@@ -139,7 +139,7 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: s
     with records_locked():
         if changed := record_changed(name, snapshot):
             return changed
-    set_machine(snapshot)
+    use_record(snapshot)
     recorded = snapshot["pane_id"]
     timeout_ms = round(wait_min * 60_000)
 

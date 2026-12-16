@@ -119,19 +119,7 @@ def trusting() -> str:
 
 def trust_dialog(lines: list[str], kind: str = "claude") -> tuple[int, int] | None:
     """`kind`'s workspace-trust dialog on screen: (cursor row, "Yes" row) among its lines, else None."""
-    spec = HARNESSES[kind].dialog
-    headers = [index for index, line in enumerate(lines) if spec.header.match(line)]
-    if not headers:
-        return None
-    footer = next((index for index in range(headers[-1], len(lines)) if spec.footer.match(lines[index])), None)
-    if footer is None:
-        return None
-    dialog = lines[headers[-1]:footer]
-    cursors = [index for index, line in enumerate(dialog) if line.startswith(spec.cursor)]
-    yes = [index for index, line in enumerate(dialog) if spec.yes.match(line)]
-    if not any(spec.question.search(line) for line in dialog) or len(cursors) != 1 or len(yes) != 1:
-        return None
-    return cursors[0], yes[0]
+    return HARNESSES[kind].dialog.find(lines)
 
 
 def accept_trust(name: str, pane: str, cwd: str, kind: str = "claude") -> str:

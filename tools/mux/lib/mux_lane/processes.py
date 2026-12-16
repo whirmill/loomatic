@@ -51,12 +51,11 @@ def wake(lane: str, thread: str, message: str, path: Path, title: str = " needs 
 
 def waits_on(command: str, lane: str) -> bool:
     """Whether a process command line is a `lane` wait on this lane: `send|wait <lane>` or
-    `watch ... <lane> ...` here, `remote watch ... --lane <lane>` or `remote lanes ... --lane a,<lane>,b`
-    (a coordinator's watch) on a lane's machine. A reused pid of anything else is not."""
-    return bool(re.search(rf"\blane\b.*\s(?:send|wait|--lane)\s+{re.escape(lane)}(?:\s|$)", command)
+    `watch ... <lane> ...` here, or a held command another machine forwarded here (`lane forwarded`, whose
+    `.remote-pid` names the lane: forwarded.py). A reused pid of anything else is not."""
+    return bool(re.search(rf"\blane\b.*\s(?:send|wait)\s+{re.escape(lane)}(?:\s|$)", command)
                 or re.search(rf"\blane\b.*\swatch\s(?:.*\s)?{re.escape(lane)}(?:\s|$)", command)
-                or re.search(rf"\blane\b.*\sremote\s+lanes\s.*--lane\s+(?:\S*,)?{re.escape(lane)}(?:[,\s]|$)",
-                             command))
+                or re.search(r"\blane\b.*\sforwarded\s+--interface\b", command))
 
 
 def running_wait(pid_path: Path, lane: str | None = None) -> tuple[int, str | None] | None:

@@ -3,10 +3,10 @@
 mux-job keeps one record per job in ${XDG_STATE_HOME:-~/.local/state}/mux-job/<rex|herdr>/ (<name>.json, .log,
 .log.1, .result; mux_job/core.py), naming the lane that started it (owner_lane, from LOOMATIC_LANE). A lane owns
 its jobs by name, as mux-job judges them (a lane restarted under its name keeps the jobs it started before), on the
-machine the lane runs on: a remote lane's jobs are handled there, by the peer's guarded close (close-mirror).
+machine the lane runs on: a lane on another machine's jobs are handled there, by its close forwarded there.
 
 - close: refused while the lane owns a running job, listing each (name, duration, summary), unless --stop-jobs
-  (each stopped with mux-job stop first). After the pane closed and before the record or mirror is released,
+  (each stopped with mux-job stop first). After the pane closed and before the record is released,
   the lane's done jobs are deleted and its failed, stopped and gone ones MOVED whole into
   <state dir>/lane/<lane>/jobs/<name>/ (0700), where they follow the lane directory's prune. A finished
   job whose --keep-open window is still open is left alone (someone's post-mortem shell).
@@ -70,7 +70,7 @@ class LaneJob:
         return max(0.0, time.time() - self.started)
 
     def row(self) -> dict:
-        """What status-batch and a watch row carry about one job (no command line, no output)."""
+        """What a status row carries about one job (no command line, no output)."""
         return {"name": self.name, "backend": self.backend, "state": self.state,
                 "duration_s": round(self.duration_s, 1), "summary": self.record.get("summary"),
                 "exit_code": self.record.get("exit_code")}
@@ -256,7 +256,7 @@ def move_whole(source: Path, target: Path) -> None:
 
 
 def archive(lane: str) -> str:
-    """After the pane closed, before the lane's record or mirror is released: delete its done jobs, move its
+    """After the pane closed, before the lane's record is released: delete its done jobs, move its
     failed, stopped and gone ones into its directory. What was done, for the close's message ("" if nothing)."""
     jobs = owned(lane)
     if not jobs:
@@ -307,7 +307,7 @@ def archive(lane: str) -> str:
 # status ------------------------------------------------------------------------------------------
 
 def lane_open(lane: str) -> bool:
-    """mux-job's own liveness of an owner lane (its start record or mirror here, by name)."""
+    """mux-job's own liveness of an owner lane (its start record here, by name)."""
     return job_core.lane_live(lane)
 
 

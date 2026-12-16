@@ -304,9 +304,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("--lines must be positive")
             from .assignment import read_lane
             return read_lane(args.lane, args.lines)
-        if args.command == "remote":
-            from .remote_ops import remote_main
-            return remote_main(args)
         if args.command == "result":
             if args.lines <= 0:
                 parser.error("--lines must be positive")

@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
-from test_lane_core import GIT_ENV, LifecycleTestCase, TOOL, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import GIT_ENV, LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
 
 
 class LifecycleTrustTests(LifecycleTestCase):
@@ -213,29 +213,6 @@ class AgyTrustTests(unittest.TestCase):
         link = self.base / "link-wt"
         link.symlink_to(real)
         self.assertEqual(self.trust.lane_paths(str(link)), [str(link), str(real)])
-
-    def test_a_peer_lane_is_trusted_as_given_and_as_the_peer_resolves_it(self) -> None:
-        # --wt-branch may name the worktree by a linked path there.
-        real = self.base / "real-wt"
-        real.mkdir()
-        link = self.base / "link-wt"
-        link.symlink_to(real)
-        done = subprocess.run([sys.executable, "-B", str(TOOL), "remote", "origin", "--protocol", "6",
-                               "--cwd", str(link)], capture_output=True, text=True, timeout=30, env=os.environ)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        answer = json.loads(done.stdout)
-        self.assertEqual(answer["real"], str(real))
-        self.ctx.MACHINE = {"label": "box2"}
-        self.addCleanup(setattr, self.ctx, "MACHINE", None)
-        with unittest.mock.patch.object(self.trust, "claude_trusted_checkout", return_value="/main"), \
-                unittest.mock.patch.object(self.trust, "remote", return_value={"origin": "https://github.com/o/r",
-                                                                               "real": str(real)}):
-            paths, note = self.trust.agy_seed(str(link))
-        self.assertEqual(paths, [str(link), str(real)])
-        self.assertIn("agy workspace trusted for this session only", note)
-        with unittest.mock.patch.object(self.trust, "claude_trusted_checkout", return_value="/main"), \
-                unittest.mock.patch.object(self.trust, "remote", return_value={"origin": "https://github.com/o/r"}):
-            self.assertEqual(self.trust.agy_seed(str(link))[0], [str(link)])  # a peer before this fix
 
     def test_only_agys_own_trust_dialog_matches(self) -> None:
         dialog = [" Accessing workspace:", " /wt", " Do you trust the contents of this project?",

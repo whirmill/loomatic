@@ -185,10 +185,14 @@ class ForwardTestCase(unittest.TestCase):
         return [line.rstrip("\x1f").split("\x1f") for line in path.read_text().splitlines()] if path.exists() else []
 
     def pointer(self, lane: str = "fix-x") -> dict:
-        return json.loads((self.lanes / f"{lane}.forward").read_text())
+        path = self.lanes / f"{lane}.forward"
+        self.assertTrue(path.is_file(), f"no pointer here for {lane}")
+        return json.loads(path.read_text())
 
     def peer_record(self, lane: str = "fix-x") -> dict:
-        return json.loads((self.peer / f"{lane}.lane").read_text())
+        path = self.peer / f"{lane}.lane"
+        self.assertTrue(path.is_file(), f"no start record of {lane} on box2")
+        return json.loads(path.read_text())
 
     def start(self, lane: str = "fix-x", *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
         started = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
@@ -282,8 +286,11 @@ class ForwardedStartTests(ForwardTestCase):
 
     def test_a_hung_target_is_a_bounded_failure(self) -> None:
         began = time.monotonic()
-        hung = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                             FAKE_HANG="1", LANE_FORWARD_TIMEOUT_S="1", timeout=30)
+        try:
+            hung = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                                 FAKE_HANG="1", LANE_FORWARD_TIMEOUT_S="1", timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("a hung target held the start past 30 s")
         self.assertLess(time.monotonic() - began, 20)
         self.assertEqual(hung.returncode, 1)
         self.assertIn("did not finish within 1 s", hung.stderr)
@@ -309,6 +316,27 @@ class ForwardedStartTests(ForwardTestCase):
         self.assertIn("is not a directory on this machine", refused.stderr)
         self.assertFalse((self.lanes / "fix-x.forward").exists())
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
+
+    def test_a_start_is_admitted_there_against_that_machines_lanes_never_its_callers_coordinator(self) -> None:
+        # box2's lane-heavy budget, here's is never asked; a lane forwarded there counts as one of its lanes, and its
+        # coordinator (this machine's pane w9:p1, a pane ID box2's server may know too) as none of its coordinators.
+        heavy = self.base / "peer-heavy.py"
+        heavy.write_text("import json, os\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [0.5] * 3, "
+                         "'lane_budget': int(os.environ['FAKE_PEER_BUDGET']) if os.environ.get('FAKE_ON_PEER') "
+                         "else 0}))\n")
+        enforce = {"LANE_HEAVY_BIN": str(heavy), "MUX_GUARD_LANE_ADMISSION": "enforce", "FAKE_PEER_ALSO": "w9:p1"}
+        self.start("fix-a", FAKE_PEER_BUDGET="5", **enforce)
+        self.assertEqual(self.peer_record("fix-a")["coordinator"], "w9:p1")
+        refused = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                                "--share-cwd", FAKE_PEER_BUDGET="1", **enforce)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("1 live lane(s) + 0 coordinator(s) = 1", refused.stdout + refused.stderr)
+        self.assertFalse((self.lanes / "fix-b.forward").exists())
+        self.assertFalse((self.peer / "fix-b.lane").exists())
+        admitted = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
+                                 "box2", "--share-cwd", FAKE_PEER_BUDGET="2", **enforce)
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertTrue((self.lanes / "fix-b.forward").exists())
 
 
 class ForwardedPointerTests(ForwardTestCase):
@@ -354,6 +382,10 @@ class ForwardedWaitTests(ForwardTestCase):
 
     def wait_for_result(self, result: Path, *args: str, delay: float = 1.0, **env: str) -> subprocess.CompletedProcess:
         def write() -> None:
+            # After the send's marker is here (the result a send judges is one written after it), then `delay`.
+            deadline = time.monotonic() + 30
+            while not (self.lanes / "fix-x.sent").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
             time.sleep(delay)
             result.write_text("findings\nRESULT: done\n")
         writer = threading.Thread(target=write)
@@ -458,12 +490,23 @@ class ForwardedWaitTests(ForwardTestCase):
         while not remote_waits() and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertTrue(remote_waits())
+        # There the wait is armed where box2's laneguard and status look: <lane>.remote-pid names its process.
+        marker = self.peer / "fix-x.remote-pid"
+        deadline = time.monotonic() + 10
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(marker.is_file(), "no .remote-pid there names the held wait")
+        held = json.loads(marker.read_text())
+        self.assertEqual(held["lane"], "fix-x")
+        self.assertIn(str(held["pid"]), [line.split()[0] for line in remote_waits()])
         os.killpg(wait.pid, signal.SIGTERM)
         wait.wait(timeout=20)
         deadline = time.monotonic() + 15
         while remote_waits() and time.monotonic() < deadline:
             time.sleep(0.2)
         self.assertEqual(remote_waits(), [])
+        self.assertFalse(marker.exists())  # removed when that wait ended, with its scratch
+        self.assertEqual(list((self.peer / ".forwarded").iterdir()), [])
 
 
 class ForwardedRouteTests(ForwardTestCase):
@@ -512,6 +555,34 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual((record["kind"], record["fallback"]["primary"]), ("pi", {"kind": "claude",
                                                                                "model": "claude-a"}))
         self.assertEqual(self.pointer()["kind"], "pi")
+
+    def test_a_quota_marker_here_moves_a_start_there_to_the_fallback_never_checking_the_primary(self) -> None:
+        # The markers live on the coordinator's machine (role resolution is here): box2 starts the resolved route.
+        marked_table = ('[roles.review]\nkind = "pi"\nmodel = "openai-codex/gpt-x"\n\n[roles.review.fallback]\n'
+                        'kind = "claude"\nmodel = "claude-a"\n')
+        self.tables(marked_table, PEER_ROUTES)
+        marked = self.run_tool("quota", "mark", "review", "--hours", "1")
+        self.assertEqual(marked.returncode, 0, marked.stderr)
+        started = self.role_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("-> claude / claude-a: quota marker pi/openai-codex/gpt-x until", started.stdout)
+        self.assertFalse((self.base / "pi.log").exists())  # the marked primary is never checked there
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["model"], record["fallback"]["primary"]["kind"]),
+                         ("claude", "claude-a", "pi"))
+
+    def test_a_missing_cwd_there_never_switches_to_the_fallback(self) -> None:
+        fallback = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
+                    'model = "openai-codex/gpt-x"\n')
+        self.tables(fallback, PEER_ROUTES)
+        refused = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.base / "nowhere"),
+                                "--machine", "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"),
+                                FAKE_PEER_LOGGED_OUT="1")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("is not a directory on this machine", refused.stderr)
+        self.assertNotIn("FALLBACK", refused.stdout + refused.stderr)
+        self.assertFalse((self.base / "pi.log").exists())
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
 
     def claude_trusts(self, home: Path, checkout: Path | None) -> None:
         projects = {str(checkout): {"hasTrustDialogAccepted": True}} if checkout else {}

@@ -43,10 +43,6 @@ def _names_this_process(marker: Path) -> bool:
 # The replacement markers of this wait or watch (`<lane>.replaced`, `<lane>.watch.replaced`), set where its stop
 # handler is installed: stopped_with reads them.
 REPLACED_MARKERS: list[Path] = []
-# The lane's saved Herdr machine (`herdr machine`), from `start --machine` or the lane's record;
-# None is this machine. Herdr calls about the lane go through `herdr --machine`, checks that
-# must run where the lane runs go through `lane remote` there over SSH.
-MACHINE: dict | None = None  # {"label": ..., "target": ssh target}
 # this watch's batch window (--coalesce-s, LANE_WATCH_COALESCE_S); None: 30 s over 2+ lanes, else 1 s
 WATCH_COALESCE_S: float | None = None
 WATCH_REARM = ""  # this watch's options repeated in its re-arm command (an explicit --coalesce-s)
@@ -60,7 +56,6 @@ REPORTED: list[str] | None = None
 TOLD: list[tuple] | None = None
 # Pending result-seen marks staged while building an outcome, executed in exact delivery order:
 # local: print -> mark_seen() (lock-free) -> ledger.flush(True);
-# remote: print -> ledger.flush(True) -> remote("seen") (bounded, best effort).
 SEEN: list[tuple[str, Path, dict | None]] = []
 # True from just before printing/waking an outcome until after its flush (or detached flusher handoff)
 # completes and stop signals are unblocked: stopped() is a no-op while True so a late SIGTERM never
@@ -72,11 +67,11 @@ DELIVERING = False
 STOPPING = False
 # The last watch's own event message per lane (watching.watch), each logged to its lane's .log.
 WATCH_LINES: dict[str, str] = {}
-# The multiplexer of the lane being worked on (backend.py): its start record's `backend`, set with the
-# machine route (state.set_machine); None means the launcher's, LAUNCHER_BACKEND.
+# The multiplexer of the lane being worked on (backend.py): its start record's `backend` (state.use_record); None
+# means the launcher's, LAUNCHER_BACKEND.
 BACKEND: str | None = None
 # The multiplexer the launcher stands for, for new lanes and calls that name no recorded lane: the backend the
-# `lane` launcher chose (mux_dispatch), or `lane remote --backend` on a lane's machine. None: no backend chosen
+# `lane` launcher chose (mux_dispatch), or a forwarded command's envelope on a lane's machine. None: no backend chosen
 # (there is no built-in one): only commands keyed by a lane record run, on that record's backend;
 # anything else exits 2 naming `mux backend set` (backend.no_choice).
 LAUNCHER_BACKEND: str | None = None
@@ -93,3 +88,14 @@ FORWARDED: object | None = None
 OVERLAY: Path | None = None
 # What a forwarded command adds to its trailer beyond its records (forwarded.py): set while it runs, else None.
 FORWARD_RESULT: dict | None = None
+# What a stopped wait or watch runs before os._exit skips every `finally` (a forwarded command's scratch and its
+# `.remote-pid` markers there): each called once, errors ignored.
+AT_STOP: list = []
+
+
+def run_at_stop() -> None:
+    while AT_STOP:
+        try:
+            AT_STOP.pop()()
+        except Exception:  # noqa: BLE001 - a stopping process cleans what it can
+            pass

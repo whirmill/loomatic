@@ -31,11 +31,11 @@ from fake_mux_fixtures import (  # noqa: E402
 )
 from gate_python import system_path  # noqa: E402
 from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
-from test_lane_machines import (  # noqa: E402
-    FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
+from fake_forwarding import (  # noqa: E402
+    FAKE_CLAUDE, FAKE_HERDR, MACHINE_SSH as MACHINE_FAKE_SSH, MACHINE_ZSH as MACHINE_FAKE_ZSH,
+    REX_HOST_SSH as REX_FAKE_SSH, REX_HOST_ZSH as REX_FAKE_ZSH,
 )
 from test_lane_rex import CALLER, HERDR_LANE, ROOT, SESSION, LaneRexTestCase  # noqa: E402
-from test_lane_rex_remote import FAKE_SSH as REX_FAKE_SSH, FAKE_ZSH as REX_FAKE_ZSH  # noqa: E402
 
 NO_AUTO_PRUNE = no_auto_prune()
 

@@ -10,10 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -21,7 +20,7 @@ sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_CODEX, temporary_directory  # noqa: E402
-from test_lane_core import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
+from test_lane_core import ROOT, TOOL, lane_events, no_auto_prune, path_without_ff  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase, SESSION  # noqa: E402
 from test_lane_rex_stream import Script, at  # noqa: E402
 from test_lane_watch_batching import FAKE_HERDR  # noqa: E402
@@ -100,7 +99,6 @@ class FakeClockWatchWindowTests(unittest.TestCase):
             mock.patch.object(ctx, "LAUNCHER_BACKEND", "rex"),
             mock.patch.object(ctx, "TOOL", "lane"),
             mock.patch.object(ctx, "BACKEND", None),
-            mock.patch.object(ctx, "MACHINE", None),
             mock.patch.object(ctx, "TOLD", None),
             mock.patch.object(ctx, "SEEN", []),
             mock.patch.object(ctx, "WATCH_COALESCE_S", None),
@@ -694,244 +692,6 @@ class FakeClockWatchWindowTests(unittest.TestCase):
             cp = self.events_of("lane-a", "checkpoint")[-1]
             self.assertEqual(cp.get("kinds"), ["alert"], cp)
             self.assertNotIn("checkpoint_t", cp, cp)
-
-
-class RemoteBatchWindowLedgerTests(unittest.TestCase):
-    """Remote lanes: `poll_lanes` forwards `checkpoint_t`, multi-lane remote watch defaults to 30 s,
-    records `coalesce_s`, `kinds`, `checkpoint_t`, `held_s`, and stays compatible with older peers."""
-
-    def setUp(self) -> None:
-        self.tmp = temporary_directory("rbl-", dir="/tmp" if Path("/tmp").is_dir() else None)
-        self.addCleanup(self.tmp.cleanup)
-        self.base = Path(self.tmp.name).resolve()
-        self.state = self.base / "state"
-        self.dir = self.state / "lane"
-        self.dir.mkdir(parents=True)
-        self.m = lane_module(
-            "cli",
-            XDG_STATE_HOME=str(self.state),
-            LANE_WATCH_POLL_S="0.05",
-            LANE_WATCH_REMOTE_POLL_S="0.05",
-            LANE_IDLE_GRACE_S="600",
-            LANE_AUTO_PRUNE="0",
-            HERDR_SOCKET_PATH=str(self.base / "no-herdr.sock"),
-        )
-        self.watching = sys.modules["mux_lane.watching"]
-        self.engine = sys.modules["mux_lane.engine"]
-        self.results = sys.modules["mux_lane.results"]
-        self.ctx = sys.modules["mux_lane.ctx"]
-        self.ledger = sys.modules["mux_lane.ledger"]
-        self.cli = sys.modules["mux_lane.cli"]
-        patches = [
-            mock.patch.dict(os.environ, {
-                "XDG_STATE_HOME": str(self.state),
-                "HERDR_ENV": "1",
-                "HERDR_PANE_ID": "w1:p7",
-                "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-                "LANE_AUTO_PRUNE": "0",
-            }),
-            mock.patch.object(self.ctx, "LAUNCHER_BACKEND", "herdr"),
-            mock.patch.object(self.ctx, "TOOL", "lane"),
-            mock.patch.object(self.ctx, "BACKEND", None),
-            mock.patch.object(self.ctx, "MACHINE", None),
-            mock.patch.object(self.ctx, "TOLD", None),
-            mock.patch.object(self.ctx, "SEEN", []),
-            mock.patch.object(self.ctx, "WATCH_COALESCE_S", None),
-            mock.patch.object(self.ctx, "WATCH_REARM", ""),
-            mock.patch.object(self.ctx, "WATCH_LINES", {}),
-            mock.patch.object(self.ctx, "DELIVERING", False),
-            mock.patch.object(self.ctx, "STOPPING", False),
-            mock.patch.object(self.ctx, "REPLACED_MARKERS", []),
-            mock.patch.object(self.watching, "own_group", return_value=None),
-            mock.patch.object(self.watching, "async_list", return_value=False),
-            mock.patch.object(self.engine, "lane_look", return_value=("w1:p-k", "working", None, None)),
-            mock.patch.object(self.engine, "lane_screen", return_value=["● ready"]),
-        ]
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
-        os.environ.pop("LANE_WATCH_COALESCE_S", None)
-        os.environ.pop("REX_BLOCK", None)
-
-    def make_remote_lane(self, lane: str, machine: str = "box2") -> None:
-        res_file = self.base / f"{lane}.md"
-        (self.dir / f"{lane}.lane").write_text(json.dumps({
-            "pane_id": f"w1:p-{lane}", "kind": "claude", "cwd": str(self.base),
-            "coordinator": "w1:p7", "machine": machine, "target": f"me@{machine}.lan",
-            "result_file": str(res_file),
-        }))
-        (self.dir / f"{lane}.sent").write_text(json.dumps({
-            "v": 2, "time": 100.0, "send": 1, "submitted": "working",
-            "file": str(res_file),
-            "checkpoints": {"lane": lane, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
-        }))
-
-    @staticmethod
-    def remote_row(
-        lane: str,
-        *,
-        state: str = "working",
-        kind: str = "working",
-        ends: bool = False,
-        detail: str | None = None,
-        checkpoints: dict | None = None,
-    ) -> dict:
-        return {
-            "lane": lane,
-            "state": state,
-            "error": None,
-            "complete": kind == "result",
-            "result": detail if kind == "result" and ends else None,
-            "checkpoints": checkpoints,
-            "job": None,
-            "job_age_s": None,
-            "verdict": {"kind": kind, "ends": ends, "detail": detail},
-            "quiet_s": None,
-            "idle_s": None,
-            "reported": [],
-        }
-
-    def test_poll_lanes_includes_earliest_checkpoint_t_and_omits_when_unknown(self) -> None:
-        res_file = self.base / "lane-k.md"
-        (self.dir / "lane-k.lane").write_text(json.dumps({
-            "pane_id": "w1:p-k", "kind": "claude", "cwd": str(self.base),
-            "coordinator": "w1:p7", "result_file": str(res_file),
-        }))
-        (self.dir / "lane-k.sent").write_text(json.dumps({
-            "v": 2, "time": 100.0, "send": 1, "submitted": "working", "file": str(res_file),
-            "checkpoints": {"lane": "lane-k", "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
-        }))
-        t_early = "2026-12-13T18:20:05+0000"
-        t_late = "2026-12-13T18:20:19+0000"
-        with (self.dir / "lane-k.checkpoints").open("w", encoding="utf-8") as handle:
-            handle.write(json.dumps({"time": t_early, "pane": "w1:p-k", "kind": "summary", "text": "one"}) + "\n")
-            handle.write(json.dumps({"time": t_late, "pane": "w1:p-k", "kind": "question", "text": "two"}) + "\n")
-
-        rows = self.watching.poll_lanes([self.watching.watch_spec("lane-k")])
-        self.assertEqual(len(rows), 1)
-        cps = rows[0]["checkpoints"]
-        self.assertEqual(cps["kinds"], ["summary", "question"], cps)
-        self.assertIsInstance(cps.get("checkpoint_t"), (int, float), cps)
-        self.assertAlmostEqual(cps["checkpoint_t"], iso_epoch(t_early), places=3)
-
-        # Unparseable time only -> checkpoint_t omitted (or None).
-        (self.dir / "lane-k.checkpoints").write_text(
-            json.dumps({"time": "not-a-timestamp", "pane": "w1:p-k", "kind": "summary", "text": "x"}) + "\n"
-        )
-        rows2 = self.watching.poll_lanes([self.watching.watch_spec("lane-k")])
-        self.assertIsNone(rows2[0]["checkpoints"].get("checkpoint_t"), rows2[0]["checkpoints"])
-
-    def test_remote_multi_lane_watch_defaults_to_30s_and_records_ledger_fields(self) -> None:
-        self.make_remote_lane("lane-r1")
-        self.make_remote_lane("lane-r2")
-        remote_cp_t = datetime(2026, 12, 13, 18, 30, 0, tzinfo=timezone.utc).timestamp()
-        stop_bg = threading.Event()
-        self.addCleanup(stop_bg.set)
-        calls = 0
-
-        def fake_remote(op: str, *args: str, **_: object) -> dict:
-            nonlocal calls
-            if op != "lanes":
-                return {}
-            calls += 1
-            if calls == 1:
-                return {"lanes": [
-                    self.remote_row(
-                        "lane-r1",
-                        kind="checkpoint",
-                        ends=True,
-                        detail="working",
-                        checkpoints={
-                            "log": 1,
-                            "lines": 0,
-                            "texts": ["remote held summary"],
-                            "kinds": ["summary"],
-                            "checkpoint_t": remote_cp_t,
-                        },
-                    ),
-                    self.remote_row("lane-r2"),
-                ]}
-            if calls == 2:
-                # Hold briefly so held_s is strictly positive, then interrupt with urgent blocked.
-                time.sleep(0.15)
-                return {"lanes": [
-                    self.remote_row("lane-r1"),
-                    self.remote_row("lane-r2", state="blocked", kind="blocked", ends=True, detail="Approve remote?"),
-                ]}
-            stop_bg.wait(timeout=5.0)
-            return {"lanes": [self.remote_row("lane-r1"), self.remote_row("lane-r2")]}
-
-        parser = self.cli.build_parser()
-        args = parser.parse_args(["watch", "lane-r1", "lane-r2", "--foreground", "--timeout-min", "1"])
-        buf = io.StringIO()
-        t0 = time.monotonic()
-        with mock.patch.object(self.watching, "remote", side_effect=fake_remote), \
-                mock.patch.object(self.results, "remote", side_effect=fake_remote), \
-                contextlib.redirect_stdout(buf):
-            code = self.watching.watch_main(args, parser)
-        elapsed = time.monotonic() - t0
-        out = buf.getvalue()
-
-        self.assertEqual(code, 0, out)
-        self.assertIn("remote held summary", out)
-        self.assertIn("Approve remote?", out)
-        self.assertLess(elapsed, 5.0, f"urgent remote blocked must interrupt default 30 s hold, took {elapsed:.2f}s")
-
-        for lane in ("lane-r1", "lane-r2"):
-            armed = [row for row in self.ledger.events(lane) if row.get("ev") == "armed"]
-            self.assertEqual(armed[-1].get("coalesce_s"), 30.0, armed)
-        cp_r1 = [row for row in self.ledger.events("lane-r1") if row.get("ev") == "checkpoint"][-1]
-        self.assertEqual(cp_r1.get("kinds"), ["summary"], cp_r1)
-        self.assertAlmostEqual(cp_r1["checkpoint_t"], remote_cp_t, places=3)
-        self.assertIsInstance(cp_r1.get("held_s"), (int, float), cp_r1)
-        self.assertGreater(cp_r1["held_s"], 0.05, cp_r1)
-        blk_r2 = [row for row in self.ledger.events("lane-r2") if row.get("ev") == "blocked"][-1]
-        self.assertNotIn("held_s", blk_r2, blk_r2)
-
-    def test_remote_older_peer_omitting_checkpoint_t_still_records_held_s(self) -> None:
-        self.make_remote_lane("lane-o1")
-        self.make_remote_lane("lane-o2")
-        stop_bg = threading.Event()
-        self.addCleanup(stop_bg.set)
-        calls = 0
-
-        def fake_remote(op: str, *args: str, **_: object) -> dict:
-            nonlocal calls
-            if op != "lanes":
-                return {}
-            calls += 1
-            if calls == 1:
-                # Older remote peer: omits both checkpoint_t and kinds.
-                return {"lanes": [
-                    self.remote_row(
-                        "lane-o1",
-                        kind="checkpoint",
-                        ends=True,
-                        detail="working",
-                        checkpoints={"log": 1, "lines": 0, "texts": ["older peer sum"]},
-                    ),
-                    self.remote_row("lane-o2"),
-                ]}
-            if calls == 2:
-                time.sleep(0.15)
-                return {"lanes": [
-                    self.remote_row("lane-o1"),
-                    self.remote_row("lane-o2", state="blocked", kind="blocked", ends=True, detail="Confirm?"),
-                ]}
-            stop_bg.wait(timeout=5.0)
-            return {"lanes": [self.remote_row("lane-o1"), self.remote_row("lane-o2")]}
-
-        parser = self.cli.build_parser()
-        args = parser.parse_args(["watch", "lane-o1", "lane-o2", "--foreground", "--timeout-min", "1"])
-        buf = io.StringIO()
-        with mock.patch.object(self.watching, "remote", side_effect=fake_remote), \
-                mock.patch.object(self.results, "remote", side_effect=fake_remote), \
-                contextlib.redirect_stdout(buf):
-            code = self.watching.watch_main(args, parser)
-        self.assertEqual(code, 0, buf.getvalue())
-        cp_o1 = [row for row in self.ledger.events("lane-o1") if row.get("ev") == "checkpoint"][-1]
-        self.assertNotIn("checkpoint_t", cp_o1, cp_o1)
-        self.assertGreater(cp_o1.get("held_s", 0), 0.05, cp_o1)
 
 
 class HerdrBatchWindowCliTests(unittest.TestCase):

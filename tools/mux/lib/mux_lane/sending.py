@@ -35,7 +35,7 @@ from .processes import async_list, detach, own_group, replace_running, running_w
 from .results import result_line
 from .state import (
     digest, lane_record, lock_timeout, log, mark_seen, notify, rearm_command, recorded_result_file, records_locked,
-    remember_result_file, sent_marker, set_machine, start_record, state_path, write_json,
+    remember_result_file, sent_marker, use_record, start_record, state_path, write_json,
 )
 from .waiting import wait_message
 
@@ -112,7 +112,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             log(state_path(args.lane, ".log"), f"wait not armed: {refused.splitlines()[0][:300]}")
             return NOT_ARMED_EXIT
     snapshot = start_record(args.lane)
-    set_machine(snapshot or {})
+    use_record(snapshot or {})
     pid_path = state_path(args.lane, ".pid")
     running = running_wait(pid_path, args.lane)
 
@@ -267,6 +267,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if args.foreground:
             with contextlib.suppress(OSError, ValueError):
                 print(message, flush=True)
+        ctx.run_at_stop()
         os._exit(REPLACED_EXIT if f"(exit {REPLACED_EXIT}:" in message else 0)
 
     if args.foreground:

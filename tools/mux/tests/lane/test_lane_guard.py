@@ -140,14 +140,17 @@ def test_a_pid_file_counts_only_for_a_wait_on_that_lane(scene: Scene) -> None:
     assert scene.fire("w1:p4", "blocked") == []
 
 
-def test_a_lane_started_from_another_machine_is_found_by_its_mirror_record(scene: Scene) -> None:
-    scene.record("fix-db", ".mirror", lane="fix-db", pane_id="w3:p2", machine="box2", coordinator="w9:p1",
-                 coordinator_host="mac")
+def test_a_lane_forwarded_from_another_machine_is_found_by_its_start_record(scene: Scene) -> None:
+    # Started here by another machine's coordinator (forwarded, #220): its start record names that machine.
+    scene.record("fix-db", lane="fix-db", pane_id="w3:p2", machine_label="box2", coordinator="w9:p1",
+                 coordinator_machine="mac")
     [(title, body)] = scene.fire("w3:p2", "blocked")
     assert title == "Lane fix-db is blocked on box2 (coordinator: mac)"
-    assert "fake read fix-db on box2" in body and "lane wait fix-db" in body  # read through that machine
-    scene.arm("fix-db", ".remote-pid", "lane", "remote", "watch", "--protocol", "2", "--lane", "fix-db")
-    assert scene.fire("w3:p2", "blocked") == []  # its remote watch here arms it
+    assert "fake read fix-db on box2" in body and "lane wait fix-db" in body
+    scene.arm("fix-db", ".remote-pid", "lane", "status")
+    assert len(scene.fire("w3:p2", "blocked")) == 1  # a pid that is no forwarded command does not arm it
+    scene.arm("fix-db", ".remote-pid", "lane", "forwarded", "--interface", "1")
+    assert scene.fire("w3:p2", "blocked") == []  # the coordinator's wait, forwarded here, arms it
 
 
 def test_a_start_record_of_a_lane_on_another_machine_never_matches_a_pane_here(scene: Scene) -> None:
@@ -342,19 +345,23 @@ def test_the_settle_is_lane_guard_settle_s_bounded_at_five_seconds(monkeypatch: 
 
 
 def test_a_lane_on_another_machine_is_named_as_far_as_local_records_allow(scene: Scene) -> None:
-    scene.coordinate({}, far={"pane_id": "w1:p5", "machine": "box2", "target": "me@box"})
-    scene.record("fix-db", ".mirror", pane_id="w3:p2", coordinator="w1:p1", machine="mac")  # w1:p1 of another server
+    scene.coordinate({})
+    # A lane w1:p1 forwarded to box2 (its pointer here) and one another machine's w1:p1 forwarded here.
+    scene.record("far", ".forward", pane_id="w1:p5", machine="box2", coordinator="w1:p1")
+    scene.record("fix-db", pane_id="w3:p2", coordinator="w1:p1", coordinator_machine="mac")
     scene.pane("w3:p2", "fix-db", "working", "fix-db")
     [(_, body)] = scene.fire("w1:p1", "idle")
     assert body.startswith("Lanes: far (on box2, state not known here).")
     assert "lane watch far " in body and "fix-db" not in body
     assert ("named_agent_state", "far") not in scene.provider.calls  # its state is not asked of this server
     scene.fire("w1:p1", "working")
-    (scene.lanes / "far.sent").write_text(json.dumps({"time": time.time() - 60}))
-    (scene.lanes / "far.result.md").write_text("RESULT: done\n")  # a wait delivered it since the last send
-    assert scene.fire("w1:p1", "idle") == []
+    (scene.lanes / "far.sent").write_text(json.dumps({"time": time.time() - 60, "delivered": {"event": 3}}))
+    assert scene.fire("w1:p1", "idle") == []  # a wait delivered its result since the last send
+    scene.fire("w1:p1", "working")
+    (scene.lanes / "far.sent").write_text(json.dumps({"time": time.time() - 30}))  # sent again
+    assert len(scene.fire("w1:p1", "idle")) == 1
+    scene.fire("w1:p1", "working")
     scene.arm("far", ".watch", "lane", "watch", "far")
-    (scene.lanes / "far.result.md").unlink()
     assert scene.fire("w1:p1", "idle") == []  # its watch here arms it
 
 

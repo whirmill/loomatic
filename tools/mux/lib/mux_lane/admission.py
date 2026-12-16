@@ -2,9 +2,9 @@
 
 The live count of a machine is its live lanes (start records here of lanes on this machine whose pane lives, on
 the multiplexer each record names, plus the starts admitted here and still running), the distinct live coordinator
-panes that own them (a lane whose coordinator is gone counts no coordinator) and the live lanes mirrored here from
-other machines (`.mirror` records whose pane lives, a Herdr one in the session it names; their coordinators run
-elsewhere). Rex and Herdr records count alike, whichever backend starts the lane.
+panes that own them (a lane whose coordinator is gone counts no coordinator; a lane another machine forwarded here
+is a start record here, its coordinator on that machine). Rex and Herdr records count alike, whichever backend starts
+the lane.
 
 A start holds `locked(label)` (one lock per target machine: disjoint budgets never wait on each other) from its
 count through `reserve()`, which leaves an in-flight entry of its own attempt (`<lane>.<pid>.<token>.json`, the lane,
@@ -26,7 +26,7 @@ import re
 import secrets
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .backend import LocalPanes, pane_backend, record_backend
@@ -42,35 +42,20 @@ PROBE_S = 20.0  # every multiplexer call of one count together, well below LOCK_
 
 @dataclass
 class Live:
-    """A machine's live count: lanes (live and in flight), their distinct live coordinators, mirrored lanes."""
+    """A machine's live count: lanes (live and in flight) and their distinct live coordinators."""
     lanes: int = 0
     coordinators: int = 0
-    mirrors: int = 0
-    mirror_names: list[str] = field(default_factory=list)
 
     @property
     def total(self) -> int:
-        return self.lanes + self.coordinators + self.mirrors
+        return self.lanes + self.coordinators
 
     def text(self) -> str:
-        return (f"{self.lanes} live lane(s) + {self.coordinators} coordinator(s) + {self.mirrors} mirrored lane(s) "
-                f"= {self.total}")
+        return f"{self.lanes} live lane(s) + {self.coordinators} coordinator(s) = {self.total}"
 
     def fields(self) -> dict:
-        """lane-heavy status --json's `live` object (the mirror names let a coordinator elsewhere skip its own)."""
-        return {"lanes": self.lanes, "coordinators": self.coordinators, "mirrors": self.mirrors,
-                "total": self.total, "mirror_names": self.mirror_names}
-
-    @classmethod
-    def from_report(cls, report: dict | None) -> Live | None:
-        """The `live` object of a machine's lane-heavy report; None from a peer that predates it."""
-        row = (report or {}).get("live")
-        if not isinstance(row, dict) or not all(type(row.get(key)) is int for key in ("lanes", "coordinators",
-                                                                                         "mirrors")):
-            return None
-        names = row.get("mirror_names")
-        return cls(row["lanes"], row["coordinators"], row["mirrors"],
-                   [name for name in names if isinstance(name, str)] if isinstance(names, list) else [])
+        """lane-heavy status --json's `live` object."""
+        return {"lanes": self.lanes, "coordinators": self.coordinators, "total": self.total}
 
 
 def flights_dir() -> Path:
@@ -218,7 +203,7 @@ class Panes(LocalPanes):
         if timeout is None:
             return None
         if session is None:
-            rows = herdr_json("pane", "list", local=True, timeout=timeout).get("panes") or []
+            rows = herdr_json("pane", "list", timeout=timeout).get("panes") or []
         else:
             with pinned_herdr(session):  # this machine's server of that session: `herdr --session <s>`
                 rows = herdr_json("pane", "list", timeout=timeout).get("panes") or []
@@ -230,14 +215,13 @@ class Panes(LocalPanes):
         if timeout is None:
             return None
         found: set[str] = set()
-        for session in rex_json("ls", "--json", local=True, timeout=timeout).get("sessions") or []:
+        for session in rex_json("ls", "--json", timeout=timeout).get("sessions") or []:
             if not isinstance(session, dict) or not session.get("session_id"):
                 continue
             if (timeout := self.bound()) is None:
                 return None
             try:
-                listed = rex_json("block", "ls", "-s", str(session["session_id"]), "--json", "--short=false",
-                                  local=True, timeout=timeout)
+                listed = rex_json("block", "ls", "-s", str(session["session_id"]), "--json", "--short=false", timeout=timeout)
             except RexError as error:
                 if error.status == NOT_FOUND:
                     continue  # the session ended meanwhile
@@ -271,25 +255,19 @@ def local_lanes(skip: str | None, panes: Panes) -> list[tuple[str, dict]]:
             and panes.alive(record.get("pane_id"), record_backend(record))]
 
 
-def mirror_alive(record: dict, panes: Panes) -> bool:
-    """A lane mirrored here lives: its pane on its multiplexer, a Herdr one in the session start pinned it to."""
-    backend = record_backend(record)
-    return panes.alive(record.get("pane_id"), backend, record.get("session") if backend != "rex" else None)
-
-
 def count(skip: str | None = None, panes: Panes | None = None) -> tuple[Live, list[tuple[str, dict]]]:
     """This machine's live count without lane `skip`, and its live lanes' records (in-flight starts excluded)."""
     panes = panes or Panes()
     live = local_lanes(skip, panes)
     names = {lane for lane, _ in live}
     flights = [(lane, entry) for lane, entry in in_flight(None, skip) if lane not in names]
-    owners = {record.get("coordinator") for _, record in live} | {entry.get("coordinator") for _, entry in flights}
-    mirrored = [(lane, record) for lane, record in lane_records(".mirror") if mirror_alive(record, panes)]
-    mirrors = [lane for lane, _ in mirrored]
-    # A coordinator lane's pane is counted once, as a lane (or mirror), never again as its lanes' coordinator.
-    subs = {record.get("pane_id") for _, record in [*live, *mirrored] if record.get("orchestrate") is True}
+    # A lane forwarded here names its coordinator's pane on that machine's server: never one of this server's.
+    owners = ({record.get("coordinator") for _, record in live if not record.get("coordinator_machine")}
+              | {entry.get("coordinator") for _, entry in flights})
+    # A coordinator lane's pane is counted once, as a lane, never again as its lanes' coordinator.
+    subs = {record.get("pane_id") for _, record in live if record.get("orchestrate") is True}
     coordinators = {pane for pane in owners - subs if panes.alive(pane)}
-    return Live(len(live) + len(flights), len(coordinators), len(mirrors), mirrors), live
+    return Live(len(live) + len(flights), len(coordinators)), live
 
 
 def report_fields() -> dict | None:

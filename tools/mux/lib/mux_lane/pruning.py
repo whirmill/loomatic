@@ -2,10 +2,9 @@
 
 A lane directory (<state dir>/<lane>/: put files, briefs, --new-result files) is never removed by `start`
 or `close`. `prune` removes one only with positive release evidence: <lane>.released, written under the
-records lock when a generation-stamped lane was released (by `close` on the coordinator for a local lane,
-by the peer when its guarded close released the mirror of a start the coordinator attests was
-confirmed), naming this machine (machine null). Everything else is listed and
-kept: a live start or mirror record (an empty reservation too), a name reused since, a wait armed on the
+records lock when a generation-stamped lane was released by `close` here (a lane another machine forwarded
+here is closed here too), naming this machine (machine null). Everything else is listed and
+kept: a live start record or pointer (an empty reservation too), a name reused since, a wait armed on the
 name, a path another record, marker or live wait names inside the directory, a file newer than --days or
 written after the release, a symlinked directory, legacy directories without evidence.
 
@@ -37,8 +36,8 @@ from .config import LANE_NAME
 from .state import read_json, records_locked, state_dir, state_path
 
 QUARANTINE = ".prune-"  # <state dir>/.prune-<lane>-<token>: a directory being removed
-PID_SUFFIXES = (".pid", ".watch", ".remote-pid")  # a wait (or a remote watch) armed on the lane
-REF_SUFFIXES = (".lane", ".mirror", ".sent")  # flat JSON records that may name paths inside a lane dir
+PID_SUFFIXES = (".pid", ".watch", ".remote-pid")  # a wait (or one forwarded here) armed on the lane
+REF_SUFFIXES = (".lane", ".forward", ".sent")  # flat JSON records that may name paths inside a lane dir
 StatKey = tuple[int, int, int, int]  # (st_dev, st_ino, st_mtime_ns, st_size)
 
 
@@ -285,7 +284,7 @@ class Holds:
 
 @dataclass
 class HoldsCache:
-    """Per-run stat cache for flat reference files (.lane, .mirror, .sent).
+    """Per-run stat cache for flat reference files (.lane, .forward, .sent).
 
     Maps filename -> ((st_dev, st_ino, st_mtime_ns, st_size), [(target_lane, ref), ...]) for
     cross-lane references only. Atomic writes (write_json -> mkstemp + os.replace) allocate a new
@@ -296,7 +295,7 @@ class HoldsCache:
 
 def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None) -> Holds:
     """Read flat files only (no records lock; also called under records_locked in remove_all).
-    Records (.lane, .mirror) of every lane, delivery records (.sent) and pid files of live waits;
+    Records (.lane, .forward) of every lane, delivery records (.sent) and pid files of live waits;
     an unreadable file names nothing. Indexes cross-lane references only (never self-references)."""
     found = Holds()
     directory = state_dir()
@@ -386,7 +385,7 @@ def judge(name: str, path: Path, found: Holds) -> Entry:
     if not LANE_NAME.fullmatch(name):
         entry.reason = "not a lane name"
         return entry
-    for suffix, what in ((".lane", "start record"), (".mirror", "mirror record")):
+    for suffix, what in ((".lane", "start record"), (".forward", "pointer to another machine")):
         record = state_path(name, suffix)
         if os.path.lexists(record):  # an empty O_EXCL reservation counts: existence, not JSON
             entry.state = "active"

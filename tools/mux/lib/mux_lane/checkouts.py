@@ -9,12 +9,10 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import ctx
 from .api import live_lanes
 from .backend import LocalPanes
 from .config import BRANCH_NAME, FRESH_MAIN_S
 from .errors import LaneError
-from .remote import remote
 from .state import lane_records
 
 
@@ -77,18 +75,10 @@ def fresh_main(cwd: str, busy: list | None = None, own_pane: str | None = None) 
 
 
 def lane_fresh_main(cwd: str, exclude: str, own_pane: str | None = None) -> str:
-    """fresh_main where the lane runs, skipped when a recorded lane there works in the primary checkout."""
-    label = ctx.MACHINE["label"] if ctx.MACHINE else None
+    """fresh_main here, where the lane runs, skipped when a recorded lane here works in the primary checkout."""
     busy = [{"lane": name, "cwd": record.get("cwd")} for name, record in lane_records()
-            if name != exclude and record.get("machine") == label and record.get("cwd")]
-    if not ctx.MACHINE:
-        return fresh_main(cwd, busy, own_pane)
-    try:
-        line = remote("fresh", "--cwd", cwd, "--data", json.dumps(busy), *(["--pane", own_pane] if own_pane else []),
-                      timeout=FRESH_MAIN_S + 30).get("line")
-    except LaneError as error:
-        return f"fresh main skipped on {ctx.MACHINE['label']} ({error})"
-    return f"{line or 'fresh main: no answer'} (on {ctx.MACHINE['label']})"
+            if name != exclude and not record.get("machine") and record.get("cwd")]
+    return fresh_main(cwd, busy, own_pane)
 
 
 ORIGIN_FETCH_S = 60.0  # one branch's fetch from origin, before a new branch is made
@@ -188,15 +178,12 @@ def make_worktree(repo: str, branch: str, base: str | None) -> dict:
 
 
 def cwd_taken(name: str, cwd: str, here: LocalPanes | None = None) -> str | None:
-    """Another live lane recorded here in the same cwd on the same machine (one writer per worktree); `here`: this
-    machine's panes as the caller already listed them."""
-    label = ctx.MACHINE["label"] if ctx.MACHINE else None
-    # Compare resolved paths locally: macOS /var and /tmp are links to /private/..., and an older record or
-    # a hand-written path may hold the unresolved form. A remote cwd is compared as recorded.
+    """Another live lane recorded here in the same cwd (one writer per worktree; a start forwarded here is checked
+    here too); `here`: this machine's panes as the caller already listed them."""
+    # Compare resolved paths: macOS /var and /tmp are links to /private/..., and an older record or a hand-written
+    # path may hold the unresolved form.
     def same(recorded: object) -> bool:
         if not isinstance(recorded, str):
             return False
-        if recorded == cwd:
-            return True
-        return not ctx.MACHINE and os.path.realpath(recorded) == os.path.realpath(cwd)
-    return next((lane for lane, record in live_lanes(label, name, here) if same(record.get("cwd"))), None)
+        return recorded == cwd or os.path.realpath(recorded) == os.path.realpath(cwd)
+    return next((lane for lane, record in live_lanes(name, here) if same(record.get("cwd"))), None)

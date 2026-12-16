@@ -10,7 +10,6 @@ import stat
 import subprocess
 import sys
 import time
-import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -569,30 +568,13 @@ class LaneJobsUnitTests(unittest.TestCase):
         self.assertEqual(watch.jobs_note(), "")
         watch.told = [("lane-j", "result", "idle", "lane-j: result"), ("lane-r", "settled", "idle", "lane-r: settled"),
                       ("lane-q", "settled", "idle", "lane-q: settled")]
-        watch.where = {"lane-j": "", "lane-r": "box2", "lane-q": ""}
-        watch.jobs = {"lane-r": [{"name": "build", "state": "running", "duration_s": 75, "summary": "pnpm test"}]}
+        write_job(self.xdg, "build", "lane-r", "stopped")
         self.assertEqual(watch.jobs_note(), "Jobs: lane-j: lint failed exit 1, 30.0 s (pytest) | "
-                                            "lane-r on box2: build running 1m15s (pnpm test)")
+                                            "lane-r: build stopped exit 1, 30.0 s (pytest)")
         text, _ = watch.ended([("lane-j", "lane-j: result")])
         summary = text.split("\nSummary", 1)[1]
         self.assertIn("\nJobs: lane-j: lint failed", summary)
         self.assertLess(summary.index("Jobs:"), summary.index("Pending unacked:"))
-
-    def test_a_lane_machine_row_lists_jobs_only_with_an_outcome_never_as_one(self) -> None:
-        watching = lane_module("watching")
-        engine = lane_module("engine")
-        write_job(self.xdg, "lint", "lane-j", "failed")
-        tracker = types.SimpleNamespace(lane="lane-j", news=None, state="working", error=None, spec=None,
-                                        reported=set(), job=lambda: None, quiet_s=lambda now: None,
-                                        idle_s=lambda now: None)
-        quiet = watching.lane_row(tracker, engine.Verdict("working", False), time.monotonic())
-        self.assertNotIn("jobs", quiet)
-        told = watching.lane_row(tracker, engine.Verdict("result", True, "RESULT: done"), time.monotonic())
-        self.assertEqual([job["name"] for job in told["jobs"]], ["lint"])
-        # A job's record changing is no outcome: the same lane, judged again, still does not end.
-        write_job(self.xdg, "lint", "lane-j", "done")
-        self.assertNotIn("jobs", watching.lane_row(tracker, engine.Verdict("working", False), time.monotonic()))
-
 
 NO_AUTO_PRUNE = no_auto_prune()
 

@@ -11,8 +11,7 @@ fields from the same events. The harness runs this hook from its own process, in
 
 It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>.session, 0600 (atomic replace):
 {"v": 1, "harness", "session", "cwd", "generation", "pane_id", "at"}, only when all of these hold:
-- LOOMATIC_LANE names a lane whose record here (its start record <lane>.lane, or its mirror <lane>.mirror on the
-  machine it runs on) has this generation (LOOMATIC_LANE_GENERATION) and this harness as its kind; a harness of
+- LOOMATIC_LANE names a lane whose start record here (<lane>.lane, on the machine it runs on) has this generation (LOOMATIC_LANE_GENERATION) and this harness as its kind; a harness of
   another kind started inside the lane (a tool running `agy` in a Codex lane) writes nothing;
 - the harness is the lane's own, not one nested in it: Codex passes CODEX_THREAD_ID and agy
   ANTIGRAVITY_CONVERSATION_ID to the commands it runs, so a harness started from a lane's tool shell inherits
@@ -53,12 +52,9 @@ def lane_file(lane: str, suffix: str) -> Path:
 
 
 def lane_record(lane: str, generation: str) -> dict | None:
-    """The lane's start record (or mirror) on this machine with this generation; None when there is none."""
-    for suffix in (".lane", ".mirror"):
-        data = mux_shared.read_json(lane_file(lane, suffix))
-        if data is not None and data.get("generation") == generation:
-            return data
-    return None
+    """The lane's start record on this machine with this generation; None when there is none."""
+    data = mux_shared.read_json(lane_file(lane, ".lane"))
+    return data if data is not None and data.get("generation") == generation else None
 
 
 def session_of(harness: str, payload: object, env: dict[str, str]) -> str | None:

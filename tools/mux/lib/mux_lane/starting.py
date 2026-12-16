@@ -275,8 +275,7 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     line = (f"load on {where}: {load_text}, {lanes} live lane(s) of this machine there "
             f"(budget {budget}{source}); lane-heavy slots "
             f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy; "
-            + (f"live there: {counted.text()}" if counted is not None
-               else "its coordinators and mirrored lanes not counted (its lane engine predates it)")
+            + f"live there: {counted.text()}"
             + (f"; {fallback}" if fallback else ""))
     over = load_over + ([f"{lanes} lanes reach the budget of {budget}"] if lanes >= budget else [])
     mode = None
@@ -296,8 +295,7 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     event = None
     if mode in ("warn", "enforce") or over:
         event = {"budget": budget, "over": over + ([gated] if mode == "warn" else []),
-                 **({"live": {key: value for key, value in counted.fields().items() if key != "mirror_names"}}
-                    if counted else {}),
+                 **({"live": counted.fields()} if counted else {}),
                  **({"guard": admission.GUARD, "mode": mode} if mode in ("warn", "enforce") else {}),
                  **({"forced": "--force"} if over else {})}
     return Admission(line + (f"; over budget ({'; '.join(over)}), started with --force" if over else ""), warning,
@@ -412,7 +410,9 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
                             "it: pick another name")
         verdict = (admission_check(args.name, args.force, heavy) if unchecked is None
                    else Admission(unchecked))
-        flight = None if verdict.refused else admission.reserve(args.name, coordinator, label)
+        # A forwarded start's coordinator is on the caller's machine: no coordinator of this one.
+        flight = (None if verdict.refused
+                  else admission.reserve(args.name, None if ctx.FORWARDED else coordinator, label))
     if flight is None:
         raise refusal(verdict)
     try:
@@ -533,6 +533,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # A start forwarded from another machine: its coordinator pane is on that machine (never judged here),
                 # and so is its parent lane, when a coordinator lane started it (D3).
                 **({"coordinator_machine": envelope.machine} if envelope is not None else {}),
+                # ...and this machine as the coordinator names it (mux hosts' label), for the brief and messages.
+                **({"machine_label": envelope.caller["target"]} if envelope is not None
+                   and isinstance(envelope.caller.get("target"), str) else {}),
                 **parent_fields(envelope),
                 **({"backend": mux.name} if mux.name != "herdr" else {})}
         with records_locked():  # a reader sees either the empty reservation or the whole record

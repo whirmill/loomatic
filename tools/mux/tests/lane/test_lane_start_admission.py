@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Issue #105: atomic lane start admission, expanded counts (coordinators + mirrors), lane-heavy breakdown and gated modes.
+"""Issue #105: atomic lane start admission, expanded counts (lanes + coordinators), lane-heavy breakdown and gated modes.
 
-Hermetic tests against fake Herdr, fake Rex, fake SSH/zsh (remote --machine) and temporary LANE_HEAVY_DIR /
+A lane another machine forwarded here (#220) counts as a lane, never its coordinator (on that machine); a --machine
+start is admitted there (test_lane_forwarding.py). Hermetic tests against fake Herdr, fake Rex and temporary LANE_HEAVY_DIR /
 XDG_STATE_HOME / XDG_CONFIG_HOME / HOME. Never touches real lanes, panes, slots or user config.
 """
 from __future__ import annotations
 
 import concurrent.futures
 import json
-import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -23,10 +21,8 @@ sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  # noqa: E402
 from gate_python import system_path  # noqa: E402
-from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_events, no_auto_prune  # noqa: E402
-from test_lane_machines import FAKE_CLAUDE, FAKE_SSH, FAKE_ZSH  # noqa: E402
-from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, SESSION, LaneRexTestCase  # noqa: E402
-from test_lane_rex_remote import FAKE_SSH as FAKE_REX_SSH, FAKE_ZSH as FAKE_REX_ZSH  # noqa: E402
+from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, no_auto_prune  # noqa: E402
+from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
 
 HEAVY_TOOL = ROOT / "tools/mux/bin/lane-heavy"
 GUARD_KEY = "lane_admission"
@@ -88,49 +84,6 @@ with open(os.environ["FAKE_REX_CALLS"], "a") as log:
     log.flush()
 time.sleep(float(os.environ.get("FAKE_REX_HANG_S") or 10.0))
 """)
-
-# Fake `herdr` with per-session panes (`panes_by_session` in FAKE_HERDR_STATE) for non-default mirror tests.
-SESSION_HERDR_FAKE = r"""#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-
-args = sys.argv[1:]
-session = "default"
-if args[:1] == ["--session"] and len(args) >= 2:
-    session, args = args[1], args[2:]
-elif args[:1] and args[0].startswith("--session="):
-    session, args = args[0].split("=", 1)[1], args[1:]
-
-state = json.loads(Path(os.environ["FAKE_HERDR_STATE"]).read_text())
-if args[:2] == ["pane", "list"]:
-    panes = (state.get("panes_by_session") or {}).get(session, [])
-    print(json.dumps({"result": {"panes": panes}}))
-    sys.exit(0)
-print(json.dumps({"error": {"code": "unexpected"}}), file=sys.stderr)
-sys.exit(1)
-"""
-
-# Wrapper around `zsh` for remote admission tests: optionally captures a `remote preflight` answer and holds
-# it behind a gate so a sibling start can finish between preflight and admission.locked().
-GATED_ZSH_WRAPPER = r"""#!/usr/bin/env python3
-import os, subprocess, sys, time
-from pathlib import Path
-
-real = Path(__file__).with_name("zsh-real")
-args = sys.argv[1:]
-done_var = os.environ.get("FAKE_PREFLIGHT_DONE")
-release_var = os.environ.get("FAKE_PREFLIGHT_RELEASE")
-if done_var and release_var and len(args) >= 2 and args[0] == "-lc" and "remote preflight" in args[1]:
-    completed = subprocess.run([str(real), *args], capture_output=True, text=True)
-    Path(done_var).write_text(str(os.getpid()))
-    deadline = time.monotonic() + 15.0
-    while time.monotonic() < deadline and not Path(release_var).exists():
-        time.sleep(0.01)
-    sys.stdout.write(completed.stdout)
-    sys.stderr.write(completed.stderr)
-    sys.exit(completed.returncode)
-os.execv(str(real), [str(real), *args])
-"""
 
 # Wrapper around fake `rex`: adds an optional delay on `window new` (FAKE_WINDOW_DELAY_S) so concurrent
 # starts remain in-flight while siblings race admission. (FAKE_REX itself already flocks its state file.)
@@ -215,13 +168,10 @@ def collect_int_fields(obj: object) -> list[tuple[str, int]]:
     return found
 
 
-def assert_breakdown_text(case: unittest.TestCase, text: str, *, lanes: int, coordinators: int, mirrors: int) -> None:
-    """Assert `text` shows the live breakdown (local lanes, live coordinators, mirrored lanes)."""
+def assert_breakdown_text(case: unittest.TestCase, text: str, *, lanes: int, coordinators: int) -> None:
+    """Assert `text` shows the live breakdown (live lanes, live coordinators; no mirrored lanes since #220)."""
     coord_pat = re.compile(
         rf"(?:\b{coordinators}\b[^\n\d]{{0,24}}coordinator|coordinator[^\n\d]{{0,16}}\b{coordinators}\b)", re.I,
-    )
-    mirror_pat = re.compile(
-        rf"(?:\b{mirrors}\b[^\n\d]{{0,24}}mirror|mirror[^\n\d]{{0,16}}\b{mirrors}\b)", re.I,
     )
     lane_pat = re.compile(
         rf"(?:\b{lanes}\b[^\n\d]{{0,24}}(?:local\s+|live\s+)?lanes?\b(?!-heavy|_budget)"
@@ -229,18 +179,17 @@ def assert_breakdown_text(case: unittest.TestCase, text: str, *, lanes: int, coo
         re.I,
     )
     case.assertRegex(text, coord_pat, f"missing coordinator count {coordinators} in:\n{text}")
-    case.assertRegex(text, mirror_pat, f"missing mirror count {mirrors} in:\n{text}")
+    case.assertNotIn("mirror", text.lower(), f"a mirrored-lane count in:\n{text}")
     case.assertRegex(text, lane_pat, f"missing local lane count {lanes} in:\n{text}")
 
 
-def assert_breakdown_json(case: unittest.TestCase, report: dict, *, lanes: int, coordinators: int, mirrors: int) -> None:
-    """Assert `lane-heavy status --json` carries structured integer counts for lanes, coordinators and mirrors."""
+def assert_breakdown_json(case: unittest.TestCase, report: dict, *, lanes: int, coordinators: int) -> None:
+    """Assert `lane-heavy status --json` carries structured integer counts for lanes and coordinators."""
     pairs = collect_int_fields(report)
     coord_vals = [val for key, val in pairs if "coordinator" in key]
-    mirror_vals = [val for key, val in pairs if "mirror" in key]
     lane_vals = [val for key, val in pairs if "lane" in key and "budget" not in key]
     case.assertIn(coordinators, coord_vals, f"expected coordinator count {coordinators} in JSON fields {pairs}")
-    case.assertIn(mirrors, mirror_vals, f"expected mirror count {mirrors} in JSON fields {pairs}")
+    case.assertEqual([key for key, _ in pairs if "mirror" in key], [], f"mirror fields in {pairs}")
     case.assertIn(lanes, lane_vals, f"expected local lane count {lanes} in JSON fields {pairs}")
 
 
@@ -325,7 +274,7 @@ def install_concurrency_wrappers(bin_dir: Path, backend: str) -> None:
 
 
 class HerdrAdmissionTests(LifecycleTestCase):
-    """Atomic admission, coordinator/mirror counts and gated modes on Herdr."""
+    """Atomic admission, coordinator counts and gated modes on Herdr."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -350,12 +299,14 @@ class HerdrAdmissionTests(LifecycleTestCase):
         state["panes"].append(pane)
         self.state.write_text(json.dumps(state))
 
-    def write_mirror(self, name: str, pane_id: str, coordinator: str = "remote:p1", **extra: object) -> None:
+    def write_forwarded(self, name: str, pane_id: str, coordinator: str = "w1:p88", **extra: object) -> None:
+        """The start record of a lane another machine forwarded here (#220): its coordinator is that machine's pane
+        (an ID this server may know too)."""
         self.lanes.mkdir(parents=True, exist_ok=True)
         record = {"pane_id": pane_id, "tab_id": "w9:t50", "workspace_id": "w9", "kind": "claude",
-                  "cwd": str(self.cwd), "coordinator": coordinator, "coordinator_host": "other-box",
+                  "cwd": str(self.cwd), "coordinator": coordinator, "coordinator_machine": "other-box",
                   "allow": [], "started": time.time(), "generation": f"gen-{name}", **extra}
-        (self.lanes / f"{name}.mirror").write_text(json.dumps(record))
+        (self.lanes / f"{name}.lane").write_text(json.dumps(record))
 
     def test_guard_modes_config_and_env_override(self) -> None:
         # 1 live local lane + 1 live coordinator (w1:p1) = 2. Against budget 2, local count (1) < 2,
@@ -489,16 +440,18 @@ class HerdrAdmissionTests(LifecycleTestCase):
         at_seven = self.run_tool("start", "lane-at7", "--kind", "claude", "--cwd", str(self.cwd),
                                  "--share-cwd", FAKE_BUDGET="7", **{GUARD_ENV: "enforce"})
         self.assertEqual(at_seven.returncode, 0, at_seven.stderr)
-        assert_breakdown_text(self, at_seven.stdout, lanes=4, coordinators=2, mirrors=0)
+        assert_breakdown_text(self, at_seven.stdout, lanes=4, coordinators=2)
 
-    def test_mirrored_lanes_live_vs_stale_and_start_message_breakdown(self) -> None:
-        # 1 live local lane (coord w1:p1) + 1 live mirror (pane w1:p50) + 1 stale mirror (dead pane w1:p51) = 3 live.
+    def test_forwarded_lanes_live_vs_stale_count_as_lanes_never_their_coordinator(self) -> None:
+        # 1 live local lane (coord w1:p1) + 1 live forwarded lane (pane w1:p50) + 1 stale one (dead pane w1:p51) = 3
+        # live: the forwarded lanes' coordinator w1:p88 is another machine's pane, though this server has a w1:p88.
         self.assertEqual(self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
                                        FAKE_BUDGET="5").returncode, 0)
-        self.add_pane({"pane_id": "w1:p50", "tab_id": "w1:t50", "workspace_id": "w1", "label": "mir-live",
-                       "agent": "mir-live", "status": "idle"})
-        self.write_mirror("mir-live", "w1:p50")
-        self.write_mirror("mir-stale", "w1:p51")
+        self.add_pane({"pane_id": "w1:p50", "tab_id": "w1:t50", "workspace_id": "w1", "label": "fwd-live",
+                       "agent": "fwd-live", "status": "idle"})
+        self.add_pane({"pane_id": "w1:p88", "tab_id": "w1:t88", "workspace_id": "w1", "label": "same-id-here"})
+        self.write_forwarded("fwd-live", "w1:p50")
+        self.write_forwarded("fwd-stale", "w1:p51")
 
         # Under enforce: total 3 reaches budget 3 -> refused.
         refused = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd),
@@ -514,14 +467,14 @@ class HerdrAdmissionTests(LifecycleTestCase):
         assert_guard_warn_output(self, warned.stdout, warned.stderr)
         assert_history_records_guard_warn(self, self.history("lane-warn"))
 
-        # Under enforce with budget 5 (now 2 local lanes + 1 coord + 1 mirror = 4 < 5): succeeds and prints breakdown.
+        # Under enforce with budget 5 (now 3 lanes + 1 coord = 4 < 5): succeeds and prints breakdown.
         admitted = self.run_tool("start", "lane-ok", "--kind", "claude", "--cwd", str(self.cwd),
                                  "--share-cwd", FAKE_BUDGET="5", **{GUARD_ENV: "enforce"})
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=2, coordinators=1, mirrors=1)
+        assert_breakdown_text(self, admitted.stdout, lanes=3, coordinators=1)
 
-    def test_herdr_counts_cross_backend_rex_lanes_coordinators_and_mirrors(self) -> None:
-        # A live Rex lane (+ its live Rex coordinator) and a live Rex mirror count when starting on Herdr.
+    def test_herdr_counts_cross_backend_rex_lanes_and_coordinators(self) -> None:
+        # A live Rex lane (+ its live Rex coordinator) and a live Rex lane forwarded here count when starting on Herdr.
         write_fakes(self.bin_dir, {"rex": FAKE_REX})
         rex_state = self.base / "rex-state.json"
         rex_log = self.base / "rex-calls.jsonl"
@@ -542,13 +495,13 @@ class HerdrAdmissionTests(LifecycleTestCase):
             "cwd": str(self.cwd), "coordinator": CALLER, "backend": "rex",
             "allow": [], "started": now, "generation": "gen-rexl1",
         }))
-        (self.lanes / "rex-m1.mirror").write_text(json.dumps({
+        (self.lanes / "rex-m1.lane").write_text(json.dumps({
             "pane_id": "block:02-mir", "tab_id": "window:02", "workspace_id": SESSION, "kind": "claude",
-            "cwd": str(self.cwd), "coordinator": "block:99-remote", "coordinator_host": "other-box", "backend": "rex",
-            "allow": [], "started": now, "generation": "gen-rexm1",
+            "cwd": str(self.cwd), "coordinator": "block:99-remote", "coordinator_machine": "other-box",
+            "backend": "rex", "allow": [], "started": now, "generation": "gen-rexm1",
         }))
         rex_env = {"FAKE_REX_STATE": str(rex_state), "LANE_REX": str(self.bin_dir / "rex")}
-        # 1 Rex lane + 1 Rex coord + 1 Rex mirror = 3: refused at budget 3 under enforce, allowed at budget 4.
+        # 2 Rex lanes (one forwarded here) + 1 Rex coord = 3: refused at budget 3 under enforce, allowed at budget 4.
         refused = self.run_tool("start", "herdr-new", "--kind", "claude", "--cwd", str(self.cwd),
                                 FAKE_BUDGET="3", **{GUARD_ENV: "enforce"}, **rex_env)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
@@ -556,7 +509,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         admitted = self.run_tool("start", "herdr-new", "--kind", "claude", "--cwd", str(self.cwd),
                                  FAKE_BUDGET="4", **{GUARD_ENV: "enforce"}, **rex_env)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=1, coordinators=1, mirrors=1)
+        assert_breakdown_text(self, admitted.stdout, lanes=2, coordinators=1)
 
     def test_atomic_concurrent_starts_local_budget_always_enforced(self) -> None:
         install_concurrency_wrappers(self.bin_dir, "herdr")
@@ -648,7 +601,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
                                   FAKE_BUDGET="4", **{GUARD_ENV: "enforce"})
         self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
 
-    def seed_rex_records(self, *, lanes: int, mirrors: int) -> None:
+    def seed_rex_records(self, *, lanes: int, forwarded: int) -> None:
         self.lanes.mkdir(parents=True, exist_ok=True)
         now = time.time()
         for idx in range(1, lanes + 1):
@@ -657,18 +610,18 @@ class HerdrAdmissionTests(LifecycleTestCase):
                 "kind": "claude", "cwd": str(self.cwd), "coordinator": f"block:coord-{idx:02d}", "backend": "rex",
                 "allow": [], "started": now, "generation": f"gen-rl{idx}",
             }))
-        for idx in range(1, mirrors + 1):
-            (self.lanes / f"rex-m{idx}.mirror").write_text(json.dumps({
+        for idx in range(1, forwarded + 1):  # lanes another machine forwarded here
+            (self.lanes / f"rex-m{idx}.lane").write_text(json.dumps({
                 "pane_id": f"block:mir-{idx:02d}", "tab_id": f"window:m{idx:02d}", "workspace_id": SESSION,
                 "kind": "claude", "cwd": str(self.cwd), "coordinator": "block:remote-coord",
-                "coordinator_host": "other-box", "backend": "rex", "allow": [], "started": now,
+                "coordinator_machine": "other-box", "backend": "rex", "allow": [], "started": now,
                 "generation": f"gen-rm{idx}",
             }))
 
     def test_rex_down_or_missing_short_circuits_admission_probes(self) -> None:
-        # 6 Rex records (4 lanes + 2 mirrors): when the Rex server is down (exit 4), counting them must
+        # 6 Rex records (4 lanes + 2 forwarded here): when the Rex server is down (exit 4), counting them must
         # short-circuit after at most one failing Rex call instead of spawning N sequential probes.
-        self.seed_rex_records(lanes=4, mirrors=2)
+        self.seed_rex_records(lanes=4, forwarded=2)
         down_rex = self.base / "rex-down"
         down_rex.write_text(FAKE_REX_DOWN)
         down_rex.chmod(0o755)
@@ -679,7 +632,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         heavy_res = subprocess.run([sys.executable, str(HEAVY_TOOL), "status", "--json"], env=down_env,
                                    capture_output=True, text=True, timeout=30)
         self.assertEqual(heavy_res.returncode, 0, heavy_res.stderr)
-        assert_breakdown_json(self, json.loads(heavy_res.stdout), lanes=0, coordinators=0, mirrors=0)
+        assert_breakdown_json(self, json.loads(heavy_res.stdout), lanes=0, coordinators=0)
         heavy_calls = calls_log.read_text().splitlines()
         self.assertLessEqual(len(heavy_calls), 1, f"expected <=1 failing rex call, got {len(heavy_calls)}: {heavy_calls}")
 
@@ -695,20 +648,20 @@ class HerdrAdmissionTests(LifecycleTestCase):
         missing_heavy = subprocess.run([sys.executable, str(HEAVY_TOOL), "status", "--json"], env=missing_env,
                                        capture_output=True, text=True, timeout=30)
         self.assertEqual(missing_heavy.returncode, 0, missing_heavy.stderr)
-        assert_breakdown_json(self, json.loads(missing_heavy.stdout), lanes=1, coordinators=1, mirrors=0)
+        assert_breakdown_json(self, json.loads(missing_heavy.stdout), lanes=1, coordinators=1)
         missing_start = self.run_tool("start", "herdr-missing", "--kind", "claude", "--cwd", str(self.cwd),
                                       "--share-cwd", FAKE_BUDGET="5")
         self.assertEqual(missing_start.returncode, 0, missing_start.stdout + missing_start.stderr)
 
     def test_unresponsive_rex_bounds_admission_probes_and_lock_wait(self) -> None:
-        # 6 Rex records (4 lanes + 2 mirrors) with a hanging Rex server and a short LANE_CALL_S:
+        # 6 Rex records (4 lanes + 2 forwarded here) with a hanging Rex server and a short LANE_CALL_S:
         # without short-circuiting, counting holds the admission lock for >= 6 * CALL_S = 12 s, exceeding
         # LOCK_WAIT_S=6 and refusing a concurrent Herdr start as "admission is busy". LANE_CALL_S bounds every
         # call of the start, the fake Herdr's too (two Python processes behind a flock, each a start-up on a
         # loaded machine): 0.4 s made them fail as `herdr_unresponsive`, so the bound is 2 s and the lock wait
         # 3x it (one hanging probe fits, six do not).
         install_concurrency_wrappers(self.bin_dir, "herdr")
-        self.seed_rex_records(lanes=4, mirrors=2)
+        self.seed_rex_records(lanes=4, forwarded=2)
         hang_rex = self.base / "rex-hang"
         hang_rex.write_text(FAKE_REX_HANG)
         hang_rex.chmod(0o755)
@@ -912,7 +865,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
 
 
 class RexAdmissionTests(LaneRexTestCase):
-    """Atomic admission, coordinator/mirror/cross-backend counts and gated modes on Rex."""
+    """Atomic admission, coordinator/cross-backend counts and gated modes on Rex."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -935,12 +888,13 @@ class RexAdmissionTests(LaneRexTestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
-    def write_rex_mirror(self, name: str, block_id: str) -> None:
+    def write_rex_forwarded(self, name: str, block_id: str) -> None:
+        """The start record of a Rex lane another machine forwarded here (#220)."""
         self.lanes.mkdir(parents=True, exist_ok=True)
         record = {"pane_id": block_id, "tab_id": "window:80", "workspace_id": SESSION, "kind": "claude",
-                  "cwd": str(self.cwd), "coordinator": "block:99-remote", "coordinator_host": "other-box",
+                  "cwd": str(self.cwd), "coordinator": "block:99-remote", "coordinator_machine": "other-box",
                   "backend": "rex", "allow": [], "started": time.time(), "generation": f"gen-{name}"}
-        (self.lanes / f"{name}.mirror").write_text(json.dumps(record))
+        (self.lanes / f"{name}.lane").write_text(json.dumps(record))
 
     def test_rex_guard_modes_config_env_and_force_way_through(self) -> None:
         self.set_budget(5)
@@ -998,21 +952,21 @@ class RexAdmissionTests(LaneRexTestCase):
                              FAKE_AGENT_MODE="idle", **{GUARD_ENV: "off"})
         self.assertEqual(existing.returncode, 1, existing.stdout + existing.stderr)
 
-    def test_rex_coordinators_mirrors_cross_backend_and_breakdown(self) -> None:
-        # 1 live Rex lane (coord CALLER) + 1 live Herdr lane (coord HERDR_COORDINATOR)
-        # + 1 live Rex mirror + 1 stale Rex mirror + 1 live Herdr mirror = 2 lanes + 2 coords + 2 mirrors = 6.
+    def test_rex_coordinators_forwarded_lanes_cross_backend_and_breakdown(self) -> None:
+        # 1 live Rex lane (coord CALLER) + 1 live Herdr lane (coord HERDR_COORDINATOR) + lanes forwarded here: 1 live
+        # Rex, 1 stale Rex, 1 live Herdr = 4 lanes + 2 coords = 6 (the forwarded ones' coordinators are elsewhere).
         self.set_budget(10)
         self.start("rex-1")
         herdr = self.with_herdr(coordinator_alive=True, lanes=("herdr-1", "herdr-mir"))
         self.herdr_backend_lane_record("herdr-1", "w1:p2", coordinator=HERDR_COORDINATOR)
-        (self.lanes / "herdr-mir.mirror").write_text(json.dumps({
+        (self.lanes / "herdr-mir.lane").write_text(json.dumps({
             "pane_id": "w1:p3", "tab_id": "w1:t3", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.cwd), "coordinator": "w9:p9", "coordinator_host": "other-box",
+            "cwd": str(self.cwd), "coordinator": "w9:p9", "coordinator_machine": "other-box",
             "allow": [], "started": time.time(), "generation": "gen-hmir",
         }))
         self.add_block("block:80-mir", label="rex-mir")
-        self.write_rex_mirror("rex-mir", "block:80-mir")
-        self.write_rex_mirror("rex-stale-mir", "block:81-dead")
+        self.write_rex_forwarded("rex-mir", "block:80-mir")
+        self.write_rex_forwarded("rex-stale-mir", "block:81-dead")
 
         self.set_budget(6)
         refused = self.lane("start", "rex-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
@@ -1025,7 +979,7 @@ class RexAdmissionTests(LaneRexTestCase):
         admitted = self.lane("start", "rex-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
                              FAKE_AGENT_MODE="idle", **{GUARD_ENV: "enforce"}, **herdr)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=2, coordinators=2, mirrors=2)
+        assert_breakdown_text(self, admitted.stdout, lanes=4, coordinators=2)
 
     def test_rex_atomic_concurrent_starts(self) -> None:
         install_concurrency_wrappers(self.bin, "rex")
@@ -1071,373 +1025,8 @@ class RexAdmissionTests(LaneRexTestCase):
         self.assertEqual(len(admitted2), 1, f"expected 1 admitted on Rex against K=1 free place, got {admitted2}")
 
 
-class RemoteRexAdmissionTests(LaneRexTestCase):
-    """Remote `--machine` start on a Rex host counts that host's live lanes, coordinators and mirrors."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        for name, body in (
-            ("ssh", FAKE_REX_SSH),
-            ("zsh", FAKE_REX_ZSH),
-            ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{HERDR_LANE}" "$@"\n'),
-        ):
-            (self.bin / name).write_text(body)
-            (self.bin / name).chmod(0o755)
-        self.peer_home = self.tmp / "peer-state"
-        self.peer_lanes = self.peer_home / "lane"
-        self.peer_dir = self.tmp / "peer"
-        self.peer_dir.mkdir()
-        self.peer_state = self.tmp / "rex-peer-state.json"
-        self.peer_log = self.tmp / "rex-peer-calls.jsonl"
-        self.peer_log.touch()
-        self.ssh_log = self.tmp / "ssh-calls.log"
-        self.peer_state.write_text(json.dumps({
-            "session": None, "sessions": [], "prefix": "p", "serial": 0, "windows": [], "pids": [],
-            "dir": str(self.peer_dir), "log": str(self.peer_log), "blocks": {},
-        }))
-        self.config_home = self.tmp / "config"
-        self.config_home.mkdir()
-        self.heavy_dir = self.tmp / "heavy-dir"
-        self.heavy_dir.mkdir()
-        self.pinned_heavy = self.tmp / "pinned-real-heavy.py"
-        self.pinned_heavy.write_text(PINNED_REAL_HEAVY)
-        self.pinned_heavy.chmod(0o755)
-
-    def kill_spawned(self) -> None:
-        super().kill_spawned()
-        if self.peer_state.exists():
-            for pid in json.loads(self.peer_state.read_text()).get("pids", []):
-                try:
-                    os.killpg(pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-
-    def env(self, **extra: str) -> dict[str, str]:
-        base = super().env(
-            FAKE_REX_PEER_STATE=str(self.peer_state),
-            FAKE_PEER_XDG=str(self.peer_home),
-            FAKE_SSH_LOG=str(self.ssh_log),
-            XDG_CONFIG_HOME=str(self.config_home),
-            LANE_HEAVY_DIR=str(self.heavy_dir),
-            LANE_HEAVY_BIN=str(self.pinned_heavy),
-        )
-        base.pop(GUARD_ENV, None)
-        return {**base, **extra}
-
-    def remote_start(self, name: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.lane("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--machine", "box2",
-                         FAKE_AGENT_MODE="idle", **env)
-
-    def test_rex_remote_machine_counts_target_lanes_coordinators_and_mirrors(self) -> None:
-        # Seed box2 (peer_state + peer_lanes) with:
-        # - 1 live local lane (`peer-local`, pane `block:p10`) owned by live coordinator `block:p01` on box2
-        # - 1 live mirror (`peer-mir`, pane `block:p20`) started from some other machine (its coordinator is not on box2)
-        # - 1 stale mirror (`peer-dead`, pane `block:p99`, not in peer_state)
-        # Caller's local machine has 0 records for box2. Target box2 total = 1 lane + 1 coord + 1 mirror = 3.
-        with self.edit_state(self.peer_state) as peer:
-            peer["sessions"].append({"session_id": "session:p1", "label": "peer"})
-            peer["blocks"]["block:p01"] = {"window_id": "window:p01", "session": "session:p1", "label": "peer-coord"}
-            peer["blocks"]["block:p10"] = {"window_id": "window:p10", "session": "session:p1", "label": "peer-local"}
-            peer["blocks"]["block:p20"] = {"window_id": "window:p20", "session": "session:p1", "label": "peer-mir"}
-        self.peer_lanes.mkdir(parents=True, exist_ok=True)
-        (self.peer_lanes / "peer-local.lane").write_text(json.dumps({
-            "pane_id": "block:p10", "tab_id": "window:p10", "workspace_id": "session:p1", "kind": "claude",
-            "cwd": str(self.cwd), "coordinator": "block:p01", "backend": "rex",
-            "allow": [], "started": time.time(), "generation": "gen-plocal",
-        }))
-        (self.peer_lanes / "peer-mir.mirror").write_text(json.dumps({
-            "pane_id": "block:p20", "tab_id": "window:p20", "workspace_id": "session:p1", "kind": "claude",
-            "cwd": str(self.cwd), "coordinator": "block:other-host", "coordinator_host": "third-box", "backend": "rex",
-            "allow": [], "started": time.time(), "generation": "gen-pmir",
-        }))
-        (self.peer_lanes / "peer-dead.mirror").write_text(json.dumps({
-            "pane_id": "block:p99", "tab_id": "window:p99", "workspace_id": "session:p1", "kind": "claude",
-            "cwd": str(self.cwd), "coordinator": "block:other-host", "coordinator_host": "third-box", "backend": "rex",
-            "allow": [], "started": time.time(), "generation": "gen-pdead",
-        }))
-
-        # Under enforce with budget 3 on box2: refused naming --force.
-        refused = self.remote_start("remote-new", LANE_HEAVY_LANE_BUDGET="3", **{GUARD_ENV: "enforce"})
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("--force", refused.stderr)
-        self.assertFalse((self.lanes / "remote-new.lane").exists())
-
-        # Under default warn with budget 3: proceeds, prints warning, records in history.
-        warned = self.remote_start("remote-warn", LANE_HEAVY_LANE_BUDGET="3")
-        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
-        assert_guard_warn_output(self, warned.stdout, warned.stderr)
-        assert_history_records_guard_warn(self, lane_events(self.lanes, "remote-warn"))
-
-        # Under enforce with budget 5 (box2 now has 1 local + 1 coord + 2 mirrors = 4 < 5): succeeds and shows breakdown.
-        admitted = self.remote_start("remote-ok", LANE_HEAVY_LANE_BUDGET="5", **{GUARD_ENV: "enforce"})
-        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=1, coordinators=1, mirrors=2)
-
-
-# Stateful Herdr fake for remote `--machine box2` admission tests: serves `box2`'s live panes from
-# FAKE_PEER_PANES_JSON when called on the peer (FAKE_ON_PEER=1 or --machine box2).
-REMOTE_HERDR_ADMISSION_FAKE = r"""#!/usr/bin/env python3
-import fcntl, json, os, sys, time
-from pathlib import Path
-
-args = sys.argv[1:]
-where = "box2" if os.environ.get("FAKE_ON_PEER") else "local"
-pinned_session = False
-if args[:1] == ["--machine"]:
-    where, args = args[1], args[2:]
-elif args[:1] == ["--session"]:
-    pinned_session = True
-    args = args[2:]
-
-def out(result):
-    print(json.dumps({"result": result}))
-
-def fail(code):
-    print(json.dumps({"error": {"code": code}}), file=sys.stderr)
-    sys.exit(1)
-
-cmd = " ".join(args[:2])
-peer_file = Path(os.environ["FAKE_PEER_PANES_JSON"])
-lock_file = peer_file.with_suffix(".lock")
-
-if cmd == "pane list" and pinned_session:
-    done_var = os.environ.get("FAKE_REMOTE_PANES_DONE")
-    release_var = os.environ.get("FAKE_REMOTE_PANES_RELEASE")
-    if done_var and release_var:
-        Path(done_var).write_text(str(os.getpid()))
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline and not Path(release_var).exists():
-            time.sleep(0.01)
-
-with lock_file.open("a") as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    if cmd == "machine list":
-        print(json.dumps([{"id": "abc", "label": "box2", "target": "me@box", "enabled": True, "session": "default"}]))
-    elif cmd == "pane list":
-        if where == "local" and not pinned_session:
-            out({"panes": [{"pane_id": "w9:p1", "workspace_id": "w9", "tab_id": "w9:t1", "label": "coordinator"}]})
-        else:
-            out({"panes": json.loads(peer_file.read_text())})
-    elif cmd == "workspace list":
-        if where == "local" and not pinned_session:
-            out({"workspaces": [{"workspace_id": "w9", "label": "example-repo", "number": 1}]})
-        else:
-            out({"workspaces": [{"workspace_id": "w1", "label": "example-repo", "number": 1}]})
-    elif cmd == "tab create":
-        panes = json.loads(peer_file.read_text())
-        n = len(panes) + 20
-        pane = {"pane_id": f"w1:p{n}", "tab_id": f"w1:t{n}", "workspace_id": "w1", "label": None}
-        panes.append(pane)
-        peer_file.write_text(json.dumps(panes))
-        out({"tab": {"tab_id": pane["tab_id"]}, "root_pane": {"pane_id": pane["pane_id"]}})
-    elif cmd == "pane rename":
-        panes = json.loads(peer_file.read_text())
-        for p in panes:
-            if p["pane_id"] == args[2]:
-                p["label"] = args[3]
-        peer_file.write_text(json.dumps(panes))
-        out({"pane": {}})
-    elif cmd == "pane run":
-        pass
-    elif cmd == "agent get":
-        fail("agent_not_found")
-    elif cmd == "agent start":
-        out({"agent": {"name": args[2], "pane_id": args[args.index("--pane") + 1]}})
-    elif cmd == "agent read":
-        print("  Opus 5.5 · Claude Max")
-    elif cmd == "session list":
-        print(json.dumps({"sessions": [{"name": "default", "default": True, "running": True, "socket_path": "/fake/default.sock"}]}))
-    else:
-        out({})
-"""
-
-
-class RemoteHerdrAdmissionTests(unittest.TestCase):
-    """Remote `--machine` start on a Herdr host counts that host's live lanes, coordinators and mirrors."""
-
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self.tmp.name).resolve()
-        self.bin_dir = self.base / "bin"
-        self.bin_dir.mkdir()
-        for name, body in (
-            ("herdr", REMOTE_HERDR_ADMISSION_FAKE),
-            ("ssh", FAKE_SSH),
-            ("zsh", FAKE_ZSH),
-            ("claude", FAKE_CLAUDE),
-            ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n'),
-        ):
-            (self.bin_dir / name).write_text(body)
-            (self.bin_dir / name).chmod(0o755)
-        self.state = self.base / "state"
-        self.peer_state = self.base / "peer-state"
-        self.peer_lanes = self.peer_state / "lane"
-        self.peer_lanes.mkdir(parents=True)
-        self.config_home = self.base / "config"
-        self.config_home.mkdir()
-        self.heavy_dir = self.base / "heavy"
-        self.heavy_dir.mkdir()
-        self.worktree = self.base / "worktree"
-        self.worktree.mkdir()
-        self.peer_panes = self.base / "peer-panes.json"
-        self.peer_panes.write_text(json.dumps([
-            {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "label": "peer-coord"},
-            {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "label": "peer-local"},
-            {"pane_id": "w1:p3", "tab_id": "w1:t3", "workspace_id": "w1", "label": "peer-mir"},
-        ]))
-        self.pinned_heavy = self.base / "pinned-real-heavy.py"
-        self.pinned_heavy.write_text(PINNED_REAL_HEAVY)
-        self.pinned_heavy.chmod(0o755)
-        self.env = {
-            **os.environ,
-            "MUX_BACKEND": "herdr",
-            "PATH": system_path(self.bin_dir),
-            "HOME": str(self.base / "home"),
-            "XDG_STATE_HOME": str(self.state),
-            "XDG_CONFIG_HOME": str(self.config_home),
-            "FAKE_DIR": str(self.base),
-            "FAKE_LOG": str(self.base / "calls.log"),
-            "FAKE_PEER_STATE": str(self.peer_state),
-            "FAKE_COORD_STATE": str(self.state),
-            "FAKE_PEER_PANES_JSON": str(self.peer_panes),
-            "HERDR_SOCKET_PATH": str(self.base / "no.sock"),
-            "HERDR_PANE_ID": "w9:p1",
-            "LANE_HEAVY_DIR": str(self.heavy_dir),
-            "LANE_HEAVY_BIN": str(self.pinned_heavy),
-        }
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE",
-                    GUARD_ENV, "REX_BLOCK", "HERDR_BIN_PATH"):
-            self.env.pop(key, None)
-        for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k not in ("LANE_HEAVY_DIR", "LANE_HEAVY_BIN")]:
-            del self.env[key]
-
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
-
-    def run_tool(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, **env},
-                              capture_output=True, text=True, timeout=60)
-
-    def test_herdr_remote_machine_counts_target_lanes_coordinators_and_mirrors(self) -> None:
-        # Target box2 has: 1 live local lane + 1 live coordinator + 1 live mirror = 3 (plus 1 stale mirror ignored).
-        (self.peer_lanes / "peer-local.lane").write_text(json.dumps({
-            "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.worktree), "coordinator": "w1:p1", "coordinator_workspace": "w1",
-            "allow": [], "started": time.time(), "generation": "gen-hlocal",
-        }))
-        (self.peer_lanes / "peer-mir.mirror").write_text(json.dumps({
-            "pane_id": "w1:p3", "tab_id": "w1:t3", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.worktree), "coordinator": "w8:p1", "coordinator_host": "third-box",
-            "allow": [], "started": time.time(), "generation": "gen-hmir",
-        }))
-        (self.peer_lanes / "peer-dead.mirror").write_text(json.dumps({
-            "pane_id": "w1:p99", "tab_id": "w1:t99", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.worktree), "coordinator": "w8:p1", "coordinator_host": "third-box",
-            "allow": [], "started": time.time(), "generation": "gen-hdead",
-        }))
-
-        # Under enforce with budget 3 on box2: refused naming --force.
-        refused = self.run_tool("start", "hremote-new", "--kind", "claude", "--cwd", str(self.worktree),
-                                "--machine", "box2", LANE_HEAVY_LANE_BUDGET="3", **{GUARD_ENV: "enforce"})
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("--force", refused.stderr)
-        self.assertFalse((self.state / "lane/hremote-new.lane").exists())
-
-        # Under default warn with budget 3: proceeds, warns, records in history.
-        warned = self.run_tool("start", "hremote-warn", "--kind", "claude", "--cwd", str(self.worktree),
-                               "--machine", "box2", LANE_HEAVY_LANE_BUDGET="3")
-        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
-        assert_guard_warn_output(self, warned.stdout, warned.stderr)
-        assert_history_records_guard_warn(self, lane_events(self.state / "lane", "hremote-warn"))
-
-        # Under enforce with budget 5 (box2 now has 1 local + 1 coord + 2 mirrors = 4 < 5): succeeds and shows breakdown.
-        admitted = self.run_tool("start", "hremote-ok", "--kind", "claude", "--cwd", str(self.worktree),
-                                 "--machine", "box2", LANE_HEAVY_LANE_BUDGET="5", **{GUARD_ENV: "enforce"})
-        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=1, coordinators=1, mirrors=2)
-
-    def test_remote_sibling_finished_between_preflight_and_lock_is_counted(self) -> None:
-        # Target box2 has 1 live local lane + 1 live coordinator = 2 against budget 3 (K = 1 free place):
-        # 1. Start B runs `remote preflight` and receives the snapshot (total=2, mirror_names=[]), then pauses.
-        # 2. Start A runs to completion: writes local `hremote-a.lane` (machine="box2") and peer `hremote-a.mirror`,
-        #    and releases its in-flight reservation.
-        # 3. Start B enters admission.locked() with its stale preflight snapshot: it must still count `hremote-a`
-        #    (recorded locally as live on box2, absent from snapshot's mirror_names) and refuse under enforce.
-        (self.peer_lanes / "peer-local.lane").write_text(json.dumps({
-            "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.worktree), "coordinator": "w1:p1", "coordinator_workspace": "w1",
-            "allow": [], "started": time.time(), "generation": "gen-hlocal",
-        }))
-        zsh = self.bin_dir / "zsh"
-        zsh.rename(self.bin_dir / "zsh-real")
-        zsh.write_text(GATED_ZSH_WRAPPER)
-        zsh.chmod(0o755)
-
-        preflight_done = self.base / "b-preflight-done"
-        preflight_release = self.base / "b-preflight-release"
-        proc_b = subprocess.Popen(
-            [sys.executable, str(TOOL), "start", "hremote-b", "--kind", "claude", "--cwd", str(self.worktree),
-             "--share-cwd", "--machine", "box2"],
-            env={**self.env, "LANE_HEAVY_LANE_BUDGET": "3", GUARD_ENV: "enforce",
-                 "FAKE_PREFLIGHT_DONE": str(preflight_done), "FAKE_PREFLIGHT_RELEASE": str(preflight_release)},
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        try:
-            self.assertTrue(wait_for_file(preflight_done), "Start B never completed preflight")
-            start_a = self.run_tool("start", "hremote-a", "--kind", "claude", "--cwd", str(self.worktree),
-                                    "--share-cwd", "--machine", "box2",
-                                    LANE_HEAVY_LANE_BUDGET="3", **{GUARD_ENV: "enforce"})
-            self.assertEqual(start_a.returncode, 0, start_a.stdout + start_a.stderr)
-            self.assertTrue((self.state / "lane/hremote-a.lane").exists())
-            self.assertTrue((self.peer_lanes / "hremote-a.mirror").exists())
-
-            preflight_release.write_text("go")
-            b_out, b_err = proc_b.communicate(timeout=30)
-            self.assertEqual(proc_b.returncode, 1,
-                             f"Start B missed sibling Start A finished after preflight:\n{b_out}\n{b_err}")
-            self.assertIn("--force", b_err)
-            self.assertFalse((self.state / "lane/hremote-b.lane").exists())
-        finally:
-            preflight_release.write_text("go")
-            if proc_b.poll() is None:
-                proc_b.communicate(timeout=30)
-
-    def test_remote_admission_lock_does_not_block_local_start(self) -> None:
-        # Local and remote machines have disjoint budgets: a slow remote `live_panes()` call on box2 must not
-        # hold a global lock that blocks an independent local start on this machine.
-        # Seed one existing local record on box2 so `live_lanes("box2", ...)` actually queries box2's panes.
-        (self.state / "lane").mkdir(parents=True, exist_ok=True)
-        (self.state / "lane/existing-remote.lane").write_text(json.dumps({
-            "pane_id": "w1:p3", "tab_id": "w1:t3", "workspace_id": "w1", "kind": "claude",
-            "cwd": str(self.worktree), "coordinator": "w9:p1", "coordinator_workspace": "w9",
-            "machine": "box2", "target": "me@box", "session": "default",
-            "allow": [], "started": time.time(), "generation": "gen-existing-r",
-        }))
-        panes_done = self.base / "remote-panes-done"
-        panes_release = self.base / "remote-panes-release"
-        proc_remote = subprocess.Popen(
-            [sys.executable, str(TOOL), "start", "hremote-slow", "--kind", "claude", "--cwd", str(self.worktree),
-             "--share-cwd", "--machine", "box2"],
-            env={**self.env, "LANE_HEAVY_LANE_BUDGET": "5",
-                 "FAKE_REMOTE_PANES_DONE": str(panes_done), "FAKE_REMOTE_PANES_RELEASE": str(panes_release)},
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        try:
-            self.assertTrue(wait_for_file(panes_done), "Remote start never entered box2 live_panes()")
-            local_res = run_lane_with_lock_wait({**self.env, "LANE_HEAVY_LANE_BUDGET": "5"}, 0.5,
-                                                "start", "local-fast", "--kind", "claude", "--cwd", str(self.worktree),
-                                                "--share-cwd")
-            self.assertEqual(local_res.returncode, 0,
-                             f"Local start was blocked by remote box2 admission:\n{local_res.stdout}\n{local_res.stderr}")
-            self.assertNotIn("admission is busy", local_res.stderr)
-        finally:
-            panes_release.write_text("go")
-            r_out, r_err = proc_remote.communicate(timeout=30)
-        self.assertEqual(proc_remote.returncode, 0, f"Remote start should complete cleanly:\n{r_out}\n{r_err}")
-
-
 class LaneHeavyStatusBreakdownTests(unittest.TestCase):
-    """Real `lane-heavy status` (text and --json) reports the live lanes, coordinators and mirrors breakdown."""
+    """Real `lane-heavy status` (text and --json) reports the live lanes and coordinators breakdown."""
 
     def setUp(self) -> None:
         self.tmp = hygiene.mkdtemp("heavy-bd-")
@@ -1499,21 +1088,21 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
                 "pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1", "kind": "claude",
                 "cwd": str(self.tmp), "coordinator": coord, "allow": [], "started": now, "generation": f"g-{name}",
             }))
-        for name, pane in (("mir-live", "w1:p20"), ("mir-dead", "w1:p21")):
-            (self.lanes / f"{name}.mirror").write_text(json.dumps({
+        for name, pane in (("mir-live", "w1:p20"), ("mir-dead", "w1:p21")):  # forwarded here by another machine
+            (self.lanes / f"{name}.lane").write_text(json.dumps({
                 "pane_id": pane, "tab_id": "w1:t20", "workspace_id": "w1", "kind": "claude",
-                "cwd": str(self.tmp), "coordinator": "w9:p9", "coordinator_host": "other",
+                "cwd": str(self.tmp), "coordinator": "w1:p1", "coordinator_machine": "other",
                 "allow": [], "started": now, "generation": f"g-{name}",
             }))
 
         env = self.base_env(self.bin, FAKE_HERDR_STATE=str(self.herdr_state))
         text_res = self.run_heavy("status", env=env)
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=4, coordinators=2, mirrors=1)
+        assert_breakdown_text(self, text_res.stdout, lanes=5, coordinators=2)
 
         json_res = self.run_heavy("status", "--json", env=env)
         self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=4, coordinators=2, mirrors=1)
+        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=5, coordinators=2)
 
     def test_lane_heavy_status_shows_breakdown_on_rex_and_cross_backend(self) -> None:
         write_fakes(self.bin, {"rex": FAKE_REX})
@@ -1537,26 +1126,26 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
             "cwd": str(self.tmp), "coordinator": CALLER, "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexd",
         }))
-        (self.lanes / "rex-mir.mirror").write_text(json.dumps({
+        (self.lanes / "rex-mir.lane").write_text(json.dumps({  # forwarded here by another machine
             "pane_id": "block:02-mir", "tab_id": "window:02", "workspace_id": SESSION, "kind": "claude",
-            "cwd": str(self.tmp), "coordinator": "block:99-remote", "coordinator_host": "other", "backend": "rex",
+            "cwd": str(self.tmp), "coordinator": "block:99-remote", "coordinator_machine": "other", "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexmir",
         }))
-        (self.lanes / "rex-mir-dead.mirror").write_text(json.dumps({
+        (self.lanes / "rex-mir-dead.lane").write_text(json.dumps({
             "pane_id": "block:98-dead", "tab_id": "window:98", "workspace_id": SESSION, "kind": "claude",
-            "cwd": str(self.tmp), "coordinator": "block:99-remote", "coordinator_host": "other", "backend": "rex",
+            "cwd": str(self.tmp), "coordinator": "block:99-remote", "coordinator_machine": "other", "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexmd",
         }))
 
         rex_env = self.base_env(self.bin, FAKE_REX_STATE=str(self.rex_state), LANE_REX=str(self.bin / "rex"))
         text_res = self.run_heavy("status", env=rex_env)
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=1, coordinators=1, mirrors=1)
+        assert_breakdown_text(self, text_res.stdout, lanes=2, coordinators=1)
         json_res = self.run_heavy("status", "--json", env=rex_env)
         self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=1, coordinators=1, mirrors=1)
+        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=2, coordinators=1)
 
-        # Cross-backend: add a live Herdr lane + live Herdr coordinator alongside Rex -> (2 lanes, 2 coords, 1 mirror).
+        # Cross-backend: add a live Herdr lane + live Herdr coordinator alongside Rex -> (3 lanes, 2 coords).
         write_fakes(self.bin, {"herdr": FAKE_HERDR_JSON})
         self.herdr_state.write_text(json.dumps({
             "panes": [
@@ -1574,43 +1163,20 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
                                  FAKE_HERDR_STATE=str(self.herdr_state))
         both_text = self.run_heavy("status", env=both_env)
         self.assertEqual(both_text.returncode, 0, both_text.stderr)
-        assert_breakdown_text(self, both_text.stdout, lanes=2, coordinators=2, mirrors=1)
+        assert_breakdown_text(self, both_text.stdout, lanes=3, coordinators=2)
         both_json = self.run_heavy("status", "--json", env=both_env)
         self.assertEqual(both_json.returncode, 0, both_json.stderr)
-        assert_breakdown_json(self, json.loads(both_json.stdout), lanes=2, coordinators=2, mirrors=1)
+        assert_breakdown_json(self, json.loads(both_json.stdout), lanes=3, coordinators=2)
 
     def test_lane_heavy_status_empty_state_degrades_gracefully(self) -> None:
-        # No records and no multiplexer on PATH: status succeeds with a 0/0/0 breakdown.
+        # No records and no multiplexer on PATH: status succeeds with a 0/0 breakdown.
         env = self.base_env()
         text_res = self.run_heavy("status", env=env)
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=0, coordinators=0, mirrors=0)
+        assert_breakdown_text(self, text_res.stdout, lanes=0, coordinators=0)
         json_res = self.run_heavy("status", "--json", env=env)
         self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=0, coordinators=0, mirrors=0)
-
-    def test_lane_heavy_status_counts_herdr_mirror_in_non_default_session(self) -> None:
-        # A live Herdr `.mirror` recorded in a non-default Herdr session (`session: "work"`) must be checked
-        # against that session's panes and counted in the live breakdown.
-        write_fakes(self.bin, {"herdr": SESSION_HERDR_FAKE})
-        self.herdr_state.write_text(json.dumps({
-            "panes_by_session": {
-                "default": [{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "label": "default-pane"}],
-                "work": [{"pane_id": "w2:p50", "tab_id": "w2:t50", "workspace_id": "w2", "label": "mir-work"}],
-            },
-        }))
-        (self.lanes / "mir-work.mirror").write_text(json.dumps({
-            "pane_id": "w2:p50", "tab_id": "w2:t50", "workspace_id": "w2", "kind": "claude",
-            "cwd": str(self.tmp), "coordinator": "w9:p9", "coordinator_host": "other-box",
-            "session": "work", "allow": [], "started": time.time(), "generation": "g-mir-work",
-        }))
-        env = self.base_env(self.bin, FAKE_HERDR_STATE=str(self.herdr_state))
-        text_res = self.run_heavy("status", env=env)
-        self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=0, coordinators=0, mirrors=1)
-        json_res = self.run_heavy("status", "--json", env=env)
-        self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=0, coordinators=0, mirrors=1)
+        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=0, coordinators=0)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

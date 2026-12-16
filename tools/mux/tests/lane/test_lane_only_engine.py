@@ -2,12 +2,12 @@
 """Black-box tests for PR 3 of #74: `lane` is the only lane engine name.
 
 Covers:
-- Remote wire: `lane remote <op> --protocol 6 --backend rex|herdr`, LANE_REMOTE_TOOL override,
-  HERDR_LANE_REMOTE_TOOL ignored, and protocol 5 peer failure naming the machine and "mux component".
-- Remote side: unchosen machine runs `lane remote version|preflight|dir|read --protocol 6 --backend ...`,
-  mirror record backend wins over `--backend`, and `--protocol 5` returns protocol error JSON for 6.
+- Forwarding wire (#220): `lane forwarded --interface 1` over SSH, the backend in the envelope, LANE_REMOTE_TOOL
+  override, HERDR_LANE_REMOTE_TOOL ignored.
+- Target side: an unchosen machine runs a forwarded command with the envelope's backend, a lane's start record
+  naming the other backend wins; a retired `lane remote` call is answered with protocol 7 (sync).
 - Mux-only machine: only the `mux` component synced (no ~/.local/lib/herdr, no herdr-* in bin) runs
-  Rex `lane start`, `lane status`, `lane remote version`, and `lane close`.
+  Rex `lane start`, `lane status`, `lane forwarded` (its interface check), and `lane close`.
 - Herdr without `herdr-lane`: MUX_BACKEND=herdr runs `lane start/send/wait/close` without any `herdr-lane`
   on PATH or in ~/.local/bin, and `lane help all` contains no legacy lane or heavy names.
 - Env policy: neutral LANE_* and LANE_GUARD_SETTLE_S take effect; HERDR_LANE_* and HERDR_LANEGUARD_SETTLE_S
@@ -43,9 +43,10 @@ MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 FAKE_SSH_CAPTURE = r"""#!/usr/bin/env python3
 import json, os, sys
 argv = sys.argv[1:]
+stdin = sys.stdin.readline()  # the forwarded command's envelope line
 with open(os.environ["FAKE_SSH_LOG"], "a") as handle:
-    handle.write(json.dumps(argv) + "\n")
-print(os.environ.get("FAKE_SSH_STDOUT", '{"ok": false, "error": "sentinel-stop"}'))
+    handle.write(json.dumps({"argv": argv, "stdin": stdin}) + "\n")
+print(os.environ.get("FAKE_SSH_STDOUT", "sentinel-stop"))
 sys.exit(int(os.environ.get("FAKE_SSH_EXIT", "0")))
 """
 
@@ -76,6 +77,9 @@ if args[:2] == ["pane", "list"]:
 if args[:2] == ["workspace", "list"]:
     print(json.dumps({"result": {"workspaces": [{"workspace_id": "w1", "label": "proj", "number": 1}]}}))
     sys.exit(0)
+if args[:2] == ["agent", "get"]:  # no lane of that name here
+    print(json.dumps({"error": {"code": "agent_not_found"}}), file=sys.stderr)
+    sys.exit(1)
 print(json.dumps({"result": {}}))
 """
 
@@ -164,24 +168,20 @@ def parse_single_json_line(proc: subprocess.CompletedProcess[str]) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# A. Remote wire (PR 3)
+# A. Forwarding wire (#220)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("backend", ("rex", "herdr"))
-def test_remote_wire_uses_lane_protocol_6_and_backend(backend: str) -> None:
-    """Coordinator remote calls run `lane remote <op> --protocol 6 --backend <b>`; LANE_REMOTE_TOOL overrides
-    and HERDR_LANE_REMOTE_TOOL is ignored."""
+def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backend: str) -> None:
+    """A --machine command runs `lane forwarded --interface 1` there, the launcher's backend in its envelope;
+    LANE_REMOTE_TOOL overrides the words that run `lane` there and HERDR_LANE_REMOTE_TOOL is ignored."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
         home.mkdir()
         bin_dir = root / "bin"
-        write_fakes(bin_dir, {
-            "ssh": FAKE_SSH_CAPTURE,
-            "rex": FAKE_WIRE_REX,
-            "herdr": FAKE_WIRE_HERDR,
-        })
+        write_fakes(bin_dir, {"ssh": FAKE_SSH_CAPTURE, "rex": FAKE_WIRE_REX, "herdr": FAKE_WIRE_HERDR})
         ssh_log = root / "ssh.jsonl"
         base_extra = {"MUX_BACKEND": backend, "FAKE_SSH_LOG": str(ssh_log)}
         if backend == "rex":
@@ -190,171 +190,83 @@ def test_remote_wire_uses_lane_protocol_6_and_backend(backend: str) -> None:
         else:
             base_extra["HERDR_PANE_ID"] = "w1:p1"
 
-        # 1. Default remote tool word is `lane`, protocol 6, --backend <backend>.
-        env = clean_env(home, bin_dir, **base_extra)
-        proc = subprocess.run([str(LANE), "start", "demo", "--kind", "claude", "--cwd", "/remote/work",
-                               "--machine", "box2"], env=env, capture_output=True, text=True, timeout=30)
-        assert ssh_log.exists(), f"ssh was never called; rc={proc.returncode} stderr={proc.stderr!r}"
-        calls = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()]
-        assert calls, "expected at least one ssh call"
-        for argv in calls:
-            words = extract_remote_words(argv)
-            assert words[:2] == ["lane", "remote"], f"expected `lane remote ...`, got {words!r}"
-            assert "herdr-lane" not in words, f"legacy herdr-lane on wire: {words!r}"
-            assert option_value(words, "--protocol") == "6", f"expected --protocol 6, got {words!r}"
-            assert option_value(words, "--backend") == backend, f"expected --backend {backend}, got {words!r}"
+        def forwarded(**extra: str) -> tuple[list[str], dict]:
+            ssh_log.unlink(missing_ok=True)
+            try:
+                proc = subprocess.run([str(LANE), "start", "demo", "--kind", "claude", "--cwd", "/remote/work",
+                                       "--machine", "box2"], env=clean_env(home, bin_dir, **base_extra, **extra),
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                raise AssertionError("the start wrote no envelope line on the ssh call's stdin") from None
+            assert ssh_log.exists(), f"ssh was never called; rc={proc.returncode} stderr={proc.stderr!r}"
+            [call] = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()]
+            return extract_remote_words(call["argv"]), json.loads(call["stdin"])
 
-        # 2. LANE_REMOTE_TOOL overrides the remote tool words.
-        ssh_log.unlink()
-        env_override = clean_env(home, bin_dir, LANE_REMOTE_TOOL="/custom/bin/lane-wrapper --flag", **base_extra)
-        subprocess.run([str(LANE), "start", "demo", "--kind", "claude", "--cwd", "/remote/work",
-                        "--machine", "box2"], env=env_override, capture_output=True, text=True, timeout=30)
-        calls = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()]
-        assert calls, "expected ssh call with LANE_REMOTE_TOOL"
-        words = extract_remote_words(calls[0])
-        assert words[:3] == ["/custom/bin/lane-wrapper", "--flag", "remote"], f"override not applied: {words!r}"
-        assert option_value(words, "--protocol") == "6"
-        assert option_value(words, "--backend") == backend
-
+        # 1. Default: `lane forwarded --interface 1`, the backend in the envelope, never on the command line.
+        words, envelope = forwarded()
+        assert words == ["lane", "forwarded", "--interface", "1"], words
+        assert envelope["backend"] == backend and envelope["argv"][:2] == ["start", "demo"], envelope
+        # 2. LANE_REMOTE_TOOL overrides the words that run lane there.
+        words, _ = forwarded(LANE_REMOTE_TOOL="/custom/bin/lane-wrapper --flag")
+        assert words == ["/custom/bin/lane-wrapper", "--flag", "forwarded", "--interface", "1"], words
         # 3. HERDR_LANE_REMOTE_TOOL alone is ignored (hard cutover, no alias).
-        ssh_log.unlink()
-        env_legacy = clean_env(home, bin_dir, HERDR_LANE_REMOTE_TOOL="/stale/herdr-lane", **base_extra)
-        subprocess.run([str(LANE), "start", "demo", "--kind", "claude", "--cwd", "/remote/work",
-                        "--machine", "box2"], env=env_legacy, capture_output=True, text=True, timeout=30)
-        calls = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()]
-        assert calls, "expected ssh call with HERDR_LANE_REMOTE_TOOL"
-        words = extract_remote_words(calls[0])
-        assert words[:2] == ["lane", "remote"], f"legacy HERDR_LANE_REMOTE_TOOL was not ignored: {words!r}"
-
-
-@pytest.mark.parametrize("backend", ("rex", "herdr"))
-def test_remote_protocol_5_peer_fails_naming_machine_and_mux_component(backend: str) -> None:
-    """A peer answering protocol 5 fails naming the machine and 'mux component', and does nothing else there."""
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        home = root / "home"
-        home.mkdir()
-        bin_dir = root / "bin"
-        write_fakes(bin_dir, {
-            "ssh": FAKE_SSH_CAPTURE,
-            "rex": FAKE_WIRE_REX,
-            "herdr": FAKE_WIRE_HERDR,
-        })
-        ssh_log = root / "ssh.jsonl"
-        extra = {
-            "MUX_BACKEND": backend,
-            "FAKE_SSH_LOG": str(ssh_log),
-            "FAKE_SSH_STDOUT": json.dumps({"error": "protocol", "protocol": 5}),
-        }
-        if backend == "rex":
-            extra["REX_BLOCK"] = "block:00"
-            extra["LANE_REX"] = str(bin_dir / "rex")
-        else:
-            extra["HERDR_PANE_ID"] = "w1:p1"
-
-        proc = subprocess.run([str(LANE), "start", "demo", "--kind", "claude", "--cwd", "/remote/work",
-                               "--machine", "box2"], env=clean_env(home, bin_dir, **extra),
-                              capture_output=True, text=True, timeout=30)
-        assert proc.returncode != 0
-        combined = (proc.stdout + "\n" + proc.stderr).lower()
-        assert "box2" in combined, f"missing machine name in: {combined!r}"
-        assert "mux component" in combined, f"missing 'mux component' in: {combined!r}"
-        assert "herdr component" not in combined, f"still mentions 'herdr component': {combined!r}"
-        calls = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()]
-        assert len(calls) == 1, f"expected peer mismatch to stop after 1 ssh call, got {len(calls)}"
+        words, _ = forwarded(HERDR_LANE_REMOTE_TOOL="/stale/herdr-lane")
+        assert words[:2] == ["lane", "forwarded"], f"legacy HERDR_LANE_REMOTE_TOOL was not ignored: {words!r}"
 
 
 # ---------------------------------------------------------------------------
-# B. Remote side (PR 3)
+# B. Target side (#220)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("backend", ("rex", "herdr"))
-@pytest.mark.parametrize("op", ("version", "preflight", "dir"))
-def test_remote_side_unchosen_machine_accepts_protocol_6_and_backend(op: str, backend: str) -> None:
-    """On a home with no MUX_BACKEND, no session and no mux config.toml, `lane remote version|preflight|dir
-    --protocol 6 --backend rex|herdr` prints one JSON line and exits 0."""
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        home = root / "home"
-        home.mkdir()
-        work = root / "work"
-        work.mkdir()
-        bin_dir = root / "bin"
-        write_fakes(bin_dir, {"claude": FAKE_CLAUDE_LOGGED_IN})
-        heavy = root / "heavy"
-        heavy.mkdir()
-        env = clean_env(home, bin_dir, LANE_HEAVY_DIR=str(heavy))
-        assert not (home / ".config/mux/config.toml").exists()
-
-        argv = [str(LANE), "remote", op, "--protocol", "6", "--backend", backend]
-        if op == "preflight":
-            argv += ["--kind", "claude", "--cwd", str(work)]
-        elif op == "dir":
-            argv += ["--lane", "demo"]
-
-        proc = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30)
-        data = parse_single_json_line(proc)
-        if op == "version":
-            assert data.get("protocol") == 6, data
-        elif op == "preflight":
-            assert data.get("ok") is True and data.get("protocol") == 6, data
-        else:
-            expected_dir = (home / ".local/state/lane/demo").resolve()
-            assert Path(data["dir"]).resolve() == expected_dir, data
-            assert not (home / ".local/state/herdr-lane").exists()
+def run_forwarded(env: dict[str, str], envelope: dict) -> tuple[subprocess.CompletedProcess[str], dict]:
+    """`lane forwarded --interface 1` with this envelope on stdin: (the run, its trailer)."""
+    proc = subprocess.run([str(LANE), "forwarded", "--interface", "1"], input=json.dumps(envelope) + "\n",
+                          env=env, capture_output=True, text=True, timeout=30)
+    last = proc.stdout.rstrip("\n").split("\n")[-1]  # str.splitlines would also split at the trailer's \x1e
+    assert last.startswith("\x1elane-forwarded "), f"no trailer: {proc.stdout!r} {proc.stderr!r}"
+    return proc, json.loads(last.removeprefix("\x1elane-forwarded "))
 
 
-@pytest.mark.parametrize(("mirror_backend", "flag_backend", "expected_screen"), (
+@pytest.mark.parametrize(("record_backend", "envelope_backend", "expected_screen"), (
     ("rex", "herdr", "screen-from-rex\n"),
     ("herdr", "rex", "screen-from-herdr\n"),
 ))
-def test_remote_side_mirror_record_wins_over_backend_flag(
-    mirror_backend: str, flag_backend: str, expected_screen: str,
+def test_forwarded_command_on_an_unchosen_machine_drives_a_lane_through_its_records_backend(
+    record_backend: str, envelope_backend: str, expected_screen: str,
 ) -> None:
-    """On an unchosen machine, a mirror record naming the other backend wins over `--backend`."""
+    """On a machine with no MUX_BACKEND, no session and no mux config.toml, a forwarded command runs with the
+    envelope's backend, and a lane's start record naming the other backend wins over it."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
         state_lanes = home / ".local/state/lane"
         state_lanes.mkdir(parents=True)
-        pane_id = "block:42" if mirror_backend == "rex" else "w1:p2"
-        mirror = {"lane": "demo", "backend": mirror_backend, "pane_id": pane_id, "session": "default"}
-        (state_lanes / "demo.mirror").write_text(json.dumps(mirror))
-
+        pane_id = "block:42" if record_backend == "rex" else "w1:p2"
+        record = {"lane": "demo", "backend": record_backend, "pane_id": pane_id, "session": "default",
+                  "generation": "g1", "coordinator": "w9:p1", "coordinator_machine": "mac"}
+        (state_lanes / "demo.lane").write_text(json.dumps(record))
         bin_dir = root / "bin"
         write_fakes(bin_dir, {"rex": FAKE_READ_REX, "herdr": FAKE_READ_HERDR, "claude": FAKE_CLAUDE_LOGGED_IN})
         env = clean_env(home, bin_dir, LANE_REX=str(bin_dir / "rex"))
-
-        # `dir` still succeeds cleanly when the mirror names the other backend.
-        dir_proc = subprocess.run(
-            [str(LANE), "remote", "dir", "--protocol", "6", "--backend", flag_backend, "--lane", "demo"],
-            env=env, capture_output=True, text=True, timeout=30,
-        )
-        dir_data = parse_single_json_line(dir_proc)
-        assert Path(dir_data["dir"]).resolve() == (state_lanes / "demo").resolve()
-
-        # `read` exercises the active backend and proves the mirror's backend wins over `--backend`.
-        read_proc = subprocess.run(
-            [str(LANE), "remote", "read", "--protocol", "6", "--backend", flag_backend, "--lane", "demo"],
-            env=env, capture_output=True, text=True, timeout=30,
-        )
-        read_data = parse_single_json_line(read_proc)
-        assert read_data.get("text") == expected_screen, read_data
+        assert not (home / ".config/mux/config.toml").exists()
+        caller = {"machine": "mac", "pane": "w9:p1", "target": "box2"}
+        read, trailer = run_forwarded(env, {"argv": ["read", "demo"], "backend": envelope_backend, "caller": caller})
+        assert (read.returncode, trailer["code"]) == (0, 0), read.stderr
+        assert read.stdout.split("\n")[0] + "\n" == expected_screen, read.stdout
 
 
-@pytest.mark.parametrize("backend", ("rex", "herdr"))
-def test_remote_side_protocol_5_returns_protocol_6_error(backend: str) -> None:
-    """`lane remote version --protocol 5 --backend ...` returns protocol error JSON naming protocol 6."""
+def test_a_retired_remote_call_is_told_to_sync() -> None:
+    """`lane remote <op> --protocol 6 ...` (a coordinator from before forwarding) is answered with protocol 7, which
+    it does not speak: it stops naming the machine to sync and does nothing here."""
     with tempfile.TemporaryDirectory() as raw:
         home = Path(raw).resolve() / "home"
         home.mkdir()
-        proc = subprocess.run(
-            [str(LANE), "remote", "version", "--protocol", "5", "--backend", backend],
-            env=clean_env(home), capture_output=True, text=True, timeout=30,
-        )
-        data = parse_single_json_line(proc)
-        assert data == {"error": "protocol", "protocol": 6}, data
+        for op in ("version", "preflight", "watch"):
+            proc = subprocess.run([str(LANE), "remote", op, "--protocol", "6", "--backend", "rex", "--lane", "x"],
+                                  env=clean_env(home), capture_output=True, text=True, timeout=30)
+            assert parse_single_json_line(proc) == {"error": "protocol", "protocol": 7}, op
+        assert not (home / ".local/state/lane").exists() or not any((home / ".local/state/lane").iterdir())
 
 
 # ---------------------------------------------------------------------------
@@ -362,9 +274,9 @@ def test_remote_side_protocol_5_returns_protocol_6_error(backend: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mux_only_machine_runs_rex_lane_start_status_and_remote_version() -> None:
+def test_mux_only_machine_runs_rex_lane_start_status_and_forwarded() -> None:
     """A Rex-only machine with only the `mux` component synced (no ~/.local/lib/herdr, no herdr-* in bin)
-    runs `lane start`, `lane status`, `lane remote version` and `lane close`."""
+    runs `lane start`, `lane status`, `lane forwarded` (its interface check) and `lane close`."""
     tmp = hygiene.mkdtemp("mux-only-")
     rex_state_file = tmp / "rex-state.json"
     try:
@@ -415,10 +327,15 @@ def test_mux_only_machine_runs_rex_lane_start_status_and_remote_version() -> Non
         names = [row["lane"] for row in rows] if isinstance(rows, list) else [row["lane"] for row in rows.get("lanes", [])]
         assert "demo" in names, f"demo missing from status: {status.stdout!r}"
 
-        version = subprocess.run([lane_bin, "remote", "version", "--protocol", "6", "--backend", "rex"],
+        # The lane a forwarded command reaches there (#220): it names its interface to a caller with another one.
+        version = subprocess.run([lane_bin, "forwarded", "--interface", "0"], input="",
                                  env=clean_env(home, bin_dir, home / ".local/bin"),
                                  capture_output=True, text=True, timeout=30)
-        assert parse_single_json_line(version).get("protocol") == 6
+        assert version.returncode == 2, version.stdout + version.stderr
+        last = version.stdout.rstrip("\n").split("\n")[-1]
+        assert last.startswith("\x1elane-forwarded "), version.stdout + version.stderr
+        trailer = json.loads(last.removeprefix("\x1elane-forwarded "))
+        assert (trailer["error"], trailer["theirs"]) == ("interface", 1)
 
         closed = subprocess.run([lane_bin, "close", "demo"], env=env, capture_output=True, text=True, timeout=30)
         assert closed.returncode == 0, closed.stdout + closed.stderr

@@ -179,7 +179,7 @@ class CoordinationTests(unittest.TestCase):
                 self.assertIn(marker, self.run_tool(command, "--help").stdout)
                 self.assertNotIn(marker, index)
         everything = self.run_tool("help", "all").stdout
-        for topic, marker in (("machines", "lane engine there that speaks another"), ("async", "Never `&`"),
+        for topic, marker in (("machines", "refuses before anything and names the machine to sync"), ("async", "Never `&`"),
                               ("until-file", "makes the result file"), ("checkpoints", "Checkpoints hand"),
                               ("wakers", "codex queue"), ("state", "Every herdr call is bounded")):
             with self.subTest(topic=topic):
