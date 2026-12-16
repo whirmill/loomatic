@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # azure-llm — rent an Azure GPU VM (spot by default) in the pinned subscription, serve a catalog model with the shared
-# vast-llm instance scripts, expose it on localhost as pi's `azure` provider.
+# instance scripts (tools/gpu/remote), expose it on localhost as pi's `azure` provider.
 #
 #   azure-llm profiles                                 list profiles (azure-llm/profiles.json: a vast-llm profile + VM sizes)
 #   azure-llm offers [PROFILE] [HOURS]                 read-only, no login: live Retail prices (spot and on-demand) of the
@@ -33,9 +33,10 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); Azure resources may s
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-# The shared vast-llm pieces and flow: installed next to this file by the bootstrap, else read from the checkout
-# (tools/gpu/providers/vast and tools/gpu/lib).
-if [ -f "$DIR/lib/flow.sh" ]; then SHARED=$DIR FLOW=$DIR/lib; else SHARED=$(cd "$DIR/../vast" && pwd) FLOW=$(cd "$DIR/../../lib" && pwd); fi
+# The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
+# read from the checkout (tools/gpu/lib, tools/gpu/remote).
+if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
+  FLOW=$(cd "$DIR/../../lib" && pwd) REMOTE=$(cd "$DIR/../../remote" && pwd); fi
 KIT=azure-llm KIT_ENV=AZURE_LLM RETRY_HINT='run azure-llm up again (another VM may get a faster link)'
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
@@ -57,8 +58,8 @@ VLLM_VERSION='' UV_VERSION='' VLLM_WHEELS='' VLLM_WHEEL_SHA256='' MODEL_REPO='' 
 CTX='' CTX_PER_SLOT='' SLOTS='' SERVER_ARGS='' SERVER_ENV='' VM_SIZE='' VM_SIZES='' REGION='' ADMIN_USER='' ZONE='' VCPUS=''
 MEMORY_GB='' GPU='' SUBSCRIPTION='' SUBSCRIPTION_NAME='' REGION_OVERRIDE=''
 PY="$DIR/lib/azure_profiles.py"
-REMOTE_FILES=("$SHARED"/remote/setup.sh "$SHARED"/remote/fetch.py "$SHARED"/remote/serve.sh "$SHARED"/remote/sv.sh
-              "$SHARED"/remote/probe.sh "$SHARED"/remote/guard.py "$DIR"/remote/azure_guard.py "$DIR"/remote/arm-guard-azure.sh)
+REMOTE_FILES=("$REMOTE"/setup.sh "$REMOTE"/fetch.py "$REMOTE"/serve.sh "$REMOTE"/sv.sh "$REMOTE"/probe.sh "$REMOTE"/watch.py
+              "$DIR"/remote/azure_guard.py "$DIR"/remote/arm-guard-azure.sh)
 
 # Every az call names the pinned subscription (the CLI's default subscription is never used) and its output format
 # (never core.output); the configured default group and location (`az configure --defaults`, AZURE_DEFAULTS_*) are
@@ -274,7 +275,6 @@ move_deadline() {  # move_deadline EPOCH: the guard on the VM, the backstop and 
 # The auto-shutdown backstop is a daily UTC time 10 min after the deadline: a deadline at most MAX_HOURS from now
 # keeps its first firing after the deadline (24 h would wrap to today, minutes after the start).
 MAX_HOURS=23
-hours_ok() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v h="$1" -v m="$MAX_HOURS" 'BEGIN { exit !(h > 0 && h <= m) }'; }
 price_ok() { [[ "$1" = -1 ]] || { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v p="$1" 'BEGIN { exit !(p > 0) }'; }; }
 
 cmd=${1:-help}; shift || true
@@ -322,7 +322,7 @@ case "$cmd" in
         *) die "unknown option $1" ;;
       esac
     done
-    hours_ok "$hours" || die "--hours is required: a deadline between 0 and $MAX_HOURS hours (the auto-shutdown backstop is daily)"
+    hours_ok "$hours" "$MAX_HOURS" || die "--hours is required: a deadline between 0 and $MAX_HOURS hours (the auto-shutdown backstop is daily)"
     [[ "$idle" =~ ^[0-9]+$ ]] || die '--idle takes whole minutes (0 = off)'
     price_ok "$max_price" || die '--max-price takes USD per hour above 0 (-1 = up to the on-demand price)'
     [ "$priority" = spot ] || [ "$max_price" = -1 ] || die '--max-price is for spot VMs only'
@@ -446,7 +446,7 @@ case "$cmd" in
     ;;
   extend)
     need_instance
-    hours_ok "${1:-}" || die "usage: azure-llm extend HOURS [--yes]   (HOURS above 0; the deadline stays within $MAX_HOURS h from now)"
+    hours_ok "${1:-}" "$MAX_HOURS" || die "usage: azure-llm extend HOURS [--yes]   (HOURS above 0; the deadline stays within $MAX_HOURS h from now)"
     need_session_sub
     new=$(( $(state_get deadline) + $(awk -v h="$1" 'BEGIN { printf "%d", h * 3600 }') ))
     (( new - $(date +%s) <= MAX_HOURS * 3600 )) || die "the deadline stays within $MAX_HOURS h from now (the auto-shutdown backstop is daily)"
@@ -472,7 +472,7 @@ case "$cmd" in
     elif ! (trap - ERR; ssh_ "$SNAPSHOT_CMD" >"$snap" 2>/dev/null); then note='the VM did not answer over the kit SSH'
     fi
     rc=0
-    python3 -I "$SHARED/lib/vast_bench.py" --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
+    python3 -I "$FLOW/bench.py" --kit azure-llm --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
       --runtime "$RUNTIME" --runtime-kind "$RUNTIME_KIND" --instance "$ID" --dph "$(state_get dph)" \
       --out "$STATE_DIR/bench" --snapshot "$snap" --snapshot-note "$note" "$@" || rc=$?
     rm -f "$snap"

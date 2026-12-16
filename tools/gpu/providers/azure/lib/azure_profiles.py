@@ -35,11 +35,12 @@ from pathlib import Path
 from typing import Any
 
 KIT = Path(__file__).resolve().parents[1]
-# Installed, the bootstrap copies vast_profiles.py and colab_profiles.py next to this file; in the checkout they are
-# read from tools/gpu/providers/{vast,colab}/lib: the same validation, Pi merge, lock and atomic write as vast-llm.
-sys.path[:0] = [str(KIT / "lib"), str(KIT.parent / "vast/lib"), str(KIT.parent / "colab/lib")]
-import vast_profiles  # noqa: E402
-from colab_profiles import configuration_lock, fingerprint, merge_models, read_object, write_private  # noqa: E402
+# The generic layer (tools/gpu/lib): the serving profiles (model, runtime, server flags, context and slots; the format
+# of vast-llm's profiles, which an Azure profile names) and the Pi merge, lock and atomic write. The bootstrap installs
+# them next to this file; in the checkout they are read from tools/gpu/lib.
+sys.path.insert(0, str(KIT / "lib" if (KIT / "lib/serving.py").exists() else KIT.parents[1] / "lib"))
+import serving  # noqa: E402
+from gpu_common import configuration_lock, fingerprint, merge_models, read_object, write_private  # noqa: E402
 
 PROFILES = Path(os.environ.get("AZURE_LLM_PROFILES") or KIT / "profiles.json")
 VAST_PROFILES = KIT / "vast-profiles.json" if (KIT / "vast-profiles.json").exists() else KIT.parent / "vast/profiles.json"
@@ -68,7 +69,7 @@ AZURE_BOOT_EXTRA_MIN = 5.0
 def load(path: Path = PROFILES, vast_path: Path = VAST_PROFILES, catalog: Path | None = None) -> dict[str, Any]:
     """The Azure profiles, each validated against the vast-llm profile it runs and the VM sizes it may rent."""
     doc = read_object(path)
-    vast = vast_profiles.load(vast_path, catalog)
+    vast = serving.load(vast_path, catalog)
     if not isinstance(doc.get("region"), str) or not REGION.fullmatch(doc["region"]):
         raise ValueError("azure-llm profiles: invalid region")
     if not isinstance(doc.get("image"), str) or not IMAGE.fullmatch(doc["image"]):
@@ -87,7 +88,7 @@ def load(path: Path = PROFILES, vast_path: Path = VAST_PROFILES, catalog: Path |
         for key in ("gpus", "vcpus", "memory_gb"):
             if not isinstance(size.get(key), int) or isinstance(size[key], bool) or size[key] <= 0:
                 raise ValueError(f"azure-llm vm size {name}: invalid {key}")
-        if not vast_profiles.ARCHS.fullmatch(str(size.get("cuda_arch", ""))) or ";" in str(size.get("cuda_arch")):
+        if not serving.ARCHS.fullmatch(str(size.get("cuda_arch", ""))) or ";" in str(size.get("cuda_arch")):
             raise ValueError(f"azure-llm vm size {name}: cuda_arch must be the GPU's one arch")
         if "zones" in size:  # logical zones differ per subscription: up picks one from az vm list-skus
             raise ValueError(f"azure-llm vm size {name}: zones are read from az vm list-skus, not pinned")
@@ -124,7 +125,7 @@ def load(path: Path = PROFILES, vast_path: Path = VAST_PROFILES, catalog: Path |
 
 
 def derived(doc: dict[str, Any]) -> dict[str, Any]:
-    """A vast-llm document whose profiles are the Azure ones (each its vast profile's content): vast_profiles' env,
+    """A vast-llm document whose profiles are the Azure ones (each its vast profile's content): serving's env,
     manifest, setup estimate and Pi provider then work on Azure names unchanged."""
     vast = doc["vast"]
     return {**vast, "default": doc["default"],
@@ -149,7 +150,7 @@ def env(doc: dict[str, Any], name: str, size: str | None = None) -> dict[str, st
     if os.environ.get("AZURE_LLM_RUNTIME"):
         os.environ["VAST_LLM_RUNTIME"] = os.environ["AZURE_LLM_RUNTIME"]
     try:
-        values = vast_profiles.env(derived(doc), name)
+        values = serving.env(derived(doc), name)
     except ValueError as error:
         raise ValueError(str(error).replace("VAST_LLM_RUNTIME", "AZURE_LLM_RUNTIME")) from None
     finally:
@@ -167,12 +168,20 @@ def env(doc: dict[str, Any], name: str, size: str | None = None) -> dict[str, st
 
 def provider(doc: dict[str, Any], port: str) -> dict[str, Any]:
     try:
-        return vast_profiles.provider(derived(doc), port, host="Azure")
+        return serving.provider(derived(doc), port, host="Azure")
     except ValueError as error:
         raise ValueError(str(error).replace("VAST_LLM_PORT", "AZURE_LLM_PORT")) from None
 
 
 # --- the pinned subscription ------------------------------------------------------------------------------------
+
+
+def pi_models(repo: Path, home: Path, port: str) -> dict[str, Any]:
+    """The azure provider the installer merges into Pi (tools/gpu/install/kits.toml `models`): the repository's profiles
+    and the serving profiles they name, validated (never install profiles the launcher would reject)."""
+    gpu = repo / "tools/gpu"
+    return provider(load(gpu / "providers/azure/profiles.json", gpu / "providers/vast/profiles.json",
+                         gpu / "catalog/catalog.json"), port)
 
 
 def config_path() -> Path:
@@ -280,7 +289,7 @@ def live_prices(region: str, sizes: list[str], disk_gb: int) -> tuple[dict[str, 
 
 def setup_minutes(doc: dict[str, Any], name: str, size: str) -> float:
     """vast-llm's setup estimate at the kit's download_mbps and the size's vCPUs, plus Azure's VM boot."""
-    return vast_profiles.setup_minutes(derived(doc), name, doc["download_mbps"], doc["vm_sizes"][size]["vcpus"]) \
+    return serving.setup_minutes(derived(doc), name, doc["download_mbps"], doc["vm_sizes"][size]["vcpus"]) \
         + AZURE_BOOT_EXTRA_MIN
 
 
@@ -496,7 +505,7 @@ def main() -> None:
     elif command == "env":
         print(shell(env(doc, args[1] if len(args) > 1 else doc["default"], args[2] if len(args) > 2 and args[2] else None)))
     elif command == "manifest":
-        print(json.dumps(vast_profiles.manifest(derived(doc), args[1]), indent=2))
+        print(json.dumps(serving.manifest(derived(doc), args[1]), indent=2))
     elif command == "offers":
         name = args[1] if len(args) > 1 and args[1] else doc["default"]
         hours = float(args[2]) if len(args) > 2 else 2.0

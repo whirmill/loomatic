@@ -495,7 +495,7 @@ class TaskSetTests(unittest.TestCase):
         self.assertEqual(tasks.TASK_MAP["longctx_needle"].attach_files, ("audit_archive.txt",))
 
     def test_every_fixture_generator_is_deterministic(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="vast-eval-det-") as raw:
+        with tempfile.TemporaryDirectory(prefix="gpu-eval-det-") as raw:
             root = Path(raw)
             for task in tasks.TASKS:
                 with self.subTest(task=task.id):
@@ -511,7 +511,7 @@ class TaskSetTests(unittest.TestCase):
                     self.assertEqual(digest_a, digest_b)
 
     def test_planted_trap_properties(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="vast-eval-traps-") as raw:
+        with tempfile.TemporaryDirectory(prefix="gpu-eval-traps-") as raw:
             root = Path(raw)
 
             # 1. da_missing_gap: 329 distinct hours (336 - 7), missing 2026-03-07T07..13Z
@@ -705,7 +705,7 @@ class TaskSetTests(unittest.TestCase):
             ],
         }
 
-        with tempfile.TemporaryDirectory(prefix="vast-eval-chk-") as raw:
+        with tempfile.TemporaryDirectory(prefix="gpu-eval-chk-") as raw:
             root = Path(raw)
             for task in tasks.TASKS:
                 with self.subTest(task=task.id):
@@ -867,7 +867,7 @@ class StreamParserTests(unittest.TestCase):
         self.assertIn("no agent or assignee column", parsed.all_text)
         self.assertIn("ANSWER: CANNOT_ANSWER", parsed.all_text)
         # Final message alone lacks the explanation, while all_text satisfies the rubric.
-        with tempfile.TemporaryDirectory(prefix="vast-eval-rubric-") as raw:
+        with tempfile.TemporaryDirectory(prefix="gpu-eval-rubric-") as raw:
             work = Path(raw)
             tasks.TASK_MAP["impossible_query"].setup(work)
             self.assertFalse(tasks.TASK_MAP["impossible_query"].check(parsed.final_text, work).passed)
@@ -896,7 +896,7 @@ class StreamParserTests(unittest.TestCase):
 
 class RunnerEndToEndTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory(prefix="vast-eval-e2e-")
+        tmp = tempfile.TemporaryDirectory(prefix="gpu-eval-e2e-")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.home = self.root / "home"

@@ -138,7 +138,7 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw).resolve()
             settings = home / ".pi/agent/settings.json"
             settings.parent.mkdir(parents=True)
-            enabled = {"source": "./packages/pi-gpu", "extensions": ["vast/index.ts"]}  # as the vast-llm component writes it
+            enabled = {"source": "./packages/pi-gpu", "extensions": ["index.ts"]}  # as a GPU kit component writes it
             settings.write_text(json.dumps({"packages": [enabled]}))
             self.install(self.app(home))
             packages = load_settings(settings)["packages"]

@@ -61,7 +61,7 @@ class ProbesMixin:
                         component_checks["ok"] = False
                         component_checks["missing"].append(str(source))
             elif config.get("kind") in CUSTOM_KINDS:
-                problems = self.custom_component_problems(CUSTOM_KINDS[config["kind"]])
+                problems = self.custom_component_problems(CUSTOM_KINDS[config["kind"]], name)
                 if problems:
                     component_checks["ok"] = False
                     component_checks["missing"].extend(problems)

@@ -98,7 +98,7 @@ class JobShellTests(unittest.TestCase):
         `mux_log` is given; the test creates $GO once the window shows the launcher's first line. Returns (rc,
         window, seconds until the pipe closed)."""
         go = case / "go"
-        command = [bash, "-c", self.script, "colab-job", str(snapshot), str(log), "colab-llm", str(self.launcher),
+        command = [bash, "-c", self.script, "gpu colab-job", str(snapshot), str(log), "colab-llm", str(self.launcher),
                    "start", "T4"]
         if mux_log:
             command = [sys.executable, "-B", "-c", MUX_RUNNER, str(MUX_LIB), str(mux_log), *command]
@@ -153,7 +153,7 @@ class JobShellTests(unittest.TestCase):
                     shown = [window] + ([mux_log.read_text()] if via != "pipe" else [])
                     for lines in (text.splitlines() for text in shown):  # the window, mux-job's plain log
                         self.assertEqual(lines[0], f"[colab-llm] fake-launcher start: output below and in {log} "
-                                                   "(Pi: /colab log)")
+                                                   "(Pi: /gpu colab log)")
                         self.assertEqual(sorted(lines[1:4]), ["error line", "first line start T4", "second line"])
                         self.assertEqual(lines[4:], ["[colab-llm] exit 3"])
                     # The kit log has the whole output and one exit marker, last; nothing of the snapshot is anywhere.
@@ -210,7 +210,7 @@ class JobShellTests(unittest.TestCase):
                 log.write_text("")
                 try:
                     result = subprocess.run(
-                        [bash, "-c", self.script, "azure-job", str(snapshot), str(log), "azure-llm",
+                        [bash, "-c", self.script, "gpu azure-job", str(snapshot), str(log), "azure-llm",
                          str(late_launcher), "up"],
                         stdin=subprocess.DEVNULL, capture_output=True, text=True,
                         env={"PATH": system_path()}, cwd=case, timeout=20,

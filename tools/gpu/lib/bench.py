@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""vast-llm bench: the profile checks against the running instance's OpenAI-compatible endpoint (the tunnel).
+"""GPU kit bench: the profile checks against the running instance's OpenAI-compatible endpoint (the tunnel).
 
-usage: vast_bench.py --url URL --model SERVED --out DIR [--profile P] [--runtime R] [--runtime-kind K]
-                     [--instance ID] [--dph PRICE] [--snapshot FILE] [--snapshot-note TEXT]
+usage: bench.py --url URL --model SERVED --out DIR [--kit KIT] [--profile P] [--runtime R] [--runtime-kind K]
+                [--instance ID] [--dph PRICE] [--snapshot FILE] [--snapshot-note TEXT]
                      [--prefill FILE...] [--json]
 
 Tests: a short reasoning answer (correctness, first token, tok/s), decode with thinking off, one tool call, and
@@ -11,6 +11,8 @@ prefill of a long prompt, cold then cached. Token counts and speeds come from th
 an optional server snapshot (nvidia-smi and cgroup limits read over the kit's SSH). One JSON report with stable
 keys is saved under DIR and printed (--json) or summarized. Standard library only; it sends no credentials and
 prints no prompt file contents (only name, size and hash). Exit 0 when every test passes, 1 otherwise.
+Provider-neutral (the generic layer, tools/gpu/lib): KIT is the launcher that runs it (vast-llm, azure-llm), named in
+its messages; VAST_LLM_BENCH_TIMEOUT keeps its name for every kit.
 """
 from __future__ import annotations
 
@@ -34,6 +36,8 @@ TIMEOUT = float(os.environ.get("VAST_LLM_BENCH_TIMEOUT") or 900)  # seconds per 
 # The tunnel is loopback: never route it through a proxy from the environment.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # A failed request fails its test, not the bench: refused, reset, cut short, timed out or not JSON.
+DEFAULT_KIT = "vast-llm"  # the launcher named in messages without --kit
+KIT = DEFAULT_KIT  # this run's launcher (--kit), set by every main()
 ERRORS = (OSError, ValueError, KeyError, http.client.HTTPException)
 
 REASONING_PROMPT = ("A train leaves at 14:35 and arrives at 17:10 on the same day. How many minutes does the trip "
@@ -85,8 +89,8 @@ class Endpoint:
                 if response.status != 200:
                     raise OSError(f"HTTP {response.status}")
         except (OSError, urllib.error.URLError) as error:
-            raise SystemExit(f"[vast-llm] bench: the server does not answer on {root} ({reason(error)}): "
-                             "vast-llm status, vast-llm tunnel") from None
+            raise SystemExit(f"[{KIT}] bench: the server does not answer on {root} ({reason(error)}): "
+                             f"{KIT} status, {KIT} tunnel") from None
 
     def post(self, body: dict[str, Any]) -> tuple[dict[str, Any], float]:
         start = time.monotonic()
@@ -321,7 +325,7 @@ def summary(report: dict[str, Any], path: Path) -> str:
     t = report["tests"]
     mark = lambda test: "PASS" if test["pass"] else "FAIL"  # noqa: E731
     r, d, c = t["reasoning"], t["decode"], t["tool_call"]
-    lines = [f"[vast-llm] bench {report['profile']} ({report['model']}, {report['runtime']}) on {report['endpoint']}",
+    lines = [f"[{KIT}] bench {report['profile']} ({report['model']}, {report['runtime']}) on {report['endpoint']}",
              f"reasoning  {mark(r)}  answer {fmt(r['answer'])} (expected {REASONING_ANSWER}), first token "
              f"{fmt(r['ttft_s'], '.2f', ' s')}, {fmt(r['tok_s'], '.1f')} tok/s ({r['source']})"
              + (f"  error: {r['error']}" if r["error"] else ""),
@@ -351,7 +355,14 @@ def summary(report: dict[str, Any], path: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="vast-llm bench", description=__doc__.split("\n\n")[0])
+    global KIT
+    argv = sys.argv[1:] if argv is None else argv
+    # The launcher names the usage too (--kit K or --kit=K), so it is read before the parser that prints it.
+    early = argparse.ArgumentParser(add_help=False)
+    early.add_argument("--kit", nargs="?", const=DEFAULT_KIT, default=DEFAULT_KIT)  # a missing value: the parser says
+    named = early.parse_known_args(argv)[0].kit
+    parser = argparse.ArgumentParser(prog=f"{named} bench", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--kit", default=DEFAULT_KIT, help="the launcher running the bench, named in messages (vast-llm)")
     parser.add_argument("--url", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", required=True, type=Path)
@@ -366,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="long prompts to prefill, cold then cached (default: a built-in ~13k-token text)")
     parser.add_argument("--json", action="store_true", help="print the whole JSON report instead of a summary")
     args = parser.parse_args(argv)
+    KIT = args.kit
     sources = []
     for name in args.prefill:
         try:
@@ -398,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     path = save(report, args.out)
     print(json.dumps(report, indent=2) if args.json else summary(report, path))
     if args.json:
-        print(f"[vast-llm] report: {path}", file=sys.stderr)
+        print(f"[{KIT}] report: {path}", file=sys.stderr)
     return 0 if report["pass"] else 1
 
 
