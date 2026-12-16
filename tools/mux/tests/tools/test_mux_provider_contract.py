@@ -20,6 +20,7 @@ import json
 import os
 import re
 import select
+import shlex
 import signal
 import socket
 import sys
@@ -177,6 +178,13 @@ def every(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> It
 
 
 @pytest.fixture
+def herdr(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
+    """The Herdr provider alone, for what only a Herdr pane has (a reused pane ID, a shell PID as its identity)."""
+    with built("herdr", monkeypatch) as made:
+        yield made
+
+
+@pytest.fixture
 def rex(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
     """The Rex provider alone, for what only a Rex block has (a session it moves between, a child status record)."""
     with built("rex", monkeypatch) as made:
@@ -265,6 +273,93 @@ def test_open_pane_runs_the_command_with_its_env_in_a_labeled_unfocused_pane(har
     assert any(row.label == "job-probe" for row in harness.provider.list_panes(harness.workspace))
     opened = [row for row in harness.calls() if row[:2] in (["window", "new"], ["tab", "create"])]
     assert opened and ("--focus=false" in opened[0] or "--no-focus" in opened[0])
+
+
+def test_open_pane_is_each_providers_own_window_or_tab(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rex: one `window new` in the session, its environment as --env flags and the argv after --, every call with
+    --autostart=false (a provider never starts a server). Herdr: `tab create` (no focus), its pane renamed to the label,
+    and the argv typed into its shell as one `exec env K=V ... argv` line; the shell's PID is the pane's identity."""
+    raw_log = harness.base / "raw.jsonl"
+    monkeypatch.setenv("FAKE_REX_RAW_LOG", str(raw_log))
+    ids = harness.open(mark="formed")
+    pane = harness.pane_of(ids)
+    argv = [sys.executable, "-c", PROGRAM]
+    if harness.name == "rex":
+        [new] = [row for row in harness.calls() if row[:2] == ["window", "new"]]
+        assert new == ["window", "new", "-s", SESSION, "job-probe", "-c", str(harness.base), "--focus=false",
+                       "--interactive", "--json", "--env", "MARK=formed", "--", *argv]
+        assert (ids["session_id"], ids["block_id"]) == (SESSION, pane) and ids["window_id"]
+        raw = [json.loads(line) for line in raw_log.read_text().splitlines() if line.strip()]
+        assert raw and all(row[0] == "--autostart=false" for row in raw), raw
+        return
+    calls = harness.calls()
+    assert [row for row in calls if row[:2] == ["tab", "create"]] == [
+        ["tab", "create", "--workspace", "w1", "--label", "job-probe", "--cwd", str(harness.base), "--no-focus"]]
+    assert ["pane", "rename", pane, "job-probe"] in calls
+    [typed] = [row[3] for row in calls if row[:2] == ["pane", "run"]]
+    assert shlex.split(typed) == ["exec", "env", "MARK=formed", *argv]
+    assert ids["pane_pid"] == harness.load()["panes"][pane]["pid"]
+    assert (ids["workspace_id"], ids["tab_id"]) == ("w1", harness.load()["panes"][pane]["tab_id"])
+
+
+@pytest.mark.parametrize("refusal", ["refuse_run", "no_pid"])
+def test_a_herdr_pane_that_cannot_run_its_command_is_closed_and_refused(herdr: Harness, refusal: str) -> None:
+    """A `pane run` Herdr refuses, or a pane whose shell Herdr cannot name (no shell PID: nothing could ever prove the
+    tab is the program's to close): the new tab is closed and the open fails with Herdr's code."""
+    herdr.edit(lambda state: state.update({refusal: True}))
+    with pytest.raises(mux_provider.ProviderError) as refused:
+        herdr.open()
+    assert ("command_too_long" if refusal == "refuse_run" else "names no shell for w1:p3") in str(refused.value)
+    assert [row for row in herdr.calls() if row[:2] == ["pane", "close"]] == [["pane", "close", "w1:p3"]]
+    assert "w1:p3" not in herdr.load()["panes"]
+
+
+def test_a_moved_herdr_pane_is_found_by_its_label_and_shell_and_a_reused_id_is_not_the_programs(herdr: Harness) -> None:
+    """Herdr reuses pane IDs and herdr-layout moves a pane to a new ID: a pane is the program's only with its label
+    and its shell's PID. A moved one is found where it is (its new IDs), also through its former ID that Herdr 0.9.5
+    still answers; a pane with the label and another shell, or the ID with another label or shell, is not it. A
+    sidebar status follows the moved pane."""
+    ids = herdr.open()
+    pane, shell = herdr.pane_of(ids), ids["pane_pid"]
+
+    def move(new: str, tab: str, workspace: str = "w1", alias: bool = False) -> None:
+        def change(state: dict[str, Any]) -> None:
+            old = next(key for key, row in state["panes"].items() if row.get("pid") == shell)
+            state["panes"][new] = {**state["panes"].pop(old), "tab_id": tab, "workspace_id": workspace}
+            if alias:
+                state["aliases"] = {pane: new}
+        herdr.edit(change)
+
+    move("w1:p9", "w1:t9")
+    assert herdr.provider.locate(ids, "job-probe") == {**ids, "pane_id": "w1:p9", "tab_id": "w1:t9",
+                                                       "workspace_id": "w1"}
+    herdr.provider.sidebar_status(ids, "job-probe", "loomatic:mux-job", "working", "x: sh running")
+    assert herdr.load()["metadata"][-1][:2] == ["w1:p9", "--source"]
+    herdr.edit(lambda state: state["panes"].update({"w1:p10": {**state["panes"]["w1:p9"], "pid": 1}}))
+    assert herdr.pane_of(herdr.provider.locate(ids, "job-probe")) == "w1:p9"  # the label alone is not it
+    herdr.edit(lambda state: state["panes"].pop("w1:p10"))
+    move("w2:p1", "w2:t1", "w2", alias=True)
+    found = herdr.provider.locate(ids, "job-probe")
+    assert found is not None and (found["pane_id"], found["tab_id"], found["workspace_id"]) == ("w2:p1", "w2:t1", "w2")
+    herdr.edit(lambda state: state.pop("aliases"))
+    # The recorded ID now another pane's: another label, or the label with another shell.
+    for change in ({"label": "user-editor"}, {"pid": 1}):
+        herdr.edit(lambda state, change=change: state["panes"].update(
+            {pane: {**state["panes"]["w2:p1"], **change, "workspace_id": "w1", "tab_id": "w1:t2"}}))
+        herdr.edit(lambda state: state["panes"].pop("w2:p1", None))
+        assert herdr.provider.locate(ids, "job-probe") is None
+        herdr.edit(lambda state: state["panes"].update({"w2:p1": state["panes"].pop(pane)}))
+
+
+def test_a_pane_in_another_workspace_than_the_callers_is_alive_read_and_closed(every: Harness) -> None:
+    """On Rex the caller's REX_BLOCK scopes a call to its session: the provider names the other block explicitly."""
+    pane = every.pane_of(every.open("job-there", mark="far", workspace=every.other_workspace))
+    assert every.provider.pane_alive(pane) is True
+    if every.name != "fake":
+        every.wait_for(lambda: "hello far" in every.provider.capture(pane), "the program's output there")
+    assert every.provider.own_workspace() == every.workspace
+    every.provider.close_pane(pane)
+    assert every.provider.pane_alive(pane) is False
 
 
 def test_locate_finds_an_open_pane_and_none_once_it_is_gone(every: Harness) -> None:

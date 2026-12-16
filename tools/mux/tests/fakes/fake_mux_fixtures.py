@@ -385,6 +385,9 @@ def run(argv):
     return 2
 
 
+if os.environ.get("FAKE_REX_RAW_LOG"):  # every call as given, --autostart=false included
+    with open(os.environ["FAKE_REX_RAW_LOG"], "a") as raw:
+        raw.write(json.dumps(sys.argv[1:]) + "\n")
 argv = [w for w in sys.argv[1:] if w != "--autostart=false"]
 # -S HOST (a Rex host: its own state file; only "box2" exists, and FAKE_REX_HOST_DOWN takes it down) and its
 # --timeout; a rex run on the host itself (FAKE_ON_PEER, through the fake ssh) is that host's local server.
@@ -1002,7 +1005,9 @@ else:
 # A stateful herdr (FAKE_HERDR_STATE: workspaces, panes, machines, notices, metadata) whose `tab create` starts a pane
 # shell that waits for its typed line (`pane run`) and runs it as a shell would (exec keeps the PID); `pane send-text`
 # and `pane send-keys` append to the pane's input file, `pane read` prints its output, `agent get` answers the status
-# a test set on the pane (`agent`), `notification show` and `pane report-metadata` are recorded.
+# a test set on the pane (`agent`), `notification show` and `pane report-metadata` are recorded. In the state a test
+# may set `aliases` (a moved pane's former ID -> its ID now, answered as Herdr 0.9.5 does), `no_pid` (process-info
+# names no shell) and `refuse_run` (`pane run` fails with command_too_long).
 FAKE_HERDR_PANES = r'''#!/usr/bin/env python3
 import fcntl, json, os, signal, subprocess, sys
 from pathlib import Path
@@ -1063,6 +1068,12 @@ def shell(state, workspace, tab, cwd):
 
 def run(state, argv):
     panes = state["panes"]
+    alias = state.get("aliases", {})  # a moved pane's former ID, still answered (Herdr 0.9.5) with the pane as it is now
+    if argv[:2] in (["pane", "get"], ["pane", "close"], ["pane", "rename"], ["pane", "run"],
+                    ["pane", "report-metadata"]) and len(argv) > 2 and argv[2] in alias:
+        argv = [*argv[:2], alias[argv[2]], *argv[3:]]
+    if argv[:2] == ["pane", "process-info"] and option(argv, "--pane") in alias:
+        argv = ["pane", "process-info", "--pane", alias[option(argv, "--pane")]]
     if argv[:2] == ["machine", "list"]:
         print(json.dumps(state.get("machines", [])))
         return 0
@@ -1101,8 +1112,12 @@ def run(state, argv):
         panes[pane]["label"] = argv[3]
         return ok({"type": "ok"})
     if argv[:2] == ["pane", "process-info"]:
+        if state.get("no_pid"):  # a pane whose shell Herdr cannot name
+            return ok({"process_info": {"pane_id": pane}})
         return ok({"process_info": {"pane_id": pane, "shell_pid": panes[pane]["pid"],
                                     "foreground_processes": foreground(panes[pane]["pid"])}})
+    if argv[:2] == ["pane", "run"] and state.get("refuse_run"):
+        return fail("command_too_long")
     if argv[:2] == ["pane", "run"]:
         with open(panes[pane]["fifo"], "w") as fifo:
             fifo.write(argv[3] + "\n")
