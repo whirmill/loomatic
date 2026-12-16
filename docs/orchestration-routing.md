@@ -260,7 +260,8 @@ effort = "high"
   or a missing cwd; so does every entry skipped, naming each reason. On `--machine` the walk runs here and each
   entry it reaches gets its own billing and login check there. A start on any entry but 1 prints one
   `FALLBACK: role <role>: <entry 1> -> route <k>/<n> <route>: skipped <route> (<reason>); ...` line once that
-  entry's check passed, then the `billing:` line of a metered entry and the route line, and records `route`
+  entry's check passed, then the `billing:` line of a metered entry and the route line (on `--machine` the target's
+  `billing:` line is relayed as it prints it, so it comes before the other two), and records `route`
   (`index`, `of`, every skip with its reason) in the start record, the start event (`lane history`),
   `lane status` and `lane result`.
 - **Flags:** `--route N` starts entry N as it is (no `--kind`, `--model` or `--effort`; a marker on it is only

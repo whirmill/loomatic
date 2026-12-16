@@ -97,13 +97,14 @@ marker names (`quota --help`) or whose login check answers that it is not logged
 --machine, there), and stops on anything else: a billing refusal, a missing cwd or CLI, a
 timeout, a signal, a crash or a usage error. Once an entry passes, a start on any entry
 but 1 prints one `FALLBACK: role R: <entry 1> -> route k/N <route>: skipped <route>
-(<reason>); ...` line, then the `billing:` line of a metered route, and records the entry
-taken and every skip (`route`) in the start record, its start event (`history`), `status`
-and `result`; every entry skipped stops the start, naming each reason. --route N takes
-entry N as it is (no --kind, --model or --effort; a marker on it only warned about),
---no-fallback, explicit --model/--effort and --resume pin entry 1 (no walk); --route and
---no-fallback need --role, exclude each other and are refused with --resume, which never
-switches harness. --fallback is retired: use --route N. `route [ROLE]` shows the chain.
+(<reason>); ...` line, then the `billing:` line of a metered route (with --machine, relayed
+from there before it), and records the entry taken and every skip (`route`) in the start
+record, its start event (`history`), `status` and `result`; every entry skipped stops the
+start, naming each reason. --route N takes entry N as it is (no --kind, --model or
+--effort; a marker on it only warned about), --no-fallback, explicit --model/--effort and
+--resume pin entry 1 (no walk); --route and --no-fallback need --role, exclude each
+other and are refused with --resume, which never switches harness. --fallback is retired:
+use --route N. `route [ROLE]` shows the chain.
 Nothing else is ever substituted, and a running lane is never restarted on another route.
 
 Lane names are unique: `start` refuses a name that has a start record here (pick
