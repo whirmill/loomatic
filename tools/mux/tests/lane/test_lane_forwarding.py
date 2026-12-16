@@ -367,6 +367,16 @@ class ForwardedPointerTests(ForwardTestCase):
         again = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree))
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("a lane named fix-x is already recorded (pane w1:p2 on box2", again.stderr)
+        local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        before = len(self.ssh_argvs())
+        forwarded = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
+                                  "box2")
+        self.assertNotEqual(forwarded.returncode, 0)
+        self.assertIn("a lane named here-x is already recorded", forwarded.stderr)
+        self.assertEqual(len(self.ssh_argvs()), before)  # refused here, before anything crosses SSH
+        self.assertFalse((self.lanes / "here-x.forward").exists())
+        self.assertFalse((self.peer / "here-x.lane").exists())
 
 
     def test_a_record_mirrored_before_forwarding_is_refused_by_every_lane_command(self) -> None:
@@ -696,6 +706,23 @@ class ForwardedRouteTests(ForwardTestCase):
                                                                              "review"))
         self.assertEqual([line.split(":")[0] for line in (self.base / "pi.log").read_text().splitlines()], ["box2"])
 
+    def test_a_metered_route_without_its_listed_role_is_refused_there(self) -> None:
+        # Listed on both machines for role review; without --role, or with --model overriding its route, it is no
+        # listed use: refused there, nothing made.
+        self.tables(ROUTES + LISTED, ROUTES + LISTED)
+        for extra in (("--kind", "pi", "--model", "openrouter/vendor/model-a"),
+                      ("--role", "review", "--model", "openrouter/vendor/model-a")):
+            refused = self.run_tool("start", "fix-x", *extra, "--cwd", str(self.worktree), "--machine", "box2",
+                                    FAKE_PEER_CONFIG=str(self.base / "peer-config"))
+            self.assertNotEqual(refused.returncode, 0, extra)
+            self.assertIn('metered route pi openrouter/vendor/model-a', refused.stderr, extra)
+            self.assertIn("it was started without --role" if "--kind" in extra
+                          else "explicit --model override the role's route", refused.stderr, extra)
+            self.assertIn(str(self.base / "peer-config/mux/routing.toml"), refused.stderr, extra)
+        self.assertFalse((self.base / "pi.log").exists())
+        self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+
     def test_a_login_refused_there_moves_the_role_to_its_fallback_here(self) -> None:
         fallback = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
                     'model = "openai-codex/gpt-x"\n')
@@ -1004,6 +1031,25 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertFalse((self.peer_lanes / "fwd-r.lane").exists())
         self.assertFalse((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.forward").exists())
+
+    def test_a_rex_host_lane_is_sent_to_and_waited_on_there_with_the_cursor_here(self) -> None:
+        started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        result = self.tmp / "rex-result.md"
+        sent = self.lane("send", "fwd-r", "go with spaces", "--no-wait", "--until-file", str(result))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.assertIn("go with spaces", self.peer_log.read_text())
+        lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
+        self.assertTrue((lanes / "fwd-r.sent").is_file())
+        self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
+        time.sleep(1.1)  # a result counts once written after the send
+        result.write_text("findings\nRESULT: done\n")
+        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result))
+        self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
+        self.assertIn("RESULT: done", waited.stdout)
+        self.assertEqual(json.loads((lanes / "fwd-r.sent").read_text()).get("delivered", {}).get("line"),
+                         "RESULT: done")
+        self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
 
     def env(self, **extra: str) -> dict[str, str]:
         return {**super().env(**extra), "LANE_MACHINE_LABEL": "mac", **extra}
