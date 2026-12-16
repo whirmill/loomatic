@@ -114,6 +114,26 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.read_json(path), {"loomatic-engram": {"b": 2}, "mine": {"c": 3}})
 
+    # The pinned release directories and their ~/.local/bin links.
+
+    def test_release_links_go_only_while_they_point_into_their_release(self) -> None:
+        share, bin_dir = self.home / ".local/share", self.home / ".local/bin"
+        bin_dir.mkdir(parents=True)
+        for release in ("delta/0.23.0", "glow/3.1.0", "yazi/26.9.1", "lnav/0.14.1"):
+            (share / release).mkdir(parents=True)
+            (share / release / release.split("/")[0]).write_text("binary\n", encoding="utf-8")
+        links = {"delta": f"{share}/delta/0.23.0/delta",            # absolute, as the archive installer wrote it
+                 "glow": "../share/glow/3.1.0/glow",                  # relative, by hand
+                 "yazi": "/opt/homebrew/bin/yazi",                    # a package manager's
+                 "lnav": "../share/lnav/9.9/lnav",                    # another release
+                 "jless": "jless-mine"}                               # yours
+        for name, target in links.items():
+            (bin_dir / name).symlink_to(target)
+        self.run_sh(block("for release in"))
+        self.assertEqual(sorted(path.name for path in bin_dir.iterdir()), ["jless", "lnav", "yazi"])
+        self.assertEqual(sorted(path.name for path in share.iterdir()), ["delta", "glow", "lnav", "yazi"])
+        self.assertEqual([path for path in share.glob("*/*")], [])
+
     # The Codex skill catalog.
 
     def test_the_skill_catalog_goes_with_what_its_receipt_lists_only(self) -> None:

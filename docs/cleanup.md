@@ -47,13 +47,13 @@ for name in ghostty glow delta gh-dash yazi lnav-jless; do
 done
 ```
 
-The pinned release directories, each with its `~/.local/bin` link, removed only while it points into that directory
-(a link of the same name elsewhere, a package manager's or yours, stays):
+The pinned release directories, each with its `~/.local/bin` link, removed only while it points into that directory,
+absolute or relative (a link of the same name elsewhere, a package manager's or yours, stays):
 
 ```sh
 for release in delta/0.23.0 glow/3.1.0 gh-dash/4.27.0 yazi/26.9.1 elixir-ls/v0.31.1 lnav/0.14.1 jless/0.9.0; do
   link="$HOME/.local/bin/${release%%/*}"
-  case $(readlink -- "$link") in *"/.local/share/$release/"*) rm -- "$link";; esac
+  case $(readlink -- "$link") in *"/.local/share/$release/"*|"../share/$release/"*) rm -- "$link";; esac
   rm -r -- "$HOME/.local/share/$release"
 done
 ```
