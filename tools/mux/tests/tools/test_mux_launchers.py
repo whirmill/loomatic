@@ -343,7 +343,7 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertIn(f"the Rex backend of {name} is not available yet ({step})", done.stderr)
 
     def test_mux_job_runs_herdr_job_on_herdr(self) -> None:
-        # mux-job has both backends; on Herdr it execs herdr-job (test_mux_herdr_job.py runs it for real).
+        # mux-job has both backends; on Herdr it execs herdr-job (its core runs for real in test_mux_job_generic.py).
         for env in ({"MUX_BACKEND": "herdr"}, {"HERDR_ENV": "1"}):
             done = self.run_tool("mux-job", "status", "--json", MUX_JOB_POLL_S="0.5", **env)
             self.assertEqual(done.returncode, 0, done.stderr)

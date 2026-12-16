@@ -576,7 +576,7 @@ LAYOUT_MEMBERS = ("scope", "fail", "tab_of", "tab_leaves", "area", "arrange", "o
 def test_layout_is_the_tab_layout_the_layout_commands_run_on(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """layout(main) is a mux_layout_plan.LayoutBackend: Rex's over its control API (the session of main), Herdr's
     over the server's socket, which outside Herdr it cannot reach; the commands are mux_layout_plan's over it (the
-    adapters' own behavior: test_mux_rex_layout, test_herdr_layout)."""
+    adapters' own behavior: test_mux_rex_provider, test_mux_herdr_provider)."""
     import mux_layout_plan
 
     if every.name == "herdr":
