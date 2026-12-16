@@ -113,7 +113,7 @@ work instead of for scrolling.
 - `dotfiles/codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
   and `fzf --filter`, and a few read commands of `git`, `gh` and `docker logs`, without asking; `fd` (`-x` runs
   commands), `yq` (`-i` edits files) and `ast-grep` (`-U` rewrites) keep the normal approval.
-  `installer/tests/test_codex_rules_seed.py` checks only that every rule starts with `rg`, `jq`, `fzf`, `git`, `gh` or
+  `tests/repo/test_codex_rules_seed.py` checks only that every rule starts with `rg`, `jq`, `fzf`, `git`, `gh` or
   `docker` (no vendor or service CLI), not that each allowed subcommand only reads. That matters only under an
   approval policy that asks: the shipped baseline sets `approval_policy = "never"`, so nothing prompts unless
   you tighten it locally.
@@ -274,7 +274,7 @@ their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 
 `tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`); `installer/tests/test_bootstrap_overlay.py`;
 `installer/sync.py render-contracts` with `tests/repo/test_root_contracts.py`
 (`test_a_bad_profile_stops_the_install_before_any_write`); `installer/lib/loomatic_installer/harness_config.py` (`HOOK_PYTHON`) with
-`installer/tests/test_python_hygiene.py`.
+`installer/tests/test_python_hygiene.py` and `tests/repo/test_python_hygiene.py`.
 
 ## 7. Your subscriptions, no surprise bills, no silent fallback
 

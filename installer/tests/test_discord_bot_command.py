@@ -3,7 +3,8 @@
 `discord` executable of its own, so the bot CLI no longer takes that name.
 
 Covers: the manifest installs `~/.local/bin/discord-bot` and nothing at `~/.local/bin/discord`; the installed command
-runs and names itself `discord-bot`. (A former `~/.local/bin/discord` is removed by hand: docs/cleanup.md.)
+runs from its installed layout (a fixture CLI, installer/tests/fixture_tree.py; the real CLI's name:
+tools/discord/tests/test_discord_cli.py). (A former `~/.local/bin/discord` is removed by hand: docs/cleanup.md.)
 """
 from __future__ import annotations
 
@@ -16,8 +17,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 def install_discord(home: Path) -> tuple[BootstrapApp, str]:
     app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)

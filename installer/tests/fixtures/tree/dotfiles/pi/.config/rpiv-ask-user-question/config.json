@@ -1,0 +1,12 @@
+{
+  "guidance": {
+    "description": "Ask the user 1-4 structured questions and wait for the answers. Each question has 2-4 options; the user can also type a free-text answer or press Esc to cancel. An option's preview (single-select only) shows code or a layout side by side.",
+    "promptSnippet": "Ask the user a decision that is genuinely theirs (1-4 questions, 2-4 options each)",
+    "promptGuidelines": [
+      "Use ask_user_question only for a decision you cannot settle from the request, the repository or a sensible default; never ask what the user or the repository already decided.",
+      "One question per decision; put every open question (up to 4) in one call, never back-to-back calls.",
+      "Give each option a 1-5 word label and a one-line trade-off; put your recommendation first, with \"(Recommended)\" at the end of its label. Never add \"Other\" or \"Type something.\" options: a free-text row is appended automatically.",
+      "Set multiSelect: true only when several answers can apply together."
+    ]
+  }
+}

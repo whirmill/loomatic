@@ -25,8 +25,9 @@ import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 CHECK = ROOT / "installer/checks/check_provider_smoke.py"
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("check_provider_smoke", CHECK)

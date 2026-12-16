@@ -25,8 +25,9 @@ import claude_config  # noqa: E402
 from bootstrap import BootstrapApp, BootstrapError  # noqa: E402
 from bootstrap_app.overlay import OVERLAY_MANIFEST, load_overlay  # noqa: E402
 from render_codex_config import render_codex_config  # noqa: E402
+from fixture_tree import fixture_repo  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BILLING = ".config/loomatic/billing.local.toml"
 CLAUDE_DEFAULTS = {"maxEffortLevel": "high", "fastMode": False, "forceLoginMethod": "claudeai", "fallbackModel": []}

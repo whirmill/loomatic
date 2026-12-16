@@ -15,8 +15,9 @@ import unittest
 from pathlib import Path
 
 from gate_python import system_path
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 
 
 def clean_env(**extra: str) -> dict[str, str]:

@@ -10,17 +10,14 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - ".agents/forge.toml"
-      - ".github/workflows/**"
+      - ".github/workflows/_python-unit.yml"
+      - ".github/workflows/unit-installer.yml"
       - ".python-version"
-      - "contracts/**"
-      - "dotfiles/**"
       - "installer/**"
-      - "pi-packages/**"
       - "pyproject.toml"
-      - "skills/**"
       - "tests/testkit/**"
-      - "tools/**"
+      - "tools/gpu/**"
+      - "tools/mux/**"
       - "uv.lock"
 
 permissions:

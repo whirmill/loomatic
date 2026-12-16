@@ -215,20 +215,13 @@ class BootstrapManifestTests(unittest.TestCase):
                 app.install_dependency("wt")
 
     def test_retired_opencode_and_fff_mcp_surfaces_are_absent(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        manifest_path = root / "installer/manifest.toml"
+        manifest_path = Path(__file__).resolve().parents[1] / "manifest.toml"
         manifest = load_manifest(manifest_path)
         manifest_text = manifest_path.read_text(encoding="utf-8").lower()
         ensure("opencode" not in manifest["components"], "OpenCode remains a bootstrap component")
         ensure("fff-mcp" not in manifest.get("dependencies", {}), "FFF MCP remains a bootstrap dependency")
         ensure("fff-mcp" not in manifest_text, "FFF MCP remains in the bootstrap manifest")
-        ensure(not (root / "opencode").exists(), "retired OpenCode source tree remains")
-        ensure(
-            not (root / ".agents/skills/customize-opencode").exists(),
-            "retired OpenCode customization skill remains",
-        )
-        editor = (root / "dotfiles/nvim/.config/nvim/lua/loomatic/plugins/editor.lua").read_text(encoding="utf-8")
-        ensure("dmtrKovalenko/fff.nvim" in editor, "fff.nvim editor integration was removed")
+        # The retired trees and the kept fff.nvim integration: tests/repo/test_installer_sources.py (#228).
 
     def test_hanging_probes_end_at_the_bound_and_count_as_absent(self) -> None:
         """A probe (the runner's probe=True: pacman -T's distro check; formerly the version probes of the pinned

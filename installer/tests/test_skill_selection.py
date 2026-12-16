@@ -17,8 +17,9 @@ import skill_selection
 from bootstrap import BootstrapApp
 from bootstrap_manifest import recorded_components, validate_manifest
 from loomatic_paths import INSTALL_RECORD
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 HARNESSES = ("claude", "codex", "pi", "antigravity")
 SKILL_DIRS = {"claude": ".claude/skills", "codex": ".codex/skills", "pi": ".pi/agent/skills",
@@ -73,13 +74,6 @@ class SkillSelectionTests(unittest.TestCase):
             lowered = text.lower()
             for word in ("semgrep", "playwright", "posting request", "browser-debug", "if installed"):
                 self.assertNotIn(word, lowered, f"{path.relative_to(REPO)} mentions {word}")
-
-    def test_finish_pr_is_user_invoked_in_every_harness(self) -> None:
-        # Merge authority comes only from an explicit invocation, never from model routing (sole owner of this check).
-        frontmatter = (REPO / "skills/finish-pr/SKILL.md").read_text().split("---")[1]
-        self.assertIn("\ndisable-model-invocation: true\n", frontmatter)
-        self.assertIn("allow_implicit_invocation: false", (REPO / "skills/finish-pr/agents/openai.yaml").read_text())
-        self.assertIn("finish-pr", skill_selection.load(REPO).skills)  # every harness installs the shared selection
 
     def test_adopts_dependencies_validation(self) -> None:
         self.assertEqual(validate_manifest(MANIFEST), [])

@@ -1,0 +1,54 @@
+onboarding = false
+
+[theme]
+name = "dracula"
+auto_switch = false
+
+[ui]
+status_indicators = "symbols"
+
+[ui.toast]
+delivery = "herdr"
+
+# Pi's sidebar entry adds its activity and running waits (pane metadata token $activity, reported by the
+# loomatic-core package's herdr-status.ts): the Herdr side of Rex's tab tooltip (docs/mux.md, parity).
+[ui.sidebar.agents.rows_by_agent]
+pi = [["state_icon", "machine", "workspace", "tab"], ["agent"], [{ token = "$activity", dim = true }]]
+
+# Pane layouts on demand (herdr-layout, installed by the herdr component).
+# The focused pane is the main one; agents never re-layout a tab themselves.
+[[keys.command]]
+key = "prefix+shift+l"
+type = "popup"
+command = "\"$HOME/.local/bin/herdr-layout\" menu"
+description = "pane layout menu"
+width = 72
+height = "60%"
+
+[[keys.command]]
+key = "prefix+shift+m"
+type = "shell"
+command = "\"$HOME/.local/bin/herdr-layout\" main-left"
+description = "layout: main pane left"
+
+[[keys.command]]
+key = "prefix+shift+o"
+type = "shell"
+command = "\"$HOME/.local/bin/herdr-layout\" offload"
+description = "layout: offload each other pane to its own tab"
+
+[[keys.command]]
+key = "prefix+shift+c"
+type = "popup"
+command = "\"$HOME/.local/bin/herdr-layout\" collect"
+description = "layout: bring chosen tabs beside the focused pane"
+width = 72
+height = "60%"
+
+[[keys.command]]
+key = "prefix+shift+i"
+type = "popup"
+command = "\"$HOME/.local/bin/herdr-layout\" gather"
+description = "layout: bring this tab's panes back beside a chosen pane"
+width = 72
+height = "60%"

@@ -19,8 +19,9 @@ sys.dont_write_bytecode = True
 from bootstrap import BootstrapApp, BootstrapError
 from bootstrap_app.overlay import OVERLAY_MANIFEST, configured_mux_backend
 from bootstrap_tui import BootstrapTUI
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
 CONFIG = ".config/mux/config.toml"

@@ -10,7 +10,6 @@ import io
 import json
 import subprocess
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -18,8 +17,9 @@ from unittest.mock import patch
 from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest, parse_args
 from bootstrap_manifest import PINNED_COMPONENTS
 from loomatic_paths import INSTALL_RECORD
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
@@ -195,15 +195,7 @@ class OptInConfigTests(unittest.TestCase):
         lazydocker = MANIFEST["components"]["lazydocker"]
         self.assertEqual((lazydocker["kind"], lazydocker["targets"]), ("dependencies", [lazydocker["installed_marker"]]))
 
-    def test_the_managed_configs_keep_their_guards(self) -> None:
-        posting = (REPO / self.POSTING[0]).read_text()
-        for line in ("theme: dracula", "use_host_environment: false", "hide_secrets_in_value_preview: true"):
-            self.assertIn(line, posting)
-        text = (REPO / self.HARLEQUIN).read_text()
-        self.assertEqual(tomllib.loads(text), {"default_profile": "local", "profiles": {
-            "local": {"adapter": "postgres", "host": "127.0.0.1", "theme": "dracula"}}})
-        # The exact table above admits no user, password, passfile or conn_str key; no URL hides in a comment either.
-        self.assertNotIn("://", text)
+    # The real configs' secret and privacy guards: tests/repo/test_installer_sources.py (#228).
 
     def test_the_configs_sync_to_the_platform_path_with_a_backup(self) -> None:
         for platform in ("darwin", "linux"):
