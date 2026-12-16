@@ -21,6 +21,7 @@ import binascii
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -45,6 +46,7 @@ ENVELOPE_MAX = 8 << 20  # bytes of one envelope line: a brief, a prompt file or 
 # The commands a caller forwards here (forwarding.FORWARDED_COMMANDS).
 COMMANDS = frozenset({"start", "brief", "send", "wait", "watch", "read", "result", "close", "status", "put",
                       "history"})
+SEEN_DIGEST = re.compile(r"[0-9a-f]{64}")  # a `.seen` marker: the delivered result file's sha256
 REFUSED_EXIT = 2  # an envelope refused before the command ran (interface, stale instance, invalid envelope)
 
 
@@ -205,6 +207,9 @@ def collect(envelope: Envelope, seeded: dict[str, int], lanes: list[str]) -> dic
         cursors[lane] = {"sent": read_json(state_path(lane, ".sent")),
                          "events": [row for row in events(lane) if isinstance(row.get("seq"), int)
                                     and row["seq"] > floor]}
+        with contextlib.suppress(OSError):  # the result the command delivered (a watch's local group: forwarding.apply)
+            if SEEN_DIGEST.fullmatch(seen := state_path(lane, ".seen").read_text().strip()):
+                cursors[lane]["seen"] = seen
     quota = []
     directory = (ctx.OVERLAY or Path("/nonexistent")) / ".quota"
     with contextlib.suppress(OSError):

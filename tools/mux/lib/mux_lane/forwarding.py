@@ -42,7 +42,7 @@ from . import ctx
 from .config import CHECKPOINT_EXIT, FORWARD_INTERFACE, LANE_NAME, PUT_MAX
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
-from .forwarded import FILE_MARK, TRAILER
+from .forwarded import FILE_MARK, SEEN_DIGEST, TRAILER
 from .ledger import coordinator_pane, last_seq
 from .processes import running_wait
 from .quota import marker_path
@@ -227,6 +227,13 @@ def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, .
                 events_file.parent.mkdir(parents=True, exist_ok=True)
                 with events_file.open("a", encoding="utf-8") as handle:
                     handle.write("".join(line + "\n" for line in lines))
+            seen = data.get("seen")
+            if (isinstance(seen, str) and SEEN_DIGEST.fullmatch(seen) and pointer(lane) is None
+                    and (state_dir() / f"{lane}.lane").exists()):
+                # A lane of this machine (a watch's local group): its delivered result is seen here, where laneguard
+                # looks (state.mark_seen). A forwarded lane's stays with its machine's laneguard rules (guard.py).
+                with contextlib.suppress(OSError):
+                    mux_shared.replace_file(state_dir() / f"{lane}.seen", seen)
             before = (shipped.get(lane) or {}).get("sent")
             now = mux_shared.read_json(state_dir() / f"{lane}.sent")
             after = renumbered(data.get("sent"), mapping)

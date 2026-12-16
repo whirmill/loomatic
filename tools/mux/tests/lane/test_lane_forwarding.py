@@ -21,6 +21,7 @@ test_lane_sub_coordinator_tree. No live multiplexer or network is touched.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -489,6 +490,27 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual(marker["delivered"]["line"], "RESULT: done")
         self.assertNotIn("delivered", json.loads((self.lanes / "here-x.sent").read_text())
                          if (self.lanes / "here-x.sent").exists() else {})
+
+    def test_a_local_lanes_result_delivered_by_a_watch_over_two_machines_is_seen_here(self) -> None:
+        # The local group runs in a `lane forwarded` child here (its .seen in a scratch directory): laneguard here
+        # reads <lane>.seen in this machine's state, so the delivered result must be marked there.
+        self.start()
+        local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        result = self.base / "here-result.md"
+        sent = self.run_tool("send", "here-x", "go", "--no-wait", "--until-file", str(result))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        time.sleep(1.1)  # the result is one written after the send
+        result.write_text("findings\nRESULT: done\n")
+        out = self.run_tool("watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0",
+                            FAKE_STATE="working")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("here-x", out.stdout)
+        self.assertIn("RESULT: done", out.stdout)
+        seen = self.lanes / "here-x.seen"
+        self.assertTrue(seen.is_file(), "the delivered local result is not marked seen here")
+        self.assertEqual(seen.read_text().strip(), hashlib.sha256(result.read_bytes()).hexdigest())
+        self.assertFalse((self.lanes / "fix-x.seen").exists())  # a forwarded lane's is never kept here
 
     def test_a_codex_thread_is_woken_here_never_there(self) -> None:
         self.start()
