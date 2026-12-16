@@ -203,7 +203,9 @@ herdr-service stop web
 
 `start` refuses a name whose pane is still open. With `--ready` it waits for a
 matching output line (60 s by default); if the line never appears, it exits 1
-with the last output and leaves the service up for you to inspect. Without
+with the last output and leaves the service up for you to inspect; until a start
+over a recorded service succeeds, `restart` and `stop` go back to the previous
+spec. Without
 `--ready` it waits up to 30 s for the typed command to begin, as on Rex, and
 exits 1 with the pane's last lines if it does not. `herdr-service --help` (and
 `<action> --help`) names every option. `stop` marks

@@ -398,13 +398,14 @@ def runner_alive(data: Record) -> bool:
 
 
 def launch_spec(data: Record) -> Record:
-    """What a record starts again from: its own fields, or a legacy Herdr record's retry_spec when it kept one."""
+    """What a record starts again from: its own fields, or its retry_spec while it keeps one (the previous record's
+    spec, kept by a start until it succeeds: `restart` and `stop` after a failed start go back to it)."""
     spec = data.get("retry_spec")
     return spec if isinstance(spec, dict) else data
 
 
 def stopped_record(data: Record) -> Record:
-    """A stopped record: the launch specification of `data` (a legacy Herdr record's retry_spec when it kept one)."""
+    """A stopped record: the launch specification of `data` (its retry_spec while it keeps one)."""
     spec = launch_spec(data)
     kept = {key: spec[key] for key in LAUNCH_SPEC if key in spec}
     if "token" in data:
@@ -864,6 +865,11 @@ class ServiceCore:
                 data["workspace_override"] = True
             if lane is not None:
                 data["lane"] = lane  # the runner runs the command with the lane's markers
+            if old:
+                # Until this start succeeds, `restart` and `stop` go back to the previous spec (as herdr-service
+                # did): a start that is not ready, or whose runner does not begin, keeps it.
+                previous = launch_spec(old)
+                data["retry_spec"] = {key: previous[key] for key in LAUNCH_SPEC if key in previous and key != "token"}
             data["machine"] = self.machine  # started through --machine (else None): its hints name that machine
             with self.store.locked():
                 self.store.write_record(name, data)
@@ -891,6 +897,10 @@ class ServiceCore:
             data.update(ids)
         where = f"{name}: {self.placement(data)}; stop with: {prog} stop {name}{self.via_machine}"
         self.wait_started(name, token, args, where)
+        with self.store.locked():  # started: its own spec is the one to start again
+            current = self.store.read_record(name)
+            if current and current.get("token") == token and current.pop("retry_spec", None) is not None:
+                self.store.write_record(name, current)
         respawn = f"; respawns {args.respawn:g} s after each exit" if args.respawn else ""
         print(f"started {where}{respawn}")
         return 0

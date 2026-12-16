@@ -431,8 +431,9 @@ mux-service stop web
   directory is refused (Rex would silently start in your home directory). With `--ready` it waits for
   the regex on the service's own output (the runner prints a marker before each run and matches only
   what follows it, so there is no typed command line to match by mistake). A service that does not
-  get ready exits 1 with its last output and stays up; one that exits or whose window closes during
-  the wait is reported at once. It refuses a name whose block is open, and a window labeled
+  get ready exits 1 with its last output and stays up; until a start over a recorded service
+  succeeds, `restart` and `stop` go back to the spec of the record it replaced (`retry_spec`, as
+  Herdr's did). One that exits or whose window closes during the wait is reported at once. It refuses a name whose block is open, and a window labeled
   `svc-<name>` it has no record of, in any session.
 - The runner runs the command and, with `--respawn SECONDS`, runs it again after each exit: SECONDS
   after a run that lasted `MUX_SERVICE_FAST_S` (60), else doubling up to `MUX_SERVICE_BACKOFF_MAX_S`

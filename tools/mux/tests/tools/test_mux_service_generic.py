@@ -302,6 +302,39 @@ def test_not_ready_says_its_last_output_and_leaves_the_service_up(made, home) ->
     assert svc.state_of("api", record)[0] == "running, not ready yet"
 
 
+def test_a_start_that_is_not_ready_keeps_the_previous_spec_for_restart_and_stop(made, home) -> None:
+    """A start over a stopped service that is not ready keeps the previous spec (retry_spec, as herdr-service did):
+    `restart` and `stop` go back to it; a start that succeeds drops it (test_herdr_service's
+    test_readiness_failure_leaves_pane_inspectable_and_preserves_the_previous_spec, on both providers)."""
+    svc, fake = service(made)
+    assert start(svc, home, "web", "old", workspace="other") == 0
+    assert svc.stop(["web"]) == 0
+    assert start(svc, home, "web", "fine") == 0  # a start that succeeds keeps no previous spec
+    assert "retry_spec" not in svc.store.read_record("web")
+    for then in ("restart", "stop"):
+        assert svc.stop(["web"]) == 0
+        assert svc.store.read_record("web")["command"] == ["fine"]
+        before = svc.store.read_record("web")
+        fake.ready = False
+        with pytest.raises(core.ServiceError, match=r"^web not ready after 0\.3 s; it is still running\."):
+            start(svc, home, "web", "new", ready="ready", timeout_s=0.3)
+        fake.ready = True
+        record = svc.store.read_record("web")
+        assert record["command"] == ["new"] and svc.state_of("web", record)[0] == "running, not ready yet"
+        assert record.get("retry_spec") == {key: before[key] for key in core.LAUNCH_SPEC
+                                        if key in before and key != "token"}
+        if then == "restart":
+            assert svc.restart("web", None) == 0
+            record = svc.store.read_record("web")
+            assert (record["command"], record["ready"], record["workspace_id"]) == (["fine"], None,
+                                                                                   before["workspace_id"])
+            assert "retry_spec" not in record
+        else:
+            assert svc.stop(["web"]) == 0
+            record = svc.store.read_record("web")
+            assert (record["command"], record["workspace_id"]) == (["fine"], before["workspace_id"])
+            assert "retry_spec" not in record and record["stopped_at"]
+
 def test_an_exit_before_ready_and_a_pane_closed_before_ready_end_the_wait_at_once(made, home) -> None:
     svc, fake = service(made, ready=False)
 
