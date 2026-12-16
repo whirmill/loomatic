@@ -95,7 +95,7 @@ def hook_python_missing(home: Path) -> str:
     version = f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"
     link = home / HOOK_PYTHON
     return (f"Loomatic: no Python {version} recorded at {link} (the interpreter of the managed hooks): rerun "
-            f"python3 scripts/bootstrap.py install --yes --skip-dependency-install from the Loomatic checkout with "
+            f"python3 installer/sync.py install --yes --skip-dependency-install from the Loomatic checkout with "
             f"Python {version} to record it, or restore the link alone: mkdir -p {link.parent} && ln -sfn "
             f"<absolute path of a Python {version}> {link}")
 

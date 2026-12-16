@@ -273,8 +273,6 @@ class LauncherTests(Base):
 
     def test_every_python_launcher_and_plugin_checks_first_and_parses_on_39(self) -> None:
         import ast
-        # The bootstrap's own check runs before any import an old python cannot read.
-        ast.parse((ROOT / "scripts/bootstrap.py").read_text(), feature_version=(3, 9))
         # Every launcher the checked components install into ~/.local/bin, and every Herdr plugin's script.
         launchers = checked_launchers()
         components = manifest_components()
@@ -307,16 +305,9 @@ class LauncherTests(Base):
         # One block, kept equal in every file: each is installed on its own, so none can import it.
         self.assertEqual(len(checks), 1, "the version check differs between launchers or plugins")
 
-    def test_the_bootstrap_names_the_fix_on_an_old_python(self) -> None:
-        result = subprocess.run(["python3", str(ROOT / "scripts/bootstrap.py"), "--help"], capture_output=True,
-                                text=True, env=self.old_env(), timeout=60)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-        self.assertIn("bootstrap: needs Python 3.11+ (tomllib), not 3.9.6", result.stderr)
-
     def test_the_installer_entry_point_names_the_fix_on_an_old_python(self) -> None:
-        # installer/sync.py (#174) checks first, in syntax Python 3.9 reads, and stops with one line, as
-        # scripts/bootstrap.py did before it became a forwarding stub.
+        # installer/sync.py (#174), the installer's one entry point (the scripts/ forwarding stubs retired in 8a),
+        # checks first, in syntax Python 3.9 reads, and stops with one line.
         sync = ROOT / "installer/sync.py"
         self.assertTrue(sync.is_file(), sync)
         ast.parse(sync.read_text(), feature_version=(3, 9))
@@ -392,7 +383,7 @@ class HookTests(Base):
         hook = self.home / engram_config.HOOK_TARGET
         self.write(hook, "#!/usr/bin/env python3\nimport sys\nprint('hook ran on', sys.argv[1])\n")
         missing = hook_python_missing(self.home)
-        self.assertIn("python3 scripts/bootstrap.py install --yes --skip-dependency-install", missing)
+        self.assertIn("python3 installer/sync.py install --yes --skip-dependency-install", missing)
         restore = missing.split("restore the link alone: ", 1)[1]
         restore = restore.replace("<absolute path of a Python 3.11+>", sys.executable)
         done = subprocess.run(["sh", "-c", restore], capture_output=True, text=True, env=self.old_env(), timeout=30)
