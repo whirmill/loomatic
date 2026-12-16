@@ -112,6 +112,20 @@ def test_a_gone_service_pane_goes_to_mux_service_closed_on_herdr_unless_stopped_
     assert hook.fire("w1:p6", kind="pane_exited", prefix="mux-service") == []  # a deliberate stop
 
 
+def test_a_long_notice_reaches_herdr_uncut(hook: Hook) -> None:
+    """Herdr shortens a notification body to 400 characters unless asked for the whole (HerdrProvider.notify); the
+    lane guard's notices end with the command to type, so they reach Herdr whole, as the plugin's always did."""
+    result = hook.base / f"{'long-result-file-name-' * 6}result.md"
+    (hook.lanes / "fix-auth.lane").write_text(json.dumps({"pane_id": "w1:p4", "result_file": str(result)}))
+    (hook.lanes / "fix-auth.sent").write_text(json.dumps({"time": time.time() - 60}))
+    result.write_text(f"findings\nRESULT: BLOCKED {'a reason that goes on ' * 10}\n")
+    [shown] = hook.fire("w1:p4", "idle")
+    body = shown.split(" --body ", 1)[1].removesuffix(" --sound request")
+    assert len(body) > 400
+    assert body.startswith(f"{result} ends with 'RESULT: BLOCKED a reason that goes on")
+    assert body.endswith("Pane: herdr agent read fix-auth --source recent-unwrapped.")
+
+
 def test_a_gone_coordinator_pane_is_told_once_for_both_events(hook: Hook) -> None:
     (hook.lanes / "fix-auth.lane").write_text(json.dumps({"pane_id": "w1:p4", "coordinator": "w1:p1"}))
     [shown] = hook.fire("w1:p1", kind="pane_exited")

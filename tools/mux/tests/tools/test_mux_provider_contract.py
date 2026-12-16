@@ -545,6 +545,23 @@ def test_notify_reaches_the_user(harness: Harness, capfd: pytest.CaptureFixture[
                                          ["mux-job wait", "first … last", "request"]]
 
 
+def test_notify_shortens_a_long_body_unless_asked_for_the_whole(harness: Harness,
+                                                                 capfd: pytest.CaptureFixture[str]) -> None:
+    """Herdr: a body's first and last lines, at most 400 characters (NOTIFY_MAX); `whole`: every line, uncut. Rex's
+    OSC 9 keeps its terminal limit either way."""
+    long = "x" * 500
+    if harness.name == "rex":
+        for whole in (False, True):
+            harness.provider.notify("t", f"first\n{long}", here=True, whole=whole)
+        first, second = capfd.readouterr().out.split("\x07")[:2]
+        assert first == second and first.startswith("\x1b]9;first x")
+        return
+    harness.provider.notify("t", f"first\nmiddle\n{long}")
+    harness.provider.notify("t", f"first\nmiddle\n{long}", whole=True)
+    assert [body for _, body, _ in harness.load()["notices"]] == [f"first … {long}"[:397] + "...",
+                                                                 f"first middle {long}"]
+
+
 def test_sidebar_status_shows_a_programs_state_beside_its_pane(harness: Harness,
                                                                capfd: pytest.CaptureFixture[str]) -> None:
     if harness.name == "rex":  # program status: OSC 7501 on the program's own terminal

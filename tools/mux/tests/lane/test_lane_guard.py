@@ -65,9 +65,11 @@ class Scene:
                                                                "lane": lane}))
 
     def fire(self, pane: str, status: str = "", kind: str = "pane.agent_status_changed") -> list[tuple[str, str]]:
-        """The notices one event gave: (title, body)."""
+        """The notices one event gave: (title, body). Each asked for its body uncut (`whole`): it ends with the command
+        to type."""
         self.provider.notices.clear()
         assert guard.hook(self.provider, kind, pane, status) == 0
+        assert [whole for *_, whole in self.provider.notices] == [True] * len(self.provider.notices)
         return [(title, body) for title, body, *_ in self.provider.notices]
 
     def services_called(self) -> list[str]:
@@ -109,7 +111,8 @@ def test_a_blocked_lane_without_a_wait_notifies_once_per_event(scene: Scene) -> 
     assert title == "Lane fix-auth is blocked"
     assert body.startswith("No lane wait is armed on fix-auth. Read the dialog in full: fake read fix-auth;")
     assert body.endswith("then re-arm: lane wait fix-auth.")
-    assert scene.provider.notices[-1][2:] == ("request", False)  # the provider's request sound, the caller's terminal
+    # the provider's request sound, the caller's terminal, the body uncut
+    assert scene.provider.notices[-1][2:] == ("request", False, True)
 
 
 def test_a_moved_lane_is_found_by_its_label(scene: Scene) -> None:

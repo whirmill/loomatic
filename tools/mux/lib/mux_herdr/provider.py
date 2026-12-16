@@ -330,13 +330,15 @@ class HerdrProvider:
 
     # outputs ----------------------------------------------------------------------------------------------
 
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
         """A Herdr notification: the body's first and last lines (the rest stays where the caller keeps it), at
-        most NOTIFY_MAX characters; never fails the caller."""
+        most NOTIFY_MAX characters; `whole`: every line, uncut. Control characters become spaces either way; never
+        fails the caller."""
         lines = [line for line in body.splitlines() if line.strip()]
-        text = " … ".join(dict.fromkeys([lines[0], lines[-1]])) if lines else ""
+        text = (" ".join(lines) if whole else " … ".join(dict.fromkeys([lines[0], lines[-1]]))) if lines else ""
         text = CONTROL.sub(" ", text).strip()
-        if len(text) > NOTIFY_MAX:
+        if len(text) > NOTIFY_MAX and not whole:
             text = text[:NOTIFY_MAX - 3] + "..."
         with contextlib.suppress(Exception):
             self.herdr("notification", "show", title, "--body", text, "--sound", sound)

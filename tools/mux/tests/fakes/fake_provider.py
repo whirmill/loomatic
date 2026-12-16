@@ -73,7 +73,7 @@ class FakeProvider:
         self.workspaces = dict(workspaces or {"ws1": "work"})  # ID -> label
         self.panes: dict[str, FakePane] = {}
         self.calls: list[tuple[Any, ...]] = []
-        self.notices: list[tuple[str, str, str, bool]] = []
+        self.notices: list[tuple[str, str, str, bool, bool]] = []
         self.sidebar: list[dict[str, Any]] = []
         self.hosts: list[Host] = []
         self.pending: list[Event] = []
@@ -185,9 +185,10 @@ class FakeProvider:
         return FakeStream(self, panes)
 
     # outputs
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
         self._call("notify", title)
-        self.notices.append((title, body, sound, here))
+        self.notices.append((title, body, sound, here, whole))
 
     def sidebar_status(self, ids: Mapping[str, Any], label: str, source: str, state: str, text: str = "", *,
                        record: str | None = None, badge: str = "", title: str = "") -> None:

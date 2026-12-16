@@ -337,9 +337,11 @@ class RexProvider:
 
     # outputs ----------------------------------------------------------------------------------------------
 
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
         """Rex has no notification call: OSC 9 on this program's own terminal (`here`: stdout, the body only), else
-        on the caller's terminal (remembered before a wait detached: prepare_notify)."""
+        on the caller's terminal (remembered before a wait detached: prepare_notify). `whole` changes nothing: OSC 9
+        keeps its terminal limit (mux_shared.osc9)."""
         if here:
             with contextlib.suppress(OSError):
                 sys.stdout.write(mux_shared.osc9(body))

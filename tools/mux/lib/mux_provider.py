@@ -264,8 +264,12 @@ class Provider(Protocol):
         ...
 
     # outputs
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
-        """A notification to the user (`here`: from this program's own terminal, else the caller's); never raises."""
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
+        """A notification to the user (`here`: from this program's own terminal, else the caller's); never raises.
+        A provider may shorten a long body (Herdr: its first and last lines, at most 400 characters); `whole` asks for
+        the body as given, for a notice whose end matters (the lane guard's end with the command to type). Rex's OSC 9
+        keeps its terminal limit either way."""
         ...
 
     def sidebar_status(self, ids: Mapping[str, Any], label: str, source: str, state: str, text: str = "", *,

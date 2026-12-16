@@ -214,7 +214,8 @@ class Guard:
         return self.provider.describe(pane_id)[1] or None
 
     def notify(self, title: str, body: str) -> None:
-        self.provider.notify(title, body)
+        """Uncut (`whole`): each notice ends with the command to type, as the Herdr plugin's always did."""
+        self.provider.notify(title, body, whole=True)
 
     def commands(self, lane: str, record: dict, mirror: bool) -> tuple[str, str]:
         """(where it runs, the read command) as the coordinator types them."""
