@@ -32,7 +32,6 @@ import os
 import re
 import shlex
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -120,8 +119,7 @@ class Store:
         self.locks: dict[str, ReentrantLock] = {}
 
     def record_dir(self) -> Path:
-        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        return state.joinpath(*self.parts)
+        return mux_shared.state_home().joinpath(*self.parts)
 
     def record_path(self, name: str) -> Path:
         return self.record_dir() / f"{name}.json"
@@ -525,14 +523,10 @@ class ServiceCore:
         remote = ["env", *env, self.backend.prog, *remote_args(argv, mux_shared.lane_caller())]
         # No timeout: the remote command is the user's (a start's --ready wait, a stop's grace period), so a held
         # stream on an SSH connection of its own, one call per command anyway.
-        argv = mux_shared.ssh_argv(target, remote, held=True)
         try:
-            code = subprocess.run(argv).returncode
-        except OSError as error:
-            raise ServiceError(f"ssh to {label} failed: {error}") from None
-        if mux_shared.zsh_missing(argv, code):
-            raise ServiceError(mux_shared.zsh_missing_message(label, target))
-        return code
+            return mux_shared.ssh_run(target, remote, label=label, held=True).returncode
+        except mux_shared.SshError as error:  # ssh could not start, or zsh is missing there
+            raise ServiceError(str(error)) from None
 
     def restart(self, name: str, workspace: str | None, given: dict | None = None) -> int:
         """Restart a recorded service under its operation lock (the backend's `relaunch`)."""

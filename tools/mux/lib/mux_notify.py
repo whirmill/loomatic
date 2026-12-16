@@ -24,7 +24,9 @@ The message says where the root runs: in a Herdr pane (HERDR_ENV=1 and HERDR_PAN
 a Rex terminal, as mux_dispatch picks the backend) `Herdr <workspace> / <pane label> on <host>`, in a Rex terminal
 (REX_BLOCK) `Rex <session> / <block label> on <host>`, else `on <host>`. The retired Rex lane guard's fallback (and its
 `fallback_s` setting, still read from an older notify.toml and ignored) is gone: the harness hooks notify directly.
-Standard library only; installed as ~/.local/lib/mux/mux_notify.py (mux component).
+Standard library and mux_shared only (whether the caller is a lane, the state home); installed as
+~/.local/lib/mux/mux_notify.py (mux component), beside mux_shared.py. Without mux_shared beside it (a partial install)
+it does not start: a hook's command discards that, and no question is sent.
 """
 from __future__ import annotations
 
@@ -45,6 +47,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+import mux_shared
 
 PROG = "mux notify"
 DEFAULT_TOKEN_ENV = "NTFY_TOKEN"
@@ -75,9 +79,7 @@ def config_path(env: dict[str, str] | None = None) -> Path:
 
 
 def state_dir(env: dict[str, str] | None = None) -> Path:
-    env = os.environ if env is None else env
-    base = env.get("XDG_STATE_HOME") or str(Path(env.get("HOME") or Path.home()) / ".local/state")
-    return Path(base) / "mux-notify"
+    return mux_shared.state_home(env) / "mux-notify"
 
 
 @dataclass
@@ -452,48 +454,11 @@ def dispatch(job: dict) -> None:
         log_error(f"cannot start the sender: {type(error).__name__}")
 
 
-# What only lane start (and a service or job it started) sets: a lane's variables, current (LOOMATIC_LANE*; _SHIMS
-# and _PYTHON only in a lane started before the lane authority guard's retirement, #167) or of a lane started before
-# the rename (DOTFILES_LANE*). Keep in step with mux_shared.lane_caller: this file also runs alone (the hooks' copy in
-# ~/.local/lib/mux), so it imports nothing.
-LANE_MARKERS = ("LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "LOOMATIC_LANE_PYTHON", "LOOMATIC_LANE_GENERATION",
-                "LOOMATIC_LANE_SERVICE")
-FORMER_LANE_VAR = "DOTFILES_LANE"
-
-
-def lane_pane(env: dict[str, str]) -> bool:
-    """Whether a lane's record on this machine (a local lane's start record or the mirror of one started elsewhere,
-    in ${XDG_STATE_HOME:-~/.local/state}/lane) names the caller's pane (HERDR_PANE_ID, REX_BLOCK)."""
-    panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
-    if not panes:
-        return False
-    state = Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "lane"
-    # (mux_shared.lane_state_dir's directory: mux notify imports nothing of mux_shared)
-    try:
-        paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
-    except OSError:
-        return False
-    for path in paths:
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict) or (path.suffix == ".lane" and data.get("machine")):
-            continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
-        if data.get("pane_id") in panes:
-            return True
-    return False
-
-
 def in_lane(env: dict[str, str] | None = None) -> bool:
     """Whether this process runs in a delegated lane, as mux_shared.lane_caller counts one: a lane variable
     (LOOMATIC_LANE and the variables lane start sets beside it, or a lane's from before the rename), or a lane
     record here naming the caller's pane (a lane whose LOOMATIC_LANE was unset: system review carbon-b F13)."""
-    source = dict(os.environ if env is None else env)
-    if any(source.get(key) for key in LANE_MARKERS) or any(
-            value for key, value in source.items() if key == FORMER_LANE_VAR or key.startswith(FORMER_LANE_VAR + "_")):
-        return True
-    return lane_pane(source)
+    return mux_shared.lane_caller(dict(os.environ if env is None else env)) is not None
 
 
 def hook(harness: str, raw: str) -> int:

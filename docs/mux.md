@@ -535,8 +535,9 @@ mux-job prune [--dry-run]
   finish, reporting any other that finishes within a second of it, or at the timeout (default 60
   min). It prints each finished job's result file and, for the others, a `Still running: ...` line
   with the command to wait on them. On Rex it watches its local state files directly (0 `rex events`
-  processes spawned): on macOS via `kqueue` (`KQ_FILTER_VNODE`) on the parent state directory so an
-  atomic `os.replace` of `<name>.json` wakes it immediately, and on Linux (or with
+  processes spawned) through the shared file watcher (`mux_shared.FileWatcher`): on macOS via `kqueue`
+  (`KQ_FILTER_VNODE`) on the parent state directory, so an atomic `os.replace` of `<name>.json` wakes it
+  immediately, and on each record (a write or an append), and on Linux (or with
   `MUX_JOB_WAIT_STAT_POLL=1`) via a 0.25 s `stat()` poll on the watched state files, with a 5 s
   backstop for a runner killed without updating its record. Its modes and exit codes are `lane wait`'s:
   `--foreground` waits here and prints the outcome, implied in Claude Code (`CLAUDE_CODE_SESSION_ID`
@@ -601,7 +602,8 @@ foreground command that turned out slow. Plan long jobs as `mux-job` from the st
 
 Tests: `tools/mux/tests/tools/test_mux_rex_job.py` (a fake rex whose windows really run the runner and assert
 `--autostart=false` with 0 `rex events` spawned; tests both kqueue parent-directory watching and stat-poll
-watching, record-first `stop`, `--notify` OSC 9 + OSC 7501 notices, failed jobs
+watching (the shared watcher's own cases, a file created, appended to, atomically replaced, in several directories:
+`tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` OSC 9 + OSC 7501 notices, failed jobs
 closing their window, owners, the lane-scoped `clean`, the overwrite guard and `prune`).
 
 ### mux-job on Herdr
@@ -867,7 +869,7 @@ Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tes
 |---|---|
 | `tools/mux/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux` (one file under six names) | `~/.local/bin/` |
 | `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` |
-| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, and the PID identity helpers) |
+| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
 | `tools/mux/lib/mux_job/` | `~/.local/lib/mux/mux_job/` (mux-job's backend-neutral core) |
 | `tools/mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `tools/mux/bin/herdr-service`, herdr component, imports it) |
 | `tools/mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `tools/mux/bin/herdr-layout`, herdr component, imports it) |

@@ -37,7 +37,9 @@ const bin = path.join(base, "bin");
 mkdirSync(path.join(home, ".local/lib/mux"), { recursive: true });
 mkdirSync(bin);
 writeFileSync(path.join(bin, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // never the machine's own Rex
-copyFileSync(path.join(root, "tools/mux/lib/mux_notify.py"), path.join(home, ".local/lib/mux/mux_notify.py"));
+for (const name of ["mux_notify.py", "mux_shared.py"]) { // the notifier and, beside it, what it imports
+	copyFileSync(path.join(root, "tools/mux/lib", name), path.join(home, ".local/lib/mux", name));
+}
 const config = path.join(home, ".config/mux/notify.toml");
 mkdirSync(path.dirname(config), { recursive: true });
 // XDG_CONFIG_HOME too: a CI runner (GitHub's Ubuntu image) exports its own, which would point the notifier at the

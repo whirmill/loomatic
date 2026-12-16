@@ -62,7 +62,7 @@ class JobError(Exception):
         self.status = status
 
 
-STAT_POLL_S = 0.25  # Linux (and forced stat-poll) interval for watching local state files
+STAT_POLL_S = mux_shared.WATCH_POLL_S  # Linux (and forced stat-poll) interval for watching local state files
 WAIT_STAT_POLL_ENV = "MUX_JOB_WAIT_STAT_POLL"  # set to "1" to force stat-poll mode (e.g. testing on macOS)
 
 
@@ -80,109 +80,34 @@ class EventStream:
         raise NotImplementedError
 
 
-def _stat_key(path: Path) -> tuple[int, int, int] | None:
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    return (info.st_ino, info.st_mtime_ns, info.st_size)
-
-
 class StateFileWatcher(EventStream):
-    """Watch mux-job's local state files, with no multiplexer connection (`rex events`, Herdr's event bus).
+    """Watch mux-job's local state files, with no multiplexer connection (`rex events`, Herdr's event bus): the
+    jobs' records (<name>.json) through mux_shared.FileWatcher.
 
-    On macOS/BSD (when select.kqueue is available and MUX_JOB_WAIT_STAT_POLL != "1"), registers
-    KQ_FILTER_VNODE on the parent directory so atomic os.replace() of <name>.json wakes immediately.
-    On Linux (or when stat-poll is forced / kqueue cannot open), polls stat() on the watched state
-    files every STAT_POLL_S (0.25 s)."""
+    On macOS/BSD (when select.kqueue is available and MUX_JOB_WAIT_STAT_POLL != "1") kqueue on the state directory
+    (an atomic os.replace() of a record wakes at once) and on each record itself; on Linux (or when stat-poll is
+    forced, or kqueue cannot open) stat() of the records every STAT_POLL_S (0.25 s)."""
 
     needs_keys = False
 
     def __init__(self, directory: Path, names: list[str], *, force_poll: bool | None = None) -> None:
         self.directory = directory
         self.paths = [directory / f"{name}.json" for name in names]
-        self._kq: Any = None
-        self._dir_fd: int | None = None
-        self._mode = "poll"
-        self._snapshot: dict[Path, tuple[int, int, int] | None] = {path: _stat_key(path) for path in self.paths}
         use_poll = (os.environ.get(WAIT_STAT_POLL_ENV) == "1") if force_poll is None else force_poll
-        if not use_poll and hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_VNODE"):
-            self._open_kqueue()
+        self._watch = mux_shared.FileWatcher(self.paths, poll=use_poll)
         EventStream.OPEN.append(self)
-
-    def _open_kqueue(self) -> None:
-        fd: int | None = None
-        kq: Any = None
-        try:
-            fd = os.open(self.directory, getattr(os, "O_EVTONLY", os.O_RDONLY) | os.O_CLOEXEC)
-            kq = select.kqueue()
-            fflags = (select.KQ_NOTE_WRITE | select.KQ_NOTE_RENAME | select.KQ_NOTE_ATTRIB
-                      | select.KQ_NOTE_EXTEND | select.KQ_NOTE_LINK)
-            for extra in ("KQ_NOTE_DELETE", "KQ_NOTE_REVOKE"):
-                fflags |= getattr(select, extra, 0)
-            event = select.kevent(fd, filter=select.KQ_FILTER_VNODE,
-                                  flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=fflags)
-            kq.control([event], 0, 0)
-        except OSError:
-            if kq is not None:
-                with contextlib.suppress(OSError):
-                    kq.close()
-            if fd is not None:
-                with contextlib.suppress(OSError):
-                    os.close(fd)
-            return
-        self._dir_fd = fd
-        self._kq = kq
-        self._mode = "kqueue"
 
     @property
     def mode(self) -> str:
-        return self._mode
-
-    def _poll_changed(self) -> bool:
-        changed = False
-        for path in self.paths:
-            current = _stat_key(path)
-            if current != self._snapshot.get(path):
-                self._snapshot[path] = current
-                changed = True
-        return changed
+        return self._watch.mode
 
     def next(self, keys: set[str], timeout: float) -> bool | None:
-        if self._mode == "kqueue":
-            if self._kq is None:
-                return None
-            try:
-                # One EV_CLEAR registration on the directory fd: kqueue merges its fflags into one event.
-                events = self._kq.control([], 1, max(0.0, timeout))
-            except OSError:
-                return None
-            if not events:
-                return False
-            gone_flags = getattr(select, "KQ_NOTE_DELETE", 0) | getattr(select, "KQ_NOTE_REVOKE", 0)
-            if events[0].fflags & gone_flags:
-                return None
-            return True
-        deadline = time.monotonic() + max(0.0, timeout)
-        while True:
-            if self._poll_changed():
-                return True
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return False
-            time.sleep(min(left, STAT_POLL_S))
+        return self._watch.next(timeout)
 
     def close(self, grace: float = 5) -> None:
         with contextlib.suppress(ValueError):
             EventStream.OPEN.remove(self)
-        kq, self._kq = self._kq, None
-        if kq is not None:
-            with contextlib.suppress(OSError):
-                kq.close()
-        fd, self._dir_fd = self._dir_fd, None
-        if fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(fd)
+        self._watch.close()
 
 
 class Backend:
@@ -310,16 +235,7 @@ def hhmmss(at: float | None = None) -> str:
     return time.strftime("%H:%M:%S", time.localtime(at))
 
 
-def pid_alive(pid: Any) -> bool:
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+pid_alive = mux_shared.pid_alive
 
 
 LSTART_FORMAT = "%a %b %d %H:%M:%S %Y"  # `ps -o lstart=` in the C locale
@@ -439,8 +355,7 @@ class Store:
         self.backend = backend
 
     def state_dir(self) -> Path:
-        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        return state / "mux-job" / self.backend
+        return mux_shared.state_home() / "mux-job" / self.backend
 
     def private_dir(self) -> Path:
         directory = self.state_dir()
@@ -453,19 +368,12 @@ class Store:
         return self.state_dir() / f"{name}{suffix}"
 
     def read_record(self, name: str) -> Record | None:
-        try:
-            value = json.loads(self.path_of(name, ".json").read_text())
-        except (OSError, json.JSONDecodeError):
-            return None
-        return value if isinstance(value, dict) else None
+        return mux_shared.read_json(self.path_of(name, ".json"))
 
     def write_private(self, path: Path, text: str) -> None:
+        """A record or result, 0600, replaced atomically (no fsync: a job's state is runtime state)."""
         self.private_dir()
-        temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(text)
-        os.replace(temp, path)
+        mux_shared.write_private(path, text, fsync=False)
 
     def write_record(self, name: str, data: Record) -> None:
         self.write_private(self.path_of(name, ".json"), json.dumps(data, indent=2, sort_keys=True) + "\n")
@@ -546,23 +454,7 @@ def seconds(value: float) -> str:
     return f"{hours}h{minutes:02d}m"
 
 
-def tail_lines(path: Path, count: int) -> list[str]:
-    """The last count lines of a file (all with count 0), read from the end."""
-    try:
-        with open(path, "rb") as handle:
-            if count <= 0:
-                return handle.read().decode(errors="replace").splitlines()
-            handle.seek(0, os.SEEK_END)
-            position = handle.tell()
-            data = b""
-            while position > 0 and data.count(b"\n") <= count:
-                step = min(65536, position)
-                position -= step
-                handle.seek(position)
-                data = handle.read(step) + data
-    except OSError:
-        return []
-    return data.decode(errors="replace").splitlines()[-count:]
+tail_lines = mux_shared.tail_lines
 
 
 class Log:
@@ -990,27 +882,10 @@ class Runner:
 
 # Helpers of wait, stop and prune ----------------------------------------------------------
 
-def async_list() -> bool:
-    """Whether this runs as `... &` inside a compound command of a non-interactive shell (see lane); LANE_ASYNC_OK=1
-    (read on either backend) skips the check."""
-    if mux_shared.lane_env("ASYNC_OK") == "1":
-        return False
-    return signal.getsignal(signal.SIGINT) == signal.SIG_IGN and signal.getsignal(signal.SIGQUIT) == signal.SIG_IGN
-
-
-def detach() -> bool:
-    """True in the detached grandchild, False in the original process."""
-    child = os.fork()
-    if child:
-        os.waitpid(child, 0)
-        return False
-    os.setsid()
-    if os.fork():
-        os._exit(0)
-    null = os.open(os.devnull, os.O_RDWR)
-    for fd in (0, 1, 2):
-        os.dup2(null, fd)
-    return True
+# The asynchronous-list check and the detach: mux_shared's, one copy with the lane engine's (a Rex job remembers the
+# caller's terminal in Backend.before_detach).
+async_list = mux_shared.async_list
+detach = mux_shared.detach
 
 
 def group_alive(pgid: int) -> bool:
