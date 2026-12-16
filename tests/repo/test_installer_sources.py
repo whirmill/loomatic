@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 import antigravity_config
 import gate_python
@@ -32,11 +34,22 @@ WORKFLOWS = REPO / ".github/workflows"
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BASELINE = load_settings(REPO / "dotfiles/pi/.pi/agent/settings.json")
 
-# The installer suites' harnesses, for the checks moved out of them that install the checkout's real trees.
-sys.path.insert(0, str(REPO / "installer/tests"))
-from test_bootstrap_python_pin import (  # noqa: E402
-    LOCAL_BIN, BootstrapPinBase, find_real_python_binary, repository_launcher,
-)
+
+def load_installer_suite(name: str) -> ModuleType:
+    """An installer suite's module, for the checks moved out of it that install the checkout's real trees: loaded
+    from its file under a private name, so installer/tests never enters sys.path (its modules share basenames with
+    tests/repo's, as test_python_hygiene does)."""
+    spec = importlib.util.spec_from_file_location(f"installer_suite_{name}", REPO / "installer/tests" / f"{name}.py")
+    assert spec is not None and spec.loader is not None, name
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_PIN = load_installer_suite("test_bootstrap_python_pin")
+LOCAL_BIN, BootstrapPinBase = _PIN.LOCAL_BIN, _PIN.BootstrapPinBase
+find_real_python_binary, repository_launcher = _PIN.find_real_python_binary, _PIN.repository_launcher
 
 
 def active_lines(path: Path) -> list[str]:
@@ -438,6 +451,20 @@ class PiSourcesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
                 self.assertFalse(source.resolve().is_relative_to(resources.resolve()), source)
+
+
+class ImportPathTests(unittest.TestCase):
+    """Importing this module leaves installer/tests off sys.path: a test worker that imports it afterwards resolves
+    a module name shared by both directories (test_python_hygiene, ...) to its own, never the installer's."""
+
+    def test_importing_the_module_adds_no_installer_test_directory_to_the_path(self) -> None:
+        probe = ("import sys; from pathlib import Path; before = list(sys.path); import test_installer_sources; "
+                 "print('\\n'.join(entry for entry in sys.path if entry not in before))")
+        result = subprocess.run([sys.executable, "-c", probe], cwd=Path(__file__).resolve().parent,
+                                env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True,
+                                check=True)
+        added = [Path(entry).resolve() for entry in result.stdout.splitlines() if entry]
+        self.assertNotIn((REPO / "installer/tests").resolve(), added)
 
 
 if __name__ == "__main__":
