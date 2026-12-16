@@ -333,6 +333,27 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("[azure-llm] bench: the server does not answer", result.stderr)
         self.assertIn("azure-llm status, azure-llm tunnel", result.stderr)
 
+    def test_the_bench_kit_is_per_call(self) -> None:
+        # In process, a call without --kit names the default launcher, whatever an earlier call named.
+        import contextlib
+        import importlib.util
+        import io
+        loaded = importlib.util.spec_from_file_location("gpu_bench_per_call", GPU / "lib/bench.py")
+        bench = importlib.util.module_from_spec(loaded)
+        loaded.loader.exec_module(bench)
+
+        def refusal(*kit: str) -> str:
+            with self.assertRaises(SystemExit) as raised:
+                bench.main([*kit, "--url", "http://127.0.0.1:9/v1", "--model", "m", "--out", "/nonexistent"])
+            return str(raised.exception.code)
+        self.assertIn("[azure-llm] bench: the server does not answer", refusal("--kit", "azure-llm"))
+        self.assertIn("[vast-llm] bench: the server does not answer", refusal())
+        # --kit=K names the launcher in the usage as --kit K does.
+        for kit in (["--kit=azure-llm"], ["--kit", "azure-llm"]):
+            with self.subTest(kit=kit), contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+                bench.main([*kit, "--help"])
+            self.assertIn("usage: azure-llm bench", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

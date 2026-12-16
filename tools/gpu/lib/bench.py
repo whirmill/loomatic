@@ -36,7 +36,8 @@ TIMEOUT = float(os.environ.get("VAST_LLM_BENCH_TIMEOUT") or 900)  # seconds per 
 # The tunnel is loopback: never route it through a proxy from the environment.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # A failed request fails its test, not the bench: refused, reset, cut short, timed out or not JSON.
-KIT = "vast-llm"  # the launcher named in messages (--kit)
+DEFAULT_KIT = "vast-llm"  # the launcher named in messages without --kit
+KIT = DEFAULT_KIT  # this run's launcher (--kit), set by every main()
 ERRORS = (OSError, ValueError, KeyError, http.client.HTTPException)
 
 REASONING_PROMPT = ("A train leaves at 14:35 and arrives at 17:10 on the same day. How many minutes does the trip "
@@ -356,9 +357,12 @@ def summary(report: dict[str, Any], path: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     global KIT
     argv = sys.argv[1:] if argv is None else argv
-    named = argv[argv.index("--kit") + 1] if "--kit" in argv[:-1] else KIT
+    # The launcher names the usage too (--kit K or --kit=K), so it is read before the parser that prints it.
+    early = argparse.ArgumentParser(add_help=False)
+    early.add_argument("--kit", nargs="?", const=DEFAULT_KIT, default=DEFAULT_KIT)  # a missing value: the parser says
+    named = early.parse_known_args(argv)[0].kit
     parser = argparse.ArgumentParser(prog=f"{named} bench", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--kit", default=KIT, help="the launcher running the bench, named in messages (vast-llm)")
+    parser.add_argument("--kit", default=DEFAULT_KIT, help="the launcher running the bench, named in messages (vast-llm)")
     parser.add_argument("--url", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", required=True, type=Path)
