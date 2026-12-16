@@ -370,16 +370,7 @@ def load_verdict(report: dict) -> tuple[str, list[str], str | None]:
             None)
 
 
-def alive(pid: object) -> bool:
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, OverflowError):  # OverflowError: a record's pid beyond the C int range
-        return False
-    except PermissionError:
-        return True
-    return True
+alive = mux_shared.pid_alive  # a slot holder's or an older waiter's pid (one beyond the C int range is none)
 
 
 def holder_pane() -> str | None:
@@ -504,24 +495,6 @@ def waiters(directory: Path) -> tuple[list[dict], list[dict]]:
     return live, stale
 
 
-def ticket_held(path: Path) -> bool:
-    """Whether a live waiter still holds the flock on its ticket (the kernel drops it when the waiter dies, even by
-    SIGKILL, and a recycled PID cannot hold it). Called under the queue lock only."""
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-    return False
-
-
 def prune_waiting(waiting: Path) -> list[dict]:
     """Remove the markers of waiters that died without their cleanup (SIGKILL); the waiting path owns them.
     The live tickets that remain, in queue order (this process's own excluded): the waiters ahead of a newcomer.
@@ -537,7 +510,7 @@ def prune_waiting(waiting: Path) -> list[dict]:
         if ticket(info) is None:
             if alive(info.get("pid")):
                 continue
-        elif ticket_held(path):
+        elif mux_shared.lock_held(path):  # the waiter's flock on its ticket, dropped when it dies (even by SIGKILL)
             live.append(info)
             continue
         with contextlib.suppress(OSError):
@@ -588,9 +561,7 @@ def write_ticket(marker: Path, info: dict) -> int:
     fd, scratch = tempfile.mkstemp(dir=marker.parent, prefix=f".{marker.name}.", suffix=".tmp")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        data = memoryview(json.dumps(info).encode())
-        while data:
-            data = data[os.write(fd, data):]
+        mux_shared.write_fully(fd, json.dumps(info).encode())
         os.fchmod(fd, 0o644)
         os.replace(scratch, marker)
     except BaseException:

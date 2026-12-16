@@ -218,18 +218,9 @@ def stopped_message(lane: str, pid_path: Path, until_file: Path | None) -> str:
     return f"{mux_label()} lane {lane}: this wait was stopped. Not a lane result: re-arm with {rearm} if the lane still works."
 
 
-def async_list() -> bool:
-    """Whether this runs as `... &` inside a compound command of a non-interactive shell.
-
-    bash, zsh and dash start such an asynchronous list with SIGINT and SIGQUIT ignored (POSIX,
-    job control off), and Python keeps an inherited SIG_IGN; a plain command and Claude Code's
-    run_in_background keep both at their defaults (checked live, 2026-11-27). Read before any
-    handler is installed. LANE_ASYNC_OK=1 skips it for a harness that ignores both
-    itself.
-    """
-    if mux_shared.lane_env("ASYNC_OK") == "1":
-        return False
-    return signal.getsignal(signal.SIGINT) == signal.SIG_IGN and signal.getsignal(signal.SIGQUIT) == signal.SIG_IGN
+# Whether this runs as `... &` inside a compound command of a non-interactive shell: mux_shared's, one copy with
+# mux-job's (SIGINT and SIGQUIT ignored; LANE_ASYNC_OK=1 skips it).
+async_list = mux_shared.async_list
 
 
 def own_group() -> None:
@@ -240,18 +231,7 @@ def own_group() -> None:
 
 
 def detach() -> bool:
-    """Return True in the detached grandchild, False in the original process. On Rex the caller's terminal is
-    remembered first: the grandchild has no terminal ancestor left for its notices (mux_shared.terminal_notice)."""
-    if current_name() == "rex":
-        mux_shared.remember_terminal()
-    child = os.fork()
-    if child:
-        os.waitpid(child, 0)
-        return False
-    os.setsid()
-    if os.fork():
-        os._exit(0)
-    null = os.open(os.devnull, os.O_RDWR)
-    for fd in (0, 1, 2):
-        os.dup2(null, fd)
-    return True
+    """Return True in the detached grandchild, False in the original process (mux_shared.detach). On Rex the caller's
+    terminal is remembered first: the grandchild has no terminal ancestor left for its notices
+    (mux_shared.terminal_notice)."""
+    return mux_shared.detach(remember=current_name() == "rex")

@@ -535,8 +535,9 @@ mux-job prune [--dry-run]
   finish, reporting any other that finishes within a second of it, or at the timeout (default 60
   min). It prints each finished job's result file and, for the others, a `Still running: ...` line
   with the command to wait on them. On Rex it watches its local state files directly (0 `rex events`
-  processes spawned): on macOS via `kqueue` (`KQ_FILTER_VNODE`) on the parent state directory so an
-  atomic `os.replace` of `<name>.json` wakes it immediately, and on Linux (or with
+  processes spawned) through the shared file watcher (`mux_shared.FileWatcher`): on macOS via `kqueue`
+  (`KQ_FILTER_VNODE`) on the parent state directory, so an atomic `os.replace` of `<name>.json` wakes it
+  immediately, and on each record (a write or an append), and on Linux (or with
   `MUX_JOB_WAIT_STAT_POLL=1`) via a 0.25 s `stat()` poll on the watched state files, with a 5 s
   backstop for a runner killed without updating its record. Its modes and exit codes are `lane wait`'s:
   `--foreground` waits here and prints the outcome, implied in Claude Code (`CLAUDE_CODE_SESSION_ID`
@@ -601,7 +602,8 @@ foreground command that turned out slow. Plan long jobs as `mux-job` from the st
 
 Tests: `tools/mux/tests/tools/test_mux_rex_job.py` (a fake rex whose windows really run the runner and assert
 `--autostart=false` with 0 `rex events` spawned; tests both kqueue parent-directory watching and stat-poll
-watching, record-first `stop`, `--notify` OSC 9 + OSC 7501 notices, failed jobs
+watching (the shared watcher's own cases, a file created, appended to, atomically replaced, in several directories:
+`tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` OSC 9 + OSC 7501 notices, failed jobs
 closing their window, owners, the lane-scoped `clean`, the overwrite guard and `prune`).
 
 ### mux-job on Herdr
