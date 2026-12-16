@@ -61,19 +61,23 @@ class NpmMixin:
         bins = {package.rpartition("/")[2]: declared} if isinstance(declared, str) else declared
         if not isinstance(bins, dict) or not bins:
             raise BootstrapError(f"{manifest} declares no executable to shim")
-        written = []
+        written, current = [], []
         for name, relative in sorted(bins.items()):
             cli = (manifest.parent / str(relative)).resolve()
             if not cli.is_file():
                 raise BootstrapError(f"{key}'s {name} is missing: {cli}")
-            self.write_node_shim(kind, name, node, cli, exports, installs=self.mise_installs(env))
-            written.append(name)
-        self.runner.log(f"{key}: wrote the managed shims {', '.join(written)} in {self.home / '.local/bin'} "
-                        f"(node {node})")
+            changed = self.write_node_shim(kind, name, node, cli, exports, installs=self.mise_installs(env))
+            (written if changed else current).append(name)
+        where = f"in {self.home / '.local/bin'} (node {node})"
+        if written:
+            self.runner.log(f"{key}: wrote the managed shims {', '.join(written)} {where}")
+        if current:
+            self.runner.log(f"{key}: the managed shims {', '.join(current)} are current {where}")
 
     def write_node_shim(self, kind: str, name: str, node: Path, cli: Path, exports: dict[str, str], *,
-                        installs: Path) -> None:
-        """~/.local/bin/<name>: `exec <node> <cli> "$@"` after exports, written atomically; unchanged when equal."""
+                        installs: Path) -> bool:
+        """~/.local/bin/<name>: `exec <node> <cli> "$@"` after exports, written atomically; unchanged when equal.
+        Whether it wrote it."""
         from .packages import lies_under  # packages imports this module's NODE_SHIMS
 
         target = self.home / ".local/bin" / name
@@ -91,8 +95,9 @@ class NpmMixin:
             except (OSError, UnicodeError):
                 text = ""
             if text == body:
-                return
+                return False
             if not is_managed_shim(text, kind):
                 self.backup_path(target)
         self.ensure_directory(target.parent)
         atomic_write_bytes(target, body.encode(), mode=0o755)
+        return True

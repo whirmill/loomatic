@@ -282,6 +282,7 @@ class RetiredPackageNoticeTests(unittest.TestCase):
                 (home / relative).parent.mkdir(parents=True)
                 (home / relative).write_text("{}\n")
             app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False)
+            ensure(callable(getattr(app, "report_retired_node", None)), "the install has no notice for nvm's copies")
             record = app.install_record_path()
             record.parent.mkdir(parents=True)
             record.write_text(json.dumps({"format": 1, "components": ["pi"],

@@ -612,7 +612,9 @@ class PackageListTableTests(unittest.TestCase):
         for name in ("nvim", "lsp-extra", "pi", "browser-debug"):
             with self.subTest(name):
                 broken = json.loads(json.dumps(manifest))
-                broken["components"][name]["packages"]["mise"].remove(NODE)
+                keys = broken["components"][name].get("packages", {}).get("mise", [])
+                self.assertIn(NODE, keys, f"{name} names no node beside its npm: keys")
+                keys.remove(NODE)
                 self.assertIn(f"components.{name}.packages.mise names npm: keys without node, which runs them and mise "
                               "installs first", lists.problems(loaded, broken))
         loaded.mise["kubectl"] = {"version": "1.37.4"}
@@ -1515,6 +1517,7 @@ class PackageStepTests(unittest.TestCase):
         former.write_text("// former\n")
         (bin_dir / "playwright-cli").symlink_to("../lib/node_modules/@playwright/cli/playwright-cli.js")
         keys = [NODE, *TOOLBELT_MISE, PLAYWRIGHT_KEY, PI_KEY]
+        inodes: dict[str, int] = {}
         for run in ("first", "former managed shim", "repeat"):
             with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency"):
                 self.log.write_text("")
@@ -1540,6 +1543,11 @@ class PackageStepTests(unittest.TestCase):
                 else:
                     self.assertEqual(len(self.backups("pi")), 1, run)  # our own shim is rewritten, never backed up
                     self.assertNotIn("Backing up", output)
+                if run == "repeat":  # an equal shim is left alone, not written again, and the log says so
+                    self.assertEqual({name: (bin_dir / name).stat().st_ino for name in inodes}, inodes)
+                    self.assertNotIn("wrote the managed shims", output)
+                    self.assertIn(f"{PI_KEY}: the managed shims pi are current in {bin_dir}", output)
+                inodes = {name: (bin_dir / name).stat().st_ino for name in ("pi", "playwright-cli")}
                 self.assertTrue((self.home / ".local/state/loomatic/browser-debug.installed").is_file())
 
     def test_a_dry_run_writes_no_node_shim(self) -> None:
