@@ -1406,8 +1406,7 @@ so the tree a job tested is the head SHA its run reports) and nightly:
 - `pr-gate.yml` (`ubuntu-latest`, always; the check the main ruleset and
   `.agents/forge.toml`'s `required_checks` require): ruff, `uv lock --check`,
   `npm ci --dry-run`, `pytest tests/repo tests/testkit tests/pi-testkit` and
-  `node --test` on `tests/pi-testkit`, with the whole history (`fetch-depth: 0`)
-  for the history-backed cases.
+  `node --test` on `tests/pi-testkit`, on a shallow checkout (no test reads Git history since stage 8c).
 - `unit-<name>.yml` (`ubuntu-latest`), one per unit: the mux shards
   (`tools/mux/tests/lane`, `tools/mux/tests/tools`), engram, forge, gpu, discord,
   helpers, installer, dotfiles (`tests/dotfiles`) through `_python-unit.yml`,
@@ -1428,8 +1427,7 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   `develop` and run no CI; each plan stage reaches `main` with one
   `develop -> main` promotion pull request
   ([the develop flow](orchestration.md#gating-pull-requests-the-develop-flow)).
-  Units with history-backed cases (mux, installer) check out the whole history
-  until stage 8c; elsewhere they skip, and `-ra` lists each skip.
+  Every unit checks out a shallow tree: the history-backed cases retired in stage 8c (#171).
 - `nightly.yml` (`macos-latest` and `ubuntu-latest`, nightly and on
   `workflow_dispatch`): every unit and the repository suites through the same
   reusable workflows, ruff, and `installer/sync.py verify` on a fixture home.

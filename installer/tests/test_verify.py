@@ -142,7 +142,7 @@ def test_the_moved_pi_configuration_calls_for_the_pi_runtime_checks() -> None:
 def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -> None:
     # The installer's engine left scripts/ for installer/lib/loomatic_installer and its runtime probes for
     # installer/checks (#174); each still calls for the checks its former path did, the entry point, the manifest's
-    # path alone and the moved tests for none. (The harnesses' retirement lists, installer/legacy, retired in 8c.)
+    # path alone and the moved tests for none.
     engine = "installer/lib/loomatic_installer/"
     for path, checks in ((f"{engine}claude_config.py", ["claude"]), (f"{engine}pi_config.py", ["pi"]),
                          (f"{engine}worktrunk_config.py", ["worktrunk"]), (f"{engine}antigravity_config.py", ["antigravity"]),
