@@ -369,6 +369,32 @@ class ForwardedPointerTests(ForwardTestCase):
         self.assertIn("a lane named fix-x is already recorded (pane w1:p2 on box2", again.stderr)
 
 
+    def test_a_record_mirrored_before_forwarding_is_refused_by_every_lane_command(self) -> None:
+        # A pre-#220 mirrored lane's start record here (it names its machine): its pane ID is box2's, which this
+        # machine's own server may know too (w9:p1 here). No command may drive the local pane in its stead.
+        self.lanes.mkdir(parents=True)
+        record = self.lanes / "old-x.lane"
+        record.write_text(json.dumps({"pane_id": "w9:p1", "tab_id": "w9:t1", "workspace_id": "w9", "kind": "claude",
+                                      "cwd": str(self.worktree), "machine": "box2", "coordinator": "w9:p1",
+                                      "started": time.time(), "generation": "old-gen",
+                                      "result_file": str(self.base / "old-result.md")}))
+        task = self.base / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        attachment = self.base / "attachment.txt"
+        attachment.write_text("x\n")
+        for args in (("read", "old-x"), ("result", "old-x"), ("put", "old-x", str(attachment)),
+                     ("brief", "old-x", "--task", str(task), "--read-only"), ("send", "old-x", "go", "--no-wait"),
+                     ("send", "old-x", "go", "--foreground", "--timeout-min", "0.1"),
+                     ("wait", "old-x", "--foreground", "--timeout-min", "0.1")):
+            before = len(self.lines())
+            refused = self.run_tool(*args)
+            self.assertEqual(refused.returncode, 1, (args, refused.stdout + refused.stderr))
+            self.assertIn("old-x: started on box2 before remote lanes were forwarded (#220)", refused.stderr, args)
+            self.assertNotIn("Traceback", refused.stderr, args)
+            self.assertFalse([line for line in self.lines()[before:] if "w9:p1" in line or "old-x" in line], args)
+        self.assertNotIn("brief", json.loads(record.read_text()))
+
+
 class ForwardedSendFailureTests(ForwardTestCase):
     """send and wait on a forwarded lane that cannot be reached, or whose name is refused: a clear message and a
     bounded exit, never a traceback (as every other command)."""

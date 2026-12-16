@@ -554,10 +554,17 @@ def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
 
 
 def checked_lane(lane: str) -> dict | None:
-    """The pointer of a lane name; LaneError when a lane of that name also runs here (a conflict a user made)."""
+    """The pointer of a lane name; LaneError when a lane of that name also runs here (a conflict a user made), or
+    its start record here is a lane mirrored to another machine before forwarding (#220: its route is retired, and
+    its pane ID is that machine's, never one to drive here)."""
     record = pointer(lane)
-    if record is not None and (Path(pointer_path(lane)).with_suffix(".lane")).exists():
+    local = state_dir() / f"{lane}.lane"
+    if record is not None and local.exists():
         raise LaneError(f"{lane}: both a lane here and a pointer to {record['machine']}: close one of them")
+    if record is None and LANE_NAME.fullmatch(lane or "") and isinstance(
+            mirrored := mux_shared.read_json(local), dict) and mirrored.get("machine"):
+        raise LaneError(f"{lane}: started on {mirrored['machine']} before remote lanes were forwarded (#220): its "
+                        f"route is retired; close it there by hand, then remove its record here ({local})")
     return record
 
 
