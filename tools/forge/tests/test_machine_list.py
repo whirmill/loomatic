@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""The neutral machine list (forge/machine_list.py): Rex hosts first, Herdr machines as the fallback, one per
-SSH target (its user, forge-task finish, is covered in test_forge_task.py); fake rex, herdr and ssh."""
+"""The neutral machine list (forge/machine_list.py): Rex hosts and Herdr machines from the machine registry (`mux hosts
+--json`, the repository's mux launcher), this machine's backend first, one per SSH target (its user, forge-task
+finish, is covered in test_forge_task.py); fake rex, herdr and ssh (and a fake mux where the registry itself is the
+case)."""
 from __future__ import annotations
 
 import importlib
 import json
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -17,6 +20,9 @@ from gate_python import system_path
 ROOT = Path(__file__).resolve().parents[3]
 sys.dont_write_bytecode = True  # no __pycache__ in the skill or scripts
 machine_list = importlib.import_module("forge.machine_list")
+MUX = ROOT / "tools/mux/bin/mux"
+# The repository's mux launcher on this interpreter (3.11+), as forge-task finds the installed one: `mux` on PATH.
+MUX_WRAPPER = f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(MUX))} \"$@\"\n"
 
 # Each fake logs its argv, then answers from $FAKE_DIR/<name>.out (exit code in <name>.code, a delay in <name>.sleep).
 FAKE = """#!/bin/sh
@@ -48,7 +54,8 @@ class Fakes(unittest.TestCase):
         self.bin.mkdir()
         (self.base / "ssh").mkdir()
         self.write_fake("ssh", FAKE_SSH)
-        # This machine's backend decides the precedence (machine_list.local_backend): never the caller's pane. These
+        self.write_fake("mux", MUX_WRAPPER)
+        # This machine's backend decides the precedence (mux hosts' `backend`): never the caller's pane. These
         # fixtures pin herdr (the list's former order, Herdr machines unadorned); the precedence tests change it.
         env = {"PATH": system_path(self.bin), "FAKE_DIR": str(self.base), "HOME": str(self.base / "home"),
                "XDG_STATE_HOME": str(self.base / "state"), "MUX_BACKEND": "herdr"}
@@ -167,32 +174,36 @@ class MachineListTests(Fakes):
         self.assertEqual((listing.kinds(), listing.listings()),
                          ("Herdr machine or Rex host", "herdr machine list, rex hosts"))
 
-    def test_local_backend_follows_mux_backend_selection(self) -> None:
+    def local(self, **env: str) -> str | None:
+        """This machine's backend as the list sees it (mux hosts' `backend`), with env over the fixture's."""
+        with mock.patch.dict(os.environ, env):
+            return machine_list.saved_machines().local
+
+    def test_this_machines_backend_follows_mux_backend_selection(self) -> None:
         home = self.base / "home"
         config = home / ".config/mux/config.toml"
-        env = {"HOME": str(home)}
-        self.assertEqual(machine_list.local_backend(env), (None, None))  # no choice: there is no built-in backend
+        del os.environ["MUX_BACKEND"]
+        self.assertIsNone(self.local())  # no choice: there is no built-in backend
         config.parent.mkdir(parents=True)
         config.write_text('backend = "herdr"\n')
-        self.assertEqual(machine_list.local_backend(env), ("herdr", str(config)))
-        self.assertEqual(machine_list.local_backend({**env, "REX_BLOCK": "block:1"}), ("rex", "a Rex terminal"))
-        self.assertEqual(machine_list.local_backend({**env, "REX_BLOCK": "b", "HERDR_ENV": "1"}),
-                         ("herdr", "a Herdr pane"))
-        self.assertEqual(machine_list.local_backend({**env, "HERDR_ENV": "1", "MUX_BACKEND": "rex"}),
-                         ("rex", "MUX_BACKEND"))
+        self.assertEqual(self.local(), "herdr")
+        self.assertEqual(self.local(REX_BLOCK="block:1"), "rex")
+        self.assertEqual(self.local(REX_BLOCK="b", HERDR_ENV="1"), "herdr")
+        self.assertEqual(self.local(HERDR_ENV="1", MUX_BACKEND="rex"), "rex")
         xdg = self.base / "xdg"
         (xdg / "mux").mkdir(parents=True)
         (xdg / "mux/config.toml").write_text('backend = "rex"\n')
-        self.assertEqual(machine_list.local_backend({**env, "XDG_CONFIG_HOME": str(xdg)}),
-                         ("rex", str(xdg / "mux/config.toml")))
-        # Never raises: an invalid value or file is no choice (`mux backend` is where it is reported).
+        self.assertEqual(self.local(XDG_CONFIG_HOME=str(xdg)), "rex")
+        # Never fails: an invalid value or file is no choice (`mux backend` is where it is reported), and the
+        # machines are still listed.
+        self.herdr([{"id": "m1", "label": "m1", "target": "me@m1"}])
         for text in ('backend = "tmux"\n', "backend = \n"):
             config.write_text(text)
-            self.assertEqual(machine_list.local_backend(env), (None, None))
-        self.assertEqual(machine_list.local_backend({**env, "MUX_BACKEND": "tmux"}), (None, None))
+            listing = machine_list.saved_machines()
+            self.assertEqual((listing.local, [m.name for m in listing.machines]), (None, ["m1 (Herdr machine)"]))
+        self.assertIsNone(self.local(MUX_BACKEND="tmux"))
         # The list follows it: this machine's config, with no MUX_BACKEND or pane.
         config.write_text('backend = "herdr"\n')
-        del os.environ["MUX_BACKEND"]
         self.both()
         self.assertEqual(machine_list.saved_machines().machines[0].name, "box")
         # No choice: no source is this machine's, so every entry names its source; the shared target is kept once,
@@ -240,6 +251,55 @@ class MachineListTests(Fakes):
         listing = machine_list.saved_machines()
         self.assertEqual((listing.machines, listing.errors, listing.missing), ([], {}, {"rex", "herdr"}))
         self.assertEqual(listing.kinds(), "Herdr machine or Rex host")  # both named, this machine's first
+
+
+class RegistryTests(Fakes):
+    """forge reads the machine registry, `mux hosts --json`, and nothing else: a fake mux and no rex or herdr."""
+
+    def registry(self, document: object, code: int = 0, err: str = "") -> None:
+        self.write_fake("mux")
+        (self.base / "mux.out").write_text(document if isinstance(document, str) else json.dumps(document))
+        (self.base / "mux.code").write_text(str(code))
+        (self.base / "mux.err").write_text(err)
+
+    def test_the_list_is_the_registry_mux_prints(self) -> None:
+        self.registry({"schema": 1, "backend": "rex", "listings": {
+            "rex": {"command": "rex hosts", "status": "listed", "error": None},
+            "herdr": {"command": "herdr machine list", "status": "listed", "error": None}}, "hosts": [
+            {"backend": "rex", "name": "box3", "id": "host:01", "enabled": True, "ssh_target": "me@box3",
+             "unusable": None},
+            {"backend": "rex", "name": "tailnet", "id": None, "enabled": False, "ssh_target": None,
+             "unusable": "no ssh:// endpoint to drive it over SSH (endpoints: tailnet.example)"},
+            {"backend": "herdr", "name": "box2", "id": "m1", "enabled": True, "ssh_target": "me@box2",
+             "unusable": None}]})
+        with mock.patch.object(machine_list, "LIST_TIMEOUT_S", 12):
+            listing = machine_list.saved_machines()
+        self.assertEqual(self.calls()[:1], ["mux hosts --json --timeout=12"])
+        self.assertEqual(self.summary(listing), [
+            ("box3", "rex", "me@box3", True, None, None),  # Rex is this machine's backend: plain labels, first
+            ("tailnet", "rex", None, False, None, "no ssh:// endpoint to drive it over SSH (endpoints: tailnet.example)"),
+            ("box2 (Herdr machine)", "herdr", "me@box2", True, "m1", None)])
+        self.assertEqual((listing.local, listing.errors, listing.missing), ("rex", {}, set()))
+        self.assertFalse(any(call.startswith(("rex", "herdr")) for call in self.calls()))
+
+    def test_a_listing_mux_reports_missing_or_failed_is_that_sources_only(self) -> None:
+        self.registry({"schema": 1, "backend": None, "listings": {
+            "rex": {"command": "rex hosts", "status": "missing", "error": "rex not found (PATH, Rex.app)"},
+            "herdr": {"command": "herdr machine list", "status": "failed",
+                      "error": "herdr machine list failed: boom"}}, "hosts": []}, code=1)
+        listing = machine_list.saved_machines()
+        self.assertEqual((listing.machines, listing.errors, listing.missing),
+                         ([], {"herdr": "herdr machine list failed: boom"}, {"rex"}))
+
+    def test_no_usable_registry_is_one_error_and_no_machine(self) -> None:
+        (self.bin / "mux").unlink()
+        listing = machine_list.saved_machines()
+        self.assertEqual(listing.machines, [])
+        self.assertIn("mux not found", listing.errors.get("mux", ""))
+        self.registry("", code=2, err="usage: mux backend [--json]\n")  # a mux without `hosts`
+        self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: usage: mux backend [--json]"})
+        self.registry({"schema": 2, "listings": {}, "hosts": []})
+        self.assertEqual(machine_list.saved_machines().errors, {"mux": "mux hosts failed: unexpected JSON"})
 
 
 if __name__ == "__main__":

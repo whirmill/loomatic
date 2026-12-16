@@ -2,31 +2,30 @@
 (when it has one).
 
 The list forge-task finish (forge/machines.py) runs on. It lives in this skill because forge-task is installed
-on its own and must stay self-contained. Standard library only, and no
-import from the rest of forge.
+on its own and must stay self-contained. Standard library only, and no import from the rest of forge.
 
-- Rex hosts: `rex hosts --json --autostart=false` (never starts a Rex server). Only an `ssh://` endpoint
-  can be driven over SSH; a host without one (tailnet or socket only) is listed as skipped with the reason.
-  The `home` entry is where the list comes from, not a saved host, and is not listed.
-- Herdr machines: `herdr machine list --json`, the rows with an SSH target.
-- This machine's backend (local_backend: MUX_BACKEND, else a Herdr pane, else a Rex terminal, else `backend` in
-  ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml, as `mux backend` picks it) is listed first, and its entries are
-  named by their label alone; the other source's entries name it. With no choice (there is no built-in backend)
-  neither source comes first by preference: every entry names its source.
+- The machines come from the machine registry, `mux hosts --json --timeout=S` (docs/mux.md, Machine registry;
+  forge declares `uses = ["mux"]`): mux lists the Rex hosts (`rex hosts`, never starting a Rex server; a host without
+  an `ssh://` endpoint comes with `ssh_target` null and the reason, and is listed as skipped) and the Herdr machines
+  (`herdr machine list`, the rows with an SSH target), and names this machine's backend (`backend`, as `mux backend`
+  picks it; null with no choice or an invalid one).
+- This machine's backend is listed first, and its entries are named by their label alone; the other source's
+  entries name it. With no choice (there is no built-in backend) neither source comes first by preference: every
+  entry names its source.
 - Both: one entry per SSH target (resolved with `ssh -G`, which never connects); the entry of this machine's
   backend wins and records the other source (`also`, and the Herdr id when Herdr saved it). With no choice the
   entry is kept in BACKENDS order (`local` None).
-- A missing CLI (or the rex shim's exit 127: no Rex.app) lists nothing from that source, silently; a
-  failing one is an error for that source and the other source is still listed.
-- Bounded: both listings run in parallel (LIST_TIMEOUT_S each), then the ssh -G lookups (RESOLVE_TIMEOUT_S).
+- A missing CLI (mux's `missing` status) lists nothing from that source, silently; a failing one (`failed`) is an
+  error for that source and the other source is still listed. No usable registry at all (mux missing, failing or
+  hung) is one error and no machine.
+- Bounded: mux runs both listings in parallel (LIST_TIMEOUT_S each), this waits LIST_TIMEOUT_S plus MUX_MARGIN_S for
+  it; then the ssh -G lookups (RESOLVE_TIMEOUT_S).
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
-import tomllib
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -34,37 +33,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 LIST_TIMEOUT_S = float(os.environ.get("MACHINE_LIST_TIMEOUT_S") or 30)
+MUX_MARGIN_S = 15  # mux's own start and its two parallel listings' bookkeeping, beyond one listing's bound
 RESOLVE_TIMEOUT_S = 10
-REX_LIST = ["rex", "hosts", "--json", "--autostart=false", "--timeout=10s"]
-HERDR_LIST = ["herdr", "machine", "list", "--json"]
+MUX_HOSTS = ["mux", "hosts", "--json"]
 # The source's name in output lines, one entry and several.
 KIND = {"rex": "Rex host", "herdr": "Herdr machine"}
 LISTING = {"rex": "rex hosts", "herdr": "herdr machine list"}
 BACKENDS = ("rex", "herdr")  # a fixed listing order, never a preference
-
-
-def local_backend(env: Mapping[str, str] | None = None) -> tuple[str | None, str | None]:
-    """(backend, how it was chosen) for this machine, in mux_dispatch.select_backend's order; (None, None) when
-    nothing chooses one (there is no built-in backend). Never raises: an invalid value counts as no choice
-    (`mux backend` reports it)."""
-    env = os.environ if env is None else env
-    explicit = env.get("MUX_BACKEND", "").strip()
-    if explicit in BACKENDS:
-        return explicit, "MUX_BACKEND"
-    if env.get("HERDR_ENV") == "1":
-        return "herdr", "a Herdr pane"
-    if env.get("REX_BLOCK"):
-        return "rex", "a Rex terminal"
-    base = env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")
-    path = os.path.join(base, "mux", "config.toml")
-    try:
-        with open(path, "rb") as handle:
-            value = tomllib.load(handle).get("backend")
-    except (OSError, ValueError):
-        value = None
-    if value in BACKENDS:
-        return value, path
-    return None, None
 
 
 @dataclass(frozen=True)
@@ -109,92 +84,41 @@ class MachineList:
         return ", ".join(present or [LISTING[source] for source in self.order()])
 
 
-def usable_target(target: object) -> str | None:
-    """target when ssh can take it as its destination argument: no option-like or blank value."""
-    if not isinstance(target, str):
-        return None
-    target = target.strip()
-    return target if target and not target.startswith("-") and not re.search(r"\s", target) else None
-
-
-def ssh_target(endpoint: str) -> str | None:
-    """`user@host` for ssh://user@host, the URI itself when it has a port (ssh accepts it); else None."""
-    if not endpoint.lower().startswith("ssh://"):
-        return None
-    try:
-        parts = urlsplit(endpoint)
-        port = parts.port
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return usable_target(f"ssh://{parts.netloc}" if port else parts.netloc)
-
-
-def listed(argv: list[str], source: str) -> tuple[Any, str | None, bool]:
-    """(parsed JSON, error, missing) of one listing command, bounded."""
+def registry(env: Mapping[str, str] | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    """(the `mux hosts --json` document, None) or (None, why there is none); bounded, never raises."""
+    argv = [*MUX_HOSTS, f"--timeout={LIST_TIMEOUT_S:g}"]
     try:
         result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                timeout=LIST_TIMEOUT_S)
+                                timeout=LIST_TIMEOUT_S + MUX_MARGIN_S, env=None if env is None else dict(env))
     except FileNotFoundError:
-        return None, None, True
+        return None, ("cannot list the saved machines: mux not found (forge-task reads them from `mux hosts --json`: "
+                      "sync the mux component)")
     except subprocess.TimeoutExpired:
-        return None, f"cannot list the saved {KIND[source]}s: {LISTING[source]} timed out after {LIST_TIMEOUT_S:g} s", False
+        return None, f"cannot list the saved machines: mux hosts timed out after {LIST_TIMEOUT_S + MUX_MARGIN_S:g} s"
     except (OSError, subprocess.SubprocessError) as error:
-        return None, f"cannot list the saved {KIND[source]}s: {error}", False
-    if source == "rex" and result.returncode == 127:
-        return None, None, True  # the managed rex shim without Rex.app
+        return None, f"cannot list the saved machines: {error}"
     detail = " ".join(result.stderr.split())[:200]
-    if result.returncode != 0:
-        return None, f"{LISTING[source]} failed: {detail or f'exit {result.returncode}'}", False
     try:
-        return json.loads(result.stdout or ("{}" if source == "rex" else "[]")), None, False
+        data = json.loads(result.stdout)
     except ValueError:
-        return None, f"{LISTING[source]} failed: its output is not JSON", False
+        return None, f"mux hosts failed: {detail or f'exit {result.returncode}'}"
+    if (not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("listings"), dict)
+            or not isinstance(data.get("hosts"), list)):
+        return None, "mux hosts failed: unexpected JSON"
+    return data, None
 
 
-def herdr_machines(data: Any) -> list[SavedMachine] | None:
-    if not isinstance(data, list):
-        return None
+def source_machines(data: Mapping[str, Any], source: str) -> list[SavedMachine]:
+    """The registry's hosts of one source, in its order."""
     machines = []
-    for row in data:
-        if not isinstance(row, dict) or not row.get("target"):
+    for host in data["hosts"]:
+        if not isinstance(host, dict) or host.get("backend") != source or not host.get("name"):
             continue
-        label = str(row.get("label") or row.get("id") or row["target"])
-        target = usable_target(row["target"])
-        herdr_id = str(row["id"]) if row.get("id") is not None else None
-        machines.append(SavedMachine(label, "herdr", target, bool(row.get("enabled", True)), herdr_id,
-                                     None if target else "its SSH target is not usable"))
-    return machines
-
-
-def rex_hosts(data: Any) -> list[SavedMachine] | None:
-    """The `hosts` of `rex hosts --json`. Rex 1.0.1 nests each host: {"home": ..., "hosts": [{"host": {"id",
-    "label", "endpoints": [...], ...}, "from": "home", "held": false}, ...]}; a flat row ({"label",
-    "endpoints"}) is read too."""
-    if not isinstance(data, dict):
-        return None
-    rows = data.get("hosts")
-    if rows is None:
-        return []
-    if not isinstance(rows, list):
-        return None
-    machines = []
-    for outer in rows:
-        if not isinstance(outer, dict):
-            continue
-        row = outer["host"] if isinstance(outer.get("host"), dict) else outer
-        if outer.get("this_machine") is True or row.get("this_machine") is True or not row.get("label"):
-            continue
-        endpoints = row.get("endpoints")
-        endpoints = [item for item in endpoints if isinstance(item, str)] if isinstance(endpoints, list) else []
-        target = next((found for found in map(ssh_target, endpoints) if found), None)
-        enabled = bool(row.get("enabled", not row.get("disabled", False)))
-        skipped = None
-        if not target:
-            shown = ", ".join(endpoints)[:200] or "none"
-            skipped = f"no ssh:// endpoint to drive it over SSH (endpoints: {shown})"
-        machines.append(SavedMachine(str(row["label"]), "rex", target, enabled, skipped=skipped))
+        target = host.get("ssh_target") if isinstance(host.get("ssh_target"), str) else None
+        herdr_id = str(host["id"]) if source == "herdr" and host.get("id") is not None else None
+        skipped = None if target else str(host.get("unusable") or "no SSH target")
+        machines.append(SavedMachine(str(host["name"]), source, target, host.get("enabled") is not False, herdr_id,
+                                     skipped))
     return machines
 
 
@@ -240,26 +164,24 @@ def merged(first: list[SavedMachine], then: list[SavedMachine]) -> list[SavedMac
 
 
 def saved_machines(env: Mapping[str, str] | None = None) -> MachineList:
-    """Every saved machine, this machine's backend (local_backend) first when it has one; never raises."""
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        rex_job = pool.submit(listed, REX_LIST, "rex")
-        herdr_job = pool.submit(listed, HERDR_LIST, "herdr")
-        results = {"rex": rex_job.result(), "herdr": herdr_job.result()}
-    local = local_backend(env)[0]
+    """Every saved machine (the machine registry, `mux hosts --json`), this machine's backend first when it has one;
+    never raises. env: the environment mux runs with (default this process's)."""
+    data, error = registry(env)
+    if data is None:
+        return MachineList(errors={"mux": error or "mux hosts failed"})
+    local = data.get("backend") if data.get("backend") in BACKENDS else None
     out = MachineList(local=local)
     found: dict[str, list[SavedMachine]] = {}
-    for source, parse in (("rex", rex_hosts), ("herdr", herdr_machines)):
-        data, error, missing = results[source]
-        if missing:
+    for source in BACKENDS:
+        listing = data["listings"].get(source)
+        status = listing.get("status") if isinstance(listing, dict) else None
+        if status == "missing":
             out.missing.add(source)
-        elif error:
-            out.errors[source] = error
+        elif status == "listed":
+            found[source] = [replace(machine, local=local) for machine in source_machines(data, source)]
         else:
-            machines = parse(data)
-            if machines is None:
-                out.errors[source] = f"{LISTING[source]} failed: unexpected JSON"
-            else:
-                found[source] = [replace(machine, local=local) for machine in machines]
+            reason = listing.get("error") if isinstance(listing, dict) else None
+            out.errors[source] = str(reason or f"{LISTING[source]} failed: not in the mux hosts output")
     first, then = out.order()
     out.machines = merged(found.get(first, []), found.get(then, []))
     return out

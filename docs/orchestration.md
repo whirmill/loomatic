@@ -592,21 +592,23 @@ clones, worktrees, authority and memory.
 ### The saved machine list: Rex hosts and Herdr machines
 
 `forge-task finish` reads the saved machines afresh on every run from one list, `tools/forge/lib/forge/machine_list.py` (installed in the
-skill because forge-task is installed on its own), this machine's backend first (as `mux backend` picks it,
+skill because forge-task is installed on its own), built from the [machine registry](mux.md#machine-registry),
+`mux hosts --json`, this machine's backend first (the registry's `backend`, as `mux backend` picks it,
 [backend choice](mux.md#backend-choice); with none chosen, neither comes first and both are judged alike):
 
-- Rex hosts (`rex hosts --json --autostart=false --timeout=10s`; it never starts a Rex server). A host is driven over
-  SSH through its first `ssh://` endpoint (`rex hosts add LABEL ssh://user@host`); a host with none is listed as
-  skipped with its endpoints. The `home` entry is where the list comes from, so it is not listed.
-- Herdr machines (`herdr machine list --json`, the rows with a target).
+- Rex hosts (`rex hosts`; it never starts a Rex server). A host is driven over SSH through its first `ssh://` endpoint
+  (`rex hosts add LABEL ssh://user@host`); a host with none is listed as skipped with its endpoints. The `home` entry
+  is where the list comes from, so it is not listed.
+- Herdr machines (`herdr machine list`, the rows with a target).
 - One entry per SSH target, as `ssh -G` resolves it without connecting: the entry of this machine's backend wins and
   records the other source.
 - Entries of the other backend name their source (`Machine  box2 (Rex host): …`); this machine's backend's keep their
   plain label; with no choice every entry names its source.
 - A missing CLI, or the rex shim's exit 127 (no Rex.app), lists nothing from that source. A failing or hung one (each
-  listing bounded at `MACHINE_LIST_TIMEOUT_S`, default 30 s, both in parallel) is one line for that source and the
-  other is still listed. Disabled entries stay disabled (`enabled: false` in Herdr, `enabled: false` or
-  `disabled: true` on a Rex host).
+  listing bounded at `MACHINE_LIST_TIMEOUT_S`, default 30 s, both in parallel; finish passes it as `mux hosts
+  --timeout`) is one line for that source and the other is still listed. No usable registry (`mux` missing, failing
+  or hung) is one `Machines skipped (...)` line. Disabled entries stay disabled (`enabled: false` in Herdr,
+  `enabled: false` or `disabled: true` on a Rex host).
 - `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine`
   and `mux-service --machine` (`herdr-service`) on Herdr, a Rex host on Rex ([lane on Rex](mux.md#lane-on-rex)).
 
