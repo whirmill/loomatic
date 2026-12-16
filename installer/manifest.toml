@@ -22,6 +22,9 @@ full = ["git", "zsh"]
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
 # one still works, with a deprecation line; any other unknown name fails closed. One line per key, kept sorted.
+# nvm maps to pi, the component that needed it most: no component is Node alone (mise's node comes with pi, nvim,
+# lsp-extra and browser-debug), so a selection naming nvm without pi (`--components zsh,git --dependencies nvm`) gets
+# the whole pi harness, which its deprecation line names; full and base bring Node through nvim instead.
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]

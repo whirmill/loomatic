@@ -873,7 +873,10 @@ their remaining dependencies and the `agent-shell`, `herdr`, `nvim` and `toolkit
 
 Node's former names (#171, F7): `nvm` selects the `pi` component (its Node is mise's `node` now, which `pi`, `nvim`,
 `lsp-extra` and `browser-debug` bring), `pi-coding-agent` the `pi` component, `playwright-cli` the `browser-debug`
-component (which a home that recorded it keeps) and `curl` the `nvim` component.
+component (which a home that recorded it keeps) and `curl` the `nvim` component. No component is Node alone, so
+`nvm` keeps mapping to `pi`, its main former user: a selection naming `nvm` without `pi` (a pinned machine's
+`--components zsh,git --dependencies nvm`) gets the whole Pi harness, as its deprecation line says; drop `nvm` there,
+or name `nvim`, `lsp-extra` or `browser-debug` for Node without Pi. `full` and `base` bring Node through `nvim`.
 
 Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
 dependency, an alias nor a retired name still fails closed. `preview` shows the components a retired name selects.
