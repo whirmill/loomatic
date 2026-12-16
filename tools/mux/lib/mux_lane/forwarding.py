@@ -642,6 +642,13 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
     done: Queue = Queue()
     running: dict[str, subprocess.Popen] = {}
     lock = threading.Lock()
+    ending: list[str] = []  # the first group's label, once its outcome ends the others
+
+    def end(proc: subprocess.Popen) -> None:
+        with contextlib.suppress(OSError):
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
+            proc.terminate()
 
     def one(label: str, target: Target, group: list[str], expect: dict) -> None:
         argv = ["watch", *group, "--foreground", "--timeout-min", f"{minutes:g}", *coalesce.split()]
@@ -650,6 +657,9 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         def started(proc: subprocess.Popen) -> None:
             with lock:
                 running[label] = proc
+                late = bool(ending) and ending[0] != label
+            if late:  # spawned after the first outcome: ended at once, never left to run out its timeout
+                end(proc)
         try:
             answer = call(target, command, timeout=minutes * 60 + WAIT_SLACK_S, relay=False, started=started)
         except LaneError as error:
@@ -661,12 +671,10 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         threading.Thread(target=one, args=(label, target, group, expect), daemon=True).start()
     finished = [done.get()]
     with lock:
+        ending.append(finished[0][0])
         others = [proc for label, proc in running.items() if label != finished[0][0]]
     for proc in others:
-        with contextlib.suppress(OSError):
-            if proc.stdin and not proc.stdin.closed:
-                proc.stdin.close()
-            proc.terminate()
+        end(proc)
     deadline = time.monotonic() + 10
     while len(finished) < len(groups) and time.monotonic() < deadline:
         with contextlib.suppress(Exception):

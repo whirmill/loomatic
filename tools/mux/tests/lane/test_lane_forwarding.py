@@ -572,6 +572,43 @@ class ForwardedWaitTests(ForwardTestCase):
         wait.wait(timeout=20)
 
 
+class FanOutWatchTests(unittest.TestCase):
+    """fan_out_watch in process, each group's forwarded call stubbed: the order its groups spawn in is the test's."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+        (self.state / "lane").mkdir()
+        (self.state / "lane/fix-x.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p2",
+                                                                    "backend": "herdr", "target": "me@box"}))
+
+    def test_a_group_spawned_after_the_first_outcome_is_ended_at_once(self) -> None:
+        from unittest.mock import patch
+
+        from mux_lane import forwarding
+        spawned: list[subprocess.Popen] = []
+
+        def call(target, command, *, timeout, relay, started=None):
+            if target.local:  # here-x: its outcome at once
+                return forwarding.Answer(0, "lane watch: here-x: RESULT: done\n", {"code": 0, "cursors": {}})
+            time.sleep(0.5)  # box2's group spawns its child only after that outcome
+            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.PIPE)
+            spawned.append(proc)
+            self.addCleanup(proc.kill)
+            started(proc)
+            proc.wait(timeout=timeout)
+            return forwarding.Answer(proc.returncode, "", None)
+
+        began = time.monotonic()
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}), patch.object(forwarding, "call", call):
+            message, code, _ = forwarding.fan_out_watch(["fix-x", "here-x"], 1.0, "--coalesce-s 0")
+        self.assertLess(time.monotonic() - began, 5, "the late group ran on until the drain deadline")
+        self.assertEqual((code, message), (0, "lane watch: here-x: RESULT: done"))
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].poll(), "box2's late child still runs")
+
+
 class ForwardedRouteTests(ForwardTestCase):
     """Role resolution here; billing, login and trust there, under the rules the plan names."""
 
