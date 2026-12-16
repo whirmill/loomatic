@@ -83,8 +83,8 @@ python3 installer/sync.py install --yes --skip-dependency-install   # files only
 
 Choose components with `--components` and dependencies with `--dependencies`
 (`none` skips them). Conflicting files are backed up under
-`~/.local/state/loomatic/backups/` before they are replaced (see Legacy cleanup in
-the bootstrap reference for what an old home may still hold). The bootstrap never
+`~/.local/state/loomatic/backups/` before they are replaced (see [docs/cleanup.md](docs/cleanup.md)
+for what an old home may still hold). The bootstrap never
 logs in, buys usage or runs paid prompts: harness logins stay yours.
 Read the [bootstrap reference](docs/bootstrap.md) for the full component list,
 install behaviour and pins, and the platform runbooks
@@ -181,6 +181,7 @@ the default branch after each promotion. Details:
 | [principles.md](docs/principles.md) | the principles behind the setup: what, why, what was rejected, where each is enforced |
 | [bootstrap.md](docs/bootstrap.md) | commands, preview, install behaviour, components, dependencies, harness pins, [package sources](docs/bootstrap.md#package-sources) (the stage 8 inventory and bootstrap order), Git and SSH, validation, shell notes |
 | [repository-map.md](docs/repository-map.md) | layout, bootstrap flow, where each concern lives |
+| [cleanup.md](docs/cleanup.md) | what an earlier sync or a retired component may have left in a home, each with its removal command |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
 | [orchestration.md](docs/orchestration.md) with [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, lane start/wait/result mechanics, lanes on other machines, role routing |

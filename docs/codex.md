@@ -83,9 +83,8 @@ Bootstrap syncs only repo-managed files into `~/.codex` as real files:
 
 The former inactive `experimental.config.toml` profile and the
 `mcp-census.md` / `mcp-census.json` files (rendered from the retired
-`mcp-selection.toml`) are no longer installed: the sync moves an exact copy of the
-last managed version into the run's backup directory and keeps an edited one,
-logging "Preserving modified retired path ..." (`installer/legacy/retired-paths.json`).
+`mcp-selection.toml`) are no longer installed; a copy an earlier sync left is removed by hand
+([cleanup.md](cleanup.md)).
 
 Auth, sessions, logs, caches, SQLite state, history, approvals, project trust,
 `config.local.toml` and `skills/.system` are never touched. Old repo-backed
@@ -157,9 +156,8 @@ Worktrees follow the shared [Worktrunk policy](orchestration.md#worktrunk):
 `wt` only, `<type>/<slug>` branches, template paths; Codex Desktop worktrees are
 not used for repository work. The `worktrunk` component adds activity-marker
 hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
-`orchestration` component drops the retired lane authority guard's PreToolUse
-group there, in every form a sync wrote
-([lane authority](orchestration.md#lane-authority)), keeping every other hook. It adds a
+`orchestration` component keeps every other hook there (the retired lane authority guard's PreToolUse group is
+removed by hand: [cleanup.md](cleanup.md); [lane authority](orchestration.md#lane-authority)). It adds a
 SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the
@@ -217,10 +215,8 @@ bootstrap backup, an edited copy kept (and still listed, so each sync reports it
 
 The former dormant catalog (vendored and install-time fetched third-party skills,
 bundles, promotion and the clean-room and project-skill helpers) is removed.
-Bootstrap retires an installed `~/.codex/skill-catalog/`: it removes only the
-entries its receipt (`.dotfiles-managed.json`, the name it had when the catalog was retired, before
-the project became Loomatic) lists, then the receipt, and the
-directory once empty; anything else there stays and is reported. Third-party skills that are still wanted come from
+An installed `~/.codex/skill-catalog/` is removed by hand since stage 8c (#171): the entries its receipt
+(`.dotfiles-managed.json`) lists, then the receipt, and the directory once empty ([cleanup.md](cleanup.md)). Third-party skills that are still wanted come from
 their upstream project, a plugin or a native connector.
 
 The rendered `config.toml` disables ambient copies of the project-scoped service

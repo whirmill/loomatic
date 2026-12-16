@@ -47,8 +47,8 @@ before `agent-memory install`, in disabled repositories or on any failure.
   The hook commands name only that link, with no fallback, and fail with one
   line naming the fix without it, and so do the launchers and the extension.
   Sync replaces the former
-  bare-`python3` hook groups and those on the former link, so Codex asks once
-  more.
+  bare-`python3` hook groups, so Codex asks once more; those on the former link
+  are removed by hand (docs/cleanup.md).
 
 Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native

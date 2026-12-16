@@ -279,8 +279,8 @@ database.
 the former install record entry or marker) first moves `~/.local/state/colab-qwen`, `~/.local/share/colab-qwen` and
 `~/.config/colab-qwen` to the `colab-llm` names, each with one atomic rename (the SSH key, records, profiles and
 permissions move as they are; nothing is copied or overwritten), then syncs as usual; `installed.json` names
-`colab-llm` and the former marker `~/.local/state/loomatic/colab-qwen.installed` moves into the run's backup
-directory (retired by fingerprint). The sync stops before installing or writing anything, with a message, when
+`colab-llm`, and the former marker `~/.local/state/loomatic/colab-qwen.installed` is removed by hand
+([cleanup.md](cleanup.md)). The sync stops before installing or writing anything, with a message, when
 both a former and a new directory exist (keep one, merging by hand), when a former one is a symlink, or while the
 former state still holds a job record or a live SSH socket (stop the job and the tunnel first: `/colab stop` or
 `colab-llm stop`). The Colab CLI's own `~/.config/colab-cli` is not touched.
