@@ -23,7 +23,7 @@ INVARIANTS = (
     # orchestration and questions (principle 5)
     "`REX_BLOCK`", "`HERDR_ENV=1`", "load the orchestration skill", "No native subagents", "custom schedulers",
     "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)", "never broadens authority", "falls back or adds a paid run automatically",
-    "except `lane start --role` to a subscription fallback", "always reported",
+    "except `lane start --role` to a fallback route the user declared, metered only when listed", "always reported",
     "Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
     # tested changes and cross-vendor review (principle 13)
     "Execute coherent work directly.", "a test that fails without them, named in the PR",

@@ -80,7 +80,7 @@ and the cross-vendor review, quota and failure rules in [orchestration-routing.m
   with explicit workspace, cwd and no focus; never type into a user's live session. `lane start` does the placement
   and the start in one command and starts the root in full access, directly in its task worktree, so it never stops
   for a person ([start](orchestration-coordination.md#start-close-status-and-read)). Scope still comes from the
-  assignment: no paid smoke prompts, login automation, fallback route beyond a role's declared one
+  assignment: no paid smoke prompts, login automation, fallback route beyond a role's declared chain
   ([routing](orchestration-routing.md)) or trust automation beyond the workspace trust rule.
 - Lanes cannot collide or act outside their role: unique names, no orchestration from a lane
   ([promoting](#promoting-a-lane-to-coordinator)), a load and lane-budget check before each start, every multiplexer
@@ -460,9 +460,9 @@ below the root) and never broadens authority
   routing table like any role. Without that route (or without a table) it
   starts on explicit `--kind`, `--model` and `--effort`, all three (an empty or
   blank one counts as missing, refused naming the flag), with no
-  fallback: the role is the coordinator's, the harness your choice; with the route an
+  route chain: the role is the coordinator's, the harness your choice; with the route an
   explicit `--kind` must still be the route's. A quota failure of such a lane
-  never suggests `--fallback`: its recovery says to close it and start the work
+  never suggests a restart: its recovery says to close it and start the work
   on another route, or wait for the reset. Its start record (on the lane's machine with `--machine`)
   holds `role = "coordinator"`, `orchestrate = true` and its depth (`depth = 1`
   from a root); every other lane holds its depth and no `orchestrate`. Brief it like

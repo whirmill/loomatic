@@ -2,7 +2,8 @@
 
 > **Status:** routing by role through a machine-local table, for [root-only orchestration](orchestration.md).
 > Explicit user choices always override the table; nothing switches models, providers, or harnesses automatically
-> except `lane start --role` to a subscription fallback the user declared in the table, always reported.
+> except `lane start --role` along a route chain the user declared in the table (a metered entry only when listed),
+> always reported.
 
 Which harness, model and effort a lane runs is the user's choice, not this repository's. Each machine keeps
 its own choice in a routing table, and `lane start --role <role>` reads it, so briefs, skills and contracts
@@ -13,23 +14,23 @@ name roles and never models.
 - **Where:** `${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml`, machine-local and never committed.
   [`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml) documents it and is a neutral starting
   point (every role on its harness's default model, the Pi routes with a `<provider>/<model>` placeholder, a
-  fallback only as a commented example): copy it there and set your routes.
-- **Shape:** one `[roles.<role>]` table per role, with `kind` (`agy`, `claude`, `codex` or `pi`) and optional
-  `model` and `effort`, and at most one `[roles.<role>.fallback]` with the same keys
-  ([declared fallback](#declared-fallback-and-quota-markers)). The roles are `writer`, `review` and `ops`
-  (below).
+  route chain only as a commented example): copy it there and set your routes.
+- **Shape:** per role either one `[roles.<role>]` table, with `kind` (`agy`, `claude`, `codex` or `pi`) and optional
+  `model` and `effort`, or an ordered route chain, `[[roles.<role>.routes]]`, each entry with the same keys
+  ([route chain](#route-chain-and-quota-markers)). The roles are `writer`, `review` and `ops` (below).
 - **Use:** `lane start <name> --role <role> --cwd <repo> --wt-branch <type>/<slug>` passes the route as
   `--kind`, `--model` and `--effort` and prints `role <role>: <kind> / <model> / <effort> (from <table>)`.
-  Explicit `--model` and `--effort` win over the table and pin that route (no automatic fallback); an explicit
-  `--kind` must be the role's own (its model and effort belong to that kind).
+  Explicit `--model` and `--effort` win over the table and pin entry 1 (no walk along the chain); an explicit
+  `--kind` must be the role's own (its model and effort belong to that kind). `lane route [<role>] [--json]` shows
+  each chain read-only.
 - **Refused before anything is created:** an unknown or retired role, a missing table or entry, a key other than `kind`,
-  `model`, `effort` and one `fallback` table (an alternative, a list, a fallback of a fallback), a `pi` route
-  without a model (Pi's login check needs one) and an effort above the table's `max_effort`
-  ([billing settings](#billing-settings)), in the table or on the command line.
-- **Only the declared fallback:** a role has one route and at most one fallback the user declared. Beyond the
-  [fallback rules](#declared-fallback-and-quota-markers), a failed harness, login, model or quota fails the
-  start as it would with the same explicit flags; nothing picks another role's route, model, provider or
-  effort (see [failure](#provider-or-model-failure-stop-and-ask)).
+  `model` and `effort` in a route (an alternative, a nested route), a role mixing both shapes, an empty chain, more
+  than 6 entries or two identical ones, a `pi` route without a model (Pi's login check needs one), an unlisted
+  metered fallback entry ([billing settings](#billing-settings)) and an effort above the table's `max_effort`, in
+  the table or on the command line.
+- **Only the declared chain:** beyond the [chain rules](#route-chain-and-quota-markers), a failed harness, login,
+  model or quota fails the start as it would with the same explicit flags; nothing picks another role's route,
+  model, provider or effort (see [failure](#provider-or-model-failure-stop-and-ask)).
 - Roles without a route (a researcher, a one-off) start with explicit `--kind/--model/--effort`.
 - Always check the `model:` line `lane start` prints before running `lane brief` and `lane send`.
 
@@ -55,7 +56,7 @@ model = "<model>"
   use, an aggregator such as OpenRouter always. A `claude`, `codex` or `agy` route runs on its CLI's subscription
   login (the harness billing defaults below).
 - **One validator** (`routing.check_billing`) checks every attempted route of `lane start` before its login check:
-  the role's route, explicit `--kind/--model/--effort`, `--resume` and a declared fallback alike, and the same
+  each chain entry the walk reaches, explicit `--kind/--model/--effort` and `--resume` alike, and the same
   defaults apply without a table. Refused, with nothing created and no login run here or on another machine:
   - a Pi `--model` without `<provider>/<model>` (Pi would pick its own default: ambiguous), and a resumed Pi
     session without one (unresolvable);
@@ -64,9 +65,14 @@ model = "<model>"
   - a metered route unless `metered` allows it: `deny` refuses every one; `listed` allows only a
     `[[billing.listed]]` route started by that role from the table (the same provider with another role, model,
     an explicit `--model` or `--effort`, a resume or a start without `--role` is refused); `allow` allows them
-    all, printing a `billing:` line;
-  - a metered route with `--machine`, whatever `metered` says: until remote forwarding lands, a listed review
-    route starts on the coordinator's own machine.
+    all, printing a `billing:` line.
+
+  With `--machine` the route the walk reaches here is forwarded and checked there, against that machine's
+  `[billing]` ([machines](orchestration-machines.md)).
+- **Metered fallback entries:** a chain entry after the first that is metered must be in `[[billing.listed]]` for
+  its role, whatever `metered` says, or the table is refused when it loads (the listing is your consent to that
+  route being taken by itself; `metered = "deny"` still refuses it when a start reaches it, and stops the start).
+  `PI_SUBSCRIPTIONS` no longer limits a fallback to a subscription provider.
 - **Credit limits:** set a credit limit on every metered provider key you use (OpenRouter and other providers
   offer one per key), so a listed or allowed route cannot spend more than you decided.
 
@@ -186,7 +192,7 @@ never changes shared state.
   (`google-ai-ultra`, `openai-codex`: [Pi harness](pi-harness.md)), and otherwise runs on pay-per-use providers.
 - The coordinator and lanes on the same subscription share its quota. The first lever when a quota runs low
   is routing more small tasks to another role or harness, always as an explicit per-task choice (or a table
-  edit), never automatically; the one automatic step is a role's declared fallback at `lane start`.
+  edit), never automatically; the one automatic step is the walk along a role's declared chain at `lane start`.
 - Never enable API billing, extra usage, fast mode, Pay As You Go, or AI credits to get past a quota wall.
 
 ## Provider or model failure: stop and ask
@@ -196,8 +202,8 @@ unavailable model, or quota banner):
 
 1. **Never fall back automatically:** not to another provider for the same model, not to another harness, not
    to another model of the same vendor, not to another effort, and not to another role's route. The one
-   exception is a new `lane start --role` taking the role's
-   [declared fallback](#declared-fallback-and-quota-markers); a running lane is never moved.
+   exception is a new `lane start --role` walking the role's
+   [declared route chain](#route-chain-and-quota-markers); a running lane is never moved.
 2. **Inside a lane:** record the exact error and progress in the result file and end with
    `RESULT: BLOCKED <reason>`.
 3. **In the coordinator:** ask the user with the harness's question tool (retry after cooldown, approve an
@@ -206,43 +212,64 @@ unavailable model, or quota banner):
    [Promoting a lane to coordinator](orchestration.md#promoting-a-lane-to-coordinator); never promote
    a live lane in place.
 
-## Declared fallback and quota markers
+## Route chain and quota markers
 
-A role may declare one fallback route; the user's table entry is the standing decision that lets
-`lane start --role` take it, always reported. For example a review route on Pi with a subscription
-provider, falling back to Antigravity on its own subscription (the commented example in
-[`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml)):
+A role may declare an ordered route chain; the user's table entry is the standing decision that lets
+`lane start --role` walk it, always reported. Entry 1 is the primary, the others the declared fallbacks, in order.
+For example a review on Antigravity first, then Pi on a subscription provider, then a listed pay-per-use route
+(the commented example in [`tools/mux/routing.example.toml`](../tools/mux/routing.example.toml) is a shorter one):
 
 ```toml
-[roles.review]
+[billing]
+metered = "listed"
+
+[[billing.listed]]          # the consent for the metered entry below
+role = "review"
+provider = "<provider>"
+model = "<model>"
+
+[[roles.review.routes]]
+kind = "agy"
+model = "<model>"           # agy model IDs carry the effort
+
+[[roles.review.routes]]
 kind = "pi"
-model = "<provider>/<model>"   # a subscription provider (PI_SUBSCRIPTIONS)
+model = "google-ai-ultra/<model>"
 effort = "high"
 
-[roles.review.fallback]
-kind = "agy"
-model = "<model>"   # agy model IDs carry the effort
+[[roles.review.routes]]
+kind = "pi"
+model = "<provider>/<model>"   # metered: refused unless listed for review
+effort = "high"
 ```
 
-- **What a fallback may be:** a route like the primary (`kind`, `model`, `effort`, the same checks), one level
-  only, never identical to the primary; a Pi fallback is `<provider>/<model>` (no space) with a subscription
-  provider, `google-ai-ultra` or `openai-codex` (`PI_SUBSCRIPTIONS` in `routing.py`), and any other provider
-  (OpenRouter, Anthropic, OpenAI, the Gemini API, a `models.json` one) is refused.
-  Whether a `claude`, `codex` or `agy` fallback stays on its subscription is that CLI's own setting: keep API
-  billing, extra usage and AI credits off there.
-- **When `start` takes it:** only when the primary's login check answers that it is not logged in (Pi's
-  `pi auth check` exit 1 with JSON status `not_ready`, Claude's `loggedIn: false` or `Not logged in`, Codex's
-  `Not logged in`, agy's `You are not logged into Antigravity` or no model, each with exit 0 or 1; never a
-  missing CLI, a timeout, a signal, a usage error, a crash, a network error, Pi's invalid model or a missing
-  cwd), or when an unexpired quota marker names the primary, or with
-  `--fallback`. On `--machine` both checks run there: the fallback gets its own remote preflight. It prints
-  `FALLBACK: role <role>: <primary> -> <fallback>: <reason>` once the fallback's own login check passed, then
-  the fallback's route line, and records the
-  primary and the reason in the start record, the start event (`lane history`), `lane status` and
-  `lane result`. If the fallback fails too, the start stops with both reasons.
-- **Flags:** `--fallback` forces the declared fallback as it is (no `--kind`, `--model` or `--effort`);
-  `--no-fallback` forbids it; explicit `--model`/`--effort` pin the primary. Both flags need `--role`, exclude
-  each other and are refused with `--resume`, which never switches harness.
+- **What a chain may hold:** 1 to 6 routes (`kind`, `model`, `effort`, the same checks as one route), never two
+  identical; a role is either one `[roles.<role>]` route (a chain of one) or a chain, never both. A Pi fallback
+  entry is `<provider>/<model>` (no space); a metered one (a provider outside `PI_SUBSCRIPTIONS`: OpenRouter,
+  Anthropic, OpenAI, the Gemini API, a `models.json` one) must be in `[[billing.listed]]` for that role
+  ([billing settings](#billing-settings)). Whether a `claude`, `codex` or `agy` entry stays on its subscription is
+  that CLI's own setting: keep API billing, extra usage and AI credits off there.
+- **Transition:** the former single fallback, `[roles.<role>]` with one `[roles.<role>.fallback]`, is read for this
+  release as a chain of two, with a deprecation warning on every command that reads the table; the next stage
+  removes it. Move both routes to `[[roles.<role>.routes]]`, the primary first.
+- **The walk:** `start` takes entry 1 unless an unexpired quota marker names it or its login check answers that it
+  is not logged in (Pi's `pi auth check` exit 1 with JSON status `not_ready`, Claude's `loggedIn: false` or
+  `Not logged in`, Codex's `Not logged in`, agy's `You are not logged into Antigravity` or no model, each with exit
+  0 or 1); then entry 2, and so on. Anything else stops the start: a billing refusal (an entry is never skipped
+  for its billing), a missing CLI, a timeout, a signal, a usage error, a crash, a network error, Pi's invalid model
+  or a missing cwd; so does every entry skipped, naming each reason. On `--machine` the walk runs here and each
+  entry it reaches gets its own billing and login check there. A start on any entry but 1 prints one
+  `FALLBACK: role <role>: <entry 1> -> route <k>/<n> <route>: skipped <route> (<reason>); ...` line once that
+  entry's check passed, then the `billing:` line of a metered entry and the route line, and records `route`
+  (`index`, `of`, every skip with its reason) in the start record, the start event (`lane history`),
+  `lane status` and `lane result`.
+- **Flags:** `--route N` starts entry N as it is (no `--kind`, `--model` or `--effort`; a marker on it is only
+  warned about); `--no-fallback`, explicit `--model`/`--effort` and `--resume` pin entry 1. `--route` and
+  `--no-fallback` need `--role`, exclude each other and are refused with `--resume`, which never switches harness.
+  `--fallback` is retired and refused, naming `--route N`.
+- **`lane route [<role>] [--json]`:** read-only. Each entry with its billing verdict (subscription, metered and
+  allowed, or refused with the reason), its active quota marker and whether a start now could take it, then the
+  entry a start would take now, or why it would stop. Logins are not checked there.
 - **Quota markers:** `<state dir>/.quota/` on the coordinator's machine (`lane quota` lists them), keyed by
   kind and model (`pi/<provider>/<model>`) and valid for every machine started from that
   coordinator. Only `lane wait` and `lane watch` write one, when a lane fails and the very error that failed
@@ -260,24 +287,22 @@ model = "<model>"   # agy model IDs carry the effort
     `⎿ Usage limit reached`.
 
   Never the lane's prose or the indented lines of its tools' output (one known residual: Claude Code shows a tool
-  result's first line after the same `⎿`, so a tool whose first output line is exactly Claude's text, on the last
-  lines of a settled screen, sets a marker; the lane is FAILED anyway, the marker only sends the next `--role`
-  start to the declared fallback with a `FALLBACK:` line, and `lane quota clear claude` lifts it:
+  result's first line after the same `⎿`, so a tool whose first output line starts with Claude's text, on the last
+  lines of a settled screen, sets a marker; the lane is FAILED anyway, the marker only moves the next `--role`
+  start past that route along the declared chain with a `FALLBACK:` line, and `lane quota clear claude` lifts it:
   [principles](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)), never a per-minute or
   per-second limit (a throttle), never by `lane status`; a Pi lane started without `--model` sets none (no role's
   route names it). A marker holds until the reset time
   the message gives (`Resets in 5h 18m`, `Resets in 34h46m5s`, `Try again in ~42 min`), exactly, within
   5 min..35 days; without one, for its class: `window` 5 h (`LANE_QUOTA_HOURS` sets it), `monthly` 24 h,
   `credit` until `lane quota clear` (topping a key up is yours). It records where it came from (`wait` or
-  `watch`, `structured` or `screen`) and the exact line, which `lane quota` lists. A declared fallback with its
-  own unexpired marker is skipped too: the start stops with both reasons (`--fallback` starts it anyway, with a
-  warning). Herdr's Pi reports no structured error: there, and for any other case,
+  `watch`, `structured` or `screen`) and the exact line, which `lane quota` lists. Every entry of a chain is
+  skipped on its own unexpired marker (`--route N` starts a marked entry anyway, with a warning). Herdr's Pi reports no structured error: there, and for any other case,
   `lane quota mark <role|key> [--hours N | --until <ISO time> | --until-cleared]` sets one by hand (`--hours` up
   to 840, 35 days) and `lane quota clear [<role|key>]` lifts it.
 - **Recovery, never automatic:** the failed wait or watch prints it: `lane close <name>` (a FAILED lane is
-  settled: no `--force`), then
-  `lane start <name> --role <role> --fallback --cwd <its worktree>` with its `--machine`, then
-  `lane send <name> --until-file <its result file> '<its kickoff prompt>'`, which resends the brief it already
-  has. Later starts of that role take the fallback by themselves while the marker holds. A lane that already
-  ran on its role's fallback, or whose role declares none, gets no such steps: there is no other declared
-  route, so the outcome says so and the next route is the coordinator's choice.
+  settled: no `--force`), then `lane start <name> --role <role> --cwd <its worktree>` with its `--machine` (its
+  walk skips the marked route), then `lane send <name> --until-file <its result file> '<its kickoff prompt>'`,
+  which resends the brief it already has. Later starts of that role skip the marked route by themselves while the
+  marker holds. A lane that ran on its chain's last entry, or whose role declares one route, gets no such steps:
+  there is no further declared route, so the outcome says so and the next route is the coordinator's choice.
