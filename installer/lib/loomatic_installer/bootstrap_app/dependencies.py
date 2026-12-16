@@ -5,13 +5,10 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
-import bootstrap_downloads  # called through the module: one patch point for tests
 from runner import BootstrapError, RunResult, shlex_quote
-from bootstrap_sync import atomic_write_bytes
 
 from .core import parse_version, version_at_least
 
@@ -25,16 +22,6 @@ SELF_SUDO_INSTALLERS = frozenset({"yay", "paru"})
 
 def needs_sudo(command: list[str] | None) -> bool:
     return bool(command) and Path(command[0]).name in {"sudo", *SELF_SUDO_INSTALLERS}
-
-
-def package_list(installer_config: dict[str, Any]) -> list[str] | None:
-    """The packages of a package-manager installer ("package", "package-list"), or None for any other method."""
-    method = installer_config.get("method")
-    if method == "package":
-        return [str(installer_config["package"])]
-    if method == "package-list":
-        return [str(package) for package in installer_config["packages"]]
-    return None
 
 
 def stdin_is_terminal() -> bool:
@@ -107,26 +94,6 @@ class DependenciesMixin:
         self.runner.log(f"PENDING (needs sudo in an interactive run): {commands}{also}. Everything else is synced; "
                         f"the install record does not count them as installed. Run in a terminal: {rerun}")
 
-    def install_gh_local(self, installer_config: dict[str, Any]) -> None:
-        version = str(installer_config["version"])
-        url = self.download_url_for_host(installer_config)
-        install_dir = self.home / ".local/bin"
-        self.ensure_directory(install_dir)
-
-        if self.runner.dry_run:
-            self.runner.log(f"Would install verified gh {version} to {install_dir / 'gh'}")
-            return
-
-        with tempfile.TemporaryDirectory(prefix="bootstrap-gh-") as tempdir_str:
-            tempdir = Path(tempdir_str)
-            bootstrap_downloads.extract_archive(bootstrap_downloads.fetch(url, sha256=self.manifest_digest_for_url(url)), tempdir, suffix=url)
-            candidates = [path for path in tempdir.rglob("gh") if path.is_file()]
-            if len(candidates) != 1:
-                raise BootstrapError(f"Verified gh archive must contain exactly one gh binary, found {len(candidates)}")
-            gh_binary = candidates[0]
-            # One rename over the old copy: gh is never a truncated executable.
-            atomic_write_bytes(install_dir / "gh", gh_binary.read_bytes(), mode=0o755)
-
     def dependency_command_check_passes(self, config: dict[str, Any]) -> bool:
         version_command = config.get("version_command")
         verify_command = version_command or config.get("verify_command")
@@ -170,17 +137,6 @@ class DependenciesMixin:
         except ValueError:
             return False
 
-    def fallback_dependency_installer(self, config: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
-        fallback = config.get("fallback_installer")
-        if isinstance(fallback, dict):
-            fallback = fallback.get(self.platform.key) or fallback.get("default")
-        if not fallback:
-            return None
-        installer_config = config.get("installers", {}).get(fallback)
-        if not installer_config:
-            raise BootstrapError(f"Configured fallback installer does not exist: {fallback}")
-        return str(fallback), dict(installer_config)
-
     def cask_without_homebrew(self, name: str, installer_config: dict[str, Any]) -> bool:
         """A brew-cask installer with a `without_homebrew` hint, on a Mac without Homebrew: log how to install the
         app by hand and skip it instead of failing the install (rex-app, a default component's app). A cask
@@ -222,9 +178,6 @@ class DependenciesMixin:
                 sha256=installer_config["sha256"],
             )
             return
-        if method == "gh-release":
-            self.install_gh_local(installer_config)
-            return
         if method == "download-binary":
             self.install_downloaded_binary(
                 url=self.download_url_for_host(installer_config),
@@ -248,7 +201,6 @@ class DependenciesMixin:
                 binary_path=str(binary_path),
                 command=installer_config["command"],
                 ignore_detected_command=bool(installer_config.get("ignore_detected_command")),
-                raw_binary=bool(installer_config.get("raw_binary")),
                 exact=bool(self.dependencies.get(name, {}).get("pinned_version")),
             )
             return
@@ -258,67 +210,7 @@ class DependenciesMixin:
             self.install_npm_global(packages, managed=config if config.get("managed_only") else None,
                                     before=installer_config.get("before"))
             return
-        if method == "uv-tool":
-            config = self.dependencies.get(name, {})
-            if config.get("managed_only"):
-                # uv --force would overwrite a foreign ~/.local/bin copy; keep it in the backup.
-                self.backup_unmanaged_commands(config)
-            uv = self.home / ".local/bin/uv"
-            executable = str(uv) if uv.is_file() else shutil.which("uv") or "uv"
-            exclude_newer = installer_config.get("exclude_newer")
-            self.runner.run([
-                "env", f"UV_TOOL_BIN_DIR={self.home / '.local/bin'}",
-                f"UV_TOOL_DIR={self.home / '.local/share/uv/tools'}", executable,
-                "tool", "install", "--force", "--no-progress", "--python", installer_config["python"],
-                *(["--exclude-newer", str(exclude_newer)] if exclude_newer else []),
-                *(arg for extra in installer_config.get("with", []) for arg in ("--with", str(extra))),
-                installer_config["package"],
-            ])
-            return
         raise BootstrapError(f"Unsupported installer method for {name}: {method}")
-
-    def retire_shadowing_archive_link(self, name: str, config: dict[str, Any]) -> None:
-        """Drop our pinned ~/.local/bin link once Homebrew owns the command.
-
-        The presence probe prefers ~/.local/bin, so an old pinned link would
-        otherwise keep shadowing Homebrew's newer copy.
-        """
-        archive = config.get("installers", {}).get("default", {})
-        preferred = self.select_dependency_installer(config)
-        brew = shutil.which("brew")
-        if archive.get("method") != "archive-release" or not preferred or preferred[0] != "brew" or not brew:
-            return
-        command = archive["command"]
-        target = self.home / ".local/bin" / command
-        managed_root = self.home / ".local/share" / archive["name"]
-        if not target.is_symlink():
-            return
-        link = Path(os.readlink(target))
-        try:
-            binary_path = archive.get("binary_path") or self.value_for_host(archive.get("binary_paths", {}), description="archive binary path")
-            version_dir = managed_root / link.relative_to(managed_root).parts[0]
-        except (BootstrapError, ValueError, IndexError):
-            return
-        # Only the exact layout an archive install creates; anything else is local.
-        if link != version_dir / binary_path:
-            self.runner.log(f"Leaving unrecognized {target} -> {link} in place")
-            return
-        # Homebrew's own copy must exist and pass the version floor first.
-        provider = Path(brew).parent / command
-        probe = {**config, "_resolved_detect_command": str(provider)}
-        installer_name, installer_config = preferred
-        if not (provider.is_file() and self.dependency_command_check_passes(probe)):
-            self.runner.log(f"Installing {name} with {installer_name} before retiring {target}")
-            self.run_dependency_installer(name, installer_name, installer_config)
-        if self.runner.dry_run:
-            self.runner.log(f"Would retire {target} in favor of {provider}")
-            return
-        if not (provider.is_file() and self.dependency_command_check_passes(probe)):
-            self.runner.log(f"Keeping {target}: {provider} is missing or below the version floor")
-            return
-        self.runner.log(f"Retiring {target}; {provider} now provides {command}. {version_dir} is left for manual removal")
-        target.unlink()
-        self.invalidate_dependency_probe(name)
 
     def install_dependency(self, name: str, installing: set[str] | None = None) -> None:
         installing = set() if installing is None else set(installing)
@@ -329,7 +221,6 @@ class DependenciesMixin:
         platforms = config.get("platforms")
         if platforms and self.platform.key not in platforms:
             raise BootstrapError(f"{name} is installed on {', '.join(platforms)} only, not {self.platform.key}")
-        self.retire_shadowing_archive_link(name, config)
         if self.is_dependency_present(name, config):
             self.runner.log(f"{name} already present")
             self.log_pin_state(name, before=False)
@@ -359,40 +250,13 @@ class DependenciesMixin:
         installer_name, installer_config = preferred
         if self.cask_without_homebrew(name, installer_config):
             return
-        fallback = self.fallback_dependency_installer(config)
-        if fallback and fallback[0] == installer_name:
-            fallback = None
-        packages = package_list(installer_config) if fallback else None
-        if (fallback and packages is not None and package_list(fallback[1]) is None
-                and self.sudo_blocks(installer_name, packages)):
-            # The package step needs sudo this unattended run cannot use, and the dependency has a verified user-local
-            # fallback that needs none (gh's release): install that instead of leaving it.
-            self.runner.log(f"Not using {installer_name} for {name}: it needs sudo, which this unattended run cannot "
-                            f"use; installing its verified user-local fallback {fallback[0]} instead")
-        else:
-            try:
-                self.run_dependency_installer(name, installer_name, installer_config)
-            except BootstrapError as error:
-                if not fallback or packages is None or self.runner.dry_run:
-                    raise
-                # A package manager that fails (no such package, a broken repository) leaves the verified fallback.
-                self.runner.log(f"{name}: {installer_name} failed ({error}); using verified fallback {fallback[0]}")
-            else:
-                self.invalidate_dependency_probe(name)
-                if self.runner.dry_run or name in self.pending_sudo:
-                    return
-                if self.is_dependency_present(name, config):
-                    self.log_pin_state(name, before=False)
-                    return
-                if fallback:
-                    self.runner.log(f"{name} still fails its version probe; using verified fallback {fallback[0]}")
-
-        if fallback:
-            fallback_name, fallback_config = fallback
-            self.run_dependency_installer(name, fallback_name, fallback_config)
-            self.invalidate_dependency_probe(name)
-            if self.runner.dry_run or name in self.pending_sudo or self.is_dependency_present(name, config):
-                return
+        self.run_dependency_installer(name, installer_name, installer_config)
+        self.invalidate_dependency_probe(name)
+        if self.runner.dry_run or name in self.pending_sudo:
+            return
+        if self.is_dependency_present(name, config):
+            self.log_pin_state(name, before=False)
+            return
 
         pinned, minimum = config.get("pinned_version"), config.get("minimum_version")
         requirement = f" {pinned}" if pinned else f" >= {minimum}" if minimum else ""
@@ -412,8 +276,6 @@ class DependenciesMixin:
                 return f"brew install --cask {adopt}{installer_config['package']}"
             if method == "nvm-install-script":
                 return f"official nvm install.sh {installer_config['version']} with PROFILE=/dev/null"
-            if method == "gh-release":
-                return f"verified gh {installer_config['version']} release archive"
             if method == "download-binary":
                 return f"download {installer_config['binary']} from {self.download_url_for_host(installer_config)} into ~/.local/bin"
             if method == "archive-release":
@@ -428,12 +290,5 @@ class DependenciesMixin:
                     prefix += f"--before {installer_config['before']} "
                 node = f"nvm Node {config['node_version']}: " if config.get("node_version") else ""
                 return f"{node}npm install -g {prefix}" + " ".join(packages)
-            if method == "uv-tool":
-                exclude_newer = installer_config.get("exclude_newer")
-                cutoff = f" --exclude-newer {exclude_newer}" if exclude_newer else ""
-                extras = "".join(f" --with {extra}" for extra in installer_config.get("with", []))
-                return f"uv tool install --python {installer_config['python']}{cutoff}{extras} {installer_config['package']} (isolated)"
             return method or "custom installer"
-        if name == "gh":
-            return "download latest gh release to ~/.local/bin/gh"
         return "not supported on this host"

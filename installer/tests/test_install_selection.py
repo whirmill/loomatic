@@ -66,25 +66,25 @@ class InstallRecordTests(unittest.TestCase):
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
         self.write_record({"format": 1, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                           "dependencies": ["jq", "ghostty-font", "tmux"]})
+                           "dependencies": ["curl", "ghostty-font", "tmux"]})
         with contextlib.redirect_stdout(io.StringIO()):
             self.app().write_install_record(components=["herdr"], dependencies=["git"])
         written = json.loads(self.record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (jq); tmux is gone too.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (curl); tmux is gone too.
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["herdr", "vast-llm", "zsh"], ["git", "jq"]))
+                         (["herdr", "vast-llm", "zsh"], ["curl", "git"]))
 
     def test_a_component_adopted_from_retired_dependencies_stays_recorded(self) -> None:
         # dive and the toolkit's tools were dependencies (#171, 8a): a record listing them shows their components
         # installed (adopts_dependencies), and a component-scoped write that drops the retired names keeps the
         # components by name, so the next install still has them.
         toolkit = MANIFEST["components"]["toolkit"]["adopts_dependencies"]
-        self.write_record({"format": 1, "components": ["zsh"], "dependencies": ["dive", "jq", *toolkit]})
+        self.write_record({"format": 1, "components": ["zsh"], "dependencies": ["dive", "curl", *toolkit]})
         with contextlib.redirect_stdout(io.StringIO()):
             self.app().write_install_record(components=["git"], dependencies=[])
         written = json.loads(self.record.read_text())
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["dive", "git", "toolkit", "zsh"], ["jq"]))
+                         (["dive", "git", "toolkit", "zsh"], ["curl"]))
         self.assertTrue({"dive", "toolkit"} <= set(self.app().installed_opt_in_components()))
 
     def test_a_record_an_earlier_loomatic_wrote_is_migrated_in_place(self) -> None:

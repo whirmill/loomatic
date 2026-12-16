@@ -21,11 +21,11 @@ MANIFEST_PATH = REPO_ROOT / "installer/manifest.toml"
 EXPECTED_SOURCES = {
     "pi-coding-agent": ("npm", "@earendil-works/pi-coding-agent"),
     "worktrunk": ("github", "max-sixty/worktrunk"),
-    "yamllint": ("pypi", "yamllint"),
 }
-# Pins the manifest no longer has since the harness CLIs, herdr and ruff moved to the package lists (#171), kept as
-# examples of the report's other cases: a GitHub release behind upstream (a rust-v tag, as Codex's), a vendor archive
-# with no release index (as agy's), whose reason is reported, and a GitHub release whose answer is not JSON.
+# Pins the manifest no longer has since the harness CLIs, herdr, ruff and the agent toolbelt moved to the package lists
+# (#171), kept as examples of the report's other cases: a GitHub release behind upstream (a rust-v tag, as Codex's), a
+# vendor archive with no release index (as agy's), whose reason is reported, a GitHub release whose answer is not JSON,
+# and a uv tool on PyPI behind upstream, with its resolution cutoff (as yamllint's).
 EXAMPLES = {
     "example-github": {"pinned_version": "0.177.1", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://github.com/example/tool/releases/download/rust-v0.177.1/tool-linux-x64.tar.gz"}}}},
@@ -33,6 +33,9 @@ EXAMPLES = {
         "linux-x64": "https://storage.example.test/tool/1.5.28/tool_linux_x64.tar.gz"}}}},
     "example-json": {"pinned_version": "0.9.5", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://github.com/example/json/releases/download/v0.9.5/json-linux-x86_64"}}}},
+    "example-pypi": {"pinned_version": "1.38.0", "installers": {"default": {
+        "method": "uv-tool", "package": "example-pypi==1.38.0", "python": "3.13",
+        "exclude_newer": "2026-01-14T00:00:00Z"}}},
 }
 
 
@@ -74,7 +77,7 @@ class FakeHTTP:
 def fixtures(manifest: dict[str, object]) -> dict[str, object]:
     """Upstream answers: some pins current, some behind, one ahead, some malformed (a rate limit: rate_limited)."""
     deps = with_examples(manifest)["dependencies"]  # type: ignore[index]
-    names = [*EXPECTED_SOURCES, "example-github", "example-json"]
+    names = [*EXPECTED_SOURCES, "example-github", "example-json", "example-pypi"]
     pin = {name: deps[name]["pinned_version"] for name in names}  # type: ignore[index]
     url = {name: upstream_source(name, deps[name]).url for name in names}  # type: ignore[index]
     return {
@@ -82,7 +85,7 @@ def fixtures(manifest: dict[str, object]) -> dict[str, object]:
         url["pi-coding-agent"]: {"latest": "0.0.1", "stable": pin["pi-coding-agent"]},
         url["example-json"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
-        url["yamllint"]: {"info": {"version": "999.0.0"}},
+        url["example-pypi"]: {"info": {"version": "999.0.0"}},
     }
 
 
@@ -136,24 +139,24 @@ class BootstrapPinsTests(unittest.TestCase):
         fake = FakeHTTP(fixtures(manifest))
         with patch.object(bootstrap_pins.urllib.request, "urlopen", side_effect=AssertionError("network used")):
             reports = {report.name: report for report in build_report(manifest, opener=fake)}
-        ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) + 2, f"requests: {fake.calls}")
+        ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) + 3, f"requests: {fake.calls}")
         expected = {"example-github": "behind", "example-vendor": "unknown", "example-json": "unknown",
-                    "pi-coding-agent": "ahead", "worktrunk": "unknown", "yamllint": "behind"}
+                    "pi-coding-agent": "ahead", "worktrunk": "unknown", "example-pypi": "behind"}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
-        ensure(reports["example-github"].latest == "999.0.0" and reports["yamllint"].latest == "999.0.0", "latest")
+        ensure(reports["example-github"].latest == "999.0.0" and reports["example-pypi"].latest == "999.0.0", "latest")
         ensure("JSONDecodeError" in str(reports["example-json"].error), f"bad json: {reports['example-json'].error}")
         ensure("tag_name" in str(reports["worktrunk"].error), f"missing field: {reports['worktrunk'].error}")
         ensure("no upstream release source" in str(reports["example-vendor"].error), "vendor reason")
         # Cutoffs are shown exactly as the manifest has them, never moved.
-        yamllint = manifest["dependencies"]["yamllint"]["installers"]["default"]["exclude_newer"]
+        pypi = manifest["dependencies"]["example-pypi"]["installers"]["default"]["exclude_newer"]
         pi = manifest["dependencies"]["pi-coding-agent"]["installers"]["default"]["before"]
-        ensure(reports["yamllint"].cutoff == {"flag": "uv --exclude-newer", "value": yamllint}, "uv cutoff")
+        ensure(reports["example-pypi"].cutoff == {"flag": "uv --exclude-newer", "value": pypi}, "uv cutoff")
         ensure(reports["pi-coding-agent"].cutoff == {"flag": "npm --before", "value": pi}, "npm cutoff")
         ensure(reports["example-github"].cutoff is None, "no cutoff for archives")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {yamllint}" in text and "2 of 6 pins behind upstream" in text, text)
+        ensure(f"uv --exclude-newer {pypi}" in text and "2 of 6 pins behind upstream" in text, text)
         # A rate-limited GitHub answer is reported, not raised.
         worktrunk = upstream_source("worktrunk", manifest["dependencies"]["worktrunk"]).url
         limited = build_report(manifest, names=["worktrunk"], opener=FakeHTTP(
@@ -163,10 +166,10 @@ class BootstrapPinsTests(unittest.TestCase):
         ensure("worktrunk: HTTP 403 (rate limited)" in render_text(limited), render_text(limited))
 
     def test_dependency_filter_and_unknown_names(self) -> None:
-        manifest = bootstrap.load_manifest(MANIFEST_PATH)
+        manifest = with_examples(bootstrap.load_manifest(MANIFEST_PATH))
         fake = FakeHTTP(fixtures(manifest))
-        reports = build_report(manifest, names=["yamllint"], opener=fake)
-        ensure([report.name for report in reports] == ["yamllint"] and len(fake.calls) == 1, f"filter: {fake.calls}")
+        reports = build_report(manifest, names=["example-pypi"], opener=fake)
+        ensure([report.name for report in reports] == ["example-pypi"] and len(fake.calls) == 1, f"filter: {fake.calls}")
         try:
             build_report(manifest, names=["tmux"], opener=fake)
         except ValueError as error:
@@ -176,19 +179,22 @@ class BootstrapPinsTests(unittest.TestCase):
 
     def test_cli_reports_and_exits_zero_when_behind(self) -> None:
         manifest = bootstrap.load_manifest(MANIFEST_PATH)
-        code, output = run_cli(["pins", "--json"], FakeHTTP(fixtures(manifest)))
+        # The manifest's own pins (Pi's npm package, Worktrunk's release): Worktrunk's upstream has a newer release here.
+        responses = fixtures(manifest)
+        responses[upstream_source("worktrunk", manifest["dependencies"]["worktrunk"]).url] = {"tag_name": "v999.0.0"}
+        code, output = run_cli(["pins", "--json"], FakeHTTP(responses))
         pins = {entry["name"]: entry for entry in json.loads(output)["pins"]}
-        ensure(code == 0 and pins["yamllint"]["status"] == "behind", f"json: {code} {output[:200]}")
+        ensure(code == 0 and pins["worktrunk"]["status"] == "behind", f"json: {code} {output[:200]}")
         ensure(pins["pi-coding-agent"]["source"] == {
             "kind": "npm", "ident": "@earendil-works/pi-coding-agent",
             "url": "https://registry.npmjs.org/-/package/@earendil-works%2Fpi-coding-agent/dist-tags"},
                f"source: {pins['pi-coding-agent']['source']}")
-        code, output = run_cli(["pins", "--dependencies", "worktrunk,yamllint"], FakeHTTP(fixtures(manifest)))
+        code, output = run_cli(["pins", "--dependencies", "pi-coding-agent,worktrunk"], FakeHTTP(responses))
         lines = output.splitlines()
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
-        ensure([line.split()[0] for line in lines[1:3]] == ["worktrunk", "yamllint"], output)
+        ensure([line.split()[0] for line in lines[1:3]] == ["pi-coding-agent", "worktrunk"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 3 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 2 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":

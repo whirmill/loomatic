@@ -39,6 +39,8 @@ def build_preview(
     selected_dependencies = selection.resolve_dependencies(dependencies_raw)
     # A retired dependency name selects the components that carry it now, as install does.
     selected_components = dedupe([*selected_components, *selection.retired_dependency_components])
+    # And the components the selection implies (a harness its toolbelt), as install does.
+    selected_components = selection.implied_components(selected_components)
     components = {}
     for name in selected_components:
         config = selection.components[name]

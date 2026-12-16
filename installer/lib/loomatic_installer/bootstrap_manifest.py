@@ -11,11 +11,10 @@ NON_PACKAGE = {
     "archive-release",
     "download-file",
     "download-binary",
-    "gh-release",
     "nvm-install-script",
 }
 FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
-MANAGED_METHODS = {"archive-release", "uv-tool", "npm-global"}
+MANAGED_METHODS = {"archive-release", "npm-global"}
 # A dependency limited to some platforms (`platforms`) names these bootstrap platform keys.
 PLATFORMS = {"darwin", "linux"}
 # The package lists a component's `packages` names entries of (package_lists.SOURCES).
@@ -171,11 +170,6 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                     # A pin must resolve the same transitive set on every machine (npm --before).
                     if config.get("managed_only") and not installer.get("before"):
                         issues.append(f"dependencies.{name}.installers.{installer_name} must set before for a managed npm pin")
-                if installer.get("method") == "uv-tool":
-                    versions.append(package.partition("==")[2])
-                    # A pin must resolve the same transitive set on every machine.
-                    if not installer.get("exclude_newer"):
-                        issues.append(f"dependencies.{name}.installers.{installer_name} must set exclude_newer for a pinned uv tool")
                 if installer.get("method") in ("package", "brew-cask") or not versions:
                     issues.append(f"dependencies.{name}.installers.{installer_name} must install the pinned version")
                 for version in versions:
@@ -191,17 +185,11 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             if not config.get("pinned_version"):
                 issues.append(f"dependencies.{name}.managed_only requires pinned_version")
             if set(installers) != {"default"} or installers["default"].get("method") not in MANAGED_METHODS:
-                issues.append(f"dependencies.{name}.managed_only requires one default archive-release, uv-tool or npm-global installer")
+                issues.append(f"dependencies.{name}.managed_only requires one default archive-release or npm-global installer")
             elif installers["default"].get("method") == "npm-global" and (
                     "packages" in installers["default"] or not installers["default"].get("package")):
                 # The managed root is ~/.local/lib/node_modules/<package>: exactly one package.
                 issues.append(f"dependencies.{name}.managed_only npm-global installs exactly one package")
-
-        fallback = config.get("fallback_installer")
-        fallback_names = fallback.values() if isinstance(fallback, dict) else ([fallback] if fallback else [])
-        for fallback_name in fallback_names:
-            if fallback_name not in config.get("installers", {}):
-                issues.append(f"dependencies.{name}.fallback_installer references missing installer {fallback_name}")
 
         platforms = config.get("platforms")
         if platforms is not None and (not isinstance(platforms, list) or not platforms
@@ -220,17 +208,6 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", str(before))):
                 issues.append(f"dependencies.{name}.installers.{installer_name}.before must be a UTC timestamp like "
                               "2026-11-21T00:00:00Z on an npm-global installer")
-            if installer.get("method") == "uv-tool":
-                prefix = f"dependencies.{name}.installers.{installer_name}"
-                if not re.fullmatch(r"[a-zA-Z0-9_.-]+==[0-9]+(?:\.[0-9]+)+", str(installer.get("package", ""))):
-                    issues.append(f"{prefix}.package requires an exact numeric pin")
-                if not re.fullmatch(r"[0-9]+\.[0-9]+", str(installer.get("python", ""))):
-                    issues.append(f"{prefix}.python requires a major.minor version")
-                if "uv" not in requirements:
-                    issues.append(f"dependencies.{name}.requires must include uv")
-                exclude_newer = installer.get("exclude_newer")
-                if exclude_newer is not None and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", str(exclude_newer)):
-                    issues.append(f"{prefix}.exclude_newer must be a UTC timestamp like 2026-09-02T00:00:00Z")
             if installer.get("method") == "brew-cask" and not isinstance(installer.get("adopt", False), bool):
                 issues.append(f"dependencies.{name}.installers.{installer_name}.adopt must be true or false")
             without_homebrew = installer.get("without_homebrew")
@@ -291,6 +268,39 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 or name in defaults):
             issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of the opt-in "
                           "component's own dependencies or former ones [retired.dependencies] maps to it")
+    for name, component in manifest.get("components", {}).items():
+        # Components selecting it selects too (a harness its toolbelt, agent-shell).
+        implies = component.get("implies")
+        if implies is not None and (not isinstance(implies, list) or not implies or any(
+                not isinstance(item, str) or item == name or item not in manifest.get("components", {})
+                for item in implies)):
+            issues.append(f"components.{name}.implies must be a non-empty list of other components")
+        elif implies is not None and any(manifest["components"][item].get("kind") != "dependencies"
+                                         for item in implies):
+            # A configuration-only sync installs no package and records no dependencies-kind component the home
+            # lacks (effective_components); a file-syncing one would be synced and recorded unasked.
+            issues.append(f"components.{name}.implies must name dependencies-kind components only")
+    implied_visited: set[str] = set()
+    implied_visiting: set[str] = set()
+
+    def visit_implied(name: str) -> None:
+        # a -> b -> a (or longer): selection would stop, but the manifest is refused like a requires cycle.
+        if name in implied_visiting:
+            issues.append(f"components.{name}.implies forms a cycle")
+            return
+        if name in implied_visited:
+            return
+        implied_visiting.add(name)
+        implies = manifest["components"][name].get("implies")
+        if isinstance(implies, list):
+            for item in implies:
+                if isinstance(item, str) and item != name and item in manifest["components"]:
+                    visit_implied(item)
+        implied_visiting.remove(name)
+        implied_visited.add(name)
+
+    for name in manifest.get("components", {}):
+        visit_implied(name)
     for name, component in manifest.get("components", {}).items():
         # A former default: an install without --components keeps it where the home has it (its marker or record).
         former_default = component.get("former_default")

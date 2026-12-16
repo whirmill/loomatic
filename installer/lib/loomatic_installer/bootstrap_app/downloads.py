@@ -176,7 +176,6 @@ class DownloadsMixin:
         binary_path: str,
         command: str,
         ignore_detected_command: bool = False,
-        raw_binary: bool = False,
         exact: bool = False,
     ) -> None:
         install_root = self.home / ".local/share" / name / version
@@ -205,11 +204,7 @@ class DownloadsMixin:
         # or failed install leaves no partial tree that a later run would take for "already present".
         with self.staged_directory(install_root) as staging:
             staged = staging / binary_path
-            if raw_binary:
-                # Upstream ships the executable itself, not an archive.
-                atomic_write_bytes(staged, data, mode=0o755)
-            else:
-                bootstrap_downloads.extract_archive(data, staging, suffix=url)
+            bootstrap_downloads.extract_archive(data, staging, suffix=url)
             if not staged.is_file():
                 raise BootstrapError(f"Installed archive did not contain expected command: {binary_path}")
             staged.chmod(staged.stat().st_mode | 0o755)

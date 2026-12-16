@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -82,7 +81,7 @@ class ProbesMixin:
                 continue
             dependency_checks: dict[str, Any] = {
                 "detected": self.is_dependency_present(name, config),
-                "installable": bool(config.get("installers") or name == "gh"),
+                "installable": bool(config.get("installers")),
             }
             pin = self.pin_report(name)
             if pin:
@@ -174,9 +173,6 @@ class ProbesMixin:
         installer = config.get("installers", {}).get("default", {})
         if installer.get("method") == "archive-release":
             return self.home / ".local/share" / installer["name"] / installer["version"]
-        if installer.get("method") == "uv-tool":
-            package = str(installer["package"]).partition("==")[0]
-            return self.home / ".local/share/uv/tools" / re.sub(r"[-_.]+", "-", package).lower()
         if installer.get("method") == "npm-global":
             # npm install -g --prefix ~/.local: the package under its lib, bins in ~/.local/bin.
             return self.home / ".local/lib/node_modules" / str(installer["package"]).rpartition("@")[0]

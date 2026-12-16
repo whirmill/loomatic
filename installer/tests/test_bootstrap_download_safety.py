@@ -196,32 +196,27 @@ class BootstrapDownloadSafetyTests(unittest.TestCase):
             backups = list(home.glob(".local/state/loomatic/backups/*/.local/share/tool/2.0.0/pkg/half"))
             ensure(len(backups) == 1, "the partial tree was not moved to the backup")
 
+    def test_an_archive_binary_path_outside_its_version_directory_is_refused(self) -> None:
+        # Moved unchanged from test_pi_bootstrap.py's raw-binary case when its last caller (shfmt) moved to the package
+        # lists (#171, 8a): Worktrunk's archive install still relies on it.
+        with tempfile.TemporaryDirectory() as raw_home, contextlib.redirect_stdout(io.StringIO()):
+            home = Path(raw_home).resolve()
+            app = quiet_app(home)
+            app.manifest_digest_for_url = lambda url: "0" * 64
+            with patch("bootstrap_downloads.fetch", side_effect=AssertionError("an unsafe binary path was fetched")):
+                with self.assertRaisesRegex(BootstrapError, "unsafe member path: ../escape"):
+                    app.install_archive_release(url="https://example.invalid/tool.tar.gz", name="tool",
+                                                version="9.9.9", binary_path="../escape", command="tool",
+                                                ignore_detected_command=True)
+            ensure(not (home / ".local/share/tool/escape").exists(), "an escaping binary path was written")
+
     def test_downloaded_binaries_and_files_are_replaced_atomically(self) -> None:
-        gh_archive = tar_payload("gh_1/bin/gh", b"#!/bin/sh\necho gh new\n")
         with tempfile.TemporaryDirectory() as raw_home, contextlib.redirect_stdout(io.StringIO()):
             home = Path(raw_home).resolve()
             app = quiet_app(home)
             bin_dir = home / ".local/bin"
-            gh = bin_dir / "gh"
             bin_dir.mkdir(parents=True)
-            gh.write_bytes(b"old gh")
-            installer = {"version": "1", "url": "https://example.invalid/gh.tar.gz"}
-            # A failure at the final rename keeps the old gh whole and leaves no temporary file.
-            with patch("bootstrap_downloads.fetch", return_value=gh_archive), \
-                    patch("bootstrap_sync.os.replace", side_effect=OSError("disk full")):
-                try:
-                    app.install_gh_local(installer)
-                except OSError:
-                    pass
-                else:
-                    raise AssertionError("a failed gh write was not reported")
-            ensure(gh.read_bytes() == b"old gh" and sorted(p.name for p in bin_dir.iterdir()) == ["gh"],
-                   "a failed gh write touched the old copy or left a temporary file")
-            with patch("bootstrap_downloads.fetch", return_value=gh_archive):
-                app.install_gh_local(installer)
-            ensure(gh.read_bytes() == b"#!/bin/sh\necho gh new\n" and stat.S_IMODE(gh.stat().st_mode) == 0o755,
-                   "gh was not replaced with mode 0755")
-
+            (bin_dir / "other").write_bytes(b"other")
             with patch("shutil.which", return_value=None):
                 with patch("bootstrap_downloads.fetch", return_value=b"tool"), \
                         patch("bootstrap_sync.os.replace", side_effect=OSError("disk full")):
@@ -229,7 +224,7 @@ class BootstrapDownloadSafetyTests(unittest.TestCase):
                         app.install_downloaded_binary(url="https://example.invalid/tool", binary="tool")
                     except OSError:
                         pass
-                ensure(not (bin_dir / "tool").exists() and sorted(p.name for p in bin_dir.iterdir()) == ["gh"],
+                ensure(not (bin_dir / "tool").exists() and sorted(p.name for p in bin_dir.iterdir()) == ["other"],
                        "a failed binary download left a partial file")
                 with patch("bootstrap_downloads.fetch", return_value=b"tool"):
                     app.install_downloaded_binary(url="https://example.invalid/tool", binary="tool")

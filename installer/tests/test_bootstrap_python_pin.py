@@ -1736,6 +1736,27 @@ class PinHardeningTests(BootstrapPinBase):
                     f"Home containing {label} ({ch!r}) must keep env shebang, got {first_ws!r}",
                 )
 
+    def test_the_package_lists_uv_is_preferred_over_path_uv(self) -> None:
+        # The agent-shell component installs uv with mise on Linux (#171, 8a) and links it from ~/.local/bin, often
+        # before ~/.local/bin is on PATH: that uv installs the pinned CPython, not the PATH one.
+        marker = self.base / "mise-uv.marker"
+        data = self.home / ".local/share/mise"
+        mise_uv = data / "installs/uv/0.13.9/uv"
+        mise_uv.parent.mkdir(parents=True)
+        mise_uv.write_text(f"#!/bin/sh\nprintf called > '{marker}'\nexec '{self.fake_bin / 'uv'}' \"$@\"\n",
+                           encoding="utf-8")
+        mise_uv.chmod(0o755)
+        (self.home / ".local/bin").mkdir(parents=True)
+        (self.home / ".local/bin/uv").symlink_to(mise_uv)
+        result = self.run_bootstrap_install(components=FIXTURE_COMPONENT, with_uv=True,
+                                            extra_env={"MISE_DATA_DIR": str(data)})
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
+        self.assertTrue(marker.exists(), "the uv mise linked into ~/.local/bin was not used")
+        install_calls = [c for c in self.read_uv_calls() if _uv_subcommand(c["argv"])[:2] == ["python", "install"]]
+        self.assertTrue(install_calls, "uv python install did not run")
+        link = self.assert_hook_python_not_dangling()
+        self.assertTrue(Path(os.readlink(link)).is_relative_to(self.loomatic_python))
+
     def test_unmanaged_local_bin_uv_is_not_preferred_over_path_uv(self) -> None:
         # Case A: unmanaged regular executable at ~/.local/bin/uv.
         with self.subTest("unmanaged-regular-file"):

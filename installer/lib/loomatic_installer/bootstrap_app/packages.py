@@ -18,6 +18,8 @@ from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
 # Distro entries a command satisfies too (local_command): mise may come from its documented installer instead of the
 # distro, into ~/.local/bin.
 SATISFIED_BY_COMMAND = {"mise": "mise"}
+# The mise.toml key of uv on Linux: the uv tool installs run on it (uv_tools_install).
+MISE_UV = "aqua:astral-sh/uv"
 STEPS = "brew bundle, the distro-package check, mise install --locked, uv tool install"
 # Inherited mise variables that would add configuration to installer/mise.toml's (mise_environment drops them).
 MISE_INHERITED = ("MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES",
@@ -72,13 +74,13 @@ class PackagesMixin:
         self.withheld_components = [name for name in self.pending_components if not self.has_component(name)]
 
     def deferred_components(self, components: Iterable[str]) -> list[str]:
-        """The components whose package step this run left pending: a distro entry missing (pending_packages), or a
-        mise entry skipped while mise is."""
-        pending, skipped = set(self.pending_packages), set(self.deferred_mise_keys)
+        """The components whose package step this run left pending: a distro entry missing (pending_packages), a
+        mise entry skipped while mise is, or a uv tool skipped while mise's uv is."""
+        pending, skipped, waiting = set(self.pending_packages), set(self.deferred_mise_keys), set(self.deferred_uv_tools)
         deferred = []
         for name in sorted(set(components)):
             selected = self.package_selection([name])
-            if pending & set(selected["distro"]) or skipped & set(selected["mise"]):
+            if pending & set(selected["distro"]) or skipped & set(selected["mise"]) or waiting & set(selected["uv"]):
                 deferred.append(name)
         return deferred
 
@@ -247,6 +249,11 @@ class PackagesMixin:
             return
         uv = self.local_command("uv")
         if uv is None:
+            if not self.runner.dry_run and MISE_UV in self.deferred_mise_keys:
+                # Linux's uv comes from mise (mise_install runs first): with mise pending, so are these.
+                self.runner.log(f"Not installing {', '.join(names)} now: uv is missing (pending above with mise)")
+                self.deferred_uv_tools.extend(names)
+                return
             if not self.runner.dry_run:
                 raise BootstrapError(f"uv is missing and the selection needs {', '.join(names)} from "
                                      f"installer/uv-tools.toml: install uv and rerun {EXPLICIT_INSTALL}")

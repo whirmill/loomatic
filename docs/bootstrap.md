@@ -168,10 +168,7 @@ prompt: stdin not a terminal, or no controlling terminal, as in the `forge-task
 finish` post-merge sync over SSH, a `mux-job`, a script) only when `sudo -n true`
 succeeds (passwordless sudo); the bootstrap never passes a password. As root
 (a container) they run without sudo. pacman and yay refresh with a full upgrade
-(`-Syu`): Arch supports no partial upgrade. A dependency with a verified
-user-local Linux fallback (`gh`'s release binary in
-`~/.local/bin`) installs that instead when its package step needs sudo the run
-cannot use, or when its package manager fails. Otherwise the steps
+(`-Syu`): Arch supports no partial upgrade. Otherwise the steps
 are skipped, with the dependencies that require them, and the rest of the install
 completes; its last line, `PENDING (needs sudo in an interactive run): ...`, names
 the package commands and the command to run in a terminal (`cd <checkout> &&
@@ -416,7 +413,7 @@ copy of its last managed `~/.config/gh-dash/config.yml`, the former
 own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
 The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
-follows the mux-job logs with `tail -F`, and `jq` (in the harnesses' `agent-search` toolbelt) reads
+follows the mux-job logs with `tail -F`, and `jq` (in the harnesses' toolbelt, the `agent-shell` component) reads
 JSON. The default `mux` component retires the `lnav-jless.installed` marker and
 the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0` with
 their `~/.local/bin/lnav` and `~/.local/bin/jless` links, each only when exact.
@@ -505,7 +502,7 @@ format = 1
 
 [selection]                                # every machine: opt-in items to install with the defaults
 components = ["posting", "discord", "kubernetes-azure", "toolkit"]   # toolkit: the people tools
-dependencies = ["agent-checks"]            # dependency names or aliases
+dependencies = ["curl"]                   # dependency names or aliases
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
 components = ["lazydocker", "harlequin"]
@@ -689,11 +686,10 @@ alone; everything else is opt-in, through the overlay's
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
-- the `full` alias is every former default still a dependency (the `base` set `git zsh curl ripgrep fd fzf jq timeout
-  nvm gh`, `yamllint` and the `agent-shell` tools) plus `playwright-cli`, which otherwise comes with the opt-in
-  `browser-debug` component; naming `full` (or `base`) also selects the `herdr`, `nvim` and `toolkit` components, which
-  carry its former Herdr TUI, editor toolchain, `ruff` and people tools
-  ([Retired dependency names](#retired-dependency-names));
+- the `full` alias is every former default still a dependency (the `base` set `git zsh curl nvm`) plus
+  `playwright-cli`, which otherwise comes with the opt-in `browser-debug` component; naming `full` (or `base`) also
+  selects the `agent-shell`, `herdr`, `nvim` and `toolkit` components, which carry its former agent toolbelt, Herdr
+  TUI, editor toolchain, `ruff` and people tools ([Retired dependency names](#retired-dependency-names));
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
@@ -701,9 +697,15 @@ components and dependencies, so `nvim` and `ssh` stay synced; the recorded depen
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
 Harness components also pull their own CLIs (`pi-coding-agent` and `worktrunk` as dependencies; Claude Code, Codex
-and agy from `installer/mise.toml`, [package sources](#package-sources)) and the agent toolbelt every root contract names:
-`agent-search` (`ripgrep fd jq fzf gh`) and `agent-shell`, plus `agent-checks` (`timeout yamllint`, the
-implementation skill's focused checks). The contracts send
+and agy from `installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
+manifest's `implies`: selecting a harness selects it too, and an install says so in one `Implied components` line), the
+agent toolbelt every root contract names: the search tools (`ripgrep fd jq fzf gh`), the shell tools (`uv yq shellcheck
+shfmt actionlint ast-grep glab`) and the implementation skill's focused checks (`timeout yamllint`), from the
+[package lists](#package-sources). Validation refuses an `implies` cycle and an implied component that is not of the
+`dependencies` kind (one that syncs files would otherwise join a configuration-only sync unasked). A configuration-only
+sync (`--skip-dependency-install`) keeps an implied component the home already has (`Implied components: also
+keeping`) and installs, marks and records none it lacks (`Configuration only: implied components not installed`);
+their package-list entries are among the skipped ones. The contracts send
 agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fd | fzf
 --filter` for uncertain names, ast-grep for structural search and rewrites;
 fff (MCP search index) and RTK (output-rewriting hook) were evaluated and not
@@ -727,27 +729,32 @@ manager. Notable install paths:
   from `installer/mise.toml`, locked in `installer/mise.lock`, linked from `~/.local/bin/gitleaks`. The bootstrap
   installs only the CLIs and adds no hook or CI job. A former archive install's `~/.local/bin` link moves to the run's
   backup; its `~/.local/share/<tool>/<version>` directory is left for manual removal.
-- The `agent-shell` tools come from Homebrew when it is available (macOS), which
-  keeps upgrading them; the manifest version is only a floor. Without Homebrew
-  they are pinned, checksum-verified upstream releases under
-  `~/.local/share/<tool>/<version>`, linked into `~/.local/bin`; once Homebrew
-  provides a tool, bootstrap retires that managed link so it no longer shadows
-  the Homebrew copy (the version directory is left for manual removal). The
-  archive `ast-grep` is linked without its `sg` alias, which collides with the
-  Linux `sg` command; Homebrew links `sg` on macOS, where nothing collides.
+- The `agent-shell` component's toolbelt comes from the [package lists](#package-sources) (rows 29, 30, 32-34, 39,
+  65-70, 73 and 74): on macOS every tool from `installer/Brewfile` (`brew bundle --no-upgrade`, so Homebrew keeps
+  upgrading them; `timeout` is `coreutils`); on Linux `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli
+  coreutils` from the distribution (checked, a missing one named with its `sudo pacman -S` and exit 75), and uv
+  0.13.9, yq 4.54.3, ast-grep 0.51.3 and glab 1.131.0 from `installer/mise.toml` (the Arch packages lag those floors,
+  and Arch's `yq` is another implementation, F12), linked from `~/.local/bin`; ast-grep without its `sg` alias, which
+  collides with the Linux `sg` command (F10; Homebrew links `sg` on macOS, where nothing collides). The versions
+  `check_agent_shell_tools.py` probes are floors. The checksum-verified archive installs and the `gh` release
+  fallback retired: on Linux mise replaces a former archive link of uv, yq, ast-grep or glab (moved to the run's
+  backup); any other former link (`~/.local/bin/<tool>` into `~/.local/share/<tool>/<version>`, from a run without
+  Homebrew or the gh fallback) stays and shadows the package-list copy until you remove it: `ls -l ~/.local/bin`,
+  then `rm ~/.local/bin/<tool>` and `rm -r ~/.local/share/<tool>` for each.
 - `ruff` comes with the `nvim` component from `installer/uv-tools.toml` (row 71): `uv tool install ruff==0.17.7` on
   Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and linked from `~/.local/bin/ruff`. The
   bootstrap installs the CLI only and configures no project for it.
-- `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
-  uv tool (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
+- `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) comes with the `agent-shell`
+  component from `installer/uv-tools.toml` (row 73): an exact uv tool (`--exclude-newer 2026-01-14T00:00:00Z`), linked
+  from `~/.local/bin/yamllint`; uv itself is the Brewfile's on macOS and mise's on Linux, and runs before it in the same
+  install. The opt-in `semgrep` component's Semgrep 1.186.0 likewise (row 83, `--exclude-newer 2026-11-19T00:00:00Z`).
 - The `nvim` component's Neovim and tree-sitter CLI are unpinned (rows 23 and 24: `Brewfile.optional`, the distro);
   the Neovim config's health check and `setup_nvim.py` require Neovim `0.12+` and tree-sitter CLI `0.26.1+`. The
   checksum-verified Linux archive fallbacks retired (F9): where the distribution ships older ones, see [apt and dnf
   hosts](#apt-and-dnf-hosts).
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
-  pinned npm package); without a usable package, `gh` installs its pinned,
-  SHA-256-verified release into `~/.local/bin` (the version is in the manifest).
+  pinned npm package).
 
 ### Language servers
 
@@ -853,11 +860,11 @@ naming the new spelling, for example:
 ```
 
 A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `herdr`, `nvim` and `toolkit` components); its line says that part moved and to keep the
-alias:
+their remaining dependencies and the `agent-shell`, `herdr`, `nvim` and `toolkit` components); its line says that part moved and
+to keep the alias:
 
 ```text
-[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
+[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components agent-shell, herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name agent-shell, herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
 ```
 
 Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
@@ -875,7 +882,9 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | Former name | Now selects |
 |---|---|
 | `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
-| `full`, `base` (still aliases) | their remaining members and the `herdr`, `nvim` and `toolkit` components |
+| `full`, `base` (still aliases) | their remaining members and the `agent-shell`, `herdr`, `nvim` and `toolkit` components |
+| `agent-shell`, `agent-search`, `agent-checks` (the former aliases), `uv`, `yq`, `shellcheck`, `shfmt`, `actionlint`, `ast-grep`, `glab`, `ripgrep`, `fd`, `fzf`, `jq`, `gh`, `timeout`, `yamllint` | the `agent-shell` component (which every harness also implies) |
+| `semgrep` | the `semgrep` component |
 | `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
 | `kubernetes-azure`, `kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `azure-cli` | the `kubernetes-azure` component |
 | `az-log-analytics` | nothing: a manual step ([az-log-analytics](#az-log-analytics)) |
@@ -1009,7 +1018,8 @@ lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 4
 and 42 (the Herdr TUI with the `herdr` component, the Rex Linux server with the `rex` component, the Herdr app cask
 with `herdr-app`; row 3, herdr-core on Linux, became a manual step), and the editor tooling, rows 22-28 and 71 (with
 the `nvim` component; row 25 on macOS, the Xcode Command Line Tools, a manual step; the `curl` dependency stays while
-nvm requires it). Until each other 8a pull request moves its group,
+nvm requires it), and the agent toolbelt, rows 29, 30, 32-34, 39, 65-70, 73 and 74 (the `agent-shell` component every
+harness implies), with row 83 (semgrep). Until each other 8a pull request moves its group,
 `installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
 (codex-cli, claude-code, antigravity-cli), moved too; Pi and playwright-cli (rows 18 and 19) move with Node. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
@@ -1146,17 +1156,17 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 26 | make | opt-in (nvim) | BFO `make` | distro `make` | — | |
 | 27 | unzip | opt-in (nvim) | BFO `unzip` | distro `unzip` | — | |
 | 28 | tar | opt-in (nvim) | BFO `gnu-tar` | distro `tar` | — | |
-| 29 | ripgrep | default (agent-search) | BF `ripgrep` | distro `ripgrep` | — | |
-| 30 | fd | default (agent-search) | BF `fd` | distro `fd` | — | apt names it `fd-find` |
+| 29 | ripgrep | default (agent-shell) | BF `ripgrep` | distro `ripgrep` | — | |
+| 30 | fd | default (agent-shell) | BF `fd` | distro `fd` | — | apt names it `fd-find` |
 | 31 | bat | opt-in (toolkit) | BFO `bat` | distro `bat` | — | |
-| 32 | fzf | default (agent-search) | BF `fzf` | distro `fzf` | — | |
-| 33 | jq | default (agent-search) | BF `jq` | distro `jq` | — | |
-| 34 | timeout | default (agent-checks) | BF `coreutils` | distro `coreutils` | — | |
+| 32 | fzf | default (agent-shell) | BF `fzf` | distro `fzf` | — | |
+| 33 | jq | default (agent-shell) | BF `jq` | distro `jq` | — | |
+| 34 | timeout | default (agent-shell) | BF `coreutils` | distro `coreutils` | — | |
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
 | 36 | direnv | opt-in (toolkit) | BFO `direnv` | distro `direnv` | — | |
 | 37 | nvm | default today (Pi's Node) | retires (F7): mise `node` 24.24.0 | same | — | SHASUMS256; consumers run it through `mise exec` |
 | 38 | antigen | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit and sha256 |
-| 39 | gh | default (agent-search) | BF `gh` | distro `github-cli` | — | F9: the `gh-release` fallback retires |
+| 39 | gh | default (agent-shell) | BF `gh` | distro `github-cli` | — | F9: the `gh-release` fallback retired |
 | 40 | herdr | default | mise `github:herdrdev/herdr` 0.9.5 | same | manual | GitHub attestations at lock |
 | 41 | rex-app | default (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
 | 42 | rex | default (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
@@ -1183,14 +1193,14 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
 | 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.84.0 | same | — | aqua checksum; cosign or attestations at lock |
 | 65 | uv | default (agent-shell) | BF `uv` | mise `aqua:astral-sh/uv` 0.13.9 (F12) | — | GitHub attestations at lock; a distro uv may lag the minimum |
-| 66 | yq | default (agent-shell) | BF `yq` | mise `aqua:mikefarah/yq` 4.54.3 | — | cosign at lock; Arch's `yq` is another implementation |
+| 66 | yq | default (agent-shell) | BF `yq` | mise `aqua:mikefarah/yq` 4.54.3 | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
 | 67 | shellcheck | default (agent-shell) | BF `shellcheck` | distro `shellcheck` | — | aqua publishes no checksum for it |
 | 68 | shfmt | default (agent-shell) | BF `shfmt` | distro `shfmt` | — | |
 | 69 | actionlint | default (agent-shell) | BF `actionlint` | distro `actionlint` | — | |
 | 70 | ast-grep | default (agent-shell) | BF `ast-grep` | mise `github:ast-grep/ast-grep` 0.51.3, `filter_bins = ["ast-grep"]` | — | F10; Lock sha256 |
 | 71 | ruff | opt-in (nvim) | uv `ruff==0.17.7` | same | — | PyPI |
 | 72 | gitleaks | opt-in (toolkit) | mise `aqua:gitleaks/gitleaks` 8.30.1 | same | — | Lock sha256 |
-| 73 | yamllint | default (agent-checks) | uv `yamllint==1.38.0` | same | — | PyPI |
+| 73 | yamllint | default (agent-shell) | uv `yamllint==1.38.0` | same | — | PyPI |
 | 74 | glab | default (agent-shell) | BF `glab` | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | — | aqua checksum; bumped by hand |
 | 75 | pandoc | opt-in (pandoc) | BFO `pandoc` | distro `pandoc-cli` | — | |
 | 76 | act | opt-in (act) | mise `aqua:nektos/act` 0.2.99 | same | — | Lock sha256 |
@@ -1200,7 +1210,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 80 | ty | opt-in (ty) | uv `ty==1.4.0` | same | — | PyPI |
 | 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
 | 82 | 1password-cli | opt-in (1password-cli) | BFO cask `1password-cli` | manual (F8) | — | 1Password publishes signatures, no checksum |
-| 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI |
+| 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is

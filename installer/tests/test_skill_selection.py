@@ -4,6 +4,7 @@ renamed components, retirement of exact copies (Codex included), skipped depende
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import tempfile
@@ -51,7 +52,8 @@ class SkillSelectionTests(unittest.TestCase):
         for name in ("browser-debug", "semgrep"):
             config = MANIFEST["components"][name]
             self.assertEqual(config["kind"], "dependencies")
-            self.assertEqual(config["adopts_dependencies"], config["dependencies"])
+            # Its former dependency: browser-debug's still one, semgrep's now its uv-tools.toml entry (#171, 8a).
+            self.assertEqual(config["adopts_dependencies"], config.get("dependencies") or config["packages"]["uv"])
         for platform, names in MANIFEST["defaults"]["dependencies"].items():
             self.assertNotIn("playwright-cli", names, platform)
         self.assertIn("playwright-cli", MANIFEST["aliases"]["dependencies"]["full"])
@@ -180,6 +182,11 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertEqual(app.skill_dependents(["browser-debug"], True), [])  # skipped: nothing enabled
             self.assertEqual(app.skill_dependents(["claude", "posting"], False), ["pi"])
             self.assertEqual(app.skill_dependents(["lazydocker"], False), [])  # carries no skill
+            # A component a selected one implies counts too: here lazydocker implies browser-debug.
+            implying = copy.deepcopy(MANIFEST)
+            implying["components"]["lazydocker"]["implies"] = ["browser-debug"]
+            app = BootstrapApp(repo_root=REPO, home=home, manifest=implying, dry_run=False)
+            self.assertEqual(app.skill_dependents(["lazydocker"], False), ["claude", "pi"])
             record(home, dependencies=["playwright-cli"])
             self.assertEqual(self.app(home).skill_dependents(["browser-debug"], False), [])  # already enabled
 

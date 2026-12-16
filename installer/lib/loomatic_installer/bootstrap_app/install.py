@@ -364,6 +364,21 @@ class InstallMixin:
         skip_dependency_install: bool,
         deps_only: bool,
     ) -> None:
+        if not deps_only:
+            # A harness brings its toolbelt: the components the selection implies (`implies`) join it.
+            implied = self.implied_components(components)
+            added = [name for name in implied if name not in components]
+            # Configuration only, an implied component (dependencies-kind: validate_manifest) the home does not have
+            # installs nothing and stays unrecorded (effective_components); one it has is kept.
+            kept = self.effective_components(added, skip_dependency_install)
+            if kept and not skip_dependency_install:
+                self.runner.log(f"Implied components: also installing {', '.join(kept)}")
+            elif kept:
+                self.runner.log(f"Implied components: also keeping {', '.join(kept)} (the home has them)")
+            if missing := [name for name in added if name not in kept]:
+                self.runner.log(f"{CONFIGURATION_ONLY} implied components not installed: {', '.join(missing)}; an "
+                                f"explicit install adds them: {EXPLICIT_INSTALL}")
+            components = implied
         # Every kit takes the lock colab-llm pi-sync takes: Pi's agent directory may be shared beyond this home.
         locking = bool(self.kit_components(components)) and not deps_only and not self.runner.dry_run
         try:

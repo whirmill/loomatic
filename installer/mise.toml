@@ -26,6 +26,14 @@
 # at lock time.
 "github:herdrdev/herdr" = "0.9.5"
 
+# The agent toolbelt's pinned Linux tools (the agent-shell component; macOS takes them from the Brewfile): Arch's
+# packages lag their floors (uv, ast-grep, glab) or are another yq (F12). ast-grep links only ast-grep: its sg alias
+# would shadow /usr/bin/sg (F10). glab's aqua spec lists no versions: its pin is bumped by hand.
+"aqua:astral-sh/uv" = { version = "0.13.9", os = ["linux"] }
+"aqua:mikefarah/yq" = { version = "4.54.3", os = ["linux"] }
+"github:ast-grep/ast-grep" = { version = "0.51.3", os = ["linux"], filter_bins = ["ast-grep"] }
+"aqua:gitlab.com/gitlab-org/cli" = { version = "1.131.0", os = ["linux"] }
+
 # The language servers (nvim's defaults, the lsp-extra component's opt-ins). Each npm: key is locked through aube
 # (the .mise/locks sidecars beside mise.lock); its minimum_release_age is the former `npm install --before` cutoff,
 # the day after its publish (typescript's: the later of the two js-ts packages), and gates the whole transitive graph

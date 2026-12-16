@@ -28,8 +28,6 @@ from harness_config import HOOK_PYTHON
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
-TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
-            *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = claude_config.read_settings(REPO / "dotfiles/claude/.claude/settings.json")
 # The never-used Claude Code tools the baseline removes from every session's context, and the skills left
 # without their tool (RemoteTrigger backs /schedule, per the tools reference).
@@ -390,11 +388,13 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 with patch.object(app, "install_dependency") as install, \
                         patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list],
-                                 [] if skip else ["worktrunk", *TOOLBELT])
-                # The CLI itself comes from the package lists (installer/mise.toml, #171), on an explicit install only.
-                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list], [] if skip else [{"claude"}])
+                self.assertEqual([call.args[0] for call in install.call_args_list], [] if skip else ["worktrunk"])
+                # The CLI itself and the toolbelt (the agent-shell component it implies) come from the package lists
+                # (installer/mise.toml and the others, #171), on an explicit install only.
+                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list],
+                                 [] if skip else [{"claude", "agent-shell"}])
                 self.assertEqual(app.package_selection(["claude"])["mise"], ["aqua:anthropics/claude-code"])
+                self.assertEqual(app.implied_components(["claude"]), ["claude", "agent-shell"])
 
     def test_runtime_check_runs_only_the_claude_at_the_mise_toml_pin(self) -> None:
         # installer/sync.py verify runs check_claude_runtime.py only on a signed-in claude at the pin, which is

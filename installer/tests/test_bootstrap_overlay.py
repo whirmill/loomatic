@@ -593,10 +593,57 @@ class OverlayTests(unittest.TestCase):
                 self.assertIn("name extra in [selection] components and drop 'old-tool'", lines[0])
                 self.assertIn("name other in [selection] components too and keep 'pair'", lines[1])
 
+    def test_a_section_of_manual_step_retired_names_only_is_not_named_as_contributing(self) -> None:
+        # [machines.box2.selection] names only a retired name that is now a manual step (no carrier): it selects
+        # nothing, so the log names [selection] alone; its deprecation line still says what became of the name.
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"manual-tool": []}}}
+        self.manifest('[selection]\ncomponents = ["extra"]\n[machines.box2.selection]\ndependencies = ["manual-tool"]\n')
+        app = self.app(manifest, dry_run=True)
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            app.set_overlay(self.overlay, "box2")
+            components, _ = app.add_overlay_selection(["base"], ["git"], components_given=False,
+                                                      dependencies_given=False)
+        self.assertEqual(components, ["base", "extra"])
+        self.assertIn("Overlay selection [selection]: components extra added to the defaults", output.getvalue())
+        self.assertNotIn("[machines.box2.selection]:", output.getvalue())
+        self.assertIn("'manual-tool' is no longer a dependency: it is a documented manual step", errors.getvalue())
+
+    def test_an_overlays_components_and_retired_dependency_names_add_up_unless_the_command_line_chooses(self) -> None:
+        # One [selection] with components and a retired dependency name: both add to the defaults (the listed
+        # components first); --components leaves out both (each with its own line), --dependencies only the carrier.
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"old-tool": ["extra"]}}}
+        self.manifest('[selection]\ncomponents = ["kit"]\ndependencies = ["old-tool"]\n')
+        for components_given, dependencies_given, expected in ((False, False, ["base", "kit", "extra"]),
+                                                               (True, False, ["base"]),
+                                                               (False, True, ["base", "kit"])):
+            with self.subTest(components_given=components_given, dependencies_given=dependencies_given):
+                app = self.app(manifest, dry_run=True)
+                output, errors = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    app.set_overlay(self.overlay, None)
+                    components, dependencies = app.add_overlay_selection(
+                        ["base"], ["git"], components_given=components_given, dependencies_given=dependencies_given)
+                self.assertEqual((components, dependencies), (expected, ["git"]))
+                self.assertEqual(len(errors.getvalue().splitlines()), 1, errors.getvalue())
+                log = output.getvalue()
+                if not components_given and not dependencies_given:
+                    self.assertIn("Overlay selection [selection]: components kit, extra added to the defaults", log)
+                    self.assertIn("selected instead", errors.getvalue())
+                elif components_given:
+                    self.assertIn("Overlay selection [selection]: components not added, --components", log)
+                    self.assertIn("Overlay selection [selection]: components extra for its retired dependency names "
+                                  "not added, --components (or LOOMATIC_PACKAGES) chooses the components", log)
+                    self.assertNotIn("added to the defaults", log)
+                else:
+                    self.assertIn("Overlay selection [selection]: components extra for its retired dependency names "
+                                  "not added, --dependencies (or LOOMATIC_DEPENDENCIES) chooses the dependencies", log)
+                    self.assertIn("Overlay selection [selection]: components kit added to the defaults", log)
+
     # The command line, with the real manifest
 
     def real_selection(self) -> None:
-        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["jq"]\n'
+        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["curl"]\n'
                       '[machines.box2.selection]\ncomponents = ["lazydocker"]\n')
 
     def test_cli_dry_run_plans_defaults_and_selection_and_writes_nothing(self) -> None:
@@ -605,7 +652,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
         self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components posting, lazydocker "
                       "added to the defaults", planned.stdout)
-        self.assertIn("dependencies jq added to the defaults", planned.stdout)
+        self.assertIn("dependencies curl added to the defaults", planned.stdout)
         self.assertIn(f"{self.home}/.config/posting/config.yaml", planned.stdout)  # its sync is planned
         self.assertIn("lazydocker syncs no files", planned.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -722,7 +769,7 @@ class OverlayTests(unittest.TestCase):
                 self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
                 self.assertNotIn("Overlay selection not installed yet", synced.stdout)
                 self.assertIn("components lazydocker added to the defaults", synced.stdout)
-                self.assertIn("dependencies jq added to the defaults", synced.stdout)
+                self.assertIn("dependencies curl added to the defaults", synced.stdout)
                 self.assertIn("Installed opt-in components: also syncing posting", synced.stdout)
                 self.assertIn("lazydocker syncs no files; its dependencies are skipped", synced.stdout)
                 self.assertNotIn("Would install", synced.stdout)

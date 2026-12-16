@@ -9,10 +9,12 @@ change made there.
 ## What the script does
 
 1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
-   version again: the minimal defaults (`git`, `zsh`) and what the harnesses bring (the
-   `agent-search`, `agent-shell` and `agent-checks` tools). The Herdr TUI and the pinned `rex` server binary
-   ([Rex server](#rex-server-linux-only)) are no dependencies: an explicit install puts them in from
-   `installer/mise.toml` with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
+   version again: the minimal defaults (`git`, `zsh`) and what the harnesses bring: the `agent-shell` component's
+   toolbelt from the package lists (the distro packages `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli
+   coreutils`, checked, with their `sudo pacman -S` named when missing; uv, yq, ast-grep and glab from
+   `installer/mise.toml`, the Arch packages lagging their floors; yamllint from `installer/uv-tools.toml`). The Herdr
+   TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) are no dependencies: an explicit
+   install puts them in from `installer/mise.toml` with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
    lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
    Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
    tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the

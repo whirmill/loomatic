@@ -9,19 +9,41 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
-# Homebrew upgrades these tools on its own: accept the pinned floor or any newer
-# version. Semgrep's regex is its exact uv-tool pin, so only its number is read.
-MINIMUM_ONLY = ("semgrep",)
+# The agent-shell component's package lists (installer/manifest.toml): Homebrew and the distro upgrade these tools on
+# their own, so each is accepted at its floor or newer, in its own output format; on Linux uv, yq, ast-grep and glab
+# come from installer/mise.toml at exactly their floor (test_pi_bootstrap's
+# test_shell_tools_check_accepts_the_floor_or_newer holds the two together). Semgrep (the opt-in
+# semgrep component) is probed when present: its floor is its installer/uv-tools.toml pin.
+TOOLS = {
+    "uv": {"version_command": ["uv", "--version"], "version_regex": r"^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)",
+           "minimum_version": "0.13.9"},
+    "yq": {"version_command": ["yq", "-V"],
+           "version_regex": r"yq \(https://github\.com/mikefarah/yq/\) version v([0-9]+\.[0-9]+\.[0-9]+)\s*$",
+           "minimum_version": "4.54.3"},
+    "shellcheck": {"version_command": ["shellcheck", "--version"], "version_regex": r"version: ([0-9]+\.[0-9]+\.[0-9]+)\s",
+                   "minimum_version": "0.11.0"},
+    "shfmt": {"version_command": ["shfmt", "--version"], "version_regex": r"^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$",
+              "minimum_version": "3.14.1"},
+    "actionlint": {"version_command": ["actionlint", "-version"], "version_regex": r"^([0-9]+\.[0-9]+\.[0-9]+)\s",
+                   "minimum_version": "1.7.12"},
+    "ast-grep": {"version_command": ["ast-grep", "--version"], "version_regex": r"^ast-grep ([0-9]+\.[0-9]+\.[0-9]+)\s*$",
+                 "minimum_version": "0.51.3"},
+    "glab": {"version_command": ["glab", "version"], "version_regex": r"^glab ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)",
+             "minimum_version": "1.131.0"},
+    # No update check (it prints a notice after the version and needs the network) and no metrics.
+    "semgrep": {"version_command": ["env", "SEMGREP_ENABLE_VERSION_CHECK=0", "SEMGREP_SEND_METRICS=off", "semgrep",
+                                    "--version"], "version_regex": r"(?m)^\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$",
+                "minimum_version": "1.186.0"},
+}
+# The search tools carry no floor: present is enough (fd is fdfind on Debian), their behavior is smoked below.
+SEARCH = {"ripgrep": ("rg",), "fd": ("fd", "fdfind"), "jq": ("jq",), "fzf": ("fzf",), "gh": ("gh",)}
+OPTIONAL = ("semgrep",)
 
 
 def accepted_version(name: str, config: dict, output: str) -> str | None:
-    pattern = r"\b(\d+\.\d+\.\d+)\b" if name in MINIMUM_ONLY else config["version_regex"]
-    found = re.search(pattern, output)
+    found = re.search(config["version_regex"], output)
     if not found:
         return None
     minimum = tuple(int(part) for part in config["minimum_version"].split("."))
@@ -56,21 +78,18 @@ def main() -> int:
                 raise RuntimeError(f"{command[0]} smoke exit {completed.returncode}, expected {expected}: {completed.stderr[-1500:]}")
             return completed.stdout
 
-        # The search tools carry no pin: present is enough, their behavior is smoked below.
-        for name in MANIFEST["aliases"]["dependencies"]["agent-search"]:
-            command = next(filter(None, map(shutil.which, MANIFEST["dependencies"][name]["detect_commands"])), None)
+        for name, commands in SEARCH.items():
+            command = next(filter(None, map(shutil.which, commands)), None)
             if not command:
                 raise RuntimeError(f"Required command missing from PATH: {name}")
             results.append({"tool": name, "path": command, "status": "PRESENT"})
-        names = [*MANIFEST["aliases"]["dependencies"]["agent-shell"], "semgrep"]
-        for name in names:
+        for name, config in TOOLS.items():
             command = shutil.which(name)
             if not command:
-                if name == "semgrep":
+                if name in OPTIONAL:
                     results.append({"tool": name, "status": "optional-absent"})
                     continue
                 raise RuntimeError(f"Required command missing from PATH: {name}")
-            config = MANIFEST["dependencies"][name]
             # An `env NAME=value` prefix stays; the probed command is the one found on PATH.
             probe = list(config["version_command"])
             index = 0
