@@ -543,7 +543,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(self.calls_of("tab create"), [])
         warned = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
-        self.assertIn(f"warning: cannot tell whether a mux-job works in {self.cwd}", warned.stdout)
+        self.assertIn(f"warning: cannot tell whether a mux-job works in {self.cwd.resolve()} (", warned.stdout)
         (jobs / "bad.json").unlink()
         started = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
                                 **env)

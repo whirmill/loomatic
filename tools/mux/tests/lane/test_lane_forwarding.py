@@ -942,9 +942,15 @@ class ForwardedWaitTests(ForwardTestCase):
                 and self.env_of(line.split()[0])]
 
     def env_of(self, pid: str) -> bool:
-        """Whether process `pid` runs with this test's state (its environment, as ps shows it)."""
-        shown = subprocess.run(["ps", "-ww", "eww", "-o", "args=", "-p", pid], capture_output=True, text=True).stdout
-        return str(self.base) in shown
+        """Whether process `pid` runs with this test's state (its environment, as ps shows it).
+
+        BSD-style `eww` only: procps reads it as on BSD, but macOS ps refuses it mixed with `-ww` (illegal argument),
+        which once made every process look foreign there. A ps that fails is an error, not a foreign process; a
+        process gone meanwhile (exit 1, no output, no message, on both) is not this test's."""
+        shown = subprocess.run(["ps", "eww", "-o", "args=", "-p", pid], capture_output=True, text=True)
+        if shown.returncode and (shown.stdout.strip() or shown.stderr.strip() or shown.returncode != 1):
+            raise AssertionError(f"ps cannot show the environment of {pid}: {shown.stderr.strip()}")
+        return str(self.base) in shown.stdout
 
     def wait_for_result(self, result: Path, *args: str, delay: float = 1.0, **env: str) -> subprocess.CompletedProcess:
         def write() -> None:

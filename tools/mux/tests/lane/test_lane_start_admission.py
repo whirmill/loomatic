@@ -694,7 +694,8 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertTrue(flag.with_suffix(".armed").exists())
         self.assertFalse(flag.exists(), "the admission count's pane list never failed")
-        self.assertIn(f"warning: lane lane-1 already works in {self.cwd}: one writer per worktree", second.stdout)
+        self.assertIn(f"warning: lane lane-1 already works in {self.cwd.resolve()}: one writer per worktree",
+                      second.stdout)
 
     def test_unresponsive_rex_bounds_admission_probes_and_lock_wait(self) -> None:
         # 6 Rex records (4 lanes + 2 forwarded here) with a hanging Rex server and a short LANE_CALL_S:
