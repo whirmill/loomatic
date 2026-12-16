@@ -47,6 +47,10 @@ from runner import BootstrapError, Runner, RunResult, shlex_quote  # re-exported
 from bootstrap_tui import BootstrapTUI, SelectionAborted, should_launch_tui  # re-exported
 from loomatic_paths import knob_value
 
+# The checkout main() installs from: this engine's own (installer/lib/loomatic_installer -> the repository root). The
+# installer's suites point it at a fixture repository (installer/tests/fixture_tree.py).
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Python-first Loomatic bootstrap.")
@@ -308,7 +312,7 @@ def restricted_install(app: BootstrapApp, args: argparse.Namespace, profile: Pro
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = REPO_ROOT
     manifest = load_manifest(repo_root / "installer/manifest.toml")
 
     if args.command == "preview":
