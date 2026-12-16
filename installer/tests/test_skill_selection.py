@@ -4,6 +4,7 @@ renamed components, retirement of exact copies (Codex included), skipped depende
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import tempfile
@@ -181,6 +182,11 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertEqual(app.skill_dependents(["browser-debug"], True), [])  # skipped: nothing enabled
             self.assertEqual(app.skill_dependents(["claude", "posting"], False), ["pi"])
             self.assertEqual(app.skill_dependents(["lazydocker"], False), [])  # carries no skill
+            # A component a selected one implies counts too: here lazydocker implies browser-debug.
+            implying = copy.deepcopy(MANIFEST)
+            implying["components"]["lazydocker"]["implies"] = ["browser-debug"]
+            app = BootstrapApp(repo_root=REPO, home=home, manifest=implying, dry_run=False)
+            self.assertEqual(app.skill_dependents(["lazydocker"], False), ["claude", "pi"])
             record(home, dependencies=["playwright-cli"])
             self.assertEqual(self.app(home).skill_dependents(["browser-debug"], False), [])  # already enabled
 

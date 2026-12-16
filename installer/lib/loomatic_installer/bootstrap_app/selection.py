@@ -144,8 +144,9 @@ class SelectionMixin:
     def skill_dependents(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
         """Installed harnesses this run does not sync that an optional skill newly enabled by its components must
         reach (skills/selection.toml): selecting such a component alone puts its skill in every installed harness
-        in the same run. A harness is installed where its root contract is."""
-        selected = list(components)
+        in the same run, also when a selected component implies it (implies, expanded later by apply_install). A
+        harness is installed where its root contract is."""
+        selected = self.implied_components(components)
         run = self.effective_components(selected, skip_dependency_install)
         newly = (skill_selection.enabled_optional(self.repo_root, self.home, run)
                  - skill_selection.enabled_optional(self.repo_root, self.home))
