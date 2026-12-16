@@ -516,31 +516,33 @@ def close(name: str, record: dict, args: argparse.Namespace) -> tuple[bool, str 
     return False, None
 
 
-def status_rows(args: argparse.Namespace, own: str | None) -> tuple[list[dict], list[str]]:
+def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
     """The forwarded lanes' rows, one `status --json` per machine (fan-out), each row marked with its machine;
-    (rows, warnings for machines that did not answer). By default the pointers this coordinator started, with --all
-    every pointer here."""
+    (rows, warnings for machines that did not answer). The pointers whose coordinator is one of `coordinators` (the
+    caller's pane and the panes of the local lanes its status shows: a sub-coordinator's forwarded lanes too); every
+    pointer here for None."""
     groups: dict[str, list[tuple[str, dict]]] = {}
     for lane, record in pointers():
-        if args.all or not own or record.get("coordinator") == own:
+        if coordinators is None or record.get("coordinator") in coordinators:
             groups.setdefault(str(record["machine"]), []).append((lane, record))
     rows: list[dict] = []
     warnings = []
     for label, lanes in sorted(groups.items()):
         command = Command(["status", "--json", "--all"], lanes=[lane for lane, _ in lanes])
+        failed = False  # this machine's own answer, never an earlier machine's
         try:
             answer = call(target_of(lanes[0][1]), command, timeout=SHORT_S, relay=False)
             found = json.loads(answer.stdout or "[]")
         except (LaneError, ValueError) as error:
             warnings.append(f"on {label}: {error}")
-            found = []
+            found, failed = [], True
         by_name = {row.get("lane"): row for row in found if isinstance(row, dict)}
         for lane, record in lanes:
             row = by_name.get(lane)
             if row is None or row.get("pane_id") != record.get("pane_id"):
                 row = {"lane": lane, "pane_id": record.get("pane_id"), "kind": record.get("kind"),
                        "state": "unknown: not listed there (closed, or the name is another lane's: lane close drops "
-                                "the pointer)" if found or not warnings else f"unknown: {label} not answering",
+                                "the pointer)" if not failed else f"unknown: {label} not answering",
                        "marks": [], "warnings": [], "result": None, "result_file": None, "owed": [], "told": None,
                        "jobs": None, "heavy": [], "depth": record.get("depth") or 1, "parent": record.get("parent"),
                        "role": record.get("role"), "fallback": None, "branch": record.get("branch"),

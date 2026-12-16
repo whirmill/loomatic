@@ -814,8 +814,8 @@ class CraftedEnvelopeTests(ForwardTestCase):
         self.assertEqual(self.ssh_argvs(), [])
 
 
-class ForwardedParentageTests(ForwardTestCase):
-    """Parentage over forwarding (D3): a coordinator lane here (sub, depth 1, its pane w9:p5) and its lanes on box2."""
+class ParentageTestCase(ForwardTestCase):
+    """A coordinator lane here (sub, depth 1, its pane w9:p5) and its lanes on box2."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -829,6 +829,10 @@ class ForwardedParentageTests(ForwardTestCase):
     def child(self, name: str = "child-x", *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
         return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
                              *extra, **{**self.sub_env, **env})
+
+
+class ForwardedParentageTests(ParentageTestCase):
+    """Parentage over forwarding (D3)."""
 
     def test_a_forwarded_child_records_its_parent_its_machine_and_its_depth_there(self) -> None:
         started = self.child()
@@ -882,6 +886,45 @@ class ForwardedParentageTests(ForwardTestCase):
         self.assertIn("child-x: pane w1:p2 closed and released", closed.stdout, closed.stderr)
         self.assertFalse((self.peer / "child-x.lane").exists())
         self.assertFalse((self.lanes / "child-x.forward").exists())
+
+
+class ForwardedStatusScopeTests(ParentageTestCase):
+    """Which forwarded lanes `status` lists and asks for: the tree under the caller, one row per machine's answer."""
+
+    def test_the_root_lists_its_local_sub_coordinators_forwarded_child(self) -> None:
+        started = self.child()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        listed = self.run_tool("status", "--json")  # the root (w9:p1): sub is its lane, child-x is sub's on box2
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        rows = {row["lane"]: row for row in json.loads(listed.stdout)}
+        self.assertIn("sub", rows)
+        self.assertIn("child-x", rows, "the root's status omits its sub-coordinator's forwarded child")
+        self.assertEqual((rows["child-x"]["machine"], rows["child-x"]["parent"]), ("box2", "sub"))
+
+    def test_a_worker_lanes_status_never_asks_another_machine(self) -> None:
+        self.start()  # the root's lane on box2
+        (self.lanes / "worker.lane").write_text(json.dumps({
+            "pane_id": "w9:p6", "tab_id": "w9:t6", "workspace_id": "w9", "kind": "claude", "cwd": str(self.worktree),
+            "coordinator": "w9:p1", "started": time.time(), "generation": "worker-gen", "role": "writer"}))
+        before = len(self.ssh_argvs())
+        for extra in ((), ("--all",)):
+            listed = self.run_tool("status", "--json", *extra, LOOMATIC_LANE="worker",
+                                   LOOMATIC_LANE_GENERATION="worker-gen", HERDR_PANE_ID="w9:p6")
+            self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+            self.assertEqual([row["lane"] for row in json.loads(listed.stdout)], ["worker"], extra)
+        self.assertEqual(len(self.ssh_argvs()), before, "a worker lane's status fanned out over SSH")
+
+    def test_a_machine_that_answers_is_never_reported_as_not_answering(self) -> None:
+        self.start()  # fix-x on box2, closed there behind this pointer's back
+        (self.peer / "fix-x.lane").unlink()
+        # A pointer to a machine that does not answer (sorted before box2): its status fails first.
+        (self.lanes / "gone-x.forward").write_text(json.dumps({**self.pointer(), "machine": "aaa-gone",
+                                                                "target": "me@gone"}))
+        listed = self.run_tool("status", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        rows = {row["lane"]: row for row in json.loads(listed.stdout)}
+        self.assertEqual(rows["gone-x"]["state"], "unknown: aaa-gone not answering")
+        self.assertTrue(rows["fix-x"]["state"].startswith("unknown: not listed there"), rows["fix-x"])
 
 
 class ForwardedRexTests(RemoteRexTestCase):

@@ -135,7 +135,7 @@ else:
 
 FAKE_CLAUDE = '#!/bin/sh\necho \'{"loggedIn": true}\'\n'
 
-# ssh: log the call, fail like a host that is down (FAKE_SSH_DOWN), else run the remote command as box2: its state
+# ssh: log the call, fail like a host that is down (FAKE_SSH_DOWN; the target me@gone always), else run the remote command as box2: its state
 # (FAKE_PEER_STATE), its config (FAKE_PEER_CONFIG), home (FAKE_PEER_HOME) and LANE_MAX_DEPTH (FAKE_PEER_LANE_MAX_DEPTH)
 # when given, and none of the caller's pane, lane or harness variables.
 FORWARD_SSH = r"""#!/bin/sh
@@ -145,6 +145,7 @@ target=""
 while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; *) target="$1"; shift ;; esac; done
 echo "ssh $target: $last" >> "$FAKE_LOG"
 if [ -n "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255; fi
+if [ "$target" = "me@gone" ]; then echo "ssh: connect to host gone port 22: Connection refused" >&2; exit 255; fi
 peer_home="${FAKE_PEER_HOME:-$HOME}"
 peer_config="${FAKE_PEER_CONFIG:-$XDG_CONFIG_HOME}"
 peer_depth="${FAKE_PEER_LANE_MAX_DEPTH:-${LANE_MAX_DEPTH:-}}"

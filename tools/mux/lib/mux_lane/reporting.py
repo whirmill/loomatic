@@ -153,9 +153,15 @@ def status(args: argparse.Namespace) -> int:
     if "" not in heavy:
         heavy[""] = heavy_report()
     forwarded_warnings: list[str] = []
-    if ctx.FORWARDED is None:  # the lanes this machine forwarded: one `status` per machine, there (fan-out)
+    # The lanes this machine forwarded: one `status` per machine, there (fan-out). A plain lane has none under it.
+    if ctx.FORWARDED is None and not (mine and sub is None):
         from .forwarding import status_rows
-        found, forwarded_warnings = status_rows(args, sub.pane if sub is not None else (own or {}).get("pane_id"))
+        coordinators = None  # every pointer: --all, or no caller pane
+        if mine or (own and not args.all):  # the caller's tree: its pane and its shown local lanes' (coordinators)
+            coordinators = {sub.pane if sub is not None else own["pane_id"]}
+            coordinators |= {str(record["pane_id"]) for _, record, *_ in shown
+                             if record.get("pane_id") and not record.get("machine")}
+        found, forwarded_warnings = status_rows(coordinators)
         rows += found
     # One footer warning per machine about mux-jobs that need someone: orphaned (their lane is gone) and
     # failure windows left open long (lane_jobs.footer); not inside a lane.
