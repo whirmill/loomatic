@@ -50,7 +50,8 @@ class FakePane:
 
 
 class FakeStream:
-    """The provider's `pending` events about its panes, in order; a set Wakeup (wake_on) ends a next() at once."""
+    """The provider's `pending` events about its panes, in order. next() never blocks: with nothing pending it returns
+    None at once, so a Wakeup given to wake_on (kept as `waker`) has no wait to end."""
 
     waker: Wakeup | None = None
 
