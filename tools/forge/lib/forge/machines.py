@@ -27,7 +27,9 @@ def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc",
         errors: str = "strict") -> subprocess.CompletedProcess[str]:
     """script in a login zsh on target (its own PATH), batch mode and bounded; Stop on failure to connect. shell
     "sh -c" runs it in a plain POSIX shell instead (skipped_by_record: a machine may have no zsh); errors is how its
-    output decodes ("replace": a file read there, which need not be UTF-8).
+    output decodes from UTF-8 ("replace": a file read there, which need not be UTF-8). The output keeps its bytes'
+    line endings (no universal-newline translation), so its length is the remote output's: a CRLF-padded record over
+    skipped_by_record's bound never shrinks below it.
 
     A connection of its own, never a master's session (`ControlMaster=no`, `ControlPath=none`, as the lane engine's
     held streams): the post-merge command lasts minutes, and the two short calls before it run once
@@ -37,12 +39,13 @@ def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc",
             "-o", "ServerAliveCountMax=2", "-o", "ControlMaster=no", "-o", "ControlPath=none", target,
             f"{shell} {shlex.quote(script)}"]
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                errors=errors, timeout=timeout)
+        raw = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Stop(f"timed out after {timeout:g} s") from None
     except OSError as error:
         raise Stop(f"ssh is not available: {error}") from None
+    result = subprocess.CompletedProcess(argv, raw.returncode, raw.stdout.decode("utf-8", errors),
+                                         raw.stderr.decode("utf-8", errors))
     if result.returncode == 255:
         raise Stop(f"unreachable: {' '.join(result.stderr.split())[:200] or 'ssh exit 255'}")
     return result
