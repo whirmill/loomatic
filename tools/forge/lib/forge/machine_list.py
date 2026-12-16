@@ -161,11 +161,12 @@ def registry(env: Mapping[str, str] | None = None) -> tuple[dict[str, Any] | Non
 
 def usable_target(target: object) -> str | None:
     """target when ssh can take it as its destination argument: a string, stripped, not blank, not option-like, without
-    whitespace; else None. mux checks this too; forge checks again, as it passes the target to ssh."""
+    whitespace or a control character (a NUL would make subprocess refuse the whole argv); else None. mux checks this
+    too; forge checks again, as it passes the target to ssh."""
     if not isinstance(target, str):
         return None
     target = target.strip()
-    return target if target and not target.startswith("-") and not re.search(r"\s", target) else None
+    return target if target and not target.startswith("-") and not re.search(r"[\s\x00-\x1f\x7f]", target) else None
 
 
 def source_machines(data: Mapping[str, Any], source: str) -> list[SavedMachine]:
@@ -201,7 +202,7 @@ def resolve(target: str) -> tuple[str, str, str]:
             config = dict(line.partition(" ")[::2] for line in result.stdout.splitlines())
             if config.get("hostname"):
                 return config.get("user", ""), config["hostname"].lower(), config.get("port", "22")
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):  # ValueError: a target subprocess refuses (a NUL)
         pass
     parts = urlsplit(target if target.startswith("ssh://") else f"ssh://{target}")
     try:

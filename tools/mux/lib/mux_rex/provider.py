@@ -35,9 +35,13 @@ SHIM_WITHOUT_APP = 127  # the managed rex shim's exit status without Rex.app: no
 
 
 def rex_hosts_of(data: Any) -> list[Host] | None:
-    """The saved hosts of `rex hosts --json`'s output; None when it is not that shape."""
-    if data is None:
-        return []
+    """The saved hosts of `rex hosts --json`'s output; None when it is not that shape (a JSON null too).
+
+    Rex 1.0.1 nests each host under "host" ({"home": ..., "hosts": [{"host": {"id", "label", "endpoints": [...]},
+    "from": "home", "held": false}]}); a flat row ({"label", "endpoints"}) is read too. The `home` entry (and any row
+    marked `this_machine`) is where the list comes from, not a saved host, and is not listed. A host is driven over SSH
+    through its first usable `ssh://` endpoint (client.ssh_target); one without such an endpoint is listed with
+    `ssh_target` None and the reason in `unusable`. Disabled: `enabled: false` or `disabled: true`."""
     if not isinstance(data, dict):
         return None
     rows = data.get("hosts")
@@ -365,15 +369,14 @@ class RexProvider:
 
     # machines ---------------------------------------------------------------------------------------------
 
-    def list_hosts(self, timeout: float = 30.0) -> HostListing:
-        """The saved Rex hosts (`rex hosts --json`, never starting a server; Rex 1.0.1 nests each under "host"). The
-        home entry, or a row marked this_machine, is where the list comes from, not a saved host; a host is driven over
-        its first usable ssh:// endpoint, else listed with `unusable` saying why. Disabled: `enabled: false` or
-        `disabled: true`."""
-        binary = client.find_rex(self.cli_names, executable=True)
+    def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
+        """The saved Rex hosts (`rex hosts --json --autostart=false --timeout=10s`, never starting a server: rex_hosts_of
+        reads them): the seam's rex, else rex on env's PATH, else the one inside Rex.app (client.find_rex)."""
+        binary = client.find_rex(self.cli_names, env=env, executable=True)
         if binary is None:
             return HostListing("rex", HOSTS_COMMAND, "missing", "rex not found (PATH, Rex.app)")
         data, failed = host_listing_json([binary, *HOSTS_ARGS], "rex", HOSTS_COMMAND, timeout,
+                                         os.environ if env is None else env, empty={},
                                          missing_status=SHIM_WITHOUT_APP)
         if failed is not None:
             return failed

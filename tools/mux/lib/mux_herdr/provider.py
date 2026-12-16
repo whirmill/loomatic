@@ -33,20 +33,23 @@ CALL_S = 30.0
 STATUS_S = 5.0  # sidebar_status's bound: display only
 HOSTS_COMMAND = "herdr machine list"
 HOSTS_ARGS = ("machine", "list", "--json")
+UNUSABLE_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")  # in an SSH target: whitespace or a control character
 
 
 def usable_target(target: object) -> str | None:
-    """target when ssh can take it as its destination argument: no option-like or blank value."""
+    """target when ssh can take it as its destination argument: a string, stripped, not blank, not option-like,
+    without whitespace or a control character (a NUL would make subprocess refuse the whole argv); else None."""
     if not isinstance(target, str):
         return None
     target = target.strip()
-    return target if target and not target.startswith("-") and not re.search(r"\s", target) else None
+    return target if target and not target.startswith("-") and not UNUSABLE_CHARS.search(target) else None
 
 
 def herdr_hosts_of(data: Any) -> list[Host] | None:
-    """The saved machines of `herdr machine list --json`'s output; None when it is not that shape."""
-    if data is None:
-        return []
+    """The saved machines of `herdr machine list --json`'s output ([{"id", "label", "target", "enabled", ...}]);
+    None when it is not that shape (a JSON null too). Only the rows with a `target` are machines to drive; a row's
+    name is its label, else its id, else its target; a target ssh cannot take as its destination (usable_target) is
+    listed with `ssh_target` None and the reason in `unusable`."""
     if not isinstance(data, list):
         return None
     hosts = []
@@ -361,14 +364,15 @@ class HerdrProvider:
 
     # machines ---------------------------------------------------------------------------------------------
 
-    def list_hosts(self, timeout: float = 30.0) -> HostListing:
-        """The saved Herdr machines (`herdr machine list --json`): the rows with a target, named by their label, else
-        id, else target; a target ssh cannot take as its destination is listed with `unusable`."""
-        try:
-            binary = self.binary()
-        except Exception:  # noqa: BLE001 - no herdr: the listing is missing
+    def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
+        """The saved Herdr machines (`herdr machine list --json`: herdr_hosts_of reads them): the seam's herdr, else
+        herdr on env's PATH (os.defpath without one, as client.find_rex looks for rex)."""
+        source = os.environ if env is None else env
+        binary = next((source[name] for name in self.cli_names if source.get(name)), None)
+        binary = binary or shutil.which("herdr", path=source.get("PATH", os.defpath))
+        if binary is None:
             return HostListing("herdr", HOSTS_COMMAND, "missing", "herdr not found on PATH")
-        data, failed = host_listing_json([binary, *HOSTS_ARGS], "herdr", HOSTS_COMMAND, timeout)
+        data, failed = host_listing_json([binary, *HOSTS_ARGS], "herdr", HOSTS_COMMAND, timeout, source, empty=[])
         if failed is not None:
             return failed
         hosts = herdr_hosts_of(data)

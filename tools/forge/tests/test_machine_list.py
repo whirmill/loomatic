@@ -418,6 +418,29 @@ class RegistryTests(Fakes):
             ("good", "herdr", "me@good", True, "good", None)])
         self.assertFalse(any(call.startswith("ssh") for call in self.calls()))  # one source: no ssh -G at all
 
+    def test_a_target_with_a_nul_or_a_control_character_is_unusable_and_nothing_raises(self) -> None:
+        # "\u0000" is valid inside a JSON string, and subprocess refuses an argv holding a NUL (ValueError: embedded
+        # null byte): such a target is skipped, never passed to ssh, and saved_machines() still never raises.
+        def row(name: str, target: str) -> dict:
+            return {"backend": "herdr", "name": name, "id": name, "enabled": True, "ssh_target": target,
+                    "unusable": None}
+        self.registry({**EMPTY_REGISTRY, "backend": "herdr", "hosts": [
+            row("nul", "me@a\x00b"), row("bell", "me@a\x07b"), row("delete", "me@a\x7fb"), row("good", "me@good")]})
+        unusable = "its SSH target from mux hosts is not usable: "
+        self.assertEqual(self.summary(machine_list.saved_machines()), [
+            ("nul", "herdr", None, True, "nul", unusable + json.dumps("me@a\x00b")),
+            ("bell", "herdr", None, True, "bell", unusable + json.dumps("me@a\x07b")),
+            ("delete", "herdr", None, True, "delete", unusable + json.dumps("me@a\x7fb")),
+            ("good", "herdr", "me@good", True, "good", None)])
+
+    def test_resolve_and_ssh_take_a_target_subprocess_refuses_as_a_failure(self) -> None:
+        # Past usable_target (a direct caller): `ssh -G` with a NUL falls back to the target's own parts, and ssh()
+        # stops with the reason, neither raising ValueError.
+        self.assertEqual(machine_list.resolve("me@a\x00b"), ("me", "a\x00b", "22"))
+        machines = importlib.import_module("forge.machines")
+        with self.assertRaisesRegex(machines.Stop, "cannot run ssh"):
+            machines.ssh("me@a\x00b", "true", 5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -172,7 +172,7 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
 
 `mux hosts [--json] [--timeout SECONDS]` lists the saved machines of both backends: the Rex hosts (`rex hosts --json
 --autostart=false --timeout=10s`) and the Herdr machines (`herdr machine list --json`). Each backend has one host
-lister (`mux_rex/hosts.py`, `mux_herdr/hosts.py`: `list_hosts(env, timeout)`); `mux_dispatch/hosts.py` runs both in
+lister, its provider's `list_hosts(timeout, env)` (`mux_rex/provider.py`, `mux_herdr/provider.py`); `mux_dispatch/hosts.py` runs both in
 parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a
 machine and never starts a server, and it needs no [backend choice](#backend-choice): with none, `backend` is null and
 both backends are still listed.
@@ -953,11 +953,11 @@ Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tes
 |---|---|
 | `tools/mux/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux` (one file under six names) | `~/.local/bin/` |
 | `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` (the backend choice, and `hosts.py`: `mux hosts`, the [machine registry](#machine-registry)) |
-| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, the Rex host lister `hosts.py`, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
+| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends and provider (with the Rex host lister), the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
 | `tools/mux/lib/mux_job/` | `~/.local/lib/mux/mux_job/` (mux-job's backend-neutral core) |
 | `tools/mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `tools/mux/bin/herdr-service`, herdr component, imports it) |
 | `tools/mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `tools/mux/bin/herdr-layout`, herdr component, imports it) |
-| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend and the Herdr machine lister `hosts.py`; `tools/mux/bin/herdr-job`, herdr component, runs it) |
+| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend and the Herdr provider, with the Herdr machine lister; `tools/mux/bin/herdr-job`, herdr component, runs it) |
 | `tools/mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
 | `tools/mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities, each tool's seams and the machine registry's records) |
 | `tools/mux/lib/lane_authority.py` | `~/.local/lib/mux/lane_authority.py`: the retired lane authority guard's always-allow stub, for one release, for the sessions started before the sync (#167) |

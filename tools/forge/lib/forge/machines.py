@@ -44,6 +44,8 @@ def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc",
         raise Stop(f"timed out after {timeout:g} s") from None
     except OSError as error:
         raise Stop(f"ssh is not available: {error}") from None
+    except ValueError as error:  # an argument subprocess refuses (a NUL in the target or the script)
+        raise Stop(f"cannot run ssh: {error}") from None
     result = subprocess.CompletedProcess(argv, raw.returncode, raw.stdout.decode("utf-8", errors),
                                          raw.stderr.decode("utf-8", errors))
     if result.returncode == 255:

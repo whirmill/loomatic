@@ -12,7 +12,8 @@ phases of #211). Its primitives:
 - input and screen: send_text, send_keys, capture;
 - agents: agent_state, events (the event stream about some panes);
 - outputs: notify (a notification to the user), sidebar_status (a program's status beside its pane);
-- machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1).
+- machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1;
+  mux_dispatch/hosts.py lists both providers' through it).
 
 Native differences are declared capabilities (mux_shared.Capability, docs/mux.md's table), never emulations: has()
 asks, require() refuses with exit 69 naming the gap. `mux backend set` and MUX_BACKEND choose the provider (select,
@@ -26,15 +27,13 @@ Standard library only; installed as ~/.local/lib/mux/mux_provider.py (mux compon
 from __future__ import annotations
 
 import importlib
-import json
-import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, Self
 
 import mux_shared
-from mux_shared import Capability
+from mux_shared import Capability, Host, HostListing, host_listing_json  # noqa: F401  (the machine registry's records)
 
 NAMES = mux_shared.BACKEND_NAMES
 LABELS = mux_shared.BACKEND_LABELS
@@ -67,64 +66,6 @@ class Pane:
     label: str | None
     window_id: str | None = None
     workspace_id: str | None = None
-
-
-@dataclass(frozen=True)
-class Host:
-    """One saved machine of one provider (`mux hosts --json`'s host record, schema 1): its name (the provider's
-    label), the provider's own key for it (`id`, None without one), whether it is enabled there, and the SSH target
-    that drives it (None, with the reason in `unusable`, when it has none)."""
-
-    backend: str
-    name: str
-    id: str | None
-    enabled: bool
-    ssh_target: str | None
-    unusable: str | None = None
-
-
-@dataclass(frozen=True)
-class HostListing:
-    """One provider's listing: `command` (as messages name it), `status` "listed", "missing" (its CLI is not
-    installed) or "failed" (`error` says why), and the hosts it listed."""
-
-    backend: str
-    command: str
-    status: str
-    error: str | None = None
-    hosts: tuple[Host, ...] = ()
-
-
-HOST_KINDS = {"rex": "Rex host", "herdr": "Herdr machine"}  # one saved machine of each provider, in messages
-
-
-def host_listing_json(argv: list[str], backend: str, command: str, timeout: float, *,
-                      missing_status: int | None = None) -> tuple[Any, HostListing | None]:
-    """(the parsed JSON stdout of a listing command, None), or (None, the HostListing of its failure). Bounded at
-    `timeout` seconds, stdin closed; `missing_status`: an exit status that means the CLI is not really installed
-    (the managed rex shim without Rex.app exits 127). Empty output is no rows."""
-    kind = HOST_KINDS[backend]
-    try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:
-        return None, HostListing(backend, command, "missing", f"{argv[0]} not found")
-    except subprocess.TimeoutExpired:
-        return None, HostListing(backend, command, "failed",
-                                 f"cannot list the saved {kind}s: {command} timed out after {timeout:g} s")
-    except (OSError, subprocess.SubprocessError) as error:
-        return None, HostListing(backend, command, "failed", f"cannot list the saved {kind}s: {error}")
-    if missing_status is not None and result.returncode == missing_status:
-        return None, HostListing(backend, command, "missing", f"{argv[0]} exited {missing_status} (not installed)")
-    detail = " ".join(result.stderr.split())[:200]
-    if result.returncode != 0:
-        return None, HostListing(backend, command, "failed",
-                                 f"{command} failed: {detail or f'exit {result.returncode}'}")
-    if not result.stdout.strip():
-        return None, None
-    try:
-        return json.loads(result.stdout), None
-    except ValueError:
-        return None, HostListing(backend, command, "failed", f"{command} failed: its output is not JSON")
 
 
 @dataclass
@@ -272,9 +213,11 @@ class Provider(Protocol):
         ...
 
     # machines
-    def list_hosts(self, timeout: float = 30.0) -> HostListing:
-        """The saved machines this provider reaches, bounded at `timeout` seconds; a failure is the listing's status
-        ("missing", "failed"), never raised."""
+    def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
+        """The saved machines this provider reaches (`mux hosts --json`'s host records), bounded at `timeout` seconds
+        and mux_shared.MAX_LISTING_BYTES of output, never connecting to a machine nor starting a server; a failure is
+        the listing's status ("missing", "failed"), never raised. `env` (default os.environ): where its CLI is looked
+        for (the seam's variables, else its PATH, os.defpath without one) and the listing command's environment."""
         ...
 
     # presentation of its own IDs
