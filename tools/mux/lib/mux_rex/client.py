@@ -81,14 +81,17 @@ def ssh_target(endpoint: str) -> str | None:
     URI, no host, an option-like one, or whitespace or a control character in it)."""
     if not endpoint.lower().startswith("ssh://"):
         return None
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in endpoint):
+        # Whitespace or a control character (a NUL would make subprocess refuse the argv); checked before urlsplit,
+        # which silently drops a tab, a CR or a LF anywhere in the URL and strips the C0 characters at its ends.
+        return None
     try:
         parts = urlsplit(endpoint)
         port = parts.port
     except ValueError:
         return None
-    if (not parts.hostname or parts.netloc.startswith("-")
-            or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in parts.netloc)):
-        return None  # option-like, or whitespace or a control character (a NUL would make subprocess refuse the argv)
+    if not parts.hostname or parts.netloc.startswith("-"):
+        return None  # no host, or option-like
     return f"ssh://{parts.netloc}" if port else parts.netloc
 
 

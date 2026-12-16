@@ -268,6 +268,13 @@ class MuxHostsTest(unittest.TestCase):
             ("herdr", "m3", "me@ok")])
         self.assertEqual(mux_herdr.provider.usable_target("me@a\x00b"), None)
         self.assertEqual(mux_rex.client.ssh_target("ssh://me@a\x00b"), None)
+        # urlsplit silently drops a tab, a CR or a LF (and strips C0 characters at the ends): rejected before it.
+        for endpoint in ("ssh://me@a\nb", "ssh://me@a\rb", "ssh://me@a\tb", "ssh://me@ab\n", "ssh://me@a b",
+                         "ssh://me@ab/\x7f"):
+            self.assertEqual(mux_rex.client.ssh_target(endpoint), None, repr(endpoint))
+        for target in ("me@a\nb", "me@a\rb", "me@a\tb", "me@a b"):
+            self.assertEqual(mux_herdr.provider.usable_target(target), None, repr(target))
+        self.assertEqual(mux_rex.client.ssh_target("ssh://me@ab"), "me@ab")
 
     def test_a_listing_command_subprocess_refuses_is_a_failed_listing(self) -> None:
         # A NUL in its environment (a direct caller's env, never os.environ): the listing fails, nothing raises.
