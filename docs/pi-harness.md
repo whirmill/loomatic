@@ -17,7 +17,7 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 ## Install, sync and verification
 
 ```sh
-python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk
+python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration --dependencies worktrunk
 python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
 uv run pytest installer/tests/test_pi_bootstrap.py tests/repo/test_pi_package_manifests.py installer/tests/test_orchestration.py \
   tools/engram/tests/test_pi_engram_memory.py tests/repo/test_pi_browser_helper.py
@@ -30,19 +30,16 @@ node installer/checks/check_pi_render.mjs
 node installer/checks/check_pi_background.mjs
 ```
 
-Runtime checks are offline, no paid inference. Full install resolves exactly Pi 1.9.1
-from the bootstrap-managed copy only, on Pi's pinned Node (nvm's v24.24.0, `node_version`
-in the manifest, installed with `nvm install` when missing): that Node's `npm install -g
---prefix ~/.local --before 2026-12-11T00:00:00Z @earendil-works/pi-coding-agent@1.9.1` on
-macOS and Linux alike (the cutoff resolves the same transitive packages everywhere), into
-`~/.local/lib/node_modules/@earendil-works/pi-coding-agent`, with `~/.local/bin/pi` a
-managed shim that runs it on `~/.nvm/versions/node/v24.24.0/bin/node`, never the `PATH`
-or a project's Node, with `PI_SKIP_VERSION_CHECK=1`
-since Pi never updates itself here. Any other `pi`, even at 1.9.1, is replaced: an older,
-newer or unmanaged one is reported, and a different `~/.local/bin/pi` moves to the
-bootstrap backup. Nothing is written into a Homebrew or nvm prefix: a
-`pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed, shadowed and
-listed by `bootstrap.py doctor`. Worktrunk 0.84.0, the agent toolbelt (the `agent-shell` component pi implies) and pinned npm packages. Transitive
+Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.9.1 from the package lists
+(#171, F6/F7): `installer/mise.toml`'s `npm:@earendil-works/pi-coding-agent` key, its whole npm graph locked in an aube
+sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-11, the former `npm --before`), with
+mise's Node 24.24.0 (the `node` key, nodejs.org's archive checked against the lock's sha256) installed first. On macOS
+and Linux alike `~/.local/bin/pi` is a managed shim that runs Pi's `cli.js` on that Node's resolved path
+(`<mise data>/installs/node/24.24.0/bin/node`), never the `PATH`'s, a project's or nvm's Node and never through shell
+startup, with `PI_SKIP_VERSION_CHECK=1` since Pi never updates itself here. A different `~/.local/bin/pi` (a hand-placed
+copy, a former npm link) moves to the run's backup; an earlier managed shim (nvm's Node) is rewritten in place. A
+Homebrew `pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed and shadowed. `pi install` of the pinned
+extensions and the local packages' `npm ci` run with that Node's npm first on `PATH`. Worktrunk 0.84.0, the agent toolbelt (the `agent-shell` component pi implies) and pinned npm packages. Transitive
 npm resolution is not byte-identical across dates; do not pi update blindly.
 Configuration-only sync installs no package. Runtime rules live in
 ~/.pi/agent/AGENTS.md, rendered from `contracts/`; it absorbed the former

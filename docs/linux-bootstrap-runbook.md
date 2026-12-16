@@ -19,9 +19,9 @@ change made there.
    Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
    tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
    package lists) and `full` (every former default) are opt-in too.
-2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
-   official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
-   files stay authoritative.
+2. Installs `antigen` to `~/.antigen/antigen.zsh`. Node (24.24.0) comes from `installer/mise.toml` with the
+   components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
+   (F7), and an existing `~/.nvm` is left for you to remove.
 3. Syncs the default components as real files: `zsh`, `git`, `herdr`, `mux`, the AI harnesses
    (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces (`orchestration`,
    `engram-memory`, `worktrunk`); `rex` syncs no file on Linux and runs
@@ -43,7 +43,7 @@ Fallbacks when packages are missing or too old:
   still shadows the distro package: remove the link and that directory by hand.
 - herdr, Claude Code (glibc), Codex (musl `codex-package`), agy and Worktrunk are
   not fallbacks: they always come from their pinned official x86_64/ARM64
-  artifacts, and Pi from its pinned npm package under `~/.local`, as on macOS
+  artifacts, and Pi from its locked npm package on mise's Node, as on macOS
   ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
   covered.
 - `gh`: its pinned, SHA-256-verified release installed to `~/.local/bin/gh`.
@@ -52,22 +52,20 @@ Fallbacks when packages are missing or too old:
   `checksums.txt`, under `~/.local/share/lazygit/0.67.0`, linked from
   `~/.local/bin/lazygit`; dnf, pacman and yay install their package. An installed
   lazygit of any version is kept.
-- Global npm packages (language servers, Playwright CLI) with a system npm
-  whose global prefix is root-owned (`/usr` on Arch and Manjaro): installed with
-  `npm install -g --prefix ~/.local`, binaries in `~/.local/bin`. Pi always
-  installs there, whatever npm's prefix. Do not set
-  `prefix` in `~/.npmrc` instead: nvm refuses to run with it and offers
-  `nvm use --delete-prefix` at every interactive shell. Remove an earlier one
-  with `npm config delete prefix`.
-- Old npm copies of a harness under nvm (`~/.nvm/versions/node/*/bin/codex`)
-  shadow the managed one whenever that Node is active (nvm puts its `bin`
-  first): remove them with that Node's npm, for example
-  `~/.nvm/versions/node/<v>/bin/npm uninstall -g --prefix ~/.nvm/versions/node/<v> @openai/codex`.
+- npm packages (Pi, the Playwright CLI, the npm language servers) are never installed with `npm install -g` any more:
+  they are `npm:` keys of `installer/mise.toml`, locked through aube, and a system npm's prefix does not matter. A
+  former `~/.local/lib/node_modules/@earendil-works/pi-coding-agent` or `@playwright/cli` (the earlier
+  `npm install -g --prefix ~/.local` copies) and `~/.nvm` stay until you remove them; the first install after the
+  change names them.
+- Old npm copies of a harness under nvm (`~/.nvm/versions/node/*/bin/codex`) shadow the managed one only while
+  something still puts that Node first on PATH (the managed zsh no longer does): remove them with that Node's npm, for
+  example `~/.nvm/versions/node/<v>/bin/npm uninstall -g --prefix ~/.nvm/versions/node/<v> @openai/codex`, or remove
+  `~/.nvm`.
 
 ## Pinned harnesses
 
 The AI harnesses and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
-(Pi: its npm package), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
+(Pi: its npm package, locked in `installer/mise.lock`, on mise's Node), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
 and the self-updater settings: [pinned harnesses](bootstrap.md#pinned-harnesses).
 
 ## Rex server (Linux only)
@@ -237,6 +235,5 @@ to remove by hand, are described in
 
 ## Bootstrap TODO
 
-- Optional `node-lts` dependency layered on `nvm`.
 - Optional `sdkman` support, separate from the base shell path.
 - Optional Rust toolchain through the official `rustup` flow.

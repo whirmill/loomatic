@@ -21,13 +21,12 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    `installer/Brewfile.optional`), Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), `make`, archive
    tools, `curl`, the language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
    lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
-   official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
-   with `--prefix` when npm's global prefix is Homebrew's, so they never write
-   into brew-owned paths such as a `pi-coding-agent` formula's
-   `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command
+   official artifacts, not Homebrew; Pi and the Playwright CLI from `installer/mise.toml` (`npm:` keys on mise's
+   Node 24.24.0, run by managed `~/.local/bin` shims), so nothing is written into brew-owned paths such as a
+   `pi-coding-agent` formula's `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command
    Line Tools (`xcode-select --install`).
-3. Installs `nvm` into `~/.nvm` with the upstream installer and
-   `PROFILE=/dev/null`, so shell startup stays repo-managed.
+3. Installs Node 24.24.0 from `installer/mise.toml` with the components that run on it (`pi`, `nvim`, `lsp-extra`,
+   `browser-debug`); nvm is no longer installed or used (F7), and an existing `~/.nvm` is left for you to remove.
 4. Syncs managed files as real files, backing up conflicts into
    `~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/` (the 10 most recent
    runs are kept).
@@ -37,7 +36,7 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 ## Pinned harnesses
 
 The AI harnesses, herdr and Worktrunk are exact pins from their official artifacts (Pi: its npm
-package), the same as on Linux; Homebrew copies (casks and formulae such as `herdr` and `pi-coding-agent`) stay installed and
+package, locked in `installer/mise.lock`, on mise's Node), the same as on Linux; Homebrew copies (casks and formulae such as `herdr` and `pi-coding-agent`) stay installed and
 shadowed. Versions, the managed paths and the self-updater settings:
 [pinned harnesses](bootstrap.md#pinned-harnesses).
 
