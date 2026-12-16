@@ -405,7 +405,7 @@ def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
 def lane_state_dir(env: Mapping[str, str] | None = None) -> Path:
     """The lane engine's state directory, ${XDG_STATE_HOME:-~/.local/state}/lane: records, mirrors, markers and
     lane directories. Every reader in the mux component uses this; the copies installed on their own
-    (git-ff-default, forge-task's lanes.py, laneguard's fallback, safe-run) mirror the same literal."""
+    (git-ff-default, forge-task's lanes.py, safe-run) mirror the same literal."""
     return state_home(env) / "lane"
 
 

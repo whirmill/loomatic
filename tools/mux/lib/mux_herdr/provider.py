@@ -321,18 +321,24 @@ class HerdrProvider:
         state = agent.get("agent_status") if isinstance(agent, dict) else None
         return str(state) if state else None
 
+    def named_agent_state(self, name: str) -> str | None:
+        """The status of the agent called `name` (`agent get` takes a name as well as a pane), None without one."""
+        return self.agent_state(name)
+
     def events(self, panes: list[str]) -> EventStream:
         return HerdrStreamAdapter(panes, self.error)
 
     # outputs ----------------------------------------------------------------------------------------------
 
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
         """A Herdr notification: the body's first and last lines (the rest stays where the caller keeps it), at
-        most NOTIFY_MAX characters; never fails the caller."""
+        most NOTIFY_MAX characters; `whole`: every line, uncut. Control characters become spaces either way; never
+        fails the caller."""
         lines = [line for line in body.splitlines() if line.strip()]
-        text = " … ".join(dict.fromkeys([lines[0], lines[-1]])) if lines else ""
+        text = (" ".join(lines) if whole else " … ".join(dict.fromkeys([lines[0], lines[-1]]))) if lines else ""
         text = CONTROL.sub(" ", text).strip()
-        if len(text) > NOTIFY_MAX:
+        if len(text) > NOTIFY_MAX and not whole:
             text = text[:NOTIFY_MAX - 3] + "..."
         with contextlib.suppress(Exception):
             self.herdr("notification", "show", title, "--body", text, "--sound", sound)
@@ -358,6 +364,11 @@ class HerdrProvider:
 
     def prepare_notify(self) -> None:
         """A Herdr notification needs nothing from the caller's terminal."""
+
+    def agent_read_hint(self, name: str, machine: str | None = None) -> str:
+        """`herdr agent read` of the agent's screen, unwrapped; through `--machine` for one on a saved machine."""
+        on = f" --machine {machine}" if machine else ""
+        return f"herdr{on} agent read {name} --source recent-unwrapped"
 
     # machines ---------------------------------------------------------------------------------------------
 
