@@ -215,12 +215,11 @@ def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, .
             rows = [row for row in data.get("events") or [] if isinstance(row, dict) and isinstance(row.get("seq"), int)]
             next_seq = floor
             lines = []
+            rows = [row for row in rows if row.get("ev") not in skip_events]  # skipped before numbering: no gap
             for row in rows:
                 next_seq += 1
                 mapping[row["seq"]] = next_seq
             for row in rows:
-                if row.get("ev") in skip_events:
-                    continue
                 fixed = renumbered(row, mapping, (("seq",), ("send",), ("of",)))
                 lines.append(json.dumps(fixed, ensure_ascii=False))
             if lines:

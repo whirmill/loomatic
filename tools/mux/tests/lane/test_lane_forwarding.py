@@ -471,8 +471,10 @@ class ForwardedWaitTests(ForwardTestCase):
             self.assertFalse((self.peer / f"fix-x{suffix}").exists(), suffix)
         marker = json.loads((self.lanes / "fix-x.sent").read_text())
         self.assertEqual((marker["delivered"]["line"], marker["delivered"]["ack"]), ("RESULT: done", True))
-        events = [json.loads(line)["ev"] for line in (self.lanes / "fix-x.events").read_text().splitlines()]
-        self.assertEqual(events, ["start", "send", "armed", "result"])
+        rows = [json.loads(line) for line in (self.lanes / "fix-x.events").read_text().splitlines()]
+        self.assertEqual([row["ev"] for row in rows], ["start", "send", "armed", "result"])
+        # The target's own `armed` is not taken (this machine's is): the numbers stay contiguous.
+        self.assertEqual([row["seq"] for row in rows], [1, 2, 3, 4])
         # Delivered and unacknowledged here: the next wait refuses to arm, as for a local lane.
         again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05")
         self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
