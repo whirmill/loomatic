@@ -1,9 +1,10 @@
 /**
- * The job runner shared by the opt-in GPU kits (pi-gpu's azure, vast and colab extensions): a launcher command runs
- * as a `mux-job` (Rex or Herdr, docs/mux.md) under one fixed name per kit, its output goes to the kit's private log, a
- * JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until the launcher's
- * exit marker or mux-job's final state. Not an extension (pi-gpu's package.json does not list it): each kit
- * imports it by relative path.
+ * The job runner of the opt-in GPU kits (pi-gpu's /gpu extension, one runner per installed provider): a launcher
+ * command runs as a `mux-job` (Rex or Herdr, docs/mux.md) under one fixed name per kit, its output goes to the kit's
+ * private log, a JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until the
+ * launcher's exit marker or mux-job's final state. Not an extension (pi-gpu's package.json does not list it): the
+ * extension imports it by relative path; each provider's spec comes from the Python provider interface
+ * (tools/gpu/lib/gpu.py describe).
  * Zero npm dependencies; no network, launcher or mux call at import.
  */
 import { execFile } from "node:child_process";
@@ -23,11 +24,9 @@ export function text(path: string): string {
 }
 export const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
-/** The subcommands for a bare prefix, else `args(prefix)`; Pi's completion items, filtered by the prefix. */
-export function complete(prefix: string, subs: string[], args: (p: string) => string[]) {
-	const p = prefix.trimStart();
-	const items = p.includes(" ") ? args(p) : subs;
-	return items.filter(item => item.startsWith(p)).map(value => ({ value, label: value }));
+/** Pi's completion items: ITEMS that start with the prefix. */
+export function complete(prefix: string, items: string[]) {
+	return items.filter(item => item.startsWith(prefix)).map(value => ({ value, label: value }));
 }
 
 /** Runs a launcher subcommand; on failure throws its last lines (the launchers never print credentials), else `fallback`. */
@@ -74,8 +73,9 @@ export function allowedEnv(source: NodeJS.ProcessEnv, names: string[], prefixes:
 	return { ...out, ...extra };
 }
 
-// The job's shell (`env -i PATH=... bash -c`, bash 3.2 or later): $1 the snapshot (sourced, then removed, whatever
-// happens next), $2 the kit log, $3 the marker, then the launcher and its arguments. Nothing of the snapshot is
+// The job's shell (`env -i PATH=... bash -c`, bash 3.2 or later): $0 `gpu <provider>-job` (its hint names
+// `/gpu <provider> log`), $1 the snapshot (sourced, then removed, whatever happens next), $2 the kit log, $3 the
+// marker, then the launcher and its arguments. Nothing of the snapshot is
 // printed. The launcher runs in the foreground (signals and terminal as before) with its output in the kit log, so a
 // process it leaves behind (the SSH proxy) holds that file, never mux-job's PTY: the job still ends with the launcher.
 // The launcher appends (>>): a writer it leaves behind then also appends, never overwriting the exit marker.
@@ -98,7 +98,7 @@ export const SCRIPT = [
 ].join("\n");
 
 export type JobSpec = {
-	/** The command, widget key and model provider: "azure", "vast", "colab". */
+	/** The /gpu provider, widget key and model provider: "azure", "vast", "colab". */
 	name: string;
 	cli: string;
 	/** The exit marker's tag: the job's shell appends `[marker] exit <rc>` to the log. */
@@ -164,11 +164,12 @@ export function gpuJob(spec: JobSpec) {
 			return /no job named|no such job|recorded under neither/.test(`${error.stderr ?? ""}${error.stdout ?? ""}`) ? false : undefined;
 		}
 	}
-	/** The log's last lines, for `/<name> log`. */
+	/** The log's last lines, for `/gpu <name> log`. */
 	const recent = (lines = 30) => text(spec.log).split("\n").slice(-lines).join("\n");
 	const snapshotOf = (run: string) => `${snapshots}/${run}`;
 
-	function attach(pi: ExtensionAPI) {
+	/** Hooks Pi (with `hooks` false the caller runs `resume`/`clear` from its own session hooks). */
+	function attach(pi: ExtensionAPI, hooks = true) {
 		function clear(ctx: any) {
 			generation++;
 			if (timer) clearInterval(timer);
@@ -224,7 +225,7 @@ export function gpuJob(spec: JobSpec) {
 			writeFileSync(snapshot, Object.entries(env).map(([key, value]) => `export ${key}=${quote(value)}\n`).join(""), { mode: 0o600, flag: "wx" });
 			// A fresh log: an exit marker in it is this run's.
 			writeFileSync(spec.log, "", { mode: 0o600 });
-			const command = ["env", "-i", `PATH=${ENV.PATH}`, "bash", "-c", SCRIPT, `${spec.name}-job`, snapshot, spec.log, spec.marker, spec.cli, ...args];
+			const command = ["env", "-i", `PATH=${ENV.PATH}`, "bash", "-c", SCRIPT, `gpu ${spec.name}-job`, snapshot, spec.log, spec.marker, spec.cli, ...args];
 			try {
 				await mux("mux-job", ["run", spec.muxName, "--cwd", process.cwd(), "--", ...command], backend);
 			} catch (error: any) {
@@ -257,9 +258,12 @@ export function gpuJob(spec: JobSpec) {
 			return true;
 		}
 		// Reattach only a recorded local job; never call the provider implicitly.
-		pi.on("session_start", async (_event, ctx) => { if (existsSync(spec.job)) follow(ctx); });
-		pi.on("session_shutdown", async (_event, ctx) => clear(ctx));
-		return { clear, follow, start, stop };
+		const resume = (ctx: any) => { if (existsSync(spec.job)) follow(ctx); };
+		if (hooks) {
+			pi.on("session_start", async (_event, ctx) => resume(ctx));
+			pi.on("session_shutdown", async (_event, ctx) => clear(ctx));
+		}
+		return { clear, follow, resume, start, stop };
 	}
 	return { job, active, recent, attach };
 }

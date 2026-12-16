@@ -63,7 +63,7 @@ class BootstrapManifestTests(unittest.TestCase):
 
     def test_opt_in_components_need_an_installed_marker(self) -> None:
         def manifest(**component: object) -> dict[str, object]:
-            base = {"kind": "sync_vast_llm", "targets": ["~/.local/share/vast-llm"]}
+            base = {"kind": "sync_gpu_kit", "targets": ["~/.local/share/vast-llm"]}
             return {"defaults": {"components": {"default": []}}, "components": {"kit": {**base, **component}}}
 
         ensure(not validate_manifest(manifest(installed_marker="~/.local/state/loomatic/kit.installed")),

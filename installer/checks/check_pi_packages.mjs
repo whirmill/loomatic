@@ -344,8 +344,9 @@ esac
  const storage=path.join(base,'memory-data');
  const status=JSON.parse(execFileSync(path.join(home,'.local/bin/pi-memory'),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
  assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
- // The optional Colab, Vast and Azure kits are one package, pi-gpu, inactive in the baseline: enabled whole, or one
- // kit through the entry's extensions filter (as a kit's component enables it), they add no model-callable tool.
+ // The optional Colab, Vast and Azure kits are one package, pi-gpu, inactive in the baseline: enabled whole, or through
+ // the entry's extensions filter (as a kit's component enables it), it loads one command, /gpu, which offers only the
+ // installed kits' providers (none in this home), and adds no model-callable tool (#227).
  assert.deepEqual(settings.packages.find(p=>p.source==='./packages/pi-gpu'),{source:'./packages/pi-gpu',extensions:[]});
  const gpu=async entry=>{
   const integrations=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,
@@ -356,13 +357,11 @@ esac
   return integrations.getExtensions().extensions;
  };
  const loaded=await gpu('./packages/pi-gpu');
- for(const command of ['colab','candor','vast','azure'])
-  assert.equal(loaded.filter(e=>e.commands.has(command)).length,1,`${command} loads exactly once`);
+ assert.deepEqual(loaded.flatMap(e=>[...e.commands.keys()]),['gpu'],'the package loads /gpu alone, once');
  assert(loaded.every(e=>e.tools.size===0),'UI packages must not add model tools');
  assert.deepEqual(await gpu({source:'./packages/pi-gpu',extensions:[]}),[],'the inactive entry loads no kit');
- for(const [kit,commands] of [['colab',['candor','colab']],['vast',['vast']],['azure',['azure']]])
-  assert.deepEqual((await gpu({source:'./packages/pi-gpu',extensions:[`${kit}/index.ts`]})).flatMap(e=>[...e.commands.keys()]).sort(),
-   commands,`${kit}'s filter loads exactly its command`);
+ assert.deepEqual((await gpu({source:'./packages/pi-gpu',extensions:['index.ts']})).flatMap(e=>[...e.commands.keys()]),
+  ['gpu'],"a kit's filter loads /gpu");
  // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) gets lane_wait too (any lane may send
  // to and wait on lanes, #167), and the dialog bridge stays active there.
  process.env.LOOMATIC_LANE='lane-probe';

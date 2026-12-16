@@ -25,9 +25,8 @@ GPU_KITS = ("colab", "vast", "azure")
 # caches, node_modules or machine-local additions from a development checkout). ENGRAM_ASSEMBLY gives the sources of
 # pi-engram-memory's assembled ones.
 PACKAGE_FILES = {
-    # The three GPU kits' extensions and gpu-job.ts, the mux-job runner they import by relative path (not an extension).
-    "pi-gpu": ("package.json", "README.md", "gpu-job.ts", *(f"{kit}/{name}" for kit in GPU_KITS
-                                                             for name in ("index.ts", "README.md"))),
+    # The GPU kits' one extension (/gpu <provider>) and gpu-job.ts, the mux-job runner it imports (not an extension).
+    "pi-gpu": ("package.json", "README.md", "gpu-job.ts", "index.ts"),
     "pi-loomatic-core": ("package.json", "README.md", "index.ts", "blocked.ts", "root-notify.ts", "activity.ts",
                          "herdr-status.ts", "wake.ts", "background.ts", "sanitize-context.ts", "rex-status.ts"),
     # Its node_modules come from the lockfile (bootstrap runs npm ci there), never from this checkout.
@@ -37,10 +36,13 @@ PACKAGE_FILES = {
                          "cli/engram_memory.py", "extensions/engram.ts", "skills/engram-memory/SKILL.md"),
 }
 # The GPU kits' one package. The baseline lists it inactive ({"source": GPU_PACKAGE, "extensions": []}); a kit's
-# component enables its extension alone by adding the path below to that entry's `extensions` filter (Pi matches
-# filter paths relative to the package root, without "./"), and a Pi sync keeps the entry as it finds it.
+# component enables its one extension by adding the path below to that entry's `extensions` filter (Pi matches
+# filter paths relative to the package root, without "./"), and a Pi sync keeps the entry as it finds it. The
+# extension offers `/gpu <provider>` for the providers whose kits are installed, so a one-kit home offers only its own.
 GPU_PACKAGE = "./packages/pi-gpu"
-GPU_EXTENSIONS = {kit: f"{kit}/index.ts" for kit in GPU_KITS}
+GPU_EXTENSION = "index.ts"
+# The per-kit extensions it replaces (#227): a kit's sync drops them from the filter.
+FORMER_GPU_EXTENSIONS = tuple(f"{kit}/index.ts" for kit in GPU_KITS)
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
 # pi-memory lives with the memory CLI (tools/engram, #174); the Pi component installs it.
@@ -127,19 +129,23 @@ def source_of(item: Any) -> str | None:
 
 
 def with_gpu_extensions(item: Any, extensions: Iterable[str]) -> Any:
-    """The pi-gpu entry ITEM also loading EXTENSIONS: added to its `extensions` filter, in order, other options kept. An
-    entry without a filter (the plain source, or an object without `extensions`) already loads every kit."""
+    """The pi-gpu entry ITEM also loading EXTENSIONS: added to its `extensions` filter, in order, other options kept,
+    the former per-kit extensions dropped. An entry without a filter (the plain source, or an object without
+    `extensions`) already loads the package's extension."""
     if not isinstance(item, dict) or not isinstance(item.get("extensions"), list):
         return item
-    return {**item, "extensions": list(dict.fromkeys([*item["extensions"], *extensions]))}
+    kept = [path for path in item["extensions"] if path not in FORMER_GPU_EXTENSIONS]
+    return {**item, "extensions": list(dict.fromkeys([*kept, *extensions]))}
 
 
 def enable_gpu_kit(settings: dict[str, Any], kit: str) -> dict[str, Any]:
-    """Settings with KIT's pi-gpu extension enabled, as the kit's component installs it.
+    """Settings with the pi-gpu extension enabled, as KIT's component installs it.
 
-    The pi-gpu entry keeps its place and other options and gains the kit's extension in its filter (later duplicates
-    of the entry are dropped); an absent entry is appended loading that extension alone, so a home with one kit loads
-    only its command."""
+    The pi-gpu entry keeps its place and other options and gains the extension in its filter (later duplicates of the
+    entry are dropped); an absent entry is appended loading that extension alone. The extension offers only the
+    installed kits' providers, so a home with one kit offers only its own."""
+    if kit not in GPU_KITS:
+        raise ValueError(f"Unknown GPU kit provider {kit}")
     packages = settings.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
@@ -148,10 +154,10 @@ def enable_gpu_kit(settings: dict[str, Any], kit: str) -> dict[str, Any]:
         if source_of(item) == GPU_PACKAGE:
             if seen:
                 continue
-            item, seen = with_gpu_extensions(item, [GPU_EXTENSIONS[kit]]), True
+            item, seen = with_gpu_extensions(item, [GPU_EXTENSION]), True
         result.append(item)
     if not seen:
-        result.append({"source": GPU_PACKAGE, "extensions": [GPU_EXTENSIONS[kit]]})
+        result.append({"source": GPU_PACKAGE, "extensions": [GPU_EXTENSION]})
     return {**settings, "packages": result}
 
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-# The gpu kits' planners (colab_llm, vast_llm, azure_llm), which the mixins import, live with their kits in
-# tools/gpu/install.
+# The GPU kits' one planner (gpu_install, over the install spec kits.toml), which the mixins import, lives with the
+# kits in tools/gpu/install.
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/gpu/install"))
 
 from .codex import CodexMixin

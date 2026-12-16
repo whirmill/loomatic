@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The GPU kits' Pi package (pi-packages/pi-gpu) and its shared mux-job runner reach a home that enables one kit.
+"""The GPU kits' Pi package (pi-packages/pi-gpu) and its mux-job runner reach a home that installs one kit (7c).
 
-Each opt-in component (azure-llm, vast-llm, colab-llm) installs into a temporary home on its own; the extension the
-pi-gpu entry's filter selects (exactly the kit's own) is then loaded with node from that home. It reattaches a recorded, finished job through the shared runner, and
-starts a job through a fake `mux-job` that really runs the job's command (so the job's environment is the one the
-runner builds: an allowlist, never an unrelated exported secret). With no mux backend the kit refuses. Split from
-test_pi_gpu_common.py (#174; its job-shell half is test_gpu_job_shell.py). No network, Azure, Vast, Colab, Rex,
-Herdr or real launcher call: mux, mux-job and the launchers are fakes.
+Each opt-in component (azure-llm, vast-llm, colab-llm) installs into a temporary home on its own; the pi-gpu entry's
+filter selects the one extension (index.ts, `/gpu <provider>`), which is then loaded with node from that home: it
+offers exactly the kit's provider (the Python provider interface the kit installed lists only it), reattaches a
+recorded, finished job through the runner, and starts a job through a fake `mux-job` that really runs the job's
+command (so the job's environment is the one the runner builds: an allowlist, never an unrelated exported secret).
+With no mux backend the kit refuses. Rewritten for `/gpu <provider>` (#227; before it, each kit had its own command).
+No network, Azure, Vast, Colab, Rex, Herdr or real launcher call: mux, mux-job and the launchers are fakes.
 """
 from __future__ import annotations
 
@@ -30,16 +31,17 @@ from pi_config import PACKAGE_FILES, source_of  # noqa: E402
 REPO = Path(__file__).resolve().parents[3]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 COMMON = REPO / "pi-packages/pi-gpu"
-# component, its pi-gpu extension's directory, command, state directory, recorded job (file stem, run, mux-job name),
-# exit marker, finished-job notice, launcher, a start command that needs no profile, the kit's own allowed variable
+# component, its /gpu provider, the commands its home loads, state directory, recorded job (file stem, run, mux-job
+# name), exit marker, finished-job notice, launcher, a start command that needs no profile, the kit's own variable
 KITS = (
-    ("azure-llm", "azure", "azure", "azure-llm", ("job", "azure-llm-1-2", "azure-llm"), "azure-llm",
+    ("azure-llm", "azure", ["gpu"], "azure-llm", ("job", "azure-llm-1-2", "azure-llm"), "azure-llm",
      "azure prepare: ready", "azure-llm", "prepare", "AZURE_LLM_POLL"),
-    ("vast-llm", "vast", "vast", "vast-llm", ("job", "vast-llm-1-2", "vast-llm"), "vast-llm", "vast prepare: ready",
+    ("vast-llm", "vast", ["gpu"], "vast-llm", ("job", "vast-llm-1-2", "vast-llm"), "vast-llm", "vast prepare: ready",
      "vast-llm", "prepare", "VAST_LLM_POLL"),
-    ("colab-llm", "colab", "colab", "colab-llm", ("job-llm", "colab-llm-llm-1-2", "colab-llm"), "colab-llm",
+    ("colab-llm", "colab", ["gpu", "candor"], "colab-llm", ("job-llm", "colab-llm-llm-1-2", "colab-llm"), "colab-llm",
      "colab prepare: done", "colab-llm", "start T4", "COLAB_LLM_WAIT_MIN"),
 )
+PROVIDERS = {"azure", "vast", "colab"}
 SECRET = "unrelated-secret-value-4711"
 # mux backend --json: FAKE_MUX_BACKEND (default rex; "none" for no choice).
 FAKE_MUX = r"""#!/usr/bin/env bash
@@ -73,10 +75,11 @@ FAKE_LAUNCHER = r"""#!/usr/bin/env bash
 env >"$HOME/job-env.txt"
 echo "fake launcher $*"
 """
-# Loads an installed kit with a recording Pi API; `reattach` follows the recorded job, `start <command>` runs one.
+# Loads the installed /gpu extension with a recording Pi API; `reattach` follows the recorded job, `start <command>`
+# runs one, `other <provider>` asks for another provider.
 DRIVER = r"""
 import { pathToFileURL } from "node:url";
-const [, , index, command, mode, ...words] = process.argv;
+const [, , index, provider, mode, ...words] = process.argv;
 const hooks = new Map();
 const commands = new Map();
 const notices = [];
@@ -94,13 +97,15 @@ const ctx = {
 const kit = await import(pathToFileURL(index).href);
 kit.default(pi);
 const completions = kit.completions("").map(item => item.value);
-if (mode === "start") await commands.get(command).handler(words.join(" "), ctx);
+const subcommands = kit.completions(`${provider} `).map(item => item.value);
+if (mode === "start") await commands.get("gpu").handler([provider, ...words].join(" "), ctx);
+else if (mode === "other") await commands.get("gpu").handler(`${words[0]} status`, ctx);
 else await hooks.get("session_start")({}, ctx);
 const deadline = Date.now() + 20000;
 while (notices.length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
 await hooks.get("session_shutdown")({}, ctx);
-if (mode !== "start") await commands.get(command).handler("log", ctx);
-process.stdout.write(JSON.stringify({ commands: [...commands.keys()], hooks: [...hooks.keys()], completions, notices, switches }) + "\n");
+if (mode === "reattach") await commands.get("gpu").handler(`${provider} log`, ctx);
+process.stdout.write(JSON.stringify({ commands: [...commands.keys()], hooks: [...hooks.keys()], completions, subcommands, notices, switches }) + "\n");
 process.exit(0);
 """
 
@@ -130,19 +135,19 @@ class OneKitHomeTests(unittest.TestCase):
             # A developer's exported keys or agent dir must never reach these installs.
             app.apply_install(components=[component], dependencies=[], skip_dependency_install=True, deps_only=False)
 
-    def drive(self, home: Path, package: str, command: str, *words: str, **env: str) -> dict:
+    def drive(self, home: Path, provider: str, mode: str, *words: str, **env: str) -> dict:
         # The developer's environment, with fakes first and nothing of a real mux backend or Pi agent dir.
         base = {key: value for key, value in os.environ.items()
                 if key not in {"MUX_BACKEND", "REX_BLOCK", "HERDR_ENV", "HERDR_PANE_ID", "PI_CODING_AGENT_DIR"}}
         full = {**base, "HOME": str(home), "PATH": f"{self.fakes}:{os.environ['PATH']}", "COLAB_LLM_SESSION": "llm",
-                "FAKE_MUX_DIR": str(self.root / "mux" / package), **env}
-        result = subprocess.run(["node", str(self.driver), str(home / ".pi/agent/packages/pi-gpu" / package / "index.ts"), command,
+                "FAKE_MUX_DIR": str(self.root / "mux" / provider), **env}
+        result = subprocess.run(["node", str(self.driver), str(home / ".pi/agent/packages/pi-gpu/index.ts"), provider, mode,
                                  *words], env=full, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         return json.loads(result.stdout)
 
-    def test_each_kit_alone_installs_the_shared_runner_and_loads(self) -> None:
-        for component, package, command, state, (stem, run, name), marker, notice, *_ in KITS:
+    def test_each_kit_alone_installs_loads_only_gpu_offers_its_provider_and_reattaches(self) -> None:
+        for component, provider, loaded, state, (stem, run, name), marker, notice, *_ in KITS:
             with self.subTest(component=component):
                 home = self.root / component / "home with spaces"
                 home.mkdir(parents=True)
@@ -154,32 +159,42 @@ class OneKitHomeTests(unittest.TestCase):
                     self.assertEqual((agent / "packages/pi-gpu" / file).read_bytes(), (COMMON / file).read_bytes(), file)
                 manifest = json.loads((agent / "packages/pi-gpu/package.json").read_text())
                 self.assertNotIn("./gpu-job.ts", manifest["pi"]["extensions"], "the runner is not an extension")
-                # Exactly the kit's own extension loads: the entry's filter (Pi's exact package-relative paths; the
-                # Pi SDK probes check_vast_llm.mjs and check_colab_llm.mjs load it with Pi's loader) selects only it.
+                # The one extension loads: the entry's filter (Pi's exact package-relative paths; the Pi SDK probe
+                # check_gpu_kits.mjs loads it with Pi's loader) selects it.
                 entries = [item for item in json.loads((agent / "settings.json").read_text())["packages"]
                            if source_of(item) == "./packages/pi-gpu"]
-                self.assertEqual(entries, [{"source": "./packages/pi-gpu", "extensions": [f"{package}/index.ts"]}])
+                self.assertEqual(entries, [{"source": "./packages/pi-gpu", "extensions": ["index.ts"]}])
                 self.assertEqual([path.removeprefix("./") for path in manifest["pi"]["extensions"]
-                                  if path.removeprefix("./") in entries[0]["extensions"]], [f"{package}/index.ts"])
+                                  if path.removeprefix("./") in entries[0]["extensions"]], ["index.ts"])
+                # The kit's own Python member answers for /gpu, and no other provider's code came with it.
+                self.assertTrue((home / ".local/share" / component / "lib/gpu.py").is_file())
+                self.assertEqual(sorted(path.name for path in (home / ".local/share").iterdir()), [component])
 
                 jobs = home / ".local/state" / state
                 jobs.mkdir(parents=True)
                 (jobs / f"{stem}.json").write_text(json.dumps({"run": run, "job": name, "backend": "herdr",
                                                                "command": "prepare", "args": ["prepare"]}))
                 (jobs / f"{stem}.log").write_text(f"preparing\n[{marker}] exit 0\n")
-                out = self.drive(home, package, command, "reattach")
-                self.assertIn(command, out["commands"])
-                self.assertFalse({"azure", "vast", "colab"} - {command} & set(out["commands"]), out["commands"])
+                out = self.drive(home, provider, "reattach")
+                self.assertEqual(out["commands"], loaded)
                 self.assertEqual(out["hooks"][:2], ["session_start", "session_shutdown"])
-                self.assertIn("status", out["completions"])
+                # A one-kit home offers exactly its provider.
+                self.assertEqual(out["completions"], [provider])
+                self.assertIn(f"{provider} status", out["subcommands"])
                 # The reattached job ends through the shared runner: notice, record removed, no model switch.
                 self.assertEqual(out["notices"][0], {"message": notice, "level": "info"})
                 self.assertEqual(out["switches"], [])
                 self.assertFalse((jobs / f"{stem}.json").exists())
                 self.assertEqual(out["notices"][1]["message"], f"preparing\n[{marker}] exit 0")
+                # Another provider is not offered: /gpu names the installed one, and nothing runs.
+                for other in sorted(PROVIDERS - {provider}):
+                    refused = self.drive(home, provider, "other", other)
+                    self.assertEqual(refused["notices"][0]["level"], "error")
+                    self.assertTrue(refused["notices"][0]["message"].startswith(f"Usage: /gpu <{provider}> [command]"))
+                self.assertFalse((self.root / "mux" / provider / "calls").exists())
 
     def test_a_started_job_sees_only_its_allowlist(self) -> None:
-        for component, package, command, state, (stem, _run, name), marker, _notice, cli, start, own in KITS:
+        for component, provider, _loaded, state, (stem, _run, name), marker, _notice, cli, start, own in KITS:
             with self.subTest(component=component):
                 home = self.root / f"{component}-start" / "home"
                 home.mkdir(parents=True)
@@ -192,7 +207,7 @@ class OneKitHomeTests(unittest.TestCase):
                 exported = {"UNRELATED_SECRET": SECRET, "ANTHROPIC_API_KEY": SECRET, "VAST_API_KEY": SECRET,
                             "HF_TOKEN": SECRET, "SSH_AUTH_SOCK": "/tmp/agent.sock", own: "7", "LC_TIME": "C",
                             "FAKE_ENV_DUMP": "never passed"}
-                out = self.drive(home, package, command, "start", *start.split(), **exported)
+                out = self.drive(home, provider, "start", *start.split(), **exported)
                 self.assertEqual([item["level"] for item in out["notices"]], ["info"], out["notices"])
                 seen = dict(line.split("=", 1) for line in dump.read_text().splitlines() if "=" in line)
                 for key in ("UNRELATED_SECRET", "ANTHROPIC_API_KEY", "VAST_API_KEY", "HF_TOKEN", "SSH_AUTH_SOCK",
@@ -207,7 +222,7 @@ class OneKitHomeTests(unittest.TestCase):
                 state_dir = home / ".local/state" / state
                 self.assertEqual(list((state_dir / "env").iterdir()), [])
                 self.assertEqual((state_dir / "env").stat().st_mode & 0o777, 0o700)
-                mux = self.root / "mux" / package
+                mux = self.root / "mux" / provider
                 argv = (mux / f"{name}.argv").read_text().split("\0")
                 self.assertEqual(argv[:2], ["env", "-i"])
                 self.assertNotIn(SECRET, (mux / f"{name}.argv").read_text())
@@ -226,23 +241,23 @@ class OneKitHomeTests(unittest.TestCase):
         launcher.unlink()
         launcher.write_text(FAKE_LAUNCHER)
         launcher.chmod(0o755)
-        self.drive(home, "colab", "colab", "start", "start", "T4", HF_TOKEN=SECRET, COLAB_LLM_USE_HF_TOKEN="1")
+        self.drive(home, "colab", "start", "start", "T4", HF_TOKEN=SECRET, COLAB_LLM_USE_HF_TOKEN="1")
         self.assertIn(f"HF_TOKEN={SECRET}", dump.read_text().splitlines())
 
     def test_no_backend_refuses_and_starts_nothing(self) -> None:
-        for component, package, command, state, (stem, *_), _marker, _notice, _cli, start, _own in KITS:
+        for component, provider, _loaded, state, (stem, *_), _marker, _notice, _cli, start, _own in KITS:
             with self.subTest(component=component):
                 home = self.root / f"{component}-none" / "home"
                 home.mkdir(parents=True)
                 self.install(home, component)
-                out = self.drive(home, package, command, "start", *start.split(), FAKE_MUX_BACKEND="none")
+                out = self.drive(home, provider, "start", *start.split(), FAKE_MUX_BACKEND="none")
                 self.assertEqual(len(out["notices"]), 1)
                 self.assertEqual(out["notices"][0]["level"], "error")
                 self.assertIn("mux backend set rex|herdr", out["notices"][0]["message"])
-                self.assertFalse((self.root / "mux" / package / "calls").exists(), "mux-job was called")
+                self.assertFalse((self.root / "mux" / provider / "calls").exists(), "mux-job was called")
                 self.assertFalse((home / ".local/state" / state / f"{stem}.json").exists())
                 # mux-job's own refusal (exit 2 with the hint) reads the same, and the snapshot goes.
-                out = self.drive(home, package, command, "start", *start.split(), FAKE_MUX_RUN_RC="2",
+                out = self.drive(home, provider, "start", *start.split(), FAKE_MUX_RUN_RC="2",
                                  FAKE_MUX_RUN_ERR="mux-job: no backend chosen; run `mux backend set rex|herdr`")
                 self.assertIn("mux backend set rex|herdr", out["notices"][0]["message"])
                 self.assertEqual(list((home / ".local/state" / state / "env").iterdir()), [])

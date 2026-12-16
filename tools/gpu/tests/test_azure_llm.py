@@ -28,7 +28,7 @@ KIT = REPO / "tools/gpu/providers/azure"
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 sys.dont_write_bytecode = True  # importing the shared source profiles below must not dirty their checkouts
 import azure_profiles  # noqa: E402
-import azure_llm  # noqa: E402
+import gpu_install  # noqa: E402
 from bootstrap import BootstrapApp  # noqa: E402
 
 SUB = "00000000-1111-2222-3333-444444444444"
@@ -491,7 +491,7 @@ class SubscriptionTests(KitTestCase):
         self.assertEqual(self.log("az.log"), "")
 
     def test_empty_template_refuses(self) -> None:
-        self.config.write_text(azure_llm.CONFIG_TEMPLATE)
+        self.config.write_text((KIT / "config.example.toml").read_text())
         self.assert_refused(self.up(), "set subscription and subscription_name")
         self.assertEqual(self.log("az.log"), "")
 
@@ -619,8 +619,9 @@ class LauncherTests(KitTestCase):
         self.assertIn("ready: azure/qwen4-35b-a3b-heretic-fp8-1m", result.stdout)
         self.assertIn("azure/qwen4-35b-a3b-heretic-fp8-1m-orch azure/qwen4-35b-a3b-heretic-fp8-1m-lane", result.stdout)
         pushed = {path.name for path in (self.fake / "pushed").iterdir()}
-        self.assertLessEqual({"setup.sh", "serve.sh", "probe.sh", "sv.sh", "fetch.py", "guard.py", "azure_guard.py",
+        self.assertLessEqual({"setup.sh", "serve.sh", "probe.sh", "sv.sh", "fetch.py", "watch.py", "azure_guard.py",
                               "arm-guard-azure.sh", "setup.env", "serve.env", "manifest.json"}, pushed)
+        self.assertNotIn("guard.py", pushed)  # the shared watch, never Vast's guard, on an Azure VM
         self.assertIn("qwen4-35b-a3b-heretic-fp8-1m-orch", (self.fake / "pushed/serve.env").read_text())
         config = (self.home / ".local/state/azure-llm/ssh/config").read_text()
         self.assertIn("HostName 198.51.100.20", config)
@@ -984,10 +985,10 @@ class RemoteTests(unittest.TestCase):
                     "AZURE_LLM_GUARD_IMDS": f"http://127.0.0.1:{port}", "AZURE_LLM_GUARD_ARM": f"http://127.0.0.1:{port}",
                     "VAST_LLM_GUARD_DEADLINE": str(self.deadline), "VAST_LLM_GUARD_IDLE": str(self.root / "idle"),
                     "VAST_LLM_GUARD_METRICS": f"http://127.0.0.1:{port}/metrics", "VAST_LLM_GUARD_POLL": "0.05"}
-        # On the VM, guard.py is pushed next to azure_guard.py.
+        # On the VM, the shared watch.py is pushed next to azure_guard.py.
         self.remote = self.root / "remote"
         self.remote.mkdir()
-        shutil.copy(REPO / "tools/gpu/providers/vast/remote/guard.py", self.remote)
+        shutil.copy(REPO / "tools/gpu/remote/watch.py", self.remote)
         shutil.copy(KIT / "remote/azure_guard.py", self.remote)
 
     def guard(self, *args: str, group: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -1088,7 +1089,7 @@ class ComponentTests(unittest.TestCase):
 
     def test_opt_in_and_declared(self) -> None:
         component = MANIFEST["components"]["azure-llm"]
-        self.assertEqual(component["kind"], "sync_azure_llm")
+        self.assertEqual(component["kind"], "sync_gpu_kit")
         for platform in ("darwin", "linux", "default"):
             self.assertNotIn("azure-llm", MANIFEST["defaults"]["components"][platform])
         baseline = json.loads((REPO / "dotfiles/pi/.pi/agent/settings.json").read_text())
@@ -1100,17 +1101,20 @@ class ComponentTests(unittest.TestCase):
         (agent / "models.json").write_text(json.dumps({"providers": {"zai": {"apiKey": "keep-me"}}}))
         self.install()
         code = self.home / ".local/share/azure-llm"
-        for name, source in azure_llm.SOURCES.items():
+        for name, (source, executable) in gpu_install.files("azure-llm").items():
             self.assertEqual((code / name).read_bytes(), (REPO / source).read_bytes(), name)
-            self.assertEqual(bool((code / name).stat().st_mode & 0o111), name in azure_llm.EXECUTABLE, name)
-        for name in azure_llm.PACKAGE:
+            self.assertEqual(bool((code / name).stat().st_mode & 0o111), executable, name)
+        # The generic layer's files, never another provider's code (no cross-provider reach-over).
+        self.assertFalse((code / "lib/vast_profiles.py").exists())
+        self.assertFalse((code / "remote/guard.py").exists())
+        for name in gpu_install.PACKAGE:
             self.assertEqual((agent / "packages/pi-gpu" / name).read_bytes(),
                              (REPO / "pi-packages/pi-gpu" / name).read_bytes())
         # The shared runner its index.ts imports comes with the kit (pi-packages/pi-gpu/test/test_one_kit_home.py loads it).
         self.assertEqual((agent / "packages/pi-gpu/gpu-job.ts").read_bytes(),
                          (REPO / "pi-packages/pi-gpu/gpu-job.ts").read_bytes())
         settings = json.loads((agent / "settings.json").read_text())
-        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["azure/index.ts"]}, settings["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["index.ts"]}, settings["packages"])
         models = json.loads((agent / "models.json").read_text())["providers"]
         self.assertEqual(models["zai"], {"apiKey": "keep-me"})
         self.assertEqual(models["azure"]["baseUrl"], "http://127.0.0.1:18082/v1")
@@ -1118,12 +1122,12 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
         self.assertEqual(tomllib.loads(config.read_text()), {"subscription": "", "subscription_name": ""})
         self.assertFalse((self.home / ".local/state/azure-llm").exists())
-        self.assertEqual(azure_llm.plan(REPO, self.home), [])
+        self.assertEqual(gpu_install.plan(REPO, self.home, "azure-llm"), [])
         # The user's pin is never overwritten.
         config.write_text(f'subscription = "{SUB}"\nsubscription_name = "{SUB_NAME}"\n')
         self.install()
         self.assertIn(SUB, config.read_text())
-        # The installed launcher works without the checkout (its own copies of the shared vast-llm pieces).
+        # The installed launcher works without the checkout (its own copies of the generic layer's pieces).
         result = subprocess.run([str(self.home / ".local/bin/azure-llm"), "profiles"], env={**os.environ, "PATH": os.environ["PATH"]},
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1139,7 +1143,7 @@ class ComponentTests(unittest.TestCase):
                 patch("subprocess.run", side_effect=AssertionError("external bootstrap command")):
             app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=True, deps_only=False)
         settings = json.loads((self.home / ".pi/agent/settings.json").read_text())
-        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["azure/index.ts"]}, settings["packages"])
+        self.assertIn({"source": "./packages/pi-gpu", "extensions": ["index.ts"]}, settings["packages"])
         self.assertNotIn({"source": "./packages/pi-gpu", "extensions": []}, settings["packages"])
 
     def test_modified_installed_file_is_preserved(self) -> None:
@@ -1147,10 +1151,10 @@ class ComponentTests(unittest.TestCase):
         launcher = self.home / ".local/share/azure-llm/azure-llm"
         launcher.write_text("# mine\n")
         with self.assertRaises(ValueError):
-            azure_llm.plan(REPO, self.home)
+            gpu_install.plan(REPO, self.home, "azure-llm")
 
 
-PI_AZURE_INDEX = REPO / "pi-packages/pi-gpu/azure/index.ts"
+PI_GPU_INDEX = REPO / "pi-packages/pi-gpu/index.ts"
 # mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
 # environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
 FAKE_MUX = r"""#!/usr/bin/env bash
@@ -1197,7 +1201,7 @@ const ctx = {
   modelRegistry: { find: (provider, id) => (provider === "azure" && id ? { provider, id } : undefined) },
 };
 (await import(pathToFileURL(index).href)).default(pi);
-await commands.get("azure").handler(command, ctx);
+await commands.get("gpu").handler(`azure ${command}`, ctx);
 const deadline = Date.now() + 20000;
 while (notices.length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
 await new Promise(resolve => setTimeout(resolve, 300));
@@ -1209,8 +1213,8 @@ process.exit(0);
 
 @unittest.skipUnless(shutil.which("node"), "node runs the Pi extension offline")
 class AzurePiExtensionTests(unittest.TestCase):
-    """The /azure Pi package with offline fakes: up passes spot or on-demand to the launcher and switches to the
-    profile's served model only on success."""
+    """/gpu azure with offline fakes: up passes spot or on-demand to the launcher and switches to the profile's served
+    model only on success."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="azure-pi-")
@@ -1224,6 +1228,11 @@ class AzurePiExtensionTests(unittest.TestCase):
                            (self.fakes / "mux-job", FAKE_MUX_JOB)):
             path.write_text(body)
             path.chmod(0o755)
+        # The installed kit /gpu finds: its Python member (the provider interface) next to its receipt.
+        code = self.home / ".local/share/azure-llm"
+        (code / "lib").mkdir(parents=True)
+        shutil.copy(REPO / "tools/gpu/lib/gpu.py", code / "lib/gpu.py")
+        (code / ".loomatic-managed.json").write_text("{}")
         self.calls = self.root / "calls.log"
         self.driver = self.root / "drive-azure.mjs"
         self.driver.write_text(PI_AZURE_DRIVER)
@@ -1233,7 +1242,7 @@ class AzurePiExtensionTests(unittest.TestCase):
                "AZURE_LLM_PROFILES": str(KIT / "profiles.json"), "AZURE_LLM_VAST_PROFILES": str(REPO / "tools/gpu/providers/vast/profiles.json"),
                "AZURE_LLM_FAKE_RC": rc, "AZURE_LLM_FAKE_LOG": str(self.calls),
                "FAKE_MUX_DIR": str(self.root / "mux"), **extra_env}
-        result = subprocess.run(["node", str(self.driver), str(PI_AZURE_INDEX), command], env=env,
+        result = subprocess.run(["node", str(self.driver), str(PI_GPU_INDEX), command], env=env,
                                 text=True, capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         return json.loads(result.stdout)
@@ -1263,7 +1272,7 @@ class AzurePiExtensionTests(unittest.TestCase):
         self.assertEqual([item["level"] for item in out["notices"]], ["warning"])
 
     def test_down_keeps_running_job_record_and_still_runs_down_when_stop_fails(self) -> None:
-        """fable-b #8: /azure down must keep job.json while mux-job stop fails and still run azure-llm down --yes."""
+        """fable-b #8: /gpu azure down must keep job.json while mux-job stop fails and still run azure-llm down --yes."""
         state = self.home / ".local/state/azure-llm"
         state.mkdir(parents=True, exist_ok=True)
         job_path = state / "job.json"
