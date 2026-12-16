@@ -6,6 +6,7 @@ directories, no network; the commands run from this checkout.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -47,6 +48,14 @@ def snapshot(root: Path) -> dict[str, tuple[int, bytes | str]]:
         content: bytes | str = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else b""
         found[str(path.relative_to(root))] = (info.st_mode, content)
     return found
+
+
+def engine(test: unittest.TestCase, module: str):
+    """An engine module, or a failed assertion naming why it does not load (a tree without it)."""
+    try:
+        return importlib.import_module(module)
+    except ImportError as error:
+        test.fail(f"{module}: {error}")
 
 
 class InstallerHome(unittest.TestCase):
@@ -184,8 +193,7 @@ class AccessOnlyProfileTests(InstallerHome):
 
 class ProfileFileTests(unittest.TestCase):
     def setUp(self) -> None:
-        from bootstrap_app import profiles
-        self.profiles = profiles
+        self.profiles = engine(self, "bootstrap_app.profiles")
 
     def test_the_shipped_profiles_load_and_full_is_the_built_in_default(self) -> None:
         self.assertEqual(self.profiles.profile_names(ROOT), ["access-only", "full"])
@@ -260,7 +268,8 @@ class AntigenManualStepTests(InstallerHome):
 
     def test_the_named_command_installs_bin_antigen_at_its_pin_with_its_sha256(self) -> None:
         # docs/bootstrap.md carries the same command (tests/repo/test_bootstrap_docs.py).
-        from bootstrap_app.local import antigen_command
+        antigen_command = engine(self, "bootstrap_app.local").__dict__.get("antigen_command")
+        self.assertIsNotNone(antigen_command, "bootstrap_app.local names no antigen_command")
         self.assertEqual(antigen_command("linux"),
                          antigen_command("darwin").replace("shasum -a 256 -c -", "sha256sum -c -"))
         self.assertIn(f" https://raw.githubusercontent.com/zsh-users/antigen/{ANTIGEN_COMMIT}/bin/antigen.zsh && ",

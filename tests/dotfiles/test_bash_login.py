@@ -30,6 +30,7 @@ class BashLoginTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.home = self.root / "home"
         self.home.mkdir()
+        self.assertTrue(BASH_PROFILE.is_file(), f"{BASH_PROFILE} is missing")
         shutil.copyfile(BASH_PROFILE, self.home / ".bash_profile")
         (self.home / ".profile").write_text('echo "profile read"\n')
         self.path_bin = self.root / "path-bin"
