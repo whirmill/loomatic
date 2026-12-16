@@ -382,8 +382,10 @@ coordinator can read only one event line. So `<lane>.sent` separates `delivered`
 
 A lane that turns `blocked` while a `lane wait` is armed wakes its coordinator. One that turns `blocked` after the wait
 ended (a timeout not yet re-armed, a coordinator that forgot or went away) would sit at its dialog unseen. The herdr
-component installs a second plugin, `loomatic.laneguard` (`tools/mux/herdr-plugins/laneguard`, linked like autoname). On each
-`pane.agent_status_changed` it looks for a lane recorded on its machine: by the pane in a start record (lanes started
+component installs a second plugin, `loomatic.laneguard` (`tools/mux/herdr-plugins/laneguard`, linked like autoname): a thin
+Herdr hook that passes each event to the lane guard, the lane engine's generic handler (`mux_lane/guard.py`, over the
+Herdr provider; without the installed lane library it does nothing), which notifies through the provider's `notify`. On
+each `pane.agent_status_changed` it looks for a lane recorded on its machine: by the pane in a start record (lanes started
 here) or in a mirror record ([lanes started from another machine](orchestration-machines.md)), else by the pane's label.
 When no wait is armed on it (its `<lane>.pid`, or a remote watch's `<lane>.remote-pid`, names a live lane wait on that
 lane) it notifies:
@@ -411,7 +413,8 @@ names; `lane status` in the next coordinator lists them as orphaned. An armed wa
 stays silent then. It is a safety net, not a waker: it cannot start a coordinator's turn, and toasts are in-app only.
 Rex has no counterpart ([mux](mux.md#lane-guard-on-rex)): there the armed waits are the only safety net.
 
-The same plugin covers herdr-service panes: on `pane.exited` and `pane.closed` it runs `herdr-service closed <pane>`,
-which stays quiet for a deliberate `stop` or an exit already reported, tells once when both events fire, and otherwise
-notifies with `herdr-service restart <name>` (found through `HERDR_SERVICE_BIN`, the server's PATH or `~/.local/bin`;
-[Persistent services](herdr.md#persistent-services)).
+The same plugin covers herdr-service panes: on `pane.exited` and `pane.closed` of a pane a running service's record
+names, the handler runs `mux-service closed <pane>` with `MUX_BACKEND=herdr` (found through `LANE_GUARD_SERVICE_BIN`, the
+server's PATH or `~/.local/bin`), that is `herdr-service closed`, which stays quiet for a deliberate `stop` or an exit
+already reported, tells once when both events fire, and otherwise notifies with `herdr-service restart <name>`
+([Persistent services](herdr.md#persistent-services)). On Rex `mux-service closed` exits 69 naming the gap.

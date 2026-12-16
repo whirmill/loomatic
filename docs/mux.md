@@ -60,17 +60,20 @@ builds one for a tool's seam. Its primitives:
 | identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID), `workspaces` (every workspace's ID and label) |
 | panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command; a gone workspace is the `WORKSPACE_GONE` error), `open_workspace` (a new workspace, unfocused, whose one pane runs a command: `rex new`, or Herdr's workspace with its idle shell pane closed), `pane_busy` (a program, not the pane's shell, holds its foreground), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive` (the ID only: never proof the pane is still the program's), `list_panes` (one workspace, or every one), `close_pane`, `describe` (its workspace's and its own label) |
 | input and screen | `send_text`, `send_keys`, `capture` |
-| agents | `agent_state`, `events` (the event stream about some panes) |
-| outputs | `notify` (a notification: Herdr's, or OSC 9 on Rex), `sidebar_status` (a program's status beside its pane: OSC 7501 on Rex, pane metadata on Herdr) |
+| agents | `agent_state`, `named_agent_state` (the agent called so, wherever its pane moved: Herdr; none on Rex, which names no agents), `events` (the event stream about some panes) |
+| outputs | `notify` (a notification: Herdr's, its body's first and last lines cut at 400 characters unless `whole`, as the lane guard's notices ask; or OSC 9 on Rex), `sidebar_status` (a program's status beside its pane: OSC 7501 on Rex, pane metadata on Herdr) |
 | layout | `layout` (the tab layout around a pane, `mux_layout_plan.LayoutBackend`: Rex's control API, Herdr's server socket), which `mux-layout`'s commands run on |
 | machines | `list_hosts` (the saved machines, as [`mux hosts --json`](#backend-choice)'s host records: `backend`, `name`, `id`, `enabled`, `ssh_target`, `unusable`) |
+| presentation | `where`, `read_hint` (a listed pane and how to read it), `agent_read_hint` (how to read a named agent, for a notice: `herdr [--machine M] agent read`, or `lane read` on Rex), `child_env` |
 
 Each primitive's contract (arguments, return value, errors, timeouts, a gone pane, what "alive" means) is the
 `Provider` docstring in `mux_provider.py`; every provider, the in-memory fake included, keeps it, and the contract suite
 holds them to it. The capability query is `mux_provider.has` (and `require`, the exit-69 refusal) over the table below. The generic
 logic of `mux-job` (`mux_job/core.py`), `mux-service` (`mux_service/core.py`: the lifecycle; `mux_service/runner.py`:
 the runner in the service's pane), `mux-layout` (`mux_layout_plan`'s commands over `Provider.layout`), `lane-heavy`'s
-queued status and the notifier's terminal names call only the provider; the lane engine follows in a later phase of
+queued status, the notifier's terminal names and the lane guard (`mux_lane/guard.py`, the handler Herdr's pane-state
+hook passes its events to: [Lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)) call only the
+provider; the rest of the lane engine follows in a later phase of
 [#211](https://github.com/whirmill/loomatic/issues/211). A capability can change what the generic logic does, never
 how: a job's end notifies with `--notify` where the provider shows a program's status by itself (`program-status`,
 Rex), and always where it does not (Herdr); a service's runner reports its state as a program status where the
@@ -78,7 +81,8 @@ provider shows one (an OSC 9 notice beside a failure), and tells each transition
 (`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
 Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too), the generic suites in process against the in-memory fake provider
 (`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_service_generic.py`,
-`test_mux_provider_tools.py`), and one live smoke
+`test_mux_provider_tools.py`, the lane guard's `tools/mux/tests/lane/test_lane_guard.py`), the Herdr provider's own
+suite (`test_mux_herdr_provider.py`: its pane-state hook plugin end to end), and one live smoke
 per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
 with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
 `installer/sync.py verify` runs the Herdr one, which replaced `check_herdr_runtime.py`).
@@ -905,8 +909,8 @@ Retired and removed (#141): Rex runs no hook on a block's state change, so the R
 laneguard plugin (`lane guard`, with its `LANE_STALL_S` stall notice, the `notices.jsonl` spool and the root notifier's
 `fallback_s` fallback) is gone. On Rex: armed `lane wait`/`watch` tell a lane's coordinator, `mux-job` and `mux-service`
 runners notify on the caller's terminal (OSC 9), a service window closed by hand is recorded by its own runner and shown
-by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). laneguard keeps its multiplexer
-seam (`MUX`), so a Rex server hook could drive it again (capability table). `lane guard` only says it is retired, names
+by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). The lane guard's handler
+(`mux_lane/guard.py`) calls only the provider interface, so a Rex server hook could pass it events (capability table). `lane guard` only says it is retired, names
 the stop command and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop
 lane-guard`.
 

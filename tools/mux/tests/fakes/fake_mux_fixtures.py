@@ -1089,6 +1089,8 @@ def run(state, argv):
         tab = panes[pane]["tab_id"]
         return ok({"tab": {"tab_id": tab, "label": label}, "root_pane": {"pane_id": pane, "tab_id": tab}})
     pane = option(argv, "--pane") if argv[:2] == ["pane", "process-info"] else (argv[2] if len(argv) > 2 else None)
+    if argv[:2] == ["agent", "get"] and pane not in panes:  # `agent get` takes an agent's name too
+        pane = next((key for key, value in panes.items() if value.get("agent") and value.get("agent_name") == pane), pane)
     if argv[:2] in (["pane", "get"], ["pane", "rename"], ["pane", "process-info"], ["pane", "run"], ["pane", "close"],
                     ["pane", "send-text"], ["pane", "send-keys"], ["pane", "read"], ["pane", "report-metadata"],
                     ["agent", "get"]) and pane not in panes:

@@ -4,10 +4,7 @@ stops while lanes it started need a wait nobody armed, and hands a gone herdr-se
 `herdr-service closed`; fake herdr and herdr-service, no server."""
 from __future__ import annotations
 
-import ast
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import subprocess
@@ -55,7 +52,7 @@ class LaneguardTests(unittest.TestCase):
         self.env = {**os.environ, "HERDR_BIN_PATH": str(self.herdr), "FAKE_LOG": str(self.log),
                     "XDG_STATE_HOME": str(base / "state"), "HERDR_PLUGIN_STATE_DIR": str(base / "plugin"),
                     "FAKE_LABEL": "", "FAKE_AGENTS": str(self.agents), "LANE_GUARD_SETTLE_S": "0",
-                    "HERDR_SERVICE_BIN": str(base / "herdr-service"), "LANE_BIN": str(LANE_TOOL)}
+                    "LANE_GUARD_SERVICE_BIN": str(base / "herdr-service"), "LANE_BIN": str(LANE_TOOL)}
         self.sleepers: list[subprocess.Popen] = []
 
     def tearDown(self) -> None:
@@ -192,7 +189,7 @@ class LaneguardTests(unittest.TestCase):
         self.assertEqual(self.fire("w1:p4", "", kind="pane_closed", prefix="herdr"), [])  # a lane, not a service
         self.assertEqual(self.fire("w1:p6", "blocked", prefix="herdr-service"), [])  # other events do not reach it
         self.assertEqual(self.fire("w1:p6", "", kind="pane_closed", prefix="herdr",
-                                   HERDR_SERVICE_BIN="/nonexistent", HOME=self.tmp.name, PATH=system_path()), [])
+                                   LANE_GUARD_SERVICE_BIN="/nonexistent", HOME=self.tmp.name, PATH=system_path()), [])
 
     def test_service_hook_passes_the_observed_generation_but_ignores_stopped_specs(self) -> None:
         record = self.services / "tunnel.json"
@@ -348,36 +345,6 @@ class LaneguardTests(unittest.TestCase):
         [shown] = self.fire("w1:p1", "", kind="pane_closed", **bare)
         self.assertIn("Coordinator pane w1:p1 is gone with 1 open lane(s)", shown)
         self.assertEqual((self.lanes / ".coordinator-gone-w1_p1").read_text(), "fix-auth")
-
-    def test_the_fallbacks_mirror_the_herdr_backend_lane_package(self) -> None:
-        loader = importlib.machinery.SourceFileLoader("laneguard", str(PLUGIN / "laneguard.py"))
-        guard = importlib.util.module_from_spec(importlib.util.spec_from_loader("laneguard", loader))
-        loader.exec_module(guard)
-        written, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the sources
-        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
-        try:
-            config, state = (importlib.import_module(f"mux_lane.{name}") for name in ("config", "state"))
-        finally:
-            sys.path.remove(str(ROOT / "tools/mux/lib"))
-            sys.dont_write_bytecode = written
-        self.assertEqual(guard.FALLBACK_LANE_NAME.pattern, config.LANE_NAME.pattern)
-        (self.lanes / "bad.lane").write_text("{broken")
-        (self.lanes / "list.lane").write_text("[]")
-        (self.lanes / "far.mirror").write_text(json.dumps({"pane_id": "w2:p1", "machine": "m"}))
-        with unittest.mock.patch.dict(os.environ, self.env):
-            self.assertEqual(guard.fallback_state_dir(), state.state_dir())
-            for suffix in (".lane", ".mirror"):
-                self.assertEqual(guard.fallback_lane_records(suffix), state.lane_records(suffix))
-            self.assertEqual(guard.herdr_lib_dir(), str(ROOT / "tools/mux/lib"))  # with it, the package's own
-            self.assertIs(guard.lane_name(), sys.modules["mux_lane.config"].LANE_NAME)
-
-    def test_autoname_calls_herdr_like_laneguard(self) -> None:
-        # Each plugin is installed on its own, without the Herdr library: herdr() is mirrored, kept equal here.
-        def body(path: Path) -> str:
-            [function] = [node for node in ast.parse(path.read_text()).body
-                          if isinstance(node, ast.FunctionDef) and node.name == "herdr"]
-            return ast.dump(ast.Module(body=function.body[1:], type_ignores=[]))  # without its docstring
-        self.assertEqual(body(PLUGIN / "laneguard.py"), body(ROOT / "tools/mux/herdr-plugins/autoname/autoname.py"))
 
     def test_manifest_runs_on_agent_state_changes_and_gone_panes(self) -> None:
         manifest = tomllib.loads((PLUGIN / "herdr-plugin.toml").read_text())

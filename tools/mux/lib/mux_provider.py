@@ -2,8 +2,9 @@
 
 Rex and Herdr are two providers of one interface, Provider (a typed Protocol): RexProvider (mux_rex/provider.py) and
 HerdrProvider (mux_herdr/provider.py) are thin adapters over their CLIs, and the generic logic of mux-job,
-mux-service, lane-heavy's sidebar status and the notifier calls only these members (mux-layout and the lane engine
-follow in later phases of #211). Its primitives:
+mux-service, lane-heavy's sidebar status, the notifier and the lane guard (mux_lane.guard, the handler of Herdr's
+pane-state hook) calls only these members (mux-layout and the rest of the lane engine follow in later phases of #211).
+Its primitives:
 
 - identity: own_ids (this process's terminal, from its environment), own_workspace, resolve_workspace, workspaces
   (every workspace's ID and label);
@@ -12,10 +13,11 @@ follow in later phases of #211). Its primitives:
   pane_alive, pane_busy (a program, not the pane's shell, holds its foreground), list_panes, close_pane, describe (its
   workspace's and its own label);
 - input and screen: send_text, send_keys, capture;
-- agents: agent_state, events (the event stream about some panes);
+- agents: agent_state, named_agent_state (by the agent's name), events (the event stream about some panes);
 - outputs: notify (a notification to the user), sidebar_status (a program's status beside its pane);
 - layout: layout (the tab layout around a pane: mux_layout_plan.LayoutBackend, which mux-layout's commands run on);
-- machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1).
+- machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1);
+- presentation: where, read_hint, agent_read_hint (the command that reads a named agent, for a notice), child_env.
 
 Native differences are declared capabilities (mux_shared.Capability, docs/mux.md's table), never emulations: has()
 asks, require() refuses with exit 69 naming the gap. `mux backend set` and MUX_BACKEND choose the provider (select,
@@ -167,7 +169,8 @@ class Provider(Protocol):
     - Errors: a member that cannot do what it is asked raises the provider's error (`error(message, code)`), with
       the multiplexer's code where it has one (code_of: a Herdr error code, a rex exit status as text) and None when
       the call did not run or timed out. Nothing else escapes it (no KeyError, no lane-engine error). The members
-      documented as silent (describe, notify, sidebar_status, prepare_notify, list_hosts' failures) never raise.
+      documented as silent (describe, notify, sidebar_status, prepare_notify, agent_read_hint, list_hosts'
+      failures) never raise.
     - Timeouts: every multiplexer call is bounded; a bound that passes is the provider's error with code None. The
       bounds are the provider's own: 30 s a call by default, DESCRIBE_S (3 s) for describe, 5 s for Herdr's
       sidebar_status; list_hosts and EventStream.next take theirs as an argument.
@@ -277,13 +280,24 @@ class Provider(Protocol):
         runs no agent that reported one, or is gone. The provider's error when the multiplexer cannot tell."""
         ...
 
+    def named_agent_state(self, name: str) -> str | None:
+        """The state of the live agent called `name` (Herdr names a lane's agent after its lane, and the name follows
+        a pane herdr-layout moved), None when no agent has that name or the provider names no agents (Rex: the start
+        record is the only registry, so ask agent_state of its pane). The provider's error when the multiplexer
+        cannot tell."""
+        ...
+
     def events(self, panes: list[str]) -> EventStream:
         """The event stream about `panes` (EventStream); the provider's error when it cannot be used here."""
         ...
 
     # outputs
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
-        """A notification to the user (`here`: from this program's own terminal, else the caller's); never raises."""
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
+        """A notification to the user (`here`: from this program's own terminal, else the caller's); never raises.
+        A provider may shorten a long body (Herdr: its first and last lines, at most 400 characters); `whole` asks for
+        the body as given, for a notice whose end matters (the lane guard's end with the command to type). Rex's OSC 9
+        keeps its terminal limit either way."""
         ...
 
     def sidebar_status(self, ids: Mapping[str, Any], label: str, source: str, state: str, text: str = "", *,
@@ -322,6 +336,13 @@ class Provider(Protocol):
     def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
         """(the listed pane in words, the command that reads its output) for a refusal; `workspace` when the row
         names none."""
+        ...
+
+    def agent_read_hint(self, name: str, machine: str | None = None) -> str:
+        """The command that reads the agent called `name` (a lane's) in full, for a notice, as typed on the
+        coordinator's machine; `machine`: the saved machine (list_hosts' name) the agent runs on, None for this one.
+        Herdr: `herdr [--machine M] agent read NAME --source recent-unwrapped`; Rex names no agents: `lane read NAME`
+        (the lane tool reads a lane wherever it runs). No multiplexer call, never raises."""
         ...
 
     def child_env(self) -> dict[str, str]:

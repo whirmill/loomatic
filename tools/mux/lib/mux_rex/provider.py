@@ -373,15 +373,21 @@ class RexProvider:
         state = latest.get("state")
         return str(state) if state else None
 
+    def named_agent_state(self, name: str) -> str | None:
+        """Rex names no agents (a lane's start record is the only registry): ask agent_state of its block."""
+        return None
+
     def events(self, panes: list[str]) -> EventStream:
         """`rex events` (every session: a block may move) through this seam's rex."""
         return RexStreamAdapter(panes, self.binary(), self.error)
 
     # outputs ----------------------------------------------------------------------------------------------
 
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
         """Rex has no notification call: OSC 9 on this program's own terminal (`here`: stdout, the body only), else
-        on the caller's terminal (remembered before a wait detached: prepare_notify)."""
+        on the caller's terminal (remembered before a wait detached: prepare_notify). `whole` changes nothing: OSC 9
+        keeps its terminal limit (mux_shared.osc9)."""
         if here:
             with contextlib.suppress(OSError):
                 sys.stdout.write(mux_shared.osc9(body))
@@ -447,6 +453,10 @@ class RexProvider:
 
     def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
         return f"window {pane.window_id}", f"rex capture -w {pane.window_id} -s {pane.workspace_id or workspace}"
+
+    def agent_read_hint(self, name: str, machine: str | None = None) -> str:
+        """Rex names no agents: the lane tool's read, which finds the lane's block (on its machine too)."""
+        return f"lane read {name}"
 
     def child_env(self) -> dict[str, str]:
         """The seam's variable naming this rex, for a process the provider starts (its runner calls rex too)."""
