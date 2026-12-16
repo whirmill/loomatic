@@ -6,8 +6,10 @@ entry 1 is its primary, the others the fallbacks the user declared, at most MAX_
 identical, each a route of `kind` and optionally `model` and `effort`. A single [roles.<role>] table with those
 keys is the chain of one route (sugar). The former [roles.<role>] with one [roles.<role>.fallback] is read for one
 release as a chain of two, with a deprecation warning; a table mixing both shapes is refused. `start` walks the
-chain (starting.routed_check): it skips an entry an unexpired quota marker names (quota.py) or whose login check
-answers "logged out", stops on any other error (a billing refusal among them), and always says which it took.
+chain (starting.routed_check): it skips an entry an unexpired quota marker names (quota.py), whose login check
+answers "logged out" or whose harness came up on its quota error before any prompt (that start rolled back), stops
+on any other error (a billing refusal among them), and always says which it took; `lane reroute` walks it from the
+entry after a failed lane's (RoutePlan.first, rerouting.py).
 A fallback entry (2 and later) on a metered route must be in [[billing.listed]] for its role, whatever `metered`
 says: the listing is the user's consent to that route being taken automatically; an unlisted one refuses the table.
 Explicit --model and --effort win over the table and pin entry 1 (no walk); so do --no-fallback and --resume;

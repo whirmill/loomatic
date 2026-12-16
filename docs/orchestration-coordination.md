@@ -249,7 +249,9 @@ server, a shell outside Herdr) the helpers fall back to polling and say so in th
   exceptions. A lane that settles with a harness error marker on one of its last 6 screen lines (a line that starts
   with Codex's `■`, Claude's `API Error`, its usage-limit, login or selected-model banner; never bare words such as
   `forbidden`, `quota` or `Error:`) ends the wait at once quoting that line ("read the pane first; re-arm if it only
-  waits"). One that stays idle without the line and without a state change for `LANE_IDLE_GRACE_S` (300 s) ends it
+  waits"). When that line is its harness's quota or credit error, the outcome also sets the route's marker and
+  names `lane reroute <name>`, the one command that restarts it on its role's next route
+  ([recovery](orchestration-routing.md#route-chain-and-quota-markers)); nothing restarts it by itself. One that stays idle without the line and without a state change for `LANE_IDLE_GRACE_S` (300 s) ends it
   quoting its last screen line, so the coordinator reads the pane and re-arms only for a real background job.
 - The grace does not run out while the lane's own background job runs: a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`,
   `fish`) below the lane's harness, a descendant of the pane's shell (`herdr pane process-info` `shell_pid`) but not its
