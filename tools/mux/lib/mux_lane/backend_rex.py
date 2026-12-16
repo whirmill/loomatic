@@ -25,7 +25,8 @@ The harness runs under mux_rex/lane_runner.py, started by `rex window new`: the 
 record, runs the harness as the terminal's foreground job, and when it exits clears the program status
 (Rex would keep the last report while the runner's pid lives on) and execs a login shell.
 
-Every rex call runs with --autostart=false (a lane never starts a server) and is bounded like a herdr call.
+Every rex call runs through mux_rex/client.py (`spawn`, `bounded_call`) with --autostart=false (a lane never
+starts a server) and is bounded like a herdr call; the errors it maps to are this module's (rex_run).
 Calls naming an explicit block target (including -S HOST routes) strip REX_BLOCK and REX_SESSION so blocks in
 other sessions (or moved across sessions) resolve cleanly; `whoami` and `own_pane` keep those variables.
 `api call block.event` retries once after a cross-session `block inspect` when Rex reports NOT_FOUND (e.g. a
@@ -141,39 +142,30 @@ def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_
     lane's route. Strips REX_BLOCK/REX_SESSION on explicit block targets (including -S HOST routes);
     `keep_scope=True` preserves them (used by `own_pane`)."""
     route = host_route(local)
-    argv = client.command(rex_bin(), *args, route=route)
+    binary = rex_bin()
+    name = client.call_name(args)
     try:
-        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                              text=True, env=client.scope_env(args, keep_scope=keep_scope)) as call:
-            CURRENT.append(call)
-            try:
-                stdout, stderr = call.communicate(timeout=timeout or CALL_S)
-            except subprocess.TimeoutExpired:
-                call.kill()
-                call.wait()
-                raise RexError(f"rex {' '.join(args[:2])} failed (rex_unresponsive)", 1, "rex_unresponsive") from None
-            finally:
-                CURRENT.remove(call)
+        call, stdout, stderr = client.bounded_call(binary, *args, timeout=timeout or CALL_S, route=route,
+                                                   keep_scope=keep_scope, running=CURRENT)
+    except subprocess.TimeoutExpired:
+        raise RexError(f"rex {name} failed (rex_unresponsive)", 1, "rex_unresponsive") from None
     except OSError as error:
-        raise RexError(f"rex {' '.join(args[:2])}: {error}", 1, str(error)) from None
+        raise RexError(f"rex {name}: {error}", 1, str(error)) from None
     stopped_with(call)
     if call.returncode != 0:
-        detail = (stderr.strip().splitlines() or [f"exit {call.returncode}"])[0][:200]
+        detail = client.first_line(stderr, call.returncode)[:200]
         code = "agent_not_found" if call.returncode == NOT_FOUND else detail
         if route and call.returncode == UNREACHABLE:
-            raise RexError(f"rex {' '.join(args[:2])} on {route[1]} failed (rex_host_unreachable: {detail})",
+            raise RexError(f"rex {name} on {route[1]} failed (rex_host_unreachable: {detail})",
                            call.returncode, "rex_host_unreachable")
-        raise RexError(f"rex {' '.join(args[:2])} failed ({code})", call.returncode, code)
+        raise RexError(f"rex {name} failed ({code})", call.returncode, code)
     return stdout
 
 
 def rex_json(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False) -> dict:
     text = rex_run(*args, timeout=timeout, local=local, keep_scope=keep_scope)
-    try:
-        value = json.loads(text or "{}")
-    except json.JSONDecodeError:
-        raise RexError(f"rex {' '.join(args[:2])}: output is not JSON", 1, "bad_json") from None
-    return value if isinstance(value, dict) else {}
+    return client.parse_object(
+        text, lambda: RexError(f"rex {client.call_name(args)}: output is not JSON", 1, "bad_json"))
 
 
 def collapse(text: str) -> list[str]:
@@ -373,10 +365,8 @@ class RexStream:
         old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
         try:
             try:
-                self.proc = subprocess.Popen(
-                    client.command(rex_bin(), "events", "--all", "--json", route=host_route()),
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    stdin=subprocess.DEVNULL, text=True,
+                self.proc = client.spawn(
+                    rex_bin(), "events", "--all", "--json", route=host_route(), stderr=subprocess.DEVNULL,
                     preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old_mask),
                 )
             except (OSError, LaneError) as error:

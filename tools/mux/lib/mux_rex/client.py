@@ -6,8 +6,8 @@ explicitly (`block inspect|close|rename B`, `block call -b B`, `capture -b B`, `
 still resolves; a call about the caller itself (`whoami`) keeps them (`keep_scope`).
 
 Used by mux-service and mux-job on Rex (mux_rex/service.py, mux_rex/job.py, through `Client`), mux-layout on Rex
-(`find_rex`), the lane engine's Rex backend (mux_lane/backend_rex.py: its own bounded, tracked calls on these
-helpers). The process identity helpers (`pid_alive`,
+(`find_rex`), the lane engine's Rex backend (mux_lane/backend_rex.py: every rex call it makes, through `spawn` and
+`bounded_call`, with its own error mapping). The process identity helpers (`pid_alive`,
 `pid_identity`, `pid_started`, `parse_lstart`) are here too: a Rex service's runner is identified by its PID and
 start time. Standard library only, plus mux_shared (the bundled CLI's path).
 """
@@ -146,6 +146,36 @@ def call_name(args: tuple[str, ...]) -> str:
 
 def first_line(stderr: str, returncode: int) -> str:
     return (stderr.strip().splitlines() or [f"exit {returncode}"])[0]
+
+
+def spawn(binary: str, *args: str, route: Iterable[str] = (), keep_scope: bool = False,
+          stderr: int = subprocess.PIPE, preexec_fn: Callable[[], object] | None = None) -> subprocess.Popen[str]:
+    """Start one rex call (`command`'s argv) with no stdin, its stdout (and, unless `stderr` says otherwise, its
+    stderr) piped as text, REX_BLOCK/REX_SESSION stripped on an explicit block target (`scope_env`). OSError when it
+    cannot start. The lane's event stream (`rex events`) and `bounded_call` run theirs through it."""
+    return subprocess.Popen(command(binary, *args, route=route), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=stderr, text=True, env=scope_env(args, keep_scope=keep_scope),
+                            preexec_fn=preexec_fn)
+
+
+def bounded_call(binary: str, *args: str, timeout: float, route: Iterable[str] = (), keep_scope: bool = False,
+                 running: list[subprocess.Popen[str]] | None = None) -> tuple[subprocess.Popen[str], str, str]:
+    """One rex call (`spawn`) bounded by `timeout`: the finished process, its stdout and its stderr, whatever its
+    exit status. Past the bound it is killed and reaped, then subprocess.TimeoutExpired; OSError when it cannot
+    start. `running` holds it while it runs (the lane's ctx.CURRENT, so a stop signal ends it with its caller)."""
+    with spawn(binary, *args, route=route, keep_scope=keep_scope) as call:
+        if running is not None:
+            running.append(call)
+        try:
+            stdout, stderr = call.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            call.kill()
+            call.wait()  # not communicate(): a child of it may still hold the pipes
+            raise
+        finally:
+            if running is not None:
+                running.remove(call)
+    return call, stdout, stderr
 
 
 def parse_object(text: str, fail: Callable[[], Exception]) -> dict[str, Any]:
