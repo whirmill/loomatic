@@ -23,6 +23,7 @@ import colab_llm
 import loomatic_paths
 
 from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, dedupe, sync_order
+from .npm import RETIRED_NODE_COMMANDS, RETIRED_NODE_PATHS
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
 # One install per home at a time: post-merge syncs (local, and over SSH that can outlive their
@@ -49,11 +50,8 @@ RETIRED_PACKAGES = {
 }
 
 # nvm retired for mise's Node (F7), and Pi and the Playwright CLI moved from npm install -g --prefix ~/.local to mise
-# (#171): nothing uses their former copies, which are never deleted; the first install after the change (its record
-# still names these dependencies) names them.
+# (#171): their former copies (npm.RETIRED_NODE_PATHS) are never deleted; report_retired_node names them once.
 RETIRED_NODE = ("nvm", "pi-coding-agent", "playwright-cli")
-RETIRED_NODE_PATHS = (".nvm", ".local/lib/node_modules/@earendil-works/pi-coding-agent",
-                      ".local/lib/node_modules/@playwright/cli")
 
 
 def lock_timeout() -> float:
@@ -222,17 +220,36 @@ class InstallMixin:
             self.runner.log(f"Loomatic no longer installs chafa or yaml-tools and never uninstalls them; if nothing "
                             f"else of yours uses them, remove them with: {command}")
 
-    def report_retired_node(self) -> None:
-        """Name the former nvm and npm copies under the home that nothing uses any more, once: only while the install
-        record still lists nvm, pi-coding-agent or playwright-cli (the record this run writes drops them). Runs
-        nothing; ~/.nvm may hold Node versions of the user's own, so the notice says to check first."""
-        if not set(RETIRED_NODE) & set(self.read_install_record().get("dependencies") or []):
+    def report_retired_node(self, *, skip_dependency_install: bool = False) -> None:
+        """Name the former nvm and npm copies under the home that nothing of Loomatic's uses any more, once: on the
+        first install after the change (the record still lists nvm, pi-coding-agent or playwright-cli; the record this
+        run writes drops them) and on the install that moves ~/.local/bin/pi or playwright-cli off them (the shims'
+        targets, the paths on disk: a configuration-only sync before it already dropped the record's names). While a
+        command still runs on them the notice names the explicit install that moves it and no removal (that install
+        names it); on a configuration-only sync otherwise it names the explicit install before the removal (mise's
+        Node is not installed yet). Runs nothing; ~/.nvm may hold Node versions of the user's own, so the notice says
+        to check first."""
+        recorded = set(RETIRED_NODE) & set(self.read_install_record().get("dependencies") or [])
+        if not recorded and not self.retired_node_moved:
             return
         found = [f"~/{relative}" for relative in RETIRED_NODE_PATHS if (self.home / relative).exists()]
-        if found:
-            self.runner.log(f"Loomatic no longer uses nvm or npm's ~/.local prefix (Node, Pi and the Playwright CLI "
-                            f"come from mise) and never deletes them; if nothing else of yours uses them, remove them "
-                            f"with: rm -rf {' '.join(found)}")
+        if not found:
+            return
+        users = self.retired_node_users()
+        notice = ("Loomatic no longer uses nvm or npm's ~/.local prefix (Node, Pi and the Playwright CLI come from mise) "
+                  "and never deletes them")
+        removal = f"if nothing else of yours uses them, remove them with: rm -rf {' '.join(found)}"
+        if users:
+            # Removing them now would break these commands: the install that moves them names the removal.
+            install = f"{EXPLICIT_INSTALL} --components {','.join(RETIRED_NODE_COMMANDS[name] for name in users)}"
+            self.runner.log(f"{notice}, but ~/.local/bin/{' and ~/.local/bin/'.join(users)} still run on "
+                            f"{', '.join(found)}: keep them until an explicit install moves onto mise's Node "
+                            f"({install}); that install names how to remove them")
+        elif skip_dependency_install:
+            # No command of ours runs on them, but mise's Node (the npm language servers' too) is not installed yet.
+            self.runner.log(f"{notice}; first install mise's Node with {EXPLICIT_INSTALL}, then {removal}")
+        else:
+            self.runner.log(f"{notice}; {removal}")
 
     def build_selection_items(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
@@ -409,7 +426,7 @@ class InstallMixin:
             raise BootstrapError(str(error)) from error
         self.report_retired_elixir()
         self.report_retired_packages()
-        self.report_retired_node()
+        self.report_retired_node(skip_dependency_install=skip_dependency_install)
         # A dependency left for an interactive run (pending_sudo) is not recorded as installed, nor is a component
         # whose package step is pending and that the home did not have (withheld_components). A dependencies-kind
         # component is nothing but its dependencies: a configuration-only run records only one the home already has

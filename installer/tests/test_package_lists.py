@@ -1550,6 +1550,84 @@ class PackageStepTests(unittest.TestCase):
                 inodes = {name: (bin_dir / name).stat().st_ino for name in ("pi", "playwright-cli")}
                 self.assertTrue((self.home / ".local/state/loomatic/browser-debug.installed").is_file())
 
+    def upgraded_node_home(self) -> None:
+        """A home an earlier Loomatic installed Pi and the Playwright CLI into: nvm's Node, npm's ~/.local copies, the
+        managed pi shim and the npm --prefix link running on them, and a record listing nvm and both CLIs."""
+        nvm_node = self.home / ".nvm/versions/node/v24.24.0/bin/node"
+        pi_cli = self.home / ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"
+        browser_cli = self.home / ".local/lib/node_modules/@playwright/cli/playwright-cli.js"
+        for path in (nvm_node, pi_cli, browser_cli):
+            path.parent.mkdir(parents=True)
+            path.write_text("// former\n")
+        bin_dir = self.home / ".local/bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        (bin_dir / "pi").write_text(f'{shim_header("Pi")}export PI_SKIP_VERSION_CHECK=1\nexec {nvm_node} {pi_cli} "$@"\n')
+        (bin_dir / "playwright-cli").symlink_to("../lib/node_modules/@playwright/cli/playwright-cli.js")
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"format": 1, "components": ["browser-debug", "pi"],
+                                      "dependencies": ["git", "nvm", "pi-coding-agent", "playwright-cli"]}))
+
+    def test_the_nvm_notice_names_no_removal_the_shims_still_need(self) -> None:
+        # #171 review: the post-merge configuration-only sync leaves ~/.local/bin/pi and playwright-cli on nvm's Node
+        # and npm's copies and drops nvm from the record; its notice names the explicit install that moves them, never
+        # a bare rm -rf of what they run on. That explicit install, the shims now on mise and the copies still there,
+        # names the removal once; later runs, and a home without the copies, say nothing.
+        self.upgraded_node_home()
+        copies = "~/.nvm ~/.local/lib/node_modules/@earendil-works/pi-coding-agent ~/.local/lib/node_modules/@playwright/cli"
+
+        def notices(output: str) -> list[str]:
+            return [line for line in output.splitlines() if "no longer uses nvm" in line]
+
+        for run in ("post-merge", "second post-merge"):
+            with self.subTest(run):
+                code, output = self.install(self.linux(), "pi,browser-debug", extra=("--skip-dependency-install",))
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("mise install"), [])
+                self.assertNotIn("rm -rf", output)
+                if run == "post-merge":
+                    self.assertEqual(len(notices(output)), 1, output[-3000:])
+                    self.assertIn("~/.local/bin/pi and ~/.local/bin/playwright-cli still run on ~/.nvm, ", notices(output)[0])
+                    self.assertIn("(installer/sync.py install --yes --components pi,browser-debug); that install names "
+                                  "how to remove them", notices(output)[0])
+                else:
+                    self.assertEqual(notices(output), [])
+                self.assertFalse({"nvm", "pi-coding-agent", "playwright-cli"} & set(self.record()["dependencies"]))
+        for run in ("explicit install", "repeat"):
+            with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency"):
+                code, output = self.install(self.linux(), "pi,browser-debug")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertNotIn(str(self.home / ".nvm"), (self.home / ".local/bin/pi").read_text())
+                expected = [f"[bootstrap] Loomatic no longer uses nvm or npm's ~/.local prefix (Node, Pi and the "
+                            f"Playwright CLI come from mise) and never deletes them; if nothing else of yours uses "
+                            f"them, remove them with: rm -rf {copies}"] if run == "explicit install" else []
+                self.assertEqual(notices(output), expected, output[-3000:])
+                self.assertTrue((self.home / ".nvm/versions/node/v24.24.0/bin/node").is_file())
+
+    def test_a_home_without_the_former_node_copies_gets_no_nvm_notice(self) -> None:
+        self.upgraded_node_home()
+        for relative in (".nvm", ".local/lib/node_modules"):
+            shutil.rmtree(self.home / relative)
+        for run, extra in (("post-merge", ("--skip-dependency-install",)), ("explicit install", ())):
+            with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency"):
+                code, output = self.install(self.linux(), "pi,browser-debug", extra=extra)
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertNotIn("no longer uses nvm", output)
+
+    def test_a_configuration_only_sync_names_the_install_before_the_removal(self) -> None:
+        # #171 review: no command of ours runs on ~/.nvm here, but a configuration-only sync installs no mise Node: the
+        # notice names the explicit install first and the removal only after it.
+        (self.home / ".nvm").mkdir()
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "components": ["git"], "dependencies": ["nvm"]}))
+        code, output = self.install(self.linux(), "git", extra=("--skip-dependency-install",))
+        self.assertEqual(code, 0, output[-3000:])
+        found = [line for line in output.splitlines() if "no longer uses nvm" in line]
+        self.assertEqual(len(found), 1, output[-3000:])
+        install, removal = found[0].find("installer/sync.py install --yes"), found[0].find("rm -rf ~/.nvm")
+        self.assertTrue(0 <= install < removal, found)
+
     def test_a_dry_run_writes_no_node_shim(self) -> None:
         code, output = self.install(self.linux(), "browser-debug", extra=("--dry-run",))
         self.assertEqual(code, 0, output[-3000:])

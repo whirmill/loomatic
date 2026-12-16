@@ -24,8 +24,32 @@ NODE_SHIMS: dict[str, tuple[str, dict[str, str]]] = {
     "npm:@playwright/cli": ("browser", {}),
 }
 
+# nvm retired for mise's Node (F7), and Pi and the Playwright CLI moved from npm install -g --prefix ~/.local to mise
+# (#171): Loomatic never deletes their former copies under the home. The ~/.local/bin commands that ran on them before
+# an explicit install moves them onto mise's Node, each with the component whose install does it.
+RETIRED_NODE_PATHS = (".nvm", ".local/lib/node_modules/@earendil-works/pi-coding-agent",
+                      ".local/lib/node_modules/@playwright/cli")
+RETIRED_NODE_COMMANDS = {"pi": "pi", "playwright-cli": "browser-debug"}
+
 
 class NpmMixin:
+    def runs_on_retired_node(self, target: Path) -> bool:
+        """Whether ~/.local/bin's target runs on a former nvm or npm --prefix ~/.local copy (RETIRED_NODE_PATHS): a
+        link resolving into one, or a script naming one (an earlier install's shim)."""
+        roots = [self.home / relative for relative in RETIRED_NODE_PATHS]
+        if target.is_symlink():
+            resolved = Path(os.path.realpath(target))
+            return any(resolved.is_relative_to(Path(os.path.realpath(root))) for root in roots)
+        try:
+            text = target.read_text() if target.is_file() else ""
+        except (OSError, UnicodeError):
+            return False
+        return any(str(root) in text for root in roots)
+
+    def retired_node_users(self) -> list[str]:
+        """The ~/.local/bin commands (RETIRED_NODE_COMMANDS) that still run on a former nvm or npm copy."""
+        return [name for name in RETIRED_NODE_COMMANDS if self.runs_on_retired_node(self.home / ".local/bin" / name)]
+
     def mise_node(self, env: dict[str, str] | None = None) -> Path:
         """The node installer/mise.toml pins, by its resolved path under mise's installs (in env, default this run's
         mise data directory); it may not be installed yet."""
@@ -84,6 +108,8 @@ class NpmMixin:
         body = shim_header(kind) + "".join(f"export {variable}={shlex_quote(value)}\n"
                                            for variable, value in exports.items())
         body += f'exec {shlex_quote(str(node))} {shlex_quote(str(cli))} "$@"\n'
+        if self.runs_on_retired_node(target):
+            self.retired_node_moved.append(name)  # this run moves it off nvm or npm's copy: report_retired_node
         if target.is_symlink():
             if lies_under(target, installs):
                 target.unlink()  # a link of a mise version of it: replaced, not backed up

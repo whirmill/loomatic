@@ -718,7 +718,10 @@ manager. Notable install paths:
   shims, `pi install` of Pi's pinned extensions and the local Pi packages' `npm ci` (that Node's npm, its `bin`
   first on `PATH`). nvm is no longer installed or used; an existing `~/.nvm`, and the earlier `npm install -g
   --prefix ~/.local` copies of Pi and the Playwright CLI under `~/.local/lib/node_modules`, stay until you remove
-  them: the first install after the change names them once.
+  them. The install that no longer needs them names the `rm -rf` once: while `~/.local/bin/pi` or `playwright-cli`
+  still run on them (the post-merge configuration-only sync installs no mise package), the notice names the explicit
+  install that moves them (`installer/sync.py install --yes --components pi,browser-debug`) and no removal, and that
+  install, deciding from the shims' former targets and the copies on disk, names it.
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`.
