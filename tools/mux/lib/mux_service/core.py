@@ -804,8 +804,8 @@ class ServiceCore:
             return None
         found, label = self.find_workspace(target) if target else (None, None)
         if not found:
-            hint = "a current session ID or label" if self.workspace_noun == "session" else "a current workspace ID"
-            raise ServiceError(f"{name}: {self.workspace_noun} {target!r} no longer exists; pass --workspace with {hint}")
+            raise ServiceError(f"{name}: {self.workspace_noun} {target!r} no longer exists; pass --workspace with a "
+                               f"current {self.workspace_noun} ID or label")  # find_workspace matches either
         return found, label
 
     def runner_argv(self, name: str, token: str, command: list[str]) -> list[str]:

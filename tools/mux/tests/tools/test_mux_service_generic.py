@@ -466,7 +466,7 @@ def test_restart_refuses_a_pinned_workspace_that_is_gone_before_stopping_and_tak
     record = svc.store.read_record("web")
     del fake.workspaces_by_id["ws2"]
     with pytest.raises(core.ServiceError, match=r"web: workspace 'ws2' no longer exists; pass --workspace with a "
-                                                r"current workspace ID"):
+                                                r"current workspace ID or label$"):  # matched by either
         svc.restart("web", None)
     assert svc.store.read_record("web") == record and record["pane_id"] in fake.panes  # nothing stopped
     assert svc.restart("web", "work") == 0
