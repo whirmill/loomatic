@@ -93,7 +93,21 @@ class PiBootstrapTests(unittest.TestCase):
         self.assertEqual(BASELINE["modelThinkingLevels"]["openai-codex/gpt-6-luna"], "high")
         for platform in ("darwin", "linux", "default"):
             self.assertIn("pi", MANIFEST["defaults"]["components"][platform])
-        self.assertEqual(MANIFEST["dependencies"]["pi-coding-agent"]["installers"]["default"]["package"], "@earendil-works/pi-coding-agent@1.9.1")
+        # Pi's exact pin is installer/mise.toml's npm: key (#171, 8a), on mise's node, with the pi component.
+        tools = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
+        self.assertEqual(tools["npm:@earendil-works/pi-coding-agent"]["version"], "1.9.1")
+        self.assertEqual(MANIFEST["components"]["pi"]["packages"]["mise"], ["node", "npm:@earendil-works/pi-coding-agent"])
+        self.assertNotIn("pi-coding-agent", MANIFEST["dependencies"])
+
+    def pi_on_mise_node(self, app: BootstrapApp) -> Path:
+        """The managed ~/.local/bin/pi and mise's node, as the explicit install's package step leaves them."""
+        node = app.mise_node()
+        node.parent.mkdir(parents=True)
+        node.write_text("#!/bin/sh\n")
+        pi = app.home / ".local/bin/pi"
+        pi.parent.mkdir(parents=True, exist_ok=True)
+        pi.write_text("#!/bin/sh\n")
+        return node
 
     def test_pi_sync_preserves_colab_config_resource_filters(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -347,18 +361,23 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             app = self.app(home); calls = []; dependencies = []
+            node = self.pi_on_mise_node(app)
             app.install_dependency = dependencies.append
             package_lists: list[set[str]] = []
             app.install_package_lists = lambda components: package_lists.append(set(components))
             app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
-            with patch("shutil.which", return_value="/fake/pi"), contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
-            self.assertEqual(dependencies, ["pi-coding-agent", "worktrunk"])
+            # Pi itself comes from the package lists (installer/mise.toml, on mise's node), Worktrunk from the manifest.
+            self.assertEqual(dependencies, ["worktrunk"])
             # The toolbelt comes from the package lists of the agent-shell component pi implies.
             self.assertEqual(package_lists, [{"pi", "agent-shell"}])
             installs = [call for call in calls if "install" in call]
             self.assertEqual([call[-1] for call in installs], [item if isinstance(item, str) else item["source"] for item in BASELINE["packages"] if (item if isinstance(item, str) else item["source"]).startswith("npm:")])
-            self.assertTrue(all(call[1] == f"PI_CODING_AGENT_DIR={home / '.pi/agent'}" for call in installs))
+            # The managed pi runs them with mise's node's npm first on PATH, never the PATH's.
+            self.assertTrue(all(call[1].startswith(f"PATH={node.parent}{os.pathsep}")
+                                and call[2] == f"PI_CODING_AGENT_DIR={home / '.pi/agent'}"
+                                and call[3] == str(home / ".local/bin/pi") for call in installs), installs)
 
     def test_local_package_lockfiles_install_with_npm_ci_once_per_lockfile_and_cutoff(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -368,22 +387,27 @@ class PiBootstrapTests(unittest.TestCase):
 
             def run(manifest: dict[str, Any] = MANIFEST) -> tuple[list[tuple[list[str], Path | None]], list[str]]:
                 app = BootstrapApp(repo_root=REPO, home=home, manifest=manifest, dry_run=False)
+                if not app.mise_node().exists():
+                    self.pi_on_mise_node(app)
                 calls: list[tuple[list[str], Path | None]] = []
                 logs: list[str] = []
                 app.install_dependency = lambda name: None
                 app.install_package_lists = lambda components: None  # the toolbelt's package lists: not under test
                 app.runner.run = lambda command, **kwargs: calls.append((command, kwargs.get("cwd"))) or RunResult(command, 0)
                 app.runner.log = logs.append
-                with patch("shutil.which", return_value="/fake/bin/npm"), contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
                 return [(command, cwd) for command, cwd in calls if "ci" in command], logs
 
             ci, _ = run()
             target = home / ".pi/agent/packages/pi-render"
+            node = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False).mise_node()
             self.assertEqual(len(ci), 1)
             command, cwd = ci[0]
             self.assertEqual(cwd, target)
-            self.assertEqual(command[2:], ["/fake/bin/npm", "ci", "--omit=dev", "--omit=peer", "--ignore-scripts",
+            # mise's node by resolved path: its own npm, its bin directory first on PATH (npm runs `node`).
+            self.assertTrue(command[1].startswith(f"PATH={node.parent}{os.pathsep}"), command)
+            self.assertEqual(command[2:], [str(node.parent / "npm"), "ci", "--omit=dev", "--omit=peer", "--ignore-scripts",
                                            "--no-audit", "--no-fund", "--before", cutoff])
             # The lockfile is synced beside package.json, so npm ci installs exactly it.
             self.assertEqual((target / "package-lock.json").read_bytes(), lockfile.read_bytes())
@@ -419,6 +443,7 @@ class PiBootstrapTests(unittest.TestCase):
                 copy.mkdir(parents=True)
                 (copy / "package.json").write_text(json.dumps({"name": "old-pkg", "version": version}))
             app = self.app(home)
+            self.pi_on_mise_node(app)
             calls: list[list[str]] = []
             logs: list[str] = []
 
@@ -430,15 +455,15 @@ class PiBootstrapTests(unittest.TestCase):
                 return RunResult(command, 1 if "remove" in command else 0)
             app.runner.run = fake
             app.runner.log = logs.append
-            with patch("shutil.which", return_value="/fake/pi"), patch.object(bootstrap_pi, "retired_settings", return_value=retired):
+            with patch.object(bootstrap_pi, "retired_settings", return_value=retired):
                 app.install_pi_extensions()
             return [call for call in calls if "remove" in call], logs, copy
 
         retired = pi_config.RetiredSettings(packages=("npm:old-pkg@1.0.0",))
         removed, logs, copy = run({"packages": ["./packages/pi-render"]}, "1.0.0")
         self.assertEqual(len(removed), 1)
-        self.assertEqual(removed[0][2:], ["/fake/pi", "remove", "npm:old-pkg@1.0.0"])
-        self.assertTrue(removed[0][1].startswith("PI_CODING_AGENT_DIR="))
+        self.assertEqual(removed[0][3:], [str(copy.parents[4] / ".local/bin/pi"), "remove", "npm:old-pkg@1.0.0"])
+        self.assertTrue(removed[0][1].startswith("PATH=") and removed[0][2].startswith("PI_CODING_AGENT_DIR="))
         self.assertFalse(copy.exists())
         self.assertFalse([line for line in logs if line.startswith("Warning")])
         # A copy pi remove leaves behind is reported, never an error.
@@ -1030,55 +1055,26 @@ class PiBootstrapTests(unittest.TestCase):
         self.assertEqual(accepted_version("semgrep", TOOLS["semgrep"], "1.186.0\n" + notice), "1.186.0")
         self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "1.185.0\n" + notice))
         self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "semgrep 1.186.0.1\n"))
-    def test_pi_dependency_requires_node_24_or_managed_shim(self) -> None:
+    def test_pi_waits_for_its_pending_package_step_and_needs_mises_node(self) -> None:
+        # Pi on mise's node (#171, 8a): while Pi's package step is pending (mise missing on Linux), its extensions and
+        # its local packages' npm ci wait for the rerun; with Pi installed but no node at its resolved path, the
+        # install stops naming the explicit install instead of running another Node.
         with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw)
-            cli = home / ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-            cli.parent.mkdir(parents=True); cli.write_text("#!/usr/bin/env node\n")
-            shim = home / ".local/bin/pi"; shim.parent.mkdir(parents=True)
-            shim.symlink_to(cli)  # npm's own link into the managed package
-            app = self.app(home)
-            def run(command: list[str], **kwargs):
-                output = "v26.11.1" if command[0] == "/managed/node" else "v22.19.0" if command[-1] == "--version" and command[0] == "/shell/node" else "1.9.1"
-                return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
-            app.runner.run = run
-            # Without a node_version pin, any Node >= 24 in the shim qualifies (the pinned case is in test_bootstrap_npm_prefix).
-            config = {key: value for key, value in MANIFEST["dependencies"]["pi-coding-agent"].items() if key != "node_version"}
-            with patch("shutil.which", side_effect=lambda name: "/shell/node" if name == "node" else "/fake/pi"):
-                self.assertFalse(app.is_dependency_present("pi-coding-agent", config))  # the PATH Node is too old
-                shim.unlink()
-                # The shim's header names its owner: loomatic is ours, the name before the rename no longer is.
-                for owner, ours in (("loomatic", True), ("dotfiles", False)):
-                    shim.write_text(f'#!/usr/bin/env bash\n# Managed Pi CLI shim by {owner} bootstrap.\nexec /managed/node {cli} "$@"\n')
-                    app.invalidate_dependency_probe("pi-coding-agent")
-                    self.assertEqual(app.is_dependency_present("pi-coding-agent", config), ours, owner)
-                # A shim onto a Pi outside the managed package (an nvm global) is not the managed copy.
-                shim.write_text('#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec /managed/node /managed/pi "$@"\n')
-                app.invalidate_dependency_probe("pi-coding-agent")
-                self.assertFalse(app.is_dependency_present("pi-coding-agent", config))
-
-
-    def test_pi_dependency_is_exactly_the_pin(self) -> None:
-        config = {key: value for key, value in MANIFEST["dependencies"]["pi-coding-agent"].items() if key != "node_version"}
-        self.assertEqual(config["pinned_version"], "1.9.1")
-        self.assertTrue(config["managed_only"])
-        self.assertEqual(config["installers"]["default"]["package"], "@earendil-works/pi-coding-agent@1.9.1")
-        for reported, managed, exact in (("1.9.1", True, True), ("1.9.1", False, False), ("1.9.0", True, False), ("1.8.0", True, False),
-                                         ("1.6.1", True, False), ("1.5.9", True, False), ("1.7.0", True, False)):
-            with self.subTest(reported=reported, managed=managed), tempfile.TemporaryDirectory() as raw:
-                app = self.app(Path(raw))
-                if managed:
-                    cli = app.home / ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-                    cli.parent.mkdir(parents=True); cli.write_text("#!/usr/bin/env node\n")
-                    (app.home / ".local/bin").mkdir(parents=True)
-                    # The managed Pi is the Node-pinning shim, not npm's bare link.
-                    (app.home / ".local/bin/pi").write_text(
-                        f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec /shell/node {cli} "$@"\n')
-                app.runner.run = lambda command, **kwargs: subprocess.CompletedProcess(
-                    command, 0, stdout="v24.11.0" if command[-1] == "--version" and command[0] == "/shell/node" else f"{reported}\n", stderr="")
-                # The Homebrew formula's pi at the same version never satisfies the pin.
-                with patch("shutil.which", side_effect=lambda name: "/shell/node" if name == "node" else "/opt/homebrew/bin/pi"):
-                    self.assertEqual(app.is_dependency_present("pi-coding-agent", config), exact)
+            app = self.app(Path(raw) / "home")
+            calls: list[list[str]] = []
+            logs: list[str] = []
+            app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
+            app.runner.log = logs.append
+            app.pending_components = ["pi"]
+            app.install_pi_extensions()
+            self.assertEqual(calls, [])
+            self.assertTrue(any("Pi waits on the pending packages" in line for line in logs), logs)
+            app.pending_components = []
+            (app.home / ".local/bin").mkdir(parents=True)
+            (app.home / ".local/bin/pi").write_text("#!/bin/sh\n")
+            with self.assertRaisesRegex(BootstrapError, "Pi's Node is missing at .*installs/node/24.24.0/bin/node"):
+                app.install_pi_extensions()
+            self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

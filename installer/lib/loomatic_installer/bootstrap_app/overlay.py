@@ -13,7 +13,7 @@ An overlay is a directory (often a private Git repository, never this one) holdi
 
     [selection]                          # optional components and dependencies to install with the defaults
     components = ["posting", "toolkit"]
-    dependencies = ["curl"]              # a dependency or a dependency alias
+    dependencies = ["full"]              # a dependency or a dependency alias
 
     [machines.box2.selection]            # added to [selection] with --overlay-machine box2
     components = ["lazydocker"]

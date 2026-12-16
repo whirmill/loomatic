@@ -12,11 +12,12 @@ linux = ["git", "zsh"]
 default = ["git", "zsh"]
 
 [aliases.dependencies]
-base = ["git", "zsh", "curl", "nvm"]
+base = ["git", "zsh"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component, the editor toolchain and ruff for the nvim component, herdr for the herdr component, the agent
-# toolbelt for the agent-shell component ([retired.dependencies]).
-full = ["git", "zsh", "curl", "nvm", "playwright-cli"]
+# toolkit component, the editor toolchain, curl and ruff for the nvim component, herdr for the herdr component, the
+# agent toolbelt for the agent-shell component, nvm for mise's node (the pi component's) and playwright-cli for the
+# browser-debug component ([retired.dependencies]).
+full = ["git", "zsh"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
@@ -40,10 +41,11 @@ btop = ["toolkit"]
 c-compiler = ["nvim"]
 claude-code = ["claude"]
 codex-cli = ["codex"]
+curl = ["nvim"]
 direnv = ["toolkit"]
 dive = ["dive"]
 fd = ["agent-shell"]
-full = ["agent-shell", "herdr", "nvim", "toolkit"]
+full = ["agent-shell", "browser-debug", "herdr", "nvim", "toolkit"]
 fzf = ["agent-shell"]
 gh = ["agent-shell"]
 gitleaks = ["toolkit"]
@@ -79,7 +81,10 @@ lsp-yaml = ["nvim"]
 make = ["nvim"]
 neovim = ["nvim"]
 nvim = ["nvim"]
+nvm = ["pi"]
 pandoc = ["pandoc"]
+pi-coding-agent = ["pi"]
+playwright-cli = ["browser-debug"]
 psql = ["psql"]
 pv = ["toolkit"]
 redis-cli = ["redis-cli"]
@@ -202,16 +207,15 @@ group = "editor"
 # Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
 installed_marker = "~/.local/state/loomatic/nvim.installed"
 former_default = true
-# nvm stays a dependency: the npm language servers run on nvm's Node until Node moves to mise.
-dependencies = ["nvm"]
 # The editor toolchain (Neovim, the tree-sitter CLI, make, unzip, tar, curl; the C compiler on Linux, the Xcode Command
 # Line Tools a manual step on macOS), lazygit, marksman and lua-language-server from Brewfile.optional (macOS) or the
 # distro (Linux); the other language servers and StyLua from installer/mise.toml (npm: through aube, locked); ruff from
 # installer/uv-tools.toml. Homebrew's tree-sitter is the parsing library: the CLI is tree-sitter-cli. ripgrep and fd from
-# the Brewfile or the distro, uv (it runs ruff) from the Brewfile on macOS and installer/mise.toml on Linux.
-packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd", "uv"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"], uv = ["ruff"] }
+# the Brewfile or the distro, uv (it runs ruff) from the Brewfile on macOS and installer/mise.toml on Linux. Node from
+# installer/mise.toml, linked into ~/.local/bin: the npm language servers run on it.
+packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd", "uv"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd"], mise = ["node", "npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"], uv = ["ruff"] }
 description = "Opt-in Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim, with the editor's toolchain."
-consequences = ["Installs nvm (the Node its npm language servers run on) unless dependency installation is skipped; on an explicit install, the editor toolchain, ripgrep, fd, lazygit, the ten default language servers, StyLua and ruff from the package lists: Neovim, the tree-sitter CLI, make, unzip, tar, curl, lazygit, marksman, lua-language-server, ripgrep and fd with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), the other servers and StyLua with mise install --locked from installer/mise.toml, ruff 0.17.7 with uv tool install from installer/uv-tools.toml (uv itself from the Brewfile on macOS, installer/mise.toml on Linux), linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
+consequences = ["On an explicit install, the editor toolchain, ripgrep, fd, lazygit, Node 24.24.0 (the node its npm language servers run on, linked from ~/.local/bin), the ten default language servers, StyLua and ruff from the package lists: Neovim, the tree-sitter CLI, make, unzip, tar, curl, lazygit, marksman, lua-language-server, ripgrep and fd with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), Node, the other servers and StyLua with mise install --locked from installer/mise.toml, ruff 0.17.7 with uv tool install from installer/uv-tools.toml (uv itself from the Brewfile on macOS, installer/mise.toml on Linux), linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
 targets = ["~/.config/nvim"]
 backup_targets = []
 
@@ -226,12 +230,11 @@ kind = "dependencies"
 group = "editor"
 label = "Opt-in language servers (Go, Terraform, SQL, Tailwind)"
 description = "Opt-in language servers for stack-specific projects: gopls 0.25.0, terraform-ls 0.39.1, postgres-language-server 0.28.2 and @tailwindcss/language-server 0.16.0. Neovim enables each only while its executable is on PATH; Mason never downloads them. rust-analyzer is a manual step (rustup component add rust-analyzer, docs/bootstrap.md)."
-# Tailwind's server runs on nvm's Node.
-dependencies = ["nvm"]
-packages = { brew = ["mise"], distro = ["mise"], mise = ["go:golang.org/x/tools/gopls", "aqua:hashicorp/terraform-ls", "github:supabase-community/postgres-language-server", "npm:@tailwindcss/language-server"] }
+# Tailwind's server runs on mise's Node, linked into ~/.local/bin.
+packages = { brew = ["mise"], distro = ["mise"], mise = ["node", "go:golang.org/x/tools/gopls", "aqua:hashicorp/terraform-ls", "github:supabase-community/postgres-language-server", "npm:@tailwindcss/language-server"] }
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/lsp-extra.installed"
-consequences = ["On an explicit install, mise install --locked from installer/mise.toml (checked against installer/mise.lock: release sha256 for terraform-ls and postgres-language-server, the aube sidecar for Tailwind's npm graph), linked from ~/.local/bin; gopls is built with the host's Go (install Go first: brew install go, the distribution's go package), which verifies it against the Go checksum database. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic. rust-analyzer stays a manual step that follows your rustup toolchain."]
+consequences = ["On an explicit install, mise install --locked from installer/mise.toml (checked against installer/mise.lock: release sha256 for terraform-ls, postgres-language-server and Node 24.24.0, which Tailwind's server runs on, the aube sidecar for Tailwind's npm graph), linked from ~/.local/bin; gopls is built with the host's Go (install Go first: brew install go, the distribution's go package), which verifies it against the Go checksum database. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic. rust-analyzer stays a manual step that follows your rustup toolchain."]
 targets = ["~/.local/state/loomatic/lsp-extra.installed"]
 backup_targets = []
 
@@ -269,12 +272,15 @@ managed_sections = ["agents_doc", "config", "rules", "skills"]
 kind = "sync_pi"
 group = "ai"
 description = "Root-only Pi harness: Google AI Ultra Gemini 4 Neon (google-ai-ultra/gemini-4-neon)/high default, method/domain skills, Worktrunk and root-session delegation through Rex or Herdr; no subagent extension."
-consequences = ["Installs exactly Pi 1.9.1 and Worktrunk 0.84.0 (only the bootstrap-managed copies count), the agent toolbelt (the agent-shell component) and the pinned npm extensions unless dependency installation is skipped; a local package with a package-lock.json runs npm ci --ignore-scripts on Pi's pinned Node only when the lockfile or the cutoff changed.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Retires only exact former copies (installer/legacy/retired-paths.json) and the package entries installer/legacy/pi/retired-settings.toml lists; Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
+consequences = ["On an explicit install, Node 24.24.0 and Pi 1.9.1 with mise install --locked (Node's archive checked against the sha256 in installer/mise.lock, Pi's npm graph against its aube sidecar), run by the managed ~/.local/bin/pi shim on that Node's resolved path with PI_SKIP_VERSION_CHECK=1, never on the PATH's, a project's or nvm's Node (a different ~/.local/bin/pi moves to the run's backup); Worktrunk 0.84.0 (only the bootstrap-managed copy counts), the agent toolbelt (the agent-shell component) and the pinned npm extensions (pi install, with that Node's npm); a local package with a package-lock.json runs npm ci --ignore-scripts on that Node only when the lockfile or the cutoff changed. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Retires only exact former copies (installer/legacy/retired-paths.json) and the package entries installer/legacy/pi/retired-settings.toml lists; Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
 targets = ["~/.pi/agent", "~/.config/rpiv-ask-user-question/config.json", "~/.local/bin/safe-run", "~/.local/bin/pi-memory"]
 backup_targets = ["~/.pi/agent/settings.json", "~/.pi/agent/AGENTS.md", "~/.pi/agent/skills", "~/.config/rpiv-ask-user-question/config.json"]
 managed_sections = ["settings", "instructions", "skills", "shell_utilities"]
 # Selecting it selects the agent toolbelt component too.
 implies = ["agent-shell"]
+# Pi from installer/mise.toml (npm: through aube, locked) on mise's Node; mise from the Brewfile on macOS and the distro on
+# Linux.
+packages = { brew = ["mise"], distro = ["mise"], mise = ["node", "npm:@earendil-works/pi-coding-agent"] }
 # npm --before for the lockfiles of local Pi packages (pi-render's Shiki 4.6.0, published 2026-11-02T04:35Z).
 npm_before = "2026-11-03T00:00:00Z"
 
@@ -612,12 +618,14 @@ kind = "dependencies"
 group = "ai"
 label = "Browser debugging (Playwright CLI)"
 description = "Opt-in pinned Microsoft Playwright CLI for task-owned browser sessions, with the shared browser-debug skill that drives it in every harness; see docs/browser-tools-and-process-lifecycle.md."
-dependencies = ["playwright-cli"]
+# The Playwright CLI from installer/mise.toml (npm: through aube, locked) on mise's Node; mise from the Brewfile on macOS
+# and the distro on Linux.
+packages = { brew = ["mise"], distro = ["mise"], mise = ["node", "npm:@playwright/cli"] }
 # A home that installed playwright-cli as a plain dependency (a former default) has this component.
 adopts_dependencies = ["playwright-cli"]
-# It syncs no files: a dependency install writes this marker, so later installs keep it selected where installed.
+# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/browser-debug.installed"
-consequences = ["Installs the playwright-cli dependency (npm, exact pin) unless dependency installation is skipped; with it skipped nothing is installed, marked or enabled.", "Enables the shared browser-debug skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one.", "Starts no browser during bootstrap and never touches the user's own browsers or profiles."]
+consequences = ["On an explicit install, Node 24.24.0 and the Playwright CLI 0.1.25 with mise install --locked (its npm graph checked against its aube sidecar in installer/mise.lock), run by the managed ~/.local/bin/playwright-cli shim on that Node's resolved path (a different ~/.local/bin/playwright-cli moves to the run's backup); the configuration-only sync installs nothing, and on a home without the component marks and enables nothing.", "Enables the shared browser-debug skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one.", "Starts no browser during bootstrap and never touches the user's own browsers or profiles."]
 targets = ["~/.local/state/loomatic/browser-debug.installed"]
 backup_targets = []
 
@@ -871,41 +879,6 @@ consequences = ["Installs kubectl, helm, Azure/kubelogin (the AKS plugin, not in
 targets = ["~/.local/state/loomatic/kubernetes-azure.installed"]
 backup_targets = []
 
-[dependencies.pi-coding-agent]
-group = "ai"
-description = "Pi coding agent 1.9.1 (Node >=24) with worktree integration, used by the portable minimal harness."
-detect_commands = ["pi"]
-requires = ["nvm"]
-version_command = ["pi", "--version"]
-version_regex = '(?m)^([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-pinned_version = "1.9.1"
-# Pi's Node, exact and identical on every machine: nvm's v24.24.0 (Node 24 LTS), never the PATH or a project's Node.
-node_version = "24.24.0"
-managed_only = true
-consequences = ["Exactly Pi 1.9.1, and only the bootstrap-managed copy: npm install -g --prefix ~/.local --before 2026-12-11T00:00:00Z on nvm's Node 24.24.0 (installed when missing; nvm's default alias is kept), run by the managed ~/.local/bin/pi shim with PI_SKIP_VERSION_CHECK=1, never on the PATH's or a project's Node.", "Any other pi, or a shim on another Node, is reported and replaced; a Homebrew formula stays installed, shadowed and listed by bootstrap doctor, and a different ~/.local/bin/pi moves to the bootstrap backup. Never writes into a Homebrew or nvm prefix."]
-
-[dependencies.pi-coding-agent.installers.default]
-method = "npm-global"
-package = "@earendil-works/pi-coding-agent@1.9.1"
-# npm --before: the day after 1.9.1 was published (2026-12-10T21:52Z), so every machine resolves the same tree.
-before = "2026-12-11T00:00:00Z"
-
-[dependencies.playwright-cli]
-group = "ai"
-description = "Standalone browser automation from any harness CLI without a browser MCP or desktop provider; installed by the browser-debug component."
-detect_commands = ["playwright-cli"]
-requires = ["nvm"]
-version_command = ["playwright-cli", "--version"]
-version_regex = '(?m)^(0\.1\.25)\s*$'
-minimum_version = "0.1.25"
-consequences = ["Installs the pinned Microsoft Playwright CLI globally with npm when missing.", "Uses an installed Chrome browser or separately installed Playwright browsers; does not start a browser during bootstrap."]
-
-[dependencies.playwright-cli.installers.default]
-method = "npm-global"
-package = "@playwright/cli@0.1.25"
-# npm --before: the day after 0.1.25 was published (2026-11-18T18:55Z).
-before = "2026-11-19T00:00:00Z"
-
 [components.git]
 kind = "sync"
 group = "core"
@@ -1002,47 +975,6 @@ package = "zsh"
 [dependencies.zsh.installers.pacman]
 method = "package"
 package = "zsh"
-
-[dependencies.curl]
-group = "core"
-description = "HTTP client used by bootstrap downloads and upstream installers."
-detect_commands = ["curl"]
-skip_with_package_flag = true
-consequences = ["Installs curl only when it is missing.", "Required by several fallback installers and upstream script-based tools."]
-
-[dependencies.curl.installers.brew]
-method = "package"
-package = "curl"
-
-[dependencies.curl.installers.apt-get]
-method = "package"
-package = "curl"
-
-[dependencies.curl.installers.dnf]
-method = "package"
-package = "curl"
-
-[dependencies.curl.installers.yay]
-method = "package"
-package = "curl"
-
-[dependencies.curl.installers.pacman]
-method = "package"
-package = "curl"
-
-[dependencies.nvm]
-group = "runtime"
-description = "Node Version Manager installed with the official upstream install script on macOS and Linux."
-detect_paths = ["~/.nvm/nvm.sh"]
-requires = ["curl"]
-consequences = ["Runs the official nvm install.sh pinned to a known stable tag on both macOS and Linux.", "Counts as present only when ~/.nvm/nvm.sh reports the pinned version or newer (a bounded nvm --version probe); an older, unreadable or broken nvm is upgraded in place by the pinned install.sh, and --dry-run installs nothing.", "nvm 0.42.0 refuses a Node download whose checksum it cannot verify (sha256sum, shasum or openssl must exist); macOS and Linux ship one, so nvm install of Pi's pinned Node is unaffected.", "Sets PROFILE=/dev/null so the installer does not mutate shell startup files behind the repo's back.", "Installs into ~/.nvm, where the managed zsh environment already exports NVM_DIR and interactive zsh loads zsh-nvm."]
-
-[dependencies.nvm.installers.default]
-method = "nvm-install-script"
-version = "v0.42.0"
-revision = "2c3c81460220c3164d991cfcd68f130dc85e25e2"
-url = "https://raw.githubusercontent.com/nvm-sh/nvm/2c3c81460220c3164d991cfcd68f130dc85e25e2/install.sh"
-sha256 = "0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80"
 
 [dependencies.antigen]
 group = "shell"

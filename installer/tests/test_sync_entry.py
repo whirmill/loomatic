@@ -1,5 +1,5 @@
-"""installer/sync.py, the installer's entry point since the installer moved into installer/ (#174, stage 7e), and the
-one-release forwarding stubs it replaces (scripts/bootstrap.py and scripts/render_contracts.py, removed in stage 8a).
+"""installer/sync.py, the installer's entry point since the installer moved into installer/ (#174, stage 7e); the
+one-release forwarding stubs it replaced (scripts/bootstrap.py and scripts/render_contracts.py) retired in stage 8a.
 
 sync.py runs on the standard library alone (no uv, no workspace environment: it finds its lib/ from its own path), with
 the engine's commands (install, preview, ...) and render-contracts. forge-task finish runs the post-merge command of the
@@ -22,8 +22,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SYNC = ROOT / "installer/sync.py"
-STUB = ROOT / "scripts/bootstrap.py"
-RENDER_STUB = ROOT / "scripts/render_contracts.py"
 # The post-merge command of the forge policy (.agents/forge.toml).
 POST_MERGE = ('py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
               '"$py" installer/sync.py install --yes --skip-dependency-install')
@@ -190,29 +188,6 @@ class SyncEntryTests(unittest.TestCase):
         self.assertEqual(unknown.returncode, 2, unknown.stdout + unknown.stderr)
         self.assertIn("cannot list the changes since no-such-ref-for-verify", unknown.stderr)
 
-    def test_the_former_entry_points_forward_to_sync(self) -> None:
-        for stub, args, expected in (
-                (STUB, ("preview", "--components", "git", "--format", "json"),
-                 ("preview", "--components", "git", "--format", "json")),
-                (RENDER_STUB, ("--print", "codex"), ("render-contracts", "--print", "codex"))):
-            with self.subTest(stub=stub.name):
-                former = run([sys.executable, "-I", "-S", str(stub), *args], self.home, self.path)
-                self.assertEqual(former.returncode, 0, former.stderr)
-                self.assertEqual(former.stdout, self.sync(*expected).stdout)
-
-    def test_the_former_entry_points_import_as_the_engine_modules(self) -> None:
-        # pytest's prepend import mode puts a test's directory (scripts/) first on sys.path: a suite there that imports
-        # bootstrap or render_contracts gets the engine's module of that name, never the stub.
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); import bootstrap, render_contracts; "
-                "print(bootstrap.__file__); print(render_contracts.__file__); "
-                "print(sys.modules['bootstrap'] is bootstrap, hasattr(bootstrap, 'BootstrapApp'), "
-                "callable(render_contracts.render))")
-        shown = run([sys.executable, "-I", "-S", "-B", "-c", code, str(ROOT / "scripts")], self.home, self.path)
-        self.assertEqual(shown.returncode, 0, shown.stderr)
-        engine = ROOT / "installer/lib/loomatic_installer"
-        self.assertEqual(shown.stdout.splitlines(), [str(engine / "bootstrap.py"), str(engine / "render_contracts.py"),
-                                                     "True True True"])
-
     def test_the_runtime_probes_reach_the_engine_on_a_bare_interpreter(self) -> None:
         # The probes left scripts/ for installer/checks (#174); run by hand on any python3 (-I -S: no workspace
         # environment, no PYTHONPATH; their own directory first, as for a script) they still import the engine's
@@ -369,8 +344,10 @@ class SyncEntryTests(unittest.TestCase):
                 for entry in ("shellcheck", "yamllint", "semgrep"):
                     self.assertIn(f" {entry}", lists)
                 self.assertEqual("aqua:astral-sh/uv" in lists, sys.platform.startswith("linux"), lists)
-                # So are the harness CLIs' (rows 1, 4 and 5), while their harnesses' configuration syncs.
-                for entry in ("aqua:anthropics/claude-code", "aqua:openai/codex", "http:antigravity-cli"):
+                # So are the harness CLIs' (rows 1, 4, 5 and 18, Pi with the node it runs on), while their harnesses'
+                # configuration syncs.
+                for entry in ("aqua:anthropics/claude-code", "aqua:openai/codex", "http:antigravity-cli", "node",
+                              "npm:@earendil-works/pi-coding-agent"):
                     self.assertIn(entry, lists)
                 for relative in (".claude/settings.json", ".codex/config.toml", ".gemini/GEMINI.md"):
                     self.assertTrue((home / relative).is_file(), relative)
@@ -390,16 +367,16 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(len(refused.stderr.splitlines()), 1, refused.stderr)
                 self.assertIn(f"{program}: needs Python 3.11+ (tomllib), not 3.9.6", refused.stderr)
                 (home / RECORDED).symlink_to(sys.executable)
-        # An explicit install on the same home still runs the package effects: the dependencies' first (nvm's verified
-        # download, which full selects, refused here: no network), and (its dependencies present) the pinned CPython
-        # through uv and antigen's download.
+        # An explicit install on the same home still runs the package effects: the dependencies' first (Worktrunk's
+        # verified archive, which every harness selects, refused here: no network), and (its dependencies present) the
+        # pinned CPython through uv and antigen's download.
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace(" --skip-dependency-install", "")], home, path,
                        extra=NO_NETWORK)
         output = explicit.stdout + explicit.stderr
         self.assertNotEqual(explicit.returncode, 0, output[-4000:])
         self.assertNotIn("Configuration only:", explicit.stdout, output[-4000:])
-        self.assertIn("in install_nvm", explicit.stderr, output[-4000:])
+        self.assertIn("in install_archive_release", explicit.stderr, output[-4000:])
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
                                                               "--components zsh,git --dependencies none")],

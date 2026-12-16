@@ -185,17 +185,10 @@ def print_doctor(report: dict[str, Any], output_format: str) -> None:
         for name, pin in sorted(pins.items()):
             found = f"{pin['version']} at {pin['command']}" if pin["version"] else pin["command"] or "missing"
             state = ("ok" if pin["exact"] else "not the managed copy; install adds it" if pin.get("unmanaged")
-                     else "not on its pinned Node; install rewrites the shim"
-                     if pin.get("node") and not pin["node"]["exact"] and pin["version"] == pin["pinned"]
                      else "wrong version; install replaces it")
             print(f"  - {name} {pin['pinned']}: {found} ({state})")
             for copy in pin["shadowed"]:
                 print(f"      shadowed, not used: {copy}")
-            node = pin.get("node")
-            if node:
-                node_state = "ok" if node["exact"] else "not the pinned Node; install rewrites the shim"
-                print(f"      shim Node: {node['version'] or 'unreadable'} at {node['path'] or 'no shim'} "
-                      f"(pin {node['pinned']}, {node_state})")
     daemon = report.get("components", {}).get("codex", {}).get("daemon")
     if daemon:
         channel = ", latest channel" if daemon["follows_latest"] else ""

@@ -264,9 +264,9 @@ class SelectionMixin:
         manifest (default: the loaded one). The toolbelt is the agent-shell component's (implied_components)."""
         manifest = self.manifest if manifest is None else manifest
         implied = {
-            "pi": ["pi-coding-agent", "worktrunk"],
-            "worktrunk": ["worktrunk"],
             # Their CLIs come from the package lists (the components' `packages`), not from a dependency.
+            "pi": ["worktrunk"],
+            "worktrunk": ["worktrunk"],
             "claude": ["worktrunk"],
             "antigravity": ["worktrunk"],
             "codex": ["worktrunk"],

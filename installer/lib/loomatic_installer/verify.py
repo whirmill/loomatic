@@ -113,7 +113,7 @@ RUNTIME = {
             f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py", "installer/legacy/pi/",
             "tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run",
             "tools/forge/lib/", HARNESS_CONFIG),
-           "pi-coding-agent"),
+           "pi-coding-agent"),  # npm:@earendil-works/pi-coding-agent in installer/mise.toml
     "claude": (("dotfiles/claude/", "skills/", "contracts/", f"{ENGINE}claude_config.py", f"{ENGINE}skill_selection.py",
                 "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", "installer/legacy/claude/", HARNESS_CONFIG),
                "claude-code"),  # aqua:anthropics/claude-code in installer/mise.toml

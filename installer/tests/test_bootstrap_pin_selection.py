@@ -263,7 +263,9 @@ class PinSelectionTests(unittest.TestCase):
         code, synced, deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        self.assertIn("nvm", deps)  # nvim's (the npm language servers' Node; the rest comes from the package lists)
+        # nvim's toolchain and Node come from the package lists (no dependency of its own since nvm retired); no
+        # unselected harness's dependency (Worktrunk) joins.
+        self.assertNotIn("worktrunk", deps)
         self.assertNotIn("claude-code", deps)
 
     def test_overlay_selection_adds_on_top_of_pinned_selection(self) -> None:

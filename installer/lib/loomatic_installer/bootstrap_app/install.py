@@ -48,6 +48,13 @@ RETIRED_PACKAGES = {
                    "pacman": "yamllint python-yaml"},
 }
 
+# nvm retired for mise's Node (F7), and Pi and the Playwright CLI moved from npm install -g --prefix ~/.local to mise
+# (#171): nothing uses their former copies, which are never deleted; the first install after the change (its record
+# still names these dependencies) names them.
+RETIRED_NODE = ("nvm", "pi-coding-agent", "playwright-cli")
+RETIRED_NODE_PATHS = (".nvm", ".local/lib/node_modules/@earendil-works/pi-coding-agent",
+                      ".local/lib/node_modules/@playwright/cli")
+
 
 def lock_timeout() -> float:
     """Seconds a second install waits for the lock (LOOMATIC_INSTALL_LOCK_TIMEOUT; default 300)."""
@@ -214,6 +221,18 @@ class InstallMixin:
         for command in commands:
             self.runner.log(f"Loomatic no longer installs chafa or yaml-tools and never uninstalls them; if nothing "
                             f"else of yours uses them, remove them with: {command}")
+
+    def report_retired_node(self) -> None:
+        """Name the former nvm and npm copies under the home that nothing uses any more, once: only while the install
+        record still lists nvm, pi-coding-agent or playwright-cli (the record this run writes drops them). Runs
+        nothing; ~/.nvm may hold Node versions of the user's own, so the notice says to check first."""
+        if not set(RETIRED_NODE) & set(self.read_install_record().get("dependencies") or []):
+            return
+        found = [f"~/{relative}" for relative in RETIRED_NODE_PATHS if (self.home / relative).exists()]
+        if found:
+            self.runner.log(f"Loomatic no longer uses nvm or npm's ~/.local prefix (Node, Pi and the Playwright CLI "
+                            f"come from mise) and never deletes them; if nothing else of yours uses them, remove them "
+                            f"with: rm -rf {' '.join(found)}")
 
     def build_selection_items(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
@@ -390,6 +409,7 @@ class InstallMixin:
             raise BootstrapError(str(error)) from error
         self.report_retired_elixir()
         self.report_retired_packages()
+        self.report_retired_node()
         # A dependency left for an interactive run (pending_sudo) is not recorded as installed, nor is a component
         # whose package step is pending and that the home did not have (withheld_components). A dependencies-kind
         # component is nothing but its dependencies: a configuration-only run records only one the home already has

@@ -33,6 +33,7 @@ from bootstrap_manifest import validate_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 from gate_python import python_dir
+from loomatic_paths import shim_header
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "installer"
@@ -45,6 +46,9 @@ NVIM_MISE = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescri
 LSP_EXTRA_MISE = ["go:golang.org/x/tools/gopls", "aqua:hashicorp/terraform-ls",
                   "github:supabase-community/postgres-language-server", "npm:@tailwindcss/language-server"]  # 59-61, 63
 MISE_ENTRY = {"brew": ["mise"], "distro": ["mise"]}  # mise itself: the Brewfile on macOS, the distro on Linux
+# Node (row 37: nvm retired for mise's node, F7), which every npm: key runs on and mise installs first.
+NODE = "node"
+PI_KEY, PLAYWRIGHT_KEY = "npm:@earendil-works/pi-coding-agent", "npm:@playwright/cli"  # rows 18 and 19
 # uv for a component's uv-tools.toml entries (row 65): the Brewfile on macOS, mise on Linux (F12), mise from the distro.
 UV_ENTRY = {"brew": ["uv"], "mise": ["aqua:astral-sh/uv"], "distro": ["mise"]}
 # The agent toolbelt's pinned Linux tools (rows 65, 66, 70 and 74), Linux-only mise keys: macOS takes them from the
@@ -67,8 +71,8 @@ PACKAGES = {
                       "marksman", "mise", "ripgrep", "fd", "uv"],
              "distro": ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit",
                         "lua-language-server", "marksman", "mise", "ripgrep", "fd"],
-             "mise": [*NVIM_MISE, "aqua:astral-sh/uv"], "uv": ["ruff"]},
-    "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": LSP_EXTRA_MISE},
+             "mise": [NODE, *NVIM_MISE, "aqua:astral-sh/uv"], "uv": ["ruff"]},
+    "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": [NODE, *LSP_EXTRA_MISE]},
     # The optional toolkit: rows 31, 35, 36, 43 (lazygit, nvim's too), 44, 45, 46 and 72 (gitleaks), then the opt-in
     # tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, a manual step on Linux).
     "toolkit": {"brew": ["mise", "bat", "btop", "watch", "direnv", "tree", "pv", "lazygit"],
@@ -84,8 +88,11 @@ PACKAGES = {
     "ty": {"uv": ["ty"], **UV_ENTRY},
     "bash": {"brew": ["bash"]},
     "1password-cli": {"brew": ["1password-cli"]},
-    # The harness CLIs, rows 1, 4 and 5: default components' CLIs from mise (pi-coding-agent, row 18, moves with Node).
+    # The harness CLIs, rows 1, 4, 5 and 18: default components' CLIs from mise (Pi on mise's node).
     "codex": {"mise": ["aqua:openai/codex"], **MISE_ENTRY},
+    "pi": {"mise": [NODE, PI_KEY], **MISE_ENTRY},
+    # Row 19: the Playwright CLI on mise's node, with the opt-in browser-debug component.
+    "browser-debug": {"mise": [NODE, PLAYWRIGHT_KEY], **MISE_ENTRY},
     "claude": {"mise": ["aqua:anthropics/claude-code"], **MISE_ENTRY},
     "antigravity": {"mise": ["http:antigravity-cli"], **MISE_ENTRY},
     # The Rex and Herdr binaries: row 40 (the Herdr TUI, the default herdr component), row 42 (the Rex Linux server, the
@@ -133,6 +140,9 @@ def npm(version: str, cutoff: str) -> dict[str, str]:
 
 
 MISE = {
+    "node": "24.24.0",  # core:node, nodejs.org's archives
+    PI_KEY: npm("1.9.1", "2026-12-11T00:00:00Z"),
+    PLAYWRIGHT_KEY: npm("0.1.25", "2026-11-19T00:00:00Z"),
     "aqua:gitleaks/gitleaks": "8.30.1",
     "aqua:hadolint/hadolint": "2.16.1",
     "aqua:jesseduffield/lazydocker": "0.25.2",
@@ -236,6 +246,7 @@ MISE_URLS = {
     "aqua:mikefarah/yq": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_",
     "github:ast-grep/ast-grep": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-",
     "aqua:gitlab.com/gitlab-org/cli": "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_",
+    "node": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-",
 }
 # The sha256 the former manifest pinned for each release download: mise.lock holds exactly the same artifacts.
 FORMER_SHA256 = {
@@ -292,11 +303,10 @@ CLAUDE_BINARY_SHA256 = {
 NPM_SIDECARS = {key: f".mise/locks/npm-{key[4:].lstrip('@').replace('/', '-')}/{value['version']}"
                 for key, value in MISE.items() if key.startswith("npm:") and isinstance(value, dict)}
 GO_KEYS = ("go:golang.org/x/tools/gopls",)
-# The manifest dependencies a component still takes for its package lists (the npm language servers run on nvm's Node
-# until Node moves to mise).
+# The manifest dependencies a component still takes beside its package lists (the npm: keys run on mise's node, nvm's
+# retired).
 COMPONENT_DEPENDENCIES = {"posting": None, "harlequin": None, "lazydocker": None, "kubernetes-azure": None,
-                          "lsp-extra": ["nvm"],
-                          "nvim": ["nvm"],
+                          "lsp-extra": None, "nvim": None, "pi": None, "browser-debug": None,
                           "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
                           "redis-cli": None, "hadolint": None, "ty": None, "bash": None, "1password-cli": None,
                           "codex": None, "claude": None, "antigravity": None, "herdr": None, "rex": ["rex-app"],
@@ -305,11 +315,13 @@ COMPONENT_DEPENDENCIES = {"posting": None, "harlequin": None, "lazydocker": None
 # docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
 RETIRED = {
     **{name: ["toolkit"] for name in ("toolkit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit")},
-    # The editor toolchain and ruff left the nvim alias, base and full for the nvim component (curl stays a dependency
-    # while nvm requires it); base and full also named herdr, now the herdr component's.
-    **{name: ["nvim"] for name in ("nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff")},
-    # base and full also named the agent toolbelt, now the agent-shell component's.
-    "base": ["agent-shell", "herdr", "nvim", "toolkit"], "full": ["agent-shell", "herdr", "nvim", "toolkit"],
+    # The editor toolchain, curl (nvm, its last other reason, retired) and ruff left the nvim alias, base and full for
+    # the nvim component; base and full also named herdr, now the herdr component's.
+    **{name: ["nvim"] for name in ("nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff", "curl")},
+    # base and full also named the agent toolbelt, now the agent-shell component's, and nvm; full playwright-cli too.
+    "base": ["agent-shell", "herdr", "nvim", "toolkit"], "full": ["agent-shell", "browser-debug", "herdr", "nvim", "toolkit"],
+    # Node: nvm retired for mise's node (F7), which the pi component brings; Pi and the Playwright CLI moved to mise.
+    "nvm": ["pi"], "pi-coding-agent": ["pi"], "playwright-cli": ["browser-debug"],
     **{name: [name] for name in ("herdr", "rex", "herdr-app")}, "herdr-core": [],
     **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
@@ -359,7 +371,7 @@ LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
 MISE_DIRS = ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_CONFIG_DIR")
 # The system tools the install and the fakes use, linked into a directory of their own: no system directory is on
 # PATH, so a real mise, uv, brew, pacman or sudo of the machine is never found.
-SYSTEM_TOOLS = ("sh", "env", "cat", "mkdir", "chmod", "basename", "git", "ls", "tr")
+SYSTEM_TOOLS = ("sh", "bash", "env", "cat", "mkdir", "chmod", "basename", "git", "ls", "tr")  # bash: the Pi shim
 # Any download through Python's urllib fails fast instead of reaching the network.
 NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                                                       "all_proxy", "ALL_PROXY")}
@@ -369,6 +381,10 @@ NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy
 # under $MISE_DATA_DIR/installs, as mise does: a key of EXECUTABLES as its release does (<name>/<version>), any other
 # key as one executable named after the key's last segment, in a directory named after the key. Its uv is the fake uv
 # (beside it), so the uv tool installs run through the mise-installed uv are recorded too.
+# The npm: keys whose ~/.local/bin commands are managed shims onto mise's node: the executable and script their
+# package.json `bin` names. The fake lays out node as mise does (bin/ with node, npm and npx) and these packages under
+# node_modules, answering `mise where` with their install directory.
+NPM_BINS = {PI_KEY: ("pi", "dist/bundle/cli.js"), PLAYWRIGHT_KEY: ("playwright-cli", "playwright-cli.js")}
 FAKE = """#!/bin/sh
 printf '%s\\n' "$(basename "$0") $*" >> "$FAKE_LOG"
 """
@@ -379,14 +395,34 @@ tool() {
 """ + "".join(f"    {key}) echo {name} {version(MISE[key])} ;;\n" for key, name in EXECUTABLES.items()) + """    *) name="${1##*/}"; echo "${name#*:}" "$(printf %s "$1" | tr ':/@' '___')" ;;
   esac
 }
+""" + f'node_dir="$installs/node/{version(MISE[NODE])}/bin"\n' + """where() {
+  case "$1" in
+""" + "".join(f'    {key}) echo "$installs/{key[4:].lstrip("@").replace("/", "-")}/{version(MISE[key])}" ;;\n'
+              for key in NPM_BINS) + """  esac
+}
 case "$1" in
   install) env > "$FAKE_LOG.env"; ls -A "$MISE_CONFIG_DIR" > "$FAKE_LOG.config-dir"; shift 2
     for key in "$@"; do
+      if [ "$key" = node ]; then
+        mkdir -p "$node_dir"
+        for name in node npm npx; do printf '#!/bin/sh\\necho %s\\n' "$name" > "$node_dir/$name"; chmod 755 "$node_dir/$name"; done
+        continue
+      fi
+      root=$(where "$key")
+      if [ -n "$root" ]; then
+        package="$root/node_modules/${key#npm:}"; mkdir -p "$package"
+        case "$key" in
+""" + "".join(f"""          {key}) printf '{{"bin": {{"{name}": "{script}"}}}}\\n' > "$package/package.json"
+            file="$package/{script}"; mkdir -p "${{file%/*}}"; printf '// {name}\\n' > "$file" ;;
+""" for key, (name, script) in NPM_BINS.items()) + """        esac
+        continue
+      fi
       set -- $(tool "$key"); dir="$installs/$1/$2"
       mkdir -p "$dir" && printf '#!/bin/sh\\necho %s\\n' "$1" > "$dir/$1" && chmod 755 "$dir/$1" && printf 'license\\n' > "$dir/LICENSE"
       if [ "$1" = uv ]; then cat "${0%/*}/uv" > "$dir/uv"; fi
     done ;;
-  bin-paths) set -- $(tool "$2"); echo "$installs/$1/$2" ;;
+  bin-paths) if [ "$2" = node ]; then echo "$node_dir"; else set -- $(tool "$2"); echo "$installs/$1/$2"; fi ;;
+  where) where "$2" ;;
 esac
 """
 FAKE_UV = FAKE + """[ "$1" = "--version" ] && echo "uv 0.13.9"
@@ -565,6 +601,22 @@ class PackageListTableTests(unittest.TestCase):
                 self.assertTrue(any(expected in issue for issue in validate_manifest(broken)),
                                 validate_manifest(broken))
         self.assertEqual(validate_manifest(manifest), [])
+
+    def test_a_component_naming_npm_keys_names_node_and_node_is_mises_core_tool(self) -> None:
+        # Every npm: key runs on mise's node, which mise must install first (it refuses an npm: tool whose configured
+        # node is missing): a component naming one names node too. node is a core tool, the one bare key allowed.
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        lists = package_lists()
+        loaded = lists.load(ROOT)
+        self.assertEqual(lists.problems(loaded, manifest), [])
+        for name in ("nvim", "lsp-extra", "pi", "browser-debug"):
+            with self.subTest(name):
+                broken = json.loads(json.dumps(manifest))
+                broken["components"][name]["packages"]["mise"].remove(NODE)
+                self.assertIn(f"components.{name}.packages.mise names npm: keys without node, which runs them and mise "
+                              "installs first", lists.problems(loaded, broken))
+        loaded.mise["kubectl"] = {"version": "1.37.4"}
+        self.assertTrue(any("kubectl must name its backend" in issue for issue in lists.problems(loaded, manifest)))
 
     def test_implies_names_other_components_only(self) -> None:
         for value in (["no-such-component"], ["claude"], [], "agent-shell"):
@@ -1239,11 +1291,11 @@ class PackageStepTests(unittest.TestCase):
                                                              'brew "make"', 'brew "unzip"', 'brew "gnu-tar"', 'brew "curl"',
                                                              'brew "lazygit"', 'brew "lua-language-server"',
                                                              'brew "marksman"'])
-                # One locked install of both components' keys (lsp-extra's first: components in name order), with uv
-                # (ruff's) on Linux only (F12).
+                # One locked install of both components' keys (node first, which the npm: keys run on; then lsp-extra's:
+                # components in name order), with uv (ruff's) on Linux only (F12).
                 uv = ["aqua:astral-sh/uv"] if platform.key == "linux" else []
                 self.assertEqual(self.calls("mise install"),
-                                 ["mise install --locked " + " ".join(LSP_EXTRA_MISE + NVIM_MISE + uv)])
+                                 ["mise install --locked " + " ".join([NODE, *LSP_EXTRA_MISE, *NVIM_MISE, *uv])])
                 self.assertEqual(self.calls("sudo"), [])
                 for name in ("gopls", "terraform-ls", "postgres-language-server", "language-server", "taplo", "StyLua",
                              "basedpyright", "compose-language-service"):
@@ -1400,7 +1452,7 @@ class PackageStepTests(unittest.TestCase):
                                    "aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
                                    "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
                                    "aqua:jesseduffield/lazydocker, "
-                                   f"{', '.join(LSP_EXTRA_MISE + NVIM_MISE)}, http:rex, harlequin, azure-cli, ruff, posting); "
+                                   f"{', '.join([NODE, *LSP_EXTRA_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, posting); "
                                    "an explicit "
                                    "install runs them: installer/sync.py install --yes"])
         # A dependencies-kind component the home does not have yet is neither marked nor recorded.
@@ -1440,6 +1492,64 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(self.calls("mise") + self.calls("pacman") + self.calls("brew"), [])
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], [])
 
+    def node_shim(self, kind: str, key: str, exports: str = "") -> str:
+        """The managed shim the install writes for npm: key: mise's node, by resolved path, running the package's bin."""
+        name, script = NPM_BINS[key]
+        node = self.installs / "node" / version(MISE[NODE]) / "bin/node"
+        cli = self.installs / key[4:].lstrip("@").replace("/", "-") / version(MISE[key]) / "node_modules" / key[4:] / script
+        return f'{shim_header(kind)}{exports}exec {node} {cli} "$@"\n'
+
+    def test_pi_and_the_playwright_cli_run_on_mises_node_by_resolved_path(self) -> None:
+        # Rows 18, 19 and 37: Node from mise, installed first; Pi and the Playwright CLI from npm: keys, their
+        # ~/.local/bin commands managed shims onto that node (never the PATH's, a project's or nvm's); node, npm and npx
+        # linked into ~/.local/bin; Pi's extensions and its local packages' npm ci run with that node's npm first on PATH.
+        node_dir = self.installs / "node" / version(MISE[NODE]) / "bin"
+        pi_shim = self.node_shim("Pi", PI_KEY, "export PI_SKIP_VERSION_CHECK=1\n")
+        browser_shim = self.node_shim("browser", PLAYWRIGHT_KEY)
+        bin_dir = self.home / ".local/bin"
+        bin_dir.mkdir(parents=True)
+        # A hand-placed pi and the former npm --prefix ~/.local link of the Playwright CLI: both move to the backup.
+        (bin_dir / "pi").write_text("#!/bin/sh\necho 1.9.1\n")
+        former = self.home / ".local/lib/node_modules/@playwright/cli/playwright-cli.js"
+        former.parent.mkdir(parents=True)
+        former.write_text("// former\n")
+        (bin_dir / "playwright-cli").symlink_to("../lib/node_modules/@playwright/cli/playwright-cli.js")
+        keys = [NODE, *TOOLBELT_MISE, PLAYWRIGHT_KEY, PI_KEY]
+        for run in ("first", "former managed shim", "repeat"):
+            with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency"):
+                self.log.write_text("")
+                if run == "former managed shim":  # an earlier install's shim onto nvm's Node: rewritten in place
+                    (bin_dir / "pi").write_text(f'{shim_header("Pi")}export PI_SKIP_VERSION_CHECK=1\n'
+                                                f'exec {self.home}/.nvm/versions/node/v24.24.0/bin/node /old/cli.js "$@"\n')
+                code, output = self.install(self.linux(), "pi,browser-debug")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("mise install"), [f"mise install --locked {' '.join(keys)}"])
+                self.assertEqual(self.calls("mise where"), [f"mise where {PLAYWRIGHT_KEY}", f"mise where {PI_KEY}"])
+                self.assertEqual((bin_dir / "pi").read_text(), pi_shim)
+                self.assertEqual((bin_dir / "playwright-cli").read_text(), browser_shim)
+                self.assertFalse((bin_dir / "pi").is_symlink() or (bin_dir / "playwright-cli").is_symlink())
+                for name in ("node", "npm", "npx"):
+                    self.assertEqual(os.readlink(bin_dir / name), str(node_dir / name), name)
+                path = f"PATH={node_dir}{os.pathsep}"
+                self.assertTrue([line for line in output.splitlines()
+                                 if f"$ env {path}" in line and f"{bin_dir}/pi install npm:" in line], output[-3000:])
+                if run == "first":
+                    self.assertEqual([path.read_text() for path in self.backups("pi")], ["#!/bin/sh\necho 1.9.1\n"])
+                    self.assertEqual([os.readlink(path) for path in self.backups("playwright-cli")],
+                                     ["../lib/node_modules/@playwright/cli/playwright-cli.js"])
+                else:
+                    self.assertEqual(len(self.backups("pi")), 1, run)  # our own shim is rewritten, never backed up
+                    self.assertNotIn("Backing up", output)
+                self.assertTrue((self.home / ".local/state/loomatic/browser-debug.installed").is_file())
+
+    def test_a_dry_run_writes_no_node_shim(self) -> None:
+        code, output = self.install(self.linux(), "browser-debug", extra=("--dry-run",))
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.log.read_text(), "")
+        self.assertIn(f"/mise install --locked {NODE} {PLAYWRIGHT_KEY}\n", output)
+        self.assertIn(f"Would write the managed browser shims of {PLAYWRIGHT_KEY}", output)
+        self.assertFalse((self.home / ".local/bin/playwright-cli").exists())
+
     def test_a_dry_run_runs_no_package_manager(self) -> None:
         (self.bin / "mise").unlink()
         self.missing = "mise"
@@ -1470,18 +1580,19 @@ class RetiredDependencyNameTests(unittest.TestCase):
             home.mkdir()
             overlay = self.overlay(root, self.FORMER)
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
-            # full keeps its members (dependencies) and selects the agent toolbelt, herdr, nvim and the toolkit; each
-            # opt-in tool its own component.
+            # full keeps its members (dependencies) and selects the agent toolbelt, browser-debug, herdr, nvim and the
+            # toolkit; each opt-in tool its own component.
             # (Kept apart from the components the overlay lists, none here: a command-line list leaves them out.)
             self.assertEqual((plan.selection.components, plan.selection.retired_components),
-                             ((), ("agent-shell", "herdr", "nvim", "toolkit", *self.FORMER[1:])))
+                             ((), ("agent-shell", "browser-debug", "herdr", "nvim", "toolkit", *self.FORMER[1:])))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
             errors = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                 app.set_overlay(overlay, None)
                 components, _ = app.add_overlay_selection(["git"], [], components_given=False, dependencies_given=False)
-            self.assertEqual(components, ["git", "agent-shell", "herdr", "nvim", "toolkit", *self.FORMER[1:]])
+            self.assertEqual(components, ["git", "agent-shell", "browser-debug", "herdr", "nvim", "toolkit",
+                                          *self.FORMER[1:]])
             # One deprecation line per former name, on stderr, naming the new spelling.
             notices = errors.getvalue().splitlines()
             self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
@@ -1489,10 +1600,10 @@ class RetiredDependencyNameTests(unittest.TestCase):
             # never to drop it (that would drop those members).
             self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is still a "
                              "dependency alias, but part of it is no longer a dependency: the package lists install "
-                             "that part with the components agent-shell, herdr, nvim, toolkit (docs/bootstrap.md, "
-                             "\"Package sources\"), selected alongside the alias's remaining members; name agent-shell, "
-                             "herdr, nvim, toolkit in [selection] components too and keep 'full' for its remaining "
-                             "members")
+                             "that part with the components agent-shell, browser-debug, herdr, nvim, toolkit "
+                             "(docs/bootstrap.md, \"Package sources\"), selected alongside the alias's remaining members; "
+                             "name agent-shell, browser-debug, herdr, nvim, toolkit in [selection] components too and keep "
+                             "'full' for its remaining members")
             self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
 
     def test_an_overlay_naming_the_former_toolbelt_loads_and_selects_agent_shell(self) -> None:
@@ -1504,11 +1615,44 @@ class RetiredDependencyNameTests(unittest.TestCase):
             root = Path(raw).resolve()
             plan = load_overlay(self.overlay(root, former), root, env={}, catalog=SelectionCatalog.of(manifest))
             self.assertEqual((plan.selection.components, plan.selection.retired_components),
-                             ((), ("agent-shell", "herdr", "nvim", "toolkit", "semgrep", "pandoc")))
+                             ((), ("agent-shell", "browser-debug", "herdr", "nvim", "toolkit", "semgrep", "pandoc")))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             self.assertEqual([line.split("'")[1] for line in plan.selection.deprecations], former)
             self.assertIn("'uv' is no longer a dependency: the package lists install it with the component agent-shell",
                           plan.selection.deprecations[3])
+
+    def test_an_overlay_naming_nvm_and_the_npm_clis_selects_their_carriers(self) -> None:
+        # Node moved to mise (#171, 8a; F7): nvm (Pi's Node, the pi component's now), curl (nvim's, nvm its last other
+        # reason), pi-coding-agent and playwright-cli (npm: keys of pi and browser-debug) still load, one line each.
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        former = ["nvm", "curl", "pi-coding-agent", "playwright-cli"]
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            plan = load_overlay(self.overlay(root, former), root, env={}, catalog=SelectionCatalog.of(manifest))
+            self.assertEqual((plan.selection.components, plan.selection.retired_components, plan.selection.dependencies),
+                             ((), ("pi", "nvim", "browser-debug"), ()))
+            self.assertEqual([line.split("'")[1] for line in plan.selection.deprecations], former)
+            self.assertIn("'playwright-cli' is no longer a dependency: the package lists install it with the component "
+                          "browser-debug", plan.selection.deprecations[3])
+
+    def test_the_owners_overlay_selection_still_loads(self) -> None:
+        # The selection the owner's overlay names today (#171): components and former dependency names, full among them.
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        components = ["herdr-app", "colab-llm", "vast-llm", "azure-llm", "discord", "kubernetes-azure", "posting",
+                      "lazydocker", "harlequin", "browser-debug", "semgrep", "nvim", "ssh"]
+        dependencies = ["full", "semgrep", "lsp-go", "lsp-rust", "lsp-terraform", "lsp-sql", "lsp-tailwind", "pandoc",
+                        "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            overlay = root / "overlay"
+            overlay.mkdir()
+            (overlay / OVERLAY_MANIFEST).write_text(f"format = 1\n[selection]\ncomponents = {json.dumps(components)}\n"
+                                                    f"dependencies = {json.dumps(dependencies)}\n")
+            plan = load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
+            self.assertEqual(plan.selection.components, tuple(components))
+            self.assertEqual(plan.selection.dependencies, ("git", "zsh"))
+            self.assertIn("browser-debug", plan.selection.retired_components)
+            self.assertEqual(len(plan.selection.deprecations), len(dependencies))
 
     def test_an_unknown_or_removed_name_still_fails_closed(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")

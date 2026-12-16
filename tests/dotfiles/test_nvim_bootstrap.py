@@ -411,16 +411,16 @@ vim.cmd 'qall!'
         ensure(set(distro) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
         ensure(set(brew.values()) <= set(packages["brew"]), f"brew: {packages['brew']}")
         ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
-        for name in set(toolchain) - {"curl"}:  # curl stays a dependency while nvm requires it
+        for name in toolchain:  # curl too, since nvm (its last other reason) retired
             ensure(name not in manifest["dependencies"], f"{name} is still a manifest dependency")
         # Its consequences name the package-list tools with the explicit install, not as dependencies the
-        # configuration-only sync would skip (only nvm still is one).
-        installs, _, explicit = manifest["components"]["nvim"]["consequences"][0].partition(
-            " unless dependency installation is skipped")
-        ensure(manifest["components"]["nvim"]["dependencies"] == ["nvm"], "nvim's dependencies changed")
-        for name in ("ripgrep", "fd", "uv"):
-            ensure(re.search(rf"\b{name}\b", installs) is None, f"{name} is named as a dependency: {installs}")
-            ensure(re.search(rf"\b{name}\b", explicit) is not None, f"{name} is not named with the explicit install")
+        # configuration-only sync would skip: it has none since nvm retired (Node is a package-list entry too).
+        consequence = manifest["components"]["nvim"]["consequences"][0]
+        ensure("dependencies" not in manifest["components"]["nvim"], "nvim takes a manifest dependency again")
+        ensure(consequence.startswith("On an explicit install, ") and "unless dependency installation is skipped"
+               not in consequence, f"nvim's consequences name a dependency step: {consequence}")
+        for name in ("ripgrep", "fd", "uv", "Node"):
+            ensure(re.search(rf"\b{name}\b", consequence) is not None, f"{name} is not named with the explicit install")
 
     def test_neovim_source_and_lock_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]

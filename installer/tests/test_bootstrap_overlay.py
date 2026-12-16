@@ -643,7 +643,7 @@ class OverlayTests(unittest.TestCase):
     # The command line, with the real manifest
 
     def real_selection(self) -> None:
-        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["curl"]\n'
+        self.manifest('[selection]\ncomponents = ["posting"]\ndependencies = ["worktrunk"]\n'
                       '[machines.box2.selection]\ncomponents = ["lazydocker"]\n')
 
     def test_cli_dry_run_plans_defaults_and_selection_and_writes_nothing(self) -> None:
@@ -652,7 +652,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(planned.returncode, 0, planned.stderr + planned.stdout[-2000:])
         self.assertIn("Overlay selection [selection] and [machines.box2.selection]: components posting, lazydocker "
                       "added to the defaults", planned.stdout)
-        self.assertIn("dependencies curl added to the defaults", planned.stdout)
+        self.assertIn("dependencies worktrunk added to the defaults", planned.stdout)
         self.assertIn(f"{self.home}/.config/posting/config.yaml", planned.stdout)  # its sync is planned
         self.assertIn("lazydocker syncs no files", planned.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
@@ -769,7 +769,7 @@ class OverlayTests(unittest.TestCase):
                 self.assertEqual(synced.returncode, 0, synced.stderr + synced.stdout[-2000:])
                 self.assertNotIn("Overlay selection not installed yet", synced.stdout)
                 self.assertIn("components lazydocker added to the defaults", synced.stdout)
-                self.assertIn("dependencies curl added to the defaults", synced.stdout)
+                self.assertIn("dependencies worktrunk added to the defaults", synced.stdout)
                 self.assertIn("Installed opt-in components: also syncing posting", synced.stdout)
                 self.assertIn("lazydocker syncs no files; its dependencies are skipped", synced.stdout)
                 self.assertNotIn("Would install", synced.stdout)

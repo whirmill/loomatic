@@ -627,11 +627,44 @@ url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc
 checksum = "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
 url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz"
 
+[[tools.node]]
+version = "24.24.0"
+backend = "core:node"
+specifiers = ["24.24.0"]
+
+[tools.node."platforms.linux-arm64"]
+checksum = "sha256:b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8"
+url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz"
+
+[tools.node."platforms.linux-x64"]
+checksum = "sha256:dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
+url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz"
+
+[tools.node."platforms.macos-arm64"]
+checksum = "sha256:a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
+url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz"
+
+[tools.node."platforms.macos-x64"]
+checksum = "sha256:584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
+url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.gz"
+
+[[tools."npm:@earendil-works/pi-coding-agent"]]
+version = "1.9.1"
+aube = { path = ".mise/locks/npm-earendil-works-pi-coding-agent/1.9.1", digest = "sha256:80577fd54df7708e6aae1265d87efdf3c1dc672601089c89e6441ad01fb7c34d" }
+backend = "npm:@earendil-works/pi-coding-agent"
+specifiers = ["1.9.1"]
+
 [[tools."npm:@microsoft/compose-language-service"]]
 version = "1.0.0"
 aube = { path = ".mise/locks/npm-microsoft-compose-language-service/1.0.0", digest = "sha256:68707a8444e0a3a8585b2d132dc81e7024ccac0b16b394127d66d6e26051f0e2" }
 backend = "npm:@microsoft/compose-language-service"
 specifiers = ["1.0.0"]
+
+[[tools."npm:@playwright/cli"]]
+version = "0.1.25"
+aube = { path = ".mise/locks/npm-playwright-cli/0.1.25", digest = "sha256:e6dbfdf2360944d42e58ee754fa0209e144af7888c03cd19fe9fff4fcfc39672" }
+backend = "npm:@playwright/cli"
+specifiers = ["0.1.25"]
 
 [[tools."npm:@tailwindcss/language-server"]]
 version = "0.16.0"
