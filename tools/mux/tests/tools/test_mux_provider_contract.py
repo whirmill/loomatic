@@ -23,7 +23,9 @@ import select
 import shlex
 import signal
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -35,15 +37,21 @@ import pytest
 import fake_rex_hygiene as hygiene
 import mux_provider
 import mux_shared
+from fake_layouts import DESKTOP, FAKE_REX as FAKE_REX_LAYOUT_BODY, FakeHerdr, LayoutDriver, _assert_trees_equal, _HerdrSocketServer, herdr_layout
 from fake_mux_fixtures import FAKE_HERDR_PANES, FAKE_REX, temporary_directory, write_fakes
 from fake_provider import FakeProvider
-from mux_shared import Capability
+import mux_layout_plan
+from gate_python import system_path
+from mux_layout_plan import Split, chain, leaves, plan
+from mux_shared import BACKEND_NAMES, Capability, seam_env
 
 SESSION = "session:01-test"
 OTHER_SESSION = "session:02-other"
 REX_CALLER = "block:00"
 HERDR_CALLER = "w1:p1"
 EVENTS_UNAVAILABLE = "events_unavailable"  # mux_provider.EVENTS_UNAVAILABLE: an event stream's failure code
+LAYOUT_LAUNCHER = Path(__file__).resolve().parents[2] / "bin/mux-layout"
+HERDR_BIN = Path(__file__).resolve().parents[2] / "bin"
 OSC7501 = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
 # The pane's program, one line (Herdr types it): says hello with its MARK, reports itself working (OSC 7501, a root
 # record), then sleeps.
@@ -1198,3 +1206,253 @@ def test_a_lane_providers_pane_busy_is_false_once_the_pane_is_gone(every: Harnes
     """Provider.pane_busy's contract ("False once the pane is gone") holds for the lane engine's providers too, whose
     error factory sets a numeric `code` beside the coded `mux_code`."""
     assert lane_provider(every, monkeypatch).pane_busy(every.gone) is False
+
+
+# the layout commands over each provider's adapter (moved from test_mux_conformance_layout.py, #211) --------------
+#
+# The same mux_layout_plan commands (apply, collect, gather, run) over RexLayout and HerdrLayout on their fakes
+# (fake_layouts.py), and mux-layout's command end to end through mux_shared.seam_env: the exact tree, the calls each
+# adapter makes, the refusals before any move.
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+@pytest.mark.parametrize("template", ["main-left", "main-top", "grid"])
+def test_layout_apply_templates_produce_planned_tree(backend: str, template: str) -> None:
+    initial = chain(["p1", "p2", "p3", "p4"], "right")
+    driver = LayoutDriver(backend, {"t1": initial})
+
+    report = mux_layout_plan.apply(driver.adapter, template, "p1")
+    assert report == f"{template}: 4 pane(s)"
+
+    expected = plan(template, "p1", ["p2", "p3", "p4"], DESKTOP)
+    actual = driver.trees()["t1"]
+    _assert_trees_equal(actual, expected)
+    assert leaves(actual) == ["p1", "p2", "p3", "p4"]
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_reapply_same_shape_only_resizes(backend: str) -> None:
+    # Already has main-left shape, but with skewed ratios (0.25 / 0.25).
+    skewed = Split("right", 0.25, "p1", Split("down", 0.25, "p2", "p3"))
+    driver = LayoutDriver(backend, {"t1": skewed})
+
+    report = mux_layout_plan.apply(driver.adapter, "main-left", "p1")
+    assert report == "main-left: 3 pane(s)"
+    _assert_trees_equal(driver.trees()["t1"], plan("main-left", "p1", ["p2", "p3"], DESKTOP))
+
+    calls = driver.call_names()
+    if backend == "rex":
+        assert "session.resize_pane" in calls
+        assert "session.detach_block" not in calls
+        assert "session.move_block" not in calls
+    else:
+        assert "layout.set_split_ratio" in calls
+        assert "pane.move" not in calls
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_apply_rebuild_uses_backend_call_sequence(backend: str) -> None:
+    # Vertical stack -> main-left requires a full rebuild on both adapters.
+    stacked = chain(["p1", "p2", "p3"], "down")
+    driver = LayoutDriver(backend, {"t1": stacked})
+
+    mux_layout_plan.apply(driver.adapter, "main-left", "p1")
+    calls = driver.call_names()
+    if backend == "rex":
+        detach_idx = [i for i, c in enumerate(calls) if c == "session.detach_block"]
+        move_idx = [i for i, c in enumerate(calls) if c == "session.move_block"]
+        assert len(detach_idx) == 2 and len(move_idx) == 2
+        assert max(detach_idx) < min(move_idx), f"Rex must detach all others before moving them back: {calls}"
+    else:
+        moves = driver.fake.moves
+        assert len(moves) == 4  # 2 to holding tab, 2 back to t1
+        assert moves[0][1]["type"] == "new_tab" and moves[0][1]["label"] == herdr_layout.HOLDING_LABEL
+        assert moves[1][1]["type"] == "tab" and moves[1][1]["tab_id"] != "t1"
+        assert all(m[1]["type"] == "tab" and m[1]["tab_id"] == "t1" for m in moves[2:])
+        assert "layout.set_split_ratio" in calls
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_offload_and_noop_when_alone(backend: str) -> None:
+    initial = chain(["p1", "p2", "p3"], "right")
+    driver = LayoutDriver(backend, {"t1": initial}, labels={"p1": "coord", "p2": "api", "p3": "web"})
+
+    report = mux_layout_plan.apply(driver.adapter, "offload", "p1")
+    assert report == "moved 2 pane(s) to their own tabs"
+
+    trees = driver.trees()
+    assert trees["t1"] == "p1", "main pane must remain alone in its tab"
+    assert len(trees) == 3
+    other_tab_panes = {driver.tab_labels()[tid]: leaves(root) for tid, root in trees.items() if tid != "t1"}
+    assert other_tab_panes == {"api": ["p2"], "web": ["p3"]}
+
+    if backend == "rex":
+        calls = driver.call_names()
+        assert calls.count("session.new_window") == 2
+        assert calls.count("block.close") == 2  # placeholders closed
+
+    again = mux_layout_plan.apply(driver.adapter, "offload", "p1")
+    assert again == "nothing to offload"
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_collect_by_label_suffix_and_full_id(backend: str) -> None:
+    driver = LayoutDriver(
+        backend,
+        {"tab:main": "p1", "tab:alpha-1": "p2", "tab:beta-2": Split("down", 0.5, "p3", "p4")},
+        tab_labels={"tab:main": "coord", "tab:alpha-1": "workers", "tab:beta-2": "review"},
+    )
+
+    # Collect by label ("workers") and unique ID suffix ("beta-2").
+    report = mux_layout_plan.collect(driver.adapter, "p1", ["workers", "beta-2"])
+    assert report == "collected 3 pane(s) from 2 tab(s) beside p1"
+
+    trees = driver.trees()
+    assert list(trees.keys()) == ["tab:main"]
+    _assert_trees_equal(trees["tab:main"], plan("main-left", "p1", ["p2", "p3", "p4"], DESKTOP))
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_collect_refuses_unknown_target_without_moving(backend: str) -> None:
+    driver = LayoutDriver(
+        backend,
+        {"t1": "p1", "t2": "p2"},
+        tab_labels={"t1": "coord", "t2": "worker"},
+    )
+    before = driver.trees()
+    with pytest.raises(driver.error_type):
+        mux_layout_plan.collect(driver.adapter, "p1", ["nonexistent"])
+    assert driver.trees() == before
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_gather_moves_panes_and_focuses_destination(backend: str) -> None:
+    driver = LayoutDriver(
+        backend,
+        {"t1": Split("right", 0.5, "p1", "p2"), "t2": "p3"},
+        labels={"p1": "a", "p2": "b", "p3": "dest-pane"},
+        tab_labels={"t1": "src", "t2": "dst"},
+    )
+
+    report = mux_layout_plan.gather(driver.adapter, "p1", "dest-pane")
+    assert report == "gathered 2 pane(s) beside p3"
+
+    trees = driver.trees()
+    assert list(trees.keys()) == ["t2"]
+    _assert_trees_equal(trees["t2"], plan("main-left", "p3", ["p1", "p2"], DESKTOP))
+    assert driver.fake.focused == "p3"
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_gather_refuses_same_tab_target(backend: str) -> None:
+    driver = LayoutDriver(
+        backend,
+        {"t1": Split("right", 0.5, "p1", "p2"), "t2": "p3"},
+        labels={"p1": "a", "p2": "b", "p3": "c"},
+    )
+    before = driver.trees()
+    with pytest.raises(driver.error_type):
+        mux_layout_plan.gather(driver.adapter, "p1", "p2")
+    assert driver.trees() == before
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_layout_run_dispatches_all_commands(backend: str) -> None:
+    driver = LayoutDriver(
+        backend,
+        {"t1": Split("down", 0.5, "p1", "p2"), "t2": "p3"},
+        labels={"p1": "main", "p2": "side", "p3": "other"},
+        tab_labels={"t1": "one", "t2": "two"},
+    )
+
+    assert mux_layout_plan.run(driver.adapter, "main-left", "p1", []) == "main-left: 2 pane(s)"
+    assert mux_layout_plan.run(driver.adapter, "collect", "p1", ["two"]) == "collected 1 pane(s) from 1 tab(s) beside p1"
+    assert mux_layout_plan.run(driver.adapter, "offload", "p1", []) == "moved 2 pane(s) to their own tabs"
+    assert leaves(driver.trees()["t1"]) == ["p1"]
+
+
+@pytest.mark.parametrize("backend", BACKEND_NAMES)
+def test_mux_layout_cli_apply_offload_collect_roundtrip(backend: str) -> None:
+    # Keep Unix socket paths well under macOS's 104-byte AF_UNIX limit.
+    with tempfile.TemporaryDirectory(prefix="mlc-", dir="/tmp" if Path("/tmp").is_dir() else None) as raw:
+        tmp = Path(raw)
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        home = tmp / "home"
+        home.mkdir()
+
+        base_env = {
+            "PATH": system_path(),
+            "HOME": str(home),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        env = seam_env("mux-layout", backend, bin_dir, base_env, commands_dir=HERDR_BIN)
+        server: _HerdrSocketServer | None = None
+
+        if backend == "herdr":
+            fake_herdr = FakeHerdr(
+                {"t1": Split("down", 0.5, "p1", "p2")},
+                labels={"p1": "coord", "p2": "worker"},
+            )
+            sock_path = tmp / "h.sock"
+            server = _HerdrSocketServer(sock_path, fake_herdr)
+            env.update({"HERDR_SOCKET_PATH": str(sock_path), "HERDR_PANE_ID": "p1", "HERDR_ENV": "1"})
+        else:
+            rex_script = bin_dir / "rex"
+            rex_script.write_text(f"#!{sys.executable}\n{FAKE_REX_LAYOUT_BODY}", encoding="utf-8")
+            rex_script.chmod(0o755)
+            state_file = tmp / "rex-layout.json"
+            log_file = tmp / "rex-layout.jsonl"
+            log_file.touch()
+            state_file.write_text(json.dumps({
+                "session_id": "session:s1",
+                "active": "window:w1",
+                "windows": [{
+                    "window_id": "window:w1",
+                    "label": "main",
+                    "focused": "block:b1",
+                    "layout": {
+                        "split": {
+                            "split_id": "split:1",
+                            "direction": "vertical",
+                            "ratio": 0.5,
+                            "before": {"block_id": "block:b1"},
+                            "after": {"block_id": "block:b2"},
+                        }
+                    },
+                    "blocks": {"block:b1": "coord", "block:b2": "worker"},
+                }],
+                "detached": [],
+                "detached_labels": {},
+                "sizes": {"block:b1": [258, 39, True], "block:b2": [258, 40, True]},
+                "titles": {},
+                "next": 0,
+            }), encoding="utf-8")
+            env.update({"REX_BLOCK": "block:b1", "FAKE_REX_STATE": str(state_file), "FAKE_REX_LOG": str(log_file)})
+
+        try:
+            def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, str(LAYOUT_LAUNCHER), *args],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=20.0,
+                    check=False,
+                )
+
+            r_apply = run_cli("main-left")
+            assert r_apply.returncode == 0, r_apply.stdout + r_apply.stderr
+            assert "main-left: 2 pane(s)" in r_apply.stdout
+
+            r_offload = run_cli("offload")
+            assert r_offload.returncode == 0, r_offload.stdout + r_offload.stderr
+            assert "moved 1 pane(s) to their own tabs" in r_offload.stdout
+
+            r_collect = run_cli("collect", "worker")
+            assert r_collect.returncode == 0, r_collect.stdout + r_collect.stderr
+            assert "collected 1 pane(s) from 1 tab(s)" in r_collect.stdout
+        finally:
+            if server is not None:
+                server.close()

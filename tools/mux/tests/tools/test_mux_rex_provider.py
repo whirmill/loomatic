@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""mux-layout on Rex (tools/mux/lib/mux_rex/layout.py) against a fake `rex` CLI that records its calls."""
+"""The Rex provider's own suite: mux-layout on Rex (tools/mux/lib/mux_rex/layout.py, RexLayout) through its command,
+against a fake `rex` CLI (fake_layouts.FAKE_REX) that records its control API calls: the moves Rex accepts (detach,
+move, resize, a zoomed window), the focus kept, offload's tab names, collect and gather targets, the picker's choices,
+the review and ops presets in a new window, the rex found in the app bundle, usage. Moved from test_mux_rex_layout.py
+(#211). The commands' lifecycle over both providers is the contract suite's layout cases; the planner,
+test_mux_layout_generic.py; the Rex lane engine's own suites are tests/lane/test_lane_rex*.py."""
 from __future__ import annotations
 
 import json
@@ -13,229 +18,11 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
-import bytecode_snapshot  # noqa: E402
+from fake_layouts import FAKE_REX  # noqa: E402
 from gate_python import system_path  # noqa: E402
 
 LAUNCHER = ROOT / "tools/mux/bin/mux-layout"
 SESSION = "session:s1"
-
-# A stateful stand-in for `rex --autostart=false api call -s TARGET METHOD ARGS`: it keeps one
-# session in FAKE_REX_STATE, appends each call to FAKE_REX_LOG and fails the call named by
-# FAKE_REX_FAIL ("method#n", the n-th call of that method).
-FAKE_REX = r'''
-import json, os, sys
-
-state_path, log_path = os.environ["FAKE_REX_STATE"], os.environ["FAKE_REX_LOG"]
-state = json.load(open(state_path))
-argv = sys.argv[1:]
-assert argv[:3] == ["--autostart=false", "api", "call"] and argv[3] == "-s", argv
-target, method = argv[4], argv[5]
-args = json.loads(argv[6]) if len(argv) > 6 else {}
-with open(log_path, "a") as log:
-    log.write(json.dumps({"target": target, "method": method, "args": args}) + "\n")
-counts = state.setdefault("counts", {})
-counts[method] = counts.get(method, 0) + 1
-
-def fail(message, status=1):
-    json.dump(state, open(state_path, "w"))
-    print(f"Error: {method}: {message}", file=sys.stderr)
-    sys.exit(status)
-
-if os.environ.get("FAKE_REX_FAIL") == f"{method}#{counts[method]}":
-    fail("injected failure")
-blocks = {b for w in state["windows"] for b in w["blocks"]} | set(state["detached"])
-if target != state["session_id"] and target not in blocks:
-    fail(f"session or block {target!r} not found")
-
-def leaves(node):
-    if node is None:
-        return []
-    if "block_id" in node:
-        return [node["block_id"]]
-    return leaves(node["split"]["before"]) + leaves(node["split"]["after"])
-
-def remove(node, block):
-    if node is None or node.get("block_id") == block:
-        return None
-    if "block_id" in node:
-        return node
-    split = node["split"]
-    before, after = remove(split["before"], block), remove(split["after"], block)
-    if before is None:
-        return after
-    if after is None:
-        return before
-    return {"split": {**split, "before": before, "after": after}}
-
-def window_of(block):
-    for window in state["windows"]:
-        if block in leaves(window["layout"]):
-            return window
-    return None
-
-def take_out(block):
-    if block in state["detached"]:
-        state["detached"].remove(block)
-        return
-    window = window_of(block)
-    if window is None:
-        fail(f"block {block} not found")
-    window["layout"] = remove(window["layout"], block)
-    del window["blocks"][block]
-    if window["layout"] is None:
-        state["windows"].remove(window)
-    elif window["focused"] == block:
-        window["focused"] = leaves(window["layout"])[0]
-
-def replace(node, anchor, new):
-    if "block_id" in node:
-        return new if node["block_id"] == anchor else node
-    split = node["split"]
-    return {"split": {**split, "before": replace(split["before"], anchor, new),
-                      "after": replace(split["after"], anchor, new)}}
-
-def find_split(node, direction, before, after):
-    if node is None or "block_id" in node:
-        return None
-    split = node["split"]
-    inner = find_split(split["before"], direction, before, after) or find_split(split["after"], direction, before, after)
-    if inner:
-        return inner
-    if split["direction"] == direction and before in leaves(split["before"]) and after in leaves(split["after"]):
-        return split
-    return None
-
-def with_rects(node, rect):
-    if "block_id" in node:
-        return {"rect": rect, "block_id": node["block_id"]}
-    split = node["split"]
-    x, y, w, h = rect
-    r = split["ratio"]
-    if split["direction"] == "horizontal":
-        first, second = [x, y, w * r, h], [x + w * r, y, w * (1 - r), h]
-    else:
-        first, second = [x, y, w, h * r], [x, y + h * r, w, h * (1 - r)]
-    return {"rect": rect, "split": {**split, "before": with_rects(split["before"], first),
-                                    "after": with_rects(split["after"], second)}}
-
-def build(node, labels):
-    """A requested layout as a tree with new block IDs; each new block's options go to state["options"]."""
-    if "block" in node:
-        state["next"] += 1
-        block_id = f"block:new{state['next']}"
-        labels[block_id] = node["block"].get("label", "shell")
-        state.setdefault("options", {})[block_id] = node["block"].get("options", {})
-        return {"tree": {"block_id": block_id}, "labels": labels}
-    split = node["split"]
-    before = build(split["before"], labels)["tree"]
-    after = build(split["after"], labels)["tree"]
-    return {"tree": {"split": {"split_id": f"split:n{state['next']}", "direction": split["direction"],
-                               "ratio": split.get("ratio", 0.5), "before": before, "after": after}},
-            "labels": labels}
-
-result = {"revision": 1}
-if method == "session.view":
-    windows = []
-    for w in state["windows"]:
-        entry = {"window_id": w["window_id"], "label": w["label"], "focused_block_id": w["focused"],
-                 "layers": [{"layer_id": "layer:" + w["window_id"], "kind": "tiled", "bounds": [0, 0, 1, 1],
-                             "layout": with_rects(w["layout"], [0, 0, 1, 1]),
-                             "blocks": [{"block_id": b, "label": w["blocks"][b]} for b in leaves(w["layout"])]}]}
-        if w.get("zoomed"):
-            entry["zoomed_block_id"] = entry["tiled_zoomed_block_id"] = w["zoomed"]
-        windows.append(entry)
-    result = {"revision": 1, "session_id": state["session_id"], "active_window_id": state["active"], "windows": windows}
-elif method == "session.detach_block":
-    label = window_of(args["block_id"])["blocks"][args["block_id"]]
-    take_out(args["block_id"])
-    state["detached"].append(args["block_id"])
-    state["detached_labels"][args["block_id"]] = label
-elif method == "session.move_block":
-    block, anchor = args["block_id"], args["anchor_block_id"]
-    if block == anchor:
-        fail("bad_request")
-    window = window_of(anchor)
-    if window is None:
-        fail(f"anchor {anchor} not found")
-    label = state["detached_labels"].pop(block, None)
-    steals = False  # as in Rex, a block that had focus in its window takes focus along
-    if label is None:
-        source = window_of(block)
-        label, steals = source["blocks"][block], source["focused"] == block
-    take_out(block)
-    window = window_of(anchor)
-    pair = [{"block_id": anchor}, {"block_id": block}]
-    if args.get("side") == "before":
-        pair.reverse()
-    split = {"split": {"split_id": f"split:{block}", "direction": args.get("direction", "horizontal"),
-                       "ratio": args.get("ratio", 0.5), "before": pair[0], "after": pair[1]}}
-    window["layout"] = replace(window["layout"], anchor, split)
-    window["blocks"][block] = label
-    if steals:
-        window["focused"], state["active"] = block, window["window_id"]
-    result = {"created_split_id": f"split:{block}", "revision": 1}
-elif method == "session.resize_pane":
-    found = None
-    for w in state["windows"]:
-        found = found or find_split(w["layout"], args["direction"], args["before_block_id"], args["after_block_id"])
-    if found is None:
-        fail("not_found: no such border")
-    found["ratio"] = args["ratio"]
-elif method == "session.new_window":
-    if args.get("focus"):
-        fail("a layout must never take the focus")
-    state["windows_made"] = state.get("windows_made", 0) + 1
-    window_id = f"window:new{state['windows_made']}"
-    built = build(args["layout"], {})
-    tree = built["tree"]
-    state["windows"].append({"window_id": window_id, "label": args.get("window_label", ""),
-                             "focused": leaves(tree)[0], "layout": tree, "blocks": built["labels"]})
-    result = {"window_id": window_id, "block_ids": leaves(tree), "revision": 1}
-elif method == "session.new_split":
-    if args.get("focus"):
-        fail("a layout must never take the focus")
-    anchor = args["anchor_id"]
-    window = window_of(anchor)
-    if window is None:
-        fail(f"not_found: {anchor}")
-    built = build(args["layout"], {})
-    pair = [{"block_id": anchor}, built["tree"]]
-    if args["side"] == "before":
-        pair.reverse()
-    window["layout"] = replace(window["layout"], anchor, {"split": {
-        "split_id": f"split:new{state['next']}", "direction": args["direction"], "ratio": args.get("ratio", 0.5),
-        "before": pair[0], "after": pair[1]}})
-    window["blocks"].update(built["labels"])
-    result = {"anchor_id": anchor, "block_ids": leaves(built["tree"]), "revision": 1}
-elif method == "block.close":
-    take_out(args["block_id"])
-elif method == "block.method":
-    block = args["block_id"]
-    if args["method"] == "size":
-        if block not in state["sizes"]:
-            fail("no size")
-        columns, rows, *driven = state["sizes"][block]
-        result = {"columns": columns, "rows": rows}
-        if driven:  # False: no app shows it (Rex lists no desired size)
-            result["desired"] = [{"client_id": "client:app", "columns": columns, "rows": rows}] if driven[0] else []
-    elif args["method"] == "title":
-        result = {"title": state["titles"].get(block, "")}
-    else:
-        fail("method_not_found")
-elif method == "session.zoom_block":
-    for w in state["windows"]:
-        if w["window_id"] == args["window_id"]:
-            w["zoomed"] = None
-elif method == "session.focus_block":
-    window = window_of(args["block_id"])
-    window["focused"] = args["block_id"]
-    state["active"] = window["window_id"]
-else:
-    fail("method_not_found")
-json.dump(state, open(state_path, "w"))
-print(json.dumps(result))
-'''
-
 
 def leaf(block: str) -> dict[str, Any]:
     return {"block_id": block}
@@ -604,13 +391,6 @@ class MuxRexLayoutTest(unittest.TestCase):
         bundled.mkdir(parents=True)
         shutil.copy2(self.bin / "rex", bundled / "rex")
         self.assertEqual(self.ok("main-left", path=system_path()), "main-left: 4 pane(s)\n")
-
-    def test_no_bytecode_in_repository(self) -> None:
-        lib = ROOT / "tools/mux/lib/mux_rex"
-        before = bytecode_snapshot.snapshot(lib)  # what this run writes, not what another left
-        self.messy()
-        self.ok("main-left")
-        self.assertEqual(bytecode_snapshot.written(before, lib), [])
 
 
 if __name__ == "__main__":
