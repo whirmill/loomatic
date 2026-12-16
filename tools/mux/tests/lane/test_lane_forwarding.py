@@ -413,15 +413,18 @@ class ForwardedSendFailureTests(ForwardTestCase):
                 self.assertIn(f"lane send fix-x: {said}", out.stderr, (args, env))
         self.assertFalse((self.base / "codex.log").exists())  # nothing was armed
 
-    def test_a_name_both_here_and_forwarded_fails_send_and_wait_cleanly(self) -> None:
+    def test_a_name_both_here_and_forwarded_fails_send_wait_and_watch_cleanly(self) -> None:
         self.start()
+        started = len(self.lines())
         (self.lanes / "fix-x.lane").write_text(json.dumps({"pane_id": "w9:p3", "kind": "claude",
                                                           "cwd": str(self.worktree)}))
-        for args in (("send", "fix-x", "go", "--no-wait"), ("wait", "fix-x", "--foreground", "--timeout-min", "0.1")):
+        for args in (("send", "fix-x", "go", "--no-wait"), ("wait", "fix-x", "--foreground", "--timeout-min", "0.1"),
+                     ("watch", "fix-x", "--foreground", "--timeout-min", "0.1")):
             out = self.run_tool(*args)
             self.assertEqual(out.returncode, 1, (args, out.stdout + out.stderr))
             self.assertNotIn("Traceback", out.stderr, args)
-            self.assertIn(f"lane {args[0]} fix-x: fix-x: both a lane here and a pointer to box2", out.stderr, args)
+            self.assertIn("fix-x: both a lane here and a pointer to box2", out.stderr, args)
+            self.assertFalse(any("ssh " in line for line in self.lines()[started:]), args)  # never forwarded
 
     def test_a_stale_pointer_refuses_a_foreground_send_with_exit_1(self) -> None:
         self.start()
