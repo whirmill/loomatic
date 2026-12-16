@@ -150,8 +150,8 @@ def test_the_end_notifies_with_notify_or_always_without_program_status(
     assert fake.sidebar[-1]["title"].startswith("job-build: sh finished at")
     if notified:
         assert len(fake.notices) == 1, fake.notices
-        [(title, body, sound, here)] = fake.notices
-        assert (title, sound, here) == ("Job build done", "done", True)
+        [(title, body, sound, here, whole)] = fake.notices
+        assert (title, sound, here, whole) == ("Job build done", "done", True, False)  # a job's may be shortened
         assert body.startswith("build: sh finished at")
     else:
         assert fake.notices == []
@@ -169,7 +169,7 @@ def test_a_failure_reports_the_error_with_the_log_hint_only_in_the_notification(
     assert error["state"] == "error"
     assert error["text"].endswith(". Log: mux-job log tests")
     assert error["title"].startswith("job-tests: sh failed at") and "Log:" not in error["title"]
-    [(title, body, sound, _)] = fake.notices
+    [(title, body, sound, _, _)] = fake.notices
     assert (title, sound) == ("Job tests failed", "request")
     assert "exit 3" in body and body.endswith("Log: mux-job log tests")
     assert "RESULT: BLOCKED exit 3" in (home / "state/mux-job/fake/tests.result").read_text()
@@ -240,4 +240,5 @@ def test_a_detaching_wait_prepares_its_notices_and_a_failed_wake_notifies(
     assert "armed: mux-job wait quick wakes Codex thread thread-1" in capsys.readouterr().out
     monkeypatch.setenv("PATH", str(home / "empty"))
     jobs.wake_codex("thread-1", "outcome line")
-    assert fake.notices == [("mux-job wait could not wake Codex thread thread-1", "outcome line", "request", False)]
+    assert fake.notices == [("mux-job wait could not wake Codex thread thread-1", "outcome line", "request", False,
+                            False)]

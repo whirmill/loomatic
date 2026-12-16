@@ -42,7 +42,7 @@ class FakePane:
     screen: str = ""
     agent: str | None = None
     note: str | None = None  # what a blocked agent's dialog, or a settled agent's error, says
-    lane: str | None = None  # the lane whose agent runs here (start_agent names it)
+    agent_name: str | None = None  # the agent's name, as Herdr names a lane's after it (start_agent names it)
     kind: str | None = None
     steps: list[str] = field(default_factory=list)  # the states the agent moves through next (submit, wait_state)
     prompts: list[str] = field(default_factory=list)  # what submit gave it
@@ -97,7 +97,7 @@ class FakeProvider:
         self.workspaces = dict(workspaces or {"ws1": "work"})  # ID -> label
         self.table: dict[str, FakePane] = {}  # its panes by ID
         self.calls: list[tuple[Any, ...]] = []
-        self.notices: list[tuple[str, str, str, bool]] = []
+        self.notices: list[tuple[str, str, str, bool, bool]] = []
         self.sidebar: list[dict[str, Any]] = []
         self.hosts: list[Host] = []
         self.pending: list[Event] = []
@@ -207,6 +207,10 @@ class FakeProvider:
         self._call("agent_state", pane)
         return self.table[pane].agent if pane in self.table else None
 
+    def named_agent_state(self, name: str) -> str | None:
+        self._call("named_agent_state", name)
+        return next((pane.agent for pane in self.table.values() if name and pane.agent_name == name), None)
+
     def events(self, panes: list[str]) -> FakeStream:
         self._call("events", tuple(panes))
         if not self.streams:
@@ -214,9 +218,10 @@ class FakeProvider:
         return FakeStream(self, panes)
 
     # outputs
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False,
+               whole: bool = False) -> None:
         self._call("notify", title)
-        self.notices.append((title, body, sound, here))
+        self.notices.append((title, body, sound, here, whole))
 
     def sidebar_status(self, ids: Mapping[str, Any], label: str, source: str, state: str, text: str = "", *,
                        record: str | None = None, badge: str = "", title: str = "") -> None:
@@ -238,6 +243,9 @@ class FakeProvider:
     def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
         return f"pane {pane.pane_id}", f"fake read {pane.pane_id}"
 
+    def agent_read_hint(self, name: str, machine: str | None = None) -> str:
+        return f"fake read {name}" + (f" on {machine}" if machine else "")
+
     def child_env(self) -> dict[str, str]:
         return {"FAKE_CLI": "/fake/cli"}
 
@@ -250,11 +258,11 @@ class FakeProvider:
         for candidate in ((record or {}).get("pane_id"), target):
             if isinstance(candidate, str) and candidate in self.table:
                 return self.table[candidate]
-        return next((pane for pane in self.table.values() if pane.lane == target), None)
+        return next((pane for pane in self.table.values() if pane.agent_name == target), None)
 
     def add_lane(self, lane: str, *, agent: str = "idle", workspace: str = "ws1", **fields: Any) -> str:
         """A pane whose agent is lane `lane`, already started: its pane ID."""
-        pane = self.add_pane(lane, workspace, agent=agent, lane=lane, **fields)
+        pane = self.add_pane(lane, workspace, agent=agent, agent_name=lane, **fields)
         return pane
 
     def own_pane(self) -> dict:
@@ -280,10 +288,10 @@ class FakeProvider:
         return False
 
     def agent_name(self, pane: str, local: bool = False) -> str | None:
-        return self._pane(pane).lane
+        return self._pane(pane).agent_name
 
     def named_agent(self, name: str) -> str | None:
-        return next((pane.pane_id for pane in self.table.values() if pane.lane == name), None)
+        return next((pane.pane_id for pane in self.table.values() if pane.agent_name == name), None)
 
     def wait_state(self, target: str, until: tuple[str, ...] | None,
                    timeout_ms: int) -> tuple[str | None, str | None]:
@@ -348,7 +356,7 @@ class FakeProvider:
     def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None:
         self._call("start_agent", name, kind, pane)
         found = self._pane(pane)
-        found.lane, found.kind, found.argv = name, kind, list(argv)
+        found.agent_name, found.kind, found.argv = name, kind, list(argv)
         found.env.update(env)
         found.agent = found.agent or "idle"
         if found.agent == "blocked":
@@ -363,7 +371,7 @@ class FakeProvider:
 
     def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
         self._call("notice", title)
-        self.notices.append((title, body, "request" if sound else "", False))
+        self.notices.append((title, body, "request" if sound else "", False, False))
         return None
 
     def events_unavailable(self) -> str | None:

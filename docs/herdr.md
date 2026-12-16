@@ -335,7 +335,8 @@ a live server or sound; `tools/mux/tests/tools/test_herdr_layout.py` checks the 
 a fake server that enforces Herdr's move rules; `tools/mux/tests/lane/test_lane_core.py` and
 `tools/mux/tests/lane/test_lane_*.py` cover `lane`; `installer/tests/test_orchestration.py`
 the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
-and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins; `tools/mux/tests/tools/test_herdr_service.py`
+and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins (laneguard's hook end to end also in
+`tools/mux/tests/tools/test_mux_herdr_provider.py`, its handler in `tools/mux/tests/lane/test_lane_guard.py`); `tools/mux/tests/tools/test_herdr_service.py`
 `herdr-service`; `tools/mux/tests/tools/test_mux_herdr_job.py` `herdr-job`; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
 `tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
 check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr

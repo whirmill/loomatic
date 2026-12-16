@@ -18,7 +18,6 @@ Covers:
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -39,7 +38,6 @@ from gate_python import system_path
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
-LANEGUARD = REPO / "tools/mux/herdr-plugins/laneguard/laneguard.py"
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 
 FAKE_SSH_CAPTURE = r"""#!/usr/bin/env python3
@@ -568,11 +566,9 @@ def test_lane_env_neutral_works_and_herdr_lane_aliases_ignored() -> None:
 
 
 def test_laneguard_settle_uses_lane_guard_settle_s_only() -> None:
-    """Laneguard settle delay honors LANE_GUARD_SETTLE_S and ignores HERDR_LANEGUARD_SETTLE_S."""
-    spec = importlib.util.spec_from_file_location("_test_laneguard_settle", LANEGUARD)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """Laneguard settle delay honors LANE_GUARD_SETTLE_S and ignores HERDR_LANEGUARD_SETTLE_S (the lane guard's,
+    mux_lane.guard, which the laneguard plugin passes its events to)."""
+    from mux_lane import guard as module
 
     with patch.dict(os.environ, {"LANE_GUARD_SETTLE_S": "0.5"}, clear=True):
         assert module.settle_s() == 0.5
