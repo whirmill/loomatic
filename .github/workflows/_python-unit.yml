@@ -17,11 +17,6 @@ on:
         required: false
         type: string
         default: ubuntu-latest
-      fetch-depth:
-        description: "0 for a unit still running history-backed cases (history_fixtures) until stage 8c, else 1"
-        required: false
-        type: number
-        default: 1
       zsh:
         description: "Install zsh (Linux) and tighten the zsh function directories compinit refuses"
         required: false
@@ -46,7 +41,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: ${{ inputs.fetch-depth }}
 
       # uv's managed CPython (python-build-standalone): the same Python and SQLite on every runner, as on the
       # workstations; the version is the repository's one pin, .python-version.
@@ -104,7 +98,7 @@ jobs:
       - name: Install the dev group
         run: uv sync --locked
 
-      # -ra: the summary lists every skipped case with its reason (the history-backed ones on a shallow clone);
+      # -ra: the summary lists every skipped case with its reason;
       # worksteal: an idle worker takes queued tests from a busy one (the suites' durations are uneven).
       - name: Tests
         env:

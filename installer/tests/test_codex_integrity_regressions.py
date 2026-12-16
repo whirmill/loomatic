@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regressions for ownership-safe cleanup of managed Codex skills and the retired skill catalog."""
+"""Regressions for ownership-safe cleanup of managed Codex skills."""
 from __future__ import annotations
 
 import contextlib
@@ -126,73 +126,6 @@ def check_consumer(home: Path, name: str, sync: str, base_relative: str, state_r
 
 def check_consumers(root: Path) -> None:
     check_consumer(root / "runtime", "runtime", "sync_codex_skills", ".codex/skills", ".codex/skills/.loomatic-managed.json")
-    # The retired catalog removes what its receipt claims under the same rules; the base keeps its marker.
-    check_consumer(root / "catalog", "catalog", "retire_codex_skill_catalog", ".codex/skill-catalog",
-                   ".codex/skill-catalog/.dotfiles-managed.json")
-    ensure(not (root / "catalog/.codex/skill-catalog/.dotfiles-managed.json").exists(), "catalog receipt survived")
-    ensure((root / "catalog/.codex/skill-catalog").is_dir(), "catalog with unmanaged entries was removed")
-
-
-def retire(home: Path, *, dry_run: bool = False) -> str:
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        app_for(home, dry_run=dry_run).retire_codex_skill_catalog()
-    return output.getvalue()
-
-
-def check_catalog_retirement(root: Path) -> None:
-    """A former install's catalog goes entirely; without a valid receipt nothing is touched."""
-    home = root / "former"
-    catalog = home / ".codex/skill-catalog"
-    (catalog / "sentry").mkdir(parents=True)
-    (catalog / "sentry/SKILL.md").write_text("catalog copy")
-    receipt = catalog / ".dotfiles-managed.json"
-    receipt.write_text(json.dumps({"managed_skill_dirs": ["sentry", "never-installed"]}))
-    retire(home, dry_run=True)
-    ensure((catalog / "sentry/SKILL.md").is_file() and receipt.is_file(), "a dry run changed the catalog")
-    retire(home)
-    ensure(not catalog.exists(), "an emptied retired catalog was kept")
-    ensure((home / ".codex").is_dir(), "the Codex home was removed")
-    retire(home)  # idempotent once gone
-
-    home = root / "unreceipted"
-    catalog = home / ".codex/skill-catalog"
-    (catalog / "local").mkdir(parents=True)
-    (catalog / "local/SKILL.md").write_text("user copy")
-    retire(home)
-    ensure((catalog / "local/SKILL.md").read_text() == "user copy", "a catalog without a receipt was touched")
-
-    home = root / "linked"
-    outside = root / "outside-catalog"
-    (outside / "sentry").mkdir(parents=True)
-    (outside / ".dotfiles-managed.json").write_text(json.dumps({"managed_skill_dirs": ["sentry"]}))
-    (home / ".codex").mkdir(parents=True)
-    (home / ".codex/skill-catalog").symlink_to(outside, target_is_directory=True)
-    retire(home)
-    ensure((outside / "sentry").is_dir() and (outside / ".dotfiles-managed.json").is_file(),
-           "a symlinked catalog was followed")
-
-    home = root / "malformed"
-    catalog = home / ".codex/skill-catalog"
-    (catalog / "sentry").mkdir(parents=True)
-    receipt = catalog / ".dotfiles-managed.json"
-    receipt.write_text("{not json")
-    retire(home)
-    ensure((catalog / "sentry").is_dir() and receipt.is_file(),
-           "a malformed receipt was unlinked or modified the catalog")
-
-    receipt.write_text(json.dumps({"managed_skill_dirs": "not-a-list"}))
-    retire(home)
-    ensure((catalog / "sentry").is_dir() and receipt.is_file(),
-           "a receipt with non-list managed_skill_dirs was unlinked")
-
-    home = root / "self-ref"
-    catalog = home / ".codex/skill-catalog"
-    (catalog / "sentry").mkdir(parents=True)
-    receipt = catalog / ".dotfiles-managed.json"
-    receipt.write_text(json.dumps({"managed_skill_dirs": [".dotfiles-managed.json", "sentry"]}))
-    retire(home)
-    ensure(not catalog.exists(), "a self-referencing receipt failed to retire cleanly")
 
 
 class CodexIntegrityRegressionTests(unittest.TestCase):
@@ -202,7 +135,6 @@ class CodexIntegrityRegressionTests(unittest.TestCase):
             root = Path(raw).resolve()
             check_load_from_file(root / "reader")
             check_consumers(root)
-            check_catalog_retirement(root)
 
 
 if __name__ == "__main__":

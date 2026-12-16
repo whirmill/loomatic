@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import shutil
 import subprocess
@@ -14,23 +13,12 @@ from unittest.mock import patch
 
 import pytest
 
-import retired_paths
 from bootstrap import BootstrapApp, load_manifest
 from gate_python import system_path
-from history_fixtures import former_blob
 
 REPO = Path(__file__).resolve().parents[4]
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
-# Permanent main commit right before PR 1 moved herdr/lib/{herdr_shared,herdr_events}.py into mux/lib/.
-BASE_COMMIT = "e56f4e4"
 LIB_FILES = ("herdr_shared.py", "herdr_events.py")
-# Frozen SHA-256 digests of the pre-move herdr/lib/ copies, so retirement manifest checks work in shallow clones too.
-FORMER_DIGESTS = {
-    "herdr_shared.py": "425df2ad8d5e7420a30d26aa92e3d394ae7a8ae8ea2bf0229f5396cd3a539538",
-    "herdr_events.py": "11cb6e329e8e2c3f54a3b229fcd3d3abf8ad4cf07ea5235ff7e050f65674b5e8",
-}
-
-
 def make_app(home: Path, *, repo: Path = REPO, dry_run: bool = False) -> BootstrapApp:
     return BootstrapApp(repo_root=repo, home=home, manifest=MANIFEST, dry_run=dry_run)
 
@@ -162,49 +150,3 @@ def test_hard_cutover_no_fallback_import_from_herdr_lib(target: str) -> None:
             result = subprocess.run([sys.executable, "-I", "-c", code], env=env, capture_output=True, text=True,
                                     timeout=30)
         assert result.returncode != 0, f"{target} unexpectedly fell back to ~/.local/lib/herdr"
-
-
-@pytest.mark.parametrize("name", LIB_FILES)
-def test_retired_paths_manifest_fingerprints_former_herdr_library(name: str) -> None:
-    manifest = retired_paths.load(REPO)
-    target = f"~/.local/lib/herdr/{name}"
-    expected_digest = FORMER_DIGESTS[name]
-    entries = [manifest.get(component, {}).get(target) for component in ("mux", "herdr")
-               if target in manifest.get(component, {})]
-    assert entries, f"{target} missing from installer/legacy/retired-paths.json under mux or herdr"
-    assert any(expected_digest in retired_paths.accepted(entry) for entry in entries), (
-        f"{target} does not match pre-move SHA-256 {expected_digest}"
-    )
-
-
-@pytest.mark.parametrize("name", LIB_FILES)
-def test_retirement_exact_former_copy_moves_to_backup(name: str) -> None:
-    former = former_blob(REPO, BASE_COMMIT, f"herdr/lib/{name}")
-    assert hashlib.sha256(former).hexdigest() == FORMER_DIGESTS[name]
-    relative = f".local/lib/herdr/{name}"
-    with tempfile.TemporaryDirectory() as raw:
-        home = Path(raw).resolve()
-        target = home / relative
-        target.parent.mkdir(parents=True)
-        target.write_bytes(former)
-        app, output = install_components(home, ("mux", "herdr"))
-        assert not target.exists(), f"{target} was not retired"
-        assert (app.backup_dir / relative).read_bytes() == former
-        assert f"Retiring fingerprint-matched path {target}" in output
-        assert (home / ".local/lib/mux" / name).is_file()
-
-
-@pytest.mark.parametrize("name", LIB_FILES)
-def test_retirement_edited_former_copy_is_preserved_and_reported(name: str) -> None:
-    former = former_blob(REPO, BASE_COMMIT, f"herdr/lib/{name}")
-    edited = former + b"# local edit\n"
-    relative = f".local/lib/herdr/{name}"
-    with tempfile.TemporaryDirectory() as raw:
-        home = Path(raw).resolve()
-        target = home / relative
-        target.parent.mkdir(parents=True)
-        target.write_bytes(edited)
-        _app, output = install_components(home, ("mux", "herdr"))
-        assert target.exists() and target.read_bytes() == edited, f"edited {target} was not preserved"
-        assert f"Preserving modified retired path {target}" in output
-        assert (home / ".local/lib/mux" / name).is_file()

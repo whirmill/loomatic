@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from harness_config import (AGY_PASS, FORMER_HOOK_PYTHON, HOOK_PYTHON, LANE_SET, NOTIFIER, hook_python_check,
+from harness_config import (AGY_PASS, HOOK_PYTHON, LANE_SET, NOTIFIER, hook_python_check,
                             hook_python_missing, hook_python_refusal, hook_python_usable, notify_command, notify_gate)
 
 # The command the missing-interpreter line (hook_python_missing) names, as every sync before the scripts/ forwarding
@@ -28,9 +28,9 @@ def before_8a(command: str) -> str:
     return command.replace(RERUN, PRE_8A_RERUN)
 
 
-# The lane authority guard's hook (retired with the guard, #167; sync removes every form of it through
-# drop_hook_matching, harness_config.RETIRED_HOOK_SCRIPTS), as the last sync before its retirement wrote it, frozen:
-# never edit. Its builders below are harness_config's at that sync.
+# The lane authority guard's hook (retired with the guard, #167; every form of it is a managed invocation under
+# drop_hook_matching's rule, and since stage 8c, #171, it is removed by hand: docs/cleanup.md), as the last sync before
+# its retirement wrote it, frozen: never edit. Its builders below are harness_config's at that sync.
 LANE_GUARD = ".local/lib/mux/lane_authority.py"
 # Two-tier prefilter (capability keywords, then the background `&` check): skip spawning python3 unless (tier 1,
 # inside a lane only) the payload mentions a capability keyword (or, for Claude Code and Codex, JSON-escaped
@@ -189,15 +189,6 @@ FORMER_LANE_SET = "${DOTFILES_LANE:-}"
 FORMER_LANE_SCOPE = 'p=$(cat); case "${DOTFILES_LANE:+L}:$p" in'
 
 
-def legacy_hook_python_missing(home: Path) -> str:
-    """hook_python_missing as hook commands before HOOK_PYTHON moved embedded it, frozen: never edit."""
-    link = home / FORMER_HOOK_PYTHON
-    return (f"dotfiles: no Python 3.11+ recorded at {link} (the interpreter of the managed hooks): rerun "
-            f"python3 scripts/bootstrap.py install --yes --skip-dependency-install from the dotfiles checkout with "
-            f"Python 3.11+ to record it, or restore the link alone: mkdir -p {link.parent} && ln -sfn "
-            f"<absolute path of a Python 3.11+> {link}")
-
-
 def dual_lane_command(command: str) -> str:
     """`command` (a managed hook command) as a sync during the lane's rename wrote it: its lane marker on either
     name (DUAL_LANE_SET, which DUAL_LANE_SCOPE holds too), its keywords before `accept` (before_accept)."""
@@ -208,16 +199,6 @@ def former_lane_command(command: str) -> str:
     """`command` (a managed hook command as dual_lane_command gives it) as a sync before the lane's rename wrote it:
     its lane marker on DOTFILES_LANE alone (FORMER_LANE_SCOPE, FORMER_LANE_SET)."""
     return command.replace(DUAL_LANE_SCOPE, FORMER_LANE_SCOPE).replace(DUAL_LANE_SET, FORMER_LANE_SET)
-
-
-def legacy_hook_command(home: Path, command: str) -> str:
-    """The exact command a sync before HOOK_PYTHON moved wrote where it then wrote `command` (a managed hook
-    command of this home as dual_lane_command gives it): the former link and the former missing-interpreter line in
-    place of the current ones, and the lane marker before the rename (former_lane_command). For the plain shell
-    commands of Claude and Codex hooks, matched by exact command; Antigravity's groups are keyed by name and
-    replaced in place, so they never go through it."""
-    return (former_lane_command(command).replace(before_8a(hook_python_missing(home)), legacy_hook_python_missing(home))
-            .replace(str(home / HOOK_PYTHON), str(home / FORMER_HOOK_PYTHON)))
 
 
 def before_isolated(command: str) -> str:
@@ -270,14 +251,15 @@ def earlier_forms(home: Path) -> tuple[Callable[[str], str], ...]:
     """How each earlier sync wrote a managed hook command of this home: before stage 8a (before_8a, the form every
     machine synced before it has), during the lane's rename
     (dual_lane_command), then, from that form, before the lane guard failed closed (before_fail_closed), before the
-    lane's rename (former_lane_command), before the prefilter knew `accept` (before_accept), before the guard ran
-    isolated (before_isolated) and before HOOK_PYTHON moved (legacy_hook_command, the oldest)."""
+    lane's rename (former_lane_command), before the prefilter knew `accept` (before_accept) and before the guard ran
+    isolated (before_isolated). The forms on the interpreter link's path before the rename to Loomatic left the
+    managed entries rule in stage 8c (#171): docs/cleanup.md names them for removal by hand."""
     before = before_fail_closed(home)
 
     def dual_before(command: str) -> str:
         return dual_lane_command(before(command))
     return (before_8a, dual_lane_command, dual_before, lambda command: former_lane_command(dual_before(command)),
-            before_accept, before_isolated, lambda command: legacy_hook_command(home, dual_before(command)))
+            before_accept, before_isolated)
 
 
 def earlier_commands(home: Path, command: str) -> list[str]:

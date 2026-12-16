@@ -7,8 +7,8 @@ Python 3.9, which can crash at start on a busy gate machine and show a "Python q
 PATH comes from gate_python.system_path(), which puts the gate's interpreter ahead of the system directories.
 
 Scanned: every test_*.py of the test roots (TEST_ROOTS, every workspace member's tests, MEMBER_TESTS, and every Pi
-package's Python-driven tests, PACKAGE_TESTS), and the helper modules the suites share (SHARED, by repository path; history_fixtures.py is the test
-kit's). Flagged: a string literal, or a
+package's Python-driven tests, PACKAGE_TESTS), and the helper modules the suites share (SHARED, by repository path).
+Flagged: a string literal, or a
 literal part of an f-string, holding /usr/bin as a whole directory (not a file under it such as /usr/bin/true). A
 line of the literal carrying `# gate-python: <reason>` exempts it: a string that is never a PATH (a command line
 under test) or a directory whose python3 the test replaces itself.
@@ -29,7 +29,7 @@ TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo", "tests/dotfiles
 MEMBER_TESTS = "tools/*/tests"  # each member's, as it moves in (#174)
 PACKAGE_TESTS = "pi-packages/*/test"  # pi-gpu's job-shell and one-kit-home suites
 SHARED = ("tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/fakes/fake_mux_fixtures.py",
-          "tools/engram/tests/engram_fixture.py", "tests/testkit/src/history_fixtures.py")
+          "tools/engram/tests/engram_fixture.py")
 SYSTEM_DIR = re.compile(r"/usr/bin(?![\w./-])")
 EXEMPT = re.compile(r"#\s*gate-python:\s*\S")
 PROBE = '''import os

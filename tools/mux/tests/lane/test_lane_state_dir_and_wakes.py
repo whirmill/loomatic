@@ -20,8 +20,8 @@ Covers:
   - Laneguard notice hints say `lane watch <lanes>` / `lane wait <lane>`, never `herdr-lane`.
 - Repository guard: tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`,
   `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy`, or `HERDR_SERVICE_|HERDR_JOB_|HERDR_CALL_S` outside the explicit
-  allowlist (retired Pi package `herdr-lane-wait`, Class A `HERDR_SERVICE_BIN`, `installer/legacy/retired-paths.json`,
-  `installer/legacy/pi/retired-settings.toml`, and the #74 cutover test files).
+  allowlist (retired Pi package `herdr-lane-wait`, Class A `HERDR_SERVICE_BIN`, `docs/cleanup.md`, which names the
+  former installed paths for removal by hand, and the #74 cutover test files).
 """
 from __future__ import annotations
 
@@ -57,8 +57,7 @@ LEGACY_LANE_RE = re.compile(
     r"|HERDR_SERVICE_(?!BIN\b)|HERDR_JOB_|HERDR_CALL_S"
 )
 REPO_GUARD_ALLOWLIST = frozenset({
-    "installer/legacy/retired-paths.json",
-    "installer/legacy/pi/retired-settings.toml",
+    "docs/cleanup.md",
     "tools/mux/tests/lane/test_lane_only_engine.py",
     "tools/mux/tests/lane/test_lane_state_dir_and_wakes.py",
     "tools/mux/tests/lane/test_lane_heavy_only.py",

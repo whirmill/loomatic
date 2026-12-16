@@ -117,9 +117,7 @@ engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) 
 the mux component's too (`tools/mux/lib`, installed in `~/.local/lib/mux`). The former
 copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py`) and the former guard shim in
-`~/.local/lib/herdr` are retired by fingerprint
-(`installer/legacy/retired-paths.json`): sync moves an exact copy into the bootstrap backup and
-reports an edited one, which stays.
+`~/.local/lib/herdr` are removed by hand ([cleanup.md](cleanup.md)).
 
 The herdr component also installs two Herdr plugins: `autoname`
 ([naming](orchestration.md#naming-every-root-session)) and `laneguard`

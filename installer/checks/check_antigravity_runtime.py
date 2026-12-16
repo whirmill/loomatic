@@ -7,15 +7,15 @@ verifies that
   mise's install of installer/mise.toml's http:antigravity-cli at its pin) and
   reports the pinned version;
 - the installed ~/.gemini/config/hooks.json holds the component's named groups
-  exactly as antigravity_config renders them for this HOME, and no retired group
-  (group order has no runtime effect and a sync keeps existing positions, so a
-  different order is only noted);
+  exactly as antigravity_config renders them for this HOME (group order has no
+  runtime effect and a sync keeps existing positions, so a different order is
+  only noted);
 - every skill skills/selection.toml selects for this home (an optional one
   only where its component is installed), plus orchestration and
   engram-memory, is installed under ~/.gemini/config/skills with each
   whitelisted file identical to its source.
-Other hook groups (Herdr's integration) and unmanaged skills are reported, never
-failed. agy documents no turn-start or turn-end hook, so there are no Worktrunk
+Other hook groups (Herdr's integration, and a retired group docs/cleanup.md removes
+by hand) and unmanaged skills are reported, never failed. agy documents no turn-start or turn-end hook, so there are no Worktrunk
 turn markers to exercise.
 """
 from __future__ import annotations
@@ -79,13 +79,11 @@ def cli_problems(home: Path, pinned: str, found: str | None, version_output: str
 
 
 def hook_problems(home: Path, installed: dict) -> list[str]:
-    """Managed hook groups missing or different; retired groups still present. Group order is not checked."""
+    """Managed hook groups missing or different. Group order is not checked."""
     managed = antigravity_config.managed_hooks(home)
     problems = [f"hook group {name} is missing" for name in managed if name not in installed]
     problems += [f"hook group {name} differs from the managed one" for name, group in managed.items()
                  if name in installed and installed[name] != group]
-    problems += [f"retired hook group {name} is still installed" for name in antigravity_config.RETIRED_GROUPS
-                 if name in installed]
     return problems
 
 

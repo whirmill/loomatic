@@ -15,8 +15,7 @@ from types import FrameType
 from typing import Any
 
 from bootstrap_backups import KEEP_RUNS, prune_backups
-from harness_config import (HOOK_PYTHON, bootstrap_python, former_hook_python_plan, record_hook_python,
-                            retire_former_hook_python)
+from harness_config import HOOK_PYTHON, bootstrap_python, record_hook_python
 from render_codex_config import render_codex_config
 from runner import BootstrapError
 import colab_llm
@@ -35,8 +34,8 @@ LOCK_TIMEOUT_ENV = loomatic_paths.knob_name(LOCK_TIMEOUT_KNOB)
 DEFAULT_LOCK_TIMEOUT = 300.0
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow, Elixir, gh-dash, lnav and jless"). The
-# ElixirLS release Loomatic unpacked itself is retired by fingerprint (installer/legacy/retired-paths.json); a package
-# manager's or Mason's copy is never uninstalled: the first install after the change (its record still names these
+# ElixirLS release Loomatic unpacked itself is removed by hand (docs/cleanup.md); a package manager's or Mason's copy is
+# never uninstalled: the first install after the change (its record still names these
 # dependencies) prints how to.
 RETIRED_ELIXIR = ("elixir", "lsp-elixir")
 PACKAGE_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
@@ -347,24 +346,14 @@ class InstallMixin:
     def record_hook_python(self) -> None:
         """Point ~/HOOK_PYTHON at the interpreter this run chose (hooks_python_target: the pinned
         CPython, else the link's working target or the interpreter running this install, the default when no run
-        chose one): every managed hook and launcher runs on it, never on the python3 first on PATH (3.9 on macOS). Then the link an earlier sync kept at its former path
-        (~/FORMER_HOOK_PYTHON) goes when it pointed at the same interpreter (retire_former_hook_python; anything
-        else there is only named). The doctor preflight (hook_python_problem) refused a conflict before anything
-        was written."""
+        chose one): every managed hook and launcher runs on it, never on the python3 first on PATH (3.9 on macOS). The
+        doctor preflight (hook_python_problem) refused a conflict before anything was written."""
         target = getattr(self, "_hooks_python", None) or bootstrap_python()
-        link = self.home / HOOK_PYTHON
-        targets = {target, *([os.readlink(link)] if link.is_symlink() else [])}
         if self.runner.dry_run:
             self.runner.log(f"[dry-run] Would record the hooks' Python: ~/{HOOK_PYTHON} -> {target}")
-            remove, note = former_hook_python_plan(self.home, targets)
-            if note:
-                self.runner.log(f"[dry-run] Would remove {note}" if remove else f"WARNING: {note}")
             return
         if record_hook_python(self.home, target):
             self.runner.log(f"Recorded the hooks' Python: ~/{HOOK_PYTHON} -> {target}")
-        note = retire_former_hook_python(self.home, targets)
-        if note:
-            self.runner.log(note if note.startswith("Removed ") else f"WARNING: {note}")
 
     def apply_install(
         self,

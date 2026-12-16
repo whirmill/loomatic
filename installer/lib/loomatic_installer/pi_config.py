@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """The small portable Pi whitelist and non-destructive settings merge.
 
-Sync also removes what the baseline no longer manages, listed in installer/legacy/pi/retired-settings.toml
-(retired_settings): settings keys, models, skill exclusions, packages, web-search.json
-keys and models.json models, each only while it holds exactly the formerly managed entry or value.
+Sync never removes what the baseline no longer manages: an entry or key the baseline dropped stays in the installed
+settings until you remove it (docs/cleanup.md lists the ones the former retirement lists removed).
 """
 from __future__ import annotations
 
@@ -12,13 +11,12 @@ import os
 import shutil
 import subprocess
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from engram_config import APP_MODULES, CLI_SOURCE, SKILL_SOURCE
 import skill_selection
-from harness_config import RetiredKeys, drop_retired_entries, drop_retired_keys, load_retired, read_json, same_json
+from harness_config import read_json
 
 # The Pi packages' sources (#174); each installs into <agent>/packages/<its directory name>.
 PACKAGES_SOURCE = "pi-packages"
@@ -43,14 +41,6 @@ PACKAGE_FILES = {
 # filter paths relative to the package root, without "./"), and a Pi sync keeps the entry as it finds it.
 GPU_PACKAGE = "./packages/pi-gpu"
 GPU_EXTENSIONS = {kit: f"{kit}/index.ts" for kit in GPU_KITS}
-# Until #174 each kit was its own package (its plain source when enabled, {"source": ..., "extensions": []} inactive),
-# and pi-loomatic-core and pi-engram-memory were loomatic-core and engram-memory: sync migrates their exact former
-# entries (migrate_packages; installer/legacy/pi/retired-settings.toml lists them).
-FORMER_GPU_PACKAGES = {kit: f"./packages/pi-{kit}" for kit in GPU_KITS}
-RENAMED_PACKAGES = {"./packages/loomatic-core": "./packages/pi-loomatic-core",
-                    "./packages/engram-memory": "./packages/pi-engram-memory"}
-
-RETIRED_SETTINGS = Path(__file__).resolve().parents[3] / "installer/legacy/pi/retired-settings.toml"
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
 # pi-memory lives with the memory CLI (tools/engram, #174); the Pi component installs it.
@@ -149,15 +139,12 @@ def enable_gpu_kit(settings: dict[str, Any], kit: str) -> dict[str, Any]:
 
     The pi-gpu entry keeps its place and other options and gains the kit's extension in its filter (later duplicates
     of the entry are dropped); an absent entry is appended loading that extension alone, so a home with one kit loads
-    only its command. The kit's own former package entry, in its exact active or inactive form, goes."""
+    only its command."""
     packages = settings.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
-    former = FORMER_GPU_PACKAGES[kit]
     result, seen = [], False
     for item in packages:
-        if same_json(item, former) or same_json(item, {"source": former, "extensions": []}):
-            continue
         if source_of(item) == GPU_PACKAGE:
             if seen:
                 continue
@@ -168,35 +155,6 @@ def enable_gpu_kit(settings: dict[str, Any], kit: str) -> dict[str, Any]:
     return {**settings, "packages": result}
 
 
-def migrate_packages(packages: list[Any]) -> list[Any]:
-    """PACKAGES with the exact former entries of the packages #174 renamed in their new form, where they stood.
-
-    "./packages/loomatic-core" and "./packages/engram-memory" take their new sources. A GPU kit's former entry maps to
-    the pi-gpu entry's filter: the active form (the plain source) adds its kit's extension, the inactive one (the
-    baseline's `"extensions": []`) adds none; the first of them becomes the pi-gpu entry when there is none yet, and
-    an existing pi-gpu entry keeps its place and other options. Any other form of a former package is the user's and
-    stays (installer/legacy/pi/retired-settings.toml retires only the exact entries)."""
-    def former_kit(item: Any) -> str | None:
-        return next((kit for kit, source in FORMER_GPU_PACKAGES.items()
-                     if same_json(item, source) or same_json(item, {"source": source, "extensions": []})), None)
-    kits = [former_kit(item) for item in packages]
-    active = [GPU_EXTENSIONS[kit] for kit, item in zip(kits, packages) if kit and isinstance(item, str)]
-    gpu = any(source_of(item) == GPU_PACKAGE for item in packages)
-    result: list[Any] = []
-    for item, kit in zip(packages, kits):
-        if kit:
-            if gpu:
-                continue
-            item, gpu = {"source": GPU_PACKAGE, "extensions": []}, True
-        elif isinstance(item, str) and item in RENAMED_PACKAGES:
-            item = RENAMED_PACKAGES[item]
-        result.append(item)
-    first = next((index for index, item in enumerate(result) if source_of(item) == GPU_PACKAGE), None)
-    if active and first is not None:
-        result[first] = with_gpu_extensions(result[first], active)
-    return result
-
-
 def package_identity(source: str) -> str:
     if not source.startswith("npm:"):
         return source
@@ -205,51 +163,12 @@ def package_identity(source: str) -> str:
     return "npm:" + (name[:index] if index > 0 else name)
 
 
-@dataclass(frozen=True)
-class RetiredSettings:
-    """What the Pi baseline once managed (installer/legacy/pi/retired-settings.toml)."""
-    keys: RetiredKeys = ()
-    models: tuple[str, ...] = ()
-    skills: tuple[str, ...] = ()
-    packages: tuple[Any, ...] = ()
-    web_search_keys: RetiredKeys = ()
-    # models.json models: {"provider", "id", "values": every model table the baseline gave it}
-    models_json: tuple[dict[str, Any], ...] = ()
-
-
-def retired_settings(path: Path = RETIRED_SETTINGS) -> RetiredSettings:
-    data = load_retired(path, ("keys", "web_search_keys"), ("models", "skills", "packages", "models_json"),
-                        label="Pi")
-    if any(not isinstance(item, str) for item in (*data["models"], *data["skills"])):
-        raise ValueError("Retired Pi models and skills must be strings")
-    if any(not isinstance(item, str) and not (isinstance(item, dict) and isinstance(item.get("source"), str))
-           for item in data["packages"]):
-        raise ValueError("Retired Pi packages must be sources or tables with a string source")
-    for entry in data["models_json"]:
-        values = entry.get("values") if isinstance(entry, dict) else None
-        if (not isinstance(entry, dict) or set(entry) != {"provider", "id", "values"}
-                or any(not isinstance(entry[key], str) or not entry[key] for key in ("provider", "id"))
-                or not isinstance(values, list) or not values
-                or any(not isinstance(value, dict) or value.get("id") != entry["id"] for value in values)):
-            raise ValueError("Each retired Pi models_json entry needs a provider, an id and values: the model "
-                             "tables the baseline gave it, each with that id")
-    return RetiredSettings(**data)
-
-
-def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
-                   retired: RetiredSettings | None = None) -> dict[str, Any]:
-    """Update owned keys, preserving unrelated entries and package options; drop retired ones (default:
-    installer/legacy/pi/retired-settings.toml)."""
-    retired = retired_settings() if retired is None else retired
+def merge_settings(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """Update owned keys, preserving unrelated entries and package options."""
     result = copy.deepcopy(current)
     if not isinstance(result.get("modelThinkingLevels", {}), dict):
         raise ValueError("Pi modelThinkingLevels must be an object")
-    # A model that left the plan is not selectable: its entry and its level go, whatever the level.
-    drop_retired_entries([], retired.models, [*baseline["enabledModels"], *baseline["modelThinkingLevels"]],
-                         label="Pi models")
     levels = result.setdefault("modelThinkingLevels", {})
-    for model in retired.models:
-        levels.pop(model, None)
     levels.update(baseline["modelThinkingLevels"])
     for field in ("defaultProvider", "defaultModel", "defaultThinkingLevel", "showHardwareCursor"):
         result[field] = baseline[field]
@@ -263,18 +182,15 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     enabled = result.get("enabledModels", [])
     if not isinstance(enabled, list) or any(not isinstance(item, str) for item in enabled):
         raise ValueError("Pi enabledModels must be a string array")
-    result["enabledModels"] = [model for model in dict.fromkeys(baseline["enabledModels"] + enabled)
-                               if model not in retired.models]
+    result["enabledModels"] = list(dict.fromkeys(baseline["enabledModels"] + enabled))
     skills = result.get("skills", [])
     if not isinstance(skills, list) or any(not isinstance(item, str) for item in skills):
         raise ValueError("Pi skills must be a string array")
     # Managed exclusions keep vendor-installed skills project-scoped; local entries stay.
-    skills = drop_retired_entries(skills, retired.skills, baseline.get("skills", []), label="Pi skills")
     result["skills"] = list(dict.fromkeys(skills + baseline.get("skills", [])))
     packages = result.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
-    packages = migrate_packages(packages)
     replacements = {package_identity(source_of(item)): item for item in baseline["packages"]}
     updated: list[Any] = []
     seen: set[str] = set()
@@ -297,11 +213,8 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
             seen.add(identity)
         updated.append(item)
     updated.extend(item for item in baseline["packages"] if package_identity(source_of(item)) not in seen)
-    # A package that left the baseline is otherwise kept like a local one; retire only its exact last entry.
-    if clash := [item for item in retired.packages if package_identity(source_of(item)) in replacements]:
-        raise ValueError(f"Pi packages both managed and retired: {', '.join(map(source_of, clash))}")
-    result["packages"] = drop_retired_entries(updated, retired.packages, baseline["packages"], label="Pi packages")
-    drop_retired_keys(result, baseline, retired.keys, label="Pi")
+    # A package that left the baseline is kept like a local one.
+    result["packages"] = updated
     return result
 
 
@@ -310,17 +223,9 @@ def load_settings(path: Path) -> dict[str, Any]:
     return read_json(path, "Pi settings", shape="an object")
 
 
-def merge_models(current: dict[str, Any], baseline: dict[str, Any],
-                 retired: RetiredSettings | None = None) -> dict[str, Any]:
-    """Seed selected metadata without replacing credentials or local providers; drop retired models (default:
-    installer/legacy/pi/retired-settings.toml models_json) while the installed entry still equals a formerly managed table. A
-    changed or extended model stays, silently, like any local one; providers are never removed."""
-    retired = retired_settings() if retired is None else retired
-    managed_ids = {(name, model.get("id")) for name, provider in baseline["providers"].items()
-                   for model in provider.get("models", [])}
-    if clash := [f"{entry['provider']}/{entry['id']}" for entry in retired.models_json
-                 if (entry["provider"], entry["id"]) in managed_ids]:
-        raise ValueError(f"Pi models.json models both managed and retired: {', '.join(clash)}")
+def merge_models(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """Seed selected metadata without replacing credentials or local providers; a model the baseline dropped stays
+    like any local one, and providers are never removed."""
     result = copy.deepcopy(current)
     providers = result.setdefault("providers", {})
     if not isinstance(providers, dict):
@@ -341,11 +246,6 @@ def merge_models(current: dict[str, Any], baseline: dict[str, Any],
             merged.append({**model, **by_id.pop(model["id"], {})})
         merged.extend(by_id.values())
         provider["models"] = merged
-    for entry in retired.models_json:
-        provider = providers.get(entry["provider"])
-        if isinstance(provider, dict) and isinstance(provider.get("models"), list):
-            provider["models"] = [model for model in provider["models"]
-                                  if not any(same_json(model, value) for value in entry["values"])]
     return result
 
 
@@ -354,14 +254,10 @@ def merge_models(current: dict[str, Any], baseline: dict[str, Any],
 WEB_ACCESS_CONFLICTS = ("searchProvider", "searchRouting")
 
 
-def merge_web_access(current: dict[str, Any], baseline: dict[str, Any],
-                     retired: RetiredSettings | None = None) -> dict[str, Any]:
-    """Apply managed pi-web-access defaults over a local web-search.json; drop retired keys (default:
-    installer/legacy/pi/retired-settings.toml web_search_keys)."""
-    retired = retired_settings() if retired is None else retired
+def merge_web_access(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """Apply managed pi-web-access defaults over a local web-search.json."""
     result = {key: copy.deepcopy(value) for key, value in current.items() if key not in WEB_ACCESS_CONFLICTS}
     deep_merge(result, baseline)
-    drop_retired_keys(result, baseline, retired.web_search_keys, label="Pi web-search")
     return result
 
 

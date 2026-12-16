@@ -1,5 +1,5 @@
-# unit-mux: the orchestration tools (tools/mux), in two shards (tools/mux/tests/lane and tools/mux/tests/tools); zsh, the
-# whole history (history_fixtures until stage 8c) and, for the tools shard, basedpyright and check_lane_types.py.
+# unit-mux: the orchestration tools (tools/mux), in two shards (tools/mux/tests/lane and tools/mux/tests/tools); zsh and,
+# for the tools shard, basedpyright and check_lane_types.py.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
 # tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
 # members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
@@ -41,7 +41,6 @@ jobs:
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/mux/tests/lane"
-      fetch-depth: 0
       zsh: true
 
   mux-tools:
@@ -50,6 +49,5 @@ jobs:
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/mux/tests/tools"
-      fetch-depth: 0
       zsh: true
       basedpyright: true

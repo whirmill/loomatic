@@ -19,8 +19,8 @@ Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
    ```
 
    It installs `~/.local/bin/discord-bot` (not `discord`: the Linux Discord client installs a `discord` executable;
-   an unedited `~/.local/bin/discord` of the former name moves into the bootstrap backup, an edited one stays and
-   is reported) and `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
+   a `~/.local/bin/discord` of the former name stays until removed by hand, [cleanup.md](cleanup.md)) and
+   `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
    run get the `discord` skill. A harness synced later gets it too while
    the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
    keeps it current in the later configuration-only syncs (the post-merge one); machines without it never get it. Once the

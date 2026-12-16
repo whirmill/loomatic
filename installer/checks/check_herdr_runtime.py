@@ -90,9 +90,6 @@ READ_METHODS = ("pane.layout", "layout.export", "tab.list", "pane.list")
 SUBSCRIPTIONS = ("pane.agent_status_changed", "pane.exited", "pane.closed", "pane.moved", "pane.updated",
                  "pane.output_matched")
 PLUGINS = ("loomatic.autoname", "loomatic.laneguard")
-# Their ids before the project was renamed from dotfiles (earlier syncs unlinked them): one still linked runs each
-# event twice, so the check fails on it.
-LEGACY_PLUGINS = ("dotfiles.autoname", "dotfiles.laneguard")
 # JSON fields a row carries only when set (an agent's session, a name): outside Herdr no row may have one.
 OPTIONAL = ("label", "agent_session")
 SYNC = "python3 installer/sync.py install --yes --skip-dependency-install"
@@ -272,10 +269,6 @@ def main() -> int:
         # A linked plugin reports events this Herdr no longer knows as warnings.
         plugins = json.loads(run("plugin", "list", "--json") or "[]")
         plugins = plugins.get("result", {}).get("plugins", plugins) if isinstance(plugins, dict) else plugins
-        linked = {plugin.get("plugin_id") for plugin in plugins if isinstance(plugin, dict)}
-        for plugin_id in LEGACY_PLUGINS:
-            if plugin_id in linked:
-                fail(f"former plugin id {plugin_id} still linked; unlink it: herdr plugin unlink {plugin_id}")
         for plugin_id in PLUGINS:
             name = plugin_id.removeprefix("loomatic.")
             found = next((p for p in plugins if isinstance(p, dict) and p.get("plugin_id") == plugin_id), None)

@@ -8,7 +8,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
-from render_codex_config import MANAGED_MARKER, render_codex_config
+from render_codex_config import MANAGED_MARKER, render_codex_config, restrict_project_skills
 
 
 def repo_root() -> Path:
@@ -453,6 +453,33 @@ trust_level = "trusted"
         ensure(disabled_skill_names(config) == set(SYSTEM_SKILLS) - {"imagegen"},
                "The local overlay could not turn a .system skill back on")
         ensure(config["features"]["multi_agent"] is False, "Overlay feature merge re-enabled native multi_agent")
+
+    def test_railway_copies_are_disabled_without_vendor_deletion(self) -> None:
+        # Moved unchanged from test_codex_railway_skill_cleanup.py (stage 8c, #171): ambient Railway copies are
+        # disabled on every render, their vendor sources never deleted.
+        with tempfile.TemporaryDirectory(prefix="codex-railway-scope-") as raw:
+            home = Path(raw).resolve()
+            vendor = home / 'vendor/railway'
+            vendor.mkdir(parents=True)
+            source = vendor / 'SKILL.md'
+            source.write_text('vendor fixture\n')
+            canonical = home / '.agents/skills/use-railway'
+            canonical.parent.mkdir(parents=True)
+            canonical.symlink_to(vendor, target_is_directory=True)
+            duplicate = home / '.codex/skills/use-railway'
+            duplicate.mkdir(parents=True)
+            (duplicate / 'SKILL.md').write_text('modified legacy vendor\n')
+            config = {'skills': {'config': [{'path': '/custom/SKILL.md', 'enabled': True}]}}
+            assert restrict_project_skills(config, home)
+            assert not restrict_project_skills(config, home), 'Repeated suppression changed entries'
+            entries = {item['path']: item['enabled'] for item in config['skills']['config']}
+            assert entries[str(source)] is False, 'Canonical vendor path stayed enabled'
+            assert entries[str(canonical / 'SKILL.md')] is False
+            assert entries[str(duplicate / 'SKILL.md')] is False
+            assert entries['/custom/SKILL.md'] is True
+            assert source.read_text() == 'vendor fixture\n'
+            assert (duplicate / 'SKILL.md').read_text() == 'modified legacy vendor\n'
+            assert canonical.is_symlink()
 
 
 if __name__ == "__main__":

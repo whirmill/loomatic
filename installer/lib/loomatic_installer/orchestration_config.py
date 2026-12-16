@@ -3,14 +3,13 @@
 
 The skill is copied to the native skill roots. Codex gets the lane session hook as a SessionStart hook in
 ~/.codex/hooks.json (tools/mux/lib/lane_session.py: inside a lane only, it records the lane's own Codex session, for
-`lane start --resume` by hand). Codex's other hooks are kept; a retired hook script's managed group goes
-(harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159, and the lane authority guard, #167).
+`lane start --resume` by hand). Codex's other hooks are kept.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from harness_config import (LANE_SESSION, RETIRED_HOOK_SCRIPTS, Write, drop_hook_matching, json_write,
+from harness_config import (LANE_SESSION, Write, drop_hook_matching, json_write,
                             lane_session_hooks, managed_commands, merge_hooks, pending, read_json, safe_target)
 
 SKILL = "skills/orchestration/SKILL.md"
@@ -43,9 +42,8 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
     hooks_path = home / CODEX_HOOKS
     codex = read_json(hooks_path, "Codex hooks.json")
     session = lane_session_hooks(home)
-    # Every earlier sync's form of the session hook goes (replaced, never doubled), and every retired script's group.
-    kept = drop_hook_matching(codex.get("hooks"), home / LANE_SESSION,
-                              *(home / script for script in RETIRED_HOOK_SCRIPTS), home=home,
+    # Every earlier sync's form of the session hook goes (replaced, never doubled).
+    kept = drop_hook_matching(codex.get("hooks"), home / LANE_SESSION, home=home,
                               keep=managed_commands(session), label=f"~/{CODEX_HOOKS}")
     merged_codex = {**codex, "hooks": merge_hooks(kept, session, "Codex")}
     desired.append(json_write(hooks_path, codex, merged_codex, 0o600))

@@ -11,8 +11,8 @@ kit's component enables that kit's extension alone by adding its path (`colab/in
 the filter as it is. Every kit's component installs the whole package.
 
 Until #174 each kit was its own package (`./packages/pi-colab`, `./packages/pi-vast`, `./packages/pi-azure`, with the
-runner in `pi-gpu-common`): a sync maps an exact former entry to this filter (an active kit stays active) and drops
-it; the former directories are inert and listed for manual removal in docs/bootstrap.md (Legacy cleanup).
+runner in `pi-gpu-common`): the former entries and directories are removed by hand (docs/cleanup.md), and a kit that
+was active is enabled again through its component, which adds its extension to this filter.
 
 `test/` holds the Python-driven tests (installer and kit planners in `tools/gpu`: `"loomatic": {"uses": [...]}` in
 `package.json`); the Pi SDK probes `check_colab_llm.mjs` and `check_vast_llm.mjs` stay with the installer checks.

@@ -240,17 +240,8 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertNotIn("mux_rex", result.stderr)
         self.assertIn("passed with 1 warning", result.stdout)
 
-    def test_a_plugin_still_linked_under_its_former_id_fails_with_the_unlink_command(self) -> None:
-        # A home synced before the project's rename linked dotfiles.*, which earlier syncs unlinked.
-        for plugins in ([{"plugin_id": "dotfiles.autoname", "enabled": True}],
-                        [*PLUGINS["result"]["plugins"], {"plugin_id": "dotfiles.laneguard", "enabled": True}]):
-            with self.subTest(plugins=plugins):
-                self.answer("plugin_list_json", {"result": {"plugins": plugins}})
-                result = self.run_check()
-                self.assertEqual(result.returncode, 1)
-                stale = plugins[-1]["plugin_id"]
-                self.assertIn(f"former plugin id {stale} still linked; unlink it: herdr plugin unlink {stale}",
-                              result.stderr)
+    def test_a_plugin_not_linked_is_reported_beside_a_linked_one(self) -> None:
+        # The former-id check (dotfiles.*) left in stage 8c (#171): docs/cleanup.md names the unlink command.
         self.answer("plugin_list_json", {"result": {"plugins": [{"plugin_id": "loomatic.laneguard"}]}})
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)

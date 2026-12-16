@@ -1,7 +1,6 @@
 """The Codex component: runtime skills, config and the app-server daemon."""
 from __future__ import annotations
 
-import errno
 import json
 import os
 import pwd
@@ -19,9 +18,6 @@ from render_codex_config import billing_notes as codex_billing_notes, render_cod
 
 from .core import path_relative_to_home, unique_backup_destination
 
-# The receipt of the retired skill catalog (~/.codex/skill-catalog), retired before the project was renamed from
-# dotfiles, so it only ever had this name: read only to remove what it lists (retire_codex_skill_catalog).
-CATALOG_RECEIPT_NAME = ".dotfiles-managed.json"
 # The Codex CLI's installer/mise.toml key (the codex component's package list): its version is the Codex pin.
 CODEX_MISE_KEY = "aqua:openai/codex"
 
@@ -30,7 +26,7 @@ def valid_receipt_name(value: object) -> bool:
     """A single non-empty direct-child name: never the base, a parent, a nested or an absolute path."""
     return (
         isinstance(value, str)
-        and value not in ("", ".", "..", RECEIPT_NAME, CATALOG_RECEIPT_NAME)
+        and value not in ("", ".", "..", RECEIPT_NAME)
         and not any(separator in value for separator in ("/", "\\", "\0"))
     )
 
@@ -71,46 +67,6 @@ class CodexMixin:
             self.home / ".codex/skills",
             self._codex_sources.selected_skill_dirs(self.optional_skills()),
         )
-
-    def retire_codex_skill_catalog(self) -> None:
-        """Remove what the retired skill catalog's receipt claims in ~/.codex/skill-catalog, then the receipt.
-
-        The catalog (promotable, bundle and fetched skills) is no longer installed. Only the valid direct-child
-        names its receipt (CATALOG_RECEIPT_NAME) lists are removed, as a stale catalog entry was before; the
-        directory goes only once empty, so anything else in it stays. Without a receipt nothing is touched.
-        Copies a bundle or individual activation put into ~/.codex/skills were never in a receipt and stay.
-        """
-        catalog = self.home / ".codex/skill-catalog"
-        receipt = catalog / CATALOG_RECEIPT_NAME
-        if catalog.is_symlink() or not catalog.is_dir() or receipt.is_symlink() or not receipt.is_file():
-            return
-        names = self._read_managed_codex_receipt(receipt)
-        if names is None:
-            return
-        for name in sorted(names):
-            entry = catalog / name
-            if not entry.exists() and not entry.is_symlink():
-                continue
-            self.runner.log(f"Removing retired Codex skill catalog entry {entry}")
-            if self.runner.dry_run:
-                continue
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
-        self.runner.log(f"Removing the retired Codex skill catalog receipt {receipt}")
-        if self.runner.dry_run:
-            return
-        receipt.unlink()
-        try:
-            catalog.rmdir()
-        except OSError as error:
-            if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
-                self.runner.log(f"Keeping {catalog}: it holds entries the retired catalog did not manage")
-            else:
-                self.runner.log(f"Keeping {catalog}: {error}")
-        else:
-            self.runner.log(f"Removed the retired Codex skill catalog {catalog}")
 
     def _sync_managed_skill_dirs(self, target_base: Path, skill_sources: list[Path]) -> None:
         """Mirror skill_sources into target_base and record them in its .loomatic-managed.json receipt.
@@ -202,7 +158,6 @@ class CodexMixin:
             backup=False,
         )
         self.sync_codex_skills()
-        self.retire_codex_skill_catalog()
         message = render_codex_config(
             self.repo_root,
             self.home,
