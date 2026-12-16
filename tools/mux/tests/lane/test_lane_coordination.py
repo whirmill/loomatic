@@ -521,6 +521,64 @@ class CoordinationTests(unittest.TestCase):
                                 **env)
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
 
+    def test_a_mux_job_status_that_cannot_answer_keeps_the_worktree_from_a_writer(self) -> None:
+        # A job record mux-job cannot read makes `mux-job status --json` fail: no proof the worktree is free, so a
+        # writer (--wt-branch) is refused and any other start only warns. With no record, mux-job is not asked.
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo", None)
+        env = {"FAKE_WT_DIR": str(self.base)}
+        tree = self.base / "wt-feat-x"
+        jobs = self.base / "xdg/mux-job/herdr"
+        jobs.mkdir(parents=True)
+        (jobs / "bad.json").write_text("not json")
+        refused = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                                **env)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn(f"cannot tell whether a mux-job works in {tree} (mux-job status (herdr) failed (exit 1): ",
+                      refused.stderr)
+        self.assertIn("one writer per worktree. Pick another --wt-branch", refused.stderr)
+        self.assertNotIn("Traceback", refused.stderr)
+        self.assertFalse((self.xdg / "lane-t.lane").exists())
+        self.assertEqual(self.calls_of("tab create"), [])
+        warned = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+        self.assertIn(f"warning: cannot tell whether a mux-job works in {self.cwd}", warned.stdout)
+        (jobs / "bad.json").unlink()
+        started = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                                **env)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+
+    def test_job_rows_fails_closed_when_mux_job_cannot_answer(self) -> None:
+        # In process: a backend with no record is not asked; a status that fails, cannot run or answers garbage is a
+        # LaneError (the start's "cannot tell"), never an empty list.
+        from unittest.mock import patch
+
+        from mux_lane import checkouts
+        from mux_lane.errors import LaneError
+        jobs = self.base / "xdg/mux-job/herdr"
+        jobs.mkdir(parents=True)
+
+        def answer(code: int, stdout: str):
+            return lambda *_args, **_kwargs: subprocess.CompletedProcess([], code, stdout, "boom")
+
+        def unrunnable(*_args, **_kwargs):
+            raise OSError("no such file")
+
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.base / "xdg")}):
+            with patch.object(checkouts.subprocess, "run", side_effect=AssertionError("asked")):
+                self.assertEqual(checkouts.job_rows(), [])  # no record: nothing to ask
+            (jobs / "build.json").write_text("{}")
+            for run, said in ((answer(1, ""), "failed (exit 1): boom"), (answer(0, "garbage"), "failed: "),
+                              (answer(0, '{"jobs": {}}'), "failed (exit 0): boom"), (unrunnable, "no such file")):
+                with patch.object(checkouts.subprocess, "run", run), self.assertRaises(LaneError) as raised:
+                    checkouts.job_rows()
+                self.assertIn(said, str(raised.exception))
+            ok = answer(0, json.dumps({"jobs": [{"name": "build", "state": "running", "cwd": "/x"}, "junk"]}))
+            with patch.object(checkouts.subprocess, "run", ok):
+                self.assertEqual(checkouts.job_rows(), [{"name": "build", "state": "running", "cwd": "/x",
+                                                         "backend": "herdr"}])
+
     def test_start_wt_branch_tracks_a_branch_only_origin_has(self) -> None:
         """A --wt-branch missing locally but on origin (after a fetch) is tracked, never made from main."""
         (self.bin_dir / "wt").write_text(FAKE_WT)

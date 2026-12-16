@@ -580,11 +580,23 @@ mux-job prune [--dry-run]
     keeps the worktree instead of removing it (`tools/forge/lib/forge/finishing.py` `remove_worktree`, which
     runs `mux-job status --json` per backend when mux-job is installed). Every owner's jobs count, whatever
     lane or pane started them.
+  - Both fail closed when mux-job cannot tell. `lane start` asks a backend only when it has a job record;
+    a status that fails, cannot run or answers garbage refuses a `--wt-branch` start ("cannot tell whether a
+    mux-job works in ...") and makes any other start warn. `forge_task.py finish` goes on when mux-job is not on
+    the PATH, or a backend's tool is not installed (`mux-job` exit 127), since no job can run there; any other
+    failure, a timeout or an answer that is not a list of job objects stops it with the worktree kept: rerun
+    finish once `mux-job status` answers.
+  - A start's claim on its resolved worktree (`state.cwd_claim`) is held from its check until its record names
+    the worktree; from then on its record and live pane hold it: the check lists the panes anew rather than
+    reuse the admission count's listing, which predates a pane opened meanwhile.
   - Tests: `LaneCloseJobsTests` in `tools/mux/tests/lane/test_lane_close.py` and `LaneRexJobsTest` in
-    `test_lane_rex_close.py` (close lists and leaves), `test_a_running_job_in_the_worktree_keeps_it_from_another_writer`
-    in `test_lane_coordination.py`, `ForwardedWriterTests` in `test_lane_forwarding.py` (the forwarded start and
-    the local-versus-forwarded race), and `test_finish_keeps_a_worktree_a_running_mux_job_uses` in
-    `tools/forge/tests/test_forge_task.py`.
+    `test_lane_rex_close.py` (close lists and leaves), `test_a_running_job_in_the_worktree_keeps_it_from_another_writer`,
+    `test_a_writer_checked_before_another_writers_pane_existed_is_refused_after_its_claim` (the hand-off from the
+    claim to the record), `test_a_mux_job_status_that_cannot_answer_keeps_the_worktree_from_a_writer` and
+    `test_job_rows_fails_closed_when_mux_job_cannot_answer` in `test_lane_coordination.py`, `ForwardedWriterTests`
+    in `test_lane_forwarding.py` (the forwarded start and the local-versus-forwarded race), and
+    `test_finish_keeps_a_worktree_a_running_mux_job_uses` and `JobHoldingTests` (absent, missing, failing and
+    garbage `mux-job status`) in `tools/forge/tests/test_forge_task.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
   reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
   such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a

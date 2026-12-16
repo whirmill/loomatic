@@ -2222,6 +2222,78 @@ time.sleep(10)
                 jobs.compile_pattern(pattern)
 
 
+FAKE_MUX_JOB = """#!/usr/bin/env python3
+import json, os, sys
+# Each backend's answer to `mux-job status --json`, from the test's spec: its exit code and stdout.
+spec = json.load(open(os.environ["FAKE_MUX_JOB_SPEC"]))[os.environ["MUX_BACKEND"]]
+sys.stdout.write(spec["stdout"])
+sys.stderr.write(spec.get("stderr", ""))
+sys.exit(spec["code"])
+"""
+
+
+class JobHoldingTests(unittest.TestCase):
+    """finish's check before it removes a worktree (finishing.job_holding), each backend's `mux-job status --json`
+    a fake: absent mux-job and a backend whose tool is missing (exit 127) let it go on; a status that fails or answers
+    garbage stops it (the worktree is kept)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.tree = self.base / "wt-feat-x"
+        (self.tree / "src").mkdir(parents=True)
+        self.spec = self.base / "spec.json"
+        self.module = load_tool("finishing")
+
+    def holding(self, rex: dict | None = None, herdr: dict | None = None, *, installed: bool = True) -> str | None:
+        if installed:
+            (self.bin / "mux-job").write_text(FAKE_MUX_JOB.replace("/usr/bin/env python3", sys.executable, 1))
+            (self.bin / "mux-job").chmod(0o755)
+        missing = {"code": 127, "stdout": ""}
+        self.spec.write_text(json.dumps({"rex": rex or missing, "herdr": herdr or missing}))
+        env = {"PATH": system_path(self.bin), "FAKE_MUX_JOB_SPEC": str(self.spec)}
+        with mock.patch.dict(os.environ, env):
+            return self.module.job_holding(self.tree)
+
+    def stopped(self, **answers: dict) -> str:
+        try:
+            self.holding(**answers)
+        except self.module.Stop as error:
+            return str(error)
+        except Exception as error:  # noqa: BLE001 - anything but a Stop is the failure under test
+            self.fail(f"not a clean Stop: {error!r}")
+        self.fail("no Stop: the worktree would be removed")
+
+    def jobs(self, *rows: object) -> dict:
+        return {"code": 0, "stdout": json.dumps({"jobs": list(rows)})}
+
+    def test_absent_or_missing_mux_job_lets_finish_remove_the_worktree(self) -> None:
+        self.assertIsNone(self.holding(installed=False))  # no mux-job on PATH: no job can run here
+        self.assertIsNone(self.holding())  # both backends' tools missing (exit 127)
+        self.assertIsNone(self.holding(herdr=self.jobs({"name": "old", "state": "done", "cwd": str(self.tree)},
+                                                       {"name": "far", "state": "running", "cwd": str(self.base)})))
+
+    def test_a_running_job_inside_the_worktree_holds_it(self) -> None:
+        held = self.holding(rex=self.jobs({"name": "build", "state": "running", "cwd": str(self.tree / "src")}))
+        self.assertEqual(held, f"mux-job build (rex, running in {self.tree / 'src'}; stop it with MUX_BACKEND=rex "
+                               "mux-job stop build, or wait for it)")
+
+    def test_a_failing_or_garbage_status_keeps_the_worktree(self) -> None:
+        kept = "the worktree was kept: rerun finish once mux-job status answers"
+        for answer, said in (({"code": 1, "stdout": "", "stderr": "server down"}, "herdr: server down"),
+                             ({"code": 2, "stdout": ""}, "herdr: exit 2"),
+                             ({"code": 0, "stdout": "not json"}, "herdr: not json"),
+                             ({"code": 0, "stdout": "[]"}, "herdr: []"),
+                             (self.jobs("junk"), "herdr: "),
+                             (self.jobs({"name": "ok", "state": "done", "cwd": "/x"}, ["junk"]), "herdr: ")):
+            message = self.stopped(herdr=answer)
+            self.assertIn(f"cannot tell whether a mux-job uses {self.tree} (mux-job status, {said}", message)
+            self.assertIn(kept, message)
+
+
 class RemoteSupervisorTests(unittest.TestCase):
     """Execute the shipped supervisor with fake process observation and monotonic time."""
 

@@ -59,12 +59,12 @@ def job_holding(path: Path) -> str | None:
             rows = json.loads(done.stdout).get("jobs") if done.returncode == 0 else None
         except (ValueError, AttributeError):
             rows = None
-        if not isinstance(rows, list):
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):  # garbage: no answer
             detail = " ".join((done.stderr or done.stdout).split())[-200:] or f"exit {done.returncode}"
             raise Stop(f"cannot tell whether a mux-job uses {path} (mux-job status, {backend}: {detail}); "
                        "the worktree was kept: rerun finish once mux-job status answers")
         for row in rows:
-            cwd = row.get("cwd") if isinstance(row, dict) else None
+            cwd = row.get("cwd")
             if row.get("state") in JOB_FINAL or not isinstance(cwd, str) or not cwd:
                 continue
             if Path(os.path.realpath(cwd)).is_relative_to(tree):
