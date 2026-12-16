@@ -18,6 +18,7 @@ on:
       - "pyproject.toml"
       - "tests/dotfiles/**"
       - "tests/testkit/**"
+      - "tools/gpu/**"
       - "tools/mux/**"
       - "uv.lock"
 

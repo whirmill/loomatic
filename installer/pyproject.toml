@@ -34,13 +34,11 @@ pythonpath = ["lib/loomatic_installer", "checks", "tests"]
 testpaths = ["tests"]
 
 [tool.loomatic]
-# Runtime couplings to other Loomatic CLIs: none (it installs them; it runs none of them).
-uses = []
-# reads: the repository trees and files its suites still read in place outside the unit, declared temporary inputs of
-# its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
-# conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
-# each), so a change to any other doc alone runs pr-gate only.
-# installer: the manifest's sources it installs from (every tools/* and pi-packages/* member, the dotfiles, the
-# skills and the contracts), the forge policy's post-merge command (.agents/forge.toml) and every workflow's Python pin
-# (.github/workflows).
-reads = [".agents/forge.toml", ".github/workflows", "contracts", "dotfiles", "pi-packages", "skills", "tools"]
+# Runtime couplings to other Loomatic members: the engine imports the gpu kits' planners (tools/gpu/install, the
+# sync_<kit> kinds), loads mux's dispatch core (tools/mux/lib/mux_dispatch, `mux backend set`'s editor) and its probes
+# run the mux commands it installs. Every other tree it installs from (dotfiles, skills, contracts, the other tools,
+# pi-packages) is no coupling: its suites install from a fixture repository (tests/fixture_tree.py, #228), and pr-gate
+# checks the real trees (tests/repo).
+uses = ["gpu", "mux"]
+# reads: the repository trees and files its suites read in place outside the unit and its uses: none since #228.
+reads = []
