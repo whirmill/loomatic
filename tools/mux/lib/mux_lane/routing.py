@@ -185,11 +185,10 @@ def deprecated(where: str, path: Path, role: str) -> None:
           file=sys.stderr, flush=True)
 
 
-def checked_entry(where: str, role: str, entry: object, max_effort: str = DEFAULT_MAX_EFFORT,
-                  path: Path | None = None) -> tuple[Route, ...]:
+def checked_entry(where: str, role: str, entry: object, max_effort: str = DEFAULT_MAX_EFFORT) -> tuple[Route, ...]:
     """One role's chain: [[roles.<role>.routes]], 1..MAX_CHAIN routes, never two identical; else the single route
-    of [roles.<role>] (sugar), with the deprecated [roles.<role>.fallback] as its entry 2. Both shapes in one role
-    are refused."""
+    of [roles.<role>] (sugar), with the deprecated [roles.<role>.fallback] as its entry 2 (read_table warns about
+    it once the whole chain passed). Both shapes in one role are refused."""
     if not isinstance(entry, dict):
         raise LaneError(f"{where} must be a table")
     if ROUTES in entry:
@@ -217,26 +216,26 @@ def checked_entry(where: str, role: str, entry: object, max_effort: str = DEFAUL
     fallback = checked_fallback(f"{where[:-1]}.fallback]", route, entry[FALLBACK], max_effort)
     if fallback.same(route):
         raise LaneError(f"{where[:-1]}.fallback] is identical to the role's own route: a fallback is another route")
-    if path is not None:
-        deprecated(where, path, role)
     return (route, fallback)
 
 
-def checked_fallbacks(where: str, role: str, chain: tuple[Route, ...], billing: Billing) -> None:
+def checked_fallbacks(where: str, role: str, chain: tuple[Route, ...], billing: Billing,
+                      legacy: bool = False) -> None:
     """A chain's fallback entries (2 and later), which a start may take by itself: a Pi one names
     <provider>/<model> (no space), so its billing can be checked; a metered one is in [[billing.listed]] for this
     role, whatever `metered` says (the listing is the user's consent; `metered = "deny"` still refuses it when a
-    start reaches it)."""
+    start reaches it). `where` is the role's section; a legacy chain's entry 2 is named [roles.<role>.fallback]."""
     for number, route in enumerate(chain[1:], 2):
         if route.kind != "pi":
             continue
         model = route.model or ""
         pi = pi_route(model)
+        at = f"{where[:-1]}.fallback]" if legacy else f"{where[:-1]}.routes] entry {number}"
         if pi is None:
-            raise LaneError(f"{where} entry {number}: a pi fallback is <provider>/<model> (no space), so its billing "
+            raise LaneError(f"{at}: a pi fallback is <provider>/<model> (no space), so its billing "
                             f"can be checked: {model!r}")
         if metered(route.kind, pi) and Listed(role, pi.provider, pi.model) not in billing.listed:
-            raise LaneError(f"{where} entry {number}: metered route pi {pi.provider}/{pi.model} (provider "
+            raise LaneError(f"{at}: metered route pi {pi.provider}/{pi.model} (provider "
                             f"{pi.provider} is no subscription: billed per use) is a fallback a start would take by "
                             f"itself, so it needs a [[billing.listed]] with role {role}, provider {pi.provider}, "
                             f"model {pi.model} (the listing is your consent; {billing.source()})")
@@ -301,8 +300,11 @@ def read_table(path: Path) -> tuple[dict[str, tuple[Route, ...]], Billing]:
                             f"{', '.join(ROLES)})")
         if role not in ROLES:
             raise LaneError(f"{where}: unknown role (known: {', '.join(ROLES)})")
-        chains[role] = checked_entry(where, role, entry, billing.max_effort, path)
-        checked_fallbacks(f"{where[:-1]}.routes]", role, chains[role], billing)
+        chains[role] = checked_entry(where, role, entry, billing.max_effort)
+        legacy = isinstance(entry, dict) and ROUTES not in entry and FALLBACK in entry
+        checked_fallbacks(where, role, chains[role], billing, legacy)
+        if legacy:  # warned only about a table that loads: a refused one names its error alone
+            deprecated(where, path, role)
     return chains, billing
 
 

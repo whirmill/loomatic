@@ -118,6 +118,21 @@ class RoutingTableTests(unittest.TestCase):
         self.assertIn(f"warning: {path}: [roles.review]: [roles.review.fallback] is deprecated and read as a chain of "
                       "two routes for this release only: move both routes to [[roles.review.routes]]", stderr.getvalue())
 
+    def test_a_refused_legacy_fallback_is_named_as_written_and_not_warned_about(self) -> None:
+        # The deprecated shape's fallback refusals name [roles.<role>.fallback], the section the user wrote, never
+        # a [[roles.<role>.routes]] entry; and a table refused for it prints no deprecation warning first.
+        primary = '[roles.review]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n[roles.review.fallback]\nkind = "pi"\n'
+        for model, words in (("openrouter/vendor/model-b", "[roles.review.fallback]: metered route pi openrouter/"),
+                             ("gemini-4-neon", "[roles.review.fallback]: a pi fallback is <provider>/<model>")):
+            with self.subTest(model=model):
+                stderr = __import__("io").StringIO()
+                with __import__("contextlib").redirect_stderr(stderr), self.assertRaises(
+                        self.errors.LaneError) as caught:
+                    self.routing.load_table(self.table(primary + f'model = "{model}"\n'))
+                self.assertIn(words, str(caught.exception))
+                self.assertNotIn("routes]", str(caught.exception))
+                self.assertEqual(stderr.getvalue(), "")
+
     def test_chain_refusals(self) -> None:
         primary = '[roles.review]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\neffort = "high"\n'
         entry = '[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n'
