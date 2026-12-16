@@ -66,12 +66,12 @@ from the Rex app or CLI. The write is backed up like an overlay
 file; `--deps-only` and an overlay that installs the same file refuse it.
 
 `pins [--dependencies <names>] [--json]` is a maintenance report, outside the
-gate: each `pinned_version` against the latest upstream release (GitHub
-releases, npm dist-tags, PyPI or the Azure CLI extension index, one
-unauthenticated request per source, `unknown` on any error or when no index
-exists). It shows the uv `--exclude-newer` and npm `--before` cutoffs as they
-are, exits 0 even when pins are behind, and never edits the manifest or
-installs: moving a pin stays a manifest change (version, URLs, SHA-256, cutoff).
+gate: each `pinned_version` of the manifest's dependencies (Worktrunk's) against
+the latest GitHub release (one unauthenticated request per source, `unknown` on
+any error or when no index exists). It exits 0 even when pins are behind and
+never edits the manifest or installs: moving a pin stays a manifest change
+(version, URLs, SHA-256). The package lists' pins are `mise outdated`'s and uv's
+to report.
 
 ```sh
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
