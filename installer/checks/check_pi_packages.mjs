@@ -181,7 +181,7 @@ esac
  assert.equal(armed.terminate,true,'lane_wait must end the turn so the follow-up wake can arrive');
  await settle(1);
  assert.deepEqual(waitEvents.slice(0,2),[{active:true,lane:'lane-a',label:'Waiting for lane-a'},{active:false,lane:'lane-a'}]);
- assert.deepEqual(lastWaits().slice(-2),['agent wait lane-a --until working --timeout 20000','agent wait lane-a --timeout 60000']);
+ assert.deepEqual(lastWaits().slice(-2),['agent wait lane-a --until working --timeout 20000','agent wait lane-a --until idle --until done --until blocked --until unknown --timeout 60000']);  // a settled wait names unknown too (#221: a silent harness's error line)
  assert.match(woken[0],/lane-a settled: done/);
  // With a prompt it submits first, with the activity gate.
  await laneWait.execute('t1b',{lane:'lane-p',prompt:'do it',timeout_minutes:1});await settle(2);
