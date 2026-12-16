@@ -3,7 +3,7 @@
 
 Covers:
 - State dir writer: records, mirrors, ledger, `.session` (lane_session hook), checkpoints, lane dirs and
-  archived lane jobs all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
+  the release evidence all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
   2. git-ff-default busy-checkout detection (`tools/mux/bin/git-ff-default`)
@@ -190,16 +190,10 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
         assert forwarded.returncode == 0, forwarded.stdout + forwarded.stderr
         assert (new_dir / ".forwarded").is_dir() and not any((new_dir / ".forwarded").iterdir())
 
-        # 5. Archived lane job (<state>/lane/demo/jobs/<name>/).
-        job_dir = state_home / "mux-job/herdr"
-        job_dir.mkdir(parents=True, exist_ok=True)
-        (job_dir / "j1.json").write_text(json.dumps({
-            "name": "j1", "token": "t1", "state": "failed", "exit_code": 1,
-            "owner_lane": "demo", "pane_id": "w1:p99", "summary": "pytest",
-        }))
+        # 5. Close: its release evidence (.released). (Lane jobs are no longer archived there: #220, 12b.)
         closed = subprocess.run([str(LANE), "close", "demo"], env=env, capture_output=True, text=True, timeout=30)
         assert closed.returncode == 0, closed.stdout + closed.stderr
-        assert (new_dir / "demo/jobs/j1/j1.json").is_file(), "archived job missing under lane/demo/jobs/j1"
+        assert (new_dir / "demo.released").is_file(), f"missing {new_dir / 'demo.released'}"
 
         assert not old_dir.exists(), f"legacy state dir should never be created: {old_dir}"
 

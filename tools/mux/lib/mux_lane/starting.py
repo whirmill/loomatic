@@ -30,7 +30,7 @@ from .results import lane_result
 from .routing import check_billing, take
 from .sessions import resume_argv
 from .state import (
-    identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
+    cwd_claim, identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
     same_identity, sent_marker, start_record, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE
@@ -460,6 +460,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
     data = None
     started = False
     envelope = forwarded()
+    claims = contextlib.ExitStack()  # the cwd claim (state.cwd_claim), from the one-writer check to the record
 
     def owns_record() -> bool:  # under records_locked
         return is_reservation(record, reservation) or (data is not None and same_identity(start_record(args.name), data))
@@ -494,12 +495,21 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                      if "upstream" in tree else ""), flush=True)
             if tree.get("note"):
                 print(f"warning: {tree['note']}", flush=True)
-        if not args.share_cwd and (other := cwd_taken(args.name, cwd, getattr(args, "admission_panes", None))):
-            # The worktree `start` made is the lane's own: refused. Any other cwd only warns (read-only lanes).
-            taken = f"lane {other} already works in {cwd}: one writer per worktree"
-            if args.wt_branch:
-                raise LaneError(f"{taken}. Pick another --wt-branch, or pass --share-cwd for a read-only lane")
-            print(f"warning: {taken} (a writer needs its own: --wt-branch)", flush=True)
+        if not args.share_cwd:
+            # The worktree `start` made is the lane's own: refused. Any other cwd only warns (read-only lanes). The
+            # claim on the canonical worktree, held until the record names it, keeps a concurrent start of another
+            # name (local, or forwarded here) from passing the same check.
+            try:
+                other = (None if claims.enter_context(cwd_claim(cwd))
+                         else f"another {ctx.TOOL} start, in flight,")
+                other = other or cwd_taken(args.name, cwd, getattr(args, "admission_panes", None))
+                taken = f"{other} already works in {cwd}: one writer per worktree" if other else ""
+            except LaneError as error:  # mux-job could not tell: no proof the worktree is free
+                taken = f"cannot tell whether a mux-job works in {cwd} ({error}): one writer per worktree"
+            if taken:
+                if args.wt_branch:
+                    raise LaneError(f"{taken}. Pick another --wt-branch, or pass --share-cwd for a read-only lane")
+                print(f"warning: {taken} (a writer needs its own: --wt-branch)", flush=True)
         trust = None
         # The lane marker, inherited by the harness (hooks key on it; only a coordinator lane starts lanes); which
         # start of that name this is (mux-job records it as its owner's generation, on Herdr as on Rex); then the
@@ -549,6 +559,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             if not is_reservation(record, reservation):
                 raise LaneError(f"{args.name}: start reservation changed; stopped without replacing it")
             write_json(record, {**data, "starting": True})
+        claims.close()  # the record names its cwd now: cwd_taken sees it
         with records_locked():  # a new lane: no send yet (a send marker of an earlier lane of that name is stale)
             if not same_identity(start_record(args.name), data):
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
@@ -593,6 +604,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                     record.unlink(missing_ok=True)
         raise
     finally:
+        claims.close()
         if started and data is not None:
             # If startup was interrupted before the root was confirmed, a later close may remove
             # its pane/record but cannot publish positive release evidence for that partial start.

@@ -7,7 +7,10 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
+
+from mux_job import core as job_core
 
 from .api import live_lanes
 from .backend import LocalPanes
@@ -177,13 +180,60 @@ def make_worktree(repo: str, branch: str, base: str | None) -> dict:
             **({"note": note} if note else {})}
 
 
+JOB_BACKENDS = ("rex", "herdr")  # mux-job's record directories, one per backend (mux_dispatch RECORD_DIRS)
+JOB_STATUS_S = 60.0  # one backend's `mux-job status --json`
+
+
+def job_rows() -> list[dict]:
+    """Every job of this machine as `mux-job status --json` reports it (its state, cwd, owner), both backends and
+    every owner, each row with its "backend". Run as mux-job's own module (as its runner is), so its rules hold; a
+    backend with no record is not asked. LaneError when one cannot answer."""
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mux-job"
+    lib = Path(__file__).resolve().parents[1]
+    rows: list[dict] = []
+    for backend in JOB_BACKENDS:
+        if not any((state / backend).glob("*.json")):
+            continue
+        try:
+            done = subprocess.run([sys.executable, "-B", str(lib / f"mux_{backend}" / "job.py"), "status", "--json"],
+                                  capture_output=True, text=True, timeout=JOB_STATUS_S, stdin=subprocess.DEVNULL,
+                                  check=False)
+            found = json.loads(done.stdout).get("jobs") if done.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as error:
+            raise LaneError(f"mux-job status ({backend}) failed: {error}") from None
+        if not isinstance(found, list):
+            detail = " ".join((done.stderr or done.stdout).split())[-200:]
+            raise LaneError(f"mux-job status ({backend}) failed (exit {done.returncode}): {detail or 'no answer'}")
+        rows += [{**row, "backend": backend} for row in found if isinstance(row, dict) and row.get("name")]
+    return rows
+
+
+def running_jobs() -> list[dict]:
+    """job_rows() that are not finished (mux-job's FINAL states)."""
+    return [row for row in job_rows() if row.get("state") not in job_core.FINAL]
+
+
+def within(path: object, tree: str) -> bool:
+    """Whether path, resolved, is tree (resolved) or lies inside it."""
+    if not isinstance(path, str) or not path:
+        return False
+    return Path(os.path.realpath(path)).is_relative_to(os.path.realpath(tree))
+
+
 def cwd_taken(name: str, cwd: str, here: LocalPanes | None = None) -> str | None:
-    """Another live lane recorded here in the same cwd (one writer per worktree; a start forwarded here is checked
-    here too); `here`: this machine's panes as the caller already listed them."""
+    """Who holds cwd here (one writer per worktree; a start forwarded here is checked here too): another live lane
+    recorded in the same cwd ("lane <name>"), else a running mux-job of any owner whose cwd is it or lies inside it
+    ("mux-job <name> (...)"); None when nobody does. `here`: this machine's panes as the caller already listed them.
+    LaneError when mux-job cannot tell (job_rows)."""
     # Compare resolved paths: macOS /var and /tmp are links to /private/..., and an older record or a hand-written
     # path may hold the unresolved form.
     def same(recorded: object) -> bool:
         if not isinstance(recorded, str):
             return False
         return recorded == cwd or os.path.realpath(recorded) == os.path.realpath(cwd)
-    return next((lane for lane, record in live_lanes(name, here) if same(record.get("cwd"))), None)
+    lane = next((lane for lane, record in live_lanes(name, here) if same(record.get("cwd"))), None)
+    if lane:
+        return f"lane {lane}"
+    job = next((row for row in running_jobs() if within(row.get("cwd"), cwd)), None)
+    return (f"mux-job {job['name']} ({job['backend']}, {job.get('state')} in {job.get('cwd')}; "
+            f"stop: MUX_BACKEND={job['backend']} mux-job stop {job['name']})") if job else None

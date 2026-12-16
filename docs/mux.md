@@ -568,23 +568,23 @@ mux-job prune [--dry-run]
 - A job with an owner lane runs, on Rex and Herdr alike, with that lane's markers (`LOOMATIC_LANE`,
   `LOOMATIC_LANE_SERVICE`), as a service started from a lane does, whatever the fresh window or tab gave it, and
   the `--keep-open` shell after it keeps them.
-- A lane's jobs follow the lane (`mux_lane/lane_jobs.py`), on the machine the lane runs on:
-  - `lane close` refuses while the lane owns a running job, naming each (name, duration, summary);
-    `--stop-jobs` stops them first (`mux-job stop`, then the close). Once the lane's pane is closed and
-    before its record is released, its done jobs are deleted and its failed, stopped and gone
-    ones are moved whole (rename, else a full copy; `.json`, `.log`, `.log.1`, `.result`) into
-    `<state dir>/lane/<lane>/jobs/<name>/` (0700; `<name>-2` when that name is there already), so
-    the evidence follows the lane directory's prune (`lane prune`, 14 days after the release). The close
-    prints what went where. A finished job whose `--keep-open` window is open (or cannot be checked) is
-    left alone and named. A `--machine` lane's jobs are handled there, by its close forwarded there.
-  - `lane status` prints a `jobs:` line under each lane that has any (`--json`: `jobs`), and one footer
-    warning per machine only for orphaned jobs (their owner lane is no longer open there) or failure
-    windows left open (a failed, stopped or gone `--keep-open` job whose window is still open 4 h after it
-    ended, `LANE_JOBS_LONG_OPEN_H`). A remote lane's jobs come in its machine's forwarded `status`.
-  - `lane watch` adds one passive `Jobs:` line to its closing summary (the told lanes' jobs, read when the
-    summary is written); job events never wake it.
-  - Tests: `LaneJobsTests` and `LaneJobsUnitTests` in `tools/mux/tests/lane/test_lane_close.py` (close, `--stop-jobs`,
-    the archive, status, the watch note, the Herdr generation).
+- A lane's jobs are not tied to the lane (#220): the owner fields only say who started a job, and
+  `mux-job status` is where jobs are read.
+  - `lane close` lists the running jobs of the lane it closes (on its machine: their `owner_lane`, and their
+    `owner_generation` when both sides recorded one, so a job of an earlier lane of that name is not listed),
+    each with its stop command (`MUX_BACKEND=<backend> mux-job stop <name>`), and leaves them running; the
+    records stay mux-job's (its prune). A lane on another machine's close runs there and says the same.
+  - A running job (not `done`, `failed`, `stopped` or `gone`) whose resolved cwd is a worktree or lies inside it
+    keeps that worktree from another writer: `lane start --wt-branch` refuses it (without `--wt-branch` it
+    warns; `mux_lane/checkouts.py` `cwd_taken`, forwarded starts there alike), and `forge_task.py finish`
+    keeps the worktree instead of removing it (`tools/forge/lib/forge/finishing.py` `remove_worktree`, which
+    runs `mux-job status --json` per backend when mux-job is installed). Every owner's jobs count, whatever
+    lane or pane started them.
+  - Tests: `LaneCloseJobsTests` in `tools/mux/tests/lane/test_lane_close.py` and `LaneRexJobsTest` in
+    `test_lane_rex_close.py` (close lists and leaves), `test_a_running_job_in_the_worktree_keeps_it_from_another_writer`
+    in `test_lane_coordination.py`, `ForwardedWriterTests` in `test_lane_forwarding.py` (the forwarded start and
+    the local-versus-forwarded race), and `test_finish_keeps_a_worktree_a_running_mux_job_uses` in
+    `tools/forge/tests/test_forge_task.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
   reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
   such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a

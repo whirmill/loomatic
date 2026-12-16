@@ -30,7 +30,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane wait   <lane>        [--timeout-min N] [--foreground | --thread ID] [--until-file PATH [--close-on-done]]
   lane watch  <lane>... [--timeout-min N] [--foreground | --thread ID]
   lane checkpoint (<text> | --file PATH)     (run by a lane, in its own pane)
-  lane close  <name>... [--wait [--timeout-min N]] [--stop-jobs]
+  lane close  <name>... [--wait [--timeout-min N]]
   lane status [--all] [--json]
   lane read   <lane> [--lines N]
   lane result <lane> [--file PATH] [--lines N]
@@ -163,9 +163,11 @@ branch). A B missing locally is first fetched from origin: when origin has it,
 the worktree tracks origin/B (plain `wt switch B`), and a --base other than
 origin/B is refused as a second candidate base. `start` prints the worktree
 line: its base and upstream (or "no upstream"). One writer per worktree: a start
-whose cwd another live lane recorded on that machine already uses is refused
-with --wt-branch (unless --share-cwd, for a read-only lane) and only warned
-about without it.
+whose cwd another live lane recorded on that machine already uses, or a running
+mux-job of any owner runs in (its cwd, resolved, is it or lies inside it; from
+mux-job status), or another start into it is claiming (one claim per resolved
+path), is refused with --wt-branch (unless --share-cwd, for a read-only lane) and
+only warned about without it. A start forwarded there is checked there alike.
 
 A start refused by the lane budget lists the idle or done lanes on that
 machine with their RESULT: state, to close the accepted ones.
@@ -293,12 +295,10 @@ pane, and the user may have moved panes into it. Close a local lane from its
 original Herdr session. A lane on another machine is closed there (`help
 machines`); a pointer whose lane is gone there, or whose name is another
 lane's now, is dropped here and nothing is closed there.
-A lane's mux-jobs (on its machine): close refuses while the lane owns a running
-one, naming each (name, duration, summary); --stop-jobs stops them first
-(mux-job stop). Once its pane is closed and before the release, its done jobs
-are deleted and its failed, stopped and gone ones moved whole into
-<state dir>/lane/<lane>/jobs/<name>/ (0700), printed; a finished job
-whose --keep-open window is open stays.""",
+A lane's mux-jobs are not closed with it: close lists the running ones this
+lane started (on its machine; from mux-job status), each with its stop command,
+and leaves them running; mux-job keeps their records. A running job whose cwd is
+in a worktree keeps it from another writer.""",
     "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
@@ -314,10 +314,8 @@ this send ("told: <outcome> <age> via wait|watch|result", --json "told") and wha
 you were not told yet ("not told yet: result, checkpoint, settled, quiet or
 failed", --json "owed"), and its last logged event. Herdr
 keeps no state-change time; the last event stands in for "idle since". A lane
-whose pane is gone is listed until `close` releases its record. A `jobs:` line
-lists a lane's mux-jobs on its machine (--json "jobs"), and one `warning:` per
-machine names orphaned jobs (their lane is gone) and failure windows open over
-4 h (LANE_JOBS_LONG_OPEN_H); `mux-job status` has the rest. It also shows
+whose pane is gone is listed until `close` releases its record. Jobs are
+`mux-job status`'s. It also shows
 the busy lane-heavy slots: under the lane whose pane holds one, and as a count
 at the end (`lane-heavy status` has every holder and the load).
 It flags, local and remote lanes alike, with a mark on the row, a `warning:`

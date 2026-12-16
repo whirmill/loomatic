@@ -38,7 +38,8 @@ sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_forwarding import FAKE_HERDR, FORWARD_SSH, FORWARD_ZSH  # noqa: E402
 from test_lane_sub_coordinator_tree import RemoteRexTestCase  # noqa: E402
-from test_lane_core import TOOL, no_auto_prune  # noqa: E402
+from test_lane_coordination import FAKE_WT, kill_group  # noqa: E402
+from test_lane_core import TOOL, git_repo, no_auto_prune  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 LIB = ROOT / "tools/mux/lib"
@@ -337,6 +338,65 @@ class ForwardedStartTests(ForwardTestCase):
                                  "box2", "--share-cwd", FAKE_PEER_BUDGET="2", **enforce)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
         self.assertTrue((self.lanes / "fix-b.forward").exists())
+
+
+class ForwardedWriterTests(ForwardTestCase):
+    """One writer per worktree there (#220, 12b): a start forwarded to box2 runs box2's own check (its lanes, its
+    running mux-jobs of any owner, the claim on the resolved worktree), so it and a start made on box2 itself
+    never both write one worktree."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.bin / "wt").write_text(FAKE_WT)
+        (self.bin / "wt").chmod(0o755)
+        self.repo = git_repo(self.base / "repo", None)
+        self.tree = self.base / "wt-feat-x"  # FAKE_WT's worktree of feat/x
+        self.env["FAKE_WT_DIR"] = str(self.base)
+
+    def writer(self, lane: str, *, here_on_box2: bool = False, **env: str) -> subprocess.CompletedProcess[str]:
+        """A writer's start of feat/x: forwarded to box2, or (here_on_box2) made on box2 itself, with its state."""
+        if here_on_box2:
+            env = {"XDG_STATE_HOME": str(self.peer.parent), "HOME": str(self.peer_home), "FAKE_ON_PEER": "1", **env}
+            return self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.repo), "--wt-branch", "feat/x",
+                                 "--workspace", "w1", HERDR_PANE_ID="", **env)
+        return self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.repo), "--wt-branch", "feat/x",
+                             "--machine", "box2", **env)
+
+    def test_a_running_job_there_keeps_its_worktree_from_a_forwarded_writer(self) -> None:
+        from test_lane_close import detached_sleep, write_job
+        (self.tree / "src").mkdir(parents=True)
+        pid = detached_sleep()
+        self.addCleanup(kill_group, pid)
+        write_job(self.peer.parent, "build", "someone", "running", pid=pid, summary="pnpm test",
+                  cwd=str(self.tree / "src"))
+        refused = self.writer("fix-x")
+        self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+        self.assertIn(f"mux-job build (herdr, running in {self.tree / 'src'}; stop: MUX_BACKEND=herdr mux-job stop "
+                      f"build) already works in {self.tree}: one writer per worktree", refused.stdout + refused.stderr)
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.peer / "fix-x.lane").exists())
+        self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
+
+    def test_a_local_and_a_forwarded_writer_racing_for_one_worktree_there_get_one_start(self) -> None:
+        # Each start is held 4 s after its checks (creating its tab), so the two overlap: without the claim on the
+        # resolved worktree both pass the check before either records its cwd.
+        answers: dict[str, subprocess.CompletedProcess[str]] = {}
+        runs = [threading.Thread(target=lambda: answers.__setitem__("forwarded", self.writer(
+                    "fix-f", FAKE_CREATE_DELAY="4"))),
+                threading.Thread(target=lambda: answers.__setitem__("local", self.writer(
+                    "fix-l", here_on_box2=True, FAKE_CREATE_DELAY="4")))]
+        for run in runs:
+            run.start()
+        for run in runs:
+            run.join()
+        outcomes = {key: answer.returncode == 0 for key, answer in answers.items()}
+        shown = {key: answer.stdout + answer.stderr for key, answer in answers.items()}
+        self.assertEqual(sorted(outcomes.values()), [False, True], shown)
+        loser = next(key for key, started in outcomes.items() if not started)
+        self.assertIn(f"already works in {self.tree}: one writer per worktree", shown[loser])
+        recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}.lane").exists()]
+        self.assertEqual(len(recorded), 1, recorded)
+        self.assertEqual(json.loads((self.peer / f"{recorded[0]}.lane").read_text())["cwd"], str(self.tree))
 
 
 class ForwardedPointerTests(ForwardTestCase):

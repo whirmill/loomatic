@@ -2,8 +2,10 @@
 """lane coordination: result, put, watch, send --no-wait/--new-result, start --wt-branch."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -39,6 +41,11 @@ case " $* " in
 esac
 printf '{"action":"created","branch":"%s","path":"%s","created_branch":true,"base_branch":"main"}\\n' "$branch" "$path"
 """
+
+
+def kill_group(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signal.SIGKILL)
 
 
 class CoordinationTests(unittest.TestCase):
@@ -448,6 +455,33 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(rows["lane-t3"]["branch"], "feat/x")
         bad = self.run_tool("start", "lane-t4", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "-x", **env)
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_a_running_job_in_the_worktree_keeps_it_from_another_writer(self) -> None:
+        # Any owner's running mux-job whose resolved cwd is the worktree or lies inside it (here a path through a
+        # link): `start --wt-branch` refuses; once it ended, the writer starts.
+        from test_lane_close import detached_sleep, write_job
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo", None)
+        env = {"FAKE_WT_DIR": str(self.base)}
+        tree = self.base / "wt-feat-x"
+        (tree / "src").mkdir(parents=True)
+        (self.base / "link").symlink_to(tree)
+        pid = detached_sleep()
+        self.addCleanup(kill_group, pid)
+        write_job(self.base / "xdg", "build", "some-other-lane", "running", pid=pid, summary="pnpm test",
+                  cwd=str(self.base / "link/src"))
+        refused = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                                **env)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn(f"mux-job build (herdr, running in {self.base / 'link/src'}; stop: MUX_BACKEND=herdr mux-job "
+                      f"stop build) already works in {tree}: one writer per worktree", refused.stderr)
+        self.assertFalse((self.xdg / "lane-t.lane").exists())
+        self.assertEqual(self.calls_of("tab create"), [])
+        write_job(self.base / "xdg", "build", "some-other-lane", "failed", cwd=str(self.base / "link/src"))
+        started = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                                **env)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
 
     def test_start_wt_branch_tracks_a_branch_only_origin_has(self) -> None:
         """A --wt-branch missing locally but on origin (after a fetch) is tracked, never made from main."""

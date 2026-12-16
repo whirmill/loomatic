@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ctx, lane_jobs, ledger
+from . import ctx, ledger
 from .acks import age, owed_line
 from .backend import LocalPanes, current_name, pane_backend
 from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, mux_label, server_status_command
@@ -127,11 +127,6 @@ def status(args: argparse.Namespace) -> int:
         if mine and (sub is None or name == mine):
             warnings = []  # a lane never re-arms, nor waits on itself: the marks are enough for it
         busy = [slot for slot in (heavy[label] or {}).get("slots") or [] if slot.get("busy")]
-        # Its mux-jobs here (a forwarded lane's: in its machine's own status).
-        jobs: list | None = None
-        if not label:
-            with contextlib.suppress(OSError):
-                jobs = lane_jobs.lane_rows(name)
         rows.append({"lane": name, "machine": label or None, "pane_id": pane, "kind": record.get("kind"),
                      "branch": record.get("branch"),  # recorded by a --wt-branch start: no multiplexer call
                      "role": record.get("role"), "fallback": record.get("fallback"),  # the route start took
@@ -144,7 +139,7 @@ def status(args: argparse.Namespace) -> int:
                      "wait_armed": bool(armed), "result_file": result_file, "result": result,
                      "owed": owed, "told": told_summary(marker),
                      # None: none, or not known (a lane machine that does not list them)
-                     "last_event": last_line(state_path(name, ".log"))[:200], "jobs": jobs or None,
+                     "last_event": last_line(state_path(name, ".log"))[:200],
                      "heavy": [{key: slot.get(key) for key in ("slot", "pid", "command", "elapsed_s")}
                                for slot in busy if pane and slot.get("pane") == pane]})
     use_record({})
@@ -155,15 +150,9 @@ def status(args: argparse.Namespace) -> int:
         from .forwarding import status_rows
         found, forwarded_warnings = status_rows(args, sub.pane if sub is not None else (own or {}).get("pane_id"))
         rows += found
-    # One footer warning per machine about mux-jobs that need someone: orphaned (their lane is gone) and
-    # failure windows left open long (lane_jobs.footer); not inside a lane.
-    job_warnings: list[str] = list(forwarded_warnings)
-    if not mine:
-        with contextlib.suppress(LaneError, OSError):
-            job_warnings += lane_jobs.footer()
     if args.json:
         print(json.dumps(rows, indent=2))
-        for warning in job_warnings:
+        for warning in forwarded_warnings:
             print(f"warning: {warning}", file=sys.stderr)
         return 0
     if not rows:
@@ -194,8 +183,6 @@ def status(args: argparse.Namespace) -> int:
         if row["owed"]:
             print(f"  not told yet: {', '.join(row['owed'])}" + ("" if row["wait_armed"] else " (no wait armed)"))
         print(f"  last: {row['last_event'] or '(no log)'}")
-        if row["jobs"]:
-            print(f"  jobs: {lane_jobs.jobs_line(row['jobs'])}")
         for slot in row["heavy"]:
             print(f"  heavy: slot {slot['slot']}  pid {slot['pid']}  {slot['elapsed_s']}s  {slot['command']}")
         for warning in row["warnings"]:
@@ -205,7 +192,7 @@ def status(args: argparse.Namespace) -> int:
             busy = [slot for slot in report.get("slots") or [] if slot.get("busy")]
             print(f"lane-heavy{' on ' + label if label else ''}: {len(busy)}/{report.get('max')} slots busy, "
                   f"load {report['load'][0]:.1f} on {report.get('cores')} cores (lane-heavy status)")
-    for warning in job_warnings:
+    for warning in forwarded_warnings:
         print(f"warning: {warning}")
     flagged = [row["lane"] for row in rows if row["warnings"]]
     if flagged:

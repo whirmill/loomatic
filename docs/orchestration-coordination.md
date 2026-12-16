@@ -54,11 +54,12 @@ below and prints the model line from its screen. Every root inside Herdr also na
 `lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
 waits up to 10 min for it to stop), one whose state is `unknown` (no report and nothing read off its screen: it may still
 work; `--wait` waits for idle, done or blocked; a harness that reports nothing and whose screen ends on its own error
-line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `--force`, on Rex and Herdr) and a lane that still owns a running `mux-job` (`--stop-jobs`).
+line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `--force`, on Rex and Herdr). Its running
+`mux-job`s are no reason to refuse: the close lists those this lane started, each with its `mux-job stop` command, and
+leaves them running.
 `--force` closes a working or `unknown` lane too: closing its pane stops its harness, the release is a normal close's,
 its history event says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
-once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close deletes the lane's done jobs and files its failed, stopped
-and gone ones in `<lane>/jobs/<name>/` (0700) before the release, on the lane's machine ([mux-job](mux.md#mux-job)).
+once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close leaves the lane's jobs to `mux-job` ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
 `lane status` lists the caller's lanes (those whose recorded coordinator is the caller's pane) plus the orphans of its
@@ -274,7 +275,9 @@ All of these work the same for local and remote lanes.
   machine after fresh main (`wt -C <repo> switch [--create] … --no-cd --no-hooks --format json`; an existing branch or
   worktree is reused; a branch only origin has is fetched and tracked, and a `--base` other than `origin/<branch>` is
   then refused; `--base` without `--wt-branch` is silently ignored) and starts the lane there; the worktree line names the base and upstream. A second live lane in that
-  worktree is refused (`--share-cwd` for a read-only one); without `--wt-branch` a shared cwd only warns.
+  worktree, a running `mux-job` of any owner whose resolved cwd is it or lies inside it, or another start claiming it
+  (one claim per resolved path, from the check until the record names it; a start forwarded there takes the same claim)
+  is refused (`--share-cwd` for a read-only one); without `--wt-branch` a shared cwd only warns.
 - `put <lane> <file>` copies a brief (at most 1 MB) into the lane's directory on its machine and prints the path;
   `send --new-result` allocates `result-<timestamp>.md` there, names it in the prompt (in English, with the `RESULT:`
   rule) and waits on it, so a reused lane never meets the previous task's line.

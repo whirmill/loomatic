@@ -114,8 +114,6 @@ def build_parser() -> argparse.ArgumentParser:
                           "lanes too; with --wait, once the wait times out); history records it as forced")
     end.add_argument("--timeout-min", type=float, default=CLOSE_WAIT_MIN,
                      help=f"bound for --wait (default {CLOSE_WAIT_MIN})")
-    end.add_argument("--stop-jobs", action="store_true",
-                     help="stop the lane's running mux-jobs first (else a lane with one is refused)")
     end.add_argument("--cascade", action="store_true",
                      help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
                           "one that does not close leaves it open")

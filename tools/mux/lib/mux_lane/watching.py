@@ -14,7 +14,7 @@ from pathlib import Path
 
 from mux_shared import lane_env
 
-from . import acks, ctx, lane_jobs, ledger, quota
+from . import acks, ctx, ledger, quota
 from .checkpoints import checkpoint_text, urgent_kinds
 from .config import (
     ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
@@ -85,13 +85,6 @@ def epoch(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return float(value)
-
-
-def lane_rows_safe(lane: str) -> list[dict]:
-    try:
-        return lane_jobs.lane_rows(lane)
-    except OSError:
-        return []
 
 
 def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bool] | None = None,
@@ -444,8 +437,6 @@ class Watch:
                   and (lane in told or not acks.finished(lane, sent_marker(lane)))]
         text += f"\nSummary ({len(self.told)} event{'s' if len(self.told) != 1 else ''}):"
         text += "".join(f"\n  {line}" for *_, line in self.told)
-        if note := self.jobs_note():
-            text += f"\n{note}"
         waiting = acks.pending(told)
         text += "\nPending unacked:" + (" none" if not waiting else "".join(f"\n  {line}" for line in waiting))
         if others:
@@ -454,15 +445,6 @@ class Watch:
             text += (f"\nRe-arm: nothing left to watch (every lane settled or is gone): read the results, then close "
                      f"the accepted lanes ({ctx.TOOL} close <lane>).")
         return text, CHECKPOINT_EXIT if all(kind in ("checkpoint", "idle-on-job") for kind, _ in events) else 0
-
-    def jobs_note(self) -> str:
-        """The closing summary's passive Jobs line: each told lane's mux-jobs, read now here, "" when none has
-        any. Job events never wake a watch."""
-        parts = []
-        for lane in dict.fromkeys(lane for lane, *_ in self.told):
-            if rows := lane_rows_safe(lane):
-                parts.append(f"{lane}: {lane_jobs.jobs_line(rows)}")
-        return f"Jobs: {' | '.join(parts)}" if parts else ""
 
     def timed_out(self) -> tuple[str, int]:
         for lane in self.lanes:

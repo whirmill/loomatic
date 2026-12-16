@@ -492,8 +492,7 @@ def close(name: str, record: dict, args: argparse.Namespace) -> tuple[bool, str 
     """`close` of one forwarded lane on its machine: (closed, why not). A stale pointer (the lane is gone there, or
     the name is another lane's now) is dropped here."""
     argv = ["close", name, "--timeout-min", f"{args.timeout_min:g}"]
-    argv += [flag for flag, given in (("--wait", args.wait), ("--force", args.force), ("--stop-jobs", args.stop_jobs),
-                                      ("--cascade", args.cascade)) if given]
+    argv += [flag for flag, given in (("--wait", args.wait), ("--force", args.force), ("--cascade", args.cascade)) if given]
     command = Command(argv, lanes=[name], expect={name: expected(record)})
     timeout = SHORT_S + (args.timeout_min * 60 if args.wait else 0)
     answer = call(target_of(record), command, timeout=timeout, relay=True)

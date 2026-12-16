@@ -204,10 +204,10 @@ Three tiers, the same in every harness and inside delegated lanes:
    `run_in_background` `mux-job wait`; Pi: `job_wait`; Codex: `mux-job wait` waking the thread, or
    `--foreground` when embedded; agy: async `run_command`), and the multiplexer notifies on done or
    error ([mux-job](mux.md#mux-job)). A lane may run
-   jobs; they take no lane budget and run with the lane's marker (`LOOMATIC_LANE`). A lane's
-   jobs are its own: `lane close` refuses while one runs (`--stop-jobs`), then deletes the done ones and
-   files the failed ones in the lane's directory; `lane status` lists them under each lane and warns once
-   about orphaned jobs or failure windows left open; `lane watch` notes them in its summary.
+   jobs; they take no lane budget and run with the lane's marker (`LOOMATIC_LANE`). Jobs are not tied to
+   the lane: `lane close` lists the running ones it started with their stop commands and leaves them
+   running, and `mux-job status` is where they are read. A running job keeps its worktree from another
+   writer (`lane start`) and from `forge_task.py finish`'s worktree removal.
 3. **`mux-service`** for persistent servers and watchers ([on Rex](mux.md#rex-service),
    [on Herdr](herdr.md#persistent-services)), and
    Docker for databases and data services.

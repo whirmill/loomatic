@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""lane close: release, close --wait and --close-on-done, the claim, the lane's mux-jobs."""
+"""lane close: release, close --wait and --close-on-done, the claim, the lane's mux-jobs listed."""
 from __future__ import annotations
 
 import contextlib
 import json
 import os
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -17,7 +16,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
-from fake_mux_fixtures import temporary_directory  # noqa: E402
 from test_lane_core import LifecycleTestCase, ROOT, lane_events, lane_module, no_auto_prune, wait_for  # noqa: E402
 
 
@@ -371,10 +369,9 @@ def write_job(root: Path, name: str, lane: str | None, state: str, *, backend: s
     return directory
 
 
-class LaneJobsTests(unittest.TestCase):
-    """A lane's mux-jobs: close refuses while one runs (--stop-jobs stops it), deletes the done ones
-    and moves the others whole into the lane's directory; status lists them with one footer warning; the fake
-    Herdr server of LifecycleTestCase."""
+class LaneCloseJobsTests(unittest.TestCase):
+    """A lane's mux-jobs are not tied to it (#220): close lists the running ones of this lane instance with their
+    stop command and leaves every job and record to mux-job; the fake Herdr server of LifecycleTestCase."""
     base_setup = LifecycleTestCase.setUp
     tearDown = LifecycleTestCase.tearDown
     run_tool = LifecycleTestCase.run_tool
@@ -383,7 +380,6 @@ class LaneJobsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.base_setup()
         self.xdg = self.base / "xdg"
-        self.env["MUX_JOB_STOP_S"] = "2"
         self.pids: list[int] = []
         self.addCleanup(self.kill_sleepers)
 
@@ -396,10 +392,10 @@ class LaneJobsTests(unittest.TestCase):
         result = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def running(self, name: str, lane: str = "lane-j") -> int:
+    def running(self, name: str, lane: str = "lane-j", **extra: object) -> int:
         pid = detached_sleep()
         self.pids.append(pid)
-        write_job(self.xdg, name, lane, "running", pid=pid, summary="pnpm test")
+        write_job(self.xdg, name, lane, "running", pid=pid, summary="pnpm test", **extra)
         return pid
 
     def test_herdr_backend_lanes_export_their_generation_for_mux_job(self) -> None:
@@ -408,173 +404,33 @@ class LaneJobsTests(unittest.TestCase):
         generation = json.loads((self.xdg / "lane/lane-j.lane").read_text())["generation"]
         self.assertIn(f" LOOMATIC_LANE_GENERATION={generation} ", typed)
 
-    def test_close_is_refused_while_the_lane_owns_a_running_job(self) -> None:
+    def test_close_lists_its_running_jobs_with_their_stop_command_and_leaves_them_running(self) -> None:
         self.started()
-        pid = self.running("build")
-        write_job(self.xdg, "lint", "lane-j", "failed")
+        generation = json.loads((self.xdg / "lane/lane-j.lane").read_text())["generation"]
+        pid = self.running("build", owner_generation=generation)
+        self.running("old", owner_generation="an-earlier-start")  # an earlier lane of that name: not this one's
+        self.running("theirs", lane="lane-z")  # another lane's
+        write_job(self.xdg, "lint", "lane-j", "failed", owner_generation=generation)  # finished: not listed
         result = self.run_tool("close", "lane-j")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("lane-j: refused: it still owns 1 running mux-job: build (running ", result.stdout)
-        self.assertIn(": pnpm test)", result.stdout)
-        self.assertIn("--stop-jobs", result.stdout)
-        # Nothing was touched: the pane, the record, the job and the finished job's evidence.
-        self.assertIn("lane-j", [p["label"] for p in self.panes()])
-        self.assertTrue((self.xdg / "lane/lane-j.lane").exists())
-        os.kill(pid, 0)
-        self.assertTrue((self.xdg / "mux-job/herdr/lint.json").exists())
-        self.assertFalse((self.xdg / "lane/lane-j/jobs").exists())
-        # Another lane's running job is no reason to refuse this one.
-        self.started("lane-k")
-        self.assertEqual(self.run_tool("close", "lane-k").returncode, 0)
-
-    def test_stop_jobs_stops_the_running_job_then_closes_and_keeps_its_evidence(self) -> None:
-        self.started()
-        pid = self.running("build")
-        result = self.run_tool("close", "lane-j", "--stop-jobs")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("stopped 1 running mux-job (build)", result.stdout)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(pid, 0)
+        self.assertIn("lane-j: pane w1:p2 closed and released; its mux-job left running: build (running ",
+                      result.stdout)
+        self.assertIn(", pnpm test; stop: MUX_BACKEND=herdr mux-job stop build)", result.stdout)
+        for other in ("old", "theirs", "lint"):
+            self.assertNotIn(f"{other} (", result.stdout)
         self.assertNotIn("lane-j", [p["label"] for p in self.panes()])
-        archived = self.xdg / "lane/lane-j/jobs/build"
-        self.assertTrue((archived / "build.json").exists())
-        self.assertFalse((self.xdg / "mux-job/herdr/build.json").exists())
-        self.assertIn("moved build (", result.stdout)
-        self.assertIn(str(archived), result.stdout)
-
-    def test_close_deletes_done_jobs_and_moves_the_others_whole_into_the_lane_directory(self) -> None:
-        self.started()
-        log = os.urandom(300_000) + b"\nlast line\n"
-        write_job(self.xdg, "ok", "lane-j", "done", log=b"fine\n")
-        write_job(self.xdg, "lint", "lane-j", "failed", log=log)
-        (self.xdg / "mux-job/herdr/lint.log.1").write_bytes(b"older half\n")
-        write_job(self.xdg, "halt", "lane-j", "stopped", backend="rex")
-        write_job(self.xdg, "other", "lane-z", "failed")  # another lane's evidence
-        write_job(self.xdg, "mine", None, "failed")  # the coordinator's own
-        result = self.run_tool("close", "lane-j")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        jobs = self.xdg / "lane/lane-j/jobs"
-        self.assertIn("pane w1:p2 closed and released; mux-jobs: removed 1 done (ok); moved ", result.stdout)
-        self.assertIn(f"lint (failed) to {jobs / 'lint'}", result.stdout)
-        self.assertIn(f"halt (stopped) to {jobs / 'halt'}", result.stdout)
-        for suffix in (".json", ".log", ".result"):
-            self.assertFalse((self.xdg / f"mux-job/herdr/ok{suffix}").exists(), suffix)
-            self.assertFalse((self.xdg / f"mux-job/herdr/lint{suffix}").exists(), suffix)
-        # Whole files, no truncation, the rotated part too; 0700 directories.
-        self.assertEqual((jobs / "lint/lint.log").read_bytes(), log)
-        self.assertEqual((jobs / "lint/lint.log.1").read_bytes(), b"older half\n")
-        self.assertEqual(json.loads((jobs / "lint/lint.json").read_text())["owner_lane"], "lane-j")
-        self.assertIn("RESULT: BLOCKED exit 1", (jobs / "lint/lint.result").read_text())
-        self.assertTrue((jobs / "halt/halt.json").exists())
-        for directory in (jobs, jobs / "lint", jobs / "halt"):
-            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700, directory)
-        self.assertTrue((self.xdg / "mux-job/herdr/other.json").exists())
-        self.assertTrue((self.xdg / "mux-job/herdr/mine.json").exists())
-        # Moved before the release: the lane directory's prune evidence comes after every file in it.
-        released = json.loads((self.xdg / "lane/lane-j.released").read_text())["released_at"]
-        self.assertTrue(all(path.lstat().st_mtime <= released for path in jobs.rglob("*")))
-        # A later lane of that name archiving a job of the same name keeps the first one.
-        self.started()
-        write_job(self.xdg, "lint", "lane-j", "gone")
-        self.assertIn(f"lint (gone) to {jobs / 'lint-2'}", self.run_tool("close", "lane-j").stdout)
-        self.assertEqual((jobs / "lint/lint.log").read_bytes(), log)
-
-    def test_close_leaves_a_finished_job_whose_keep_open_window_may_be_open(self) -> None:
-        self.started()
-        # mux-job cannot tell whether its tab is open (this fake server answers no `pane get`): kept as an open
-        # one is (LaneJobsUnitTests covers an answer of open and of closed).
-        write_job(self.xdg, "debug", "lane-j", "failed", keep_open=True, pane_id="w1:p1", tab_id="w1:t1")
-        result = self.run_tool("close", "lane-j")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("left debug (failed, its --keep-open window is open: mux-job clean debug)", result.stdout)
-        self.assertTrue((self.xdg / "mux-job/herdr/debug.json").exists())
-
-    def test_status_lists_each_lanes_jobs_and_one_footer_for_orphans(self) -> None:
-        self.started()
+        self.assertFalse((self.xdg / "lane/lane-j.lane").exists())
+        # The job runs on, and mux-job keeps every record; nothing is moved into the lane's directory.
+        os.kill(pid, 0)
+        for name in ("build", "old", "theirs", "lint"):
+            self.assertTrue((self.xdg / f"mux-job/herdr/{name}.json").exists(), name)
+        self.assertFalse((self.xdg / "lane/lane-j/jobs").exists())
+        # A lane with no running job of its own closes with no note.
         self.started("lane-k")
-        self.running("build")
-        write_job(self.xdg, "lint", "lane-j", "failed")
-        quiet = self.run_tool("status")
-        self.assertEqual(quiet.returncode, 0, quiet.stderr)
-        lines = quiet.stdout.splitlines()
-        jobs = [line for line in lines if line.startswith("  jobs: ")]
-        self.assertEqual(len(jobs), 1, quiet.stdout)  # lane-k has none: no line
-        self.assertRegex(jobs[0], r"^  jobs: build running \S+ \(pnpm test\); lint failed exit 1, 30\.0 s \(pytest\)$")
-        self.assertNotIn("orphaned", quiet.stdout)
-        rows = json.loads(self.run_tool("status", "--json").stdout)
-        mine = next(row for row in rows if row["lane"] == "lane-j")
-        self.assertEqual(sorted(job["name"] for job in mine["jobs"]), ["build", "lint"])
-        self.assertIsNone(next(row for row in rows if row["lane"] == "lane-k")["jobs"])
-        # Jobs whose lane is no longer open here: one footer warning, however many.
-        write_job(self.xdg, "old", "gone-lane", "failed")
-        write_job(self.xdg, "older", "gone-lane", "done")
-        loud = self.run_tool("status").stdout
-        footer = [line for line in loud.splitlines() if "orphaned" in line]
-        self.assertEqual(len(footer), 1, loud)
-        self.assertTrue(footer[0].startswith("warning: 2 orphaned mux-jobs whose lane is gone: "), footer[0])
-        self.assertIn("old (lane gone-lane, failed)", footer[0])
-        self.assertIn("mux-job clean <name>", footer[0])
+        other = self.run_tool("close", "lane-k")
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        self.assertNotIn("left running", other.stdout)
 
-
-class LaneJobsUnitTests(unittest.TestCase):
-    """lane_jobs' rules a fake Herdr server cannot drive: a --keep-open window mux-job says is open or closed,
-    the long-open footer, and the watch's passive Jobs note."""
-
-    def setUp(self) -> None:
-        self.tmp = temporary_directory("hl-")
-        self.addCleanup(self.tmp.cleanup)
-        self.xdg = Path(self.tmp.name)
-        patch = unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.xdg)})
-        patch.start()
-        self.addCleanup(patch.stop)
-        self.jobs = lane_module("lane_jobs")
-
-    def windows(self, open_: bool | None):
-        """mux-job status --json answering every asked job's window as `open_`."""
-        return unittest.mock.patch.object(self.jobs, "described", side_effect=lambda backend, names: {
-            name: {"name": name, "state": "failed", "window_open": open_} for name in names})
-
-    def test_archive_keeps_a_keep_open_job_while_its_window_is_open_and_moves_it_once_closed(self) -> None:
-        write_job(self.xdg, "debug", "lane-j", "failed", keep_open=True, pane_id="w1:p5")
-        with self.windows(True):
-            note = self.jobs.archive("lane-j")
-        self.assertIn("left debug (failed, its --keep-open window is open: mux-job clean debug)", note)
-        self.assertTrue((self.xdg / "mux-job/herdr/debug.json").exists())
-        with self.windows(False):
-            note = self.jobs.archive("lane-j")
-        self.assertIn("moved debug (failed) to ", note)
-        self.assertTrue((self.xdg / "lane/lane-j/jobs/debug/debug.json").exists())
-
-    def test_the_footer_flags_failure_windows_open_long_and_nothing_when_all_is_well(self) -> None:
-        self.assertEqual(self.jobs.footer(), [])
-        state = self.xdg / "lane"
-        state.mkdir()
-        (state / "lane-j.lane").write_text("{}")  # the owner lane is open: no orphan
-        write_job(self.xdg, "debug", "lane-j", "failed", keep_open=True, pane_id="w1:p5", ended_ago=5 * 3600)
-        write_job(self.xdg, "fresh", "lane-j", "failed", keep_open=True, pane_id="w1:p6", ended_ago=60)
-        write_job(self.xdg, "ok", "lane-j", "done", keep_open=True, pane_id="w1:p7", ended_ago=5 * 3600)
-        with self.windows(True):
-            footer = self.jobs.footer()
-        self.assertEqual(len(footer), 1)
-        self.assertTrue(footer[0].startswith("1 failure window left open: debug (failed 5h00m ago)"), footer[0])
-        with self.windows(False):
-            self.assertEqual(self.jobs.footer(), [])
-
-    def test_watch_adds_a_passive_jobs_note_for_the_lanes_it_told_about(self) -> None:
-        watching = lane_module("watching")
-        write_job(self.xdg, "lint", "lane-j", "failed")
-        watch = watching.Watch(["lane-j", "lane-r", "lane-q"], 5)
-        self.addCleanup(watch.held.close)
-        self.assertEqual(watch.jobs_note(), "")
-        watch.told = [("lane-j", "result", "idle", "lane-j: result"), ("lane-r", "settled", "idle", "lane-r: settled"),
-                      ("lane-q", "settled", "idle", "lane-q: settled")]
-        write_job(self.xdg, "build", "lane-r", "stopped")
-        self.assertEqual(watch.jobs_note(), "Jobs: lane-j: lint failed exit 1, 30.0 s (pytest) | "
-                                            "lane-r: build stopped exit 1, 30.0 s (pytest)")
-        text, _ = watch.ended([("lane-j", "lane-j: result")])
-        summary = text.split("\nSummary", 1)[1]
-        self.assertIn("\nJobs: lane-j: lint failed", summary)
-        self.assertLess(summary.index("Jobs:"), summary.index("Pending unacked:"))
 
 NO_AUTO_PRUNE = no_auto_prune()
 

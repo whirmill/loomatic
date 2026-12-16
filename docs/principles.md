@@ -473,8 +473,10 @@ routed through `wt` instead.
 - `contracts/common/worktrees.md`; "never raw git branch/switch/worktree", "One writer per worktree and per
   external system or app, across machines", "preserve unrelated edits and others' work" and "no `wt merge`
   cleanup" are invariants in `tests/repo/test_root_contracts.py`.
-- `lane start --wt-branch` refuses a second writer in the worktree of an active lane
-  (`tools/mux/lib/mux_lane/starting.py`).
+- `lane start --wt-branch` refuses a second writer in the worktree of an active lane or of a running `mux-job`, and
+  claims the resolved worktree until its record names it, local and forwarded starts alike
+  (`tools/mux/lib/mux_lane/starting.py`, `checkouts.py` `cwd_taken`); `forge_task.py finish` keeps a worktree a
+  running `mux-job` uses (`tools/forge/lib/forge/finishing.py` `remove_worktree`).
 
 ## 11. Owned, visible processes
 

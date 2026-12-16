@@ -1,6 +1,7 @@
 """Fakes of lanes on other machines (forwarding, #220): a Herdr that answers as this machine or as the saved
 machine box2 (FAKE_ON_PEER), an ssh that runs the command here as box2 would (its own state, config and home; none of
-the caller's pane or lane variables, as sshd forwards none), its login zsh and a logged-in claude.
+the caller's pane or lane variables, as sshd forwards none), its login zsh and a logged-in claude. FAKE_CREATE_DELAY:
+seconds each workspace or tab creation takes (a start held after its checks, for races).
 
 Moved from test_lane_machines.py (FAKE_HERDR, FAKE_CLAUDE) unchanged, for the suites that outlive it.
 """
@@ -31,6 +32,8 @@ def fail(code):
 gone = os.path.exists(session_file("gone"))
 pane = os.environ.get("FAKE_PANE", "w1:p2")
 cmd = " ".join(args[:2])
+if cmd in ("workspace create", "tab create") and os.environ.get("FAKE_CREATE_DELAY"):
+    import time; time.sleep(float(os.environ["FAKE_CREATE_DELAY"]))  # a start held after its checks
 if cmd == "machine list":
     saved = {"id": "abc", "label": "box2", "target": os.environ.get("FAKE_SAVED_TARGET", "me@box"), "enabled": True}
     if not os.environ.get("FAKE_NO_SAVED_SESSION"):

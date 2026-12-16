@@ -81,26 +81,6 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertNotIn("herdr pane close", done.stdout + done.stderr)
         self.assertTrue((self.lanes / "lane-l.lane").exists())
 
-    def test_close_refuses_while_the_lane_owns_a_running_job_and_stop_jobs_stops_it(self) -> None:
-        # lane_jobs is shared (test_lane_close's LaneJobsTests on Herdr): the same on a Rex lane's jobs.
-        import os
-        import signal
-        from test_lane_close import detached_sleep, write_job
-        self.start("lane-j")
-        pid = detached_sleep()
-        self.addCleanup(lambda: os.killpg(pid, signal.SIGKILL) if _alive(pid) else None)
-        write_job(self.state_home, "build", "lane-j", "running", backend="rex", pid=pid, summary="pnpm test")
-        refused = self.lane("close", "lane-j", MUX_JOB_STOP_S="2")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("lane-j: refused: it still owns 1 running mux-job: build (running ", refused.stdout)
-        self.assertTrue((self.lanes / "lane-j.lane").exists())
-        done = self.lane("close", "lane-j", "--stop-jobs", MUX_JOB_STOP_S="2")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("stopped 1 running mux-job (build)", done.stdout)
-        self.assertFalse(_alive(pid))
-        self.assertTrue((self.lanes / "lane-j/jobs/build/build.json").exists())
-        self.assertFalse((self.state_home / "mux-job/rex/build.json").exists())
-
     def test_close_refuses_a_working_lane(self) -> None:
         self.start("lane-k")
         result = self.tmp / "result.md"
@@ -185,9 +165,8 @@ class LaneRexCloseTest(LaneRexTestCase):
 
 
 class LaneRexJobsTest(LaneRexTestCase):
-    """A Rex lane's mux-jobs, as test_lane_close.py's LaneJobsTests checks a Herdr lane's: close refuses while
-    one runs, --stop-jobs stops it on its backend, the finished ones are removed (done) or moved whole into the
-    lane's directory before the release."""
+    """A Rex lane's mux-jobs, as test_lane_close.py's LaneCloseJobsTests checks a Herdr lane's: close lists the
+    running one with its stop command on its backend and leaves it running, its record mux-job's."""
 
     def running(self, name: str, lane: str = "lane-j") -> int:
         pid = detached_sleep()
@@ -200,42 +179,19 @@ class LaneRexJobsTest(LaneRexTestCase):
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pid, signal.SIGKILL)
 
-    def test_close_refuses_while_the_lane_owns_a_running_job_and_stop_jobs_stops_it(self) -> None:
+    def test_close_lists_its_running_job_with_the_rex_stop_command_and_leaves_it_running(self) -> None:
         record = self.start("lane-j")
         pid = self.running("build")
-        refused = self.lane("close", "lane-j")
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("lane-j: refused: it still owns 1 running mux-job: build (running ", refused.stdout)
-        self.assertIn("--stop-jobs", refused.stdout)
-        self.assertIn(record["pane_id"], self.rex_state()["blocks"])  # nothing touched
-        os.kill(pid, 0)
-        done = self.lane("close", "lane-j", "--stop-jobs", MUX_JOB_STOP_S="2")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("stopped 1 running mux-job (build)", done.stdout)
-        self.assertTrue(self.wait_until(lambda: not self.alive(pid)), "the job's group outlived --stop-jobs")
-        self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
-        archived = self.lanes / "lane-j/jobs/build"
-        self.assertTrue((archived / "build.json").exists())
-        self.assertFalse((self.state_home / "mux-job/rex/build.json").exists())
-        self.assertIn("moved build (", done.stdout)
-
-    def test_close_removes_done_jobs_and_moves_the_others_into_the_lane_directory(self) -> None:
-        self.start("lane-j")
-        write_job(self.state_home, "ok", "lane-j", "done", backend="rex", log=b"fine\n")
-        write_job(self.state_home, "lint", "lane-j", "failed", backend="rex", log=b"boom\n")
-        write_job(self.state_home, "other", "lane-z", "failed", backend="rex")  # another lane's evidence
+        write_job(self.state_home, "lint", "lane-j", "failed", backend="rex")
         done = self.lane("close", "lane-j")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        jobs = self.lanes / "lane-j/jobs"
-        self.assertIn("closed and released; mux-jobs: removed 1 done (ok); moved ", done.stdout)
-        self.assertIn(f"lint (failed) to {jobs / 'lint'}", done.stdout)
-        for suffix in (".json", ".log", ".result"):
-            self.assertFalse((self.state_home / f"mux-job/rex/ok{suffix}").exists(), suffix)
-            self.assertFalse((self.state_home / f"mux-job/rex/lint{suffix}").exists(), suffix)
-        self.assertEqual((jobs / "lint/lint.log").read_bytes(), b"boom\n")
-        self.assertTrue((self.state_home / "mux-job/rex/other.json").exists())
-        released = json.loads((self.lanes / "lane-j.released").read_text())["released_at"]
-        self.assertTrue(all(path.lstat().st_mtime <= released for path in jobs.rglob("*")))
+        self.assertIn("closed and released; its mux-job left running: build (running ", done.stdout)
+        self.assertIn(", pnpm test; stop: MUX_BACKEND=rex mux-job stop build)", done.stdout)
+        self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
+        self.assertTrue(self.alive(pid))
+        for name in ("build", "lint"):
+            self.assertTrue((self.state_home / f"mux-job/rex/{name}.json").exists(), name)
+        self.assertFalse((self.lanes / "lane-j/jobs").exists())
 
     @staticmethod
     def alive(pid: int) -> bool:

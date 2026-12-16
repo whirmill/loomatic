@@ -240,6 +240,26 @@ def lane_claim(lane: str) -> Iterator[bool]:
         os.close(fd)
 
 
+@contextlib.contextmanager
+def cwd_claim(cwd: str) -> Iterator[bool]:
+    """Nonblocking per-worktree start ownership, as lane_claim is per name: one lock per canonical path
+    (realpath), held by a writer's start from its one-writer check until its record names the cwd, so two starts
+    of other names into one worktree (local, or forwarded here) cannot both pass the check."""
+    directory = state_dir() / ".claims"
+    directory.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.path.realpath(cwd).encode()).hexdigest()[:32]
+    fd = os.open(directory / f"cwd-{key}.lock", os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(fd)
+
+
 def start_record(lane: str) -> dict | None:
     """None means absent; an empty/unreadable start record still reserves the name."""
     try:
