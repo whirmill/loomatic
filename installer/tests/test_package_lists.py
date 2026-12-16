@@ -1075,6 +1075,16 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual("Homebrew has rex-app@snapshot" in output, run == "snapshot", output[-3000:])
                 self.assertTrue({"git", "rex", "zsh"} <= set(self.record()["components"]))
 
+    def test_macos_without_homebrew_stops_before_the_rex_app_cask_naming_brew_sh(self) -> None:
+        # Rex.app's cask is a Brewfile line now (row 41): a Mac without Homebrew stops the explicit install, naming
+        # https://brew.sh, before any configuration is written (the former cask dependency warned and went on).
+        (self.bin / "brew").unlink()
+        code, output = self.install(self.macos(), "rex")
+        self.assertEqual(code, 1, output[-3000:])
+        self.assertIn("bootstrap error: Homebrew is missing and the selection needs rex-app from the installer's "
+                      "Brewfile: install Homebrew (https://brew.sh", output)
+        self.assertFalse((self.home / ".config/rex/init.lua").exists())
+
     def test_a_former_archive_link_moves_to_the_backup(self) -> None:
         former = self.home / ".local/share/lazydocker/0.25.2/lazydocker"
         former.parent.mkdir(parents=True)
