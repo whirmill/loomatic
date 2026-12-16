@@ -2,9 +2,10 @@
 state home, a pid's and an flock's liveness), the IO helpers (a file's last lines, a whole write), the SSH runner to a
 saved machine (ssh_argv, ssh_run), a remote's `host/owner/repo` key, the Rex notices of lane commands and mux-job waits
 (OSC 9 on the caller's terminal), a wait's asynchronous-list check and detach (async_list, detach), the file watcher
-(FileWatcher), the exit-69 placeholder for an unimplemented combination (not_implemented), and the two backends as the
-code knows them (the end of this file): their capabilities (Capability, CAPABILITIES, require_capability: docs/mux.md's
-table) and each tool's seams (SEAMS, seam_env).
+(FileWatcher), the exit-69 placeholder for an unimplemented combination (not_implemented), the two backends as the
+code knows them: their capabilities (Capability, CAPABILITIES, require_capability: docs/mux.md's table) and each
+tool's seams (SEAMS, seam_env), and the machine registry's records (Host, HostListing, host_listing_json: the end of
+this file, for `mux hosts` and its per-backend listers).
 
 Imported by the lane engine (mux_lane), mux-job, mux-service, the laneguard plugin, mux_heavy (which lane-heavy
 runs), the notifier (mux_notify), the lane session hook (lane_session) and herdr_shared (which re-exports these names
@@ -1058,3 +1059,67 @@ def seam_env(tool: str, backend: str, bin_dir: str | os.PathLike[str], env: Mapp
         for name in spec.cli_env:
             base[name] = os.path.join(directory, spec.cli)
     return base
+
+
+# The machine registry -----------------------------------------------------------------------------------------
+# `mux hosts` (mux_dispatch/hosts.py) lists every backend's saved machines through one lister per backend
+# (mux_rex/hosts.py, mux_herdr/hosts.py: list_hosts(env, timeout) -> HostListing). A lister never connects to a
+# machine and never starts a server. docs/mux.md, Machine registry, documents the JSON these become.
+
+HOST_KINDS = {"rex": "Rex host", "herdr": "Herdr machine"}  # one saved machine of each backend, in messages
+
+
+@dataclass(frozen=True)
+class Host:
+    """One saved machine of one backend: its name (the backend's label), the backend's own key for it (`id`, None
+    without one), whether it is enabled there, and the SSH target that drives it (None, with the reason in
+    `unusable`, when it has none)."""
+
+    backend: str
+    name: str
+    id: str | None
+    enabled: bool
+    ssh_target: str | None
+    unusable: str | None = None
+
+
+@dataclass(frozen=True)
+class HostListing:
+    """One backend's listing: `command` (as messages name it), `status` "listed", "missing" (its CLI is not
+    installed: `error` says how it was looked for) or "failed" (`error` says why), and the hosts it listed."""
+
+    backend: str
+    command: str
+    status: str
+    error: str | None = None
+    hosts: tuple[Host, ...] = ()
+
+
+def host_listing_json(argv: list[str], backend: str, command: str, timeout: float, env: Mapping[str, str], *,
+                      missing_status: int | None = None) -> tuple[Any, HostListing | None]:
+    """(the parsed JSON stdout of a listing command, None), or (None, the HostListing of its failure). Bounded at
+    `timeout` seconds, stdin closed; `missing_status`: an exit status that means the CLI is not really installed
+    (the managed rex shim without Rex.app exits 127). Empty output is no rows."""
+    kind = HOST_KINDS[backend]
+    try:
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                                env=dict(env))
+    except FileNotFoundError:
+        return None, HostListing(backend, command, "missing", f"{argv[0]} not found")
+    except subprocess.TimeoutExpired:
+        return None, HostListing(backend, command, "failed",
+                                 f"cannot list the saved {kind}s: {command} timed out after {timeout:g} s")
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, HostListing(backend, command, "failed", f"cannot list the saved {kind}s: {error}")
+    if missing_status is not None and result.returncode == missing_status:
+        return None, HostListing(backend, command, "missing", f"{argv[0]} exited {missing_status} (not installed)")
+    detail = " ".join(result.stderr.split())[:200]
+    if result.returncode != 0:
+        return None, HostListing(backend, command, "failed",
+                                 f"{command} failed: {detail or f'exit {result.returncode}'}")
+    if not result.stdout.strip():
+        return None, None
+    try:
+        return json.loads(result.stdout), None
+    except ValueError:
+        return None, HostListing(backend, command, "failed", f"{command} failed: its output is not JSON")

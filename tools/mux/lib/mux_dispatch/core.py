@@ -4,7 +4,8 @@
 `mux-service` and `mux-job` are the neutral names of `herdr-layout`, `herdr-service` and `herdr-job`: on the Herdr
 backend they exec the Herdr tool unchanged, with the environment unchanged (both read the neutral MUX_SERVICE_*,
 MUX_JOB_* and MUX_CALL_S names); on the Rex backend they call `main(argv)` of the tool's `mux_rex` module; while that module is missing, they exit 69 and
-say so. `mux backend` reports the choice and its source; `mux backend set rex|herdr` records this machine's choice.
+say so. `mux backend` reports the choice and its source; `mux backend set rex|herdr` records this machine's choice;
+`mux hosts` lists every backend's saved machines (hosts.py).
 
 There is no built-in backend. Without a choice (no MUX_BACKEND, no Rex or Herdr session, no
 `backend` in this machine's config.toml), a command that creates something (`lane start`, `mux-job run`,
@@ -84,6 +85,7 @@ RECORD_COMMANDS: dict[str, dict[str, tuple[frozenset[str], bool]]] = {
 
 USAGE = """usage: mux backend [--json]
        mux backend set rex|herdr
+       mux hosts [--json] [--timeout SECONDS]
        mux notify on|off|status|test
 
 Subcommands:
@@ -96,6 +98,9 @@ Subcommands:
                             run on their records' backend.
   backend set rex|herdr     Record this machine's choice in that config.toml (atomic; other keys and comments
                             are kept). It applies outside a Rex or Herdr session: inside one, the session decides.
+  hosts [--json]            List the saved machines of every backend (Rex hosts, Herdr machines) without
+                            connecting to any; needs no backend choice (docs/mux.md, Machine registry;
+                            `mux hosts --help`).
   notify on|off|status|test Forward root-session questions to an ntfy server (off by default; never from a
                             lane; docs/notify.md; `mux notify --help`)."""
 
@@ -382,6 +387,9 @@ def mux_command(argv: list[str], env: Mapping[str, str]) -> int:
     if argv in (["-h"], ["--help"]):
         print(USAGE)
         return 0
+    if argv and argv[0] == "hosts":
+        from mux_dispatch import hosts  # imported here: it imports this module
+        return hosts.command(argv[1:], env)
     if argv and argv[0] == "notify":
         import mux_notify  # mux/lib (or ~/.local/lib/mux), on sys.path through the launcher
         return mux_notify.command(argv[1:])
