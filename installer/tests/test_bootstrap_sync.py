@@ -296,8 +296,10 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
         manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
         full = set(manifest["aliases"]["dependencies"]["full"])
-        # full also named herdr, now the herdr component's.
-        cases = {"kubectl": (["kubernetes-azure"], set()), "full": (["herdr", "toolkit"], full)}
+        # The carriers and their kinds: full also named herdr, now the herdr component's, and its editor toolchain moved
+        # to the nvim component, both sync ones.
+        cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
+                 "full": ({"herdr": "sync", "nvim": "sync", "toolkit": "dependencies"}, full)}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             for name, (carriers, members) in cases.items():
@@ -315,13 +317,12 @@ exec(code, {'__name__': '__main__', '__file__': script})
                         self.assertIn(f"[bootstrap] Deprecated: --dependencies: {name!r} ", errors.getvalue())
                         if output_format == "json":
                             report = json.loads(output.getvalue())
-                            self.assertEqual(list(report["components"]), carriers)
+                            self.assertEqual(list(report["components"]), list(carriers))
                             self.assertEqual({dep for dep, config in report["dependencies"].items()
                                               if config["selected"]}, members)
                         else:
                             text = output.getvalue()
-                            for carrier in carriers:
-                                kind = manifest["components"][carrier]["kind"]
+                            for carrier, kind in carriers.items():
                                 self.assertIn(f"\n  {carrier} [{kind}]: ", text)
                             for member in members:
                                 self.assertRegex(text, rf"\n  {re.escape(member)}( = [^ ]+| >= [^ ]+)? \(selected")

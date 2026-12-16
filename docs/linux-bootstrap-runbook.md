@@ -11,9 +11,10 @@ change made there.
 1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
    version again: the minimal defaults (`git`, `zsh`, `herdr` and the pinned `rex`
    server binary, [Rex server](#rex-server-linux-only)) and what the harnesses bring (the
-   `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds Neovim
-   `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`, archive tools, language servers, `stylua`,
-   `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
+   `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds, from the package
+   lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
+   Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
+   tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
    package lists) and `full` (every former default) are opt-in too.
 2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
    official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
@@ -32,9 +33,11 @@ change made there.
 
 Fallbacks when packages are missing or too old:
 
-- Neovim older than `0.12`: the immutable official `v0.12.6` archive for x86_64 or
-  arm64, SHA-256 verified, linked from `~/.local/bin/nvim`. The distro package is
-  kept; an existing conflicting `~/.local/bin/nvim` must be moved manually.
+- Neovim and the tree-sitter CLI have no fallback any more (F9): they are the distro packages `neovim` and
+  `tree-sitter-cli`; where a distribution lacks them or ships them too old, [apt and dnf
+  hosts](bootstrap.md#apt-and-dnf-hosts) names their mise equivalents. A `~/.local/bin/nvim` or
+  `~/.local/bin/tree-sitter` an earlier install linked from `~/.local/share/neovim` or `~/.local/share/tree-sitter`
+  still shadows the distro package: remove the link and that directory by hand.
 - herdr, Claude Code (glibc), Codex (musl `codex-package`), agy and Worktrunk are
   not fallbacks: they always come from their pinned official x86_64/ARM64
   artifacts, and Pi from its pinned npm package under `~/.local`, as on macOS
@@ -148,8 +151,8 @@ SKIP_PACKAGE_INSTALL=1 python3 installer/sync.py install --yes
 
 An unattended sync (the post-merge one `forge-task finish` runs over SSH, or one
 in a `mux-job`) cannot type the sudo password: unless sudo is passwordless (or it
-runs as root), it skips the apt, dnf, pacman and yay installs, except that neovim and
-gh get their verified user-local fallback in `~/.local`, syncs everything else and
+runs as root), it skips the apt, dnf, pacman and yay installs, except that
+gh gets its verified user-local fallback in `~/.local`, syncs everything else and
 exits 75 with a `PENDING` line naming the packages; run `python3 installer/sync.py install --yes` in a terminal on this
 machine to install them ([Install behavior](bootstrap.md#install-behavior)).
 
@@ -170,9 +173,8 @@ See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
 ## Neovim only
 
 ```sh
-python3 installer/sync.py deps install --dependencies nvim --yes
 python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/sync.py doctor --components nvim
 python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 

@@ -16,8 +16,9 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    `--components` adds them.
 2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`, `herdr`) and what the
    harnesses bring (the `agent-search`, `agent-shell` and `agent-checks` tools; `yamllint` is an exact uv tool
-   pin, never Homebrew). The `nvim` component adds Neovim `0.12+`, tree-sitter CLI `0.26.1+`, the language
-   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
+   pin, never Homebrew). The `nvim` component adds, from the package lists (`brew bundle` with
+   `installer/Brewfile.optional`), Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), `make`, archive
+   tools, `curl`, the language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
    lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
    with `--prefix` when npm's global prefix is Homebrew's, so they never write
@@ -66,9 +67,8 @@ python3 ./installer/sync.py install --yes --skip-dependency-install   # files on
 Neovim only:
 
 ```sh
-python3 installer/sync.py deps install --dependencies nvim --yes
 python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/sync.py doctor --components nvim
 python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 

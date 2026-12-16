@@ -352,27 +352,22 @@ class UnattendedSudoTests(unittest.TestCase):
                 self.fail(f"gh package failure did not fall back to Linux gh-release: {error}")
         self.assertTrue((self.home / ".local/bin/gh").is_file(), "gh fallback binary was not installed into ~/.local/bin/gh")
 
-    def test_unattended_linux_uses_no_sudo_fallback_for_neovim_and_gh(self) -> None:
-        # Regression (carbon-b F15): on unattended Linux without passwordless sudo, dependencies that
-        # declare a verified no-sudo user-local Linux fallback (neovim -> linux-upstream, gh -> gh-release)
-        # must run that fallback instead of deferring to pending_sudo.
+    def test_unattended_linux_uses_no_sudo_fallback_for_gh(self) -> None:
+        # Regression (carbon-b F15): on unattended Linux without passwordless sudo, a dependency that declares a
+        # verified no-sudo user-local Linux fallback (gh -> gh-release) must run that fallback instead of deferring to
+        # pending_sudo. (neovim's linux-upstream fallback retired with its move to the package lists, F9.)
         real_manifest = load_manifest(REPO / "installer/manifest.toml")
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=real_manifest, dry_run=False)
         app.platform = linux()
-        nvim_bin_path = app.value_for_host(
-            real_manifest["dependencies"]["neovim"]["installers"]["linux-upstream"]["binary_paths"],
-            description="archive binary path",
-        )
-        nvim_archive = self._tar_gz_bytes({nvim_bin_path: b"#!/bin/sh\necho 'NVIM v0.12.6'\n"})
         gh_archive = self._tar_gz_bytes({"gh_2.105.0_linux/bin/gh": b"#!/bin/sh\necho 'gh version 2.105.0'\n"})
 
         def fake_fetch(url: str, *, sha256: str) -> bytes:
-            return nvim_archive if "neovim" in url else gh_archive
+            return gh_archive
 
         real_which = shutil.which
 
         def fake_which(cmd: str, *args: Any, **kwargs: Any) -> str | None:
-            if cmd in ("nvim", "gh"):
+            if cmd == "gh":
                 return None
             return real_which(cmd, *args, **kwargs)
 
@@ -380,12 +375,9 @@ class UnattendedSudoTests(unittest.TestCase):
                 mock.patch("shutil.which", side_effect=fake_which), \
                 mock.patch.object(bootstrap_downloads, "fetch", side_effect=fake_fetch), \
                 contextlib.redirect_stdout(io.StringIO()):
-            app.install_dependency("neovim")
             app.install_dependency("gh")
 
-        self.assertNotIn("neovim", app.pending_sudo, "neovim was deferred to pending_sudo instead of using linux-upstream fallback")
         self.assertNotIn("gh", app.pending_sudo, "gh was deferred to pending_sudo instead of using gh-release fallback")
-        self.assertTrue((self.home / ".local/bin/nvim").exists(), "neovim fallback link was not installed")
         self.assertTrue((self.home / ".local/bin/gh").is_file(), "gh fallback binary was not installed")
 
 

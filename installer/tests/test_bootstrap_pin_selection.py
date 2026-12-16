@@ -263,7 +263,7 @@ class PinSelectionTests(unittest.TestCase):
         code, synced, deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        self.assertIn("neovim", deps)
+        self.assertIn("ripgrep", deps)  # nvim's (neovim itself comes from the package lists)
         self.assertNotIn("claude-code", deps)
 
     def test_overlay_selection_adds_on_top_of_pinned_selection(self) -> None:

@@ -169,7 +169,7 @@ finish` post-merge sync over SSH, a `mux-job`, a script) only when `sudo -n true
 succeeds (passwordless sudo); the bootstrap never passes a password. As root
 (a container) they run without sudo. pacman and yay refresh with a full upgrade
 (`-Syu`): Arch supports no partial upgrade. A dependency with a verified
-user-local Linux fallback (`neovim`'s upstream archive, `gh`'s release binary in
+user-local Linux fallback (`gh`'s release binary in
 `~/.local/bin`) installs that instead when its package step needs sudo the run
 cannot use, or when its package manager fails. Otherwise the steps
 are skipped, with the dependencies that require them, and the rest of the install
@@ -633,7 +633,7 @@ overlay's `[selection]` or `--components`.
 
 | Component | Source | Installs to |
 |---|---|---|
-| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies: the Neovim toolchain (`neovim tree-sitter c-compiler make unzip tar curl ripgrep fd`), `ruff` and `nvm`; `lazygit`, the default language servers and StyLua from the package lists ([Language servers](#language-servers)) |
+| `nvim` | `dotfiles/nvim/` | `~/.config/nvim`, and its dependencies `ripgrep fd uv nvm`; from the package lists ([Package sources](#package-sources)), the Neovim toolchain (Neovim, the tree-sitter CLI, the C compiler, `make unzip tar curl`), `lazygit`, the default language servers, StyLua and `ruff` ([Language servers](#language-servers)) |
 | `ssh` | `dotfiles/ssh/` | `~/.ssh/config` |
 
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
@@ -684,14 +684,15 @@ default `rex` component the pinned Rex server and CLI binary, so a Linux machine
 [package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
-- the `nvim` component brings the editor's toolchain, `ruff` and, from the package lists, `lazygit`, the default
-  language servers and StyLua ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
+- the `nvim` component brings, from the package lists, the editor's toolchain, `lazygit`, the default language
+  servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
-- the `full` alias is every former default still a dependency (the `base` toolchain `git zsh curl neovim tree-sitter
-  c-compiler make unzip tar ripgrep fd fzf jq timeout nvm gh`, `yamllint`, the `agent-shell` tools and `ruff`)
-  plus `playwright-cli`, which otherwise comes with the opt-in `browser-debug` component; naming `full` (or `base`)
-  also selects the `herdr` and `toolkit` components ([Retired dependency names](#retired-dependency-names));
+- the `full` alias is every former default still a dependency (the `base` set `git zsh curl ripgrep fd fzf jq timeout
+  nvm gh`, `yamllint` and the `agent-shell` tools) plus `playwright-cli`, which otherwise comes with the opt-in
+  `browser-debug` component; naming `full` (or `base`) also selects the `herdr`, `nvim` and `toolkit` components, which
+  carry its former Herdr TUI, editor toolchain, `ruff` and people tools
+  ([Retired dependency names](#retired-dependency-names));
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
@@ -733,15 +734,15 @@ manager. Notable install paths:
   the Homebrew copy (the version directory is left for manual removal). The
   archive `ast-grep` is linked without its `sg` alias, which collides with the
   Linux `sg` command; Homebrew links `sg` on macOS, where nothing collides.
-- `ruff` is an exact pin, never Homebrew: `uv tool install ruff==<pin>` on
-  Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and
-  linked from `~/.local/bin/ruff`; only that managed copy satisfies the pin
-  (`bootstrap.py pins --dependencies ruff` reports a newer release). The
+- `ruff` comes with the `nvim` component from `installer/uv-tools.toml` (row 71): `uv tool install ruff==0.17.7` on
+  Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and linked from `~/.local/bin/ruff`. The
   bootstrap installs the CLI only and configures no project for it.
 - `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) is an exact
-  uv tool like `ruff` (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
-- The `nvim` alias guarantees Neovim `0.12+` and tree-sitter CLI `0.26.1+`; on
-  Linux an older distro Neovim is shadowed by a checksum-verified `0.12.6` archive.
+  uv tool (`--exclude-newer 2026-01-14T00:00:00Z`), linked from `~/.local/bin/yamllint`.
+- The `nvim` component's Neovim and tree-sitter CLI are unpinned (rows 23 and 24: `Brewfile.optional`, the distro);
+  the Neovim config's health check and `setup_nvim.py` require Neovim `0.12+` and tree-sitter CLI `0.26.1+`. The
+  checksum-verified Linux archive fallbacks retired (F9): where the distribution ships older ones, see [apt and dnf
+  hosts](#apt-and-dnf-hosts).
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
   pinned npm package); without a usable package, `gh` installs its pinned,
@@ -760,7 +761,7 @@ on the `node` on `PATH` (nvm's, which `nvim` and `lsp-extra` bring, until Node m
 | Neovim server(s) | Source and pin | Selection |
 |---|---|---|
 | `basedpyright` (types, hover) | mise `npm:basedpyright` 1.39.9 | `nvim` |
-| `ruff` (lint, format, imports) | uv tool `ruff==0.17.7` (a dependency) | `nvim` |
+| `ruff` (lint, format, imports) | uv `ruff==0.17.7` (`installer/uv-tools.toml`) | `nvim` |
 | `lua_ls` | `Brewfile.optional` / distro `lua-language-server` | `nvim` |
 | `marksman` | `Brewfile.optional` / distro `marksman` | `nvim` |
 | `ts_ls` | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | `nvim` |
@@ -851,11 +852,11 @@ naming the new spelling, for example:
 ```
 
 A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `herdr` and `toolkit` components); its line says that part moved and to keep the
+their remaining dependencies and the `herdr`, `nvim` and `toolkit` components); its line says that part moved and to keep the
 alias:
 
 ```text
-[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components herdr, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name herdr, toolkit in --components too and keep 'full' for its remaining members
+[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
 ```
 
 Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
@@ -869,11 +870,12 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | Former name | Now selects |
 |---|---|
 | `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
-| `full`, `base` (still aliases) | their remaining members and the `herdr` and `toolkit` components |
+| `full`, `base` (still aliases) | their remaining members and the `herdr`, `nvim` and `toolkit` components |
 | `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
 | `kubernetes-azure`, `kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `azure-cli` | the `kubernetes-azure` component |
 | `az-log-analytics` | nothing: a manual step ([az-log-analytics](#az-log-analytics)) |
 | `lsp`, `lsp-markdown`, `lsp-web`, `lsp-js-ts`, `lsp-lua`, `lsp-python`, `lsp-bash`, `lsp-docker`, `lsp-compose`, `lsp-yaml`, `lsp-toml`, `stylua` | the `nvim` component |
+| `nvim` (the former alias), `neovim`, `tree-sitter`, `c-compiler`, `make`, `unzip`, `tar`, `ruff` | the `nvim` component |
 | `lsp-extra`, `lsp-go`, `lsp-terraform`, `lsp-sql`, `lsp-tailwind` | the `lsp-extra` component |
 | `lsp-rust` | nothing: a manual step ([Language servers](#language-servers)) |
 | `claude-code`, `codex-cli`, `antigravity-cli` | the `claude`, `codex` and `antigravity` components (default harnesses whose CLIs come from `installer/mise.toml`) |
@@ -998,9 +1000,11 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin), rows 10-17 (the
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
-`toolkit` component and the opt-in tools; lazygit for `nvim` too), and the Rex and Herdr binaries, rows 2, 3, 40
+`toolkit` component and the opt-in tools; lazygit for `nvim` too), the Rex and Herdr binaries, rows 2, 3, 40
 and 42 (the Herdr TUI with the `herdr` component, the Rex Linux server with the `rex` component, the Herdr app cask
-with `herdr-app`; row 3, herdr-core on Linux, became a manual step). Until each other 8a pull request moves its group,
+with `herdr-app`; row 3, herdr-core on Linux, became a manual step), and the editor tooling, rows 22-28 and 71 (with
+the `nvim` component; row 25 on macOS, the Xcode Command Line Tools, a manual step; the `curl` dependency stays while
+nvm requires it). Until each other 8a pull request moves its group,
 `installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
 (codex-cli, claude-code, antigravity-cli), moved too; Pi and playwright-cli (rows 18 and 19) move with Node. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and

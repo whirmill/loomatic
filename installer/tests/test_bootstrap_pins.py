@@ -21,17 +21,18 @@ MANIFEST_PATH = REPO_ROOT / "installer/manifest.toml"
 EXPECTED_SOURCES = {
     "pi-coding-agent": ("npm", "@earendil-works/pi-coding-agent"),
     "worktrunk": ("github", "max-sixty/worktrunk"),
-    "ruff": ("pypi", "ruff"),
     "yamllint": ("pypi", "yamllint"),
 }
-# Two pins the manifest no longer has since the harness CLIs moved to installer/mise.toml (#171), kept as examples of
-# the report's other cases: a GitHub release behind upstream (a rust-v tag, as Codex's) and a vendor archive with no
-# release index (as agy's), whose reason is reported.
+# Pins the manifest no longer has since the harness CLIs, herdr and ruff moved to the package lists (#171), kept as
+# examples of the report's other cases: a GitHub release behind upstream (a rust-v tag, as Codex's), a vendor archive
+# with no release index (as agy's), whose reason is reported, and a GitHub release whose answer is not JSON.
 EXAMPLES = {
     "example-github": {"pinned_version": "0.177.1", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://github.com/example/tool/releases/download/rust-v0.177.1/tool-linux-x64.tar.gz"}}}},
     "example-vendor": {"pinned_version": "1.5.28", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://storage.example.test/tool/1.5.28/tool_linux_x64.tar.gz"}}}},
+    "example-json": {"pinned_version": "0.9.5", "installers": {"default": {"method": "archive-release", "urls": {
+        "linux-x64": "https://github.com/example/json/releases/download/v0.9.5/json-linux-x86_64"}}}},
 }
 
 
@@ -73,14 +74,14 @@ class FakeHTTP:
 def fixtures(manifest: dict[str, object]) -> dict[str, object]:
     """Upstream answers: some pins current, some behind, one ahead, some malformed (a rate limit: rate_limited)."""
     deps = with_examples(manifest)["dependencies"]  # type: ignore[index]
-    names = [*EXPECTED_SOURCES, "example-github"]
+    names = [*EXPECTED_SOURCES, "example-github", "example-json"]
     pin = {name: deps[name]["pinned_version"] for name in names}  # type: ignore[index]
     url = {name: upstream_source(name, deps[name]).url for name in names}  # type: ignore[index]
     return {
         url["example-github"]: {"tag_name": "rust-v999.0.0"},
         url["pi-coding-agent"]: {"latest": "0.0.1", "stable": pin["pi-coding-agent"]},
+        url["example-json"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
-        url["ruff"]: b"not json",
         url["yamllint"]: {"info": {"version": "999.0.0"}},
     }
 
@@ -135,13 +136,13 @@ class BootstrapPinsTests(unittest.TestCase):
         fake = FakeHTTP(fixtures(manifest))
         with patch.object(bootstrap_pins.urllib.request, "urlopen", side_effect=AssertionError("network used")):
             reports = {report.name: report for report in build_report(manifest, opener=fake)}
-        ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) + 1, f"requests: {fake.calls}")
-        expected = {"example-github": "behind", "example-vendor": "unknown",
-                    "pi-coding-agent": "ahead", "worktrunk": "unknown", "ruff": "unknown", "yamllint": "behind"}
+        ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) + 2, f"requests: {fake.calls}")
+        expected = {"example-github": "behind", "example-vendor": "unknown", "example-json": "unknown",
+                    "pi-coding-agent": "ahead", "worktrunk": "unknown", "yamllint": "behind"}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
         ensure(reports["example-github"].latest == "999.0.0" and reports["yamllint"].latest == "999.0.0", "latest")
-        ensure("JSONDecodeError" in str(reports["ruff"].error), f"bad json: {reports['ruff'].error}")
+        ensure("JSONDecodeError" in str(reports["example-json"].error), f"bad json: {reports['example-json'].error}")
         ensure("tag_name" in str(reports["worktrunk"].error), f"missing field: {reports['worktrunk'].error}")
         ensure("no upstream release source" in str(reports["example-vendor"].error), "vendor reason")
         # Cutoffs are shown exactly as the manifest has them, never moved.
@@ -149,8 +150,6 @@ class BootstrapPinsTests(unittest.TestCase):
         pi = manifest["dependencies"]["pi-coding-agent"]["installers"]["default"]["before"]
         ensure(reports["yamllint"].cutoff == {"flag": "uv --exclude-newer", "value": yamllint}, "uv cutoff")
         ensure(reports["pi-coding-agent"].cutoff == {"flag": "npm --before", "value": pi}, "npm cutoff")
-        ruff = manifest["dependencies"]["ruff"]["installers"]["default"]["exclude_newer"]
-        ensure(reports["ruff"].cutoff == {"flag": "uv --exclude-newer", "value": ruff}, "ruff uv cutoff")
         ensure(reports["example-github"].cutoff is None, "no cutoff for archives")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
@@ -184,12 +183,12 @@ class BootstrapPinsTests(unittest.TestCase):
             "kind": "npm", "ident": "@earendil-works/pi-coding-agent",
             "url": "https://registry.npmjs.org/-/package/@earendil-works%2Fpi-coding-agent/dist-tags"},
                f"source: {pins['pi-coding-agent']['source']}")
-        code, output = run_cli(["pins", "--dependencies", "ruff,yamllint"], FakeHTTP(fixtures(manifest)))
+        code, output = run_cli(["pins", "--dependencies", "worktrunk,yamllint"], FakeHTTP(fixtures(manifest)))
         lines = output.splitlines()
         ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
-        ensure([line.split()[0] for line in lines[1:3]] == ["ruff", "yamllint"], output)
+        ensure([line.split()[0] for line in lines[1:3]] == ["worktrunk", "yamllint"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
-        ensure(code == 0 and "0 of 4 pins behind upstream" in output and "network error" in output, output)
+        ensure(code == 0 and "0 of 3 pins behind upstream" in output and "network error" in output, output)
 
 
 if __name__ == "__main__":
