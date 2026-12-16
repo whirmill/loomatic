@@ -152,8 +152,13 @@ def remote_main(argv: list[str]) -> int:
                         path.unlink()
                     except OSError as error:
                         raise LaneError(f"cannot remove the pause marker {path}: {error}; remove it by hand") from None
-        except FileNotFoundError:  # no state directory here: nothing was paused
-            marker = None
+        except FileNotFoundError:
+            if os.path.lexists(path.parent.parent):  # the state directory is there but unusable: never "not paused"
+                raise LaneError(f"cannot read the lane state directory {path.parent.parent}; fix it by hand") from None
+            marker = None  # no state directory here: nothing was paused
+        except OSError as error:
+            raise LaneError(f"cannot read the lane state directory {path.parent.parent}: {error}; "
+                            "fix it by hand") from None
         print(f"resumed: {describe(marker)} (lifted)" if marker is not None
               else "remote starts were not paused on this machine")
         return 0

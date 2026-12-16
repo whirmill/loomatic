@@ -26,6 +26,7 @@ import contextlib
 import hashlib
 import io
 import json
+import errno
 import os
 import shutil
 import signal
@@ -632,6 +633,19 @@ class RemotePauseTests(ForwardTestCase):
             self.assertIsNone(json.loads(self.run_tool("remote", "status", "--json").stdout))
         self.start()
 
+    def test_resume_on_an_unusable_state_directory_fails_and_never_says_not_paused(self) -> None:
+        """The lane state directory itself a file: resume cannot tell whether a pause holds, so it fails (exit 1, no
+        traceback) instead of answering "not paused"."""
+        if self.lanes.exists():
+            shutil.rmtree(self.lanes)
+        self.lanes.parent.mkdir(parents=True, exist_ok=True)
+        self.lanes.write_text("not a directory\n", encoding="utf-8")
+        resumed = self.run_tool("remote", "resume")
+        self.assertEqual(resumed.returncode, 1, resumed.stdout + resumed.stderr)
+        self.assertNotIn("Traceback", resumed.stderr)
+        self.assertNotIn("were not paused", resumed.stdout)
+        self.assertIn(f"cannot read the lane state directory {self.lanes}", resumed.stderr)
+
     def test_resume_lifts_a_marker_it_can_remove_and_names_one_it_cannot(self) -> None:
         if os.geteuid() == 0:
             self.skipTest("root removes from a read-only directory")
@@ -645,7 +659,9 @@ class RemotePauseTests(ForwardTestCase):
                 self.assertIn(f"resumed: remote starts paused by an unknown caller: an unreadable pause marker {path} "
                               f"({cases[name][1]})", resumed.stdout)
                 self.assertFalse(os.path.lexists(path))
-        for name, problem in (("directory is a file", "Not a directory"), ("marker is a directory", "Is a directory")):
+        # unlink() of a directory is EISDIR on Linux, EPERM on macOS (Darwin): the platform's own message.
+        directory_unlink = os.strerror(errno.EPERM if sys.platform == "darwin" else errno.EISDIR)
+        for name, problem in (("directory is a file", "Not a directory"), ("marker is a directory", directory_unlink)):
             with self.subTest(name), self.marker_made(cases[name][0]):
                 failed = self.run_tool("remote", "resume")
                 self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
