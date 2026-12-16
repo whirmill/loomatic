@@ -182,7 +182,8 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
                              timeout=30)
         assert put.returncode == 0, put.stdout + put.stderr
         assert (new_dir / "demo/brief.md").is_file()
-        envelope = {"argv": ["status"], "backend": "herdr", "caller": {"machine": "mac", "pane": "w9:p1"}}
+        envelope = {"argv": ["status"], "backend": "herdr", "caller": {"machine": "mac", "pane": "w9:p1"},
+                    "nonce": "0" * 32}
         forwarded = subprocess.run([str(LANE), "forwarded", "--interface", "1"], input=json.dumps(envelope) + "\n",
                                    env=clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home),
                                                  FAKE_STATE=str(state_file), FAKE_LOG=str(root / "herdr.log")),
