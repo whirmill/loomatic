@@ -330,8 +330,10 @@ class SelectionMixin:
         that phrase; the deprecation line then names the install command for the carriers instead."""
         retired = retired_dependencies(self.manifest)
         tokens = split_selector(raw or "")
-        # A retired alias (full) also keeps selecting its remaining members.
-        moved = [token for token in tokens if token in retired and token not in self.dependencies]
+        # A retired alias (full) also keeps selecting its remaining members; a name given twice is one retired name,
+        # and none selects nothing (no component either), as it does for every other name it is given with.
+        moved = [] if "none" in tokens else list(dict.fromkeys(
+            token for token in tokens if token in retired and token not in self.dependencies))
         for token in moved:
             warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components",
                                                       alias=token in self.dependency_aliases(),

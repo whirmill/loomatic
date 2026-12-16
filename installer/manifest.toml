@@ -14,8 +14,8 @@ default = ["git", "zsh"]
 [aliases.dependencies]
 base = ["git", "zsh", "curl", "nvm"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component, the editor toolchain and ruff for the nvim component, the agent toolbelt for the agent-shell
-# component ([retired.dependencies]).
+# toolkit component, the editor toolchain and ruff for the nvim component, herdr for the herdr component, the agent
+# toolbelt for the agent-shell component ([retired.dependencies]).
 full = ["git", "zsh", "curl", "nvm", "playwright-cli"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented

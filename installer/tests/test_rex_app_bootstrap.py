@@ -64,6 +64,26 @@ class RexAppManifestTests(unittest.TestCase):
                 self.assertIn("dependencies.rex-app.installers.darwin.without_homebrew must be a non-empty hint on a "
                               "brew-cask installer", validate_manifest(data))
 
+    def test_the_validator_rejects_bad_platforms_and_adopt(self) -> None:
+        # The kept rules of the deleted test_herdr_app_bootstrap.py (#171): a dependency's platforms, and a cask's
+        # adopt (rex-app has both).
+        for platforms in (["windows"], [], "darwin", ["darwin", "beos"]):
+            with self.subTest(platforms=platforms):
+                data = manifest()
+                data["dependencies"]["rex-app"]["platforms"] = platforms
+                self.assertIn("dependencies.rex-app.platforms must be a non-empty list of darwin, linux",
+                              validate_manifest(data))
+        for adopt in ("yes", 1, None):
+            with self.subTest(adopt=adopt):
+                data = manifest()
+                data["dependencies"]["rex-app"]["installers"]["darwin"]["adopt"] = adopt
+                self.assertIn("dependencies.rex-app.installers.darwin.adopt must be true or false",
+                              validate_manifest(data))
+        data = manifest()
+        data["dependencies"]["rex-app"]["installers"]["darwin"]["adopt"] = False
+        data["dependencies"]["rex-app"]["platforms"] = ["darwin", "linux"]
+        self.assertEqual(validate_manifest(data), [])
+
 
 class RexAppSelectionTests(unittest.TestCase):
     def test_darwin_selects_rex_app_and_linux_the_pinned_server(self) -> None:

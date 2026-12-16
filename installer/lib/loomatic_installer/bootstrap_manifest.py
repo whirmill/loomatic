@@ -90,12 +90,15 @@ def retired_dependencies(manifest: Mapping[str, Any]) -> dict[str, tuple[str, ..
 
 
 def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, instead: str, *,
-                              alias: bool = False, no_components: str | None = None) -> str:
+                              alias: bool = False, no_components: str | None = None,
+                              ignored: str | None = None) -> str:
     """The deprecation line for retired dependency name used in where (--dependencies, an overlay selection).
     alias: name is still a dependency alias (full, base) whose other members it keeps selecting, so the line never
     says to drop it. no_components: the run selects no component for it (deps install, install --deps-only, doctor),
     said in that phrase ("deps install installs no component"); the line names the install command instead of
-    claiming the carriers were selected."""
+    claiming the carriers were selected. ignored: a command-line list leaves out the overlay's components for it,
+    said in that phrase ("--components (or LOOMATIC_PACKAGES) chooses this run's components"); the line says none is
+    added on this run and keeps the overlay fix."""
     if not carriers:
         return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
                 f"\"Package sources\"), so nothing is selected for it; drop it")
@@ -105,6 +108,9 @@ def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, 
     if alias:
         moved = (f"{where}: {name!r} is still a dependency alias, but part of it is no longer a dependency: the package "
                  f"lists install that part with the {listed} (docs/bootstrap.md, \"Package sources\")")
+        if ignored:
+            return (f"{moved}; {ignored}, so this run adds none of them for it; name {named} in {instead} too and "
+                    f"keep {name!r} for its remaining members")
         if no_components:
             return (f"{moved}; {no_components}, so only the alias's remaining members are selected; install that part "
                     f"with {command}")
@@ -112,6 +118,8 @@ def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, 
                 f"{name!r} for its remaining members")
     moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the {listed} "
              f"(docs/bootstrap.md, \"Package sources\")")
+    if ignored:
+        return f"{moved}; {ignored}, so this run adds none of them for it; name {named} in {instead} and drop {name!r}"
     if no_components:
         return f"{moved}; {no_components}, so nothing is selected for it; install it with {command}"
     return f"{moved}, selected instead; name {named} in {instead} and drop {name!r}"

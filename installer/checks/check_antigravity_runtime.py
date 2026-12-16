@@ -43,9 +43,16 @@ MISE_KEY = "http:antigravity-cli"
 VERSION_REGEX = r"([0-9]+\.[0-9]+\.[0-9]+)"
 
 
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
 def pinned_version(repo: Path = ROOT) -> str:
     """agy's pin: its installer/mise.toml version."""
-    return str(tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][MISE_KEY]["version"])
+    return mise_pin(MISE_KEY, repo)
 
 
 def managed_binary(home: Path, pinned: str, env: dict[str, str] | None = None) -> Path:

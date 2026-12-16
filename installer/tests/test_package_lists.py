@@ -1407,7 +1407,9 @@ class RetiredDependencyNameTests(unittest.TestCase):
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
             # full keeps its members (dependencies) and selects the agent toolbelt, herdr, nvim and the toolkit; each
             # opt-in tool its own component.
-            self.assertEqual(plan.selection.components, ("agent-shell", "herdr", "nvim", "toolkit", *self.FORMER[1:]))
+            # (Kept apart from the components the overlay lists, none here: a command-line list leaves them out.)
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             ((), ("agent-shell", "herdr", "nvim", "toolkit", *self.FORMER[1:])))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
             errors = io.StringIO()
@@ -1436,7 +1438,8 @@ class RetiredDependencyNameTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             plan = load_overlay(self.overlay(root, former), root, env={}, catalog=SelectionCatalog.of(manifest))
-            self.assertEqual(plan.selection.components, ("agent-shell", "herdr", "nvim", "toolkit", "semgrep", "pandoc"))
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             ((), ("agent-shell", "herdr", "nvim", "toolkit", "semgrep", "pandoc")))
             self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
             self.assertEqual([line.split("'")[1] for line in plan.selection.deprecations], former)
             self.assertIn("'uv' is no longer a dependency: the package lists install it with the component agent-shell",

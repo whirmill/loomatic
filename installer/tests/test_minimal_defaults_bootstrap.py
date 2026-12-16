@@ -541,8 +541,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 plan = load_overlay(overlay, dry_home, env={}, catalog=SelectionCatalog.of(data))
             except BootstrapError as error:
                 self.fail(f"overlay [selection] naming nvim, ssh and toolkit was rejected: {error}")
-            # The former alias selects the toolkit component, which carries its tools now.
-            self.assertEqual(plan.selection.components, ("nvim", "ssh", "toolkit"))
+            # The former alias selects the toolkit component, which carries its tools now (kept apart from the
+            # components the overlay lists: a command-line list leaves it out).
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             (("nvim", "ssh"), ("toolkit",)))
             self.assertEqual(plan.selection.dependencies, ())
             self.assertEqual(len(plan.selection.deprecations), 1, plan.selection.deprecations)
 
@@ -585,7 +587,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(data))
             # full keeps its members and also selects the agent-shell, herdr and toolkit components, its former tools'
             # carriers (and nvim, already named).
-            self.assertEqual(plan.selection.components, ("nvim", "ssh", "agent-shell", "herdr", "toolkit"))
+            self.assertEqual((plan.selection.components, plan.selection.retired_components),
+                             (("nvim", "ssh"), ("agent-shell", "herdr", "nvim", "toolkit")))
             self.assertExactListMembers(list(plan.selection.dependencies), FULL_DEPENDENCIES, "overlay full")
 
             # Confirm the overlay actually adds nvim, ssh, and the non-default full tools over minimal defaults.
