@@ -2,7 +2,7 @@
 
 A fixture repository holds the unit itself (installer/: the engine, manifest, profiles, probes and package lists,
 without its tests), the runtime code the engine loads from the members its manifest `uses` (installer/pyproject.toml:
-the gpu kits' planners it imports, the mux sources its mux component installs and `mux backend set`'s editor it
+the GPU kits' planner it imports and the install spec it reads (tools/gpu/install), the mux sources its mux component installs and `mux backend set`'s editor it
 loads), the minimal copy of the trees it installs from under fixtures/tree (dotfiles, skills, contracts, tools,
 pi-packages: small stand-ins with the shape the engine reads) and, for every other source the manifest names, a stub
 of its type. So a change to dotfiles, skills, contracts, pi-packages or the other tools runs pr-gate's checks of the

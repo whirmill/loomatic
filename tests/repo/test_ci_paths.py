@@ -418,7 +418,7 @@ def test_the_doc_read_finder_sees_the_mux_suites_reads() -> None:
 def test_the_closures_follow_the_declarations() -> None:
     # A shared kit or the engine reaches every unit that imports it; a used member the units that run it. The installer
     # reads no tree in place (its suites install from a fixture repository, #228): its closure has the members its
-    # engine loads (the gpu kits' planners, mux), and the trees it installs from are pr-gate's (tests/repo).
+    # engine loads (the GPU kits' planner and install spec, mux), and the trees it installs from are pr-gate's (tests/repo).
     for name, unit in UNITS.items():
         if unit.kind == "python" or has_python_tests(unit):
             assert "tests/testkit/**" in closure(unit), name
