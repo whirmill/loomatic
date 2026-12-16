@@ -758,6 +758,62 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual(self.peer_record()["kind"], "claude")
 
 
+class CraftedEnvelopeTests(ForwardTestCase):
+    """A start envelope that no coordinator of this interface sends (an omitted field, a foreign role, a parent that
+    is not the caller's lane, another hop) is refused there before anything is made: the target fails closed."""
+
+    def forwarded(self, argv: list[str], start: dict, caller: dict | None = None,
+                  **env: str) -> subprocess.CompletedProcess[str]:
+        envelope = {"interface": 1, "argv": argv, "backend": "herdr",
+                    "caller": caller or {"machine": "mac", "pane": "w9:p1", "target": "box2"}, "files": [],
+                    "cursors": {}, "expect": {}, "start": start, "held": False}
+        peer_env = {**self.env, "XDG_STATE_HOME": str(self.peer.parent), "XDG_CONFIG_HOME": str(self.base / "peer-config"),
+                    "HOME": str(self.peer_home), "FAKE_ON_PEER": "1", **env}
+        for name in ("HERDR_PANE_ID", "HERDR_SOCKET_PATH"):
+            peer_env.pop(name, None)
+        return subprocess.run([sys.executable, str(TOOL), "forwarded", "--interface", "1"],
+                              input=json.dumps(envelope) + "\n", env=peer_env, capture_output=True, text=True,
+                              timeout=60)
+
+    def assert_nothing_started(self, out: subprocess.CompletedProcess[str], said: str) -> None:
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(said, out.stderr)
+        self.assertFalse((self.peer / "fix-x.lane").exists())
+        self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
+
+    def start_argv(self, *extra: str) -> list[str]:
+        """A start no billing rule refuses (a subscription harness): only the envelope check can."""
+        return ["start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), *extra]
+
+    def test_a_role_without_the_routed_field_is_an_unrouted_one_for_billing(self) -> None:
+        (self.base / "peer-config/mux").mkdir(parents=True)
+        (self.base / "peer-config/mux/routing.toml").write_text(PEER_ROUTES + LISTED)
+        metered = ["start", "fix-x", "--kind", "pi", "--model", "openrouter/vendor/model-a", "--cwd",
+                   str(self.worktree)]
+        out = self.forwarded(metered, {"role": "review", "explicit": []})
+        self.assert_nothing_started(out, "role review has no table route")
+        self.assertFalse((self.base / "pi.log").exists())
+
+    def test_a_role_the_coordinator_cannot_name_is_refused(self) -> None:
+        out = self.forwarded(self.start_argv(), {"role": "admin", "routed": True, "explicit": []})
+        self.assert_nothing_started(out, "the forwarded start names an unknown role 'admin'")
+
+    def test_a_caller_lane_must_be_the_parent_it_names(self) -> None:
+        parent = {"name": "sub", "machine": "mac", "depth": 1, "generation": "sub-gen"}
+        caller = {"machine": "mac", "pane": "w9:p5", "target": "box2", "lane": "sub"}
+        out = self.forwarded(self.start_argv(), {}, caller)
+        self.assert_nothing_started(out, "comes from lane 'sub' but names no parent lane")
+        out = self.forwarded(self.start_argv(), {"parent": parent}, {**caller, "lane": "other"})
+        self.assert_nothing_started(out, "names parent lane 'sub' but comes from lane 'other'")
+        out = self.forwarded(self.start_argv(), {"parent": parent}, {k: v for k, v in caller.items() if k != "lane"})
+        self.assert_nothing_started(out, "names parent lane 'sub' but comes from no lane")
+
+    def test_a_forwarded_start_is_never_forwarded_on(self) -> None:
+        out = self.forwarded(self.start_argv("--machine", "box2"), {})
+        self.assert_nothing_started(out, "--machine box2 is refused here")
+        self.assertEqual(self.ssh_argvs(), [])
+
+
 class ForwardedParentageTests(ForwardTestCase):
     """Parentage over forwarding (D3): a coordinator lane here (sub, depth 1, its pane w9:p5) and its lanes on box2."""
 

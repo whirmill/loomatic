@@ -245,6 +245,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             start_role()
             from .forwarded import forwarded, forwarded_route
             if (envelope := forwarded()) is not None:
+                if args.machine:  # one hop: a start forwarded here runs here, never forwarded on
+                    raise LaneError(f"a start forwarded from {envelope.machine} runs on this machine: --machine "
+                                    f"{args.machine} is refused here; nothing was started")
                 # A start forwarded here: the route and role label the coordinator resolved (never resolved here)
                 # and the parent lane it runs for (ctx.SUB), before the depth check, which applies here too.
                 forwarded_route(args, envelope)

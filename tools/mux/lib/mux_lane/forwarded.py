@@ -313,8 +313,14 @@ def cleanup(scratch: Path, lanes: list[str]) -> None:
 def forwarded_route(args, envelope: Envelope) -> None:
     """A forwarded start's route as the coordinator resolved it: its role label and fallback for the record, and what
     this machine's billing check needs (its own table, whether the role had a table route, the explicit flags)."""
+    from .config import ROLES
+    from .errors import LaneError
     route = envelope.start
-    args.role = route.get("role") if isinstance(route.get("role"), str) else None
+    role = route.get("role")
+    if role is not None and role not in ROLES:  # the coordinator's argparse knows only these
+        raise LaneError(f"the forwarded start names an unknown role {role!r} (known: {', '.join(ROLES)}); nothing was "
+                        "started here")
+    args.role = role
     args.route_plan = None
     if (parent := forwarded_parent(envelope)) is not None:
         ctx.SUB = parent
@@ -322,7 +328,9 @@ def forwarded_route(args, envelope: Envelope) -> None:
         args.fallback_from = route["fallback_from"]
     if args.role is not None:
         explicit = tuple(str(item) for item in route.get("explicit") or [])
-        args.billing_plan = types.SimpleNamespace(path=table_path(), routed=route.get("routed") is not False,
+        # Fails closed: only a coordinator that says the role had a table route makes it a routed one (a listed
+        # metered route needs it); a missing or malformed field is an unrouted role.
+        args.billing_plan = types.SimpleNamespace(path=table_path(), routed=route.get("routed") is True,
                                                   explicit=explicit)
 
 
@@ -333,7 +341,11 @@ def forwarded_parent(envelope: Envelope):
     from .api import Sub
     from .errors import LaneError
     parent = envelope.start.get("parent")
+    caller_lane = envelope.caller.get("lane")
     if parent is None:
+        if caller_lane is not None:  # a coordinator lane forwards its own lane as the parent: never one without it
+            raise LaneError(f"the forwarded start comes from lane {caller_lane!r} but names no parent lane; nothing "
+                            "was started here")
         return None
     name, depth = parent.get("name") if isinstance(parent, dict) else None, parent.get("depth") if isinstance(
         parent, dict) else None
@@ -341,6 +353,10 @@ def forwarded_parent(envelope: Envelope):
     if (not isinstance(name, str) or not LANE_NAME.fullmatch(name) or type(depth) is not int or depth < 1
             or not isinstance(generation, str) or not generation or envelope.coordinator is None):
         raise LaneError(f"the forwarded start names an invalid parent lane ({parent!r}); nothing was started here")
+    if caller_lane != name:
+        raise LaneError(f"the forwarded start names parent lane {name!r} but comes from "
+                        f"{'lane ' + repr(caller_lane) if caller_lane is not None else 'no lane'}; nothing was started "
+                        "here")
     return Sub(name, envelope.coordinator, False, None, depth)
 
 
