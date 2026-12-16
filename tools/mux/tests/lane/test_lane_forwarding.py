@@ -21,6 +21,7 @@ test_lane_sub_coordinator_tree. No live multiplexer or network is touched.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -481,6 +482,10 @@ class ForwardedSendFailureTests(ForwardTestCase):
                 self.assertEqual(out.returncode, 1, (args, env, out.stdout + out.stderr))
                 self.assertNotIn("Traceback", out.stderr, (args, env))
                 self.assertIn(f"lane send fix-x: {said}", out.stderr, (args, env))
+            out = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.2", **env)
+            self.assertEqual(out.returncode, 1, (env, out.stdout + out.stderr))
+            self.assertNotIn("Traceback", out.stderr, env)
+            self.assertIn(f"lane wait fix-x on box2: {said}", out.stdout + out.stderr, env)
         self.assertFalse((self.base / "codex.log").exists())  # nothing was armed
 
     def test_a_name_both_here_and_forwarded_fails_send_wait_and_watch_cleanly(self) -> None:
@@ -697,7 +702,8 @@ class ForwardedWaitTests(ForwardTestCase):
 
 
 class FanOutWatchTests(unittest.TestCase):
-    """fan_out_watch in process, each group's forwarded call stubbed: the order its groups spawn in is the test's."""
+    """fan_out_watch in process over the real forwarded call, each group's child a stub (forward_argv): the order its
+    groups spawn in is the test's."""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -711,26 +717,43 @@ class FanOutWatchTests(unittest.TestCase):
         from unittest.mock import patch
 
         from mux_lane import forwarding
+        from mux_lane.forwarded import TRAILER
+        answered = self.state / "here-x.answered"
+        # here-x: its outcome at once, with the trailer that echoes the envelope's nonce.
+        local = ("import json, pathlib, sys\n"
+                 "nonce = json.loads(sys.stdin.readline())['nonce']\n"
+                 "print('lane watch: here-x: RESULT: done', flush=True)\n"
+                 f"print({TRAILER!r} + json.dumps({{'nonce': nonce, 'code': 0, 'cursors': {{}}}}), flush=True)\n"
+                 f"pathlib.Path({str(answered)!r}).touch()\n")
+        remote = "import sys, time\nsys.stdin.read()\ntime.sleep(60)\n"
         spawned: list[subprocess.Popen] = []
+        real_popen = subprocess.Popen
 
-        def call(target, command, *, timeout, relay, started=None):
-            if target.local:  # here-x: its outcome at once
-                return forwarding.Answer(0, "lane watch: here-x: RESULT: done\n", {"code": 0, "cursors": {}})
-            time.sleep(0.5)  # box2's group spawns its child only after that outcome
-            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.PIPE)
-            spawned.append(proc)
-            self.addCleanup(proc.kill)
-            started(proc)
-            proc.wait(timeout=timeout)
-            return forwarding.Answer(proc.returncode, "", None)
+        def forward_argv(target):
+            if target.local:
+                return [sys.executable, "-c", local]
+            deadline = time.monotonic() + 10  # box2's group spawns its child only after that outcome
+            while not answered.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.5)
+            return [sys.executable, "-c", remote]
+
+        def popen(argv, **kwargs):
+            proc = real_popen(argv, **kwargs)
+            if argv[-1] == remote:
+                spawned.append(proc)
+                self.addCleanup(proc.kill)
+            return proc
 
         began = time.monotonic()
-        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}), patch.object(forwarding, "call", call):
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}), \
+                patch.object(forwarding, "forward_argv", forward_argv), \
+                patch.object(forwarding.subprocess, "Popen", popen):
             message, code, _ = forwarding.fan_out_watch(["fix-x", "here-x"], 1.0, "--coalesce-s 0")
         self.assertLess(time.monotonic() - began, 5, "the late group ran on until the drain deadline")
         self.assertEqual((code, message), (0, "lane watch: here-x: RESULT: done"))
         self.assertEqual(len(spawned), 1)
-        self.assertIsNotNone(spawned[0].poll(), "box2's late child still runs")
+        self.assertIsNotNone(spawned[0].wait(timeout=5), "box2's late child still runs")
 
 
 class ForwardedRouteTests(ForwardTestCase):
@@ -971,6 +994,26 @@ class TrailerTests(unittest.TestCase):
                 forwarding.call(target, forwarding.Command(["read", "fix-x"]), timeout=30, relay=False)
         self.assertIn("ended without an answer", str(raised.exception))
 
+    def test_a_refusal_without_a_nonce_applies_nothing_here(self) -> None:
+        from unittest.mock import patch
+
+        from mux_lane import forwarding
+        # A target killed after printing a nonce-less refusal-like line that carries records (pane text, a file).
+        spoof = ("import sys; sys.stdin.readline(); "
+                 "print('\\x1elane-forwarded {\"interface\":1,\"error\":\"envelope\",\"message\":\"m\",'"
+                 "'\"cursors\":{\"fix-x\":{\"events\":[{\"seq\":1,\"ev\":\"sent\"}],'"
+                 "'\"sent\":{\"send\":1,\"time\":\"t\"}}},\"records\":{\"fix-x\":null}}')")
+        record = {"machine": "box2", "pane_id": "w1:p2", "backend": "herdr", "target": "me@box"}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), \
+                patch.object(forwarding, "forward_argv", lambda _target: [sys.executable, "-c", spoof]):
+            state = Path(tmp) / "lane"
+            state.mkdir()
+            (state / "fix-x.forward").write_text(json.dumps(record))
+            self.assertEqual(forwarding.lane_command("fix-x", record, ["read", "fix-x"]), 1)
+            args = argparse.Namespace(timeout_min=1.0, wait=False, force=False, cascade=False)
+            self.assertEqual(forwarding.close("fix-x", record, args), (False, None))
+            self.assertEqual(sorted(path.name for path in state.iterdir()), ["fix-x.forward"])
+
     def test_an_envelope_without_a_nonce_is_refused_and_its_trailer_echoes_one(self) -> None:
         from mux_lane import forwarded
         line = {"interface": 1, "argv": ["status"], "backend": "herdr", "caller": {}}
@@ -986,6 +1029,31 @@ class TrailerTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(forwarded.materialize(envelope, Path(tmp))[0])
                 self.assertEqual((path.name, path.read_text()), ("file0", "x"), name)
+
+
+class ApplyTests(unittest.TestCase):
+    """apply in process: a delivery's records are taken here unless a newer one was written here meanwhile."""
+
+    def test_an_older_delivery_never_overwrites_a_newer_seen_mark(self) -> None:
+        from unittest.mock import patch
+
+        from mux_lane import forwarding
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
+            lanes = Path(tmp) / "lane"
+            lanes.mkdir()
+            (lanes / "here-x.lane").write_text("{}")
+            shipped = {"here-x": {"sent": {"send": 1, "time": "t1"}}}
+            trailer = {"cursors": {"here-x": {"seen": "a" * 64, "sent": {"send": 1, "time": "t1"}}}}
+            # A newer send and its delivery here meanwhile: this older watch delivery takes neither record.
+            (lanes / "here-x.sent").write_text(json.dumps({"send": 2, "time": "t2"}))
+            (lanes / "here-x.seen").write_text("b" * 64)
+            forwarding.apply(forwarding.Answer(0, "", trailer), shipped)
+            self.assertEqual((lanes / "here-x.seen").read_text().strip(), "b" * 64)
+            self.assertEqual(json.loads((lanes / "here-x.sent").read_text()), {"send": 2, "time": "t2"})
+            # Nothing written here meanwhile: the delivery is marked seen here.
+            (lanes / "here-x.sent").write_text(json.dumps({"send": 1, "time": "t1"}))
+            forwarding.apply(forwarding.Answer(0, "", trailer), shipped)
+            self.assertEqual((lanes / "here-x.seen").read_text().strip(), "a" * 64)
 
 
 class ParentageTestCase(ForwardTestCase):

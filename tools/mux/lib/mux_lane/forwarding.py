@@ -227,20 +227,21 @@ def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, .
                 events_file.parent.mkdir(parents=True, exist_ok=True)
                 with events_file.open("a", encoding="utf-8") as handle:
                     handle.write("".join(line + "\n" for line in lines))
-            seen = data.get("seen")
-            if (isinstance(seen, str) and SEEN_DIGEST.fullmatch(seen) and pointer(lane) is None
-                    and (state_dir() / f"{lane}.lane").exists()):
-                # A lane of this machine (a watch's local group): its delivered result is seen here, where laneguard
-                # looks (state.mark_seen). A forwarded lane's stays with its machine's laneguard rules (guard.py).
-                with contextlib.suppress(OSError):
-                    mux_shared.replace_file(state_dir() / f"{lane}.seen", seen)
             before = (shipped.get(lane) or {}).get("sent")
             now = mux_shared.read_json(state_dir() / f"{lane}.sent")
             after = renumbered(data.get("sent"), mapping)
             newer_send = isinstance(after, dict) and (after.get("send") != (before or {}).get("send")
                                                       or after.get("time") != (before or {}).get("time"))
             if now != before and not newer_send:
-                continue  # changed here meanwhile (another command on this lane): this machine's record wins
+                continue  # changed here meanwhile (another command on this lane): this machine's records win
+            seen = data.get("seen")
+            if (isinstance(seen, str) and SEEN_DIGEST.fullmatch(seen) and pointer(lane) is None
+                    and (state_dir() / f"{lane}.lane").exists()):
+                # A lane of this machine (a watch's local group): its delivered result is seen here, where laneguard
+                # looks (state.mark_seen); after the guard above, so an older delivery never overwrites a newer
+                # one's. A forwarded lane's stays with its machine's laneguard rules (guard.py).
+                with contextlib.suppress(OSError):
+                    mux_shared.replace_file(state_dir() / f"{lane}.seen", seen)
             path = state_dir() / f"{lane}.sent"
             if after is None:
                 path.unlink(missing_ok=True)
@@ -366,10 +367,13 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
                 with contextlib.suppress(ValueError):
                     data = json.loads(raw[len(TRAILER):])
                     # This call's nonce; or none on a refusal sent before the envelope was read (another interface,
-                    # an unreadable envelope), which applies nothing here.
-                    if isinstance(data, dict) and (data.get("nonce") == nonce or (
-                            "nonce" not in data and data.get("error") in ("interface", "envelope"))):
+                    # an unreadable envelope): only its refusal is kept, so it applies nothing here.
+                    if isinstance(data, dict) and data.get("nonce") == nonce:
                         trailer.append(data)
+                    elif (isinstance(data, dict) and "nonce" not in data
+                          and data.get("error") in ("interface", "envelope")):
+                        trailer.append({key: data[key] for key in ("interface", "error", "theirs", "message")
+                                        if key in data})
                 continue
             out.append(raw)
             if relay:
@@ -396,7 +400,8 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
         if started is not None:
             started(proc)
         assert proc.stdin is not None
-        with contextlib.suppress(BrokenPipeError, OSError):
+        # ValueError: its stdin closed already (a watch group ended by another's outcome, in `started` or meanwhile)
+        with contextlib.suppress(BrokenPipeError, OSError, ValueError):
             proc.stdin.write(line)
             proc.stdin.flush()
             if not command.held:
@@ -409,7 +414,7 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
             raise LaneError(f"{ctx.TOOL} {command.argv[0]} on {target.label} did not finish within {timeout:g} s "
                             "(stopped here; it may have stopped there too)") from None
     finally:
-        with contextlib.suppress(BrokenPipeError, OSError):
+        with contextlib.suppress(BrokenPipeError, OSError, ValueError):
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.close()
         for reader in readers:
@@ -459,8 +464,8 @@ def lane_command(lane: str, record: dict, argv: list[str], *, files: list[dict] 
     command is its own delivery), its exit code."""
     command = Command(argv, files or [], [lane], {lane: expected(record)})
     answer = call(target_of(record), command, timeout=timeout, relay=True)
-    if answer.refused == "stale":
-        return 1
+    if answer.refused:  # nothing was done there: nothing to take here
+        return 1 if answer.refused == "stale" else answer.code or 1
     if answer.code == 0 or answer.trailer:
         apply(answer, command.cursors)
     return answer.code
@@ -511,6 +516,8 @@ def close(name: str, record: dict, args: argparse.Namespace) -> tuple[bool, str 
         drop_pointer(name, record)
         return False, (f"{name}: its pointer here was stale (the lane is gone on {record['machine']}, or the name is "
                        "another lane's there): dropped, nothing was closed there")
+    if answer.refused:  # nothing was done there (its reason relayed on stderr): nothing to take here
+        return False, None
     apply(answer, command.cursors)
     records = (answer.trailer or {}).get("records") or {}
     if answer.code == 0 and records.get(name) is None:
@@ -664,9 +671,10 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
     ending: list[str] = []  # the first group's label, once its outcome ends the others
 
     def end(proc: subprocess.Popen) -> None:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ValueError):  # its call may be writing or closing that stdin meanwhile
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.close()
+        with contextlib.suppress(OSError):
             proc.terminate()
 
     def one(label: str, target: Target, group: list[str], expect: dict) -> None:
