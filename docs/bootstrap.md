@@ -668,8 +668,8 @@ local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-Default dependencies are minimal: `git zsh`. The default `herdr` component brings the Herdr TUI and, on Linux, the
-default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
+There are no default dependencies (#171, 8d): the default `git` and `zsh` components bring git and zsh, the default
+`herdr` component the Herdr TUI and, on Linux, the default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
 [package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
@@ -677,19 +677,20 @@ alone; everything else is opt-in, through the overlay's
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
-- the `full` alias is every former default still a dependency (`git zsh`; the `base` alias the same); naming `full`
-  also selects the `agent-shell`, `browser-debug`, `herdr`, `nvim` and `toolkit` components, which carry its former
-  agent toolbelt, Playwright CLI, Herdr TUI, editor toolchain (`curl` included), `ruff` and people tools, and `base`
-  the same but `browser-debug`; nvm, also in both, retired for mise's Node ([Retired dependency
-  names](#retired-dependency-names));
+- `full` and `base`, the former aliases, are retired names now ([Retired dependency
+  names](#retired-dependency-names)): naming `full` selects the `agent-shell`, `browser-debug`, `git`, `herdr`,
+  `nvim`, `toolkit` and `zsh` components, which carry its former git, zsh, agent toolbelt, Playwright CLI, Herdr TUI,
+  editor toolchain (`curl` included), `ruff` and people tools, and `base` the same but `browser-debug`; nvm, also in
+  both, retired for mise's Node;
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
 components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
-`components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
-Harness components also pull their own CLIs (`worktrunk` as a dependency; Claude Code, Codex, agy and Pi, with the Node
-it runs on, from `installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
+`components = ["nvim", "ssh", "toolkit", "agent-shell", "browser-debug", "git", "herdr", "zsh"]` restores the former
+default set, which the retired `dependencies = ["full"]` still selects with a deprecation line).
+Harness components also pull their own CLIs (Worktrunk, Claude Code, Codex, agy and Pi, with the Node it runs on, from
+`installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
 manifest's `implies`: selecting a harness selects it too, and an install says so in one `Implied components` line), the
 agent toolbelt every root contract names: the search tools (`ripgrep fd jq fzf gh`), the shell tools (`uv yq shellcheck
 shfmt actionlint ast-grep glab`) and the implementation skill's focused checks (`timeout yamllint`), from the
