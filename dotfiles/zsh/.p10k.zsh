@@ -41,7 +41,6 @@
     pyenv
     goenv
     nodenv
-    nvm
     nodeenv
     # node_version
     # go_version
