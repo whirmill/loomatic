@@ -1075,6 +1075,17 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual("Homebrew has rex-app@snapshot" in output, run == "snapshot", output[-3000:])
                 self.assertTrue({"git", "rex", "zsh"} <= set(self.record()["components"]))
 
+    def test_macos_rex_alone_with_the_snapshot_cask_runs_no_brew_bundle(self) -> None:
+        # The rex component alone on a Mac whose Homebrew has rex-app@snapshot: rex-app is its only Brewfile line, the
+        # snapshot cask drops it, and no brew bundle runs with an empty Brewfile.
+        self.antigen()
+        (self.root / "Caskroom/rex-app@snapshot").mkdir(parents=True)  # under the fake brew's prefix
+        code, output = self.install(self.macos(), "rex")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.calls("brew"), [])
+        self.assertIn("Homebrew has rex-app@snapshot", output)
+        self.assertIn("rex", self.record()["components"])
+
     def test_macos_without_homebrew_stops_before_the_rex_app_cask_naming_brew_sh(self) -> None:
         # Rex.app's cask is a Brewfile line now (row 41): a Mac without Homebrew stops the explicit install, naming
         # https://brew.sh, before any configuration is written (the former cask dependency warned and went on).
