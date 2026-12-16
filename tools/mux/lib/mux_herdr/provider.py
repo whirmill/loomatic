@@ -399,9 +399,11 @@ class HerdrProvider:
 
     def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
         """The saved Herdr machines (`herdr machine list --json`: herdr_hosts_of reads them): the seam's herdr, else
-        herdr on env's PATH (os.defpath without one, as client.find_rex looks for rex)."""
+        herdr on env's PATH (os.defpath without one, as client.find_rex looks for rex). A tool without a seam (mux
+        hosts) reads no variable, as Rex's listing reads none: never HERDR_BIN_PATH, the pane's own herdr."""
         source = os.environ if env is None else env
-        binary = next((source[name] for name in self.cli_names if source.get(name)), None)
+        names = self.cli_names if self.tool in mux_shared.SEAMS else ()
+        binary = next((source[name] for name in names if source.get(name)), None)
         binary = binary or shutil.which("herdr", path=source.get("PATH", os.defpath))
         if binary is None:
             return HostListing("herdr", HOSTS_COMMAND, "missing", "herdr not found on PATH")

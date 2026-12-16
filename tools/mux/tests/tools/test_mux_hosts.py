@@ -256,6 +256,17 @@ class MuxHostsTest(unittest.TestCase):
             listing = mux_herdr.provider.HerdrProvider("mux-hosts").list_hosts(10, {"HOME": str(self.home)})
         self.assertEqual((listing.status, [host.ssh_target for host in listing.hosts]), ("listed", ["me@m1"]))
 
+    def test_the_herdr_listing_reads_path_never_herdr_bin_path(self) -> None:
+        # As Rex's listing reads no variable: HERDR_BIN_PATH (a Herdr pane's own herdr) is not the registry's CLI.
+        (self.bin / "herdr").write_text('#!/bin/sh\necho \'[{"id": "m1", "target": "me@m1"}]\'\n')
+        (self.bin / "herdr").chmod(0o755)
+        other = self.base / "pane-herdr"
+        other.write_text('#!/bin/sh\necho \'[{"id": "m2", "target": "me@m2"}]\'\n')
+        other.chmod(0o755)
+        listing = mux_herdr.provider.HerdrProvider("mux-hosts").list_hosts(
+            10, {"PATH": str(self.bin), "HOME": str(self.home), "HERDR_BIN_PATH": str(other)})
+        self.assertEqual((listing.status, [host.ssh_target for host in listing.hosts]), ("listed", ["me@m1"]))
+
     def test_a_target_with_a_nul_or_a_control_character_is_listed_unusable(self) -> None:
         # "\u0000" is valid inside a JSON string, and subprocess refuses an argv holding a NUL: never an ssh_target.
         self.rex([{"label": "nul", "endpoints": ["ssh://me@a\u0000b", "ssh://me@nul2"]},
