@@ -415,6 +415,8 @@ class RemotePauseTests(ForwardTestCase):
             env = {"XDG_STATE_HOME": str(self.peer.parent), "LANE_MACHINE_LABEL": "box2", **env}
         paused = self.run_tool("remote", "pause", *reason, **env)
         self.assertEqual(paused.returncode, 0, paused.stdout + paused.stderr)
+        self.assertTrue(((self.peer if peer else self.lanes) / ".remote-pause/pause.json").is_file(),
+                        paused.stdout + paused.stderr)
         return paused
 
     def refused_start(self, lane: str = "fix-x") -> subprocess.CompletedProcess[str]:
