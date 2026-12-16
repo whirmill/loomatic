@@ -247,7 +247,7 @@ class Admission:
     event: dict | None = None
     refused: str | None = None
     live: list[tuple[str, dict]] = field(default_factory=list)
-    panes: admission.Panes | None = None  # this machine's panes as the count listed them (a local start)
+    down: frozenset[str] = frozenset()  # the multiplexers the count could not ask (admission.Panes.down)
 
 
 def admission_check(name: str, force: bool, report: dict | None = None) -> Admission:
@@ -293,7 +293,7 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
             over.append(f"{gated} ({admission.GUARD} = enforce)")
     if over and not force:
         return Admission(line, refused=f"{where} is busy: {'; '.join(over)} ({line})",
-                         live=live if lanes >= budget else [], panes=panes)
+                         live=live if lanes >= budget else [], down=frozenset(panes.down))
     warning = None
     if mode == "warn":
         warning = (f"warning: {admission.GUARD} would have refused this start on {where}: {gated}; started anyway "
@@ -306,7 +306,7 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
                  **({"guard": admission.GUARD, "mode": mode} if mode in ("warn", "enforce") else {}),
                  **({"forced": "--force"} if over else {})}
     return Admission(line + (f"; over budget ({'; '.join(over)}), started with --force" if over else ""), warning,
-                     event, panes=panes)
+                     event, down=frozenset(panes.down))
 
 
 def refusal(verdict: Admission) -> LaneError:
@@ -427,7 +427,7 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
         if verdict.warning:
             print(verdict.warning, flush=True)
         args.admission_event = verdict.event
-        args.admission_panes = verdict.panes
+        args.admission_down = verdict.down
         with lane_claim(args.name) as claimed:
             try:
                 if not claimed:
@@ -502,7 +502,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             try:
                 other = (None if claims.enter_context(cwd_claim(cwd))
                          else f"another {ctx.TOOL} start, in flight,")
-                other = other or cwd_taken(args.name, cwd, getattr(args, "admission_panes", None))
+                other = other or cwd_taken(args.name, cwd, getattr(args, "admission_down", frozenset()))
                 taken = f"{other} already works in {cwd}: one writer per worktree" if other else ""
             except LaneError as error:  # mux-job could not tell: no proof the worktree is free
                 taken = f"cannot tell whether a mux-job works in {cwd} ({error}): one writer per worktree"

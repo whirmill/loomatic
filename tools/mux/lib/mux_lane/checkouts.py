@@ -12,8 +12,7 @@ from pathlib import Path
 
 from mux_job import core as job_core
 
-from .api import live_lanes
-from .backend import LocalPanes
+from .backend import LocalPanes, record_backend
 from .config import BRANCH_NAME, FRESH_MAIN_S
 from .errors import LaneError
 from .state import lane_records
@@ -220,18 +219,25 @@ def within(path: object, tree: str) -> bool:
     return Path(os.path.realpath(path)).is_relative_to(os.path.realpath(tree))
 
 
-def cwd_taken(name: str, cwd: str, here: LocalPanes | None = None) -> str | None:
+def cwd_taken(name: str, cwd: str, down: frozenset[str] = frozenset()) -> str | None:
     """Who holds cwd here (one writer per worktree; a start forwarded here is checked here too): another live lane
     recorded in the same cwd ("lane <name>"), else a running mux-job of any owner whose cwd is it or lies inside it
-    ("mux-job <name> (...)"); None when nobody does. `here`: this machine's panes as the caller already listed them.
-    LaneError when mux-job cannot tell (job_rows)."""
+    ("mux-job <name> (...)"); None when nobody does. A lane recorded there is asked live on its multiplexer now,
+    never on a listing taken before (admission's): a start that opened its pane and recorded the cwd since then
+    holds it (state.cwd_claim hands over to its record); `down`: the multiplexers the start found unreachable,
+    not asked again. LaneError when mux-job cannot tell (job_rows)."""
     # Compare resolved paths: macOS /var and /tmp are links to /private/..., and an older record or a hand-written
     # path may hold the unresolved form.
     def same(recorded: object) -> bool:
         if not isinstance(recorded, str):
             return False
         return recorded == cwd or os.path.realpath(recorded) == os.path.realpath(cwd)
-    lane = next((lane for lane, record in live_lanes(name, here) if same(record.get("cwd"))), None)
+    there = [(lane, record) for lane, record in lane_records()
+             if lane != name and not record.get("machine") and same(record.get("cwd"))]
+    # Lists a multiplexer on first ask: none when no lane is recorded there (the common case).
+    here = LocalPanes(dict.fromkeys(down))
+    lane = next((lane for lane, record in there
+                 if record.get("pane_id") in (here.live(record_backend(record) or "herdr") or ())), None)
     if lane:
         return f"lane {lane}"
     job = next((row for row in running_jobs() if within(row.get("cwd"), cwd)), None)

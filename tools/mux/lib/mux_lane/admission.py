@@ -185,12 +185,14 @@ class Panes(LocalPanes):
     with `herdr pane list`, the Rex server with `rex ls` and one `block ls` per session, every session: a lane's
     block may be moved), every call bounded by what is left of the count's PROBE_S. A multiplexer that cannot be
     asked (missing, unreachable, timed out, out of time) has no live pane, as live_lanes counts it, and is not
-    asked again. The start reuses it for its other checks of the same panes (cwd_taken), with no new call."""
+    asked again. Its listings are the count's only: the start's one-writer check (checkouts.cwd_taken) lists anew, a
+    pane opened since then counting there, and skips only the multiplexers whose server failed here (`down`)."""
 
     def __init__(self, budget: float | None = None) -> None:
         super().__init__()
         self.deadline = time.monotonic() + (PROBE_S if budget is None else budget)
         self.sets: dict[tuple[str, str | None], set[str] | None] = {}
+        self.down: set[str] = set()  # the multiplexers whose server failed (not those left out of time)
 
     def bound(self) -> float | None:
         """This call's timeout: CALL_S, or what is left of the count's deadline; None when none is."""
@@ -238,6 +240,8 @@ class Panes(LocalPanes):
                 self.sets[key] = self.rex() if backend == "rex" else self.herdr(key[1])
             except (LaneError, OSError):  # a server-level failure: not asked again in this count
                 self.sets[key] = None
+                if key[1] is None:
+                    self.down.add(backend)
         return self.sets[key]
 
     def alive(self, pane_id: object, backend: str | None = None, session: object = None) -> bool:

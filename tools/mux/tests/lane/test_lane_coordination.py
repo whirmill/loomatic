@@ -23,6 +23,10 @@ from test_lane_core import (  # noqa: E402
 
 FAKE_WT = """#!/bin/sh
 echo "wt $*" >> "$FAKE_LOG"
+if [ -n "$FAKE_WT_GATE" ]; then  # held here (after the start's admission) until the test makes the gate file
+  : > "$FAKE_WT_GATE.reached"; i=0
+  while [ ! -e "$FAKE_WT_GATE" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done
+fi
 branch=""; prev=""
 for a; do
   case "$a" in -*) ;; *) case "$prev" in -C|--base|--format) ;; *) [ "$a" = switch ] || branch="$a" ;; esac ;; esac
@@ -455,6 +459,40 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(rows["lane-t3"]["branch"], "feat/x")
         bad = self.run_tool("start", "lane-t4", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "-x", **env)
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_a_writer_checked_before_another_writers_pane_existed_is_refused_after_its_claim(self) -> None:
+        # B passes admission (its pane listing taken then: another lane's record makes it list them) and is held in
+        # `wt`; A starts in the same worktree meanwhile and releases the worktree claim once its record names it.
+        # B, checking after that, must see A live on a fresh listing (never its stale admission one), and is refused;
+        # once A is closed, nothing holds the worktree any more and B starts.
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo", None)
+        env = {"FAKE_WT_DIR": str(self.base)}
+        tree = self.base / "wt-feat-x"
+        self.started("lane-o")
+        gate = self.base / "wt-gate"
+        argv = [sys.executable, str(TOOL), "start", "lane-b", "--kind", "claude", "--cwd", str(repo), "--wt-branch",
+                "feat/x"]
+        held = subprocess.Popen(argv, env={**self.env, **env, "FAKE_WT_GATE": str(gate)}, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: held.poll() is None and held.kill())
+        deadline = time.monotonic() + 20
+        while not Path(f"{gate}.reached").exists() and time.monotonic() < deadline and held.poll() is None:
+            time.sleep(0.05)
+        self.assertTrue(Path(f"{gate}.reached").exists(), held.poll() is not None and held.communicate())
+        first = self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        gate.touch()
+        out, err = held.communicate(timeout=30)
+        self.assertEqual(held.returncode, 1, out + err)
+        # The claim was released (not "in flight"); A's record and live pane refuse B.
+        self.assertIn(f"lane lane-a already works in {tree}: one writer per worktree", err)
+        self.assertFalse((self.xdg / "lane-b.lane").exists())
+        closed = self.run_tool("close", "lane-a", "--force")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        again = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **env)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
 
     def test_a_running_job_in_the_worktree_keeps_it_from_another_writer(self) -> None:
         # Any owner's running mux-job whose resolved cwd is the worktree or lies inside it (here a path through a
