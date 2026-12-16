@@ -57,7 +57,8 @@ resolution need separate authority; `finish-pr` grants it for one PR, using
 `python3 $FT finish` (it also fast-forwards the default branch's checkouts on
 the saved machines, Rex hosts and Herdr machines (this machine's backend first), and runs the repository's
 `[post_merge]` command there and here, never fatal; with `[post_merge.packages]` it prints, when the merge
-changes a listed package path, the install command to run on each machine it synced; `--help` lists every step).
+changes a listed package path, the install command to run on each machine it synced; with `[post_merge.skip]` it
+skips a machine whose own record names a listed value, with that reason; `--help` lists every step).
 A repository may set `develop` in its policy: feature PRs then merge into that
 branch (`finish` requires no check but stops on a pending or failed one, closes
 no issue, syncs no machine) and each batch or stage reaches the default branch

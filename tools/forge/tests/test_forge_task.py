@@ -215,6 +215,8 @@ env.update(hosts[target].get("env", {}))
 for absent in hosts[target].get("absent", []):
     command = command.replace(absent, "/nonexistent-on-" + target.split("@")[-1])
 argv = shlex.split(command)
+if len(argv) == 3 and argv[:2] == ["sh", "-c"]:  # a plain POSIX shell (a machine's record, read before its zsh)
+    sys.exit(subprocess.run(["sh", "-c", argv[2]], env=env, stdin=subprocess.DEVNULL).returncode)
 if len(argv) != 3 or argv[:2] != ["zsh", "-lc"]:
     print("fake ssh: expected a zsh login command", file=sys.stderr); sys.exit(2)
 # Keep the fixture PATH: macOS /etc/zprofile runs path_helper even with a temporary HOME.
@@ -1156,6 +1158,73 @@ time.sleep(10)
         self.assertLess(out.index("Packages m1:"), out.index("Packages m2:"))
         self.assertFalse(any("setup.py" in " ".join(call) for call in self.calls()), "never sent to a machine")
         self.assertEqual(list(Path(self.tmp.name).rglob("packages-command-ran")), [], "never run anywhere")
+
+    # [post_merge.skip]: a machine whose own record names a skipped profile (Loomatic: access-only)
+    SKIP = ('[post_merge.skip]\nfile = "~/.local/state/loomatic/installed.json"\nkey = "profile"\n'
+            'values = ["access-only"]\n')
+    SKIPPED = "skipped (~/.local/state/loomatic/installed.json names profile access-only)"
+
+    def record(self, base: Path, label: str, profile: str) -> None:
+        record = base / f"home-{label}/.local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"format": 1, "profile": profile, "components": ["zsh"]}, indent=2) + "\n")
+
+    def test_finish_skips_a_machine_whose_record_names_a_skipped_profile(self) -> None:
+        # m1 is an access-only home (it has the checkout and git-ff-default, which no longer decide), m2 a full one,
+        # m3 has no record: only m1 is skipped, by name, before any zsh call reaches it.
+        base = self.machines(("m1", "Sources/o/r", True), ("m2", "Sources/o/r", True), ("m3", "Sources/o/r", True))
+        self.record(base, "m1", "access-only")
+        self.record(base, "m2", "full")
+        self.config("", text=CONFIG + '[post_merge]\ncommand = "touch \\"$HOME/post-merge-ran\\""\ntimeout = 60\n'
+                    + self.SKIP)
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = self.state()["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertIn(f"Machine  m1: {self.SKIPPED}\n", result.stdout)
+        self.assertNotEqual(self.git("rev-parse", "HEAD", cwd=base / "home-m1/Sources/o/r"), merged)
+        self.assertFalse((base / "home-m1/post-merge-ran").exists())
+        for label in ("m2", "m3"):
+            self.assertIn(f"Machine  {label}: ~/Sources/o/r: main fast-forwarded", result.stdout)
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=base / f"home-{label}/Sources/o/r"), merged)
+            self.assertTrue((base / f"home-{label}/post-merge-ran").exists())
+        to_m1 = [call[-1] for call in self.calls() if call[0] == "ssh" and "user@m1" in call]
+        self.assertEqual(len(to_m1), 1, to_m1)
+        self.assertTrue(to_m1[0].startswith("sh -c "), to_m1)
+
+    def test_a_skipped_profile_machine_gets_no_package_command_with_its_reason(self) -> None:
+        base = self.machines(("m1", "Sources/o/r", True), ("m2", "Sources/o/r", True))
+        self.record(base, "m2", "access-only")
+        self.config("", text=CONFIG + '[post_merge]\ncommand = "true"\ntimeout = 60\n' + self.SKIP
+                    + f"[post_merge.packages]\npaths = [\"deps/Brewfile\"]\ncommand = {json.dumps(PACKAGES_COMMAND)}\n")
+        self.change_on_head("deps/Brewfile")
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Packages m1: `{PACKAGES_COMMAND}` in {base / 'home-m1/Sources/o/r'}\n", result.stdout)
+        self.assertIn(f"Packages m2: none ({self.SKIPPED.replace('skipped (', 'skipped: ')}\n", result.stdout)
+
+    def test_post_merge_skip_policy_is_validated(self) -> None:
+        tool, core = load_tool("policy"), load_tool("core")
+        entry = {"file": "~/.local/state/loomatic/installed.json", "key": "profile", "values": ["access-only"]}
+        for bad, message in (("x", "needs exactly file, key and values"),
+                             ({**entry, "extra": 1}, "needs exactly file, key and values"),
+                             ({"file": entry["file"], "key": "profile"}, "needs exactly file, key and values"),
+                             ({**entry, "file": "/etc/passwd"}, "file must be a path under the home"),
+                             ({**entry, "file": "~/../x.json"}, "file must be a path under the home"),
+                             ({**entry, "file": "~/"}, "file must be a path under the home"),
+                             ({**entry, "key": ""}, "key must be the record's key"),
+                             ({**entry, "values": []}, "values must be a non-empty list"),
+                             ({**entry, "values": ["a", "a"]}, "values must be a non-empty list")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(core.Stop, r"^\.agents/forge\.toml: \[post_merge\.skip\]"):
+                try:
+                    tool.make_repo({"repo": "o/r", "post_merge": {"command": "true", "skip": bad}}, None, self.main,
+                                   "", "test")
+                except core.Stop as error:
+                    self.assertIn(message, str(error))
+                    raise
+        repo = tool.make_repo({"repo": "o/r", "post_merge": {"command": "true", "skip": entry}}, None, self.main, "", "t")
+        self.assertEqual(repo.machine_skip, core.MachineSkip(entry["file"], "profile", ("access-only",)))
+        self.assertIsNone(tool.make_repo({"repo": "o/r", "post_merge": {"command": "true"}}, None, self.main, "",
+                                         "t").machine_skip)
 
     def test_an_unreadable_merged_diff_warns_instead_of_failing_the_finish(self) -> None:
         packages, core = load_tool("packages"), load_tool("core")
