@@ -794,7 +794,7 @@ class CraftedEnvelopeTests(ForwardTestCase):
                     "caller": caller or {"machine": "mac", "pane": "w9:p1", "target": "box2"}, "files": [],
                     "cursors": {}, "expect": {}, "start": start, "held": False}
         peer_env = {**self.env, "XDG_STATE_HOME": str(self.peer.parent), "XDG_CONFIG_HOME": str(self.base / "peer-config"),
-                    "HOME": str(self.peer_home), "FAKE_ON_PEER": "1", **env}
+                    "HOME": str(self.peer_home), "FAKE_ON_PEER": "1", "LANE_MACHINE_LABEL": "box2", **env}
         for name in ("HERDR_PANE_ID", "HERDR_SOCKET_PATH"):
             peer_env.pop(name, None)
         return subprocess.run([sys.executable, str(TOOL), "forwarded", "--interface", "1"],
@@ -837,6 +837,26 @@ class CraftedEnvelopeTests(ForwardTestCase):
     def test_a_forwarded_start_is_never_forwarded_on(self) -> None:
         out = self.forwarded(self.start_argv("--machine", "box2"), {})
         self.assert_nothing_started(out, "--machine box2 is refused here")
+        self.assertEqual(self.ssh_argvs(), [])
+
+
+    def test_a_cascade_forwarded_here_names_the_hop_for_a_lane_forwarded_on(self) -> None:
+        # box2 runs coordinator lane sub (forwarded from mac), and sub started child-y on box3 (its pointer on box2):
+        # mac's `close sub --cascade` runs on box2, which never forwards a second hop.
+        self.peer.mkdir(parents=True)
+        (self.peer / "sub.lane").write_text(json.dumps({
+            "pane_id": "w1:p5", "tab_id": "w1:t5", "workspace_id": "w1", "kind": "claude", "cwd": str(self.worktree),
+            "coordinator": "w9:p1", "coordinator_machine": "mac", "started": time.time(), "generation": "sub-gen",
+            "role": "coordinator", "orchestrate": True, "depth": 1}))
+        (self.peer / "child-y.forward").write_text(json.dumps({
+            "pane_id": "w3:p2", "generation": "child-gen", "machine": "box3", "backend": "herdr", "target": "me@box3",
+            "coordinator": "w1:p5", "parent": "sub", "depth": 2, "forwarded": time.time()}))
+        out = self.forwarded(["close", "sub", "--cascade"], {})
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("child-y: runs on box3, started from box2: a forwarded close goes one hop", out.stdout)
+        self.assertNotIn("before remote lanes were forwarded", out.stdout + out.stderr)
+        self.assertTrue((self.peer / "child-y.forward").exists())
+        self.assertTrue((self.peer / "sub.lane").exists())
         self.assertEqual(self.ssh_argvs(), [])
 
 

@@ -233,7 +233,14 @@ def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
                        f"first, or close them yourself; left open")
     failed = []
     for lane, record in lanes:
-        if record.get("forwarded") and ctx.FORWARDED is None:
+        if record.get("forwarded") and ctx.FORWARDED is not None:
+            # A lane this machine forwarded on (its pointer here), in a close forwarded here: forwarding goes one hop.
+            from .forwarding import this_machine
+            print(f"{lane}: runs on {record.get('machine')}, started from {this_machine()}: a forwarded close goes one "
+                  f"hop: close it on {this_machine()} ({ctx.TOOL} close {lane}), then {name}", flush=True)
+            failed.append(lane)
+            continue
+        if record.get("forwarded"):
             from .forwarding import close as forward_close
             try:  # a lane it started on another machine (its pointer): closed there, with its own lanes there
                 closed, why = forward_close(lane, record, args)
