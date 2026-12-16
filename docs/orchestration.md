@@ -609,8 +609,8 @@ skill because forge-task is installed on its own), built from the [machine regis
   --timeout`) is one line for that source and the other is still listed. No usable registry (`mux` missing, failing
   or hung, an exit status other than 0, 1 or 69, or output that is not its schema-1 JSON or over 16 MiB) is one
   `Machines skipped (...)` line. forge checks each host again: one whose `ssh_target` is option-like, blank or has
-  whitespace, or whose `enabled` is not a boolean, is listed as skipped with the reason. Disabled entries stay disabled (`enabled: false` in Herdr,
-  `enabled: false` or `disabled: true` on a Rex host).
+  whitespace, or whose `enabled` is not a boolean, is listed as skipped with the reason. Disabled entries stay
+  disabled (`enabled: false` in Herdr, `enabled: false` or `disabled: true` on a Rex host).
 - `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine`
   and `mux-service --machine` (`herdr-service`) on Herdr, a Rex host on Rex ([lane on Rex](mux.md#lane-on-rex)).
 

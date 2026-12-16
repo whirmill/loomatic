@@ -141,8 +141,9 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
 `mux hosts [--json] [--timeout SECONDS]` lists the saved machines of both backends: the Rex hosts (`rex hosts --json
 --autostart=false --timeout=10s`) and the Herdr machines (`herdr machine list --json`). Each backend has one host
 lister (`mux_rex/hosts.py`, `mux_herdr/hosts.py`: `list_hosts(env, timeout)`); `mux_dispatch/hosts.py` runs both in
-parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a machine and never starts a server, and it
-needs no [backend choice](#backend-choice): with none, `backend` is null and both backends are still listed.
+parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a
+machine and never starts a server, and it needs no [backend choice](#backend-choice): with none, `backend` is null and
+both backends are still listed.
 `forge-task finish` reads it for its [saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
 
 `--json` prints one document, schema 1 (a change that removes or retypes a key raises `schema`):
