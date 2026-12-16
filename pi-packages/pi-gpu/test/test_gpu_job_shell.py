@@ -54,10 +54,24 @@ from mux_job import core
 class Store:
     def update(self, *args, **changes):
         return None
-class Backend:
+class Provider:  # the provider interface's members the runner calls; no capability, no pane to find
+    capabilities = frozenset()
+    id_keys = ("pane",)
+    def own_ids(self):
+        return {}
+    def sidebar_status(self, *args, **kwargs):
+        return None
+    def notify(self, *args, **kwargs):
+        return None
+    def locate(self, *args, **kwargs):
+        return None
+    def close_pane(self, *args, **kwargs):
+        return None
+class Core:  # mux-job's core as the runner reads it (core.provider, core.store)
+    provider = Provider()
     store = Store()
 log = core.Log(Path(sys.argv[2]), 1e6)
-code = core.Runner(Backend(), "colab-llm", "token", sys.argv[3:]).execute(log)
+code = core.Runner(Core(), "colab-llm", "token", sys.argv[3:]).execute(log)
 log.close()
 sys.exit(code)
 """
