@@ -114,6 +114,44 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.read_json(path), {"loomatic-engram": {"b": 2}, "mine": {"c": 3}})
 
+    # Pi: the package entries and the dropped models, and a settings.json without the key.
+
+    PI_SETTINGS = ".pi/agent/settings.json"
+
+    def test_pi_former_package_entries_go_and_other_forms_stay(self) -> None:
+        mine = {"source": "./packages/pi-colab", "extensions": ["colab/index.ts"]}
+        path = self.write_json(self.PI_SETTINGS, {"packages": [
+            "./packages/herdr-lane-wait", "./packages/pi-loomatic-core", {"source": "./packages/pi-vast",
+                                                                          "extensions": []}, mine, "npm:x"]})
+        result = self.run_sh(block(".packages"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read_json(path), {"packages": ["./packages/pi-loomatic-core", mine, "npm:x"]})
+
+    def test_pi_dropped_models_go_from_both_keys(self) -> None:
+        path = self.write_json(self.PI_SETTINGS, {
+            "enabledModels": ["zai/glm-5.3", "anthropic/claude-opus-5-5"],
+            "modelThinkingLevels": {"anthropic/claude-opus-5": "high", "anthropic/claude-opus-5-5": "high"}})
+        result = self.run_sh(block(".enabledModels"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read_json(path), {"enabledModels": ["anthropic/claude-opus-5-5"],
+                                                "modelThinkingLevels": {"anthropic/claude-opus-5-5": "high"}})
+
+    def test_pi_settings_without_the_key_stay_as_they_are(self) -> None:
+        """A key the settings do not hold is never written (Pi's merge refuses a `null` packages or enabledModels
+        on the next sync), and its absence is no error."""
+        cases = ((".packages", {"theme": "dark"}),
+                 (".enabledModels", {"theme": "dark"}),
+                 (".enabledModels", {"enabledModels": ["zai/glm-5.3"]}),
+                 (".enabledModels", {"modelThinkingLevels": {"zai/glm-5.3": "low", "m": "high"}}))
+        for marker, settings in cases:
+            with self.subTest(marker=marker, settings=settings):
+                path = self.write_json(self.PI_SETTINGS, settings)
+                result = self.run_sh(block(marker))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                kept = self.read_json(path)
+                self.assertNotIn(None, kept.values())
+                self.assertEqual(set(kept), set(settings))
+
 
 if __name__ == "__main__":
     unittest.main()

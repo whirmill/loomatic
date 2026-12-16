@@ -194,15 +194,16 @@ jqi 'del(."dotfiles-yolo", ."dotfiles-engram", ."dotfiles-root-only", ."dotfiles
 ### Pi (`~/.pi/agent/settings.json`)
 
 The package entries exactly as the baseline last wrote them before each change (#130, #174). Another form of one of
-them is yours and stays: review it yourself.
+them is yours and stays: review it yourself. Each command leaves a key the file does not hold as it is.
 
 ```sh
-jqi '.packages -= ["./packages/herdr-lane-wait", "./packages/pi-rex-status",
-                   "./packages/loomatic-core", "./packages/engram-memory",
-                   "./packages/pi-colab", {"source": "./packages/pi-colab", "extensions": []},
-                   "./packages/pi-vast", {"source": "./packages/pi-vast", "extensions": []},
-                   "./packages/pi-azure", {"source": "./packages/pi-azure", "extensions": []}]' \
-  "$HOME/.pi/agent/settings.json"
+jqi 'if (.packages | type) == "array" then
+       .packages -= ["./packages/herdr-lane-wait", "./packages/pi-rex-status",
+                     "./packages/loomatic-core", "./packages/engram-memory",
+                     "./packages/pi-colab", {"source": "./packages/pi-colab", "extensions": []},
+                     "./packages/pi-vast", {"source": "./packages/pi-vast", "extensions": []},
+                     "./packages/pi-azure", {"source": "./packages/pi-azure", "extensions": []}]
+     else . end' "$HOME/.pi/agent/settings.json"
 ```
 
 The baseline lists `./packages/pi-loomatic-core` and `./packages/pi-engram-memory` in their place, and the next sync
@@ -213,11 +214,13 @@ package: install its component again (`installer/sync.py install --yes --compone
 The models the curated picker dropped: their `enabledModels` entry and their `modelThinkingLevels` entry, at any level:
 
 ```sh
-models='["openai/gpt-6.1-sol", "openai/gpt-6-astra", "openai/gpt-5.6-terra", "anthropic/claude-opus-5",
-         "anthropic/claude-sonnet-5", "anthropic/claude-fable-5", "openrouter/xiaomi/mimo-v2.6-flash",
-         "openrouter/qwen/qwen3-coder-next", "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash",
-         "zai/glm-5.3-highspeed"]'
-jqi ".enabledModels -= $models | .modelThinkingLevels |= with_entries(select(.key as \$k | $models | index(\$k) | not))" \
+jqi '["openai/gpt-6.1-sol", "openai/gpt-6-astra", "openai/gpt-5.6-terra", "anthropic/claude-opus-5",
+      "anthropic/claude-sonnet-5", "anthropic/claude-fable-5", "openrouter/xiaomi/mimo-v2.6-flash",
+      "openrouter/qwen/qwen3-coder-next", "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash",
+      "zai/glm-5.3-highspeed"] as $models
+     | if (.enabledModels | type) == "array" then .enabledModels -= $models else . end
+     | if (.modelThinkingLevels | type) == "object"
+       then .modelThinkingLevels |= with_entries(select(.key as $k | $models | index($k) | not)) else . end' \
   "$HOME/.pi/agent/settings.json"
 ```
 
