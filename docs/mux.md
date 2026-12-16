@@ -15,6 +15,7 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
 | `mux backend set rex\|herdr` | this machine's choice, in `~/.config/mux/config.toml` | |
+| `mux hosts [--json]` | the [machine registry](#machine-registry): every backend's saved machines, Rex hosts and Herdr machines | |
 | `mux notify on\|off\|status\|test` | the [root notifier](notify.md): forward a root session's questions to an ntfy server | |
 
 A Rex module that is missing makes its command exit 69 on the Rex backend; all of
@@ -134,6 +135,55 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
   records do not decide (a name recorded under neither backend or both, names on different backends, a listing
   with records under both), the command exits 2 with the fix. A listing with nothing recorded answers empty.
 - `--help` works: `lane --help` is the engine's own help, and the other tools name each backend's.
+
+## Machine registry
+
+`mux hosts [--json] [--timeout SECONDS]` lists the saved machines of both backends: the Rex hosts (`rex hosts --json
+--autostart=false --timeout=10s`) and the Herdr machines (`herdr machine list --json`). Each backend has one host
+lister (`mux_rex/hosts.py`, `mux_herdr/hosts.py`: `list_hosts(env, timeout)`); `mux_dispatch/hosts.py` runs both in
+parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a
+machine and never starts a server, and it needs no [backend choice](#backend-choice): with none, `backend` is null and
+both backends are still listed.
+`forge-task finish` reads it for its [saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
+
+`--json` prints one document, schema 1 (a change that removes or retypes a key raises `schema`):
+
+```json
+{
+  "schema": 1,
+  "backend": "rex",
+  "listings": {
+    "rex": {"command": "rex hosts", "status": "listed", "error": null},
+    "herdr": {"command": "herdr machine list", "status": "missing", "error": "herdr not found on PATH"}
+  },
+  "hosts": [
+    {"backend": "rex", "name": "box3", "id": "host:01a2", "enabled": true, "ssh_target": "me@box3", "unusable": null},
+    {"backend": "rex", "name": "tailnet", "id": null, "enabled": true, "ssh_target": null,
+     "unusable": "no ssh:// endpoint to drive it over SSH (endpoints: tailnet.example)"}
+  ]
+}
+```
+
+- `"backend"`: this machine's backend as `mux backend` picks it; null with no choice, or with an invalid one (a
+  `MUX_BACKEND` or `config.toml` value that is no backend: `mux backend` reports it, `mux hosts` warns on stderr).
+- `"listings"`: one entry per backend, always both. `"command"` names the listing; `"status"` is `"listed"`,
+  `"missing"` (its CLI is not installed, or the managed rex shim exits 127 without Rex.app) or `"failed"` (it exited
+  non-zero, timed out, printed more than 4 MiB, no JSON or JSON of another shape, a literal `null` included; an
+  empty output is no hosts); `"error"` says why when not listed.
+- `"hosts"`: Rex hosts, then Herdr machines (a fixed order, not a preference), each backend's in its own order, never
+  merged: a machine both backends saved appears twice. `"name"` is the backend's label (a Herdr row without one: its
+  id, else its target); `"id"` the backend's own key (Rex's host id, the `herdr machine` id) or null; `"enabled"`
+  false for a host disabled there (`enabled: false`, or `disabled: true` on a Rex host); `"ssh_target"` the SSH
+  destination that drives it, or null with the reason in `"unusable"`: a Rex host is driven through its first usable
+  `ssh://` endpoint, a Herdr machine through its target, and an option-like or blank target is never passed to ssh.
+  Rex's `home` entry (the machine the list comes from) and a row marked `this_machine` are not listed. No key reports
+  whether a machine is reachable: neither listing knows without connecting.
+
+Exit status: 0; 1 when a listing failed; 69 when neither CLI is installed, or the chosen backend's is not. Each
+missing or failed listing is one line on stderr, and `--json` prints the document whatever the status. Without
+`--json`, one line per host (backend, name, SSH target or `-`, and why it is disabled or unusable).
+
+Tests: `tools/mux/tests/tools/test_mux_hosts.py`; its consumer, `tools/forge/tests/test_machine_list.py`.
 
 ## Herdr backend
 
@@ -868,14 +918,14 @@ Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tes
 | Source | Target |
 |---|---|
 | `tools/mux/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux` (one file under six names) | `~/.local/bin/` |
-| `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` |
-| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
+| `tools/mux/lib/mux_dispatch/` | `~/.local/lib/mux/mux_dispatch/` (the backend choice, and `hosts.py`: `mux hosts`, the [machine registry](#machine-registry)) |
+| `tools/mux/lib/mux_rex/` | `~/.local/lib/mux/mux_rex/` (the Rex backends, the lane runner, the Rex host lister `hosts.py`, and `client.py`: the one Rex CLI client of the mux tools, which `rex` to run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, the lane backend's bounded, tracked calls and event stream (`bounded_call`, `spawn`), and the PID identity helpers) |
 | `tools/mux/lib/mux_job/` | `~/.local/lib/mux/mux_job/` (mux-job's backend-neutral core) |
 | `tools/mux/lib/mux_service/` | `~/.local/lib/mux/mux_service/` (mux-service's backend-neutral core: the lifecycle of start, restart, stop, `--machine` and the hidden hooks, records and locks, knobs, exits and respawn backoff, the CLI parser and `list`; `tools/mux/bin/herdr-service`, herdr component, imports it) |
 | `tools/mux/lib/mux_layout_plan.py` | `~/.local/lib/mux/mux_layout_plan.py` (mux-layout's tree planner and the lifecycle of its commands, apply, offload, collect and gather, for both backends; `tools/mux/bin/herdr-layout`, herdr component, imports it) |
-| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend; `tools/mux/bin/herdr-job`, herdr component, runs it) |
+| `tools/mux/lib/mux_herdr/` | `~/.local/lib/mux/mux_herdr/` (mux-job's Herdr backend and the Herdr machine lister `hosts.py`; `tools/mux/bin/herdr-job`, herdr component, runs it) |
 | `tools/mux/lib/mux_lane/` | `~/.local/lib/mux/mux_lane/` (the lane engine `lane` runs, with its Herdr and Rex backends) |
-| `tools/mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities and each tool's seams) |
+| `tools/mux/lib/mux_shared.py` | `~/.local/lib/mux/mux_shared.py` (atomic state files, SSH to a saved machine and its ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 placeholder for an unimplemented combination, Rex notices on the caller's terminal, and the backends: their capabilities, each tool's seams and the machine registry's records) |
 | `tools/mux/lib/lane_authority.py` | `~/.local/lib/mux/lane_authority.py`: the retired lane authority guard's always-allow stub, for one release, for the sessions started before the sync (#167) |
 | `tools/mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session) |
 | `tools/mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends) |

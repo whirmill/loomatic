@@ -259,6 +259,10 @@ class ForgeTaskTests(unittest.TestCase):
         for name, body in (("gh", FAKE_GH), ("wt", FAKE_WT), ("herdr", FAKE_HERDR), ("rex", FAKE_REX), ("ssh", FAKE_SSH)):
             (cls._bin_dir / name).write_text(body.replace("/usr/bin/env python3", sys.executable, 1))
             (cls._bin_dir / name).chmod(0o755)
+        # The machine registry finish reads (`mux hosts --json`): the repository's mux launcher, over the fakes.
+        (cls._bin_dir / "mux").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
+                                          f"{shlex.quote(str(ROOT / 'tools/mux/bin/mux'))} \"$@\"\n")
+        (cls._bin_dir / "mux").chmod(0o755)
         git_env = {"PATH": os.environ["PATH"], "HOME": str(base), "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t",
                    "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
