@@ -25,7 +25,6 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[4]
 LIB = ROOT / "tools/mux/lib"
@@ -67,11 +66,11 @@ def alive(pid):
 
 def main(argv):
     raw = list(argv)
-    if os.environ.get("FAKE_REX_REQUIRE_AUTOSTART") == "1" and raw[:1] != ["--autostart=false"]:
+    # Every call passes --autostart=false: first (mux_rex.client), or after `hosts --json` (the provider's host list).
+    if os.environ.get("FAKE_REX_REQUIRE_AUTOSTART") == "1" and "--autostart=false" not in raw[:1] + raw[2:3]:
         print(f"fake rex: missing --autostart=false in {raw}", file=sys.stderr)
         return 2
-    if argv[:1] == ["--autostart=false"]:
-        argv = argv[1:]
+    argv = [word for word in argv if word not in ("--autostart=false", "--timeout=10s")]
     with open(STATE.with_suffix(".lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads(STATE.read_text())
@@ -413,7 +412,8 @@ class RexServiceTest(unittest.TestCase):
         self.assertEqual(len(self.calls("new")), 1, "second service reuses 'services'")
         wnew = self.calls("window", "new")[0]
         wopts = wnew[:wnew.index("--")]
-        self.assertEqual(wopts[:5], ["window", "new", "svc-worker", "-s", svc_session])
+        # The Rex provider's open_pane (mux_rex.provider): the session first, then the window's label.
+        self.assertEqual(wopts[:5], ["window", "new", "-s", svc_session, "svc-worker"])
         self.assertIn("--focus=false", wopts)
         self.assertNotIn("--keep-open", wopts)
         self.assertIn("--interactive", wopts)
@@ -455,6 +455,19 @@ class RexServiceTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIsNone(self.record("refused"), "a window that was not created leaves no record")
         self.stop("api")
+
+    def test_a_stray_window_in_another_session_is_refused_too(self) -> None:
+        """#211: the generic start refuses a window labeled svc-<name> in any session (as on Herdr, where a pane may
+        have moved anywhere), not only in the one it opens in; nothing is opened or recorded."""
+        with self.edit_state() as state:
+            state["sessions"].append({"session_id": "session:02-other", "label": "other"})
+            state["windows"].append({"window_id": "window:98", "label": "svc-elsewhere", "session": "session:02-other"})
+        done = self.start("elsewhere", "true")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("window window:98 is labeled svc-elsewhere but mux-service has no record of it (left over or "
+                      "started by hand); read it (rex capture -w window:98 -s session:02-other)", done.stderr)
+        self.assertIsNone(self.record("elsewhere"))
+        self.assertEqual(self.calls("window", "new") + self.calls("new"), [])
 
     def test_a_lane_service_runs_with_the_lanes_markers(self) -> None:
         """Issue #56: started from a lane, the record keeps the lane and the runner gives the command the lane's
@@ -541,6 +554,13 @@ class RexServiceTest(unittest.TestCase):
         unknown = self.cli("list", "--machine", "nowhere", **env)
         self.assertEqual(unknown.returncode, 1)
         self.assertIn("no Rex host 'nowhere' (rex hosts)", unknown.stderr)
+        # A host Rex lists as disabled is refused (#211: the provider's saved machines), nothing run over SSH.
+        with self.edit_state() as state:
+            state["hosts"].append({"label": "off", "enabled": False, "endpoints": ["ssh://me@off"]})
+        disabled = self.cli("list", "--machine", "off", **env)
+        self.assertEqual(disabled.returncode, 1)
+        self.assertIn("the Rex host off is disabled", disabled.stderr)
+        self.assertNotIn("me@off", (self.tmp / "ssh.log").read_text())
         no_ssh = self.cli("list", "--machine", "lanonly", **env)
         self.assertEqual(no_ssh.returncode, 1)
         self.assertIn("has no usable ssh:// endpoint (tcp://10.0.0.2:7000)", no_ssh.stderr)
@@ -977,22 +997,6 @@ class RexServiceTest(unittest.TestCase):
         self.assertNotIn("gone_at", after)
         self.stop("hand")
 
-    def test_session_missing_error_checks_status_and_session_text(self) -> None:
-        sys.path.insert(0, str(LIB))
-        from mux_rex import service
-        self.assertTrue(service._session_missing_error(
-            service.ServiceError('rex window failed: Error: session target "session:01" not found', service.NOT_FOUND)
-        ))
-        self.assertFalse(service._session_missing_error(
-            service.ServiceError('rex window failed: Error: command not found', 1)
-        ))
-        self.assertFalse(service._session_missing_error(
-            service.ServiceError('rex window failed: Error: session target "session:01" not found', 1)
-        ))
-        self.assertFalse(service._session_missing_error(
-            service.ServiceError('rex block failed: Error: block target "block:01" not found', service.NOT_FOUND)
-        ))
-
     def test_list_distinguishes_stopped_from_closed_by_hand_and_clean_exit_emits_no_osc9(self) -> None:
         # Clean exit 0 without --respawn emits OSC 7501 done only, no OSC 9.
         gate = self.tmp / "ok-gate"
@@ -1314,188 +1318,6 @@ class ProgramStatusTest(unittest.TestCase):
         self.assertEqual(service.respawn_delay({"respawn": 2, "fast_exits": 30}, True), 300)
         self.assertEqual(service.respawn_delay({"respawn": 500, "fast_exits": 3}, True), 500)
         self.assertEqual(service.respawn_delay({"respawn": 2, "fast_exits": 0}, False), 2)
-
-
-class RunnerIdentityTest(unittest.TestCase):
-    def setUp(self) -> None:
-        sys.path.insert(0, str(LIB))
-        sys.dont_write_bytecode = True
-        try:
-            from mux_rex import client, service
-        finally:
-            sys.path.remove(str(LIB))
-        self.service = service
-        self.client = client  # pid_alive and pid_identity live in the Rex client
-
-    def test_lstart_tolerance_and_string_fallback(self) -> None:
-        base = "Mon Dec  7 02:00:10 2026"
-        with mock.patch.object(self.service, "pid_identity", return_value=(True, base)):
-            self.assertTrue(self.service.runner_alive({"runner_pid": 42, "runner_started": "Mon Dec  7 02:00:08 2026"}))
-            self.assertTrue(self.service.runner_alive({"runner_pid": 42, "runner_started": "Mon Dec  7 02:00:12 2026"}))
-            self.assertFalse(self.service.runner_alive({"runner_pid": 42, "runner_started": "Mon Dec  7 02:00:07 2026"}))
-            self.assertFalse(self.service.runner_alive({"runner_pid": 42, "runner_started": "Mon Dec  7 02:00:13 2026"}))
-            # Unparseable recorded stamp falls back to exact string comparison.
-            self.assertFalse(self.service.runner_alive({"runner_pid": 42, "runner_started": "not-a-date"}))
-        with mock.patch.object(self.service, "pid_identity", return_value=(True, "weird-format")):
-            self.assertTrue(self.service.runner_alive({"runner_pid": 42, "runner_started": "weird-format"}))
-            self.assertFalse(self.service.runner_alive({"runner_pid": 42, "runner_started": "other-format"}))
-
-    def test_zombie_process_counts_as_dead(self) -> None:
-        # Real unwaited child enters zombie state (stat starts with Z) until reaped.
-        zombie = subprocess.Popen([sys.executable, "-c", "pass"])
-        self.addCleanup(zombie.wait)
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            out = subprocess.run(["ps", "-o", "stat=", "-p", str(zombie.pid)],
-                                 capture_output=True, text=True, check=False).stdout.strip()
-            if out.startswith("Z"):
-                break
-            time.sleep(0.02)
-        self.assertEqual(self.service.pid_identity(zombie.pid), (False, ""))
-        self.assertFalse(self.service.runner_alive({"runner_pid": zombie.pid}))
-        # Also verify stat prefix Z+ via mocked ps output.
-        fake = subprocess.CompletedProcess(["ps"], 0, stdout="Z+   Mon Dec  7 02:00:10 2026\n", stderr="")
-        with mock.patch.object(self.client, "pid_alive", return_value=True), \
-             mock.patch.object(self.service.subprocess, "run", return_value=fake):
-            self.assertEqual(self.service.pid_identity(99999), (False, ""))
-            self.assertFalse(self.service.runner_alive({"runner_pid": 99999}))
-
-    def test_ps_failure_conservatively_counts_as_alive(self) -> None:
-        for error in (OSError("ps missing"), subprocess.TimeoutExpired(["ps"], 10)):
-            with self.subTest(error=type(error).__name__), \
-                 mock.patch.object(self.client, "pid_alive", return_value=True), \
-                 mock.patch.object(self.service.subprocess, "run", side_effect=error):
-                self.assertEqual(self.service.pid_identity(99999), (True, ""))
-                self.assertTrue(self.service.runner_alive({"runner_pid": 99999,
-                                                           "runner_started": "Mon Dec  7 02:00:10 2026"}))
-                self.assertTrue(self.service.runner_alive({"runner_pid": 99999, "started_at": 1.0}))
-
-
-class RunnerFinishTest(unittest.TestCase):
-    def setUp(self) -> None:
-        sys.path.insert(0, str(LIB))
-        sys.dont_write_bytecode = True
-        try:
-            from mux_rex import service
-        finally:
-            sys.path.remove(str(LIB))
-        self.service = service
-        self.tmp = hygiene.mkdtemp("mux rex finish ")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.state_home = self.tmp / "state"
-
-    def test_finish_with_stopping_set_skips_execv_pops_runner_and_writes_stopped_at(self) -> None:
-        name, token = "race-stop", "tok-stop"
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state_home)}):
-            self.service.write_record(name, {
-                "backend": "rex", "block_id": "block:10", "window_id": "window:10",
-                "session_id": SESSION, "cwd": str(self.tmp), "command": ["sleep", "60"],
-                "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
-            })
-            # Simulate stop's set_stopping(True) landing right before finish()'s decision lock.
-            self.service.set_stopping(name, True)
-            runner = self.service.Runner(name, token, ["sleep", "60"])
-            events: list[str] = []
-
-            def spy_report(state: str, msg: str = "") -> None:
-                # Clear must flush before stopped_at is recorded.
-                rec = self.service.read_record(name) or {}
-                self.assertNotIn("stopped_at", rec)
-                events.append(f"report:{state}")
-
-            with mock.patch.object(self.service, "report", side_effect=spy_report), \
-                 mock.patch.object(self.service.os, "execv", side_effect=AssertionError("os.execv must not run")):
-                code = runner.finish(0)
-            self.assertEqual(code, 0)
-            self.assertEqual(events, ["report:clear"])
-            final = self.service.read_record(name)
-            assert final is not None
-            self.assertIn("stopped_at", final)
-            self.assertNotIn("runner_pid", final)
-            self.assertNotIn("runner_started", final)
-            self.assertNotIn("shell_pid", final)
-            self.assertFalse(self.service.runner_alive(final))
-
-    def test_finish_normal_exit_records_shell_pid_in_single_lock_before_execv(self) -> None:
-        name, token = "race-exec", "tok-exec"
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state_home)}):
-            self.service.write_record(name, {
-                "backend": "rex", "block_id": "block:11", "window_id": "window:11",
-                "session_id": SESSION, "cwd": str(self.tmp), "command": ["true"],
-                "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
-            })
-            runner = self.service.Runner(name, token, ["true"])
-            real_locked = self.service.locked
-            lock_calls = 0
-
-            def counting_locked():
-                nonlocal lock_calls
-                lock_calls += 1
-                cm = real_locked()
-
-                class Wrapper:
-                    def __enter__(self_cm):
-                        return cm.__enter__()
-
-                    def __exit__(self_cm, exc_type, exc, tb):
-                        res = cm.__exit__(exc_type, exc, tb)
-                        # Simulate set_stopping(True) landing immediately after the lock releases.
-                        if lock_calls == 1:
-                            data = self.service.read_record(name)
-                            assert data is not None
-                            data["stopping_at"] = time.time()
-                            self.service.write_record(name, data)
-                        return res
-
-                return Wrapper()
-
-            exec_seen: list[dict] = []
-
-            def fake_execv(shell: str, argv: list[str]) -> None:
-                rec = self.service.read_record(name)
-                assert rec is not None
-                exec_seen.append(dict(rec))
-
-            with mock.patch.object(self.service, "locked", side_effect=counting_locked), \
-                 mock.patch.object(self.service.os, "execv", side_effect=fake_execv):
-                code = runner.finish(0)
-            self.assertEqual(code, 0)
-            self.assertEqual(lock_calls, 1, "normal finish must decide and record shell_pid in one lock")
-            self.assertEqual(len(exec_seen), 1)
-            rec = exec_seen[0]
-            self.assertEqual(rec.get("shell_pid"), os.getpid())
-            self.assertNotIn("runner_pid", rec)
-            self.assertNotIn("runner_started", rec)
-            self.assertFalse(self.service.runner_alive(rec))
-
-    def test_finish_applies_the_lane_markers_before_execing_shell(self) -> None:
-        """carbon-b F6: a lane-owned Rex service's post-exit login shell carries the lane's markers even when the
-        runner's outer environment lacks LOOMATIC_LANE."""
-        name, token = "lane-markers", "tok-lane-ok"
-        clean = {k: v for k, v in os.environ.items()
-                 if not k.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))}
-        clean["XDG_STATE_HOME"] = str(self.state_home)
-        seen_env: list[dict[str, str]] = []
-
-        def fake_execv(_shell: str, _argv: list[str]) -> None:
-            seen_env.append(dict(os.environ))
-
-        def fake_execve(_shell: str, _argv: list[str], env: dict[str, str]) -> None:
-            seen_env.append(dict(env))
-
-        with mock.patch.dict(os.environ, clean, clear=True):
-            self.service.write_record(name, {
-                "backend": "rex", "block_id": "block:13", "window_id": "window:13",
-                "session_id": SESSION, "cwd": str(self.tmp), "command": ["true"],
-                "token": token, "runner_pid": os.getpid(), "runner_started": "Mon Dec  7 02:00:10 2026",
-                "lane": {"name": "lane-x"},
-            })
-            runner = self.service.Runner(name, token, ["true"])
-            with mock.patch.object(self.service.os, "execv", side_effect=fake_execv), \
-                 mock.patch.object(self.service.os, "execve", side_effect=fake_execve):
-                runner.finish(0)
-        self.assertEqual(len(seen_env), 1)
-        self.assertEqual((seen_env[0].get("LOOMATIC_LANE"), seen_env[0].get("LOOMATIC_LANE_SERVICE")), ("lane-x", "1"))
 
 
 def setUpModule() -> None:

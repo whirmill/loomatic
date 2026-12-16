@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, coded_error, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
-                          Wakeup, pick_workspace)
+from mux_provider import (EVENTS_UNAVAILABLE, WORKSPACE_GONE, ErrorFactory, coded_error, Event, EventStream, Host,
+                          HostListing, Ids, Pane, ProviderError, host_listing_json, Wakeup, pick_workspace)
 from mux_rex import client
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -421,6 +421,7 @@ class RexProvider:
     place = "window"
     workspace_metavar = "SESSION"
     pane_env = "REX_BLOCK"
+    pane_noun = "block"
     id_keys: tuple[str, ...] = ("block_id", "window_id", "session_id")
     capabilities: frozenset[mux_shared.Capability] = mux_shared.backend_capabilities("rex")
 
@@ -470,18 +471,48 @@ class RexProvider:
         return pick_workspace(self.rex_json("ls", "--json").get("sessions"), target, "session_id", "Rex session",
                               "rex ls", self.error)
 
+    def workspaces(self) -> dict[str, str]:
+        """The sessions (`rex ls --json --short=false`, which works outside a Rex terminal)."""
+        rows = self.rex_json("ls", "--json", "--short=false").get("sessions") or []
+        return {str(row["session_id"]): str(row.get("label") or "") for row in rows
+                if isinstance(row, dict) and row.get("session_id")}
+
     # panes ------------------------------------------------------------------------------------------------
 
-    def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
+    @staticmethod
+    def env_flags(env: Mapping[str, str]) -> list[str]:
         flags: list[str] = []
         for key, value in env.items():
             flags += ["--env", f"{key}={value}"]
-        created = self.rex_json("window", "new", "-s", workspace, label, "-c", str(cwd), "--focus=false",
-                                "--interactive", "--json", *flags, "--", *argv)
+        return flags
+
+    def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
+        try:
+            created = self.rex_json("window", "new", "-s", workspace, label, "-c", str(cwd), "--focus=false",
+                                    "--interactive", "--json", *self.env_flags(env), "--", *argv)
+        except Exception as error:
+            text = str(error).lower()
+            if getattr(error, "status", None) == client.NOT_FOUND and "session" in text and "not found" in text:
+                gone = coded_error(self.error, str(error), WORKSPACE_GONE)  # the documented code, whatever the factory
+                gone.status = client.NOT_FOUND  # type: ignore[attr-defined]
+                raise gone from None
+            raise
         block = str((created.get("block_ids") or [""])[0])
         if not block:
             raise self.error("rex window new returned no block", None)
         return {"session_id": workspace, "block_id": block, "window_id": str(created.get("window_id") or "")}
+
+    def open_workspace(self, workspace_label: str, label: str, cwd: Path, argv: list[str],
+                       env: Mapping[str, str]) -> Ids:
+        """`rex new` with the pane's window as the session's first (no idle shell window left behind)."""
+        made = self.rex_json("new", workspace_label, "--window", label, "-c", str(cwd), "--interactive", "--json",
+                             *self.env_flags(env), "--", *argv)
+        session = str(made.get("session_id") or "")
+        first = (made.get("initial_windows") or [{}])[0]
+        block = str((first.get("block_ids") or [""])[0])
+        if not session or not block:
+            raise self.error("rex new returned no session or block", None)
+        return {"session_id": session, "block_id": block, "window_id": str(first.get("window_id") or "")}
 
     def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
         """A block keeps its ID wherever it moves: the record's IDs while it is open, None once it is gone."""
@@ -490,6 +521,16 @@ class RexProvider:
 
     def pane_alive(self, pane: str) -> bool:
         return self.client.block_open(pane)
+
+    def pane_busy(self, pane: str) -> bool:
+        """Whether the block runs a foreground program (`block call -b B process`)."""
+        try:
+            info = self.rex_json("block", "call", "-b", pane, "process")
+        except Exception as error:
+            if getattr(error, "status", None) == client.NOT_FOUND:
+                return False
+            raise
+        return bool(info.get("foreground"))
 
     def list_panes(self, workspace: str | None = None) -> list[Pane]:
         """A session's windows (every session's, from `rex ls`, when `workspace` is None; one that ended meanwhile
@@ -508,7 +549,12 @@ class RexProvider:
         return rows
 
     def session_panes(self, workspace: str) -> list[Pane]:
-        windows = self.rex_json("window", "ls", "-s", workspace, "--json", "--short=false").get("windows") or []
+        try:
+            windows = self.rex_json("window", "ls", "-s", workspace, "--json", "--short=false").get("windows") or []
+        except Exception as error:
+            if "no windows" in str(error).lower():  # a session whose windows all closed
+                return []
+            raise
         rows = []
         for row in windows:
             if not isinstance(row, dict):
@@ -630,6 +676,17 @@ class RexProvider:
 
     def prepare_notify(self) -> None:
         mux_shared.remember_terminal()
+
+    # layout -----------------------------------------------------------------------------------------------
+
+    def layout(self, main: str) -> Any:
+        """mux_rex.layout's RexLayout over the control API (`rex api call -s <main>`, the session main is in)."""
+        from mux_rex.layout import Rex, RexLayout
+
+        binary = client.find_rex(self.cli_names, executable=True)
+        if not binary:
+            raise self.error("rex not found on PATH or in Rex.app: install Rex or put rex on PATH", None)
+        return RexLayout(Rex(binary, main))
 
     # machines ---------------------------------------------------------------------------------------------
 

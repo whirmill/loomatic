@@ -255,11 +255,13 @@ server, a shell outside Herdr) the helpers fall back to polling and say so in th
   (30 s); MCP servers and helpers start with the harness and stay excluded. The wait logs it once (pid and command
   names, never arguments), keeps waiting and counts the grace from the last time it saw the job; `--timeout-min`
   (default 60) still bounds it. A wait with no send marker, or a pane Herdr gives no process info for, keeps the plain grace.
-- `herdr-service stop` subscribes before Ctrl-C and checks the foreground only when the pane changes; `start --ready`
-  waits for the first match on the same subscription, reports at once a service whose shell is back in the foreground
-  (or whose pane exited) and names a pattern that matched the typed command line instead of the output. A
-  herdr-service exit needs no event: the pane's shell runs `herdr-service exited` after the command; laneguard hooks
-  `pane.closed`/`pane.exited` for recorded service panes.
+- `herdr-service` (mux-service's one core, `mux_service`) subscribes to no event: its runner, which the pane's shell
+  execs, records each run and exit in the service's record. `stop` sends Ctrl-C and waits on that record (a 1 s
+  `pane process-info` probe, of the pane where it is now, only for a pane whose runner never recorded itself);
+  `start --ready` waits for the runner to mark the service up (the regex on the service's own output after the run's
+  marker, a bounded tail of 200 lines per poll) and reports at once a service that exits or whose pane closes. An
+  older pane's typed line still runs `herdr-service exited` after its command; laneguard hooks
+  `pane.closed`/`pane.exited` for recorded service panes (`mux-service closed` with `MUX_BACKEND=herdr`, below).
 - `lane-heavy` keeps its 2 s flock check but shows a queued command in the sidebar (`pane report-metadata`), cleared
   when it gets a slot or gives up.
 

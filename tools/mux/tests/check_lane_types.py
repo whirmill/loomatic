@@ -11,7 +11,7 @@ type changed) is a diagnostic there; the in-memory FakeProvider, which the gener
 out as one too. The provider interface (mux_provider.Provider, #211) is held the same way: both
 providers (mux_rex/provider.py's RexProvider, mux_herdr/provider.py's HerdrProvider) and the tests' in-memory one
 (tests/fakes/fake_provider.py's FakeProvider, so the generic suites' stand-in cannot drift) are handed out as one, and
-the generic code that calls it (mux_job/core.py) is checked with them. This gate runs basedpyright (standard mode, Python 3.11,
+the generic code that calls it (mux_job/core.py, mux_service/core.py and runner.py) is checked with them. This gate runs basedpyright (standard mode, Python 3.11,
 reportMatchNotExhaustive as an error) over the modules that hold and branch on the enums and over the backend
 interface, both backends and the calls through it (MODULES), and fails on any diagnostic.
 
@@ -40,13 +40,15 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "tools/mux/lib"  # with herdr_shared, which the Herdr backend imports
 # The modules that define the enums or branch on them exhaustively; the lane backend Protocol, both backends that
 # implement it and the engine's calls through it (api.py; events.py, its error factory, and following.py, its streams).
-# The provider interface (mux_provider.py's Provider), both providers, mux-job's core, the generic tool that calls
-# it most, and the lane guard (mux_lane/guard.py, the pane-state hook's handler) (mux_heavy.py and mux_notify.py,
-# which call it too, are not typed clean yet); the in-memory FakeProvider (FAKES) is checked through the probe.
+# The provider interface (mux_provider.py's Provider), both providers, the cores of mux-job and mux-service, the
+# generic tools that call it most, and the lane guard (mux_lane/guard.py, the pane-state hook's handler) (mux_heavy.py
+# and mux_notify.py, which call it too, are not typed clean yet); the in-memory FakeProvider (FAKES) is checked through
+# the probe.
 MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",
            "mux_lane/backend.py", "mux_lane/backend_herdr.py", "mux_lane/backend_rex.py", "mux_lane/api.py",
            "mux_lane/events.py", "mux_lane/following.py", "mux_provider.py", "mux_rex/provider.py",
-           "mux_herdr/provider.py", "mux_job/core.py", "mux_lane/guard.py")
+           "mux_herdr/provider.py", "mux_job/core.py", "mux_lane/guard.py", "mux_service/core.py",
+           "mux_service/runner.py")
 FAKES = ROOT / "tools/mux/tests/fakes"  # fake_provider.py
 PROBE = '''from __future__ import annotations
 

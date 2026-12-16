@@ -14,6 +14,7 @@ one of them.
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import enum
 import fcntl
@@ -103,6 +104,45 @@ def pid_alive(pid: object) -> bool:
     except PermissionError:
         return True
     return True
+
+
+LSTART_FORMAT = "%a %b %d %H:%M:%S %Y"  # `ps -o lstart=` in the C locale
+
+
+def pid_identity(pid: object) -> tuple[bool, str]:
+    """(alive and not a zombie, its start time as `ps -o lstart=` prints it in the C locale and UTC) via
+    `ps -o stat=,lstart=` (macOS BSD ps and Linux procps-ng). A ps that cannot run counts as alive with no start
+    time (conservative: never call a live runner dead)."""
+    if not pid_alive(pid):
+        return False, ""
+    try:
+        done = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True,
+                              timeout=10, check=False, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+    except (OSError, subprocess.TimeoutExpired):
+        return True, ""
+    line = done.stdout.strip()
+    if done.returncode != 0 or not line:
+        return False, ""
+    parts = line.split(None, 1)
+    if parts[0].startswith("Z"):
+        return False, ""
+    return True, parts[1].strip() if len(parts) == 2 else ""
+
+
+def pid_started(pid: object) -> str:
+    """The process's start time in UTC (`ps -o lstart=`), or "" when it is gone."""
+    alive, started = pid_identity(pid)
+    return started if alive else ""
+
+
+def parse_lstart(value: object) -> int | None:
+    """A UTC `ps -o lstart=` time as epoch seconds, None when it does not parse."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return calendar.timegm(time.strptime(value.strip(), LSTART_FORMAT))
+    except ValueError:
+        return None
 
 
 def lock_held(path: Path) -> bool:

@@ -7,9 +7,11 @@ target tree of main-left, main-top or grid around the main pane; placements() li
 its first leaf.
 
 The commands (run: apply for a template or offload, collect, gather) are here too, over a LayoutBackend: what each
-does, in which order, and what it answers. The backends (herdr/bin/herdr-layout's HerdrLayout, mux_rex/layout.py's
-RexLayout) are thin adapters: they read a tab's tree from their multiplexer, carry the moves out and say how a
-target is resolved there; their own command lines (pickers on Herdr, --choices on Rex) and the presets stay theirs.
+does, in which order, and what it answers. The LayoutBackend is the provider's (mux_provider.Provider.layout: the Rex
+provider's RexLayout in mux_rex/layout.py, the Herdr provider's HerdrLayout in mux_herdr/layout.py): a thin adapter
+that reads a tab's tree from its multiplexer, carries the moves out, says how a target is resolved there and opens a
+preset's panes. The pickers are each multiplexer's own interface (a Rex action fed by `mux-layout --choices`, a
+popup in herdr-layout), in its command.
 Pure and standard library only (no multiplexer call of its own); installed as ~/.local/lib/mux/mux_layout_plan.py
 (mux component), which herdr-layout puts on sys.path.
 """
@@ -197,6 +199,11 @@ class LayoutBackend(Protocol):
         ...
 
     def focus(self, pane: str) -> None:
+        ...
+
+    def open_preset(self, preset: Any, main: str) -> str:
+        """Open a preset's panes (mux_layout_presets.Preset) without focus: beside main in its tab (a preset without
+        a tab), else in a new tab; once open it opens nothing again. What it did, in words."""
         ...
 
 

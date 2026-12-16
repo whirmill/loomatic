@@ -1,18 +1,21 @@
 """The provider interface: what the generic mux tools ask of a terminal multiplexer (docs/mux.md, Providers).
 
 Rex and Herdr are two providers of one interface, Provider (a typed Protocol): RexProvider (mux_rex/provider.py) and
-HerdrProvider (mux_herdr/provider.py) are thin adapters over their CLIs, and the generic logic of mux-job, lane-heavy's
-sidebar status, the notifier and the lane guard (mux_lane.guard, the handler of Herdr's pane-state hook) calls only
-these members (mux-service, mux-layout and the rest of the lane engine follow in later phases of #211). Its
-primitives:
+HerdrProvider (mux_herdr/provider.py) are thin adapters over their CLIs, and the generic logic of mux-job,
+mux-service, lane-heavy's sidebar status, the notifier and the lane guard (mux_lane.guard, the handler of Herdr's
+pane-state hook) calls only these members; mux-layout through Provider.layout, and the lane engine through LaneProvider (below).
+Its primitives:
 
-- identity: own_ids (this process's terminal, from its environment), own_workspace, resolve_workspace;
-- panes: open_pane (a pane, in Rex terms a window, in a session or workspace, running a command), locate (a recorded
-  pane, wherever it moved; None once it is gone), pane_alive, list_panes, close_pane, describe (its workspace's and its
-  own label);
+- identity: own_ids (this process's terminal, from its environment), own_workspace, resolve_workspace, workspaces
+  (every workspace's ID and label);
+- panes: open_pane (a pane, in Rex terms a window, in a session or workspace, running a command), open_workspace (a new
+  workspace whose one pane runs a command), locate (a recorded pane, wherever it moved; None once it is gone),
+  pane_alive, pane_busy (a program, not the pane's shell, holds its foreground), list_panes, close_pane, describe (its
+  workspace's and its own label);
 - input and screen: send_text, send_keys, capture;
 - agents: agent_state, named_agent_state (by the agent's name), events (the event stream about some panes);
 - outputs: notify (a notification to the user), sidebar_status (a program's status beside its pane);
+- layout: layout (the tab layout around a pane: mux_layout_plan.LayoutBackend, which mux-layout's commands run on);
 - machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1;
   mux_dispatch/hosts.py lists both providers' through it);
 - presentation: where, read_hint, agent_read_hint (the command that reads a named agent, for a notice), child_env.
@@ -25,7 +28,7 @@ Native differences are declared capabilities (mux_shared.Capability, docs/mux.md
 asks, require() refuses with exit 69 naming the gap. `mux backend set` and MUX_BACKEND choose the provider (select,
 mux_dispatch.core.select_backend); provider() builds one for a tool's seam (mux_shared.SEAMS: the variables naming its
 CLI). Pane IDs are Rex block IDs (`block:<id>`) or Herdr pane IDs (`w1:p2`); a pane's recorded IDs (`ids`) are the
-provider's own keys (id_keys), the first naming the pane. Every failure a member raises is the provider's error (the
+provider's own keys (id_keys), the first naming the pane and the last its workspace. Every failure a member raises is the provider's error (the
 `error` factory it was built with: the calling tool's own exception), with the multiplexer's code where it has one.
 
 Standard library only; installed as ~/.local/lib/mux/mux_provider.py (mux component).
@@ -37,10 +40,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, Self
+from typing import TYPE_CHECKING, Any, Protocol, Self
 
 import mux_shared
 from mux_shared import Capability, Host, HostListing, host_listing_json  # noqa: F401  (the machine registry's records)
+
+if TYPE_CHECKING:
+    from mux_layout_plan import LayoutBackend
 
 NAMES = mux_shared.BACKEND_NAMES
 LABELS = mux_shared.BACKEND_LABELS
@@ -95,6 +101,7 @@ class Pane:
     workspace_id: str | None = None
 
 
+WORKSPACE_GONE = "workspace_not_found"  # the code of open_pane's error when its workspace no longer exists
 EVENTS_UNAVAILABLE = "events_unavailable"  # the code of an event stream's failure: it cannot be used, or it ended
 
 
@@ -173,7 +180,8 @@ class Provider(Protocol):
     place: str  # what open_pane opens, in messages: "window" (Rex) or "tab" (Herdr)
     workspace_metavar: str  # what --workspace takes: SESSION (Rex) or WORKSPACE (Herdr)
     pane_env: str  # the variable naming the caller's terminal: REX_BLOCK | HERDR_PANE_ID
-    id_keys: tuple[str, ...]  # a pane's recorded IDs, the pane's own first
+    pane_noun: str  # what a pane is, in messages: "block" (Rex) or "pane" (Herdr)
+    id_keys: tuple[str, ...]  # a pane's recorded IDs, the pane's own first, its workspace's last
     capabilities: frozenset[Capability]  # mux_shared.CAPABILITIES[name]
 
     # identity and workspaces
@@ -193,11 +201,25 @@ class Provider(Protocol):
         provider's error, naming the listing command, for none or several."""
         ...
 
+    def workspaces(self) -> dict[str, str]:
+        """Every workspace (a Rex session, a Herdr workspace): its ID and its label ('' without one), in the
+        multiplexer's order. The provider's error when it cannot list them."""
+        ...
+
     # panes
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
         """Open a pane labeled `label` in `workspace` (an ID), never focused, running `argv` in `cwd` with `env`
         added; its IDs (every id_keys key, Herdr's pane_pid too). The provider's error when it cannot (a Herdr pane
-        it opened and could not start is closed again)."""
+        it opened and could not start is closed again). A workspace that no longer exists is the provider's error
+        with the code WORKSPACE_GONE."""
+        ...
+
+    def open_workspace(self, workspace_label: str, label: str, cwd: Path, argv: list[str],
+                       env: Mapping[str, str]) -> Ids:
+        """Open a new workspace labeled `workspace_label`, never focused, whose one pane, labeled `label`, runs
+        `argv` as open_pane runs it (Rex: `rex new` with that window as its first; Herdr: the workspace, the tab
+        opened in it, then the workspace's initial idle shell pane closed): the pane's IDs, its new workspace's
+        among them. The provider's error when it cannot."""
         ...
 
     def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
@@ -211,10 +233,16 @@ class Provider(Protocol):
         multiplexer cannot tell."""
         ...
 
+    def pane_busy(self, pane: str) -> bool:
+        """Whether a program other than the pane's shell holds its foreground (Rex: the block's foreground
+        program; Herdr: a foreground process that is not the pane's shell); False once the pane is gone. The
+        provider's error when the multiplexer cannot tell."""
+        ...
+
     def list_panes(self, workspace: str | None = None) -> list[Pane]:
         """The panes of `workspace` (an ID), every workspace's when None, each with its label and workspace ID.
         On Rex a row is a window (the provider opens one block per window), labeled as the window, its pane the
-        window's first block."""
+        window's first block. A workspace with no pane lists none."""
         ...
 
     def close_pane(self, pane: str) -> None:
@@ -277,6 +305,15 @@ class Provider(Protocol):
     def prepare_notify(self) -> None:
         """Before a wait detaches from the caller's terminal: keep what a later notify needs from it (Rex remembers
         the terminal in MUX_NOTICE_TTY; Herdr needs nothing). Never raises."""
+        ...
+
+    # layout
+    def layout(self, main: str) -> LayoutBackend:
+        """The layout of the tab holding pane `main` (mux_layout_plan.LayoutBackend: read its tree, rearrange it,
+        bring panes from other tabs, open a preset), on the multiplexer's own layout interface (Rex: the control API
+        through `rex api call`; Herdr: the server's socket). Its commands raise the layout's own error (its fail():
+        mux-layout's LayoutError, herdr-layout's HerdrError); building it raises the provider's error where that
+        interface cannot be reached (no rex; Herdr without HERDR_SOCKET_PATH)."""
         ...
 
     # machines

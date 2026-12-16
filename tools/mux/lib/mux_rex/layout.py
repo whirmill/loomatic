@@ -23,7 +23,8 @@ panes keep their order:
 
 Rebuilding a tab detaches its other panes (session.detach_block keeps them running), then places
 each one with session.move_block at its split ratio, so block IDs, processes and focus survive.
-Re-applying the current template only resizes. It talks to Rex through the `rex` CLI.
+Re-applying the current template only resizes. It talks to Rex through the `rex` CLI. RexLayout is the Rex
+provider's layout (mux_provider.Provider.layout); the commands are mux_layout_plan's, over it.
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import mux_layout_plan
+import mux_provider
 from mux_layout_plan import (
     COMMANDS, FALLBACK_LABEL, LABEL_CHARS, TEMPLATES, Area, Node, Split, leaves, placements, plan, shape, splits,
 )
@@ -293,6 +295,9 @@ class RexLayout:
     def focus(self, pane: str) -> None:
         self.rex.call("session.focus_block", block_id=pane)
 
+    def open_preset(self, preset: Preset, main: str) -> str:
+        return open_preset(self.rex, preset, main)
+
 
 def apply(rex: Rex, template: str, main: str) -> str:
     """A template around main, or offload (mux_layout_plan.apply)."""
@@ -477,13 +482,16 @@ def main(argv: list[str]) -> int:
                 preset = build(command, targets, cwd=os.getcwd(), env=env, backend="rex")
             except PresetError as exc:
                 raise LayoutError(str(exc)) from exc
-        rex = Rex(rex_binary(env), main_block)
+        rex_binary(env)  # no rex at all is a usage error (EX_USAGE), before the provider is asked
+        # The Rex provider's layout of main's tab (mux_provider.Provider.layout): the commands run on it.
+        layout: RexLayout = mux_provider.provider("rex", "mux-layout", error=lambda message, code: LayoutError(
+            message)).layout(main_block)
         if want_choices:
-            print(json.dumps(choices(rex, command, main_block)))
+            print(json.dumps(choices(layout.rex, command, main_block)))
         elif preset is not None:
-            print(open_preset(rex, preset, main_block))
+            print(layout.open_preset(preset, main_block))
         else:
-            print(run(rex, command, main_block, targets))
+            print(mux_layout_plan.run(layout, command, main_block, targets))
     except LayoutError as exc:
         message = str(exc)
         print(message if message.startswith("usage:") else f"mux-layout: {message}", file=sys.stderr)

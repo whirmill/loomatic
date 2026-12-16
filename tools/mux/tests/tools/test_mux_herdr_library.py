@@ -129,7 +129,9 @@ def test_hard_cutover_no_fallback_import_from_herdr_lib(target: str) -> None:
         mux_lib = home / ".local/lib/mux"
         herdr_lib = home / ".local/lib/herdr"
         herdr_lib.mkdir(parents=True, exist_ok=True)
-        for name in LIB_FILES:
+        # herdr-service imports none of the Herdr library since its generic runner (#211): what it imports from the
+        # mux library, the provider interface, must not be found in ~/.local/lib/herdr either.
+        for name in (*LIB_FILES, *(("mux_provider.py",) if target == "herdr-service" else ())):
             in_mux = mux_lib / name
             in_herdr = herdr_lib / name
             if in_mux.exists():

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Herdr's event bus in the helpers: herdr_events, lane --until-file and herdr-service waits.
+"""Herdr's event bus in the helpers: herdr_events and lane --until-file (herdr-service waits on its runner's record
+since its generic runner, #211: test_mux_service_generic).
 
 A fake Herdr server listens on a temporary Unix socket and speaks the
 events.subscribe protocol (newline-delimited JSON); fake herdr CLIs answer the
@@ -23,14 +24,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 LANE = ROOT / "tools/mux/bin/lane"
 LANEGUARD = ROOT / "tools/mux/herdr-plugins/laneguard/laneguard.py"
-SERVICE = ROOT / "tools/mux/bin/herdr-service"
 spec = importlib.util.spec_from_file_location("herdr_events", ROOT / "tools/mux/lib/herdr_events.py")
 events = importlib.util.module_from_spec(spec)
 sys.modules["herdr_events"] = events  # dataclasses and typing resolve it there
 spec.loader.exec_module(events)
-import fake_rex_hygiene as hygiene  # noqa: E402
-import test_herdr_service as service_fakes  # noqa: E402  (module import: its tests are not re-run here)
-from fake_mux_fixtures import FAKE_HERDR_EVENTS, owner_env, temporary_directory  # noqa: E402
+from fake_mux_fixtures import FAKE_HERDR_EVENTS, temporary_directory  # noqa: E402
 
 
 class FakeServer:
@@ -712,110 +710,6 @@ class WatchEventTests(Base):
         log = (self.states / "lane-a.log").read_text()
         self.assertEqual(log.count("watch: no Herdr events (events.subscribe refused (unknown_method)); polling every "
                                    "0.2 s"), 1)
-
-
-class ServiceEventTests(Base):
-    def setUp(self) -> None:
-        super().setUp()
-        bin_dir = self.base / "bin"
-        bin_dir.mkdir()
-        for name, body in (("herdr", service_fakes.FAKE_HERDR), ("lane", service_fakes.FAKE_LANE),
-                           ("ps", service_fakes.FAKE_PS)):
-            (bin_dir / name).write_text(body)
-            (bin_dir / name).chmod(0o755)
-        self.state = self.base / "state.json"
-        self.state.write_text(json.dumps({"panes": {}, "created": []}))
-        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_STATE": str(self.state),
-                    "FAKE_LOG": str(self.calls), "XDG_STATE_HOME": str(self.base / "xdg"),
-                    "HERDR_SOCKET_PATH": str(self.sock)}
-        self.server = FakeServer(self.sock)
-
-    def tool(self, *args: str, **env: str) -> subprocess.Popen[str]:
-        return subprocess.Popen([sys.executable, str(SERVICE), *args], env={**self.env, **env},
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-
-    def typed(self, start: str) -> bool:
-        """`start` typed this command into the pane (`<pane> <command>; `: inside the runner, before `always`)."""
-        pane, command = start.split(" ", 1)
-        return any(line.startswith(f"pane run {pane} ") and f" -- {command.removesuffix('; ')} }} always " in line
-                   for line in self.lines())
-
-    def set_foreground(self, pane: str, pids: list[int]) -> None:
-        state = json.loads(self.state.read_text())
-        state["panes"][pane]["fg"] = pids
-        self.state.write_text(json.dumps(state))
-
-    def test_ready_on_the_first_output_match(self) -> None:
-        process = self.tool("start", "web", "--cwd", "/tmp", "--ready", "Listening", "--", "npm", "run", "dev")
-        self.server.wait_subscribers(1)
-        self.assertIn({"type": "pane.output_matched", "pane_id": "w1:p1", "source": "recent",
-                       "match": {"type": "regex", "value": "Listening"}}, self.server.subscriptions())
-        self.wait_for(lambda: self.typed("w1:p1 npm run dev; "))
-        self.server.emit("pane.output_matched", pane_id="w1:p1", matched_line="Listening on :3000")
-        out, err = process.communicate(timeout=30)
-        self.assertEqual(process.returncode, 0, err)
-        self.assertIn("started web", out)
-        self.assertFalse([line for line in self.lines() if line.startswith("pane wait-output")])
-
-    def test_a_pattern_that_matches_the_command_line_is_reported(self) -> None:
-        process = self.tool("start", "web", "--cwd", "/tmp", "--ready", "dev", "--", "npm", "run", "dev")
-        self.server.wait_subscribers(1)
-        self.wait_for(lambda: self.typed("w1:p1 npm run dev; "))
-        self.server.emit("pane.output_matched", pane_id="w1:p1", matched_line="❯ npm run dev")
-        _, err = process.communicate(timeout=30)
-        self.assertEqual(process.returncode, 1)
-        self.assertIn("matched the command line itself", err)
-
-    def test_a_service_that_exits_before_ready_is_reported_at_once(self) -> None:
-        # The ready timeout is far past the communicate bound: only the exit event can end the start in time, so
-        # "at once" holds by construction, whatever the machine's load (no wall-clock bound on a loaded machine).
-        process = self.tool("start", "api", "--cwd", "/tmp", "--ready", "ready", "--timeout-s", "600", "--", "./serve")
-        self.server.wait_subscribers(1)
-        self.wait_for(lambda: self.typed("w1:p1 ./serve; "))
-        self.wait_for(lambda: json.loads(self.state.read_text())["panes"]["w1:p1"]["fg"] == [101])
-        before = self.lines().count("pane process-info --pane w1:p1")
-        self.server.emit("pane_updated", pane={"pane_id": "w1:p1"})  # busy: the command runs
-        self.wait_for(lambda: self.lines().count("pane process-info --pane w1:p1") > before)
-        self.set_foreground("w1:p1", [])
-        self.server.emit("pane_updated", pane={"pane_id": "w1:p1"})
-        _, err = process.communicate(timeout=120)
-        self.assertEqual(process.returncode, 1)
-        self.assertIn("api exited before it was ready", err)
-        self.assertIn("port 8000 already in use", err)
-
-    def test_stop_checks_the_pane_only_when_it_changes(self) -> None:
-        start = self.tool("start", "web", "--cwd", "/tmp", "--", "sleep", "9")
-        start.communicate(timeout=30)
-        self.assertEqual(start.returncode, 0)
-        process = self.tool("stop", "web", FAKE_STUBBORN="1")
-        self.server.wait_subscribers(1)
-        self.wait_for(lambda: "pane send-keys w1:p1 ctrl+c" in self.lines())
-        count = lambda: self.lines().count("pane process-info --pane w1:p1")
-        sent = self.lines().index("pane send-keys w1:p1 ctrl+c")
-        self.wait_for(lambda: self.lines()[sent + 1:].count("pane process-info --pane w1:p1") >= 2)
-        before = count()
-        time.sleep(0.7)  # a polling stop would query process-info again during this quiet period
-        self.assertEqual(count(), before)
-        self.set_foreground("w1:p1", [])
-        self.server.emit("pane_updated", pane={"pane_id": "w1:p1"})
-        out, err = process.communicate(timeout=30)
-        self.assertEqual(process.returncode, 0, err)
-        self.assertIn("web: stopped, pane w1:p1 closed", out)
-        self.assertGreater(count(), before)
-
-
-# The suite process for the fakes' guards, for this module's tests only (a worker shares os.environ across modules).
-OWNER = unittest.mock.patch.dict(os.environ, owner_env())
-
-
-def setUpModule() -> None:
-    OWNER.start()
-    hygiene.install()
-
-
-def tearDownModule() -> None:
-    OWNER.stop()
-    hygiene.finish()
 
 
 if __name__ == "__main__":

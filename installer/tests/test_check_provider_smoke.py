@@ -114,6 +114,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.answer("machine_list_json", [{"id": "m1", "label": "box2", "target": "me@box2.lan", "enabled": True}])
         self.answer("pane_get_w1:p1", {"result": {"pane": {**PANE, "label": "coord"}}})
         self.answer("workspace_list", {"result": {"workspaces": [{"workspace_id": "w1", "label": "work"}]}})
+        (self.dir / "pane_read_w1:p1_source_recent_lines_200.json").write_text("$ make\nready\n")
         self.status(running=True)
         (self.dir / "config_check.json").write_text("config: ok")
         # A home as the mux and herdr components install it.
@@ -153,7 +154,8 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         commands = [call for call in self.calls() if not call.endswith("--help") and call != "--version"]
         self.assertTrue(set(commands) <= {"status server --json", "pane list", "tab list", "pane current --current",
                                           "plugin list --json", "config check", "machine list --json",
-                                          "pane get w1:p1", "workspace list"}, commands)
+                                          "pane get w1:p1", "workspace list",
+                                          "pane read w1:p1 --source recent --lines 200"}, commands)
 
     def test_outside_herdr_without_a_server_checks_the_cli_help_only_and_says_so(self) -> None:
         self.status(running=False)
@@ -172,7 +174,10 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertIn(f"outside Herdr, through the running server ({PIN})", line)
         self.assertIn("pane list label, pane list agent_session not checked (no row has one)", line)
         self.assertIn("socket pane.layout, layout.export, tab.list, pane.list", line)
-        self.assertIn("herdr provider primitives list_hosts (1), list_panes (1), describe (work / coord)", line)
+        self.assertIn("herdr provider primitives list_hosts (1), list_panes (1), describe (work / coord), "
+                      "capture (200 lines)", line)
+        # The read a --ready poll makes (mux_service.core.READY_LINES), live: a --lines bound Herdr refuses fails here.
+        self.assertIn("pane read w1:p1 --source recent --lines 200", self.calls())
         self.assertIn("events.subscribe", line)
         self.assertIn("autoname plugin linked without warnings", line)
         # The status's socket (no HERDR_SOCKET_PATH outside Herdr), its first pane: no current pane is asked for.
@@ -195,7 +200,11 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         # HerdrProvider.send_text and send_keys pass positional arguments: herdr 0.9.5's usage lines.
         self.assertEqual(check.CLI[("pane", "send-text")], ())
         self.assertEqual(check.USAGE, {("pane", "send-text"): "Usage: herdr pane send-text <PANE_ID> <TEXT>",
-                                       ("pane", "send-keys"): "Usage: herdr pane send-keys <PANE_ID> <KEY>..."})
+                                       ("pane", "send-keys"): "Usage: herdr pane send-keys <PANE_ID> <KEY>...",
+                                       ("pane", "read"): "Usage: herdr pane read [OPTIONS] <PANE_ID>"})
+        # HerdrProvider.capture: `pane read <PANE_ID> --source recent --lines N`.
+        self.assertEqual(check.CLI[("pane", "read")], ("--source", "--lines"))
+        self.assertEqual(check.VALUES[("pane", "read", "--source")], ("recent",))
         self.status(running=False)
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -204,6 +213,10 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("herdr pane send-text no longer takes its arguments as the Herdr provider passes them", result.stderr)
+        (self.dir / "help.txt").write_text(HELP.replace("pane read [OPTIONS] <PANE_ID>", "pane read <PANE_ID> [OPTIONS]"))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("herdr pane read no longer takes its arguments as the Herdr provider passes them", result.stderr)
 
     def test_the_workspace_tab_agent_and_session_commands_the_helpers_call_are_checked(self) -> None:
         # lane (project workspace, tab, agent rename and keys, a pinned session's socket), herdr-service,
@@ -312,6 +325,7 @@ case "$*" in
   *"hosts --json"*) echo '{"hosts": [{"host": {"id": "h1", "label": "box2", "endpoints": ["ssh://me@box2.lan"]}}]}' ;;
   *"window ls -s session:01 --json --short=false") echo '{"windows": [{"window_id": "window:01", "label": "w"}]}' ;;
   *"block inspect block:01 --json") echo '{"session_id": "session:01", "block": {"label": "coord"}}' ;;
+  *"capture -b block:01 --trim --unwrap") printf '$ make\nready\n' ;;
   *"ls --json") echo '{"sessions": [{"session_id": "session:01", "label": "work"}]}' ;;
   *) exit 2 ;;
 esac
@@ -349,8 +363,8 @@ class RexProviderSmokeTests(unittest.TestCase):
         caches = set((ROOT / "tools/mux/lib").rglob("*.pyc"))
         result = self.run_check("--provider", "rex", FAKE_REX_UP="1", REX_BLOCK="block:01")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rex: rex provider primitives list_hosts (1), list_panes (1), describe (work / coord) passed",
-                      result.stdout)
+        self.assertIn("rex: rex provider primitives list_hosts (1), list_panes (1), describe (work / coord), "
+                      "capture (200 lines) passed", result.stdout)
         commands = [line.split(" ", 1)[1] for line in self.log.read_text().splitlines()]
         self.assertFalse([line for line in commands if " new" in line or " close" in line], commands)
         # It imports the repository's providers without writing their bytecode into the tree.

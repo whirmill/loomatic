@@ -275,6 +275,16 @@ def test_locate_finds_an_open_pane_and_none_once_it_is_gone(every: Harness) -> N
     assert every.provider.locate(ids, "job-probe") is None
 
 
+def test_herdr_identity_never_takes_a_bool_for_a_pid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JSON's true is a Python int: a shell PID or a recorded pane_pid of true is no identity (as core.runner_alive and
+    mux_shared.pid_alive guard)."""
+    provider: Any = mux_provider.provider("herdr", "mux-job")
+    monkeypatch.setattr(provider, "herdr", lambda *args, **kwargs: {"process_info": {"shell_pid": True}})
+    assert provider.pane_pid("w1:p2") is None
+    monkeypatch.setattr(provider, "pane_pid", lambda pane: 1)
+    assert provider.owned({"pane_pid": True}, "w1:p2", "job-x", "job-x") is False
+    assert provider.owned({"pane_pid": 1}, "w1:p2", "job-x", "job-x") is True
+
 def test_pane_alive_is_true_for_an_open_pane_and_false_once_closed(every: Harness) -> None:
     pane = every.pane_of(every.open())
     assert every.provider.pane_alive(pane) is True
@@ -301,6 +311,86 @@ def test_list_panes_lists_one_workspace_or_with_none_every_workspace(every: Harn
     assert {row.label for row in every.provider.list_panes()} == set(rows)
 
 
+def test_workspaces_lists_every_workspace_with_its_label(every: Harness) -> None:
+    listed = every.provider.workspaces()
+    assert listed[every.workspace] == "work" and listed[every.other_workspace] == "other"
+
+
+def test_open_pane_in_a_workspace_that_is_gone_is_the_workspace_gone_error(every: Harness) -> None:
+    gone = {"rex": "session:99-gone", "herdr": "w9"}.get(every.name, "w9")
+    with pytest.raises(mux_provider.ProviderError) as refused:
+        every.open("svc-probe", workspace=gone)
+    assert mux_provider.code_of(refused.value) == mux_provider.WORKSPACE_GONE
+
+
+def test_rex_names_only_a_missing_session_workspace_gone(rex: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rex failure is WORKSPACE_GONE only with rex's not-found status and a session named not found (moved from
+    test_mux_rex_service's _session_missing_error case)."""
+    provider = rex.provider
+    for message, status, gone in (('Error: session target "session:01" not found', 3, True),
+                                  ("Error: command not found", 1, False),
+                                  ('Error: session target "session:01" not found', 1, False),
+                                  ('Error: block target "block:01" not found', 3, False)):
+        def fail(*_: object, message: str = message, status: int = status, **__: object) -> dict[str, Any]:
+            raise provider._raise(f"rex window failed: {message}", status)
+
+        monkeypatch.setattr(provider, "rex_json", fail)
+        with pytest.raises(mux_provider.ProviderError) as refused:
+            provider.open_pane(SESSION, "svc-probe", rex.base, ["true"], {})
+        assert (mux_provider.code_of(refused.value) == mux_provider.WORKSPACE_GONE) is gone, message
+
+
+def test_open_workspace_opens_a_labeled_workspace_whose_one_pane_runs_the_command(every: Harness) -> None:
+    ids = every.provider.open_workspace("services", "svc-probe", every.base, [sys.executable, "-c", PROGRAM],
+                                        {"MARK": "spaced"})
+    workspace, pane = str(ids[every.provider.id_keys[-1]]), every.pane_of(ids)
+    assert workspace not in (every.workspace, every.other_workspace)
+    assert every.provider.workspaces()[workspace] == "services"
+    assert [row.label for row in every.provider.list_panes(workspace)] == ["svc-probe"]  # no idle shell left
+    assert [row.pane_id for row in every.provider.list_panes(workspace)] == [pane]
+    if every.name != "fake":
+        every.wait_for(lambda: "hello spaced" in every.output(pane), "the program's output")
+
+
+def test_herdr_open_workspace_refuses_an_answer_without_a_workspace_and_closes_its_idle_pane(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `workspace create` answer naming no workspace is the provider's error, and the idle shell pane it opened is
+    closed all the same (moved from test_herdr_service)."""
+    provider = mux_provider.provider("herdr", "mux-service")
+    calls: list[tuple[str, ...]] = []
+
+    def herdr(*args: str, timeout: float = 30) -> dict[str, Any]:
+        calls.append(args)
+        return {"workspace": {}, "root_pane": {"pane_id": "ws3:idle"}} if args[:2] == ("workspace", "create") else {}
+
+    monkeypatch.setattr(provider, "herdr", herdr)
+    with pytest.raises(mux_provider.ProviderError, match="herdr workspace create returned no workspace_id"):
+        provider.open_workspace("services", "svc-web", Path("/tmp"), ["true"], {})
+    assert calls[-1] == ("pane", "close", "ws3:idle") and ("tab", "create") not in [call[:2] for call in calls]
+
+
+BUSY = "import subprocess; subprocess.run(['sleep', '60'])"  # a program whose child holds the foreground
+
+
+def test_pane_busy_while_a_program_holds_its_foreground_not_once_it_ended_or_gone(harness: Harness) -> None:
+    ids = harness.open("svc-busy", program=BUSY)
+    pane = harness.pane_of(ids)
+    harness.wait_for(lambda: harness.provider.pane_busy(pane), "the program in the foreground")
+    record = (harness.load()["blocks"] if harness.name == "rex" else harness.load()["panes"])[pane]
+    os.killpg(record["pid"], signal.SIGKILL)
+    harness.wait_for(lambda: not harness.provider.pane_busy(pane), "the foreground freed")
+    assert harness.provider.pane_busy(harness.gone) is False
+
+
+def test_the_fake_pane_busy_is_what_the_suite_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeProvider()
+    pane = fake.add_pane("svc-busy", busy=True)
+    assert fake.pane_busy(pane) is True
+    fake.table[pane].busy = False
+    assert fake.pane_busy(pane) is False
+    assert fake.pane_busy("w9:p9") is False
+
+
 def test_close_pane_closes_it_and_a_gone_pane_is_no_error(every: Harness) -> None:
     pane = every.pane_of(every.open())
     every.provider.close_pane(pane)
@@ -324,6 +414,37 @@ def test_a_gone_pane_is_the_providers_error_for_input_and_screen(every: Harness)
                  lambda: every.provider.capture(every.gone)):
         with pytest.raises(mux_provider.ProviderError):
             call()
+
+
+# layout ------------------------------------------------------------------------------------------------------
+
+LAYOUT_MEMBERS = ("scope", "fail", "tab_of", "tab_leaves", "area", "arrange", "offload", "other_tabs", "tab_panes",
+                  "bring", "gather_destination", "source_panes", "focus", "open_preset")
+
+
+def test_layout_is_the_tab_layout_the_layout_commands_run_on(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """layout(main) is a mux_layout_plan.LayoutBackend: Rex's over its control API (the session of main), Herdr's
+    over the server's socket, which outside Herdr it cannot reach; the commands are mux_layout_plan's over it (the
+    adapters' own behavior: test_mux_rex_layout, test_herdr_layout)."""
+    import mux_layout_plan
+
+    if every.name == "herdr":
+        with pytest.raises(mux_provider.ProviderError, match="HERDR_SOCKET_PATH"):
+            every.provider.layout(every.caller)
+        monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "herdr.sock"))
+    layout = every.provider.layout(every.caller)
+    assert all(hasattr(layout, member) for member in LAYOUT_MEMBERS)
+    assert layout.scope == ("session" if every.name == "rex" else "workspace")
+    assert isinstance(layout.fail("nope"), Exception)
+    if every.name == "rex":
+        assert layout.rex.session == every.caller  # its calls name main's session through main
+    if every.name == "fake":
+        others = [every.pane_of(every.open(f"job-{index}")) for index in range(3)]
+        layout.add_tab("t1", mux_layout_plan.chain([every.caller, *others], "down"))
+        assert mux_layout_plan.run(layout, "main-left", every.caller, []) == "main-left: 4 pane(s)"
+        assert mux_layout_plan.leaves(layout.tabs["t1"]) == [every.caller, *others]
+        assert mux_layout_plan.run(layout, "offload", every.caller, []) == "moved 3 pane(s) to their own tabs"
+        assert mux_layout_plan.run(layout, "collect", every.caller, ["job-0", "job-2"]).startswith("collected 2")
 
 
 # input and screen ----------------------------------------------------------------------------------------------
@@ -954,3 +1075,9 @@ def test_list_hosts_lists_the_saved_machines_as_host_records(harness: Harness) -
         assert rows == [("box2", "m1", True, "me@box2.lan", None),
                         ("bad", "m2", False, None, "its SSH target is not usable")]
     assert all(host.backend == harness.name for host in listing.hosts)
+
+
+def test_a_lane_providers_pane_busy_is_false_once_the_pane_is_gone(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provider.pane_busy's contract ("False once the pane is gone") holds for the lane engine's providers too, whose
+    error factory sets a numeric `code` beside the coded `mux_code`."""
+    assert lane_provider(every, monkeypatch).pane_busy(every.gone) is False

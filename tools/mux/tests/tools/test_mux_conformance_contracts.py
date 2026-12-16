@@ -313,8 +313,8 @@ def test_all_tool_backends_expose_matching_capabilities(backend: str) -> None:
     assert job_provider.capabilities == expected
 
     herdr_service_mod = _load_script_module("_conformance_herdr_service", ROOT / "tools/mux/bin/herdr-service")
-    service_backend = herdr_service_mod.Herdr() if backend == "herdr" else rex_service.Rex()
-    assert service_backend.capabilities == expected
+    service_provider = (herdr_service_mod.CORE if backend == "herdr" else rex_service.CORE).provider
+    assert service_provider.capabilities == expected
 
 
 @pytest.mark.parametrize("backend", BACKEND_NAMES)

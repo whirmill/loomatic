@@ -235,6 +235,10 @@ def run(argv):
         split = argv.index("--")
         options, command = argv[(1 if argv[0] == "new" else 2):split], argv[split + 1:]
         session, cwd, first = option(options, "-s"), option(options, "-c"), option(options, "--window")
+        known = state.get("sessions", [{"session_id": state.get("session")}])  # as `ls` lists them
+        if argv[0] == "window" and session and session not in [row["session_id"] for row in known]:
+            print(f'Error: session target "{session}" not found', file=sys.stderr)
+            return 3
         env = dict(os.environ)
         if HOST != "local":  # a terminal on the host: its own state directory, never the caller's
             env["XDG_STATE_HOME"] = os.environ["FAKE_PEER_XDG"]
@@ -1026,6 +1030,37 @@ def row(pane_id, pane):
     return {"pane_id": pane_id, "tab_id": pane["tab_id"], "workspace_id": pane["workspace_id"], "label": pane["label"]}
 
 
+def foreground(pid):
+    """The processes of the pane's foreground job: its shell's process group (the shell, or what it exec'd, and
+    the children it started)."""
+    rows = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True, text=True).stdout
+    found = []
+    for line in rows.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and int(parts[1]) == pid and not parts[2].startswith("Z"):
+            found.append({"pid": int(parts[0])})
+    return found
+
+
+def shell(state, workspace, tab, cwd):
+    """A new pane's shell: it reads one typed line (pane run) and evals it."""
+    state["serial"] += 1
+    pane = f"{workspace}:p{state['serial'] + 1}"
+    fifo = Path(state["dir"]) / f"fifo-{state['serial']}"
+    os.mkfifo(fifo)
+    out = Path(state["dir"]) / f"{pane.replace(':', '_')}.out"
+    inp = Path(state["dir"]) / f"{pane.replace(':', '_')}.in"
+    inp.touch()
+    env = {**os.environ, "HERDR_PANE_ID": pane, "FAKE_FIFO": str(fifo), "FAKE_INPUT": str(inp)}
+    with open(out, "ab") as handle:
+        child = subprocess.Popen(["sh", "-c", SHELL], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=handle,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+    state["panes"][pane] = {"tab_id": tab or f"{workspace}:t{state['serial'] + 1}", "workspace_id": workspace,
+                            "label": None, "pid": child.pid, "out": str(out), "in": str(inp), "fifo": str(fifo)}
+    state["pids"].append(child.pid)
+    return pane
+
+
 def run(state, argv):
     panes = state["panes"]
     if argv[:2] == ["machine", "list"]:
@@ -1033,26 +1068,25 @@ def run(state, argv):
         return 0
     if argv[:2] == ["workspace", "list"]:
         return ok({"workspaces": state["workspaces"]})
+    if argv[:2] == ["workspace", "create"]:  # a new workspace, with its first tab's idle shell pane
+        label, cwd = option(argv, "--label"), option(argv, "--cwd")
+        workspace = f"w{len(state['workspaces']) + 1}"
+        while workspace in [item["workspace_id"] for item in state["workspaces"]]:
+            workspace += "x"
+        state["workspaces"].append({"workspace_id": workspace, **({"label": label} if label else {})})
+        idle = shell(state, workspace, None, cwd)
+        return ok({"workspace": {"workspace_id": workspace, "label": label}, "tab": {"tab_id": panes[idle]["tab_id"]},
+                   "root_pane": {"pane_id": idle}})
     if argv[:2] == ["pane", "list"]:
         return ok({"panes": [row(key, value) for key, value in panes.items()]})
     if argv[:2] == ["tab", "create"]:
         workspace, label, cwd = option(argv, "--workspace"), option(argv, "--label"), option(argv, "--cwd")
         if workspace not in [item["workspace_id"] for item in state["workspaces"]]:
             return fail("workspace_not_found")
-        state["serial"] += 1
-        pane, tab = f"{workspace}:p{state['serial'] + 1}", f"{workspace}:t{state['serial'] + 1}"
-        fifo = Path(state["dir"]) / f"fifo-{state['serial']}"
-        os.mkfifo(fifo)
-        out = Path(state["dir"]) / f"{pane.replace(':', '_')}.out"
-        inp = Path(state["dir"]) / f"{pane.replace(':', '_')}.in"
-        inp.touch()
-        env = {**os.environ, "HERDR_PANE_ID": pane, "FAKE_FIFO": str(fifo), "FAKE_INPUT": str(inp)}
-        with open(out, "ab") as handle:
-            child = subprocess.Popen(["sh", "-c", SHELL], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=handle,
-                                     stderr=subprocess.STDOUT, start_new_session=True)
-        panes[pane] = {"tab_id": tab, "workspace_id": workspace, "label": None, "pid": child.pid, "out": str(out),
-                       "in": str(inp), "fifo": str(fifo)}
-        state["pids"].append(child.pid)
+        if os.environ.get("FAKE_TAB_CREATE_FAILS"):
+            return fail("injected_failure")
+        pane = shell(state, workspace, None, cwd)
+        tab = panes[pane]["tab_id"]
         return ok({"tab": {"tab_id": tab, "label": label}, "root_pane": {"pane_id": pane, "tab_id": tab}})
     pane = option(argv, "--pane") if argv[:2] == ["pane", "process-info"] else (argv[2] if len(argv) > 2 else None)
     if argv[:2] == ["agent", "get"] and pane not in panes:  # `agent get` takes an agent's name too
@@ -1067,7 +1101,8 @@ def run(state, argv):
         panes[pane]["label"] = argv[3]
         return ok({"type": "ok"})
     if argv[:2] == ["pane", "process-info"]:
-        return ok({"process_info": {"pane_id": pane, "shell_pid": panes[pane]["pid"]}})
+        return ok({"process_info": {"pane_id": pane, "shell_pid": panes[pane]["pid"],
+                                    "foreground_processes": foreground(panes[pane]["pid"])}})
     if argv[:2] == ["pane", "run"]:
         with open(panes[pane]["fifo"], "w") as fifo:
             fifo.write(argv[3] + "\n")
@@ -1087,6 +1122,11 @@ def run(state, argv):
         with open(panes[pane]["in"], "a") as handle:
             for key in argv[3:]:
                 handle.write("\n" if key == "enter" else f"KEY:{key}\n")
+        if "ctrl+c" in argv[3:]:  # what the terminal does: SIGINT to its foreground job
+            try:
+                os.killpg(panes[pane]["pid"], signal.SIGINT)
+            except (ProcessLookupError, PermissionError):
+                pass
         return ok({"type": "ok"})
     if argv[:2] == ["pane", "read"]:
         text = Path(panes[pane]["out"]).read_text(errors="replace")
