@@ -16,13 +16,16 @@ from pathlib import Path
 
 from . import ctx
 from .config import ACCESS, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
-from .errors import LaneError
+from .errors import LaneError, LoginFailed
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
 # The commands that act for the caller rather than on one lane's record (a new lane, the caller's own pane, every
 # lane and coordinator at once): with no backend chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing
 # anything. Every other command works from its lane's record, and stops the same way where it needs more.
 NEEDS_LAUNCHER_BACKEND = ("start", "whoami")
+# The remote protocol number a retired `lane remote` answers with: above the last one (6), so a coordinator that still
+# speaks it names its own machine as the one to sync.
+RETIRED_PROTOCOL = 7
 # Removed in #138, refused for one release with a pointer to what replaces them (not parser commands: `--help` omits them).
 REMOVED_COMMANDS = {"inventory": "prune --dry-run", "suspend": "start --resume SESSION",
                     "resume": "start --resume SESSION", "ack": "result LANE"}
@@ -189,20 +192,12 @@ def build_parser() -> argparse.ArgumentParser:
     quotas.add_argument("--json", action="store_true", help="list: print the markers as JSON")
     topic = commands.add_parser("help", help="what several commands share, by topic")
     topic.add_argument("topic", nargs="?", choices=[*TOPICS, "all"])
-    # Internal: what a coordinator runs over SSH on a lane's machine (see remote()).
-    inner = commands.add_parser("remote")
-    # A copy of another protocol refuses every op (remote() names the machine to sync).
-    inner.add_argument("op", choices=("version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
-                                      "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put",
-                                      "worktree", "job", "poll", "lanes", "status-batch", "session"))
-    inner.add_argument("--protocol", type=int, required=True)
-    # The coordinator's backend for this lane: the launcher's backend here (a lane's record still wins).
-    inner.add_argument("--backend", choices=("rex", "herdr"))
-    for option in ("--file", "--marker", "--lane", "--kind", "--model", "--cwd", "--data", "--pane"):
-        inner.add_argument(option)
-    inner.add_argument("--text", action="store_true")
-    inner.add_argument("--timeout-ms", type=int, default=0)
-    inner.add_argument("--lines", type=int)
+    # Internal: a command another machine forwards here (forwarding.py, forwarded.py), its envelope on stdin.
+    inner = commands.add_parser("forwarded")
+    inner.add_argument("--interface", type=int, required=True)
+    # Retired (#220): the remote protocol of mirrored lanes. A coordinator that still speaks it is told to sync.
+    retired = commands.add_parser("remote")
+    retired.add_argument("rest", nargs=argparse.REMAINDER)
     for name in ("send", "wait"):
         command = commands.add_parser(name, help="submit a prompt or reply, then wait" if name == "send"
                                       else "wait for a lane to settle or to finish its result file")
@@ -248,6 +243,13 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .starting import depth_refusal
             if reason := depth_refusal(args.name, getattr(args, "role", None)):
                 raise LaneError(reason)
+        if args.command == "forwarded":
+            from .forwarded import forwarded_main
+            return forwarded_main(args.interface, run_argv)
+        if args.command == "remote":
+            # A mirrored lane's coordinator (protocol 6): its next protocol is forwarding, which it does not speak.
+            print(json.dumps({"error": "protocol", "protocol": RETIRED_PROTOCOL}), flush=True)
+            return 0
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -268,7 +270,18 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             if args.resume is not None and not valid_session(args.resume):
                 parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
                              "not starting with -")
+            if args.machine:  # forwarded at entry: the lane runs there (forwarding.py)
+                from .starting import forward_start
+                return forward_start(args)
+            from .forwarded import forwarded
+            if (envelope := forwarded()) is not None:  # the route the coordinator resolved, never resolved here
+                from .forwarded import forwarded_route
+                forwarded_route(args, envelope)
             return start(args)
+        if args.command in ("read", "result", "put", "brief") and ctx.FORWARDED is None:
+            from .forwarding import checked_lane
+            if (record := checked_lane(args.lane)) is not None:  # a lane on another machine: forwarded at entry
+                return forward_lane_command(args, parser, record)
         if args.command == "close":
             from .closing import close
             if args.timeout_min <= 0:
@@ -334,8 +347,43 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             return 0
     except LaneError as error:
         print(f"{ctx.TOOL} {args.command}: {error}", file=sys.stderr)
+        if ctx.FORWARD_RESULT is not None and isinstance(error, LoginFailed):
+            ctx.FORWARD_RESULT["login_failed"] = True  # the coordinator may take the role's fallback
         return error.code
     return None
+
+
+def run_argv(argv: list[str]) -> int:
+    """A command forwarded here (forwarded.py): parsed and run as `lane <argv>`, its exit code."""
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+        code = plain_command(args, parser)
+        if code is None:
+            from .sending import send_or_wait
+            code = send_or_wait(args, parser)
+    except SystemExit as stop:
+        code = stop.code if isinstance(stop.code, int) else 1
+    sys.stdout.flush()
+    return code
+
+
+def forward_lane_command(args: argparse.Namespace, parser: argparse.ArgumentParser, record: dict) -> int:
+    """read, result, put or brief of a lane another machine runs: the same checks as here, then forwarded."""
+    from .forwarding import brief, put, read, result
+    if args.command == "read":
+        if args.lines is not None and args.lines <= 0:
+            parser.error("--lines must be positive")
+        return read(args.lane, record, args.lines)
+    if args.command == "result":
+        if args.lines <= 0:
+            parser.error("--lines must be positive")
+        return result(args.lane, record, args.file, args.lines)
+    if args.command == "put":
+        return put(args.lane, record, args.source, args.name)
+    if args.result and not args.result.is_absolute():
+        parser.error("--result must be an absolute path on the lane's machine")
+    return brief(args, record)
 
 
 def main() -> int:

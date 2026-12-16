@@ -16,12 +16,10 @@ from pathlib import Path
 
 from mux_shared import normalize_remote
 
-from . import ctx
 from .api import lane_agent, lane_screen, send_keys, wait_state
 from .checkouts import git_origin
 from .config import AGY_SESSION, AGY_TRUST, CLAUDE_TRUST, CODEX_TRUST, TRUST_READY_MS, TrustDialog
 from .errors import LaneError
-from .remote import remote
 from .state import log, state_path
 from .texts import DIALOG_RULE
 
@@ -60,24 +58,63 @@ def claude_trusted_checkout(origin: str) -> str | None:
     return None
 
 
+def trusted_origins() -> dict[str, str]:
+    """The coordinator's same-origin trust decision for a lane it forwards to another machine (D16): each normalized
+    origin this machine's Claude trusts, with the checkout that carries it. Reads only the projects' keys and their
+    hasTrustDialogAccepted flags, as claude_trusted_checkout."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR")
+    config = Path(home).expanduser() / ".claude.json" if home else Path.home() / ".claude.json"
+    try:
+        projects = json.loads(config.read_text()).get("projects")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    found: dict[str, str] = {}
+    for key, project in (projects.items() if isinstance(projects, dict) else []):
+        if not (isinstance(project, dict) and project.get("hasTrustDialogAccepted") is True):
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            if (Path(key) / ".git").exists() and (origin := normalize_remote(git_origin(key))):
+                found.setdefault(origin, key)
+    return found
+
+
+def forwarded_trust() -> tuple[dict[str, str], str] | None:
+    """A forwarded start's trust decision (the coordinator's trusted origins) and the coordinator's machine; None
+    for a start typed here."""
+    from .forwarded import forwarded
+    envelope = forwarded()
+    if envelope is None:
+        return None
+    origins = envelope.start.get("trust")
+    return ({str(key): str(value) for key, value in origins.items()} if isinstance(origins, dict) else {},
+            envelope.machine)
+
+
 def trust_rule(cwd: str) -> tuple[str | None, str | None, str, list[str]]:
     """(normalized origin, the trusted checkout, why not, the lane's paths) under the same-origin trust rule.
 
-    The origin is read where the lane runs; the trusted checkout is this machine's Claude config's. The
-    lane's paths are `cwd` as given and as resolved there (lane_paths; an older peer reports
-    only the first). LaneError when the origin cannot be read there."""
-    where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
-    if ctx.MACHINE:
-        answer = remote("origin", "--cwd", cwd, timeout=60)
-        raw, real = answer.get("origin"), answer.get("real")
-        paths = [cwd, real] if isinstance(real, str) and real and real != cwd else [cwd]
-    else:
-        raw, paths = git_origin(cwd), lane_paths(cwd)
+    The origin is read here, where the lane runs; the trusted checkout is the coordinator's: this machine's Claude
+    config's, or for a forwarded start the decision the coordinator forwarded (its trusted origins: this machine's own
+    Claude config plays no part). The lane's paths are `cwd` as given and as resolved here (lane_paths)."""
+    raw, paths = git_origin(cwd), lane_paths(cwd)
     origin = normalize_remote(raw)
-    trusted = claude_trusted_checkout(origin) if origin else None
-    why = ("" if trusted else f"no checkout with origin {origin} is trusted in this machine's Claude config" if origin
-           else f"{cwd} on {where} has no network origin remote")
+    decided = forwarded_trust()
+    if decided is not None:
+        origins, machine = decided
+        trusted = origins.get(origin) if origin else None
+        config = f"the coordinator's Claude config (on {machine})"
+    else:
+        trusted = claude_trusted_checkout(origin) if origin else None
+        config = "this machine's Claude config"
+    why = ("" if trusted else f"no checkout with origin {origin} is trusted in {config}" if origin
+           else f"{cwd} on this machine has no network origin remote")
     return origin, trusted, why, paths
+
+
+def trusting() -> str:
+    """Who trusts the checkout, in messages: this machine's Claude, or the forwarding coordinator's."""
+    decided = forwarded_trust()
+    return f"the coordinator's Claude (on {decided[1]})" if decided else "this machine's Claude"
 
 
 def trust_dialog(lines: list[str], kind: str = "claude") -> tuple[int, int] | None:
@@ -106,7 +143,7 @@ def accept_trust(name: str, pane: str, cwd: str, kind: str = "claude") -> str:
     from .starting import read_command  # starting imports this module
     harness, yes_label = HARNESSES[kind].name, HARNESSES[kind].yes
     refusal = f"{name} ({pane}) stopped on a dialog at startup: read it in full with {read_command(name)}"
-    where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
+    where = "this machine"
     screen = lane_screen(name) or []
     if not trust_dialog(screen, kind):
         raise LaneError(f"{refusal}, then {DIALOG_RULE}", 3)
@@ -133,7 +170,7 @@ def accept_trust(name: str, pane: str, cwd: str, kind: str = "claude") -> str:
         raise LaneError(f"{refusal}. It is {harness}'s workspace-trust dialog; the cursor did not reach "
                         f"\"{yes_label}\", nothing was confirmed: answer it there", 3)
     send_keys(name, "enter")
-    reason = (f"workspace trust accepted: this machine's Claude trusts {trusted}, a checkout of the same "
+    reason = (f"workspace trust accepted: {trusting()} trusts {trusted}, a checkout of the same "
               f"repository ({origin}) as {cwd} on {where}")
     log(state_path(name, ".log"), reason)
     state, error = wait_state(name, ("idle", "done"), TRUST_READY_MS)
@@ -169,7 +206,7 @@ def session_trust(kind: str, cwd: str) -> tuple[list[str] | None, str]:
 
     The origin unreadable or no trusted checkout: no trust, and the dialog (if it comes) exits 3 at start.
     On a peer, its path as given and as the peer resolved it (an older peer reports only the first)."""
-    where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
+    where = "this machine"
     what = "agy workspace" if kind == "agy" else "Codex folder"
     try:
         origin, trusted, why, paths = trust_rule(cwd)
@@ -177,7 +214,7 @@ def session_trust(kind: str, cwd: str) -> tuple[list[str] | None, str]:
         return None, f"{what} trust not granted: the origin of {cwd} on {where} could not be read ({error})"
     if not trusted:
         return None, f"{what} trust not granted: {why}"
-    return paths, (f"{what} trusted for this session only: this machine's Claude trusts {trusted}, a "
+    return paths, (f"{what} trusted for this session only: {trusting()} trusts {trusted}, a "
                    f"checkout of the same repository ({origin}) as {cwd} on {where}")
 
 

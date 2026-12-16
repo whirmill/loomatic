@@ -60,6 +60,9 @@ START_READY_S = 15
 # 6: `lane remote` (the lane engine's one name), `--backend rex|herdr` for the launcher's backend there (a lane's
 # record still wins), the state directory `lane`.
 REMOTE_PROTOCOL = 6
+# The forwarding interface (D16, forwarding.py and forwarded.py): one integer every forwarded command carries; a
+# target with another number refuses before doing anything and names the machine to sync.
+FORWARD_INTERFACE = 1
 # Every herdr or rex call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S,
 # else MUX_CALL_S (mux_shared.CALL_S_NAMES).
 CALL_S = float(call_s_env() or 60)

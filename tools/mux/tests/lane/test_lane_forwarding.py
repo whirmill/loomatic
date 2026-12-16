@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""Remote lanes by forwarding (#220, D16): `--machine` and every later command on a remote lane run in the target's
+own `lane`, over SSH, with this machine's cursors.
+
+Pins:
+- The target comes from `mux hosts` (box2, SSH target me@box: the label is not the host name) and runs `lane forwarded
+  --interface N`; the command's words, the coordinator (this machine and its pane: never a pane variable there) and its
+  local files travel on stdin, so spaces and shell words arrive as typed and no local path is read there.
+- A missing `lane` there, an unreachable host and a hung target are told apart and bounded; another interface is
+  refused there before anything is done, naming the machine to sync.
+- The pointer binds the name to the block there: a reused name is refused, and `close` drops the stale pointer.
+- A forwarded wait runs in the foreground there against this machine's cursor and never advances the target's
+  `.sent` or `.seen`; the cursor here advances only for a delivered outcome. A watch over several machines ends the
+  others on the first outcome; a Codex thread is woken here.
+- Billing and login are checked there (its settings), the role is resolved here (never there), and the trust decision
+  is the coordinator's, each tested in both directions of disagreement.
+- Rex and Herdr: a Rex host forwards the same way.
+
+Fakes: fake_forwarding (Herdr answering as this machine or box2, ssh, zsh, claude); the Rex host fixture of
+test_lane_sub_coordinator_tree. No live multiplexer or network is touched.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+import fake_rex_hygiene as hygiene  # noqa: E402
+from fake_forwarding import FAKE_HERDR, FORWARD_SSH, FORWARD_ZSH  # noqa: E402
+from test_lane_sub_coordinator_tree import RemoteRexTestCase  # noqa: E402
+from test_lane_core import TOOL, no_auto_prune  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[4]
+LIB = ROOT / "tools/mux/lib"
+NO_AUTO_PRUNE = no_auto_prune()
+
+# A target lane engine speaking another interface (FAKE_INTERFACE), as a checkout of another version would.
+OTHER_INTERFACE = f'''#!{sys.executable}
+import os, sys
+sys.path.insert(0, {str(LIB)!r})
+import mux_lane.config as config
+config.FORWARD_INTERFACE = int(os.environ["FAKE_INTERFACE"])
+from mux_lane import ctx
+ctx.LAUNCHER_BACKEND = "herdr"
+from mux_lane.cli import main
+sys.exit(main())
+'''
+# A target lane engine from before forwarding: argparse knows no `forwarded` command.
+BEFORE_FORWARDING = '''#!/bin/sh
+echo "usage: lane [-h] <command> ..." >&2
+echo "lane: error: argument <command>: invalid choice: 'forwarded' (choose from 'start', 'close', 'remote')" >&2
+exit 2
+'''
+# A Pi that logs each call (with where it ran) and is logged in.
+FAKE_PI = '''#!/bin/sh
+if [ -n "$FAKE_ON_PEER" ]; then where=box2; else where=local; fi
+echo "$where: pi $*" >> "$FAKE_DIR/pi.log"
+echo '{"status": "ready"}'
+'''
+# claude: logged in, except on box2 with FAKE_PEER_LOGGED_OUT.
+FAKE_CLAUDE_PEER = """#!/bin/sh
+if [ -n "$FAKE_ON_PEER" ] && [ -n "$FAKE_PEER_LOGGED_OUT" ]; then echo '{"loggedIn": false}'; exit 1; fi
+echo '{"loggedIn": true}'
+"""
+# codex queue: logs where it ran and the message.
+FAKE_CODEX = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_DIR"] + "/codex.log", "a") as log:
+    log.write(json.dumps({"peer": bool(os.environ.get("FAKE_ON_PEER")), "argv": sys.argv[1:]}) + "\\n")
+'''
+ROUTES = '''[roles.review]
+kind = "pi"
+model = "openrouter/vendor/model-a"
+'''
+PEER_ROUTES = '''[roles.review]
+kind = "claude"
+model = "claude-other"
+'''
+LISTED = '''
+[billing]
+metered = "listed"
+
+[[billing.listed]]
+role = "review"
+provider = "openrouter"
+model = "vendor/model-a"
+'''
+DENIED = '''
+[billing]
+metered = "listed"
+'''
+
+
+def setUpModule() -> None:
+    NO_AUTO_PRUNE.start()
+    hygiene.install()
+
+
+def tearDownModule() -> None:
+    NO_AUTO_PRUNE.stop()
+
+
+class ForwardTestCase(unittest.TestCase):
+    """A coordinator here (Herdr pane w9:p1 in workspace example-repo) and the saved Herdr machine box2 (me@box)."""
+
+    _class_tmp: tempfile.TemporaryDirectory[str]
+    origin_repo: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._class_tmp = tempfile.TemporaryDirectory()
+        base = Path(cls._class_tmp.name).resolve()
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        cls.origin_repo = base / "git-origin"
+        subprocess.run(["git", "init", "-q", str(cls.origin_repo)], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(cls.origin_repo), "remote", "add", "origin",
+                        "git@github.com:example-user/example-repo.git"], check=True, env=git_env)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._class_tmp.cleanup()
+        super().tearDownClass()
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        for name, body in (("herdr", FAKE_HERDR), ("ssh", FORWARD_SSH), ("zsh", FORWARD_ZSH), ("claude", FAKE_CLAUDE_PEER),
+                           ("pi", FAKE_PI), ("codex", FAKE_CODEX), ("other-lane", OTHER_INTERFACE),
+                           ("old-lane", BEFORE_FORWARDING),
+                           ("lane", f'#!/bin/sh\nexec "{sys.executable}" "{TOOL}" "$@"\n')):
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+        self.calls = self.base / "calls.log"
+        self.state = self.base / "state"
+        self.lanes = self.state / "lane"
+        self.peer = self.base / "peer-state/lane"
+        self.peer_home = self.base / "peer-home"
+        self.peer_home.mkdir()
+        self.worktree = self.base / "remote worktree $HOME"
+        self.worktree.mkdir()
+        heavy = self.base / "heavy-status.py"
+        heavy.write_text('import json\nprint(json.dumps({"max": 4, "slots": [], "cores": 16, "lane_budget": 10, '
+                         '"load": [0.5, 0.5, 0.5]}))\n')
+        path = os.pathsep.join([str(self.bin), *(d for d in os.environ["PATH"].split(os.pathsep)
+                                                 if d and not (Path(d) / "git-ff-default").exists())])
+        self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path, "HOME": str(self.base / "home"),
+                    "XDG_STATE_HOME": str(self.state), "XDG_CONFIG_HOME": str(self.base / "config"),
+                    "FAKE_LOG": str(self.calls), "FAKE_DIR": str(self.base), "FAKE_ROUTE_LOG": str(self.base / "r.log"),
+                    "FAKE_PEER_STATE": str(self.peer.parent), "FAKE_PEER_HOME": str(self.peer_home),
+                    "FAKE_SSH_ARGV": str(self.base / "ssh-argv.log"), "FAKE_PANE_LABEL": "coordinator",
+                    "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
+                    "LANE_HEAVY_BIN": str(heavy), "LANE_MACHINE_LABEL": "mac"}
+        for key in [key for key in self.env if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))
+                    or (key.startswith("LANE_HEAVY_") and key != "LANE_HEAVY_BIN")]:
+            del self.env[key]
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "REX_BLOCK", "HERDR_ENV"):
+            self.env.pop(key, None)
+
+    def run_tool(self, *args: str, timeout: float = 60, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, **env}, capture_output=True,
+                              text=True, timeout=timeout)
+
+    def lines(self) -> list[str]:
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def peer_calls(self) -> list[str]:
+        return [line for line in self.lines() if line.startswith("box2: ")]
+
+    def ssh_argvs(self) -> list[list[str]]:
+        path = self.base / "ssh-argv.log"
+        return [line.rstrip("\x1f").split("\x1f") for line in path.read_text().splitlines()] if path.exists() else []
+
+    def pointer(self, lane: str = "fix-x") -> dict:
+        return json.loads((self.lanes / f"{lane}.forward").read_text())
+
+    def peer_record(self, lane: str = "fix-x") -> dict:
+        return json.loads((self.peer / f"{lane}.lane").read_text())
+
+    def start(self, lane: str = "fix-x", *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+        started = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                                *extra, **env)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        return started
+
+
+class ForwardedStartTests(ForwardTestCase):
+
+    def test_start_forwards_the_coordinator_as_metadata_with_no_pane_variables_there(self) -> None:
+        dump = self.base / "peer-env.txt"
+        started = self.start(FAKE_PEER_ENV=str(dump))
+        self.assertIn("forwarded to box2 (Herdr)", started.stdout)
+        seen = dict(line.split("=", 1) for line in dump.read_text().splitlines() if "=" in line)
+        for name in ("HERDR_PANE_ID", "REX_BLOCK", "LOOMATIC_LANE", "HERDR_ENV"):
+            self.assertNotIn(name, seen)
+        record = self.peer_record()
+        # The coordinator is the caller's pane, named by the envelope, on the caller's machine (its label here).
+        self.assertEqual((record["coordinator"], record["coordinator_machine"]), ("w9:p1", "mac"))
+        self.assertEqual(record["cwd"], str(self.worktree))
+        # It opened in box2's workspace labeled like the coordinator's (example-repo: w1), created without focus.
+        self.assertEqual(record["workspace_id"], "w1")
+        self.assertFalse((self.lanes / "fix-x.lane").exists())
+        pointer = self.pointer()
+        self.assertEqual((pointer["machine"], pointer["target"], pointer["pane_id"], pointer["generation"]),
+                         ("box2", "me@box", record["pane_id"], record["generation"]))
+        # The local event log keeps the start the target recorded.
+        events = [json.loads(line) for line in (self.lanes / "fix-x.events").read_text().splitlines()]
+        self.assertEqual([row["ev"] for row in events], ["start"])
+        self.assertFalse((self.peer / "fix-x.events").exists())
+
+    def test_the_label_is_not_the_host_name_and_one_fixed_command_crosses_ssh(self) -> None:
+        self.start(FAKE_SAVED_TARGET="me@box.example")
+        argvs = self.ssh_argvs()
+        self.assertEqual(len(argvs), 1, argvs)
+        self.assertIn("me@box.example", argvs[0])
+        self.assertNotIn("box2", argvs[0])  # the label names the host here only
+        self.assertEqual(argvs[0][-1], "zsh -lc 'lane forwarded --interface 1'")
+        status = self.run_tool("status")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn("fix-x  w1:p2  on box2  claude", status.stdout)
+
+    def test_spaces_and_shell_words_arrive_as_typed(self) -> None:
+        self.start()
+        text = "it's  `touch pwned` $(touch pwned2) & \"quoted\"; done"
+        sent = self.run_tool("send", "fix-x", text, "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        prompts = [line for line in self.peer_calls() if "agent prompt" in line or "pane send" in line
+                   or "agent send" in line]
+        self.assertTrue(any(text in line for line in prompts), self.peer_calls())
+        self.assertFalse(any(path.name.startswith("pwned") for path in self.base.rglob("pwned*")))
+        self.assertEqual(self.peer_record()["cwd"], str(self.worktree))
+
+    def test_local_files_travel_in_the_envelope_not_as_paths(self) -> None:
+        self.start()
+        local = self.base / "here only"
+        local.mkdir()
+        task = local / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        prompt = local / "prompt.txt"
+        prompt.write_text("from a local file\n")
+        attachment = local / "notes.bin"
+        attachment.write_bytes(b"\x00\x01binary\xff")
+        briefed = self.run_tool("brief", "fix-x", "--task", str(task), "--read-only")
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        sent = self.run_tool("send", "fix-x", "--file", str(prompt), "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        put = self.run_tool("put", "fix-x", str(attachment))
+        self.assertEqual(put.returncode, 0, put.stdout + put.stderr)
+        self.assertEqual((self.peer / "fix-x/notes.bin").read_bytes(), b"\x00\x01binary\xff")
+        record = self.peer_record()
+        self.assertIn("Do it.", Path(record["brief"]).read_text())
+        self.assertTrue(Path(record["brief"]).is_relative_to(self.peer))
+        self.assertTrue(any("from a local file" in line for line in self.peer_calls()))
+        for argv in self.ssh_argvs():
+            self.assertFalse(any(str(local) in word for word in argv), argv)
+
+    def test_a_missing_lane_there_and_an_unreachable_host_are_told_apart(self) -> None:
+        missing = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
+                                "box2", FAKE_NO_LANE="1")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("no `lane` on box2's PATH", missing.stderr)
+        down = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                             FAKE_SSH_DOWN="1")
+        self.assertEqual(down.returncode, 1)
+        self.assertIn("box2 (me@box) is not reachable over SSH", down.stderr)
+        self.assertNotIn("PATH", down.stderr)
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertEqual(self.peer_calls(), [])
+
+    def test_a_hung_target_is_a_bounded_failure(self) -> None:
+        began = time.monotonic()
+        hung = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                             FAKE_HANG="1", LANE_FORWARD_TIMEOUT_S="1", timeout=30)
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertEqual(hung.returncode, 1)
+        self.assertIn("did not finish within 1 s", hung.stderr)
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+
+    def test_another_interface_there_refuses_before_anything_and_names_the_machine_to_sync(self) -> None:
+        for theirs, machine in (("99", "this machine"), ("0", "box2")):
+            refused = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
+                                    "box2", LANE_REMOTE_TOOL="other-lane", FAKE_INTERFACE=theirs)
+            self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+            self.assertIn(f"box2 speaks forwarding interface {theirs}, this machine 1: sync the mux component on "
+                          f"{machine}", refused.stderr)
+        self.assertEqual(self.peer_calls(), [])
+        self.assertFalse(self.peer.exists() and any(self.peer.glob("fix-x*")))
+        old = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                            LANE_REMOTE_TOOL="old-lane")
+        self.assertIn("the lane on box2 predates forwarding: sync the mux component there", old.stderr)
+
+    def test_a_refused_start_there_leaves_no_pointer_here(self) -> None:
+        refused = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.base / "absent"), "--machine",
+                                "box2")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("is not a directory on this machine", refused.stderr)
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
+
+
+class ForwardedPointerTests(ForwardTestCase):
+
+    def test_a_reused_name_there_is_refused_and_close_drops_the_stale_pointer(self) -> None:
+        self.start()
+        record = self.peer_record()
+        (self.peer / "fix-x.lane").write_text(json.dumps({**record, "pane_id": "w1:p7", "generation": "another"}))
+        before = len(self.peer_calls())
+        attachment = self.base / "attachment.txt"
+        attachment.write_text("x\n")
+        for args in (("read", "fix-x"), ("result", "fix-x"), ("put", "fix-x", str(attachment)),
+                     ("send", "fix-x", "go", "--no-wait")):
+            refused = self.run_tool(*args)
+            self.assertNotEqual(refused.returncode, 0, args)
+            self.assertIn("not the lane your pointer binds", refused.stdout + refused.stderr, args)
+        self.assertEqual(len(self.peer_calls()), before)  # nothing was done there
+        closed = self.run_tool("close", "fix-x")
+        self.assertEqual(closed.returncode, 1)
+        self.assertIn("its pointer here was stale", closed.stdout)
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertEqual(self.peer_record()["pane_id"], "w1:p7")  # the other lane is left alone
+
+    def test_a_name_with_a_pointer_cannot_start_here_and_the_reverse(self) -> None:
+        self.start()
+        again = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree))
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("a lane named fix-x is already recorded (pane w1:p2 on box2", again.stderr)
+
+
+class ForwardedWaitTests(ForwardTestCase):
+
+    def forwarded_children(self) -> list[str]:
+        """The `lane forwarded` processes of this test (here or "there"): their environment names its state."""
+        found = subprocess.run(["ps", "-ww", "-eo", "pid=,args="], capture_output=True, text=True).stdout.splitlines()
+        return [line for line in found if "forwarded --interface" in line and str(TOOL) in line
+                and self.env_of(line.split()[0])]
+
+    def env_of(self, pid: str) -> bool:
+        """Whether process `pid` runs with this test's state (its environment, as ps shows it)."""
+        shown = subprocess.run(["ps", "-ww", "eww", "-o", "args=", "-p", pid], capture_output=True, text=True).stdout
+        return str(self.base) in shown
+
+    def wait_for_result(self, result: Path, *args: str, delay: float = 1.0, **env: str) -> subprocess.CompletedProcess:
+        def write() -> None:
+            time.sleep(delay)
+            result.write_text("findings\nRESULT: done\n")
+        writer = threading.Thread(target=write)
+        writer.start()
+        try:
+            return self.run_tool(*args, **env)
+        finally:
+            writer.join()
+
+    def test_a_forwarded_wait_never_advances_the_targets_cursor_and_the_callers_only_once_delivered(self) -> None:
+        self.start()
+        result = self.base / "result.md"
+        out = self.wait_for_result(result, "send", "fix-x", "go", "--foreground", "--timeout-min", "0.5",
+                                   "--until-file", str(result))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"{result} ends with 'RESULT: done'", out.stdout)
+        for suffix in (".sent", ".seen", ".events", ".pid"):
+            self.assertFalse((self.peer / f"fix-x{suffix}").exists(), suffix)
+        marker = json.loads((self.lanes / "fix-x.sent").read_text())
+        self.assertEqual((marker["delivered"]["line"], marker["delivered"]["ack"]), ("RESULT: done", True))
+        events = [json.loads(line)["ev"] for line in (self.lanes / "fix-x.events").read_text().splitlines()]
+        self.assertEqual(events, ["start", "send", "armed", "result"])
+        # Delivered and unacknowledged here: the next wait refuses to arm, as for a local lane.
+        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05")
+        self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
+        self.assertIn("not acknowledged yet", again.stdout + again.stderr)
+
+    def test_an_outcome_that_was_not_delivered_leaves_the_cursor_here(self) -> None:
+        self.start()
+        result = self.base / "result.md"
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        before = json.loads((self.lanes / "fix-x.sent").read_text())
+        result.write_text("findings\nRESULT: done\n")
+        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "0.3",
+                                 "--until-file", str(result)], env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        assert wait.stdout is not None
+        wait.stdout.close()  # nobody reads the outcome: it cannot be delivered
+        wait.wait(timeout=60)
+        after = json.loads((self.lanes / "fix-x.sent").read_text())
+        self.assertNotIn("delivered", after)
+        self.assertEqual(after["send"], before["send"])
+        self.assertFalse((self.peer / "fix-x.sent").exists())
+
+    def test_a_watch_over_two_machines_ends_the_other_on_the_first_outcome(self) -> None:
+        self.start()
+        local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        result = self.base / "result.md"
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        out = self.wait_for_result(result, "watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5",
+                                   "--coalesce-s", "0", FAKE_STATE="working", delay=2.0)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("fix-x", out.stdout)
+        self.assertIn("RESULT: done", out.stdout)
+        self.assertNotIn("here-x", out.stdout.replace("lane watch", ""))
+        deadline = time.monotonic() + 15  # the other group (here-x, in a local child) ended with the watch
+        while self.forwarded_children() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertEqual(self.forwarded_children(), [])
+        marker = json.loads((self.lanes / "fix-x.sent").read_text())
+        self.assertEqual(marker["delivered"]["line"], "RESULT: done")
+        self.assertNotIn("delivered", json.loads((self.lanes / "here-x.sent").read_text())
+                         if (self.lanes / "here-x.sent").exists() else {})
+
+    def test_a_codex_thread_is_woken_here_never_there(self) -> None:
+        self.start()
+        result = self.base / "result.md"
+        armed = self.run_tool("send", "fix-x", "go", "--thread", "thread-1", "--timeout-min", "0.5",
+                              "--until-file", str(result))
+        self.assertEqual(armed.returncode, 0, armed.stdout + armed.stderr)
+        self.assertIn("wakes Codex thread thread-1", armed.stdout)
+        time.sleep(1.0)
+        result.write_text("findings\nRESULT: done\n")
+        log = self.base / "codex.log"
+        deadline = time.monotonic() + 40
+        while not log.exists() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertFalse(rows[0]["peer"])
+        self.assertEqual(rows[0]["argv"][:3], ["queue", "--thread", "thread-1"])
+        self.assertIn("RESULT: done", rows[0]["argv"][-1])
+        self.assertFalse(any("--thread" in line for line in self.peer_calls()))
+        deadline = time.monotonic() + 30  # the detached wait here ends once its wake is queued
+        while (self.lanes / "fix-x.pid").exists() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertFalse((self.lanes / "fix-x.pid").exists())
+
+    def test_a_held_wait_there_ends_with_its_caller(self) -> None:
+        self.start()
+        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "1",
+                                 "--until-file", str(self.base / "never.md")],
+                                env={**self.env, "FAKE_STATE": "working"}, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(hygiene.end_group, wait)
+
+        remote_waits = self.forwarded_children
+        deadline = time.monotonic() + 15
+        while not remote_waits() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(remote_waits())
+        os.killpg(wait.pid, signal.SIGTERM)
+        wait.wait(timeout=20)
+        deadline = time.monotonic() + 15
+        while remote_waits() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertEqual(remote_waits(), [])
+
+
+class ForwardedRouteTests(ForwardTestCase):
+    """Role resolution here; billing, login and trust there, under the rules the plan names."""
+
+    def tables(self, here: str, there: str) -> None:
+        for root, text in ((self.base / "config", here), (self.base / "peer-config", there)):
+            (root / "mux").mkdir(parents=True, exist_ok=True)
+            (root / "mux/routing.toml").write_text(text)
+
+    def role_start(self) -> subprocess.CompletedProcess[str]:
+        return self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine", "box2",
+                             FAKE_PEER_CONFIG=str(self.base / "peer-config"))
+
+    def test_billing_listed_here_but_not_there_is_refused_there_with_nothing_made(self) -> None:
+        self.tables(ROUTES + LISTED, PEER_ROUTES + DENIED)
+        refused = self.role_start()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("metered route pi openrouter/vendor/model-a", refused.stderr)
+        self.assertIn(str(self.base / "peer-config/mux/routing.toml"), refused.stderr)
+        self.assertFalse((self.base / "pi.log").exists())  # no login check
+        self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+
+    def test_billing_listed_there_but_not_here_starts_with_the_route_resolved_here(self) -> None:
+        self.tables(ROUTES + DENIED, PEER_ROUTES + LISTED)
+        started = self.role_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("billing: metered route pi openrouter/vendor/model-a", started.stdout)
+        record = self.peer_record()
+        # The role is resolved here: box2's own table (claude / claude-other) is never read for the route.
+        self.assertEqual((record["kind"], record["model"], record["role"]), ("pi", "openrouter/vendor/model-a",
+                                                                             "review"))
+        self.assertEqual([line.split(":")[0] for line in (self.base / "pi.log").read_text().splitlines()], ["box2"])
+
+    def test_a_login_refused_there_moves_the_role_to_its_fallback_here(self) -> None:
+        fallback = ('[roles.review]\nkind = "claude"\nmodel = "claude-a"\n\n[roles.review.fallback]\nkind = "pi"\n'
+                    'model = "openai-codex/gpt-x"\n')
+        self.tables(fallback, PEER_ROUTES)
+        started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine",
+                                "box2", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_PEER_LOGGED_OUT="1")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("FALLBACK: role review: claude / claude-a -> pi / openai-codex/gpt-x: login check failed: "
+                      "box2: claude is not logged in", started.stdout)
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["fallback"]["primary"]), ("pi", {"kind": "claude",
+                                                                               "model": "claude-a"}))
+        self.assertEqual(self.pointer()["kind"], "pi")
+
+    def claude_trusts(self, home: Path, checkout: Path | None) -> None:
+        projects = {str(checkout): {"hasTrustDialogAccepted": True}} if checkout else {}
+        home.mkdir(parents=True, exist_ok=True)
+        (home / ".claude.json").write_text(json.dumps({"projects": projects}))
+
+    def trust_start(self) -> subprocess.CompletedProcess[str]:
+        lane_cwd = self.base / "lane-checkout"
+        if not lane_cwd.exists():
+            shutil.copytree(self.origin_repo, lane_cwd)
+        return self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(lane_cwd), "--machine", "box2",
+                             FAKE_TRUST="1")
+
+    def test_the_coordinators_trust_answers_the_dialog_there_though_box2_trusts_nothing(self) -> None:
+        self.claude_trusts(self.base / "home", self.origin_repo)
+        self.claude_trusts(self.peer_home, None)
+        started = self.trust_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn(f"workspace trust accepted: the coordinator's Claude (on mac) trusts {self.origin_repo}",
+                      started.stdout)
+        self.assertTrue((self.base / "trusted").exists())
+
+    def test_box2_trusting_the_checkout_does_not_answer_for_the_coordinator(self) -> None:
+        self.claude_trusts(self.base / "home", None)
+        self.claude_trusts(self.peer_home, self.origin_repo)
+        refused = self.trust_start()
+        self.assertEqual(refused.returncode, 3, refused.stdout + refused.stderr)
+        self.assertIn("left unanswered: no checkout with origin github.com/example-user/example-repo is trusted in "
+                      "the coordinator's Claude config (on mac)", refused.stderr)
+        self.assertFalse((self.base / "trusted").exists())
+
+
+class ForwardedRexTests(RemoteRexTestCase):
+    """A Rex host forwards as a Herdr machine does: the lane runs on the host's own Rex server, its pointer here."""
+
+    def test_a_rex_host_lane_is_started_put_listed_read_and_closed_there(self) -> None:
+        started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("forwarded to box2 (Rex)", started.stdout)
+        record = json.loads((self.peer_lanes / "fwd-r.lane").read_text())
+        self.assertEqual((record["backend"], record["coordinator_machine"]), ("rex", "mac"))
+        pointer = json.loads((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.forward").read_text())
+        self.assertEqual((pointer["backend"], pointer["pane_id"]), ("rex", record["pane_id"]))
+        attachment = self.tmp / "notes.txt"
+        attachment.write_text("for the lane\n")
+        put = self.lane("put", "fwd-r", str(attachment))
+        self.assertEqual(put.returncode, 0, put.stdout + put.stderr)
+        self.assertEqual((self.peer_lanes / "fwd-r/notes.txt").read_text(), "for the lane\n")
+        status = self.lane("status", "--json")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        rows = {row["lane"]: row for row in json.loads(status.stdout)}
+        self.assertEqual((rows["fwd-r"]["machine"], rows["fwd-r"]["pane_id"]), ("box2", record["pane_id"]))
+        read = self.lane("read", "fwd-r")
+        self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
+        closed = self.lane("close", "fwd-r")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertFalse((self.peer_lanes / "fwd-r.lane").exists())
+        self.assertFalse((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.forward").exists())
+
+    def env(self, **extra: str) -> dict[str, str]:
+        return {**super().env(**extra), "LANE_MACHINE_LABEL": "mac", **extra}
+
+
+if __name__ == "__main__":
+    unittest.main()

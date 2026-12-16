@@ -12,7 +12,6 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import cast
 
 import herdr_shared
 import mux_heavy
@@ -261,8 +260,7 @@ def project_workspace(label: str | None, cwd: str, lane: str) -> tuple[str, dict
     with the lane's marker).
     """
     try:
-        machine = cast(dict, ctx.MACHINE)  # a start on another machine: its route is set
-        workspace, created = herdr_shared.project_workspace(herdr_json, machine["label"], label, cwd, lane)
+        workspace, created = herdr_shared.project_workspace(herdr_json, "this machine", label, cwd, lane)
     except herdr_shared.HerdrError as error:
         raise LaneError(str(error)) from None
     return workspace, {"tab": created["tab"], "root_pane": created["root_pane"]} if created else None

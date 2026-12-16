@@ -36,8 +36,16 @@ def state_dir() -> Path:
     return mux_shared.lane_state_dir()
 
 
+# The delivery records and wait markers a forwarded command keeps in its scratch directory (ctx.OVERLAY): the
+# caller's cursors, never this machine's own (forwarded.py).
+OVERLAY_SUFFIXES = frozenset({".sent", ".events", ".seen", ".pid", ".replaced", ".watch", ".watch.replaced"})
+
+
 def state_path(lane: str, suffix: str) -> Path:
-    return state_dir() / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)
+    name = re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix
+    if ctx.OVERLAY is not None and suffix in OVERLAY_SUFFIXES:
+        return ctx.OVERLAY / name
+    return state_dir() / name
 
 
 def lane_dir(lane: str) -> Path:

@@ -3,23 +3,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import time
 from collections.abc import Callable
 
 from . import autoprune, ctx, lane_jobs, ledger
 from .backend import current_name
-from .api import close_pane_id, herdr_session, lane_agent, pinned_herdr, wait_state
+from .api import close_pane_id, lane_agent, wait_state
 from .api import panes as pane_rows
-from .config import CALL_S, KNOWN_SETTLED, SETTLED_UNTIL
+from .config import KNOWN_SETTLED, SETTLED_UNTIL
 from .errors import LaneError
-from .remote import close_capabilities, machine, remote
 from .scope import children
 from .state import (
     identity_fields, lane_claim, log, prune_state, records_locked, same_identity, set_machine, start_record, state_path,
     write_json,
 )
-from .texts import engine
 
 
 def record_changed(name: str, snapshot: dict) -> tuple[bool, str] | None:
@@ -136,9 +133,9 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: s
         return False, f"{name}: not started by {ctx.TOOL} start; close it yourself only if your task created it"
     if not same_identity(snapshot, snapshot):
         return False, f"{name}: its start record is empty or unreadable; left untouched"
-    if any(key in snapshot for key in ("machine", "target", "session")) and not all(
-            isinstance(snapshot.get(key), str) and snapshot[key] for key in ("machine", "target")):
-        return False, f"{name}: its remote route is incomplete; left untouched"
+    if snapshot.get("machine"):  # a mirrored lane's record (before #220): its route is retired
+        return False, (f"{name}: started on {snapshot['machine']} before remote lanes were forwarded (#220): close it "
+                       f"there by hand, then remove its record here ({state_path(name, '.lane')})")
     with records_locked():
         if changed := record_changed(name, snapshot):
             return changed
@@ -152,16 +149,13 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *, jobs: s
                 raise LaneError(changed[1])
 
     try:
-        if not ctx.MACHINE:
-            wait_to_close(name, recorded, timeout_ms, force=force)
+        wait_to_close(name, recorded, timeout_ms, force=force)
         with contextlib.ExitStack() as claim:
             with records_locked():
                 if changed := record_changed(name, snapshot):
                     return changed
                 if not claim.enter_context(lane_claim(name)):
                     return False, f"{name}: another start or close owns this lane; left untouched"
-            if ctx.MACHINE:
-                return close_remote(name, snapshot, timeout_ms, check, jobs=jobs, force=force)
             stopped: list[str] = []
             pane = close_pane(name, recorded, check, before=lambda: stopped.append(lane_jobs.close_gate(name, jobs)),
                               force=force)
@@ -183,114 +177,14 @@ def jobs_note(*parts: str) -> str:
     return f"; {'; '.join(shown)}" if shown else ""
 
 
-def remote_close_session(snapshot: dict) -> str:
-    if "session" in snapshot:
-        return herdr_session(snapshot["session"])
-    # Pre-route records were not stamped. Only the unchanged saved default destination is usable;
-    # never guess a non-default session or follow a changed target for one of these records.
-    saved = machine(snapshot["machine"])
-    if saved.get("target") != snapshot["target"] or saved.get("session") != "default":
-        raise LaneError("legacy lane has no pinned session and saved route does not match the original target and default session")
-    return "default"
-
-
-def close_remote(name: str, snapshot: dict, timeout_ms: int, check: Callable[[], None], *,
-                 jobs: str = "close", force: bool = False) -> tuple[bool, str]:
-    """Keep the local name through the RPC; only the guarded peer can give generation proof.
-
-    The lane's mux-jobs are on its machine: the peer's close-mirror handles them (`jobs` in its payload) when
-    its version says it can (lane_jobs); an older peer closes as before and its jobs stay as they are.
-    --force goes in the payload (`force`) only to a peer whose version says it honors it (close_force); an
-    older one is refused here before anything is touched."""
-    pane = snapshot["pane_id"]
-    closed = released = verified = absent = False
-    failure = note = left = ""
-    # A lane on a Rex host: its block is on that host's Rex server, which only the guarded close there reaches
-    # (the peer keeps Rex mirrors: its start checked rex_mirror); the wire names the route, not a Herdr session.
-    rex = snapshot.get("backend") == "rex"
-    try:
-        session = None if rex else remote_close_session(snapshot)
-        route = {"backend": "rex"} if rex else {"session": session}
-        stamped = bool(snapshot.get("generation") and (rex or "session" in snapshot))
-        args = ("--lane", name, "--pane", pane)
-        # The peer writes release evidence only for a start this record attests was confirmed (as here, in
-        # finish_close); an older peer ignores the field.
-        payload = {**identity_fields(snapshot), **route, **({} if snapshot.get("starting") else {"confirmed": True})}
-        version = remote("version", timeout=60)
-        _, routed = close_capabilities(version)
-        if force:
-            if not routed or version.get("close_force") is not True:
-                return False, (f"{name}: its {engine(its=True)} on {ctx.MACHINE['label']} predates close --force "
-                               "(sync the mux component there); left open")
-            payload["force"] = True
-        if routed and version.get("lane_jobs") is True:
-            payload["jobs"] = jobs
-        else:
-            left = (f"; its mux-jobs on {ctx.MACHINE['label']} were left as they are (its {engine(its=True)} predates "
-                    "lane jobs: sync the mux component there)")
-        if rex and not routed:
-            raise LaneError("its peer cannot close a Rex lane's block (sync the mux component there)")
-        check()
-        if routed:
-            if stamped:
-                payload["recover_missing"] = True
-            answer = remote("close-mirror", *args, "--data", json.dumps(payload), "--timeout-ms", str(timeout_ms),
-                            timeout=timeout_ms / 1000 + 10 * CALL_S + 30
-                            + (lane_jobs.STOP_TIMEOUT_S * 4 if jobs == "stop" else 0))
-            if answer.get("jobs_running") is True and answer.get("closed") is False:
-                # Refused there before its pane was touched: nothing to record here either.
-                return False, f"{name}: {answer.get('error') or 'it still owns a running mux-job there'}"
-            if answer.get("closed") is not True and answer.get("absent") is not True:
-                raise LaneError(answer.get("error") or "peer did not confirm its pane closed")
-            if (answer.get("backend") != "rex" if rex else answer.get("session") != session) or not same_identity(
-                    {"pane_id": pane, **identity_fields(answer)}, snapshot):
-                raise LaneError("peer did not confirm the requested identity and session")
-            if answer.get("absent") is True:
-                if (not stamped or answer.get("ok") is not True or answer.get("closed") is not False
-                        or answer.get("released") is not False or answer.get("pane") != pane):
-                    raise LaneError("invalid absence confirmation from peer")
-                absent = True
-                failure = (f"the mirror and lane pane are absent on {ctx.MACHINE['label']}, "
-                           "but pane close and mirror release were not confirmed")
-            else:
-                if not isinstance(answer.get("pane"), str) or not answer["pane"]:
-                    raise LaneError("peer did not confirm its pane closed")
-                pane, closed = answer["pane"], True
-                if answer.get("ok") is not True or answer.get("released") is not True:
-                    raise LaneError(answer.get("error") or "peer did not confirm mirror removal")
-                released, verified = True, stamped
-                if "jobs" in payload:
-                    note += jobs_note(*(str(answer[key]) for key in ("jobs_stopped", "jobs")
-                                        if isinstance(answer.get(key), str)))
-        else:
-            # Older protocol 2 peers require separate close and release. Target/session come from
-            # the start, not from a fresh --machine lookup. Do not follow names or infer proof here.
-            with pinned_herdr(session, target=snapshot["target"]):
-                wait_to_close(name, pane, timeout_ms, follow_moves=False)
-                pane = close_pane(name, pane, check, follow_moves=False)
-            closed = True
-            answer = remote("release", *args, "--data", json.dumps(payload), timeout=60)
-            if answer.get("ok") is not True or answer.get("released") is not True:
-                raise LaneError(answer.get("error") or "peer did not confirm mirror removal")
-            if "generation" in answer and answer["generation"] != snapshot.get("generation"):
-                raise LaneError("peer confirmed a different generation")
-            released = True
-            note = " (peer acknowledged release without verifying the generation during pane close)"
-    except LaneError as error:
-        action = "mirror release" if closed else "pane close and mirror release"
-        failure = f"{action} not confirmed on {ctx.MACHINE['label']}: {error}"
-    return finish_close(name, snapshot, pane, closed=closed, released=released, verified=verified,
-                        absent=absent, failure=failure, note=note + (left if closed else ""), forced=force)
-
-
 def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released: bool, verified: bool,
                  absent: bool = False, failure: str = "", note: str = "", forced: bool = False) -> tuple[bool, str]:
-    machine = ctx.MACHINE["label"] if ctx.MACHINE else None
-    where = f" on {machine}" if machine else ""
+    machine = None
+    where = ""
     with records_locked():
         if changed := record_changed(name, snapshot):
             return changed
-        if closed and not machine:
+        if closed:
             state_path(name, ".checkpoints").unlink(missing_ok=True)
         if closed or absent:
             ledger.acknowledge(name, via="close")  # accepted and closed: its result is handled
@@ -354,9 +248,18 @@ def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
 
 
 def close(args: argparse.Namespace) -> int:
+    from .forwarding import checked_lane
+    from .forwarding import close as forward_close
     failed = 0
     for name in args.names:
         try:
+            if ctx.FORWARDED is None and (record := checked_lane(name)) is not None:
+                # A lane on another machine: closed there (its output relayed), then its pointer here dropped.
+                closed, why = forward_close(name, record, args)
+                if why:
+                    print(why, flush=True)
+                failed |= not closed
+                continue
             snapshot = start_record(name)
             closed, message = cascade(name, snapshot, args) or close_lane(
                 name, snapshot, args.timeout_min if args.wait else 0,

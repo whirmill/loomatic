@@ -19,7 +19,7 @@ from mux_shared import lane_env
 from . import acks, ctx, lane_jobs, ledger, quota
 from .checkpoints import checkpoint_text, urgent_kinds
 from .config import (
-    ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REMOTE_SEEN_TIMEOUT_S, REMOTE_WATCH_SLACK_S, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
+    ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REMOTE_WATCH_SLACK_S, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
     WATCH_REMOTE_POLL_S, WATCH_TICK_S,
 )
 from .ctx import CURRENT
@@ -29,6 +29,7 @@ from .backend import lane_backend, launcher_label, named
 from . import backend_herdr, backend_rex  # noqa: F401
 from .events import EventsUnavailable, Waker
 from .following import COALESCE_S, MULTI_LANE_COALESCE_S, Held, follow_events, reconcile
+from .forwarding import any_forwarded, fan_out_watch
 from .engine import (
     ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
@@ -878,8 +879,12 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                               by=by)
     ledger.stage()  # what this watch tells is written once its coordinator has it
     ctx.WATCH_LINES = {}
+    pending = []
     try:
-        message, code = watch(lanes, args.timeout_min)
+        if any_forwarded(lanes):  # lanes on other machines: one watch per machine, the first outcome ends them all
+            message, code, pending = fan_out_watch(lanes, args.timeout_min, ctx.WATCH_REARM)
+        else:
+            message, code = watch(lanes, args.timeout_min)
     finally:
         release()
     own_lines = dict(ctx.WATCH_LINES)
@@ -904,20 +909,16 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
             delivered = wake(",".join(lanes)[:60], args.thread, message, log_path, ": watch event")
             exit_code = 0
         if delivered:
-            for seen_lane, seen_path, seen_machine in seen_pending:
-                if seen_machine is None:
-                    mark_seen(seen_lane, seen_path)
+            for seen_lane, seen_path, _ in seen_pending:
+                mark_seen(seen_lane, seen_path)
         ledger.flush(delivered, by=flush_by)
+        if delivered:  # the forwarded groups' records of the delivered outcomes, here
+            for taken in pending:
+                taken.take()
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         signal.sigpending()
         for signum, prev in old_handlers.items():
             signal.signal(signum, prev)
         ctx.DELIVERING = False
-    if delivered:
-        for seen_lane, seen_path, seen_machine in seen_pending:
-            if seen_machine is not None:
-                with contextlib.suppress(LaneError):
-                    remote("seen", "--lane", seen_lane, "--file", str(seen_path),
-                           timeout=REMOTE_SEEN_TIMEOUT_S, machine=seen_machine)
     return exit_code

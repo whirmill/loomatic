@@ -84,3 +84,12 @@ TOOL = "lane"  # the command name in hints
 # The coordinator lane a `start` runs in (api.Sub), set when its record names role coordinator (api.start_role);
 # None for a root coordinator.
 SUB: Sub | None = None
+# A command another machine forwarded here (forwarded.py, `lane forwarded`): its envelope (forwarded.Envelope); None
+# for a command typed here. Set before the command parses: its coordinator, the caller's session label, its trust
+# decision and the parent lane it runs for come from it, never from this machine's pane variables.
+FORWARDED: object | None = None
+# The scratch directory a forwarded command keeps the delivery records in (state.OVERLAY_SUFFIXES, the quota
+# markers): seeded with the caller's cursors, sent back in the trailer, never this machine's own (forwarded.py).
+OVERLAY: Path | None = None
+# What a forwarded command adds to its trailer beyond its records (forwarded.py): set while it runs, else None.
+FORWARD_RESULT: dict | None = None

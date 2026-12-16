@@ -250,6 +250,16 @@ class HerdrBackend(herdr_provider.HerdrProvider):
 
     # identity ---------------------------------------------------------------------------------------
 
+    def workspace_label(self, workspace: str | None) -> str | None:
+        """The label of this machine's Herdr workspace `workspace` (a forwarded start opens its lane in the workspace
+        labeled so on the target), None when it has none or is not listed."""
+        if not workspace:
+            return None
+        with contextlib.suppress(LaneError):
+            return next((str(row.get("label")) for row in herdr_json("workspace", "list", local=True)
+                         .get("workspaces") or [] if row.get("workspace_id") == workspace and row.get("label")), None)
+        return None
+
     def own_pane(self) -> dict:
         panes = herdr_json("pane", "list", local=True).get("panes") or []
         # The session each harness exports (agy: its conversation), as lane_session.py reads them.

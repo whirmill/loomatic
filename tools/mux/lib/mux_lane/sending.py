@@ -24,13 +24,14 @@ from .backend import current
 from . import backend_herdr, backend_rex  # noqa: F401
 from .checkpoints import checkpoint_spec
 from .config import (
-    ASYNC_REFUSAL, CHECKPOINT_EXIT, LANE_NAME, NOT_ARMED_EXIT, REMOTE_SEEN_TIMEOUT_S, REPLACED_EXIT,
+    ASYNC_REFUSAL, CHECKPOINT_EXIT, LANE_NAME, NOT_ARMED_EXIT, REPLACED_EXIT,
     STOPPED_FLUSH_TIMEOUT_S,
 )
 from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
+from .forwarding import checked_lane, forward_wait
+from .forwarding import send as forward_send
 from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
-from .remote import remote
 from .results import result_line
 from .state import (
     digest, lane_record, lock_timeout, log, mark_seen, notify, rearm_command, recorded_result_file, records_locked,
@@ -56,10 +57,16 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     """Submit a prompt (send), then wait on the lane here or in a detached process."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
+    # A lane on another machine (its pointer here): the send and the wait run there, in the foreground; the
+    # pid, the detach and the Codex wake stay here (forwarding.py).
+    remote = None if ctx.FORWARDED is not None or not LANE_NAME.fullmatch(args.lane) else checked_lane(args.lane)
     if args.command == "send":
         if [args.text is not None, args.text_file is not None, args.brief].count(True) != 1:
             parser.error("send takes the text, --file PATH or --brief, exactly one of them")
-        if args.brief:
+        if args.brief and remote is not None:
+            if args.new_result or args.until_file:
+                parser.error("--brief waits on the brief's result file: it excludes --new-result and --until-file")
+        elif args.brief:
             if args.new_result or args.until_file:
                 parser.error("--brief waits on the brief's result file: it excludes --new-result and --until-file")
             record = lane_record(args.lane)
@@ -123,19 +130,19 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         args.until_file = recorded
         note = f" Waits on the recorded result file {recorded} (--until-file default)."
     if args.until_file:
-        if ctx.MACHINE:  # a path on the lane's machine: `~` expands there
+        if remote is not None:  # a path on the lane's machine: `~` expands there
             if not (args.until_file.is_absolute() or str(args.until_file).startswith("~/")):
-                parser.error(f"--until-file must be an absolute or ~/ path on {ctx.MACHINE['label']}")
+                parser.error(f"--until-file must be an absolute or ~/ path on {remote['machine']}")
         else:
             args.until_file = args.until_file.expanduser()
             if not args.until_file.is_absolute():
                 parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
-    elif args.close_on_done and not (args.command == "send" and args.new_result):
+    elif args.close_on_done and not (args.command == "send" and (args.new_result or (args.brief and remote))):
         parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
     # Checkpoints end every wait; only a caller that sets `no_checkpoints` on the namespace (a test: the flag is
     # removed since #138) gets the settle-only wait.
     checkpoints = not getattr(args, "no_checkpoints", False)
-    if args.command == "send" and args.brief:
+    if args.command == "send" and args.brief and remote is None:
         args.text = kickoff(lane_record(args.lane))
 
     path = state_path(args.lane, ".log")
@@ -144,7 +151,22 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         # Herdr: gives a restarted harness its lane name back (restore_identity). Rex has no names to give back:
         # its send looks once itself.
         lane_agent(args.lane, record=snapshot)
-    if args.command == "send" and args.new_result:
+    if args.command == "send" and remote is not None:
+        submitted = forward_send(args, remote)
+        if submitted.code != 0:
+            failure = (submitted.stdout + submitted.stderr).strip() or f"send on {remote['machine']} failed"
+            log(path, f"sent to {args.lane} on {remote['machine']}: {failure[:300]}")
+            print(failure, file=None if args.foreground else sys.stderr)
+            return 0 if args.foreground else 1
+        log(path, f"sent to {args.lane} on {remote['machine']}")
+        if no_wait:
+            print(submitted.stdout.rstrip("\n"))
+            return 0
+        if not args.until_file:  # the result file the send names there (its marker's)
+            sent = (((submitted.trailer or {}).get("cursors") or {}).get(args.lane) or {}).get("sent") or {}
+            if isinstance(sent.get("file"), str) and sent["file"]:
+                args.until_file = Path(sent["file"])
+    elif args.command == "send" and args.new_result:
         try:
             args.until_file = new_result_file(args.lane)
         except (LaneError, OSError) as error:
@@ -155,21 +177,12 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         note = f" New result file {args.until_file}."
     if args.command == "wait" and args.until_file:
         remember_result_file(args.lane, args.until_file)
-    if args.command == "send":
+    if args.command == "send" and remote is None:
         # A result file counts only once it is rewritten after this send (see --until-file).
         marker: dict[str, object] = {"time": time.time()}
         stale = None
         result_file = args.until_file or recorded_result_file(args.lane)
-        if result_file and ctx.MACHINE:
-            # The lane's machine judges the file: its clock and its copy of the file.
-            try:
-                seen = remote("stat", "--file", str(result_file), timeout=60)
-            except LaneError as error:
-                print(f"{mux_label()} lane {args.lane}: {error}; nothing was sent.", file=None if args.foreground else sys.stderr)
-                return 0 if args.foreground else 1
-            marker.update(time=seen["now"], file=seen["file"], sha256=seen["sha256"])
-            stale = seen.get("final")
-        elif result_file:
+        if result_file:
             marker.update(file=str(result_file), sha256=digest(result_file))
             stale = result_line(result_file, {"time": 0.0})
         if result_file and stale:
@@ -192,8 +205,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 seq = ledger.append(args.lane, "send", file=marker.get("file"), sha256=marker.get("sha256"),
                                     stale=bool(stale) or None,
                                     until_file=str(args.until_file) if args.until_file else None,
-                                    new_result=args.new_result or None, no_wait=no_wait or None,
-                                    machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=by)
+                                    new_result=args.new_result or None, no_wait=no_wait or None, by=by)
                 marker.update(v=ledger.RECORD_VERSION, send=seq, **({"by": by} if by else {}))
                 write_json(state_path(args.lane, ".sent"), marker)
         except StateLockBusy:
@@ -275,7 +287,12 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
               + ("" if args.foreground else f" thread={args.thread}")
               + (f" until_file={args.until_file}" if args.until_file else "")
               + (" close_on_done" if args.close_on_done else ""))
-    message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints, snapshot=snapshot)
+    pending = None
+    if remote is not None:
+        message, forwarded_code, pending = forward_wait(args, remote)
+    else:
+        message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints,
+                               snapshot=snapshot)
     log(path, message)
     release_pid()
     seen_pending, ctx.SEEN = list(ctx.SEEN), []
@@ -291,15 +308,18 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             except BrokenPipeError:
                 delivered = False
             exit_code = CHECKPOINT_EXIT if ctx.CHECKPOINTED else 0
+            if remote is not None and forwarded_code not in (0, CHECKPOINT_EXIT):
+                exit_code = forwarded_code
         else:
             delivered = wake(args.lane, args.thread, message, path,
                              ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
             exit_code = 0
         if delivered:
-            for seen_lane, seen_path, seen_machine in seen_pending:
-                if seen_machine is None:
-                    mark_seen(seen_lane, seen_path)
+            for seen_lane, seen_path, _ in seen_pending:
+                mark_seen(seen_lane, seen_path)
         ledger.flush(delivered, by=flush_by)
+        if delivered and pending is not None:  # the target's records of the delivered outcome, here
+            pending.take()
     finally:
         # Unblock while ctx.DELIVERING is still True so any stop signal queued between print and flush
         # is drained by stopped() as a no-op; restore handlers before clearing ctx.DELIVERING.
@@ -308,10 +328,4 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         for signum, prev in old_handlers.items():
             signal.signal(signum, prev)
         ctx.DELIVERING = False
-    if delivered:
-        for seen_lane, seen_path, seen_machine in seen_pending:
-            if seen_machine is not None:
-                with contextlib.suppress(LaneError):
-                    remote("seen", "--lane", seen_lane, "--file", str(seen_path),
-                           timeout=REMOTE_SEEN_TIMEOUT_S, machine=seen_machine)
     return exit_code

@@ -58,7 +58,9 @@ def status(args: argparse.Namespace) -> int:
         coordinator = record.get("coordinator")
         # A mirror's coordinator pane lives on another machine's server: never judged here. Any other is
         # judged on its own multiplexer (a Herdr coordinator's lane listed by `lane` on Rex, or the reverse).
-        orphaned = bool(coordinator and not mirror and here.alive(coordinator) is False)
+        # A coordinator on another machine (a start forwarded here) is never judged here either.
+        orphaned = bool(coordinator and not mirror and not record.get("coordinator_machine")
+                        and here.alive(coordinator) is False)
         if not (args.all or mine or not own):
             workspace = record.get("coordinator_workspace") or (None if record.get("machine")
                                                                 else record.get("workspace_id"))
@@ -175,9 +177,14 @@ def status(args: argparse.Namespace) -> int:
     set_machine({})
     if "" not in heavy:
         heavy[""] = heavy_report()
+    forwarded_warnings: list[str] = []
+    if ctx.FORWARDED is None:  # the lanes this machine forwarded: one `status` per machine, there (fan-out)
+        from .forwarding import status_rows
+        found, forwarded_warnings = status_rows(args, (own or {}).get("pane_id"))
+        rows += found
     # One footer warning per machine about mux-jobs that need someone: orphaned (their lane is gone) and
     # failure windows left open long (lane_jobs.footer); not inside a lane.
-    job_warnings: list[str] = []
+    job_warnings: list[str] = list(forwarded_warnings)
     if not mine:
         with contextlib.suppress(LaneError, OSError):
             job_warnings += lane_jobs.footer()

@@ -7,7 +7,6 @@ import json
 import os
 import re
 import secrets
-import socket
 import subprocess
 import sys
 import time
@@ -18,16 +17,15 @@ import mux_heavy
 import mux_shared
 
 from . import admission, ctx, ledger, quota
-from .api import (
-    close_pane_id, heavy_report, herdr_json, herdr_session, lane_agent, lane_screen, live_lanes, named_agent, own_pane,
-    pinned_herdr, project_workspace,
-)
+from .api import close_pane_id, heavy_report, lane_agent, lane_screen, named_agent, own_pane, project_workspace
 from .backend import current, record_backend, using
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
+from . import forwarding
 from .errors import LaneError, LoginFailed
+from .forwarded import forwarded
+from .ledger import coordinator_pane
 from .guards import guard_mode
-from .remote import close_capabilities, machine, remote
 from .results import lane_result
 from .routing import check_billing, take
 from .sessions import resume_argv
@@ -35,16 +33,17 @@ from .state import (
     identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
     same_identity, sent_marker, start_record, state_path, update_record, write_json,
 )
-from .texts import DIALOG_RULE, engine
-from .trust import SESSION_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust
+from .texts import DIALOG_RULE
+from .trust import (
+    SESSION_TRUST, accept_trust, agy_session_settings, codex_session_override, session_trust, trusted_origins,
+)
 
 
 def read_command(name: str) -> str:
     """How to read a lane's screen in full: Herdr's own read, or the lane tool's on another backend."""
     if current().name != "herdr":
         return f"{ctx.TOOL} read {name}"
-    on = f" --machine {ctx.MACHINE['label']}" if ctx.MACHINE else ""
-    return f"herdr{on} agent read {name} --source recent-unwrapped"
+    return f"herdr agent read {name} --source recent-unwrapped"
 
 
 def agent_args(kind: str, model: str | None, effort: str | None, trusted: list[str] | None = None,
@@ -118,8 +117,8 @@ def logged_out(kind: str, code: int, stdout: str, text: str) -> bool:
 
 
 def preflight(kind: str, model: str | None, *, over_ssh: bool = False) -> str:
-    """The target's own login status command; never auth files, never a refresh. over_ssh: a coordinator's
-    `remote preflight` on this machine. LoginFailed only when the check answered "logged out" (logged_out);
+    """The target's own login status command; never auth files, never a refresh. over_ssh: a start another machine
+    forwarded here. LoginFailed only when the check answered "logged out" (logged_out);
     any other failure (missing CLI, timeout, signal, usage error, crash, Pi's invalid model) is a LaneError."""
     # agy has no status command: listing the account's models needs a signed-in session.
     command = {"agy": ["agy", "models"], "claude": ["claude", "auth", "status"], "codex": ["codex", "login", "status"],
@@ -141,34 +140,26 @@ def preflight(kind: str, model: str | None, *, over_ssh: bool = False) -> str:
 
 
 def login_check(args: argparse.Namespace) -> dict:
-    """The login check of the start's route where the lane runs: {"login", "cwd"}, a remote peer's whole
-    preflight answer (its version fields, lane-heavy report and paths). LoginFailed only for a login answer.
-    First the route's billing (routing.check_billing), once per attempted route: a refused one never reaches a
-    login, here or on another machine, and nothing is created."""
+    """The login check of the start's route, here where the lane runs: {"login", "cwd"}. LoginFailed only for a
+    login answer. First the route's billing (routing.check_billing), once per attempted route: a refused one never
+    reaches a login, and nothing is created. A start forwarded here runs both here, under this machine's settings."""
     if line := check_billing(args):
         print(line, flush=True)
-    if not ctx.MACHINE:
-        cwd = Path(args.cwd).expanduser()
-        if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it
-            raise LaneError(f"{args.cwd} is not a directory on this machine")
-        return {"login": preflight(args.kind, args.model), "cwd": str(cwd.resolve())}
-    answer = remote("preflight", "--kind", args.kind, *(["--model", args.model] if args.model else []),
-                    "--cwd", args.cwd)
-    if not answer.get("ok"):
-        error = f"{ctx.MACHINE['label']}: {answer.get('error')}"
-        # Only a peer that names the reason may lead to a fallback (an older one, a missing cwd: never).
-        raise LoginFailed(error) if answer.get("reason") == "login" else LaneError(error)
-    return {**answer, "login": f"{answer['login']} on {ctx.MACHINE['label']}"}
+    cwd = Path(args.cwd).expanduser()
+    if not cwd.is_dir():  # before anything is checked or created, on Herdr as the Rex runner checks it
+        raise LaneError(f"{args.cwd} is not a directory on this machine")
+    return {"login": preflight(args.kind, args.model, over_ssh=forwarded() is not None), "cwd": str(cwd.resolve())}
 
 
-def routed_check(args: argparse.Namespace) -> dict:
+def routed_check(args: argparse.Namespace, check=login_check) -> dict:
     """With --role (args.route_plan, routing.plan): take the primary, or its declared fallback when --fallback
     forces it, an unexpired quota marker names the primary or the primary's login check fails; print the route
     taken once, every switch as a FALLBACK: line, and keep the switch in args.fallback_from for the records. Then the
-    login check of the route taken (login_check)."""
+    login check of the route taken (`check`: login_check here; a forwarded start's whole attempt on its machine,
+    forward_start)."""
     plan = getattr(args, "route_plan", None)
     if plan is None:
-        return login_check(args)
+        return check(args)
     primary, fallback = plan.primary, plan.fallback
     marker = quota.active(primary.kind, primary.model)
     reason = None
@@ -183,7 +174,7 @@ def routed_check(args: argparse.Namespace) -> dict:
     if reason is None:
         take(args, primary)
         try:
-            answer = login_check(args)
+            answer = check(args)
         except LoginFailed as error:
             if plan.mode != "auto" or fallback is None:
                 raise
@@ -193,15 +184,15 @@ def routed_check(args: argparse.Namespace) -> dict:
             return answer
     assert fallback is not None  # routing.plan: forced or auto only with a declared fallback
     take(args, fallback)
+    args.fallback_from = {"primary": primary.fields(), "reason": " ".join(reason.split())[:300]}
     try:
-        answer = login_check(args)
+        answer = check(args)
     except LaneError as error:
         raise LaneError(f"role {plan.role}: the primary {primary.shown()} was skipped ({reason}) and the fallback "
                         f"{fallback.shown()} fails too: {error}", error.code) from None
     # Announced once the fallback's own login check passed: a failed one is the error above, with both reasons.
     print(f"FALLBACK: role {plan.role}: {primary.shown()} -> {fallback.shown()}: {reason}", flush=True)
     print(plan.line(fallback), flush=True)
-    args.fallback_from = {"primary": primary.fields(), "reason": " ".join(reason.split())[:300]}
     return answer
 
 
@@ -226,7 +217,7 @@ def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
 
 def existing_lane(name: str) -> str | None:
     """Why `name` cannot be started again: its start record here, or a live agent of that name there."""
-    record = start_record(name)
+    record = start_record(name) or forwarding.pointer(name)
     if record is not None:
         where = f" on {record['machine']}" if record.get("machine") else ""
         return (f"a lane named {name} is already recorded (pane {record.get('pane_id') or '?'}{where}, coordinator "
@@ -235,8 +226,7 @@ def existing_lane(name: str) -> str | None:
     pane = named_agent(name)
     if pane is None:
         return None
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
-    return (f"an agent named {name} already runs{where} (pane {pane}; another coordinator's lane?): "
+    return (f"an agent named {name} already runs (pane {pane}; another coordinator's lane?): "
             "pick another name")
 
 
@@ -262,14 +252,13 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     CPU was not sampled), or this machine's live lanes there (in-flight starts included) at lane-heavy's lane budget
     (about cores/1.5). Gated by the `lane_admission` guard
     (guards.guard_mode; warn by default, enforce refuses, off is silent): the live count there, its lanes, their
-    distinct live coordinators and the lanes mirrored there (admission.Live), at that budget. `report`: the lane
-    machine's lane-heavy report its preflight already carried (no `heavy` call of its own); a peer's carries its
-    live count (`live`).
+    distinct live coordinators (admission.Live), at that budget. `report`: this machine's lane-heavy report, asked
+    before the admission lock. A start forwarded here is admitted here, as one typed here.
     """
-    where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
+    where = "this machine"
     if report is None:
         try:
-            report = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report(cpu=True)
+            report = heavy_report(cpu=True)
         except LaneError as error:
             return Admission(f"load on {where}: not checked ({error})")
     if not report or not report.get("load") or not report.get("cores"):
@@ -277,25 +266,10 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     cores = int(report["cores"])
     load_text, load_over, fallback = mux_heavy.load_verdict(report)
     budget = int(report.get("lane_budget") or max(1, round(cores / 1.5)))
-    label = ctx.MACHINE["label"] if ctx.MACHINE else None
+    panes = admission.Panes()
     counted: admission.Live | None
-    panes = None
-    if label:
-        live = live_lanes(label, name)
-        flights = admission.in_flight(label, name)
-        lanes = len(live) + sum(1 for lane, _ in flights if lane not in {row[0] for row in live})
-        counted = admission.Live.from_report(report)
-        if counted is not None:
-            # This machine's lanes there that the peer's snapshot (its preflight, before this lock) does not show
-            # as mirrors: the starts still in flight, and those that finished since the snapshot.
-            pending = sorted(({lane for lane, _ in live} | {lane for lane, _ in flights})
-                             - set(counted.mirror_names))
-            counted = admission.Live(counted.lanes, counted.coordinators, counted.mirrors + len(pending),
-                                     counted.mirror_names + pending)
-    else:
-        panes = admission.Panes()
-        counted, live = admission.count(name, panes)
-        lanes = counted.lanes
+    counted, live = admission.count(name, panes)
+    lanes = counted.lanes
     origin = report.get("lane_budget_source")
     source = f" from {origin}" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
     line = (f"load on {where}: {load_text}, {lanes} live lane(s) of this machine there "
@@ -387,57 +361,26 @@ def depth_refusal(name: str, role: str | None) -> str | None:
 
 
 def start(args: argparse.Namespace) -> int:
+    """`lane start` here: typed here, or forwarded from another machine (forwarded.py; `--machine` there): then the
+    coordinator is the one the envelope names (its pane on its machine, never a pane variable here) and, without
+    --workspace, the lane opens in this machine's session or workspace labeled like the coordinator's (created
+    without focus when missing)."""
     record = state_path(args.name, ".lane")
     record.parent.mkdir(parents=True, exist_ok=True)
     if reason := existing_lane(args.name) if start_record(args.name) is not None else None:
         raise LaneError(reason)  # before anything is checked or created
-    coordinator = coordinator_workspace = own = None
-    with contextlib.suppress(LaneError):
-        own = own_pane()
-    rex = current().name == "rex"
-    session = target = heavy = None
-    if args.machine:
-        # Login and cwd are checked where the lane runs; the coordinator stays here. On Rex the machine is a Rex
-        # host (rex hosts) and the lane runs on its Rex server; the records and waits go over SSH either way.
-        if rex:
-            ctx.MACHINE = current().rex_host(args.machine)
-        else:
-            ctx.MACHINE = machine(args.machine)
-            session = herdr_session(ctx.MACHINE.get("session"))
-            target = ctx.MACHINE.get("target")
-            if not isinstance(target, str) or not target:
-                raise LaneError("missing or invalid Herdr SSH target")
-        answer = routed_check(args)  # the route taken: its own preflight there, so its harness's peer paths
-        login, cwd = answer["login"], answer["cwd"]
-        # A peer's preflight carries its version fields, lane-heavy's report and its herdr path.
-        version = answer if "protocol" in answer else None
-        if isinstance(answer.get("heavy"), dict):
-            heavy = answer["heavy"]
-        herdr_path = answer.get("herdr")
-        if not rex and isinstance(herdr_path, str) and os.path.isabs(herdr_path):
-            ctx.MACHINE["herdr_path"] = herdr_path  # its direct Herdr calls skip the login shell
-        if rex:
-            # Only a peer that keeps Rex mirrors closes the lane's block there (an older one would use Herdr).
-            if (version or remote("version", timeout=60)).get("rex_mirror") is not True:
-                raise LaneError(f"{ctx.MACHINE['label']}: its {engine(its=True)} predates lanes on Rex hosts: sync the mux "
-                                "component there (installer/sync.py install --yes --skip-dependency-install)")
-            peer = answer.get("rex") or {}
-            if not peer.get("runner"):
-                raise LaneError(f"{ctx.MACHINE['label']}: no lane runner there: sync the mux component there")
-            if not peer.get("harness"):
-                raise LaneError(f"{ctx.MACHINE['label']}: no {args.kind} on its PATH there")
-            ctx.MACHINE["peer"] = peer
-        else:
-            guarded, routed = close_capabilities(version)
-            if guarded and not routed:
-                raise LaneError(f"{ctx.MACHINE['label']}: peer cannot verify the Herdr session when publishing a mirror")
-        if own:
-            coordinator, coordinator_workspace = own["pane_id"], own["workspace_id"]
+    envelope = forwarded()
+    own = None
+    if envelope is None:
+        with contextlib.suppress(LaneError):
+            own = own_pane()
+    if args.workspace:  # an ID or a label: the record keeps the ID, which every later call needs
+        args.workspace = current().resolve_workspace(args.workspace)
+    answer = routed_check(args)
+    login, cwd = answer["login"], answer["cwd"]
+    if envelope is not None:
+        coordinator, coordinator_workspace = envelope.coordinator, None
     else:
-        if args.workspace:  # an ID or a label: the record keeps the ID, which every later call needs
-            args.workspace = current().resolve_workspace(args.workspace)
-        answer = routed_check(args)
-        login, cwd = answer["login"], answer["cwd"]
         if not args.workspace:
             own = own or own_pane()  # its error explains the recovery (--workspace)
             args.workspace = own["workspace_id"]
@@ -447,27 +390,22 @@ def start(args: argparse.Namespace) -> int:
         # A coordinator lane's lane: its coordinator is the sub's own pane (its record names it), on
         # whichever multiplexer the lane runs, never a pane the caller's variables name on the other one.
         coordinator = ctx.SUB.pane
-        coordinator_workspace = ctx.SUB.workspace or (None if args.machine else args.workspace)
-    with pinned_herdr(session, target=target) if args.machine and not rex else contextlib.nullcontext():
-        if args.machine and args.workspace:  # resolved there, before anything is created there
-            args.workspace = current().resolve_workspace(args.workspace)
-        return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace, heavy)
+        coordinator_workspace = ctx.SUB.workspace or args.workspace
+    return start_on_route(args, record, cwd, login, coordinator, coordinator_workspace)
 
 
 def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
-                   coordinator: str | None, coordinator_workspace: str | None, heavy: dict | None = None) -> int:
+                   coordinator: str | None, coordinator_workspace: str | None) -> int:
     if reason := existing_lane(args.name):
         raise LaneError(reason)
-    where = ctx.MACHINE["label"] if ctx.MACHINE else "this machine"
-    unchecked = None
-    if heavy is None:  # asked before the admission lock: a start holds it only to count and reserve
-        try:
-            heavy = ((remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report(cpu=True)) or {}
-        except LaneError as error:
-            unchecked = f"load on {where}: not checked ({error})"
+    unchecked = heavy = None
+    try:  # asked before the admission lock: a start holds it only to count and reserve
+        heavy = heavy_report(cpu=True) or {}
+    except LaneError as error:
+        unchecked = f"load on this machine: not checked ({error})"
     # Atomic admission: the count (this machine's starts in flight included) and this start's in-flight entry
-    # under the target machine's lock, so concurrent starts against K free places admit at most K.
-    label = ctx.MACHINE["label"] if ctx.MACHINE else None
+    # under this machine's lock, so concurrent starts against K free places admit at most K.
+    label = None
     with admission.locked(label):
         if admission.duplicate(args.name):  # its own attempt holds the name: lane_claim would refuse it as well
             raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded "
@@ -488,8 +426,6 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
                 if not claimed:
                     raise FileExistsError
                 with records_locked():  # keep the intentional empty exclusive reservation
-                    if not ctx.MACHINE and state_path(args.name, ".mirror").exists():
-                        raise LaneError(f"{args.name}: a remote coordinator's mirror reserves this local lane name")
                     reservation = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             except FileExistsError:
                 raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded "
@@ -515,7 +451,8 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                    coordinator: str | None, coordinator_workspace: str | None) -> int:
     pane = None
     data = None
-    mirrored = verified_mirror = started = False
+    started = False
+    envelope = forwarded()
 
     def owns_record() -> bool:  # under records_locked
         return is_reservation(record, reservation) or (data is not None and same_identity(start_record(args.name), data))
@@ -523,17 +460,14 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
     try:
         generation = secrets.token_hex(8)
         mux = current()
-        if ctx.MACHINE and mux.name == "rex":  # the host's session named like the coordinator's
-            workspace, created = mux.host_session(args.workspace, coordinator_workspace)
-        elif ctx.MACHINE:
-            project = None
-            if coordinator_workspace:
-                with contextlib.suppress(LaneError):
-                    project = next((row.get("label") for row in herdr_json("workspace", "list", local=True)
-                                    .get("workspaces") or [] if row.get("workspace_id") == coordinator_workspace), None)
-            workspace, created = (args.workspace, None) if args.workspace else project_workspace(project, cwd, args.name)
-            if created:  # it exists from now on: a failed worktree, cwd or trust check below closes it again
-                pane = created["root_pane"]["pane_id"]
+        if envelope is not None and not args.workspace:  # forwarded: the session labeled like the coordinator's
+            label = envelope.caller.get("session") if isinstance(envelope.caller.get("session"), str) else None
+            if mux.name == "rex":
+                workspace, created = mux.host_session(label)
+            else:
+                workspace, created = project_workspace(label, cwd, args.name)
+                if created:  # it exists from now on: a failed worktree, cwd or trust check below closes it again
+                    pane = created["root_pane"]["pane_id"]
         else:
             workspace, created = args.workspace, None
         # Before the root reads its repository; shown even on exit 3. A just-created project workspace's root pane
@@ -541,8 +475,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         print(lane_fresh_main(cwd, args.name, (created or {}).get("root_pane", {}).get("pane_id")), flush=True)
         if args.wt_branch:  # after fresh main: a new branch starts from the default branch just fast-forwarded
             spec = {"branch": args.wt_branch, "base": args.base}
-            tree = (remote("worktree", "--cwd", cwd, "--data", json.dumps(spec), timeout=240) if ctx.MACHINE
-                    else make_worktree(cwd, args.wt_branch, args.base))
+            tree = make_worktree(cwd, spec["branch"], spec["base"])
             if not tree.get("path"):
                 raise LaneError(f"worktree for {args.wt_branch}: {tree.get('error') or 'no answer'}")
             cwd = tree["path"]
@@ -597,37 +530,25 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
                 **({"resume": resume} if resume else {}),
-                **({"session": ctx.MACHINE["session"]} if ctx.MACHINE and mux.name == "herdr" else {}),
+                # A start forwarded from another machine: its coordinator pane is on that machine (never judged here).
+                **({"coordinator_machine": envelope.machine} if envelope is not None else {}),
                 **({"backend": mux.name} if mux.name != "herdr" else {})}
         with records_locked():  # a reader sees either the empty reservation or the whole record
             if not is_reservation(record, reservation):
                 raise LaneError(f"{args.name}: start reservation changed; stopped without replacing it")
-            write_json(record, {**data, "starting": True,
-                                **({"machine": ctx.MACHINE["label"], "target": ctx.MACHINE["target"]}
-                                           if ctx.MACHINE else {})})
-        if ctx.MACHINE:  # laneguard there finds the lane by this mirror record
-            try:
-                answer = remote("record", "--lane", args.name, "--data", json.dumps(
-                    {**data, "machine": ctx.MACHINE["label"], "coordinator_host": socket.gethostname()}), timeout=60)
-                if answer.get("ok") is not True:
-                    raise LaneError(answer.get("error") or "record not confirmed")
-                mirrored = True
-                verified_mirror = answer.get("generation") == generation
-            except LaneError as error:
-                # A guarded close may hold the name on the peer. Never launch without its publication.
-                raise LaneError(f"{args.name}: cannot record its mirror on {ctx.MACHINE['label']}: {error}") from None
+            write_json(record, {**data, "starting": True})
         with records_locked():  # a new lane: no send yet (a send marker of an earlier lane of that name is stale)
             if not same_identity(start_record(args.name), data):
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
             state_path(args.name, ".sent").unlink(missing_ok=True)
             ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
-                          model=args.model, machine=ctx.MACHINE["label"] if ctx.MACHINE else None, by=coordinator,
+                          model=args.model, by=coordinator,
                           role=getattr(args, "role", None), fallback=getattr(args, "fallback_from", None),
                           **({"resumed": True} if resume else {}), **identity_fields(data))
             if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
                 ledger.append(args.name, "admission", by=coordinator, **event)
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
-                                           + (f" machine={ctx.MACHINE['label']}" if ctx.MACHINE else "")
+                                           + (f" for {envelope.machine}" if envelope is not None else "")
                                            + (" resumed its session" if resume else "")
                                            + (f" fallback from {'/'.join(fallback['primary'].values())}"
                                               if (fallback := getattr(args, "fallback_from", None)) else ""))
@@ -655,14 +576,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             if pane and owns_pane:
                 with contextlib.suppress(LaneError):
                     close_pane_id(pane)
-            if verified_mirror and data is not None:
-                with contextlib.suppress(LaneError):
-                    route = {"session": data["session"]} if "session" in data else {"backend": data["backend"]}
-                    remote("release", "--lane", args.name, "--pane", pane, "--data",
-                           json.dumps({**identity_fields(data), **route, "rollback": True}), timeout=60)
-            elif mirrored:
-                print("warning: the peer does not confirm generation support; leaving the failed start's mirror",
-                      flush=True)
             with records_locked():
                 if owns_record():
                     record.unlink(missing_ok=True)
@@ -680,7 +593,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             with contextlib.suppress(OSError):
                 update_record(record, confirmed)
     prune_state()
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
+    where = ""
     resumed = ", resuming its session" if getattr(args, "resume", None) else ""
     print(f"started {args.name}: tab {tab}, pane {pane}{where}, {args.kind} in {cwd}{resumed}; {login}; "
           f"{model_line(args.name, args.model, settle_s=10 if trust else 0)}")  # Claude redraws after the dialog
@@ -691,4 +604,57 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
     else:
         print(f"next: check the model line above, then {ctx.TOOL} brief {args.name} (writes the assignment) and "
               f"{ctx.TOOL} send {args.name} --brief")
+    return 0
+
+
+def forward_start(args: argparse.Namespace) -> int:
+    """`start --machine M`: the role resolved here (routing.plan, the quota markers, the declared fallback:
+    starting.routed_check), each attempted route forwarded with its role label and the coordinator's trust decision;
+    the target checks its billing and login there and refuses before creating anything. A login refusal there moves
+    an auto plan to its fallback, as a local start's. The pointer is written once the lane runs there."""
+    if (reason := existing_lane(args.name)) and (start_record(args.name) is not None or forwarding.pointer(args.name)):
+        raise LaneError(reason)
+    target = forwarding.resolve(args.machine)
+    session = None
+    if not args.workspace:
+        with contextlib.suppress(LaneError):
+            own = own_pane()
+            session = current().workspace_label(own.get("workspace_id"))
+    plan = getattr(args, "route_plan", None)
+    trust: dict[str, str] | None = None
+    started: dict = {}
+
+    def attempt(_args: argparse.Namespace) -> dict:
+        nonlocal trust
+        if trust is None:
+            trust = trusted_origins() if args.kind in ("claude", "agy", "codex") else {}
+        argv = ["start", args.name, "--kind", args.kind, "--cwd", args.cwd]
+        for flag, value in (("--model", args.model), ("--effort", args.effort), ("--workspace", args.workspace),
+                            ("--wt-branch", args.wt_branch), ("--base", args.base), ("--resume", args.resume)):
+            if value is not None:
+                argv += [flag, value]
+        argv += [flag for flag, given in (("--force", args.force), ("--share-cwd", args.share_cwd)) if given]
+        route = {"role": getattr(args, "role", None), "trust": trust,
+                 "fallback_from": getattr(args, "fallback_from", None),
+                 "routed": bool(plan.routed) if plan is not None else None,
+                 "explicit": list(plan.explicit) if plan is not None else []}
+        command = forwarding.Command(argv, lanes=[args.name], start=route, caller={"session": session} if session else {})
+        answer = forwarding.call(target, command, timeout=forwarding.SHORT_S, relay=True)
+        if answer.trailer and answer.trailer.get("login_failed"):
+            raise LoginFailed(f"{target.label}: {forwarding.last_error(answer)}")
+        if answer.code != 0:
+            raise LaneError(f"start on {target.label} failed (exit {answer.code}): {forwarding.last_error(answer)}",
+                            answer.code if answer.code in (1, 2, 3) else 1)
+        started["answer"], started["command"] = answer, command
+        return {"login": "", "cwd": args.cwd}
+
+    routed_check(args, check=attempt)
+    answer, command = started["answer"], started["command"]
+    identity = ((answer.trailer or {}).get("records") or {}).get(args.name)
+    forwarding.apply(answer, command.cursors)
+    if not isinstance(identity, dict) or not identity.get("pane_id"):
+        raise LaneError(f"{args.name}: {target.label} reported no record of the lane it started: read it there")
+    forwarding.write_pointer(args.name, target, identity, coordinator_pane())
+    print(f"forwarded to {target.label} ({mux_shared.BACKEND_LABELS.get(target.backend or '', '?')}): {ctx.TOOL} "
+          f"commands on {args.name} run there; this machine keeps its pointer and delivery record")
     return 0

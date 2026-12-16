@@ -73,7 +73,8 @@ def default_s() -> float:
 
 
 def quota_dir() -> Path:
-    return state_dir() / ".quota"
+    """The markers' directory; a forwarded command's scratch one (ctx.OVERLAY): its markers go back to the caller."""
+    return (ctx.OVERLAY if ctx.OVERLAY is not None else state_dir()) / ".quota"
 
 
 def route_key(kind: str, model: str | None) -> str:

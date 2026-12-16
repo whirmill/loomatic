@@ -637,19 +637,21 @@ class RexBackend(RexProvider):
     def rex_host(self, label: str) -> dict:
         return rex_host(label)
 
-    def host_session(self, explicit: str | None, coordinator_session: str | None) -> tuple[str, dict | None]:
-        """The lane host's session for the coordinator's project: (its ID, None), or (its label, {"create_session":
-        label}) when the host has none, which open_lane creates with the lane's window as its first (no idle shell
-        is left behind). `--workspace` names a session there (starting.start resolved it to its ID)."""
-        if explicit:
-            return explicit, None
-        project = None
-        if coordinator_session:
-            with contextlib.suppress(LaneError):
-                project = next((str(row.get("label")) for row in rex_json("ls", "--json", local=True).get("sessions")
-                                or [] if isinstance(row, dict) and row.get("session_id") == coordinator_session
-                                and row.get("label")), None)
-        project = project or "lanes"
+    def workspace_label(self, session: str | None) -> str | None:
+        """The label of this machine's Rex session `session` (a forwarded start opens its lane in the session labeled
+        so on the target), None when it has none or is not listed."""
+        if not session:
+            return None
+        with contextlib.suppress(LaneError):
+            return next((str(row.get("label")) for row in rex_json("ls", "--json").get("sessions") or []
+                         if isinstance(row, dict) and row.get("session_id") == session and row.get("label")), None)
+        return None
+
+    def host_session(self, label: str | None) -> tuple[str, dict | None]:
+        """This machine's session for a forwarded start (the coordinator's session label, else "lanes"): (its ID,
+        None), or (its label, {"create_session": label}) when there is none, which open_lane creates with the lane's
+        window as its first, without focus (no idle shell is left behind)."""
+        project = label or "lanes"
         found = next((row["session_id"] for row in rex_json("ls", "--json").get("sessions") or []
                       if isinstance(row, dict) and row.get("label") == project and row.get("session_id")), None)
         return (str(found), None) if found else (project, {"create_session": project})
@@ -660,27 +662,18 @@ class RexBackend(RexProvider):
         before it runs the harness. env reaches the harness through Rex (`--env`, stored with the terminal:
         never secrets).
 
-        On a Rex host (ctx.MACHINE) the runner, its Python and the harness are the host's (its preflight found
-        them: ctx.MACHINE["peer"]), cwd was checked there, and the runner waits for the lane's mirror record
-        there (in the host's XDG_STATE_HOME when its lane engine runs with one); this machine's is never passed on. The runner also refuses to start the harness
-        anywhere but cwd (Rex starts a terminal in the home directory when -c names no directory)."""
+        The runner, its Python and the harness are this machine's (a start forwarded here runs here too); the
+        runner refuses to start the harness anywhere but cwd (Rex starts a terminal in the home directory when -c
+        names no directory)."""
         env = {**env, **mux_shared.lane_marks({"_GENERATION": generation})}  # which start of that name this block is
         # How long the runner waits for the record: LANE_START_READY_S (or its alias), passed on under the neutral name.
         forward = {"LANE_START_READY_S": mux_shared.lane_env("START_READY_S")}
-        if ctx.MACHINE:
-            peer = ctx.MACHINE.get("peer") or {}
-            if not all(isinstance(peer.get(key), str) and peer[key] for key in ("python", "runner", "harness")):
-                raise LaneError(f"{ctx.MACHINE['label']}: its preflight named no harness, Python or lane runner there")
-            python, runner, argv = peer["python"], peer["runner"], [peer["harness"], *argv[1:]]
-            if isinstance(peer.get("state_home"), str) and peer["state_home"]:  # where the host keeps the mirror
-                env = {**env, "XDG_STATE_HOME": peer["state_home"]}
-        else:
-            if not Path(cwd).is_dir():
-                raise LaneError(f"{cwd} is not a directory (Rex would start the lane in your home directory)")
-            # The CLI the login check ran (this PATH), not whatever the login shell there finds first.
-            python, runner, argv = sys.executable, str(runner_path()), [shutil.which(argv[0]) or argv[0], *argv[1:]]
-            # where the runner finds the record
-            forward = {"XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME"), **forward}
+        if not Path(cwd).is_dir():
+            raise LaneError(f"{cwd} is not a directory (Rex would start the lane in your home directory)")
+        # The CLI the login check ran (this PATH), not whatever the login shell there finds first.
+        python, runner, argv = sys.executable, str(runner_path()), [shutil.which(argv[0]) or argv[0], *argv[1:]]
+        # where the runner finds the record
+        forward = {"XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME"), **forward}
         flags = [flag for key, value in env.items() for flag in ("--env", f"{key}={value}")]
         for key, value in forward.items():
             if value:
