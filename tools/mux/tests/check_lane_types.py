@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Type-check the lane state machines and the lane backend interface with basedpyright.
+"""Type-check the lane state machines, the lane backend interface and the provider interface with basedpyright.
 
 The lane engine's closed sets of states are enums (tools/mux/lib/mux_lane/kinds.py: Outcome, Submitted,
 Delivery), and the functions that branch on them are exhaustive `match` statements ending in
 `assert_never`. Both lane backends (backend_herdr.HerdrBackend, backend_rex.RexBackend) implement one
 Protocol, mux_lane/backend.py's LaneBackend (their event streams its EventStream): backend.named() stores each
 in a dict typed with it, so a backend that drifts from the Protocol (a member missing, a signature or a return
-type changed) is a diagnostic there. This gate runs basedpyright (standard mode, Python 3.11,
+type changed) is a diagnostic there. The provider interface (mux_provider.Provider, #211) is held the same way: both
+providers (mux_rex/provider.py's RexProvider, mux_herdr/provider.py's HerdrProvider) are handed out as one, and the
+generic code that calls it (mux_job/core.py) is checked with them. This gate runs basedpyright (standard mode, Python 3.11,
 reportMatchNotExhaustive as an error) over the modules that hold and branch on the enums and over the backend
 interface, both backends and the calls through it (MODULES), and fails on any diagnostic.
 
 It proves its own reach on every run: a probe module beside them branches on each enum with one member
 left out, hands a class lacking LaneBackend's members out as one, and hands both real backends out as
-LaneBackend; the check fails unless basedpyright reports exactly the marked probes (one per enum, one for
-the partial backend) and nothing else. basedpyright comes from installer/mise.toml (npm:basedpyright), with the opt-in
+LaneBackend; it does the same with a partial provider and both real providers as Provider. The check fails unless
+basedpyright reports exactly the marked probes (one per enum, one for the partial backend, one for the partial
+provider) and nothing else. basedpyright comes from installer/mise.toml (npm:basedpyright), with the opt-in
 nvim component (CI installs the same pin); the gate names the pinned version and runs the one it finds, saying so when
 it differs from the pin. Without basedpyright on PATH
 it skips with one SKIP line (exit 0) on a workstation, and fails in CI (CI or GITHUB_ACTIONS set), where a skip
@@ -34,8 +37,11 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "tools/mux/lib"  # with herdr_shared, which the Herdr backend imports
 # The modules that define the enums or branch on them exhaustively; the lane backend Protocol, both backends that
 # implement it and the engine's calls through it (api.py).
+# The provider interface (mux_provider.py's Provider), both providers and the generic tools that call it (mux_job,
+# mux_heavy's sidebar status, the notifier).
 MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",
-           "mux_lane/backend.py", "mux_lane/backend_herdr.py", "mux_lane/backend_rex.py", "mux_lane/api.py")
+           "mux_lane/backend.py", "mux_lane/backend_herdr.py", "mux_lane/backend_rex.py", "mux_lane/api.py",
+           "mux_provider.py", "mux_rex/provider.py", "mux_herdr/provider.py", "mux_job/core.py")
 PROBE = '''from __future__ import annotations
 
 from typing import assert_never
@@ -44,6 +50,9 @@ from mux_lane.backend import LaneBackend
 from mux_lane.backend_herdr import HerdrBackend
 from mux_lane.backend_rex import RexBackend
 from mux_lane.kinds import Delivery, Outcome, Submitted
+from mux_herdr.provider import HerdrProvider
+from mux_provider import Provider
+from mux_rex.provider import RexProvider
 
 
 def outcome(kind: Outcome) -> int:
@@ -85,6 +94,22 @@ def partial() -> LaneBackend:
 
 def backends() -> tuple[LaneBackend, LaneBackend]:
     return HerdrBackend(), RexBackend()  # both backends are LaneBackends: no diagnostic
+
+
+class PartialProvider:
+    name = "partial"
+    label = "Partial"
+
+    def own_ids(self) -> dict:
+        return {}
+
+
+def partial_provider() -> Provider:
+    return PartialProvider()  # probe: PartialProvider lacks Provider's members
+
+
+def providers() -> tuple[Provider, Provider]:
+    return HerdrProvider(), RexProvider()  # both providers are Providers: no diagnostic
 '''
 PROBE_NAME = "lane_types_probe.py"
 
@@ -165,7 +190,7 @@ def main() -> int:
               file=sys.stderr)
         return 1
     print(f"[check_lane_types] OK: no diagnostics; the {len(expected)} probes (non-exhaustive matches, a partial "
-          "lane backend) were caught")
+          "lane backend, a partial provider) were caught")
     return 0
 
 

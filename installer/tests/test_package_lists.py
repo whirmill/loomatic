@@ -555,16 +555,16 @@ class PackageListTableTests(unittest.TestCase):
                          {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
 
     def test_the_runtime_probes_check_the_mise_toml_pins(self) -> None:
-        # check_herdr_runtime.py, check_rex_runtime.py and check_worktrunk_runtime.py compare the installed version
+        # check_provider_smoke.py (Herdr), check_rex_runtime.py and check_worktrunk_runtime.py compare the installed version
         # with installer/mise.toml's.
         tools = read_toml("installer/mise.toml")["tools"]
-        for probe, attribute, pinned in (("check_herdr_runtime", "PINNED", version(tools["github:herdrdev/herdr"])),
+        for probe, attribute, pinned in (("check_provider_smoke", "PINNED", version(tools["github:herdrdev/herdr"])),
                                          ("check_rex_runtime", "PIN", version(tools["http:rex"])),
                                          ("check_worktrunk_runtime", "PIN", version(tools[WORKTRUNK]))):
             with self.subTest(probe):
                 module = importlib.import_module(probe)
                 self.assertEqual((getattr(module, attribute, None), pinned),
-                                 ({"check_herdr_runtime": "0.9.5", "check_rex_runtime": "1.0.1",
+                                 ({"check_provider_smoke": "0.9.5", "check_rex_runtime": "1.0.1",
                                    "check_worktrunk_runtime": "0.84.0"}[probe],) * 2)
 
     def test_the_mise_lock_is_readable_by_the_oldest_mise_and_covers_every_platform(self) -> None:

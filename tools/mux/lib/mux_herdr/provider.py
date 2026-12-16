@@ -88,8 +88,8 @@ class HerdrProvider:
     place = "tab"
     workspace_metavar = "WORKSPACE"
     pane_env = "HERDR_PANE_ID"
-    id_keys = ("pane_id", "tab_id", "workspace_id")
-    capabilities = mux_shared.backend_capabilities("herdr")
+    id_keys: tuple[str, ...] = ("pane_id", "tab_id", "workspace_id")
+    capabilities: frozenset[mux_shared.Capability] = mux_shared.backend_capabilities("herdr")
 
     def __init__(self, tool: str = "mux-job", error: ErrorFactory = ProviderError) -> None:
         self.tool = tool
@@ -126,8 +126,9 @@ class HerdrProvider:
         if done.returncode == 0:
             result = payload.get("result")
             return result if isinstance(result, dict) else {}
-        error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
-        code = error.get("code") or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[0]
+        found = payload.get("error")
+        detail: dict[str, Any] = found if isinstance(found, dict) else {}
+        code = detail.get("code") or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[0]
         failure = self.error(f"herdr {' '.join(args[:2])} failed ({code})", str(code))
         failure.code = str(code)  # type: ignore[attr-defined]  # whatever the factory, the code is readable
         raise failure

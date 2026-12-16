@@ -129,8 +129,8 @@ class RexProvider:
     place = "window"
     workspace_metavar = "SESSION"
     pane_env = "REX_BLOCK"
-    id_keys = ("block_id", "window_id", "session_id")
-    capabilities = mux_shared.backend_capabilities("rex")
+    id_keys: tuple[str, ...] = ("block_id", "window_id", "session_id")
+    capabilities: frozenset[mux_shared.Capability] = mux_shared.backend_capabilities("rex")
 
     def __init__(self, tool: str = "mux-job", error: ErrorFactory = ProviderError) -> None:
         self.tool = tool

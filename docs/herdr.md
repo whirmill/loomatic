@@ -338,7 +338,8 @@ the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_he
 and `tools/mux/tests/tools/test_herdr_laneguard.py` the two plugins; `tools/mux/tests/tools/test_herdr_service.py`
 `herdr-service`; `tools/mux/tests/tools/test_mux_herdr_job.py` `herdr-job`; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
 `tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
-check. After a Herdr bump, `python3 installer/checks/check_herdr_runtime.py` checks the
+check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
+provider's live smoke, which replaced `check_herdr_runtime.py`, #211) checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, layouts, the plugins, agy lanes, the machine, status and
 config commands), plus herdr-layout's read-only socket methods, and that
@@ -347,8 +348,9 @@ helper modules match the repository (a drift is a warning); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a
-Rex-only machine; it never starts a server). `python3 installer/tests/test_check_herdr_runtime.py`
-covers the three cases with a fake herdr and socket.
+Rex-only machine; it never starts a server), with the Herdr provider's read-only primitives there.
+`installer/tests/test_check_provider_smoke.py` covers the three cases with a fake herdr and socket; the provider
+contract suite (`tools/mux/tests/tools/test_mux_provider_contract.py`) what each primitive does.
 `herdr config check` checks the installed parser. Real OS notification permission, audibility and a restart/
 restore cycle require human validation; no live restart is part of setup.
 

@@ -1153,7 +1153,7 @@ class JobCore:
                   f"min (codex queue: a Codex on the shared app-server only; in embedded Codex use --foreground)")
             return 0
         signal.signal(signal.SIGTERM, stopped)
-        self.wake_codex(args.thread, self.wait_for(names, args.timeout_min))
+        self.wake_codex(str(args.thread), self.wait_for(names, args.timeout_min))
         return 0
 
     # status, log, stop, clean -------------------------------------------------------------

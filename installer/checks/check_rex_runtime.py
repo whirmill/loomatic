@@ -9,7 +9,7 @@ It checks, in this home ($HOME):
 - the managed ~/.config/rex/init.lua passes `rex config check` (this rex binary loads the file; no server);
 - ~/.local/lib/mux/mux_rex (the mux component's Rex backends) and mux_job (mux-job's core, which the Rex backend
   imports) are installed and match tools/mux/lib; the other shared tools/mux/lib modules the Rex backends run with
-  (mux_service, mux_lane, mux_dispatch, ...) are a warning when missing or different (check_herdr_runtime.py
+  (mux_service, mux_lane, mux_dispatch, ...) are a warning when missing or different (check_provider_smoke.py
   judges mux_herdr);
 - `rex skill status --json` reports Rex's skill and hook as current for Claude Code, Codex and Pi when
   detected: a warning only, since approving Codex's hook trust is the user's.

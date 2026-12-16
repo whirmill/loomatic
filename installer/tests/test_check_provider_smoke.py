@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""check_herdr_runtime.py against a fake herdr and a fake Herdr socket: inside Herdr as before, outside Herdr (a Rex
-pane) through the server `herdr status server --json` finds running, or the CLI help only when none runs; it never
-starts or stops a server. Offline, in a temporary HOME: `herdr config check` on the managed config.toml, the
-installed Herdr helpers (mux_herdr, mux_job, herdr_shared, herdr_events) against the repository (stale fails), the
-shared tools/mux/lib modules (stale warns)."""
+"""check_provider_smoke.py (the provider live smoke, which replaced check_herdr_runtime.py, #211) against fakes.
+
+--provider herdr, against a fake herdr and a fake Herdr socket: inside Herdr as before, outside Herdr (a Rex pane)
+through the server `herdr status server --json` finds running, with the Herdr provider's read-only primitives there,
+or the CLI help only when none runs; it never starts or stops a server. Offline, in a temporary HOME: `herdr config
+check` on the managed config.toml, the installed Herdr helpers (mux_herdr, mux_job, herdr_shared, herdr_events)
+against the repository (stale fails), the shared tools/mux/lib modules (stale warns). --provider rex, against a fake
+rex: the Rex provider's read-only primitives through the server whoami reaches, or a pass that says none is."""
 from __future__ import annotations
 
 import importlib.util
@@ -19,9 +22,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECK = ROOT / "installer/checks/check_herdr_runtime.py"
+CHECK = ROOT / "installer/checks/check_provider_smoke.py"
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("check_herdr_runtime", CHECK)
+spec = importlib.util.spec_from_file_location("check_provider_smoke", CHECK)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 PIN = check.PINNED
@@ -102,6 +105,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.answer("pane_list", {"result": {"panes": [PANE]}})
         self.answer("tab_list", {"result": {"tabs": [TAB]}})
         self.answer("plugin_list_json", PLUGINS)
+        self.answer("machine_list_json", [{"id": "m1", "label": "box2", "target": "me@box2.lan", "enabled": True}])
         self.status(running=True)
         (self.dir / "config_check.json").write_text("config: ok")
         # A home as the mux and herdr components install it.
@@ -131,7 +135,8 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
                 if key not in ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID")}
         base.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_HERDR_DIR=str(self.dir), HOME=str(self.home),
                     FAKE_HERDR_PIN=PIN, PYTHONDONTWRITEBYTECODE="1", **env)
-        return subprocess.run([sys.executable, str(CHECK)], capture_output=True, text=True, env=base, timeout=60)
+        return subprocess.run([sys.executable, str(CHECK), "--provider", "herdr"], capture_output=True, text=True,
+                              env=base, timeout=60)
 
     def calls(self) -> list[str]:
         return (self.dir / "calls.log").read_text().splitlines()
@@ -139,7 +144,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
     def assert_never_starts_or_stops_a_server(self) -> None:
         commands = [call for call in self.calls() if not call.endswith("--help") and call != "--version"]
         self.assertTrue(set(commands) <= {"status server --json", "pane list", "tab list", "pane current --current",
-                                          "plugin list --json", "config check"}, commands)
+                                          "plugin list --json", "config check", "machine list --json"}, commands)
 
     def test_outside_herdr_without_a_server_checks_the_cli_help_only_and_says_so(self) -> None:
         self.status(running=False)
@@ -158,6 +163,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertIn(f"outside Herdr, through the running server ({PIN})", line)
         self.assertIn("pane list label, pane list agent_session not checked (no row has one)", line)
         self.assertIn("socket pane.layout, layout.export, tab.list, pane.list", line)
+        self.assertIn("herdr provider primitives list_hosts (1), list_panes (1)", line)
         self.assertIn("events.subscribe", line)
         self.assertIn("autoname plugin linked without warnings", line)
         # The status's socket (no HERDR_SOCKET_PATH outside Herdr), its first pane: no current pane is asked for.
@@ -272,6 +278,58 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         result = self.run_check(HERDR_ENV="1", HERDR_SOCKET_PATH=str(self.socket))
         self.assertEqual(result.returncode, 1)
         self.assertIn("herdr pane list JSON lost one of", result.stderr)
+
+
+FAKE_REX = """#!/bin/sh
+echo "rex $*" >> "$FAKE_REX_LOG"
+case "$*" in
+  *"whoami --json") [ -n "$FAKE_REX_UP" ] || { echo "Error: no Rex server" >&2; exit 4; }
+    echo '{"session_id": "session:01", "block_id": "block:01"}' ;;
+  *"hosts --json"*) echo '{"hosts": [{"host": {"id": "h1", "label": "box2", "endpoints": ["ssh://me@box2.lan"]}}]}' ;;
+  *"window ls -s session:01 --json --short=false") echo '{"windows": [{"window_id": "window:01", "label": "w"}]}' ;;
+  *"block inspect block:01 --json") echo '{"session_id": "session:01", "block": {"label": "coord"}}' ;;
+  *"ls --json") echo '{"sessions": [{"session_id": "session:01", "label": "work"}]}' ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+class RexProviderSmokeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="prs-")
+        self.dir = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        (self.dir / "bin").mkdir()
+        (self.dir / "bin/rex").write_text(FAKE_REX)
+        (self.dir / "bin/rex").chmod(0o755)
+        self.log = self.dir / "calls.log"
+
+    def run_check(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        base = {key: value for key, value in os.environ.items()
+                if key not in ("REX_BLOCK", "REX_SESSION", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID")}
+        base.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_REX_LOG=str(self.log), HOME=str(self.dir),
+                    PYTHONDONTWRITEBYTECODE="1", **env)
+        return subprocess.run([sys.executable, str(CHECK), *args], capture_output=True, text=True, env=base,
+                              timeout=60)
+
+    def test_without_a_reachable_server_it_says_so_and_passes_without_starting_one(self) -> None:
+        result = self.run_check("--provider", "rex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rex: no Rex server reachable (Error: no Rex server): primitives skipped", result.stdout)
+        self.assertTrue(all("--autostart=false" in line for line in self.log.read_text().splitlines()))
+
+    def test_in_a_rex_terminal_it_runs_the_read_only_primitives(self) -> None:
+        result = self.run_check("--provider", "rex", FAKE_REX_UP="1", REX_BLOCK="block:01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rex: rex provider primitives list_hosts (1), list_panes (1), describe (work / coord) passed",
+                      result.stdout)
+        commands = [line.split(" ", 1)[1] for line in self.log.read_text().splitlines()]
+        self.assertFalse([line for line in commands if " new" in line or " close" in line], commands)
+
+    def test_the_provider_is_required(self) -> None:
+        result = self.run_check()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--provider", result.stderr)
 
 
 if __name__ == "__main__":
