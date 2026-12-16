@@ -7,7 +7,8 @@ closed (`pane.exited`, `pane.closed`). The handler decides what is news and says
 
 - a lane with no armed wait (its `.pid` or `.watch` here, or a forwarded wait's `.remote-pid`, names a live lane wait on
   that lane) that turns `blocked` (an approval or question dialog): the lane and the commands to read and re-arm it;
-  or that settles (`idle`, `done`) with a fresh final RESULT: line in its recorded result file (written after the
+  or (a lane started here) that settles (`idle`, `done`) with a fresh final RESULT: line in its recorded result file
+  (a lane forwarded here is the coordinator's to judge: its delivery record is there) (written after the
   last send): "a result nobody is waiting for", once per result (`<lane>.announced` keeps its digest, never
   `<lane>.seen`, which says a wait or watch delivered it to the coordinator: a notification reaches the user, not
   the coordinator, so the next watch still reports it). Both only after a settle re-check (LANE_GUARD_SETTLE_S,
@@ -255,7 +256,8 @@ class Guard:
         if now is not None and (now != "blocked" if status == "blocked" else now not in SETTLED):
             return
         if status != "blocked":
-            self.unread_result(lane, record, mirror)
+            if not mirror:  # forwarded here: its delivery record (and so what is unread) is its coordinator's
+                self.unread_result(lane, record, mirror)
             return
         where, read = self.commands(lane, record, mirror)
         tool = ctx.TOOL

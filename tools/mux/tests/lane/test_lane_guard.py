@@ -151,6 +151,15 @@ def test_a_lane_forwarded_from_another_machine_is_found_by_its_start_record(scen
     assert len(scene.fire("w3:p2", "blocked")) == 1  # a pid that is no forwarded command does not arm it
     scene.arm("fix-db", ".remote-pid", "lane", "forwarded", "--interface", "1")
     assert scene.fire("w3:p2", "blocked") == []  # the coordinator's wait, forwarded here, arms it
+    # A result there is the coordinator's to judge (its delivery record is on its machine, a forwarded wait never
+    # marks it seen here): settling with one is no "result nobody is waiting for" here.
+    for suffix in (".remote-pid",):
+        (scene.lanes / f"fix-db{suffix}").unlink()
+    result = scene.base / "fix-db-result.md"
+    result.write_text("RESULT: done\n")
+    scene.record("fix-db", lane="fix-db", pane_id="w3:p2", machine_label="box2", coordinator="w9:p1",
+                 coordinator_machine="mac", result_file=str(result))
+    assert scene.fire("w3:p2", "idle") == []
 
 
 def test_a_start_record_of_a_lane_on_another_machine_never_matches_a_pane_here(scene: Scene) -> None:

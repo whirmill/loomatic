@@ -17,7 +17,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
 - **Unique names.** `start` refuses a name with a start record on the coordinator's machine (pick another, or `close`
   a finished lane) or a live agent of that name on the target server, and creates the record exclusively
   (`O_EXCL`); a failed start removes only what it created. A remote lane's name is unique on the coordinator's
-  machine too.
+  machine too (its pointer, `<lane>.forward`, holds it) and on its own machine.
 - **Lane marker.** Before the root starts, `start` types `export LOOMATIC_LANE=<name> LOOMATIC_LANE_GENERATION=<id>`
   into the lane's shell, on local and remote lanes (a Rex lane's runner gets them with its window); the hooks,
   `mux-job` and `mux-service` key on it ([lane authority](orchestration.md#lane-authority)).
@@ -27,7 +27,8 @@ below and prints the model line from its screen. Every root inside Herdr also na
   the load or the lane budget forbids it, unless `--force` ([admission](orchestration.md#heavy-commands-and-machine-load)).
   A refusal lists the idle or done lanes there.
 - **Bounded calls.** Every herdr call is bounded (its own `--timeout` plus `LANE_CALL_S`, default 60 s, then
-  `herdr_unresponsive`), and so is every remote op (the remote watch at its timeout plus 90 s): a wedged server ends a
+  `herdr_unresponsive`), and so is every forwarded command (a wait or watch at its timeout plus 120 s, any other
+  `LANE_FORWARD_TIMEOUT_S`, 300 s): a wedged server ends a
   wait with the re-arm text instead of holding it.
 - **Identity.** A harness restarted in the lane's recorded pane loses its agent name (Herdr clears it on exit);
   `send`, `wait` and `watch` give an unnamed agent in that pane the lane's name back; `close` checks without renaming.
@@ -56,8 +57,7 @@ work; `--wait` waits for idle, done or blocked; a harness that reports nothing a
 line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `--force`, on Rex and Herdr) and a lane that still owns a running `mux-job` (`--stop-jobs`).
 `--force` closes a working or `unknown` lane too: closing its pane stops its harness, the release is a normal close's,
 its history event says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
-once the wait times out; a remote lane's peer must advertise `close_force` (sync it), else `--force` is refused before
-anything is touched. A close deletes the lane's done jobs and files its failed, stopped
+once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close deletes the lane's done jobs and files its failed, stopped
 and gone ones in `<lane>/jobs/<name>/` (0700) before the release, on the lane's machine ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
@@ -80,8 +80,8 @@ Inside a lane the marks stay and the warnings do not. `status` also shows the si
 ([lanes nobody waits on](#lanes-nobody-waits-on)).
 
 `lane read <lane> [--lines N]` prints the lane's recent screen (`herdr agent read <lane> --source recent-unwrapped`)
-where the lane runs: a remote lane through `lane remote read` over SSH in a login zsh (plain `herdr agent read` on
-the coordinator's machine answers `agent_not_found` for it). A lane whose agent lost its name is read by its
+where the lane runs: a remote lane's `read` is forwarded to its machine's `lane` over SSH in a login zsh (plain
+`herdr agent read` on the coordinator's machine answers `agent_not_found` for it). A lane whose agent lost its name is read by its
 recorded pane. It is read-only and also runs inside a lane.
 
 **Never background a lane command with `&`** ([why](orchestration.md#background-jobs-foreground-mux-job-mux-service)).
@@ -152,7 +152,7 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
 
 - `send <lane> <text>` submits with `herdr agent prompt --wait --until working --until blocked`, then waits; `wait
   <lane>` only waits. `send <lane> --file PATH` submits a file's text (trailing whitespace trimmed; read on the
-  coordinator's machine, also for a remote lane, whose text travels as one argument of `herdr --machine … agent prompt`,
+  coordinator's machine, also for a remote lane, whose text travels inline in the forwarded command's envelope,
   never through a remote shell). Pi's `lane_wait` passes `prompt` as an argument. A stalled submission is reported
   ("may still have been delivered") and still waited on; a lane already at a dialog gets nothing and no wait.
   `send --no-wait` submits only and leaves the armed wait running.
@@ -214,11 +214,11 @@ that line, at `blocked` or at the timeout, never at idle or done.
 
 A wait that ends only on settle, timeout or a final `RESULT:` line cannot hand a decision over mid-task. A lane runs
 `lane checkpoint "<text>"` (or `--file PATH`) in its own pane at each decision point; it finds its lane from its pane
-(the agent name `start` gave it, a local start record, or the mirror record on a lane machine) and refuses with exit 1
+(the agent name `start` gave it, else its start record on the machine it runs on) and refuses with exit 1
 in a pane that is no lane. It appends a timestamped JSON line to `<lane>.checkpoints` in the state directory of the
 machine it runs on and shows the Herdr notification `Lane <lane>: checkpoint` there; on a lane machine the
-coordinator's remote watch and the `remote checkpoints` op read that log, so a remote lane's checkpoint wakes a
-`wait` or `watch` like a local one.
+coordinator's forwarded wait or watch reads that log there, so a remote lane's checkpoint wakes a `wait` or `watch`
+like a local one.
 
 - An armed `send` or `wait` ends on a checkpoint recorded after the last send (a count taken before the prompt goes
   in, kept in `<lane>.sent`, so a re-armed wait never reports the same one twice) and prints `Herdr lane <lane>:
@@ -307,10 +307,9 @@ marker stays the truth, the agent state a hint; nothing touches the lane.
 
 - `watch` follows this machine's lanes with one event-bus subscription for all their panes (moves and exits followed as
   `wait` does), file and checkpoint backstops of at most 15 s and state backstops of 60 s, and without the bus a 5 s poll,
-  logged once. Each other machine gets one held `lane remote lanes --lane a,b --data …` call that follows its lanes there
-  and returns every lane's row (verdict, clocks, reported outcomes, checkpoint counts) at the first outcome or the
-  timeout; it writes `<lane>.remote-pid` there, which laneguard there counts as waited on. A peer whose rows lack a
-  verdict is refused (sync the mux component there); one speaking another remote protocol refuses every op.
+  logged once. Each other machine gets one forwarded `watch` of its lanes there (held: it runs as long as the watch,
+  with this machine's cursors); the first outcome on any machine ends the others. It writes `<lane>.remote-pid` there,
+  which laneguard there counts as waited on ([forwarding](orchestration-machines.md#how-it-works)).
 - Failed (harness error), settled, quiet and the job notice are reported once per send in `wait` and `watch` alike (the
   send marker's `reported`) and forgotten when the lane is seen working, so a re-armed wait on the same idle lane waits
   for its next change instead of repeating the outcome. Both count the idle grace from their own first idle sighting.
@@ -350,9 +349,9 @@ What a coordinator was told about a lane, and what is still owed, lives on the c
   again. The reported outcome and the checkpoint cursor move with the event, in one lock.
 - `status` derives `result unread` only when no wait, watch or `result` told this send's result, plus the `told:` and
   `not told yet:` lines (`--json` `told`, `owed`).
-- The lane's machine writes none of it, so no remote op and no protocol change. Unchanged: `.seen` (on the result
-  file's machine, written by laneguard too), checkpoint counts, pid files and `.replaced`, `.checkpoints`,
-  `.result.md`, the `.log` prose, the start and mirror records.
+- The lane's machine writes none of it: a forwarded command runs there on a scratch copy of these records (the
+  caller's cursors) and sends its changes back. Unchanged: `.seen` (on the result file's machine, written by laneguard
+  too), checkpoint counts, pid files and `.replaced`, `.checkpoints`, the `.log` prose, the start records.
 
 ### Delivered is not handled: results need an acknowledgement
 
@@ -387,15 +386,15 @@ component installs a second plugin, `loomatic.laneguard` (`tools/mux/herdr-plugi
 Herdr hook that passes each event to the lane guard, the lane engine's generic handler (`mux_lane/guard.py`, over the
 Herdr provider; without the installed lane library it does nothing), which notifies through the provider's `notify`. On
 each `pane.agent_status_changed` it looks for a lane recorded on its machine: by the pane in a start record (lanes started
-here) or in a mirror record ([lanes started from another machine](orchestration-machines.md)), else by the pane's label.
-When no wait is armed on it (its `<lane>.pid`, or a remote watch's `<lane>.remote-pid`, names a live lane wait on that
+here, or [forwarded here from another machine](orchestration-machines.md#how-it-works)), else by the pane's label.
+When no wait is armed on it (its `<lane>.pid`, or a forwarded wait's `<lane>.remote-pid`, names a live lane wait on that
 lane) it notifies:
 
 - `blocked`: the lane, the command to read the dialog (`herdr --machine <label>` for a lane started elsewhere) and the
   re-arm command;
 - `idle` or `done` with a fresh final `RESULT:` line in the lane's recorded result file (written after the last send):
-  "a result nobody is waiting for", once per result and never for one a wait delivered (the wait, or the remote watch,
-  records its digest in `<lane>.seen`). Delivery is per send: a `.seen` older than the last send does not hide that send's
+  "a result nobody is waiting for", once per result and never for one a wait delivered (the wait records its digest in
+  `<lane>.seen`; a lane forwarded here from another machine is left to its coordinator, whose delivery record is there). Delivery is per send: a `.seen` older than the last send does not hide that send's
   result. Its own record is `<lane>.announced`: the notification reaches the user, not the coordinator, so the next
   watch still reports it.
 
