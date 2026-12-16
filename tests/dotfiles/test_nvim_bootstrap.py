@@ -379,7 +379,8 @@ vim.cmd 'qall!'
         # names the component install for what is missing or too old.
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as raw:
-            tools, home = Path(raw) / "tools", Path(raw) / "home"
+            # Resolved: setup_nvim prints the resolved home (macOS's temporary directory is behind /var -> /private/var).
+            tools, home = Path(raw).resolve() / "tools", Path(raw).resolve() / "home"
             tools.mkdir()
             (home / ".local/bin").mkdir(parents=True)
 
