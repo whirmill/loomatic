@@ -23,7 +23,7 @@ from mux_provider import EVENTS_UNAVAILABLE
 from .backend import pick_workspace
 from .config import CALL_S, KNOWN_SETTLED, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
-from .errors import LaneError
+from .errors import LaneError, StartupError
 from .events import EVENTS, EventsUnavailable, provider_error  # noqa: F401 (EventsUnavailable: re-exported)
 from .state import lane_record, log, state_path
 
@@ -445,7 +445,8 @@ class HerdrBackend(herdr_provider.HerdrProvider):
 
     def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None:
         """Start the lane's harness (argv: its CLI, then its arguments) in its pane, named after the lane.
-        LaneError "agent_not_ready" when it runs but stops on a dialog; any other LaneError when it did not start."""
+        LaneError "agent_not_ready" when it runs but stops on a dialog; StartupError when its first screen ends on its
+        harness's error line; any other LaneError when it did not start."""
         # The lane marker, inherited by the harness (hooks key on it), then the lane's own harness defaults (a lean
         # Claude lane), in the same export: one pane run.
         extra = {key: value for key, value in env.items() if key not in LANE_MARK_KEYS}
@@ -460,12 +461,17 @@ class HerdrBackend(herdr_provider.HerdrProvider):
             try:
                 herdr_json("agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", "90000",
                            "--", *argv[1:])  # Herdr runs the kind's own CLI: only its arguments
-                return
+                break
             except LaneError as error:
                 if "agent_pane_busy" in str(error) and time.monotonic() < deadline:
                     time.sleep(0.5)
                     continue
                 raise
+        # Ready: its first screen read once, for a harness that came up on its own error line (a quota banner
+        # before any prompt), which the start judges (StartupError, #221).
+        from .engine import harness_error  # the engine imports the backends' api
+        if failure := harness_error(self.screen_lines(name) or []):
+            raise StartupError(name, failure)
 
     def close_lane(self, pane: str) -> None:
         """Close a pane; LaneError (ending in "(pane_not_found)" for a pane already gone) otherwise."""

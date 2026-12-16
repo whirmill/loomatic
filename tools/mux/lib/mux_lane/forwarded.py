@@ -204,7 +204,9 @@ def identity(lane: str) -> dict | None:
     if not record or not record.get("pane_id"):
         return None
     keys = ("pane_id", "generation", "started", "kind", "cwd", "role", "depth", "parent", "orchestrate",
-            "workspace_id", "backend", "model", "effort", "coordinator", "branch")
+            "workspace_id", "backend", "model", "effort", "coordinator", "branch",
+            # what `lane reroute` reads there (rerouting.py): the chain entry taken, the brief and its result file
+            "route", "brief", "brief_result", "brief_writer")
     return {key: record[key] for key in keys if key in record}
 
 

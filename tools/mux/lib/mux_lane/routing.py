@@ -105,6 +105,8 @@ class RoutePlan:
     off_reason: str | None = None  # why it does not walk: --no-fallback, --resume, explicit flags, none declared
     routed: bool = True  # False: no [roles.<role>] in path, the harness is the explicit flags' (EXPLICIT_ROLES)
     pinned: int = 0  # the entry (0-based) --route N or an off plan starts
+    first: int = 0  # the entry (0-based) an auto plan's walk starts from (`lane reroute`: after the failed one)
+    first_why: str | None = None  # the skip recorded for each entry before `first`
 
     @property
     def primary(self) -> Route:
@@ -371,6 +373,13 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
     off = ("none declared" if len(chain) == 1 else "--no-fallback" if forbidden
            else "--resume keeps its harness" if resume is not None
            else f"explicit --{', --'.join(explicit)} pin route 1" if explicit else None)
+    walk_from = getattr(args, "walk_from", None)  # `lane reroute` (rerouting.py): the entry after the failed one
+    if isinstance(walk_from, int) and not isinstance(walk_from, bool) and walk_from > 0:
+        if off or walk_from >= len(chain):
+            raise LaneError(f"role {role}'s chain in {path} has no route after route {walk_from}/{len(chain)}: "
+                            "nothing to walk on to (--route N starts a given entry)")
+        return RoutePlan(role, (primary, *chain[1:]), explicit, path, "auto", None, first=walk_from,
+                         first_why=str(getattr(args, "walk_why", None) or f"lane reroute after route {walk_from}"))
     return RoutePlan(role, (primary, *chain[1:]), explicit, path, "off" if off else "auto", off)
 
 

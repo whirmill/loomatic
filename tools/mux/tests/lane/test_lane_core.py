@@ -50,8 +50,8 @@ def git_repo(path: Path, origin: str | None) -> Path:
 
 # The modules cli.py imports at dispatch (send and wait: sending), loaded together by lane_module("cli").
 CLI_COMMAND_MODULES = ("api", "assignment", "checkpoints", "closing", "forwarded", "forwarding", "pausing", "processes",
-                       "pruning", "quota", "reporting", "results", "routing", "sending", "sessions", "starting",
-                       "watching")
+                       "pruning", "quota", "reporting", "rerouting", "results", "routing", "sending", "sessions",
+                       "starting", "watching")
 
 
 def pid_alive(pid: int) -> bool:

@@ -429,13 +429,11 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=60)
         self.assertEqual(fields["quota"]["key"], key)
         self.assertIn(f"QUOTA: {key} reports Google AI Ultra allowance; marker set until", text)
-        self.assertIn("1. lane close rev-a; 2. lane start rev-a --role review --cwd /w/tree "
-                      "--machine box2 (its walk skips the marked route); 3. lane send rev-a --until-file "
-                      "/s/rev-a/result-1.md "
-                      "'You are a delegated root for coordinator pane block:00. Read and follow /s/rev-a/brief-1.md.",
-                      text)
+        self.assertIn("Recovery, never automatic: lane reroute rev-a (it closes rev-a, runs lane start rev-a --role "
+                      "review --cwd /w/tree --machine box2 walking the chain from route 2 on, and resends its existing "
+                      "brief (/s/rev-a/brief-1.md, result /s/rev-a/result-1.md)).", text)
         self.assertNotIn("--wt-branch", text)
-        self.assertTrue(text.endswith("(its existing brief, resent as is)."), text)
+        self.assertTrue(text.endswith("result /s/rev-a/result-1.md))."), text)
         # The marker directory is private and a dot directory (never a lane directory), even one made looser.
         directory = Path(self.tmp.name) / "lane/.quota"
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
@@ -456,13 +454,14 @@ class QuotaRulesTests(unittest.TestCase):
         # Without a brief: one instruction to resend its prompt, never "its existing brief" beside it.
         self.record("rev-n", role="review", cwd="/w/tree")
         text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
-        self.assertIn("2. lane start rev-n --role review --cwd /w/tree (its walk skips the marked route); 3. lane "
-                      "send rev-n <its prompt again> (it had no brief from lane brief).", text)
+        self.assertIn("lane reroute rev-n (it closes rev-n, runs lane start rev-n --role review --cwd /w/tree walking "
+                      "the chain from route 2 on, and has no brief to resend (none from lane brief): send its prompt "
+                      "again yourself).", text)
         self.assertNotIn("existing brief", text)
         # A lane started on --wt-branch: the restart keeps its branch (moved from test_lane_test_author.py, #155).
         self.record("rev-b", role="review", cwd="/w/wt-feat-x", branch="feat/x")
         text, _ = quota.on_failure("rev-b", ALLOWANCE, "wait")
-        self.assertIn("2. lane start rev-b --role review --cwd /w/wt-feat-x --wt-branch feat/x (its walk", text)
+        self.assertIn("runs lane start rev-b --role review --cwd /w/wt-feat-x --wt-branch feat/x walking", text)
         # On its chain's last entry, as this release records it or as a record from before the chains: no
         # further route, so no restart.
         for lane, fields in (("rev-f", {"route": {"index": 2, "of": 2, "skipped": []}}),
@@ -478,7 +477,8 @@ class QuotaRulesTests(unittest.TestCase):
         # On entry 2 of three: entry 3 is still ahead, so the restart is named.
         self.routing_table(REVIEW + CODEX)
         text, _ = quota.on_failure("rev-f", CHATGPT, "wait")
-        self.assertIn("2. lane start rev-f --role review --cwd /w/tree (its walk skips the marked route)", text)
+        self.assertIn("lane reroute rev-f (it closes rev-f, runs lane start rev-f --role review --cwd /w/tree walking "
+                      "the chain from route 3 on", text)
         # A role that declares one route: none to restart on.
         self.routing_table('[roles.review]\nkind = "pi"\nmodel = "google-ai-ultra/gemini-4-neon"\n')
         text, _ = quota.on_failure("rev-n", ALLOWANCE, "wait")
@@ -504,7 +504,7 @@ class QuotaRulesTests(unittest.TestCase):
         self.assertIn("The routing table cannot be read here, so a restart by --role would be refused until it is "
                       "fixed (", text)
         self.assertIn("unreadable routing table", text)
-        self.assertIn("lane route review checks it. Recovery, never automatic: 1. lane close rev-n;", text)
+        self.assertIn("lane route review checks it. Recovery, never automatic: lane reroute rev-n (", text)
 
     def test_recovery_does_not_suggest_fallback_for_coordinator_without_route(self) -> None:
         """Issue #130 AC5: quota.recovery() never suggests a restart for a lane whose role has no route
@@ -540,7 +540,8 @@ class QuotaRulesTests(unittest.TestCase):
         # 3. Positive control: when [[roles.coordinator.routes]] declares a chain, recovery names the restart.
         self.routing_table(REVIEW.replace("roles.review", "roles.coordinator"))
         routed_out = quota.recovery("sub-exp", rec)
-        self.assertIn("2. lane start sub-exp --role coordinator --cwd /w/tree", routed_out)
+        self.assertIn("lane reroute sub-exp (it closes sub-exp, runs lane start sub-exp --role coordinator --cwd "
+                      "/w/tree", routed_out)
 
     def test_a_pi_lane_without_a_model_sets_no_dead_marker(self) -> None:
         quota = self.quota
@@ -926,9 +927,9 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until", done.stdout)
         self.assertIn(f"(lane quota clear {self.KEY} lifts it)", done.stdout)
-        self.assertIn(f"1. lane close rev-p; 2. lane start rev-p --role review --cwd {shlex.quote(record['cwd'])} (its walk "
-                      f"skips the marked route); 3. lane send rev-p --until-file {shlex.quote(str(self.tmp / 'result.md'))} "
-                      f"'You are a delegated root", done.stdout)
+        self.assertIn(f"Recovery, never automatic: lane reroute rev-p (it closes rev-p, runs lane start rev-p --role "
+                      f"review --cwd {shlex.quote(record['cwd'])} walking the chain from route 2 on, and resends its "
+                      f"existing brief ({self.tmp / 'brief.md'}, result {self.tmp / 'result.md'})).", done.stdout)
         [marker] = self.markers()
         self.assertEqual((marker["key"], marker["source"], marker["lane"]), (self.KEY, "wait", "rev-p"))
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=120)

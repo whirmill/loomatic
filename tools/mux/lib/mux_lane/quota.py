@@ -6,7 +6,8 @@ never listed or removed by prune), one JSON file per route keyed by kind and mod
 (`pi/google-ai-ultra/gemini-4-neon`, or the kind alone for a route without a model; a Pi lane that
 recorded no model sets none), and holds for every machine a lane starts on from this coordinator. Only `wait` and
 `watch` write one, on this machine, when a lane fails and the very error that failed it is a quota error of its
-harness (DETECTORS, `classify`). Two sources, never anything else:
+harness (DETECTORS, `classify`), and `start`, when its harness comes up on one before any prompt (on_startup: the
+start rolls back, and a role's walk goes on to the chain's next entry, #221). Two sources, never anything else:
 
 - structured: Pi's own error message, which Rex receives as the program status `error` (OSC 7501
   `state=error`, engine.Look.failure), for a Pi lane on Rex;
@@ -43,7 +44,6 @@ from pathlib import Path
 from mux_shared import lane_env_float, read_json, write_json
 
 from . import ctx
-from .assignment import kickoff
 from .config import ACCESS, ERROR_LINE, ROLES
 from .errors import LaneError
 from .routing import EXPLICIT_ROLES, load_table, table_path
@@ -290,11 +290,11 @@ def unrouted(role: str) -> bool:
 
 
 def recovery(lane: str, record: dict) -> str:
-    """The exact steps that restart a failed lane on its role's chain, whose walk now skips the marked route;
-    nothing runs them automatically. When the lane ran on its chain's last entry (no further route; the record
-    tells it when the table cannot be read here), its role declares one route only, has no route at all (a
-    coordinator started on explicit flags) or lost its [roles.<role>] since the start, it says so instead; an
-    unreadable table is named, with its error, before the steps."""
+    """The one command that restarts a failed lane on its role's chain after the route it ran on (`lane reroute`,
+    rerouting.py), with what it does; nothing runs it automatically. When the lane ran on its chain's last entry (no
+    further route; the record tells it when the table cannot be read here), its role declares one route only, has no
+    route at all (a coordinator started on explicit flags) or lost its [roles.<role>] since the start, it says so
+    instead; an unreadable table is named, with its error, before the command."""
     from .results import route_of
     tool = ctx.TOOL
     role = record.get("role")
@@ -327,15 +327,40 @@ def recovery(lane: str, record: dict) -> str:
     start = [tool, "start", lane, "--role", str(role), "--cwd", str(record.get("cwd") or "<cwd>")]
     if record.get("branch"):  # the same branch's worktree, and the branch kept in the new record
         start += ["--wt-branch", str(record["branch"])]
-    if record.get("machine"):
-        start += ["--machine", str(record["machine"])]
+    if machine := record.get("machine") or (record.get("machine_label") if record.get("coordinator_machine") else None):
+        start += ["--machine", str(machine)]
     if record.get("brief") and record.get("brief_result"):
-        send = (shlex.join([tool, "send", lane, "--until-file", str(record["brief_result"]), kickoff(record)])
-                + " (its existing brief, resent as is)")
+        send = f"resends its existing brief ({record['brief']}, result {record['brief_result']})"
     else:
-        send = f"{tool} send {lane} <its prompt again> (it had no brief from {tool} brief)"
-    return (f"{unreadable} Recovery, never automatic: 1. {tool} close {lane}; 2. {shlex.join(start)} (its walk "
-            f"skips the marked route); 3. {send}.")
+        send = f"has no brief to resend (none from {tool} brief): send its prompt again yourself"
+    return (f"{unreadable} Recovery, never automatic: {tool} reroute {lane} (it closes {lane}, runs "
+            f"{shlex.join(start)} walking the chain from route {index + 1} on, and {send}).")
+
+
+def on_startup(lane: str, kind: str, model: str | None, backend: str | None, detail: str,
+               machine: str | None = None) -> str | None:
+    """A start's harness came up on `detail` before any prompt (errors.StartupError): when that very error is a quota
+    or credit error of its harness (source_of, classify; never a throttle), set its route's marker (source `start`)
+    and return the skip a chain walk records ("startup quota error: ..."); None for any other error. A start forwarded
+    here writes it to its scratch directory (quota_dir), so it goes back to the coordinator in the trailer."""
+    source = source_of({"kind": kind, **({"backend": backend} if backend else {})}, detail)
+    found = classify(kind, source, detail) if source else None
+    if found is None or found.cls == THROTTLE:
+        return None
+    line = " ".join(detail.split())[:200]
+    if kind == "pi" and not model:
+        return f"startup quota error: {kind} reports {found.label} ({line}); no marker set: no --model recorded"
+    now = time.time()
+    until, how = expiry(detail, now, found.cls)
+    key = route_key(kind, model)
+    try:
+        write_marker(kind, model, until, source="start", origin=found.source, cls=found.cls, lane=lane,
+                     machine=machine, how=how, line=detail[:1000])
+    except OSError as error:
+        return (f"startup quota error: {key} reports {found.label} ({line}); its marker could not be written "
+                f"({error}): set it with {ctx.TOOL} quota mark {key}")
+    return (f"startup quota error: {key} reports {found.label} ({line}); marker set until {until_text(until, now)} "
+            f"({how}; {ctx.TOOL} quota clear {key} lifts it)")
 
 
 def on_failure(lane: str, detail: object, via: str) -> tuple[str, dict]:
