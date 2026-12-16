@@ -359,14 +359,15 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 
 def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """send and wait (sending.py): a refusal before anything is armed (a forwarded lane's machine unreachable, its
-    `lane` missing or of another interface, a name both here and forwarded) is told and exits with its code, as for
-    every other command, never a traceback."""
+    `lane` missing or of another interface, a name both here and forwarded, no backend chosen) is told and exits 1,
+    as a forwarded wait that fails does, never a traceback. Never the error's own code: a wait's exit codes have
+    meanings of their own (2: not armed over an unacknowledged result, 4: a checkpoint)."""
     from .sending import send_or_wait as run
     try:
         return run(args, parser)
     except LaneError as error:
         print(f"{ctx.TOOL} {args.command} {args.lane}: {error}", file=sys.stderr, flush=True)
-        return error.code
+        return 1
 
 
 def run_argv(argv: list[str]) -> int:
