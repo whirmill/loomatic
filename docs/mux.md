@@ -251,7 +251,7 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 (`mux_shared.lane_env`), whichever launcher runs (`lane`, `mux-job` and `herdr-job`) and on either backend:
 `LANE_ASYNC_OK=1 mux-job wait` works the same on both backends. This covers the lane engine's tuning
 (`LANE_IDLE_GRACE_S`, `LANE_PRUNE_DAYS`, `LANE_AUTO_PRUNE`, `LANE_LOCK_TIMEOUT_S`...), the Rex backend's
-(`LANE_REX`, `LANE_REX_HOST_TIMEOUT_S`, `LANE_REX_PASTE_SETTLE_S`, `LANE_REX_QUIET_READY_S`,
+(`LANE_REX`, `LANE_REX_PASTE_SETTLE_S`, `LANE_REX_QUIET_READY_S`,
 `LANE_REX_SUBMIT_S`, `LANE_REX_STREAM_READY_S` (3: how long a new `rex events` stream may stay silent before
 the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), `LANE_REX_RUNNER`,
 `LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S` and `LANE_ASYNC_OK`. `lane help` names them by
@@ -561,33 +561,42 @@ mux-job prune [--dry-run]
 - Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
   generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
   `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
-  record (`<lane>.lane`) or its mirror (`<lane>.mirror`), by name: a lane started again under its name has a
+  record (`<lane>.lane`: a lane started here, or forwarded here by another machine), by name: a lane started again under its name has a
   new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
   (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
   written before owners were recorded) is never guarded.
 - A job with an owner lane runs, on Rex and Herdr alike, with that lane's markers (`LOOMATIC_LANE`,
   `LOOMATIC_LANE_SERVICE`), as a service started from a lane does, whatever the fresh window or tab gave it, and
   the `--keep-open` shell after it keeps them.
-- A lane's jobs follow the lane (`mux_lane/lane_jobs.py`), on the machine the lane runs on:
-  - `lane close` refuses while the lane owns a running job, naming each (name, duration, summary);
-    `--stop-jobs` stops them first (`mux-job stop`, then the close). Once the lane's pane is closed and
-    before its record or mirror is released, its done jobs are deleted and its failed, stopped and gone
-    ones are moved whole (rename, else a full copy; `.json`, `.log`, `.log.1`, `.result`) into
-    `<state dir>/lane/<lane>/jobs/<name>/` (0700; `<name>-2` when that name is there already), so
-    the evidence follows the lane directory's prune (`lane prune`, 14 days after the release). The close
-    prints what went where. A finished job whose `--keep-open` window is open (or cannot be checked) is
-    left alone and named. A `--machine` lane's jobs are handled there by the peer's guarded close
-    (`close-mirror` with `jobs` in its payload, advertised by `remote version` as `lane_jobs`, no protocol
-    change); a peer before it closes as before, and the close says its jobs there were left as they are.
-  - `lane status` prints a `jobs:` line under each lane that has any (`--json`: `jobs`), and one footer
-    warning per machine only for orphaned jobs (their owner lane is no longer open there) or failure
-    windows left open (a failed, stopped or gone `--keep-open` job whose window is still open 4 h after it
-    ended, `LANE_JOBS_LONG_OPEN_H`). A remote lane's jobs come in its machine's `status-batch`.
-  - `lane watch` adds one passive `Jobs:` line to its closing summary (the told lanes' jobs, read when the
-    summary is written); job events never wake it.
-  - Tests: `LaneJobsTests` and `LaneJobsUnitTests` in `tools/mux/tests/lane/test_lane_close.py` (close, `--stop-jobs`,
-    the archive, status, the watch note, the Herdr generation), the remote close, an older peer and remote
-    status in `tools/mux/tests/lane/test_lane_machines.py`.
+- A lane's jobs are not tied to the lane (#220): the owner fields only say who started a job, and
+  `mux-job status` is where jobs are read.
+  - `lane close` lists the running jobs of the lane it closes (on its machine: their `owner_lane`, and their
+    `owner_generation` when both sides recorded one, so a job of an earlier lane of that name is not listed),
+    each with its stop command (`MUX_BACKEND=<backend> mux-job stop <name>`), and leaves them running; the
+    records stay mux-job's (its prune). A lane on another machine's close runs there and says the same.
+  - A running job (not `done`, `failed`, `stopped` or `gone`) whose resolved cwd is a worktree or lies inside it
+    keeps that worktree from another writer: `lane start --wt-branch` refuses it (without `--wt-branch` it
+    warns; `mux_lane/checkouts.py` `cwd_taken`, forwarded starts there alike), and `forge_task.py finish`
+    keeps the worktree instead of removing it (`tools/forge/lib/forge/finishing.py` `remove_worktree`, which
+    runs `mux-job status --json` per backend when mux-job is installed). Every owner's jobs count, whatever
+    lane or pane started them.
+  - Both fail closed when mux-job cannot tell. `lane start` asks a backend only when it has a job record;
+    a status that fails, cannot run or answers garbage refuses a `--wt-branch` start ("cannot tell whether a
+    mux-job works in ...") and makes any other start warn. `forge_task.py finish` goes on when mux-job is not on
+    the PATH, or a backend's tool is not installed (`mux-job` exit 127), since no job can run there; any other
+    failure, a timeout or an answer that is not a list of job objects stops it with the worktree kept: rerun
+    finish once `mux-job status` answers.
+  - A start's claim on its resolved worktree (`state.cwd_claim`) is held from its check until its record names
+    the worktree; from then on its record and live pane hold it: the check lists the panes anew rather than
+    reuse the admission count's listing, which predates a pane opened meanwhile.
+  - Tests: `LaneCloseJobsTests` in `tools/mux/tests/lane/test_lane_close.py` and `LaneRexJobsTest` in
+    `test_lane_rex_close.py` (close lists and leaves), `test_a_running_job_in_the_worktree_keeps_it_from_another_writer`,
+    `test_a_writer_checked_before_another_writers_pane_existed_is_refused_after_its_claim` (the hand-off from the
+    claim to the record), `test_a_mux_job_status_that_cannot_answer_keeps_the_worktree_from_a_writer` and
+    `test_job_rows_fails_closed_when_mux_job_cannot_answer` in `test_lane_coordination.py`, `ForwardedWriterTests`
+    in `test_lane_forwarding.py` (the forwarded start and the local-versus-forwarded race), and
+    `test_finish_keeps_a_worktree_a_running_mux_job_uses` and `JobHoldingTests` (absent, missing, failing and
+    garbage `mux-job status`) in `tools/forge/tests/test_forge_task.py`.
 - The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
   reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
   such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a
@@ -764,7 +773,10 @@ What it prints names itself and its multiplexer: every hint says `lane <command>
 begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex watch". Help, the
 brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `LANE_<X>` settings
 (`mux_lane/texts.py`; `tool_words` only names the launcher's multiplexer). State lives in
-`${XDG_STATE_HOME:-~/.local/state}/lane/`, and a peer is called as `lane remote`.
+`${XDG_STATE_HOME:-~/.local/state}/lane/`, and a lane on another machine is reached by forwarding its commands to
+that machine's `lane` ([lanes on other machines](orchestration-machines.md#how-it-works)). `lane remote pause
+[REASON]` stops new remote starts from and to a machine for a cutover until `lane remote resume`, on both backends;
+lanes that exist and local starts are never refused ([cutover](orchestration-machines.md#cutover)).
 
 - **The record decides.** A lane's start record names its backend (`"backend": "rex"`; a record
   without one is a Herdr lane). Every command on an existing lane goes through that backend, whichever
@@ -835,12 +847,12 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
   pane is judged on its own multiplexer by its ID (`block:…` is Rex): `status` marks a lane whose coordinator
   is gone as orphaned, from either launcher; who started a lane never blocks another pane
   ([orchestration](orchestration.md#who-drives-a-lane)). One writer per
-  worktree and the lane budget count the live lanes of both, and the budget their live coordinators and
-  mirrored lanes too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
+  worktree and the lane budget count the live lanes of both (lanes forwarded here included), and the budget their
+  live coordinators too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
 - **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
   role (its own record's, a plain role check), its depth and scope (its lanes' `coordinator` pinned
-  to its own pane), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (the mirror carries `depth`, `parent` and
-  `orchestrate`); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
+  to its own pane), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (a forwarded start carries
+  the parent, its machine and depth; the child's record there names them); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
 - **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`tools/mux/lib/mux_lane/guards.py`):
   `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`; an invalid
   value reads as `warn`. The same on both backends; `lane_admission` uses it
@@ -870,26 +882,19 @@ brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `L
 - **Hand-made tabs are not lanes.** A Rex tab you open yourself (`rex window new … -- claude`) carries
   no `LOOMATIC_LANE`, so no lane command knows it.
 - **On a Rex host (`lane start --machine HOST`).** HOST is a Rex host (`rex hosts`; set
-  one up with `rex server install --label HOST ssh://USER@HOST`) with an `ssh://` endpoint. The lane's
-  block lives on that host's Rex server and outlives this machine: every call about it (window, status,
-  events, paste, keys, capture, close at rollback) goes there with `rex -S HOST --timeout=15s`
-  (`LANE_REX_HOST_TIMEOUT_S`); the caller's own block is always asked here. The rest is the Herdr
-  remote path, over SSH to the host's `lane remote`: preflight (login and cwd checked there; it
-  also names the host's Python, lane runner and harness), the mirror record (`"backend": "rex"`, which
-  the runner there waits for), waits and watches (followed on the host's
-  own `rex events`), read, result, put and the guarded close with release evidence. A peer whose
-  `lane remote version` lacks `rex_mirror` is refused (sync the mux component there).
-  The window opens in the host's session named like yours (created, with the lane as its first window,
-  when missing; `--workspace` names one there), and the runner checks it runs in the lane's cwd (`--cwd`:
-  Rex starts a terminal in the home directory when `-c` names no directory). A host that does not answer
-  is rex's exit 4 within the timeout (`rex_host_unreachable`; rex never falls back to another server);
-  SSH down is `unreachable`, as for a Herdr machine; neither releases the record. The host's Rex is the
-  Linux `rex` pin (`installer/manifest.toml`).
+  one up with `rex server install --label HOST ssh://USER@HOST`) with an `ssh://` endpoint. The command is forwarded to
+  the host's own `lane` over SSH ([lanes on other machines](orchestration-machines.md#how-it-works)), which runs it on
+  the host's Rex server as a local one: the window opens in the host's session named like yours (created, with the lane
+  as its first window, when missing; `--workspace` names one there), its record and the runner's checks are the host's,
+  and its waits follow the host's own `rex events`. This machine's Rex is never asked about the lane's block. SSH down
+  is `unreachable`, as for a Herdr machine, and releases nothing. The host's Rex is the Linux `rex` pin
+  (`installer/manifest.toml`).
 
 The tuning variables are `LANE_*` ("Lane settings" above):
 `LANE_REX` names the `rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
-with `--autostart=false`. Tests: `tools/mux/tests/lane/test_lane_rex*.py` (a fake rex with a host, a fake agent, and a fake
-ssh for lanes on a Rex host; the fakes are `tools/mux/tests/fakes/fake_mux_fixtures.py`'s).
+with `--autostart=false`. Tests: `tools/mux/tests/lane/test_lane_rex*.py` (a fake rex with a host and a fake agent;
+the fakes are `tools/mux/tests/fakes/fake_mux_fixtures.py`'s) and `tools/mux/tests/lane/test_lane_forwarding.py` (lanes on
+another machine, Herdr and Rex, through `tools/mux/tests/fakes/fake_forwarding.py`'s ssh and zsh).
 
 ### SSH to a lane's machine: ControlMaster
 
@@ -898,16 +903,14 @@ Every SSH call of the lane tooling to a saved machine (a Herdr machine or a Rex 
 
 - **Short calls share a master.** `ControlMaster=auto`, `ControlPath=<dir>/%C` and `ControlPersist=60`
   (`SSH_CONTROL_PERSIST_S`): the first call's ssh backgrounds a master connection, the next ones to the same
-  machine open a session on it, and the master exits 60 s after its last session. A remote start's 10 calls
-  pay one handshake instead of 10 (about half the start's time on a local network); consecutive `lane status`
-  or `lane read` calls keep reusing it. Past sshd's `MaxSessions` (10 by default) a call falls back to a
-  connection of its own, with a notice on its stderr.
-- **Held streams have their own connection.** `lane remote watch` (a remote lane's wait) and
-  `remote lanes` (a coordinator's `watch`), and `herdr-service --machine` (the user's command, which may
-  wait): `ControlMaster=no` with `ControlPath=none`, so they never use a master, even one `~/.ssh/config`
-  names. A held stream never takes one of the master's sessions, and a master that ends (its persist
-  timeout, a dead link, `ssh -O exit`) never cuts it. Closing the local side still ends the remote watcher
-  within about a second, with or without a master.
+  machine open a session on it, and the master exits 60 s after its last session. Past sshd's `MaxSessions` (10 by
+  default) a call falls back to a connection of its own. Since forwarding (#220) no lane call is a short one: the
+  policy stays for `ssh_argv`'s other callers.
+- **Held streams have their own connection.** Every forwarded `lane` command (one SSH call each, a wait or watch
+  holding it for its whole run) and `herdr-service --machine` (the user's command, which may wait): `ControlMaster=no`
+  with `ControlPath=none`, so they never use a master, even one `~/.ssh/config` names. A master that ends (its persist
+  timeout, a dead link, `ssh -O exit`) never cuts one. Closing the local side ends a forwarded wait there at once
+  (its stdin's EOF).
 - **Socket directory.** `${XDG_STATE_HOME:-~/.local/state}/mux-ssh` (mode 0700), or `/tmp/mux-ssh-<uid>`
   when a long HOME would push the socket past the Unix socket address limit (104 bytes on macOS, with the
   `.<16 random>` suffix ssh binds first; `%C` is 40 hex digits). Either must be a real directory of this
@@ -952,8 +955,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   ID (`pi --session` also a session file); they list nothing.
 - **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
   `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>.session` for Codex and agy
-  (the lane session hook below; `lane remote session` for a lane on another machine, answered only while its
-  mirror exists), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
+  (the lane session hook below; on the lane's machine for a lane on another machine), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
   `pi --resume`). For Herdr maintenance alone, `herdr update --handoff` keeps the PTYs.
 - **The lane session hook** (`~/.local/lib/mux/lane_session.py`, mux component). Codex hands its
   session to a SessionStart hook (`session_id`) and agy its conversation to a PreInvocation hook
@@ -961,7 +963,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   the Codex hook to `~/.codex/hooks.json`, the antigravity component the `loomatic-lane-session` group
   to `~/.gemini/config/hooks.json`. Inside a lane the harness runs it in the lane's environment, and
   it writes `<state dir>/<lane>.session` (0600, atomic: harness, session, cwd, generation, pane) only
-  when the lane's record here (start record or mirror) has this `LOOMATIC_LANE_GENERATION` and this
+  when the lane's start record here has this `LOOMATIC_LANE_GENERATION` and this
   harness as its kind, the harness is the lane's own (a harness started from the lane's tool shell
   inherits its parent's `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID`, which differs from its own:
   Herdr's Codex hook makes the same test) and the ID is one safe argv word. A newer report replaces it
@@ -969,7 +971,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   none). Outside a lane it returns at once without Python; it never refuses or fails the harness. The
   harnesses' own stores (`~/.codex/state_5.sqlite`, agy's `conversation_summaries.db`) are never read:
   by cwd and time they cannot tell two sessions in one worktree apart. A lane on another machine keeps its
-  file there; `lane remote session` answers it (checked against the mirror's generation and kind).
+  file there (its start record is there).
 
 Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tests/lane/test_lane_rex_wait.py`.
 
@@ -1024,8 +1026,8 @@ Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`
 library `~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py` (no fallback import from there). A leftover copy of the former package, the library or the shim that
 later stood at the old guard path shadows nothing (no code imports it) and is removed by hand
-([cleanup.md](cleanup.md)). Remote protocol 6 calls a peer as `lane remote ...`, with
-the coordinator's `--backend`, and keeps lane state in `~/.local/state/lane/`; a peer speaking another protocol
-refuses every op and names the machine to sync. There is no migration: lanes are closed before the cutover, and
+([cleanup.md](cleanup.md)). A lane on another machine is reached by forwarding (`lane forwarded --interface 1`, #220;
+`lane remote`, the former protocol 6, answers protocol 7 so an older coordinator stops and names the machine to
+sync), and lane state stays in `~/.local/state/lane/`. There is no migration: lanes are closed before the cutover, and
 the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine
 after its sync.

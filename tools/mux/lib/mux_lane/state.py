@@ -36,8 +36,16 @@ def state_dir() -> Path:
     return mux_shared.lane_state_dir()
 
 
+# The delivery records and wait markers a forwarded command keeps in its scratch directory (ctx.OVERLAY): the
+# caller's cursors, never this machine's own (forwarded.py).
+OVERLAY_SUFFIXES = frozenset({".sent", ".events", ".seen", ".pid", ".replaced", ".watch", ".watch.replaced"})
+
+
 def state_path(lane: str, suffix: str) -> Path:
-    return state_dir() / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)
+    name = re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix
+    if ctx.OVERLAY is not None and suffix in OVERLAY_SUFFIXES:
+        return ctx.OVERLAY / name
+    return state_dir() / name
 
 
 def lane_dir(lane: str) -> Path:
@@ -232,6 +240,26 @@ def lane_claim(lane: str) -> Iterator[bool]:
         os.close(fd)
 
 
+@contextlib.contextmanager
+def cwd_claim(cwd: str) -> Iterator[bool]:
+    """Nonblocking per-worktree start ownership, as lane_claim is per name: one lock per canonical path
+    (realpath), held by a writer's start from its one-writer check until its record names the cwd, so two starts
+    of other names into one worktree (local, or forwarded here) cannot both pass the check."""
+    directory = state_dir() / ".claims"
+    directory.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.path.realpath(cwd).encode()).hexdigest()[:32]
+    fd = os.open(directory / f"cwd-{key}.lock", os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(fd)
+
+
 def start_record(lane: str) -> dict | None:
     """None means absent; an empty/unreadable start record still reserves the name."""
     try:
@@ -297,7 +325,7 @@ def notify(title: str, body: str) -> None:
 
 
 def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
-    """Every start record here (or every mirror record, suffix ".mirror"): (lane, record)."""
+    """Every start record here (or every record of another suffix: the pointers, ".forward"): (lane, record)."""
     rows = []
     for path in sorted(state_dir().glob(f"*{suffix}")):
         if (data := read_json(path)) is not None:
@@ -306,7 +334,7 @@ def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
 
 
 def prune_state(days: float = PRUNE_DAYS) -> int:
-    """Remove state files of released lanes (no start or mirror record) not touched for `days`.
+    """Remove state files of released lanes (no start record, no pointer to another machine) not touched for `days`.
 
     Flat files only, never a lane directory (`lane prune` removes those) and never the release
     evidence (<lane>.released) of a lane directory still there: prune needs it."""
@@ -316,12 +344,12 @@ def prune_state(days: float = PRUNE_DAYS) -> int:
     with contextlib.suppress(OSError):
         for path in directory.iterdir():
             base = path.name.lstrip(".").split(".", 1)[0]
-            if path.suffix in (".lane", ".mirror") or not path.is_file():
+            if path.suffix in (".lane", ".forward") or not path.is_file():
                 continue
             if path.name.endswith(".released") and os.path.lexists(directory / path.name.removesuffix(".released")):
                 continue
             if not path.name.startswith(".") and ((directory / f"{base}.lane").exists()
-                                                  or (directory / f"{base}.mirror").exists()):
+                                                  or (directory / f"{base}.forward").exists()):
                 continue
             with contextlib.suppress(OSError):
                 if path.stat().st_mtime < cutoff:
@@ -372,25 +400,19 @@ def mark_seen(lane: str, path: Path) -> None:
 
 
 def lane_record(lane: str) -> dict:
-    """The lane's start record here, else its mirror record (a lane started from another machine)."""
-    for suffix in (".lane", ".mirror"):
-        if (data := read_json(state_path(lane, suffix))) is not None:
-            return data
-    return {}
+    """The lane's start record here; {} without one (a lane on another machine has a pointer here instead)."""
+    return read_json(state_path(lane, ".lane")) or {}
 
 
-def use_lane_machine(lane: str) -> dict:
-    """Point the Herdr calls at the machine the lane's start record names; return the record."""
+def use_lane_record(lane: str) -> dict:
+    """Work on the lane's multiplexer, as its start record names it; return the record."""
     record = read_json(state_path(lane, ".lane")) or {}
-    set_machine(record)
+    use_record(record)
     return record
 
 
-def set_machine(record: dict) -> None:
-    """Point the Herdr calls at the machine a start record names (a mirror record names none: its
-    lane runs here)."""
-    ctx.MACHINE = ({"label": record["machine"], "target": record["target"], "session": record.get("session")}
-                   if record.get("machine") and record.get("target") else None)
+def use_record(record: dict) -> None:
+    """Work on the multiplexer a start record names (ctx.BACKEND); {} for the launcher's."""
     ctx.BACKEND = (record.get("backend") or "herdr") if record else None  # its multiplexer (backend.py)
 
 

@@ -295,21 +295,21 @@ else:
                             and row.get("kind") == "result" for row in evs), evs)
         self.assertEqual(len([row for row in evs if row["ev"] == "result"]), 1, evs)
 
-    def test_delivery_order_spies_all_three_sites_and_slow_remote_seen(self) -> None:
-        # Spy exact order at all 3 sites: watching.py, waiting.py (cli.py), remote_ops.py.
+    def test_delivery_order_spies_both_sites_and_a_lock_free_seen(self) -> None:
+        # Spy exact order at both sites: watching.py and waiting.py (cli.py). A lane on another machine delivers
+        # here the same way: its forwarded wait or watch prints here (forwarding.py), its outcome is told here.
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_PANE_ID": "w1:p7"}):
             cli = lane_module("cli")
             sending = sys.modules["mux_lane.sending"]
             watching = sys.modules["mux_lane.watching"]
             waiting = sys.modules["mux_lane.waiting"]
-            remote_ops = sys.modules["mux_lane.remote_ops"]
             ledger = sys.modules["mux_lane.ledger"]
             state = sys.modules["mux_lane.state"]
             ctx = sys.modules["mux_lane.ctx"]
 
             # Hold the state directory flock in a helper process while checking mark_seen is lock-free.
-            def run_watch_site(remote_machine: dict | None, slow_seen: bool = False) -> list[str]:
-                lane = "lane-wr" if remote_machine else "lane-wl"
+            def run_watch_site() -> list[str]:
+                lane = "lane-wl"
                 rpath = self.base / f"{lane}.md"
                 rpath.write_text("RESULT: done\n")
                 self.make_lane(lane, rpath, state="idle")
@@ -331,17 +331,9 @@ else:
                     flush_done["delivered_on_disk"] = bool(self.sent(lane).get("delivered"))
                     return res
 
-                def spy_remote(op, *a, **kw):
-                    if op == "seen":
-                        self.assertTrue(flush_done["delivered_on_disk"], "local flush must complete before remote('seen')")
-                        if slow_seen:
-                            time.sleep(0.3)
-                        order.append("remote:seen")
-                        return {"ok": True}
-                    return {"ok": True}
 
                 def fake_watch(lanes, mins):
-                    ctx.SEEN.append((lane, rpath, remote_machine))
+                    ctx.SEEN.append((lane, rpath, None))
                     ledger.tell(lane, "result", self.sent(lane)["time"], via="watch", pid=os.getpid(),
                                 line="RESULT: done", state="idle",
                                 delivered={"line": "RESULT: done", "state": "idle"})
@@ -352,17 +344,14 @@ else:
                 with unittest.mock.patch.object(watching, "watch", side_effect=fake_watch), \
                         unittest.mock.patch.object(watching, "print", side_effect=spy_print, create=True), \
                         unittest.mock.patch.object(watching, "mark_seen", side_effect=spy_mark_seen), \
-                        unittest.mock.patch.object(watching, "remote", side_effect=spy_remote), \
                         unittest.mock.patch.object(ledger, "flush", side_effect=spy_flush), \
                         unittest.mock.patch.object(watching, "own_group"):
                     rc = watching.watch_main(args, parser)
                 self.assertEqual(rc, 0)
                 return order
 
-            # Site 1 (watching.py): local & remote
-            self.assertEqual(run_watch_site(None), ["print", "mark_seen", "flush:True"])
-            self.assertEqual(run_watch_site({"label": "box2", "target": "me@box"}, slow_seen=True),
-                             ["print", "flush:True", "remote:seen"])
+            # Site 1 (watching.py)
+            self.assertEqual(run_watch_site(), ["print", "mark_seen", "flush:True"])
 
             # Verify mark_seen() itself is lock-free (succeeds immediately while directory flock is held!)
             r_lf = self.base / "lockfree.md"
@@ -388,16 +377,12 @@ else:
                     holder.stdout.close()
                 holder.wait(timeout=10)
 
-            # Site 2 (waiting.py / cli.py): local & remote
-            def run_wait_site(remote_machine: dict | None, slow_seen: bool = False) -> list[str]:
-                lane = "lane-tr" if remote_machine else "lane-tl"
+            # Site 2 (waiting.py / cli.py)
+            def run_wait_site() -> list[str]:
+                lane = "lane-tl"
                 rpath = self.base / f"{lane}.md"
                 rpath.write_text("RESULT: done\n")
                 self.make_lane(lane, rpath, state="idle")
-                if remote_machine:
-                    rec = json.loads((self.dir / f"{lane}.lane").read_text())
-                    rec.update(machine=remote_machine["label"], target=remote_machine["target"])
-                    (self.dir / f"{lane}.lane").write_text(json.dumps(rec))
                 order: list[str] = []
                 real_mark_seen = sending.mark_seen
                 real_flush = ledger.flush
@@ -416,17 +401,6 @@ else:
                     flush_done["delivered_on_disk"] = bool(self.sent(lane).get("delivered"))
                     return res
 
-                def spy_remote(op, *a, **kw):
-                    if op == "seen":
-                        self.assertTrue(flush_done["delivered_on_disk"], "local flush must complete before remote('seen')")
-                        if slow_seen:
-                            time.sleep(0.3)
-                        order.append("remote:seen")
-                        return {"ok": True}
-                    if op == "result":
-                        return {"file": str(rpath), "exists": True, "line": "RESULT: done", "final": "RESULT: done",
-                                "text": "RESULT: done\n"}
-                    return {"ok": True}
 
                 parser = cli.build_parser()
                 args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath),
@@ -440,56 +414,13 @@ else:
                                                                  "line": "RESULT: done", "text": "RESULT: done\n"}), \
                         unittest.mock.patch.object(sending, "print", side_effect=spy_print, create=True), \
                         unittest.mock.patch.object(sending, "mark_seen", side_effect=spy_mark_seen), \
-                        unittest.mock.patch.object(sending, "remote", side_effect=spy_remote), \
                         unittest.mock.patch.object(ledger, "flush", side_effect=spy_flush), \
                         unittest.mock.patch.object(sending, "own_group"):
                     rc = sending.send_or_wait(args, parser)
                 self.assertEqual(rc, 0)
                 return order
 
-            self.assertEqual(run_wait_site(None), ["print", "mark_seen", "flush:True"])
-            self.assertEqual(run_wait_site({"label": "box2", "target": "me@box"}, slow_seen=True),
-                             ["print", "flush:True", "remote:seen"])
-
-            # Site 3 (remote_ops.py remote_watch): NEVER calls mark_seen!
-            r_rw = self.base / "rw.md"
-            r_rw.write_text("RESULT: done\n")
-            seen_calls: list[tuple] = []
-            with unittest.mock.patch.object(remote_ops, "file_wait", return_value=("result", None)), \
-                    unittest.mock.patch.object(remote_ops, "mark_seen",
-                                               side_effect=lambda *a: seen_calls.append(a)):
-                ans = remote_ops.remote_watch("lane-rw", r_rw, {"time": 1.0}, 1000)
-            self.assertEqual(ans["state"], "result")
-            self.assertEqual(seen_calls, [])
-            self.assertFalse((self.dir / "lane-rw.seen").exists())
-
-    def test_watch_spec_forwards_delivered_and_result_unsettled_for_remote_poll(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_PANE_ID": "w1:p7"}):
-            watching = lane_module("watching")
-            r_rem = self.base / "rem.md"
-            r_rem.write_text("RESULT: done\n")
-            sha = hashlib.sha256(r_rem.read_bytes()).hexdigest()
-            self.make_lane("fix-rem", r_rem, state="idle", sent_extra={
-                "delivered": {"event": 2, "via": "watch", "line": "RESULT: done", "state": "working"},
-            })
-            rec = json.loads((self.dir / "fix-rem.lane").read_text())
-            rec.update(machine="box2", target="me@box")
-            (self.dir / "fix-rem.lane").write_text(json.dumps(rec))
-            (self.dir / "fix-rem.seen").write_text(sha)
-            spec = watching.watch_spec("fix-rem")
-            self.assertTrue(spec["result_unsettled"])
-            self.assertEqual(spec["marker"]["delivered"]["state"], "working")
-            # Modern peer (poll_lanes): yields "settled" once
-            with unittest.mock.patch.object(sys.modules["mux_lane.engine"], "lane_look",
-                                            return_value=("w1:p2", "idle", None, None)), \
-                    unittest.mock.patch.object(sys.modules["mux_lane.engine"], "lane_screen", return_value=[]), \
-                    unittest.mock.patch.object(sys.modules["mux_lane.engine"], "own_job", return_value=None):
-                rows = watching.poll_lanes([spec])
-            self.assertEqual(rows[0]["verdict"]["kind"], "settled")
-            self.assertTrue(rows[0]["verdict"]["ends"])
-            self.assertIn("settled", rows[0]["reported"])
-
-
+            self.assertEqual(run_wait_site(), ["print", "mark_seen", "flush:True"])
 
 class ResultAckTests(unittest.TestCase):
     """A printed result is delivered, not handled. watch and wait refuse to arm (exit 2, not a lane

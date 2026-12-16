@@ -131,6 +131,9 @@ def coordinator_pane() -> str | None:
     """The pane this lane process runs for (the coordinator's, inherited by its waits): the launcher's own
     multiplexer's pane variable first, else the other one's (a Rex coordinator running `lane` on Herdr, or a Herdr
     coordinator running `lane` on Rex), as a lane's coordinator may sit on either multiplexer."""
+    from .forwarded import forwarded
+    if (envelope := forwarded()) is not None:  # a command forwarded here: the coordinator its envelope names
+        return envelope.coordinator
     names = ("HERDR_PANE_ID", "REX_BLOCK") if ctx.LAUNCHER_BACKEND == "herdr" else ("REX_BLOCK", "HERDR_PANE_ID")
     return next((os.environ[name] for name in names if os.environ.get(name)), None)
 

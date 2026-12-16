@@ -400,7 +400,7 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         patches = [
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.tmp / "state"), "LANE_REX": "/usr/bin/true"}),
             mock.patch.object(ctx, "LAUNCHER_BACKEND", "rex"), mock.patch.object(ctx, "TOOL", "lane"),
-            mock.patch.object(ctx, "BACKEND", None), mock.patch.object(ctx, "MACHINE", None),
+            mock.patch.object(ctx, "BACKEND", None),
             mock.patch.object(ctx, "TOLD", None), mock.patch.object(ctx, "SEEN", []),
             mock.patch.object(backend_rex, "rex_json", side_effect=self.answer),
             mock.patch.object(backend_rex, "rex_run", side_effect=self.run_rex),
@@ -601,35 +601,6 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(watch.trackers["lane-b"].since, 3.0, "the polled rounds still follow the sends")
 
-    def test_the_last_local_lane_closed_drops_the_held_stream_while_remote_lanes_remain(self) -> None:
-        self.lane_record("lane-r", "block:09-r", machine="box2", target="me@box2.lan")
-        self.send("lane-r", 1.0)
-        self.script = Script(self.clock)
-
-        def close_lane_a():
-            (self.state_dir / "lane-a.lane").unlink()  # `lane close lane-a` (its record; no event about it yet)
-        self.script.at(self.start_at + 2, close_lane_a)
-        seen: list[bool] = []
-
-        def remote(op: str, *args: str, **_: object) -> dict:
-            if op != "lanes":
-                return {}
-            limit = time.monotonic() + 5  # real time: the main thread waits on the machine's news alone
-            while not self.script.closed and time.monotonic() < limit:
-                time.sleep(0.01)
-            seen.append(self.script.closed)
-            return {"lanes": [{"lane": "lane-r", "state": "idle", "error": None, "complete": True,
-                               "result": "RESULT: done", "checkpoints": None, "job": None, "quiet_s": 0.0,
-                               "idle_s": 0.0, "reported": [],
-                               "verdict": {"kind": "result", "ends": True, "detail": "RESULT: done"}}]}
-        self.m.ledger.stage()
-        with mock.patch.object(self.m.watching, "remote", side_effect=remote), \
-                mock.patch.object(self.m.results, "remote", side_effect=remote):
-            _, (message, _) = self.watch(["lane-a", "lane-r"], 0.5)
-        self.assertIn("on box2 ends with 'RESULT: done'", message)
-        self.assertEqual(len(self.opened), 1)
-        self.assertEqual(seen, [True], "the stream is closed once no local lane is left, not when the watch ends")
-
     def test_a_watch_with_no_waker_polls_at_the_unwoken_tick(self) -> None:
         tracker = self.m.watching.Watch(["lane-a"], 0.5).tracker("lane-a")
         held = self.m.following.Held(None)  # Waker() failed: nothing can wake a pause
@@ -727,43 +698,6 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         with mock.patch.object(self.clock, "sleep", side_effect=self.run_due):
             _, (message, _) = self.watch(["lane-a", "lane-b"], 0.5)
         self.assert_both_in_one_watch(message, 2 + self.m.following.COALESCE_S)
-
-    def test_a_remote_worker_result_wakes_the_watch_at_once_not_at_its_tick(self) -> None:
-        self.assertEqual(self.m.watching.WATCH_TICK_S, 10)
-        for patch in (mock.patch.object(self.m.watching, "time", time), mock.patch.object(self.m.following, "time", time),
-                      mock.patch.object(self.m.engine, "time", time)):
-            patch.start()
-            self.addCleanup(patch.stop)
-        self.lane_record("lane-r", "block:09-r", machine="box2", target="me@box2.lan")
-        self.send("lane-r", 1.0)
-        stream = self.m.rex.RexStream.__new__(self.m.rex.RexStream)  # a silent stream with its reader's pipe
-        stream.blocks, stream.lines, stream.pending = {self.LANES["lane-a"]}, queue.Queue(), []
-        stream._ready = os.pipe()
-        stream._reading = False  # no reader thread: close() (the watch's end) closes both ends
-        stream.proc = mock.Mock(poll=mock.Mock(return_value=0), stdout=None)
-        answered: list[float] = []
-
-        def remote(op: str, *args: str, **_: object) -> dict:
-            if op != "lanes":
-                return {}
-            time.sleep(0.3)
-            answered.append(time.monotonic())
-            return {"lanes": [{"lane": "lane-r", "state": "idle", "error": None, "complete": True,
-                               "result": "RESULT: done", "checkpoints": None, "job": None, "quiet_s": 0.0,
-                               "idle_s": 0.0, "reported": [],
-                               "verdict": {"kind": "result", "ends": True, "detail": "RESULT: done"}}]}
-        self.m.ledger.stage()
-        self.script = stream
-        with mock.patch.object(self.m.watching, "remote", side_effect=remote), \
-                mock.patch.object(self.m.results, "remote", side_effect=remote):
-            began = time.monotonic()
-            _, (message, _) = self.watch(["lane-a", "lane-r"], 1)
-            ended = time.monotonic()
-        self.assertIn("on box2 ends with 'RESULT: done'", message)
-        self.assertEqual(len(answered), 1)
-        self.assertLess(ended - answered[0], 1.0, "woken by the worker, not at the 10 s tick")
-        self.assertLess(ended - began, 5.0)
-        print(f"\n[rex-calls] remote worker result -> watch exit: {ended - answered[0]:.3f} s", file=sys.stderr)
 
     def test_a_watch_across_three_sends_keeps_one_live_rex_stream_woken_by_its_lines(self) -> None:
         """The held-stream reuse on a real RexStream (its reader's pipe, follow, wake_on and next on the watch's

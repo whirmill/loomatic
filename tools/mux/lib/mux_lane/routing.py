@@ -361,10 +361,11 @@ def check_billing(args: argparse.Namespace, billing: Billing | None = None) -> s
     them) before its login check, so a refused start creates nothing and never reaches a remote login.
     Refused: a Pi route without <provider>/<model> (ambiguous; a resumed one is unresolvable), an effort or Pi
     thinking suffix above max_effort or unknown, a metered route under `metered = "deny"`, one not listed for this
-    role under "listed" (an explicit --model/--effort, a resume or a start without --role never is), and any
-    metered route with --machine (remote forwarding comes later: start it on this machine). Returns the line to
-    print for an allowed metered route, else None."""
-    plan = getattr(args, "route_plan", None)
+    role under "listed" (an explicit --model/--effort, a resume or a start without --role never is). It runs where the
+    lane runs: a start forwarded here (`--machine` there) is checked against this machine's settings, with the role
+    label and route the coordinator resolved (args.billing_plan: its table path here, whether the role had a table
+    route and which flags were explicit). Returns the line to print for an allowed metered route, else None."""
+    plan = getattr(args, "route_plan", None) or getattr(args, "billing_plan", None)
     if billing is None:
         billing = load_billing(plan.path if plan is not None else table_path())
     kind, model, effort = args.kind, args.model, args.effort
@@ -405,7 +406,4 @@ def check_billing(args: argparse.Namespace, billing: Billing | None = None) -> s
             why = f"no [[billing.listed]] has role {role}, provider {pi.provider}, model {pi.model}"
         if why is not None:
             raise LaneError(f"{what} is refused: metered = \"listed\" and {why} ({billing.source()})")
-    if getattr(args, "machine", None):
-        raise LaneError(f"{what} is refused with --machine {args.machine}: a metered route starts only on this "
-                        "machine for now (its routing table and keys are here): drop --machine")
     return f"billing: {what} allowed (metered = \"{billing.metered}\", {billing.source()})"

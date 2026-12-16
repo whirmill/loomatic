@@ -16,16 +16,30 @@ from pathlib import Path
 
 from . import ctx
 from .config import ACCESS, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
-from .errors import LaneError
+from .errors import LaneError, LoginFailed
 from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
 
 # The commands that act for the caller rather than on one lane's record (a new lane, the caller's own pane, every
 # lane and coordinator at once): with no backend chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing
 # anything. Every other command works from its lane's record, and stops the same way where it needs more.
 NEEDS_LAUNCHER_BACKEND = ("start", "whoami")
+# The remote protocol number a retired `lane remote` answers with: above the last one (6), so a coordinator that still
+# speaks it names its own machine as the one to sync.
+RETIRED_PROTOCOL = 7
+# The ops of that protocol (the last one, 6), none of them pause, resume or status (`lane remote`, pausing.py).
+RETIRED_REMOTE_OPS = frozenset({"version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
+                                "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put",
+                                "worktree", "job", "poll", "lanes", "status-batch", "session"})
 # Removed in #138, refused for one release with a pointer to what replaces them (not parser commands: `--help` omits them).
 REMOVED_COMMANDS = {"inventory": "prune --dry-run", "suspend": "start --resume SESSION",
                     "resume": "start --resume SESSION", "ack": "result LANE"}
+
+
+def retired_remote(rest: list[str]) -> bool:
+    """Whether `remote <rest>` is a call of the retired remote protocol: every one named `--protocol` and one of its
+    own ops (RETIRED_REMOTE_OPS: never pause, resume or status). Anything else is `remote pause|resume|status`
+    (pausing.py), whose parser answers a wrong one with its usage."""
+    return "--protocol" in rest or (bool(rest) and rest[0] in RETIRED_REMOTE_OPS)
 
 
 class CommandParsers:
@@ -111,8 +125,6 @@ def build_parser() -> argparse.ArgumentParser:
                           "lanes too; with --wait, once the wait times out); history records it as forced")
     end.add_argument("--timeout-min", type=float, default=CLOSE_WAIT_MIN,
                      help=f"bound for --wait (default {CLOSE_WAIT_MIN})")
-    end.add_argument("--stop-jobs", action="store_true",
-                     help="stop the lane's running mux-jobs first (else a lane with one is refused)")
     end.add_argument("--cascade", action="store_true",
                      help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
                           "one that does not close leaves it open")
@@ -192,20 +204,13 @@ def build_parser() -> argparse.ArgumentParser:
     quotas.add_argument("--json", action="store_true", help="list: print the markers as JSON")
     topic = commands.add_parser("help", help="what several commands share, by topic")
     topic.add_argument("topic", nargs="?", choices=[*TOPICS, "all"])
-    # Internal: what a coordinator runs over SSH on a lane's machine (see remote()).
-    inner = commands.add_parser("remote")
-    # A copy of another protocol refuses every op (remote() names the machine to sync).
-    inner.add_argument("op", choices=("version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
-                                      "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put",
-                                      "worktree", "job", "poll", "lanes", "status-batch", "session"))
-    inner.add_argument("--protocol", type=int, required=True)
-    # The coordinator's backend for this lane: the launcher's backend here (a lane's record still wins).
-    inner.add_argument("--backend", choices=("rex", "herdr"))
-    for option in ("--file", "--marker", "--lane", "--kind", "--model", "--cwd", "--data", "--pane"):
-        inner.add_argument(option)
-    inner.add_argument("--text", action="store_true")
-    inner.add_argument("--timeout-ms", type=int, default=0)
-    inner.add_argument("--lines", type=int)
+    # Internal: a command another machine forwards here (forwarding.py, forwarded.py), its envelope on stdin.
+    inner = commands.add_parser("forwarded")
+    inner.add_argument("--interface", type=int, required=True)
+    # `remote pause|resume|status` (pausing.py, its own parser). Any other `remote` call is the retired (#220) remote
+    # protocol of mirrored lanes: a coordinator that still speaks it is told to sync (retired_remote).
+    remote = commands.add_parser("remote", help="pause or resume new remote lanes on this machine (a cutover)")
+    remote.add_argument("rest", nargs=argparse.REMAINDER, metavar="pause [REASON] | resume | status [--json]")
     for name in ("send", "wait"):
         command = commands.add_parser(name, help="submit a prompt or reply, then wait" if name == "send"
                                       else "wait for a lane to settle or to finish its result file")
@@ -244,13 +249,38 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .backend import no_choice
             raise LaneError(no_choice(), 2)
         if args.command == "start":
+            from .forwarded import forwarded, forwarded_route
+            if args.machine or forwarded() is not None:
+                # A remote start while this machine's remote pause holds (pausing.py): refused here, before any SSH
+                # (start --machine), or there, before any login, worktree or pane (a start forwarded here).
+                from .pausing import start_refusal
+                envelope = forwarded()
+                if reason := start_refusal(envelope.machine if envelope is not None else None):
+                    raise LaneError(reason)
             from .api import start_role
             # Only the root and coordinator lanes start lanes (their record's role), then the one depth check
             # (LANE_MAX_DEPTH), before anything is created. Every other command works from any lane.
             start_role()
+            if (envelope := forwarded()) is not None:
+                if args.machine:  # one hop: a start forwarded here runs here, never forwarded on
+                    raise LaneError(f"a start forwarded from {envelope.machine} runs on this machine: --machine "
+                                    f"{args.machine} is refused here; nothing was started")
+                # A start forwarded here: the route and role label the coordinator resolved (never resolved here)
+                # and the parent lane it runs for (ctx.SUB), before the depth check, which applies here too.
+                forwarded_route(args, envelope)
             from .starting import depth_refusal
             if reason := depth_refusal(args.name, getattr(args, "role", None)):
                 raise LaneError(reason)
+        if args.command == "forwarded":
+            from .forwarded import forwarded_main
+            return forwarded_main(args.interface, run_argv)
+        if args.command == "remote":
+            if not retired_remote(args.rest):
+                from .pausing import remote_main
+                return remote_main(args.rest)
+            # A mirrored lane's coordinator (protocol 6): its next protocol is forwarding, which it does not speak.
+            print(json.dumps({"error": "protocol", "protocol": RETIRED_PROTOCOL}), flush=True)
+            return 0
         if args.command == "start":
             from .processes import async_list
             from .routing import plan as route_plan
@@ -267,11 +297,18 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("--kind or --role is required")
             # Before anything is checked or created; start takes its route (the primary or the fallback) and
             # prints it once.
-            args.route_plan = route_plan(args)
+            args.route_plan = None if forwarded() is not None else route_plan(args)
             if args.resume is not None and not valid_session(args.resume):
                 parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
                              "not starting with -")
+            if args.machine:  # forwarded at entry: the lane runs there (forwarding.py)
+                from .starting import forward_start
+                return forward_start(args)
             return start(args)
+        if args.command in ("read", "result", "put", "brief") and ctx.FORWARDED is None:
+            from .forwarding import checked_lane
+            if (record := checked_lane(args.lane)) is not None:  # a lane on another machine: forwarded at entry
+                return forward_lane_command(args, parser, record)
         if args.command == "close":
             from .closing import close
             if args.timeout_min <= 0:
@@ -293,9 +330,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("--lines must be positive")
             from .assignment import read_lane
             return read_lane(args.lane, args.lines)
-        if args.command == "remote":
-            from .remote_ops import remote_main
-            return remote_main(args)
         if args.command == "result":
             if args.lines <= 0:
                 parser.error("--lines must be positive")
@@ -337,8 +371,55 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             return 0
     except LaneError as error:
         print(f"{ctx.TOOL} {args.command}: {error}", file=sys.stderr)
+        if ctx.FORWARD_RESULT is not None and isinstance(error, LoginFailed):
+            ctx.FORWARD_RESULT["login_failed"] = True  # the coordinator may take the role's fallback
         return error.code
     return None
+
+
+def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """send and wait (sending.py): a refusal before anything is armed (a forwarded lane's machine unreachable, its
+    `lane` missing or of another interface, a name both here and forwarded, no backend chosen) is told and exits 1,
+    as a forwarded wait that fails does, never a traceback. Never the error's own code: a wait's exit codes have
+    meanings of their own (2: not armed over an unacknowledged result, 4: a checkpoint)."""
+    from .sending import send_or_wait as run
+    try:
+        return run(args, parser)
+    except LaneError as error:
+        print(f"{ctx.TOOL} {args.command} {args.lane}: {error}", file=sys.stderr, flush=True)
+        return 1
+
+
+def run_argv(argv: list[str]) -> int:
+    """A command forwarded here (forwarded.py): parsed and run as `lane <argv>`, its exit code."""
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+        code = plain_command(args, parser)
+        if code is None:
+            code = send_or_wait(args, parser)
+    except SystemExit as stop:
+        code = stop.code if isinstance(stop.code, int) else 1
+    sys.stdout.flush()
+    return code
+
+
+def forward_lane_command(args: argparse.Namespace, parser: argparse.ArgumentParser, record: dict) -> int:
+    """read, result, put or brief of a lane another machine runs: the same checks as here, then forwarded."""
+    from .forwarding import brief, put, read, result
+    if args.command == "read":
+        if args.lines is not None and args.lines <= 0:
+            parser.error("--lines must be positive")
+        return read(args.lane, record, args.lines)
+    if args.command == "result":
+        if args.lines <= 0:
+            parser.error("--lines must be positive")
+        return result(args.lane, record, args.file, args.lines)
+    if args.command == "put":
+        return put(args.lane, record, args.source, args.name)
+    if args.result and not args.result.is_absolute():
+        parser.error("--result must be an absolute path on the lane's machine")
+    return brief(args, record)
 
 
 def main() -> int:
@@ -357,5 +438,4 @@ def main() -> int:
     code = plain_command(args, parser)
     if code is not None:
         return code
-    from .sending import send_or_wait
     return send_or_wait(args, parser)

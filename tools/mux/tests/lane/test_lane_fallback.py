@@ -24,7 +24,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-import test_lane_machines as machines  # noqa: E402
 from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -656,63 +655,6 @@ class FallbackStartTests(LifecycleTestCase):
         self.mark("mark", "codex")
         dry = json.loads(self.run_tool("prune", "--dry-run", "--json").stdout)
         self.assertNotIn(".quota", json.dumps(dry))
-
-class FallbackMachineTests(unittest.TestCase):
-    """On --machine the login checks run there: the fallback gets its own remote preflight."""
-
-    setUp = machines.MachineLaneTests.setUp
-    tearDown = machines.MachineLaneTests.tearDown
-    run_tool = machines.MachineLaneTests.run_tool
-    lines = machines.MachineLaneTests.lines
-    record = machines.MachineLaneTests.record
-
-    def config(self) -> dict[str, str]:
-        for name, body in (("pi", FAKE_PI), ("agy", '#!/bin/sh\nprintf "gemini-4-neon-high\\tGemini 4 Neon\\n"\n')):
-            (self.bin_dir / name).write_text(body)
-            (self.bin_dir / name).chmod(0o755)
-        config = self.base / "config"
-        (config / "mux").mkdir(parents=True, exist_ok=True)
-        (config / "mux/routing.toml").write_text(REVIEW)
-        return {"XDG_CONFIG_HOME": str(config)}
-
-    def routed(self, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(cwd), "--machine", "box2",
-                             **self.config(), **env)
-
-    def test_a_coordinator_marker_holds_for_a_start_on_another_machine(self) -> None:
-        """The marker lives on the coordinator's machine and moves a --machine start too: the marked primary is
-        never checked there, the fallback gets the one remote preflight."""
-        marked = self.run_tool("quota", "mark", "review", "--hours", "1", **self.config())
-        self.assertEqual(marked.returncode, 0, marked.stderr)
-        result = self.routed(self.worktree)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("-> agy / gemini-4-neon-high: quota marker pi/google-ai-ultra/gemini-4-neon until", result.stdout)
-        preflights = [line for line in self.lines() if "lane remote preflight" in line]
-        self.assertEqual(len(preflights), 1, preflights)
-        self.assertIn("--kind agy --model gemini-4-neon-high", preflights[0])
-        self.assertEqual((self.record()["kind"], self.record()["machine"]), ("agy", "box2"))
-
-    def test_a_remote_login_failure_checks_the_fallback_there(self) -> None:
-        result = self.routed(self.worktree, FAKE_PI_LOGIN="not_ready")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
-                      "login check failed: box2: pi is not logged in", result.stdout)
-        self.assertIn("login ok (agy) on box2", result.stdout)
-        preflights = [line for line in self.lines() if "lane remote preflight" in line]
-        self.assertEqual(len(preflights), 2, preflights)
-        self.assertIn("--kind pi --model google-ai-ultra/gemini-4-neon", preflights[0])
-        self.assertIn("--kind agy --model gemini-4-neon-high", preflights[1])
-        record = self.record()
-        self.assertEqual((record["kind"], record["machine"], record["fallback"]["primary"]["kind"]),
-                         ("agy", "box2", "pi"))
-
-    def test_a_missing_cwd_there_never_switches(self) -> None:
-        result = self.routed(self.base / "nowhere", FAKE_PI_LOGIN="not_ready")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("is not a directory on this machine", result.stderr)
-        self.assertNotIn("FALLBACK", result.stdout + result.stderr)
-        self.assertEqual(len([line for line in self.lines() if "lane remote preflight" in line]), 1)
-
 
 class QuotaWaitRexTests(LaneRexTestCase):
     """A Pi lane on Rex that fails on its provider's quota: the wait or watch sets the marker here and names

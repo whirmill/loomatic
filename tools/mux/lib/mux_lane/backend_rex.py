@@ -32,11 +32,8 @@ other sessions (or moved across sessions) resolve cleanly; `whoami` and `own_pan
 `api call block.event` retries once after a cross-session `block inspect` when Rex reports NOT_FOUND (e.g. a
 block moved to another session).
 
-A lane on another machine (`start --machine HOST`, HOST a Rex host with an ssh:// endpoint) runs on that host's
-Rex server: every call about its block goes there with `rex -S HOST --timeout=...` (the route is the lane
-record's machine, ctx.MACHINE), while the records, result files and the waits stay on SSH (`lane remote`,
-remote.py) as for a Herdr machine. The caller's own block and this machine's blocks are always asked here.
-An unreachable host is rex's exit 4 within the timeout (rex never falls back to another server).
+A lane on another machine (`start --machine HOST`) runs in that machine's own `lane` (forwarding.py): every rex call
+here is this machine's server.
 """
 from __future__ import annotations
 
@@ -59,17 +56,17 @@ from mux_shared import Capability
 from mux_rex import client
 from mux_provider import EVENTS_UNAVAILABLE
 from mux_rex import provider as rex_provider
-from mux_rex.client import NOT_FOUND, UNREACHABLE
+from mux_rex.client import NOT_FOUND
 from mux_rex.provider import RexProvider
 # The Rex provider's status record rules and the stream's look times, re-exported for the engine and its tests.
 from mux_rex.provider import (  # noqa: F401
     LOOKED, STREAM_READY_S, STREAM_REPROBE_S, looked, mapped, parse_stamp, root_status, stale, status_note,
 )
 
-from . import ctx
 from .backend import pick_workspace
 from .config import (
-    CALL_S, FILE_BACKSTOP_S, SCREEN_TAIL, SETTLED_UNTIL, SHELLS, START_READY_S, SUBMIT_MS, TRUST_READY_MS,
+    AGY_TRUST, CALL_S, CLAUDE_TRUST, CODEX_TRUST, FILE_BACKSTOP_S, SCREEN_TAIL, SETTLED_UNTIL, SHELLS, START_READY_S,
+    SUBMIT_MS, TRUST_READY_MS,
 )
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
@@ -77,10 +74,7 @@ from .events import EventsUnavailable, provider_error
 from .kinds import Submitted
 from .state import lane_record, lane_records
 
-# NOT_FOUND (3): rex's exit status for a target that does not exist; UNREACHABLE (4): for a server it could not
-# reach (a host down, the network gone): never another server. Both from mux_rex.client.
-# Each connection and request to a Rex host (`rex --timeout`), so a host that is down fails fast.
-HOST_TIMEOUT_S = float(mux_shared.lane_env("REX_HOST_TIMEOUT_S") or 15)
+# NOT_FOUND (3): rex's exit status for a target that does not exist (mux_rex.client).
 REPORTED = ("working", "blocked", "idle", "done", "error")
 # Between the paste of a prompt and its Enter: a TUI may still be taking in a large paste.
 PASTE_SETTLE_S = float(mux_shared.lane_env("REX_PASTE_SETTLE_S") or 0.3)
@@ -127,21 +121,13 @@ def rex_bin() -> str:
     raise LaneError("rex not found: install Rex, or set LANE_REX to its CLI")
 
 
-def host_route(local: bool = False) -> list[str]:
-    """`-S HOST --timeout=...` for a lane on a Rex host (ctx.MACHINE), nothing for this machine's server."""
-    if local or not ctx.MACHINE:
-        return []
-    return ["-S", str(ctx.MACHINE["label"]), f"--timeout={HOST_TIMEOUT_S:g}s"]
-
-
-def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False,
+def rex_run(*args: str, timeout: float | None = None, keep_scope: bool = False,
             binary: str | None = None, extra: tuple[str, ...] = ()) -> str:
-    """One bounded rex call: its stdout, or RexError (status 3: not found; rex_unresponsive past the bound;
-    rex_host_unreachable when the lane's Rex host did not answer). `local`: this machine's server, whatever the
-    lane's route. Strips REX_BLOCK/REX_SESSION on explicit block targets (including -S HOST routes);
-    `keep_scope=True` preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam);
-    `extra`: global options after the route (a provider call's own bound, `--timeout=3s`)."""
-    route = [*host_route(local), *extra]
+    """One bounded rex call to this machine's server: its stdout, or RexError (status 3: not found;
+    rex_unresponsive past the bound). Strips REX_BLOCK/REX_SESSION on explicit block targets; `keep_scope=True`
+    preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam); `extra`: global
+    options (a provider call's own bound, `--timeout=3s`)."""
+    route = list(extra)
     binary = binary or rex_bin()
     name = client.call_name(args)
     try:
@@ -155,15 +141,12 @@ def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_
     if call.returncode != 0:
         detail = client.first_line(stderr, call.returncode)[:200]
         code = "agent_not_found" if call.returncode == NOT_FOUND else detail
-        if route[:1] == ["-S"] and call.returncode == UNREACHABLE:
-            raise RexError(f"rex {name} on {route[1]} failed (rex_host_unreachable: {detail})",
-                           call.returncode, "rex_host_unreachable")
         raise RexError(f"rex {name} failed ({code})", call.returncode, code)
     return stdout
 
 
-def rex_json(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False) -> dict:
-    text = rex_run(*args, timeout=timeout, local=local, keep_scope=keep_scope)
+def rex_json(*args: str, timeout: float | None = None, keep_scope: bool = False) -> dict:
+    text = rex_run(*args, timeout=timeout, keep_scope=keep_scope)
     return client.parse_object(
         text, lambda: RexError(f"rex {client.call_name(args)}: output is not JSON", 1, "bad_json"))
 
@@ -224,37 +207,18 @@ def runner_said(lines: list[str], name: str) -> bool:
 def dialog_in(lines: list[str], kind: str | None) -> str | None:
     """A startup dialog on these screen lines when nothing reports: Claude's, agy's or Codex's trust dialog, a
     Codex dialog."""
-    from .trust import trust_dialog  # trust imports api, which imports the backends lazily
     lines = lines[-SCREEN_TAIL:]  # the screen, not the scrollback above it
     if not lines:
         return None
-    if kind in (None, "claude") and trust_dialog(lines):
+    if kind in (None, "claude") and CLAUDE_TRUST.find(lines):
         return "Claude Code's workspace-trust dialog"
-    if kind in (None, "agy") and trust_dialog(lines, "agy"):
+    if kind in (None, "agy") and AGY_TRUST.find(lines):
         return "Antigravity's workspace-trust dialog"
-    if kind in (None, "codex") and trust_dialog(lines, "codex"):
+    if kind in (None, "codex") and CODEX_TRUST.find(lines):
         return "Codex's folder-trust dialog"
     if kind in (None, "codex") and (heading := codex_dialog(lines)):
         return heading
     return None
-
-
-def rex_host(label: str) -> dict:
-    """A Rex host of `rex hosts` (Rex 1.0.1 nests each one under "host"; labels ignore case): {label, target}, the
-    target its first ssh:// endpoint (the records and waits go over SSH). Adding a host is the user's."""
-    try:
-        rows = rex_json("hosts", "--json", local=True).get("hosts")
-    except LaneError as error:
-        raise LaneError(f"cannot list the Rex hosts (rex hosts): {error}") from None
-    found, target = client.find_host(rows, label)  # the same lookup as mux-service --machine's
-    if not found:
-        raise LaneError(f"no Rex host {label!r} (rex hosts); adding one is the user's: rex server install "
-                        f"--label {label} ssh://USER@HOST, or rex hosts add {label} ssh://USER@HOST")
-    if not target:
-        endpoints = [item for item in found.get("endpoints") or [] if isinstance(item, str)]
-        raise LaneError(f"the Rex host {found['label']} has no usable ssh:// endpoint ({', '.join(endpoints) or 'none'}): "
-                        "a lane there needs SSH for its records and waits")
-    return {"label": str(found["label"]), "target": target}
 
 
 def runner_path() -> Path:
@@ -271,7 +235,7 @@ def runner_path() -> Path:
 
 class RexStream(rex_provider.RexStream):
     """The Rex provider's `rex events` stream (mux_rex.provider.RexStream: its rules) bound to the lane being worked
-    on: rex_bin()'s rex, the lane's route (host_route: `-S HOST` for a lane on a Rex host), ctx.CURRENT (a stop
+    on: rex_bin()'s rex (this machine's server), ctx.CURRENT (a stop
     signal ends it with its caller), a `whoami` through rex_run as its probe; its failures are EventsUnavailable."""
 
     error = staticmethod(provider_error)
@@ -283,7 +247,7 @@ class RexStream(rex_provider.RexStream):
             rex = binary or rex_bin()
         except LaneError as error:
             raise provider_error(f"rex events: {error}", EVENTS_UNAVAILABLE) from None
-        super().__init__(blocks, rex, provider_error, route=tuple(host_route()), running=CURRENT,
+        super().__init__(blocks, rex, provider_error, route=(), running=CURRENT,
                          probe=lambda: rex_run("whoami", "--json", timeout=10, binary=binary))
 
 
@@ -319,7 +283,7 @@ class RexBackend(RexProvider):
             raise LaneError("cannot find your own Rex block: REX_BLOCK is unset (not in a Rex terminal). Pass "
                             "--workspace <session> from `rex ls`.")
         try:
-            info = rex_json("block", "inspect", block, "--json", local=True, keep_scope=True)
+            info = rex_json("block", "inspect", block, "--json", keep_scope=True)
         except LaneError as error:
             raise LaneError(f"cannot find your own Rex block: REX_BLOCK={block} ({error}). Pass --workspace "
                             "<session> from `rex ls`.") from None
@@ -333,16 +297,15 @@ class RexBackend(RexProvider):
         rows = rex_json("ls", "--json").get("sessions") or []
         return pick_workspace(rows, target, "session_id", "Rex session", "rex ls")
 
-    def panes(self, local: bool = False) -> list[dict]:
+    def panes(self) -> list[dict]:
         """Every block of every session (a lane's block may be moved to another session); `local`: this
         machine's server, not the lane's host."""
         rows: list[dict] = []
-        for session in rex_json("ls", "--json", local=local).get("sessions") or []:
+        for session in rex_json("ls", "--json").get("sessions") or []:
             if not isinstance(session, dict) or not session.get("session_id"):
                 continue
             try:
-                found = rex_json("block", "ls", "-s", str(session["session_id"]), "--json", "--short=false",
-                                 local=local)
+                found = rex_json("block", "ls", "-s", str(session["session_id"]), "--json", "--short=false")
             except RexError as error:
                 if error.status == NOT_FOUND:
                     continue  # the session ended meanwhile
@@ -431,7 +394,7 @@ class RexBackend(RexProvider):
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         return False  # the block ID is the identity: nothing to give back
 
-    def agent_name(self, pane: str, local: bool = False) -> str | None:
+    def agent_name(self, pane: str) -> str | None:
         """The lane recorded in this block (Rex names no agents)."""
         return next((lane for lane, data in lane_records() if data.get("pane_id") == pane), None)
 
@@ -635,22 +598,21 @@ class RexBackend(RexProvider):
 
     # lifecycle --------------------------------------------------------------------------------------
 
-    def rex_host(self, label: str) -> dict:
-        return rex_host(label)
+    def workspace_label(self, session: str | None) -> str | None:
+        """The label of this machine's Rex session `session` (a forwarded start opens its lane in the session labeled
+        so on the target), None when it has none or is not listed."""
+        if not session:
+            return None
+        with contextlib.suppress(LaneError):
+            return next((str(row.get("label")) for row in rex_json("ls", "--json").get("sessions") or []
+                         if isinstance(row, dict) and row.get("session_id") == session and row.get("label")), None)
+        return None
 
-    def host_session(self, explicit: str | None, coordinator_session: str | None) -> tuple[str, dict | None]:
-        """The lane host's session for the coordinator's project: (its ID, None), or (its label, {"create_session":
-        label}) when the host has none, which open_lane creates with the lane's window as its first (no idle shell
-        is left behind). `--workspace` names a session there (starting.start resolved it to its ID)."""
-        if explicit:
-            return explicit, None
-        project = None
-        if coordinator_session:
-            with contextlib.suppress(LaneError):
-                project = next((str(row.get("label")) for row in rex_json("ls", "--json", local=True).get("sessions")
-                                or [] if isinstance(row, dict) and row.get("session_id") == coordinator_session
-                                and row.get("label")), None)
-        project = project or "lanes"
+    def host_session(self, label: str | None) -> tuple[str, dict | None]:
+        """This machine's session for a forwarded start (the coordinator's session label, else "lanes"): (its ID,
+        None), or (its label, {"create_session": label}) when there is none, which open_lane creates with the lane's
+        window as its first, without focus (no idle shell is left behind)."""
+        project = label or "lanes"
         found = next((row["session_id"] for row in rex_json("ls", "--json").get("sessions") or []
                       if isinstance(row, dict) and row.get("label") == project and row.get("session_id")), None)
         return (str(found), None) if found else (project, {"create_session": project})
@@ -661,27 +623,18 @@ class RexBackend(RexProvider):
         before it runs the harness. env reaches the harness through Rex (`--env`, stored with the terminal:
         never secrets).
 
-        On a Rex host (ctx.MACHINE) the runner, its Python and the harness are the host's (its preflight found
-        them: ctx.MACHINE["peer"]), cwd was checked there, and the runner waits for the lane's mirror record
-        there (in the host's XDG_STATE_HOME when its lane engine runs with one); this machine's is never passed on. The runner also refuses to start the harness
-        anywhere but cwd (Rex starts a terminal in the home directory when -c names no directory)."""
+        The runner, its Python and the harness are this machine's (a start forwarded here runs here too); the
+        runner refuses to start the harness anywhere but cwd (Rex starts a terminal in the home directory when -c
+        names no directory)."""
         env = {**env, **mux_shared.lane_marks({"_GENERATION": generation})}  # which start of that name this block is
         # How long the runner waits for the record: LANE_START_READY_S (or its alias), passed on under the neutral name.
         forward = {"LANE_START_READY_S": mux_shared.lane_env("START_READY_S")}
-        if ctx.MACHINE:
-            peer = ctx.MACHINE.get("peer") or {}
-            if not all(isinstance(peer.get(key), str) and peer[key] for key in ("python", "runner", "harness")):
-                raise LaneError(f"{ctx.MACHINE['label']}: its preflight named no harness, Python or lane runner there")
-            python, runner, argv = peer["python"], peer["runner"], [peer["harness"], *argv[1:]]
-            if isinstance(peer.get("state_home"), str) and peer["state_home"]:  # where the host keeps the mirror
-                env = {**env, "XDG_STATE_HOME": peer["state_home"]}
-        else:
-            if not Path(cwd).is_dir():
-                raise LaneError(f"{cwd} is not a directory (Rex would start the lane in your home directory)")
-            # The CLI the login check ran (this PATH), not whatever the login shell there finds first.
-            python, runner, argv = sys.executable, str(runner_path()), [shutil.which(argv[0]) or argv[0], *argv[1:]]
-            # where the runner finds the record
-            forward = {"XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME"), **forward}
+        if not Path(cwd).is_dir():
+            raise LaneError(f"{cwd} is not a directory (Rex would start the lane in your home directory)")
+        # The CLI the login check ran (this PATH), not whatever the login shell there finds first.
+        python, runner, argv = sys.executable, str(runner_path()), [shutil.which(argv[0]) or argv[0], *argv[1:]]
+        # where the runner finds the record
+        forward = {"XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME"), **forward}
         flags = [flag for key, value in env.items() for flag in ("--env", f"{key}={value}")]
         for key, value in forward.items():
             if value:

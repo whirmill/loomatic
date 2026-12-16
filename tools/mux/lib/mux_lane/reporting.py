@@ -9,20 +9,19 @@ import sys
 import time
 from pathlib import Path
 
-from . import ctx, lane_jobs, ledger
+from . import ctx, ledger
 from .acks import age, owed_line
 from .backend import LocalPanes, current_name, pane_backend
-from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, live_panes, mux_label, server_status_command
+from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, mux_label, server_status_command
 from .checkpoints import checkpoint_news
 from .config import SCREEN_TAIL
 from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
-from .errors import LaneError, Unreachable
+from .errors import LaneError
 from .jobs import Job, ProcessListing, own_job
 from .processes import running_wait
-from .remote import remote
 from .results import fallback_text, lane_result
 from .scope import is_child
-from .state import digest, lane_records, last_line, sent_marker, set_machine, state_path
+from .state import digest, lane_records, last_line, read_json, sent_marker, state_path, use_record
 from .texts import engine
 
 
@@ -31,8 +30,8 @@ def status(args: argparse.Namespace) -> int:
 
     By default the caller's own lanes (its pane is their coordinator) and the orphans of its
     workspace (their coordinator pane is gone); --all lists every record. Inside a lane, only
-    that lane (its start record here, else its mirror record). Each lane is asked on its own
-    machine; one that cannot be reached is listed as such.
+    that lane and the lanes under it. The lanes this machine forwarded to another are listed by
+    one `status` there per machine (forwarding.status_rows); one that cannot be reached is listed as such.
     """
     here = LocalPanes()  # this machine's panes per multiplexer, each asked once
     # The caller's pane, on the launcher's multiplexer; none for `lane` with no backend chosen (outside any session):
@@ -46,19 +45,19 @@ def status(args: argparse.Namespace) -> int:
     records = [(name, record, False) for name, record in lane_records()]
     if mine:
         below = descendants([(sub.name, {"pane_id": sub.pane})], records) if sub is not None else []
-        records = [row for row in records if row[0] == mine and not row[1].get("machine")] or [
-            (name, record, True) for name, record in lane_records(".mirror") if name == mine]
+        records = [row for row in records if row[0] == mine and not row[1].get("machine")]
         records += below
     # (machine label, "" here; multiplexer) -> live panes, None if unreachable
     panes: dict[tuple[str, str], set[str] | None] = {}
     heavy: dict[str, dict | None] = {}
     shown = []
     for name, record, mirror in records:
-        set_machine({} if mirror else record)
+        use_record(record)
         coordinator = record.get("coordinator")
-        # A mirror's coordinator pane lives on another machine's server: never judged here. Any other is
-        # judged on its own multiplexer (a Herdr coordinator's lane listed by `lane` on Rex, or the reverse).
-        orphaned = bool(coordinator and not mirror and here.alive(coordinator) is False)
+        # A coordinator on its own multiplexer (a Herdr coordinator's lane listed by `lane` on Rex, or the reverse).
+        # A coordinator on another machine (a start forwarded here) is never judged here either.
+        orphaned = bool(coordinator and not mirror and not record.get("coordinator_machine")
+                        and here.alive(coordinator) is False)
         if not (args.all or mine or not own):
             workspace = record.get("coordinator_workspace") or (None if record.get("machine")
                                                                 else record.get("workspace_id"))
@@ -72,39 +71,21 @@ def status(args: argparse.Namespace) -> int:
         shown += [(name, record, False, record.get("coordinator"), here.alive(record.get("coordinator")) is False)
                   for name, record, _ in descendants(tops, unshown)]
     shown = tree_order(shown)
-    # One `status-batch` per lane machine: its heavy report and every shown lane's result, checkpoints
-    # and job in one SSH call; None (a peer without the op) falls back to the per-lane calls.
-    batches: dict[str, dict | None] = {}
     listing = ProcessListing()  # one `ps` for every lane here
     rows = []
-    for name, record, mirror, coordinator, orphaned in shown:
-        set_machine({} if mirror else record)
-        label = ctx.MACHINE["label"] if ctx.MACHINE else ""
-        key = (label, current_name())  # the lane's own multiplexer (its record's backend), on its machine
-        if label and label not in batches:
-            batches[label] = machine_batch([batch_spec(row[0], row[1]) for row in shown
-                                            if not row[2] and row[1].get("machine") == label])
-        batch = batches.get(label)
-        if key not in panes or label not in heavy:
-            if key not in panes:
-                if not label:
-                    panes[key] = here.live(key[1])
-                else:
-                    try:
-                        panes[key] = live_panes()
-                    except LaneError:
-                        panes[key] = None
-            if batch is not None:
-                heavy[label] = batch.get("heavy") or None
-            else:
-                try:
-                    heavy[label] = (remote("heavy", timeout=60) or None) if ctx.MACHINE else heavy_report()
-                except LaneError:
-                    heavy[label] = None
-        answered = batch_row(batch, name)
+    for name, record, _, coordinator, orphaned in shown:
+        use_record(record)
+        # A lane mirrored to another machine before #220 (its start record names the machine): not asked there.
+        label = str(record["machine"]) if record.get("machine") else ""
+        key = (label, current_name())  # the lane's own multiplexer (its record's backend)
+        if key not in panes:
+            panes[key] = None if label else here.live(key[1])
+        if label not in heavy:
+            heavy[label] = None if label else heavy_report()
         pane, state, agent_state, agent_error, note = record.get("pane_id"), None, None, None, None
         if panes[key] is None:
-            state = f"unknown: {label or mux_label()} not reachable ({server_status_command(label)})"
+            state = (f"unknown: started on {label} before forwarding (#220): close it there by hand" if label
+                     else f"unknown: {mux_label()} not reachable ({server_status_command(None)})")
         else:
             found, state, agent_error, note = lane_look(name)
             pane, agent_state = found or pane, state
@@ -115,48 +96,39 @@ def status(args: argparse.Namespace) -> int:
         fresh = False
         if result_file:
             try:
-                marker = record.get("marker") if mirror else sent_marker(name)
-                seen = (batch_answer(answered, "result") if answered is not None
-                        else lane_result(Path(result_file), marker or {"time": 0.0}))
+                marker = sent_marker(name)
+                seen = lane_result(Path(result_file), marker or {"time": 0.0})
                 fresh = bool(seen["line"])
                 result = (seen["line"] if seen["line"] else f"{seen['final']} (from before the last send)"
                           if seen["final"] else "no final RESULT: line" if seen["exists"] else "missing")
             except LaneError:
                 result = "unknown (machine not reachable)"
-        marker = (record.get("marker") if mirror else sent_marker(name)) or {"time": 0.0}
+        marker = sent_marker(name) or {"time": 0.0}
         situation = None
         if panes[key] is not None:
             situation = lane_situation(name, pane, agent_state, agent_error, bool(result_file), fresh and result,
                                        marker, note,
-                                       answered if answered is not None and pane == record.get("pane_id") else None,
                                        listing=listing)
-        armed = running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
-        if not armed and mirror:  # the remote watch's pid file here
-            armed = running_wait(state_path(name, ".remote-pid"), name)
+        # A wait here, or one another machine forwarded here (held there: its `.remote-pid`, forwarded.py).
+        armed = (running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
+                 or running_wait(state_path(name, ".remote-pid"), name))
         job = situation.job if situation else None
-        told_result, owed = (True, []) if mirror else delivery(marker, fresh, result_file, situation)
+        told_result, owed = delivery(marker, fresh, result_file, situation)
         marks = []
         if orphaned:
             marks.append(f"orphaned (coordinator pane {coordinator} gone)")
         if fresh and not armed and not told_result:
             marks.append("result unread (no wait armed)")
         flags, warnings = lane_flags(name, state, bool(armed), fresh, result_file,
-                                     0.0 if mirror else float(sent_marker(name).get("time") or 0))
+                                     float(sent_marker(name).get("time") or 0))
         marks += flags
-        if not mirror and (unacked := ledger.unacked(marker)) is not None:
+        if (unacked := ledger.unacked(marker)) is not None:
             marks.append("RESULT UNACKED")
             warnings.append(f"{owed_line(name, unacked)}: until then {ctx.TOOL} watch "
                             "and wait on it refuse to arm")
         if mine and (sub is None or name == mine):
             warnings = []  # a lane never re-arms, nor waits on itself: the marks are enough for it
         busy = [slot for slot in (heavy[label] or {}).get("slots") or [] if slot.get("busy")]
-        # Its mux-jobs, on its machine: read here, or in that machine's status-batch row.
-        jobs: list | None = None
-        if not label:
-            with contextlib.suppress(OSError):
-                jobs = lane_jobs.lane_rows(name)
-        elif answered is not None and isinstance(answered.get("jobs"), list):
-            jobs = [job for job in answered["jobs"] if isinstance(job, dict)]
         rows.append({"lane": name, "machine": label or None, "pane_id": pane, "kind": record.get("kind"),
                      "branch": record.get("branch"),  # recorded by a --wt-branch start: no multiplexer call
                      "role": record.get("role"), "fallback": record.get("fallback"),  # the route start took
@@ -167,28 +139,38 @@ def status(args: argparse.Namespace) -> int:
                      "own_job": str(job) if job else None,
                      "situation": situation.kind if situation else None, "marks": marks, "warnings": warnings,
                      "wait_armed": bool(armed), "result_file": result_file, "result": result,
-                     "owed": owed, "told": None if mirror else told_summary(marker),
-                     # None: none, or not known (a lane machine that does not list them)
-                     "last_event": last_line(state_path(name, ".log"))[:200], "jobs": jobs or None,
+                     "owed": owed, "told": told_summary(marker),
+                     "last_event": last_line(state_path(name, ".log"))[:200],
                      "heavy": [{key: slot.get(key) for key in ("slot", "pid", "command", "elapsed_s")}
                                for slot in busy if pane and slot.get("pane") == pane]})
-    set_machine({})
+    use_record({})
     if "" not in heavy:
         heavy[""] = heavy_report()
-    # One footer warning per machine about mux-jobs that need someone: orphaned (their lane is gone) and
-    # failure windows left open long (lane_jobs.footer); not inside a lane.
-    job_warnings: list[str] = []
-    if not mine:
-        with contextlib.suppress(LaneError, OSError):
-            job_warnings += lane_jobs.footer()
-        for label, batch in sorted(batches.items()):
-            if batch is not None and isinstance(batch.get("job_warnings"), list):
-                job_warnings += [f"on {label}: {text}" for text in batch["job_warnings"] if isinstance(text, str)]
+    forwarded_warnings: list[str] = []
+    # The lanes this machine forwarded: one `status` per machine, there (fan-out). A plain lane has none under it.
+    if ctx.FORWARDED is None and not (mine and sub is None):
+        from .forwarding import status_rows
+        coordinators = None  # every pointer: --all, or no caller pane
+        if mine or (own and not args.all):  # the caller's tree: its pane and its shown local lanes' (coordinators)
+            coordinators = {sub.pane if sub is not None else own["pane_id"]}
+            coordinators |= {str(record["pane_id"]) for _, record, *_ in shown
+                             if record.get("pane_id") and not record.get("machine")}
+        found, forwarded_warnings = status_rows(coordinators)
+        rows += found
+    # This machine's remote pause (pausing.py), once: never in a status another machine forwarded here (its rows).
+    note = None
+    if ctx.FORWARDED is None:
+        from .pausing import status_note
+        note = status_note()
     if args.json:
         print(json.dumps(rows, indent=2))
-        for warning in job_warnings:
+        for warning in forwarded_warnings:
             print(f"warning: {warning}", file=sys.stderr)
+        if note:
+            print(note, file=sys.stderr)  # stdout stays the rows' JSON
         return 0
+    if note:
+        print(note)
     if not rows:
         print("no lanes recorded" + ("" if args.all or not own else f" for pane {own['pane_id']} (--all: every lane)"))
     for row in rows:
@@ -217,8 +199,6 @@ def status(args: argparse.Namespace) -> int:
         if row["owed"]:
             print(f"  not told yet: {', '.join(row['owed'])}" + ("" if row["wait_armed"] else " (no wait armed)"))
         print(f"  last: {row['last_event'] or '(no log)'}")
-        if row["jobs"]:
-            print(f"  jobs: {lane_jobs.jobs_line(row['jobs'])}")
         for slot in row["heavy"]:
             print(f"  heavy: slot {slot['slot']}  pid {slot['pid']}  {slot['elapsed_s']}s  {slot['command']}")
         for warning in row["warnings"]:
@@ -228,7 +208,7 @@ def status(args: argparse.Namespace) -> int:
             busy = [slot for slot in report.get("slots") or [] if slot.get("busy")]
             print(f"lane-heavy{' on ' + label if label else ''}: {len(busy)}/{report.get('max')} slots busy, "
                   f"load {report['load'][0]:.1f} on {report.get('cores')} cores (lane-heavy status)")
-    for warning in job_warnings:
+    for warning in forwarded_warnings:
         print(f"warning: {warning}")
     flagged = [row["lane"] for row in rows if row["warnings"]]
     if flagged:
@@ -277,7 +257,7 @@ def delivery(marker: dict, fresh: bool, result_file: str | None, situation: Verd
     news again; a remote one is judged by the record alone (its file stays there)."""
     told = marker.get("delivered")
     told_result = bool(told)
-    if told and told.get("sha256") and result_file and not ctx.MACHINE:
+    if told and told.get("sha256") and result_file:
         told_result = digest(Path(result_file)) == told["sha256"]
     owed = ["result"] if fresh and not told_result else []
     kind = situation.kind if situation else None
@@ -329,21 +309,18 @@ SHOWN = ("result", "checkpoint", "failed", "settled", "quiet")  # situations sta
 
 
 def lane_situation(lane: str, pane: str | None, state: str | None, error: str | None, has_file: bool,
-                   result: str | None, marker: dict, note: str | None = None, answered: dict | None = None, *,
+                   result: str | None, marker: dict, note: str | None = None, *,
                    listing: ProcessListing | None = None) -> Verdict:
     """The engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its
-    grace (Herdr keeps no state-change time) and nothing counts as reported. Its own job and checkpoints
-    are read on its machine, its screen through Herdr there. `answered`: the lane's row of its machine's
-    `status-batch` (computed for this pane), whose checkpoints and job stand for the per-lane calls. `listing`:
-    the process listing status shares across its lanes here (jobs.ProcessListing)."""
+    grace (Herdr keeps no state-change time) and nothing counts as reported. Its own job, checkpoints and
+    screen are read here. `listing`: the process listing status shares across its lanes here
+    (jobs.ProcessListing)."""
     since = float(marker.get("time") or 0)
     spec = marker.get("checkpoints") if isinstance(marker.get("checkpoints"), dict) else None
     texts: list = []
     if spec:
         with contextlib.suppress(LaneError):
-            texts = (batch_answer(answered, "checkpoints") if answered is not None
-                     else remote("checkpoints", "--marker", json.dumps(spec), timeout=60) if ctx.MACHINE
-                     else checkpoint_news(spec)).get("texts") or []
+            texts = checkpoint_news(spec).get("texts") or []
     job: list = []
 
     def own() -> Job | None:
@@ -351,13 +328,7 @@ def lane_situation(lane: str, pane: str | None, state: str | None, error: str | 
             found = None
             if state in SETTLED_STATES and pane:
                 with contextlib.suppress(LaneError):
-                    if ctx.MACHINE:
-                        answer = (batch_answer(answered, "job") if answered is not None
-                                  else remote("job", "--pane", pane, "--data", str(since), timeout=60))
-                        if answer.get("job"):
-                            found = RemoteJob(str(answer["job"]), float(answer.get("age_s") or 0))
-                    else:
-                        found = own_job(pane, since, listing)
+                    found = own_job(pane, since, listing)
             job.append(found)
         return job[0]
 
@@ -368,62 +339,6 @@ def lane_situation(lane: str, pane: str | None, state: str | None, error: str | 
     if verdict.job is None and state in SETTLED_STATES:
         verdict.job = own()
     return verdict
-
-
-def batch_spec(name: str, record: dict) -> dict:
-    """What `status-batch` reads for one remote lane: its result file against the send marker, its
-    checkpoints past the marker's baseline and its own job in the recorded pane."""
-    marker = sent_marker(name)
-    checkpoints = marker.get("checkpoints")
-    return {"lane": name, "file": record.get("result_file"), "marker": marker or {"time": 0.0},
-            **({"checkpoints": checkpoints} if isinstance(checkpoints, dict) else {}),
-            "pane": record.get("pane_id"), "since": float(marker.get("time") or 0)}
-
-
-def machine_batch(specs: list[dict]) -> dict | None:
-    """One `status-batch` on the current lane machine; {"unreachable": why} when SSH cannot reach it, None
-    when the peer gives no usable answer (the per-lane calls then)."""
-    try:
-        answer = remote("status-batch", "--data", json.dumps(specs), timeout=60)
-    except Unreachable as error:
-        return {"unreachable": str(error), "heavy": None, "lanes": {}}
-    except LaneError:
-        return None
-    return answer if answer.get("ok") is True and isinstance(answer.get("lanes"), dict) else None
-
-
-def batch_row(batch: dict | None, lane: str) -> dict | None:
-    """The lane's row of its machine's batch; None without a usable batch (the per-lane calls then)."""
-    if batch is None:
-        return None
-    if batch.get("unreachable"):
-        return {"error": batch["unreachable"]}
-    row = batch["lanes"].get(lane)
-    return row if isinstance(row, dict) else None
-
-
-def batch_answer(row: dict, op: str) -> dict:
-    """One op's answer in a batch row, raising LaneError where the per-lane op would have failed."""
-    if row.get("error"):
-        raise LaneError(str(row["error"]))
-    answer = row.get(op)
-    if not isinstance(answer, dict):
-        raise LaneError(f"status-batch answered no {op}")
-    if answer.get("ok") is False:
-        raise LaneError(str(answer.get("error") or f"{op} failed"))
-    return answer
-
-
-class RemoteJob(Job):
-    """A job as a lane machine names it (its text only, and its age when the answer gives one)."""
-
-    def __new__(cls, text: str, age_s: float) -> RemoteJob:
-        job = super().__new__(cls, 0, "", None, age_s)
-        job.text = text
-        return job
-
-    def __str__(self) -> str:
-        return self.text
 
 
 def event_line(row: dict) -> str:
@@ -484,8 +399,9 @@ def event_line(row: dict) -> str:
         parts.append("; ".join(str(reason) for reason in row.get("over") or []) or "within budget")
         if isinstance(row.get("live"), dict) and "total" in row["live"]:
             live = row["live"]
-            parts.append(f"(live {live.get('lanes')} lane(s) + {live.get('coordinators')} coordinator(s) + "
-                         f"{live.get('mirrors')} mirrored = {live['total']}, budget {row.get('budget')})")
+            mirrored = f" + {live['mirrors']} mirrored" if "mirrors" in live else ""  # an event before #220
+            parts.append(f"(live {live.get('lanes')} lane(s) + {live.get('coordinators')} coordinator(s)"
+                         f"{mirrored} = {live['total']}, budget {row.get('budget')})")
         if row.get("forced"):
             parts.append(f"started with {row['forced']}")
     elif ev == "close":
@@ -510,12 +426,9 @@ def history(lane: str, every: bool, as_json: bool, lines: int) -> int:
     if not every:
         rows = ledger.since_start(rows)
     if not rows:
-        mirror = state_path(lane, ".mirror")
-        if mirror.exists() and not state_path(lane, ".lane").exists():
-            host = None
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                host = json.loads(mirror.read_text()).get("coordinator_host")
-            print(f"{lane}: its history is on its coordinator's machine ({host or 'another machine'}): "
+        record = read_json(state_path(lane, ".lane")) or {}
+        if record.get("coordinator_machine"):  # forwarded here: its coordinator keeps the history
+            print(f"{lane}: its history is on its coordinator's machine ({record['coordinator_machine']}): "
                   f"run {ctx.TOOL} history {lane} there")
             return 0
         if as_json:

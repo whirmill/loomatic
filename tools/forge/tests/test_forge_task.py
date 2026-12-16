@@ -263,6 +263,11 @@ class ForgeTaskTests(unittest.TestCase):
         (cls._bin_dir / "mux").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
                                           f"{shlex.quote(str(ROOT / 'tools/mux/bin/mux'))} \"$@\"\n")
         (cls._bin_dir / "mux").chmod(0o755)
+        # The jobs finish asks about before removing a worktree (`mux-job status --json`): the repository's launcher,
+        # never an installed one, over this test's home.
+        (cls._bin_dir / "mux-job").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
+                                              f"{shlex.quote(str(ROOT / 'tools/mux/bin/mux-job'))} \"$@\"\n")
+        (cls._bin_dir / "mux-job").chmod(0o755)
         git_env = {"PATH": os.environ["PATH"], "HOME": str(base), "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t",
                    "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
@@ -1457,6 +1462,31 @@ time.sleep(10)
         self.assertEqual(module.strip_gh_hint(hint), "")
         self.assertEqual(module.strip_gh_hint("hint: something else\nx\n"), "hint: something else\nx\n")
 
+    def test_finish_keeps_a_worktree_a_running_mux_job_uses(self) -> None:
+        # A running mux-job of any owner whose cwd lies inside the feature worktree: finish merges, then keeps the
+        # worktree; once the job ended, finish again removes it.
+        sleeper = subprocess.Popen(["sleep", "120"], start_new_session=True)
+        self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
+        jobs = Path(self.env["HOME"]) / ".local/state/mux-job/herdr"
+        jobs.mkdir(parents=True, mode=0o700)
+        now = time.time()
+        (jobs / "build.json").write_text(json.dumps({
+            "name": "build", "token": "tok", "backend": "herdr", "state": "running", "summary": "pnpm test",
+            "cwd": str(self.feat / "src"), "created_at": now - 30, "started_at": now - 29,
+            "runner_pid": sleeper.pid, "job_pgid": sleeper.pid, "owner_lane": "some-lane"}))
+        kept = self.finish()
+        self.assertEqual(kept.returncode, 1, kept.stdout + kept.stderr)
+        self.assertIn(f"the worktree {self.feat} is in use by mux-job build (herdr, running in {self.feat / 'src'}; "
+                      "stop it with MUX_BACKEND=herdr mux-job stop build, or wait for it); it was kept", kept.stderr)
+        self.assertTrue(self.feat.exists())
+        self.assertFalse(self.called("wt"))
+        self.assertTrue(self.called("pr", "merge"))
+        sleeper.kill()
+        sleeper.wait()
+        done = self.finish()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(self.feat.exists())
+
     def test_finish_refuses_head_mismatch_and_dirty_worktree(self) -> None:
         result = self.finish(head=self.initial)
         self.assertEqual(result.returncode, 1)
@@ -2190,6 +2220,78 @@ time.sleep(10)
         for pattern in ("?a", "*?", "**+", "***", "[a", "[]", "[a.b]", "{a,b}", "a\\"):
             with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                 jobs.compile_pattern(pattern)
+
+
+FAKE_MUX_JOB = """#!/usr/bin/env python3
+import json, os, sys
+# Each backend's answer to `mux-job status --json`, from the test's spec: its exit code and stdout.
+spec = json.load(open(os.environ["FAKE_MUX_JOB_SPEC"]))[os.environ["MUX_BACKEND"]]
+sys.stdout.write(spec["stdout"])
+sys.stderr.write(spec.get("stderr", ""))
+sys.exit(spec["code"])
+"""
+
+
+class JobHoldingTests(unittest.TestCase):
+    """finish's check before it removes a worktree (finishing.job_holding), each backend's `mux-job status --json`
+    a fake: absent mux-job and a backend whose tool is missing (exit 127) let it go on; a status that fails or answers
+    garbage stops it (the worktree is kept)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.tree = self.base / "wt-feat-x"
+        (self.tree / "src").mkdir(parents=True)
+        self.spec = self.base / "spec.json"
+        self.module = load_tool("finishing")
+
+    def holding(self, rex: dict | None = None, herdr: dict | None = None, *, installed: bool = True) -> str | None:
+        if installed:
+            (self.bin / "mux-job").write_text(FAKE_MUX_JOB.replace("/usr/bin/env python3", sys.executable, 1))
+            (self.bin / "mux-job").chmod(0o755)
+        missing = {"code": 127, "stdout": ""}
+        self.spec.write_text(json.dumps({"rex": rex or missing, "herdr": herdr or missing}))
+        env = {"PATH": system_path(self.bin), "FAKE_MUX_JOB_SPEC": str(self.spec)}
+        with mock.patch.dict(os.environ, env):
+            return self.module.job_holding(self.tree)
+
+    def stopped(self, **answers: dict) -> str:
+        try:
+            self.holding(**answers)
+        except self.module.Stop as error:
+            return str(error)
+        except Exception as error:  # noqa: BLE001 - anything but a Stop is the failure under test
+            self.fail(f"not a clean Stop: {error!r}")
+        self.fail("no Stop: the worktree would be removed")
+
+    def jobs(self, *rows: object) -> dict:
+        return {"code": 0, "stdout": json.dumps({"jobs": list(rows)})}
+
+    def test_absent_or_missing_mux_job_lets_finish_remove_the_worktree(self) -> None:
+        self.assertIsNone(self.holding(installed=False))  # no mux-job on PATH: no job can run here
+        self.assertIsNone(self.holding())  # both backends' tools missing (exit 127)
+        self.assertIsNone(self.holding(herdr=self.jobs({"name": "old", "state": "done", "cwd": str(self.tree)},
+                                                       {"name": "far", "state": "running", "cwd": str(self.base)})))
+
+    def test_a_running_job_inside_the_worktree_holds_it(self) -> None:
+        held = self.holding(rex=self.jobs({"name": "build", "state": "running", "cwd": str(self.tree / "src")}))
+        self.assertEqual(held, f"mux-job build (rex, running in {self.tree / 'src'}; stop it with MUX_BACKEND=rex "
+                               "mux-job stop build, or wait for it)")
+
+    def test_a_failing_or_garbage_status_keeps_the_worktree(self) -> None:
+        kept = "the worktree was kept: rerun finish once mux-job status answers"
+        for answer, said in (({"code": 1, "stdout": "", "stderr": "server down"}, "herdr: server down"),
+                             ({"code": 2, "stdout": ""}, "herdr: exit 2"),
+                             ({"code": 0, "stdout": "not json"}, "herdr: not json"),
+                             ({"code": 0, "stdout": "[]"}, "herdr: []"),
+                             (self.jobs("junk"), "herdr: "),
+                             (self.jobs({"name": "ok", "state": "done", "cwd": "/x"}, ["junk"]), "herdr: ")):
+            message = self.stopped(herdr=answer)
+            self.assertIn(f"cannot tell whether a mux-job uses {self.tree} (mux-job status, {said}", message)
+            self.assertIn(kept, message)
 
 
 class RemoteSupervisorTests(unittest.TestCase):

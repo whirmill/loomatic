@@ -53,7 +53,7 @@ def replace_file(path: Path, data: str | bytes, *, fsync: bool = True, mode: int
     A reader in another process (laneguard, forge-task, git-ff-default, lane
     status, lane-heavy status) sees the old content or the new, never part of one; a write that fails leaves
     the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
-    record glob (*.lane, *.mirror, *.json) matches it, and the lane engine's prune_state removes one a killed
+    record glob (*.lane, *.forward, *.json) matches it, and the lane engine's prune_state removes one a killed
     writer left. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to
     keep atomic replacement without paying for a disk flush. `mode`: the file's (write_private: 0600).
     """
@@ -443,28 +443,27 @@ def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
 
 
 def lane_state_dir(env: Mapping[str, str] | None = None) -> Path:
-    """The lane engine's state directory, ${XDG_STATE_HOME:-~/.local/state}/lane: records, mirrors, markers and
+    """The lane engine's state directory, ${XDG_STATE_HOME:-~/.local/state}/lane: records, pointers, markers and
     lane directories. Every reader in the mux component uses this; the copies installed on their own
     (git-ff-default, forge-task's lanes.py, safe-run) mirror the same literal."""
     return state_home(env) / "lane"
 
 
 def lane_of_pane(env: Mapping[str, str]) -> str | None:
-    """The lane whose record here (a local lane's start record, or the mirror of one started elsewhere, in
-    lane_state_dir) names the pane in env (HERDR_PANE_ID, REX_BLOCK); None for none.
+    """The lane whose start record here (in lane_state_dir) names the pane in env (HERDR_PANE_ID, REX_BLOCK); None for none.
     No multiplexer call: a pane ID that names a lane's pane only ever marks its caller as that lane."""
     panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
     if not panes:
         return None
     state = lane_state_dir(env)
     try:
-        paths = sorted(state.glob("*.lane")) + sorted(state.glob("*.mirror"))
+        paths = sorted(state.glob("*.lane"))
     except OSError:
         return None
     for path in paths:
         data = read_json(path)
-        if data is None or (path.suffix == ".lane" and data.get("machine")):
-            continue  # unreadable, or a remote lane's start record (its pane lives on another machine)
+        if data is None or data.get("machine"):
+            continue  # unreadable, or a lane mirrored to another machine before #220 (its pane lives there)
         if data.get("pane_id") in panes:
             return path.stem
     return None

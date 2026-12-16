@@ -33,11 +33,11 @@ The fake rex's event stream can hang without a line (FAKE_REX_EVENTS_HANG) or en
 for the other multiplexer, for lanes driven across backends by their records.
 A lane on a Rex host (`lane start --machine box2`): the fake rex keeps a second state file for the host
 `box2` (`-S box2`, or any rex run there through the fake ssh), whose terminals run with the host's own
-XDG_STATE_HOME; `-S` anything else, or FAKE_REX_HOST_DOWN, is rex's exit 4. The fake ssh and zsh run
-`lane remote` here as the host (its state directory, FAKE_ON_PEER), as tools/mux/tests/lane/test_lane_machines.py
-does for a Herdr machine, and can be down (FAKE_SSH_DOWN, exit 255).
+XDG_STATE_HOME; `-S` anything else, or FAKE_REX_HOST_DOWN, is rex's exit 4. The fake ssh and zsh
+(tools/mux/tests/fakes/fake_forwarding.py) run the forwarded `lane` here as the host (its state directory,
+FAKE_ON_PEER), and can be down (FAKE_SSH_DOWN, exit 255).
 The fakes are tools/mux/tests/fakes/fake_mux_fixtures.py's. This file holds the base (LaneRexTestCase) and the start tests; the
-other test_lane_rex_*.py files hold the rest (dialogs, wait, status, close, remote, send, lock, notice,
+other test_lane_rex_*.py files hold the rest (dialogs, wait, status, close, send, lock, notice,
 stream, runner). No live Rex, Herdr or agent is touched.
 """
 from __future__ import annotations

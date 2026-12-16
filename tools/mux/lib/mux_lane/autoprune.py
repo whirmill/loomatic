@@ -1,7 +1,7 @@
 """Automatic `prune` of released lane directories: at most once a day, in the background, after a release.
 
-`close` (after it released a lane, a close-on-done included) and a lane's machine (after a guarded
-`close-mirror` released a mirror) call trigger(). On those paths it only reads the opt-out and one stamp's
+`close` (after it released a lane, a close-on-done included; a close forwarded here too) calls trigger(). On that
+path it only reads the opt-out and one stamp's
 mtime; when a run is due it starts a detached child (through a /bin/sh that exits at once) and returns: no
 recursive scan, no lock held, no wait for the run. The child takes a nonblocking lock, checks the stamp again, touches it (an attempt counts, so a
 failing run is not retried on every close) and removes exactly what `lane prune` would: the same

@@ -200,7 +200,9 @@ class LazyImportTests(unittest.TestCase):
     # Modules a wait or watch runs in: no import statement inside any of their functions.
     LOOP_MODULES = ("sending.py", "waiting.py", "watching.py", "following.py", "engine.py")
     # Wait loops and signal handlers (and what a handler calls) in other modules, by qualified name.
-    GUARDED = {"remote_ops.py": ("remote_watch", "remote_watch.stop", "remote_lanes", "remote_lanes.stop"),
+    GUARDED = {"forwarding.py": ("call", "call.read_out", "call.read_err", "forward_wait", "fan_out_watch",
+                                 "fan_out_watch.one"),
+               "forwarded.py": ("watch_stdin", "watch_stdin.follow"),
                "processes.py": ("stopped_message", "wake")}
     # What `--help` may load of the engine; the others wait for their command.
     HELP_MODULES = {"mux_lane", "mux_lane.backend", "mux_lane.cli", "mux_lane.config", "mux_lane.ctx",
@@ -254,11 +256,11 @@ class LazyImportTests(unittest.TestCase):
 
     def test_a_wait_or_watch_loads_every_module_its_lazy_imports_name(self) -> None:
         # Imports elsewhere in a function (import cycles, start-only paths) are cache hits in a wait or watch:
-        # sending, watching and remote_ops (a remote watch) load every module those name, before any loop.
+        # sending, watching and forwarded (a wait forwarded here) load every module those name, before any loop.
         script = (
             "import ast, importlib, json, pathlib, sys\n"
             "sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
-            "for name in ('sending', 'watching', 'remote_ops'):\n"
+            "for name in ('sending', 'watching', 'forwarded'):\n"
             "    importlib.import_module(f'mux_lane.{name}')\n"
             "missing = []\n"
             "for path in sorted(pathlib.Path(sys.argv[1], 'mux_lane').glob('*.py')):\n"

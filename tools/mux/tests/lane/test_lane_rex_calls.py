@@ -86,8 +86,6 @@ class RexCallsTest(unittest.TestCase):
         self.addCleanup(os.close, write)
         self.addCleanup(os.close, saved)
         self.addCleanup(os.dup2, saved, 0)
-        machine, self.ctx.MACHINE = self.ctx.MACHINE, None
-        self.addCleanup(setattr, self.ctx, "MACHINE", machine)
         self.assertEqual(self.ctx.CURRENT, [])
 
     def calls(self) -> list[dict]:
@@ -95,9 +93,6 @@ class RexCallsTest(unittest.TestCase):
 
     def mode(self, mode: str) -> None:
         os.environ["FAKE_REX_MODE"] = mode
-
-    def on_host(self) -> None:
-        self.ctx.MACHINE = {"label": "box2", "target": "me@box2"}
 
     # argv, environment and stdio ------------------------------------------------------------------
 
@@ -121,16 +116,6 @@ class RexCallsTest(unittest.TestCase):
                            "session:01"),
                           (["--autostart=false", "whoami", "--json"], "block:01-caller", "session:01"),
                           (["--autostart=false", "ls", "--json"], "block:01-caller", "session:01")])
-
-    def test_a_lane_on_a_rex_host_routes_its_calls_there_unless_local(self) -> None:
-        self.on_host()
-        self.rex.rex_run("block", "call", "-b", "block:02-lane", "capture")
-        self.rex.rex_run("hosts", "--json", local=True)
-        self.assertEqual([call["argv"] for call in self.calls()],
-                         [["--autostart=false", "-S", "box2", f"--timeout={self.rex.HOST_TIMEOUT_S:g}s", "block",
-                           "call", "-b", "block:02-lane", "capture"],
-                          ["--autostart=false", "hosts", "--json"]])
-        self.assertIsNone(self.calls()[0]["REX_BLOCK"])
 
     def test_rex_json_reads_an_object_and_names_output_that_is_not_json(self) -> None:
         for out, expected in (('{"a": 1}', {"a": 1}), ("", {}), ("[1]", {})):
@@ -160,14 +145,10 @@ class RexCallsTest(unittest.TestCase):
         self.mode(f"exit:1:{long}\n")
         self.assertEqual(self.failure("capture", "-b", "block:09"), (f"rex capture -b failed ({long[:200]})", 1,
                                                                      long[:200]))
-        # Exit 4 is an unreachable host only on a route; on this machine's server it is its first line, as any.
+        # Exit 4 on this machine's server is its first line, as any (no host route since #220).
         self.mode("exit:4:error: connection refused\n")
         self.assertEqual(self.failure("ls", "--json"), ("rex ls --json failed (error: connection refused)", 4,
                                                         "error: connection refused"))
-        self.on_host()
-        self.assertEqual(self.failure("block", "inspect", "block:09", "--json"),
-                         ("rex block inspect on box2 failed (rex_host_unreachable: error: connection refused)", 4,
-                          "rex_host_unreachable"))
         self.assertEqual(self.ctx.CURRENT, [])
 
     def test_a_call_past_its_bound_is_killed_reaped_and_unresponsive(self) -> None:
@@ -219,25 +200,18 @@ class RexCallsTest(unittest.TestCase):
     # the event stream -----------------------------------------------------------------------------
 
     def test_the_event_stream_runs_through_the_client(self) -> None:
-        for host in (False, True):
-            with self.subTest(host=host):
-                self.log.unlink(missing_ok=True)
-                route = []
-                if host:
-                    self.on_host()
-                    route = ["-S", "box2", f"--timeout={self.rex.HOST_TIMEOUT_S:g}s"]
-                with self.rex.RexStream(["block:02-lane"]) as stream:
-                    self.assertEqual(self.ctx.CURRENT, [stream.proc])
-                    proc = stream.proc
-                    assert proc is not None
-                events = next(call for call in self.calls() if "events" in call["argv"])
-                self.assertEqual(events["argv"], ["--autostart=false", *route, "events", "--all", "--json"])
-                self.assertEqual((events["REX_BLOCK"], events["REX_SESSION"]), ("block:01-caller", "session:01"))
-                self.assertTrue(events["stdin_null"])
-                self.assertTrue(events["stderr_null"])
-                self.assertFalse(events["term_blocked"], "the stream's child gets the caller's signal mask back")
-                self.assertEqual(self.ctx.CURRENT, [])
-                self.assertIsNotNone(proc.poll())
+        with self.rex.RexStream(["block:02-lane"]) as stream:
+            self.assertEqual(self.ctx.CURRENT, [stream.proc])
+            proc = stream.proc
+            assert proc is not None
+        events = next(call for call in self.calls() if "events" in call["argv"])
+        self.assertEqual(events["argv"], ["--autostart=false", "events", "--all", "--json"])
+        self.assertEqual((events["REX_BLOCK"], events["REX_SESSION"]), ("block:01-caller", "session:01"))
+        self.assertTrue(events["stdin_null"])
+        self.assertTrue(events["stderr_null"])
+        self.assertFalse(events["term_blocked"], "the stream's child gets the caller's signal mask back")
+        self.assertEqual(self.ctx.CURRENT, [])
+        self.assertIsNotNone(proc.poll())
 
     def test_an_event_stream_that_cannot_start_is_unavailable(self) -> None:
         def fds() -> set[str]:

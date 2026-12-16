@@ -53,8 +53,8 @@ project, cwd, command, time held), the commands waiting for one in queue order
 CPU use (below), the setup lane
 budget (about cores / 1.5 lanes while lanes install and typecheck) and the live
 count `lane start` holds against it (--json: "live"): this machine's live lanes
-(starts in flight included), their distinct live coordinators and the lanes
-mirrored here from other machines, on Rex and Herdr alike. It only
+(starts in flight included; a lane another machine started here counts as
+one) and their distinct live coordinators, on Rex and Herdr alike. It only
 observes: it takes no lock, removes nothing and does not run Spotlight checks
 (use `doctor` for Spotlight). A slot is busy while the heavy process its record
 names lives; a record or a waiting marker left by a process killed before its
@@ -804,7 +804,7 @@ def doctor(paths: list[str]) -> int:
 
 
 def live_count() -> dict | None:
-    """This machine's live lanes, their live coordinators and the lanes mirrored here (mux_lane.admission, what
+    """This machine's live lanes and their live coordinators (mux_lane.admission, what
     `lane start` counts against the lane budget); None when the lane engine is not beside this file."""
     try:
         from mux_lane.admission import report_fields
@@ -871,9 +871,9 @@ def status(as_json: bool) -> int:
         print(f"lane budget: {budget_note}")
     counted = report.get("live")
     if isinstance(counted, dict):
-        total = counted["lanes"] + counted["coordinators"] + counted["mirrors"]
-        print(f"live: {counted['lanes']} lane(s) + {counted['coordinators']} coordinator(s) + {counted['mirrors']} "
-              f"mirrored lane(s) = {total} against the lane budget {report['lane_budget']} (what lane start counts)")
+        total = counted["lanes"] + counted["coordinators"]
+        print(f"live: {counted['lanes']} lane(s) + {counted['coordinators']} coordinator(s) = {total} against the "
+              f"lane budget {report['lane_budget']} (what lane start counts)")
     else:
         print("live: not counted (the lane engine is unavailable here; a multiplexer that cannot be asked counts "
               "no live pane)")

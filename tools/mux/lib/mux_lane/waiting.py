@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import os
 import time
 from pathlib import Path
@@ -15,16 +14,15 @@ from .backend import current
 from .checkpoints import checkpoint_message, checkpoint_news, checkpoint_spec, checkpoint_text
 from .closing import cascade, close_lane
 from .config import (
-    DONE_LINE, FILE_POLL_MS, IDLE_GRACE_S, KNOWN_SETTLED, REMOTE_WATCH_SLACK_S, RESUME_MS, SETTLE_MS, SETTLED_UNTIL,
+    DONE_LINE, FILE_POLL_MS, IDLE_GRACE_S, KNOWN_SETTLED, RESUME_MS, SETTLE_MS, SETTLED_UNTIL,
 )
 from .engine import ONCE, Tracker, Verdict, reported_of, save_reported
 from .errors import LaneError
 from .events import EventsUnavailable
 from .following import follow_events
 from .kinds import Outcome, Submitted
-from .remote import remote
 from .results import lane_result, result_step
-from .state import digest, log, rearm_command, replace_file, save_checkpoints, sent_marker, state_path
+from .state import digest, log, rearm_command, save_checkpoints, sent_marker, state_path
 from .texts import DIALOG_RULE, READ_RESULT, tool_words
 
 # A send marker's `submitted` that shows the prompt was taken.
@@ -109,17 +107,10 @@ def file_wait(lane: str, path: Path | None, marker: dict, timeout: int,
 
     Without a file, until the lane settles (idle, done or blocked). Either way a checkpoint
     newer than the marker's baseline ends it ("checkpoint", its details).
-    A lane on another machine runs this there (`lane remote watch`); `alive` then tells
-    whether the coordinator's SSH session is still open.
+    A lane on another machine runs this there, in its own forwarded wait (forwarded.py); `alive`, when given,
+    tells whether the waiter is still there.
     """
     ctx.REPORTED = None
-    if ctx.MACHINE:
-        answer = remote("watch", "--lane", lane, *(["--file", str(path)] if path else []),
-                        "--marker", json.dumps(marker), "--timeout-ms", str(timeout),
-                        timeout=timeout / 1000 + REMOTE_WATCH_SLACK_S)
-        if isinstance(answer.get("reported"), list):  # an answer that is an error carries none
-            ctx.REPORTED = [str(kind) for kind in answer["reported"]]
-        return answer.get("state"), answer.get("error") or (None if answer.get("state") else "no answer")
     deadline = time.monotonic() + timeout / 1000
     mux = current()
     if mux.events_unavailable() is None:
@@ -165,12 +156,11 @@ def finished(lane: str, path: Path, marker: dict, note: str, close_on_done: bool
              reported: set[str] | None = None, *, snapshot: dict | None, seen: dict | None = None) -> str:
     """The result line is there: let the lane finish its turn, then report (and close).
 
-    `seen`: the caller's lane_result answer, not asked again. A remote lane's file is read there once, with
-    its text, for the line and the local copy (no second `remote result`)."""
-    if seen is None or (ctx.MACHINE and seen.get("text") is None):
-        seen = lane_result(path, marker, text=bool(ctx.MACHINE))
+    `seen`: the caller's lane_result answer, not asked again."""
+    if seen is None:
+        seen = lane_result(path, marker)
     line = seen["line"] or "RESULT:"
-    ctx.SEEN.append((lane, path, dict(ctx.MACHINE) if ctx.MACHINE else None))
+    ctx.SEEN.append((lane, path, None))
     state, error = wait_state(lane, SETTLED_UNTIL, SETTLE_MS)
     if close_on_done and state == "unknown":
         # No report and nothing on its screen: it may still work. A close needs a known settled state (#159).
@@ -183,27 +173,19 @@ def finished(lane: str, path: Path, marker: dict, note: str, close_on_done: bool
                  f"{ctx.TOOL} close {lane} --wait.")
     else:
         after = f" The lane state is unknown ({error})."
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
-    message = f"{mux_label()} lane {lane}: {path}{where} ends with {line[:160]!r}.{after}{note} {result_step(lane, line, close_on_done)}"
+    message = f"{mux_label()} lane {lane}: {path} ends with {line[:160]!r}.{after}{note} {result_step(lane, line, close_on_done)}"
     counts, texts, copy = None, None, None
     if spec := marker.get("checkpoints"):  # recorded since the send, but the result came first
         with contextlib.suppress(LaneError):
-            news = remote("checkpoints", "--marker", json.dumps(spec), timeout=60) if ctx.MACHINE else checkpoint_news(spec)
+            news = checkpoint_news(spec)
             if news.get("texts"):
                 texts = list(news["texts"])
                 message += f" Checkpoints since the send: {checkpoint_text(texts)}."
                 counts = {**spec, "log": news.get("log", 0), "lines": news.get("lines", 0)}
-    if ctx.MACHINE:  # the file stays on the lane's machine: keep a copy where the coordinator reads
-        with contextlib.suppress(OSError):
-            text = seen.get("text")
-            if text is not None:
-                copy = state_path(lane, ".result.md")
-                replace_file(copy, text)
-                message += f" Local copy: {copy}."
-    sha = None if ctx.MACHINE else digest(path)
+    sha = digest(path)
     delivered_state = state or ("working" if error == "timeout" else None)
     tell(lane, "result", marker, line=line, sha256=sha, file=str(path), state=state, texts=texts,
-         copy=str(copy) if copy else None, machine=ctx.MACHINE["label"] if ctx.MACHINE else None,
+         copy=str(copy) if copy else None,
          checkpoints=counts, reported=reported,
          delivered={"line": line, "sha256": sha, "state": delivered_state, "file": str(path)})
     if close_on_done:
@@ -230,11 +212,10 @@ def wait_message(lane: str, minutes: float, note: str = "", until_file: Path | N
     try:
         return lane_wait_message(lane, minutes, note, until_file, close_on_done, checkpoints, snapshot=snapshot)
     except LaneError as error:
-        ended(lane, "unreachable" if ctx.MACHINE else "error", detail=str(error))
+        ended(lane, "error", detail=str(error))
         rearm = rearm_command(lane, until_file)
         return (f"{mux_label()} lane {lane}: {error}.{note} The lane itself was not touched and may still work: "
-                f"check {ctx.MACHINE['label'] if ctx.MACHINE else mux_label()} "
-                f"({server_status_command(ctx.MACHINE['label'] if ctx.MACHINE else None)}), then re-arm with {rearm}.")
+                f"check {mux_label()} ({server_status_command(None)}), then re-arm with {rearm}.")
 
 
 def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | None, close_on_done: bool,
@@ -265,8 +246,7 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
         marker.pop("idle_reported", None)
     reported = None
     if error in (None, "timeout"):
-        # A remote lane is always watched there, so its laneguard sees the wait as armed.
-        if until_file or spec or ctx.MACHINE:
+        if until_file or spec:
             state, error = file_wait(lane, until_file, marker, timeout)
             if ctx.REPORTED is not None:
                 # The outcome this wait reports once is saved with the event, once its coordinator has it.
@@ -324,8 +304,8 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
     if error == "coordinator_gone":
         return f"{mux_label()} lane {lane}: the waiting coordinator went away.{note}"
     if error and error.startswith(current().unresponsive):
-        server = server_status_command(ctx.MACHINE["label"] if ctx.MACHINE else None)
-        return (f"{mux_label()} lane {lane}: {mux_label()}{' on ' + ctx.MACHINE['label'] if ctx.MACHINE else ''} did not "
+        server = server_status_command(None)
+        return (f"{mux_label()} lane {lane}: {mux_label()} did not "
                 f"answer in time ({current().unresponsive}).{note} The lane itself was not touched and may still work: "
                 f"check the server ({server}), then re-arm with {rearm}.")
     if error == "pane_gone":
