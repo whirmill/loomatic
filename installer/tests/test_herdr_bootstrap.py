@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import os
 import subprocess
@@ -16,9 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import bytecode_snapshot
-import retired_paths
 from bootstrap import BootstrapApp, load_manifest
-from history_fixtures import former_blob
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
@@ -98,61 +95,6 @@ class HerdrBootstrapTests(unittest.TestCase):
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             for name, body in protected.items():
                 self.assertEqual((root / name).read_bytes(), body)
-
-    def test_sync_retires_the_former_guard_shim_only_on_an_exact_copy(self) -> None:
-        """~/.local/lib/herdr/lane_authority.py, the shim that ran the moved lane guard, is retired by fingerprint
-        (installer/legacy/retired-paths.json): an exact copy goes into the backup, an edited one stays and is reported."""
-        shim = former_blob(REPO, "f85c04e", "herdr/lib/lane_authority.py")
-        relative = ".local/lib/herdr/lane_authority.py"
-        self.assertEqual(retired_paths.load(REPO)["herdr"][f"~/{relative}"], hashlib.sha256(shim).hexdigest())
-        self.assertNotIn(f"~/{relative}", MANIFEST["components"]["herdr"]["targets"])
-        edited = shim + b"# local edit\n"
-        for body, retired in ((shim, True), (edited, False)):
-            with tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                target = home / relative
-                target.parent.mkdir(parents=True)
-                target.write_bytes(body)
-                app = self.app(home)
-                output = io.StringIO()
-                with patch.object(app.runner, "run"), contextlib.redirect_stdout(output):
-                    app.apply_install(components=["herdr"], dependencies=[], skip_dependency_install=True,
-                                      deps_only=False)
-                self.assertEqual(target.exists(), not retired, body == shim)
-                if retired:
-                    self.assertEqual((app.backup_dir / relative).read_bytes(), shim)
-                    self.assertIn(f"Retiring fingerprint-matched path {target}", output.getvalue())
-                else:
-                    self.assertEqual(target.read_bytes(), edited)
-                    self.assertIn(f"Preserving modified retired path {target}", output.getvalue())
-
-    def test_mux_sync_retires_the_former_rex_lane_guard_only_on_an_exact_copy(self) -> None:
-        """~/.local/lib/mux/mux_rex/lane_guard.py, the retired Rex lane guard (#141), sits inside the mux_rex sync
-        root, which never removes a file the checkout dropped: it is retired by fingerprint before the sync."""
-        guard = former_blob(REPO, "cef40c1", "mux/lib/mux_rex/lane_guard.py")
-        relative = ".local/lib/mux/mux_rex/lane_guard.py"
-        self.assertIn(hashlib.sha256(guard).hexdigest(), retired_paths.load(REPO)["mux"][f"~/{relative}"])
-        self.assertFalse((REPO / "tools/mux/lib/mux_rex/lane_guard.py").exists())
-        edited = guard + b"# local edit\n"
-        for body, retired in ((guard, True), (edited, False)):
-            with tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                target = home / relative
-                target.parent.mkdir(parents=True)
-                target.write_bytes(body)
-                app = self.app(home)
-                output = io.StringIO()
-                with patch.object(app.runner, "run"), contextlib.redirect_stdout(output):
-                    app.apply_install(components=["mux"], dependencies=[], skip_dependency_install=True,
-                                      deps_only=False)
-                self.assertTrue((home / ".local/lib/mux/mux_rex/lane.py").is_file())
-                self.assertEqual(target.exists(), not retired, body == guard)
-                if retired:
-                    self.assertEqual((app.backup_dir / relative).read_bytes(), guard)
-                    self.assertIn(f"Retiring fingerprint-matched path {target}", output.getvalue())
-                else:
-                    self.assertEqual(target.read_bytes(), edited)
-                    self.assertIn(f"Preserving modified retired path {target}", output.getvalue())
 
     def test_lane_runs_the_installed_mux_engine(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -14,7 +14,7 @@ from pi_config import (
     load_settings as load_pi_settings,
     merge_api_keys as merge_pi_api_keys, merge_ask_user_question as merge_pi_ask_user,
     merge_models as merge_pi_models, merge_settings as merge_pi_settings,
-    merge_web_access as merge_pi_web_access, package_identity, retired_settings, source_roots as pi_source_roots,
+    merge_web_access as merge_pi_web_access, source_roots as pi_source_roots,
 )
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
@@ -115,43 +115,6 @@ class PiMixin:
             if source.startswith("npm:"):
                 self.runner.run([*env, str(pi), "install", source], cwd=self.home if self.home.exists() else None)
         self.install_local_pi_dependencies()
-        self.remove_retired_pi_npm_copies(str(pi), node)
-
-    def remove_retired_pi_npm_copies(self, pi: str, node: Path) -> None:
-        """Uninstall the npm copy of a retired package (installer/legacy/pi/retired-settings.toml) with `pi remove`.
-
-        Pi never removes an npm package that left settings. Only the exact formerly managed version goes,
-        and only while settings reference that package in no form (a kept entry keeps its copy). Settings
-        no longer list it, so `pi remove` reports no matching package and exits 1 after the npm uninstall:
-        the directory, not the exit code, says whether it went.
-        """
-        agent = self.home / ".pi/agent"
-        retired = retired_settings(self.repo_root / "installer/legacy/pi/retired-settings.toml")
-        current = load_pi_settings(agent / "settings.json") if (agent / "settings.json").is_file() else {}
-        referenced = {package_identity(item if isinstance(item, str) else str(item.get("source", "")))
-                      for item in current.get("packages", [])}
-        for source in retired.packages:
-            if not isinstance(source, str) or not source.startswith("npm:"):
-                continue
-            identity = package_identity(source)
-            name, version = identity.removeprefix("npm:"), source[len(identity) + 1:]
-            installed = agent / "npm/node_modules" / name
-            if not version or not (installed / "package.json").is_file():
-                continue
-            if identity in referenced:
-                self.runner.log(f"Keeping {installed}: settings still list {identity}")
-                continue
-            try:
-                found = json.loads((installed / "package.json").read_text()).get("version")
-            except (OSError, ValueError):
-                found = None
-            if found != version:
-                self.runner.log(f"Keeping {installed}: version {found}, not the retired {version}")
-                continue
-            self.runner.run(["env", f"PATH={self.node_path_env(node)}", f"PI_CODING_AGENT_DIR={agent}", pi, "remove",
-                             source], check=False, cwd=self.home if self.home.exists() else None)
-            if not self.runner.dry_run and installed.exists():
-                self.runner.log(f"Warning: pi remove {source} left {installed}; it stays inert (Pi loads only listed packages)")
 
     def local_pi_lockfiles(self) -> list[tuple[str, Path]]:
         """Local packages of the Pi baseline that ship a package-lock.json, with that lockfile."""

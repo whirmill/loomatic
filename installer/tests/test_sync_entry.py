@@ -137,16 +137,14 @@ def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, obje
     return record
 
 
-# The files that may still name the removed stubs (#171 review): the docs' history of their retirement, the frozen hook
-# lines earlier installs wrote (fixtures the first sync must replace) and the migration tests' fallback for a checkout
-# older than installer/sync.py. Anything else is a live reference: a command that no longer exists.
+# The files that may still name the removed stubs (#171 review): the docs' history of their retirement and the frozen
+# hook lines earlier installs wrote (fixtures the first sync must replace). Anything else is a live reference: a command
+# that no longer exists.
 RETIRED_STUB = re.compile(r"scripts/(bootstrap|render_contracts)\.py")
 STUB_HISTORY = {
     "docs/bootstrap.md": "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
     "installer/tests/hook_fixtures.py": "",
     "installer/tests/test_python_hygiene.py": "",
-    "installer/tests/test_pi_core_migration.py": "",
-    "installer/tests/test_pi_packages_migration.py": "",
     "installer/tests/test_sync_entry.py": "",
     "tests/repo/compare_staged_homes.py": "",
 }

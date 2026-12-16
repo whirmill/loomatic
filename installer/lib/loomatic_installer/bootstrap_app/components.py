@@ -15,7 +15,6 @@ from pi_config import (
     pi_source_roots,
 )
 from render_contracts import PROFILE, home_profile
-import retired_paths
 import herdr_agents
 import rex_agents
 import skill_selection
@@ -24,15 +23,6 @@ from .core import CUSTOM_KINDS, CustomKind, HERDR_PLUGINS, expand_user_path
 
 
 class ComponentsMixin:
-    def retire_fingerprinted_paths(self, component: str) -> None:
-        # Only an exact formerly managed copy is retired; edited ones stay.
-        exact, modified = retired_paths.split(self.repo_root, self.home, component)
-        for path in modified:
-            self.runner.log(f"Preserving modified retired path {path}; review and remove it manually")
-        for path in exact:
-            self.runner.log(f"Retiring fingerprint-matched path {path} into bootstrap backup")
-            self.backup_path(path)
-
     def retire_unselected_skills(self, component: str) -> None:
         """Retire the harness's exact managed copy of an optional shared skill whose component is not installed
         (skills/selection.toml); an edited copy stays and is reported. Codex retires its own the same way (its receipt)."""
@@ -188,7 +178,6 @@ class ComponentsMixin:
 
     def sync_component_files(self, name: str) -> None:
         config = self.components[name]
-        self.retire_fingerprinted_paths(name)
         if name in skill_selection.TARGETS:
             self.retire_unselected_skills(name)
         if name == "git":

@@ -79,13 +79,11 @@ def cli_problems(home: Path, pinned: str, found: str | None, version_output: str
 
 
 def hook_problems(home: Path, installed: dict) -> list[str]:
-    """Managed hook groups missing or different; retired groups still present. Group order is not checked."""
+    """Managed hook groups missing or different. Group order is not checked."""
     managed = antigravity_config.managed_hooks(home)
     problems = [f"hook group {name} is missing" for name in managed if name not in installed]
     problems += [f"hook group {name} differs from the managed one" for name, group in managed.items()
                  if name in installed and installed[name] != group]
-    problems += [f"retired hook group {name} is still installed" for name in antigravity_config.RETIRED_GROUPS
-                 if name in installed]
     return problems
 
 

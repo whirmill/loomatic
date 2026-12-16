@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""The ssh component ships a neutral SSH baseline: no SSH agent is forced on any host, no ~/.ssh/config.macos is
-seeded any more, and the copy earlier installs seeded is retired only while it is unmodified."""
+"""The ssh component ships a neutral SSH baseline: no SSH agent is forced on any host, and no ~/.ssh/config.macos is
+seeded any more (a copy earlier installs seeded is removed by hand: docs/cleanup.md)."""
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import os
 import shutil
@@ -13,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import retired_paths
 from bootstrap import BootstrapApp, load_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
@@ -21,11 +19,6 @@ from bootstrap_platforms.macos import MacOSPlatform
 REPO = Path(__file__).resolve().parents[2]
 
 TEMPLATE = "ssh/.ssh/config.macos.example"  # the macOS template earlier installs copied (Linux got an empty file)
-EMPTY = hashlib.sha256(b"").hexdigest()
-# SHA-256 of every revision the template had, by the commit that wrote it, read from the full history before it
-# was squashed: frozen literals, so the retired-paths list stays proven in a clone without that history.
-SEEDED = {"b1acd01fffdea446a540a19e06188d8092709d45": "c76ea01e4c270b369ae290c96e084fc0f3efa0e4c7aeee2ca74d09a4939e2cf3"}
-
 
 def active_lines(path: Path) -> list[str]:
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
@@ -35,7 +28,7 @@ def active_lines(path: Path) -> list[str]:
 class SshBootstrapTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        # Resolved: macOS temporary directories sit behind the /var link, which fingerprint retirement refuses.
+        # Resolved: macOS temporary directories sit behind the /var link.
         self.home = Path(self._tmp.name).resolve() / "home"
         self.home.mkdir()
 
@@ -87,37 +80,6 @@ class SshBootstrapTests(unittest.TestCase):
                 self.assertNotIn("identityagent", values)
                 self.assertEqual(values.get("hostname"), host)
 
-    def test_seeded_copies_are_retired_and_an_edited_one_stays(self) -> None:
-        for platform in (MacOSPlatform(), LinuxPlatform()):
-            with self.subTest(platform=platform.key):
-                shutil.rmtree(self.home)
-                (self.home / ".ssh").mkdir(parents=True)
-                seeded = self.home / ".ssh/config.macos"
-                seeded.write_bytes(b"")
-                app, _ = self.install(platform)
-                self.assertFalse(seeded.exists(), "the seeded copy was not retired")
-                self.assertEqual((app.backup_dir / ".ssh/config.macos").read_bytes(), b"")
-        shutil.rmtree(self.home)
-        (self.home / ".ssh").mkdir(parents=True)
-        edited = b"Host extra\n  User me\n"
-        (self.home / ".ssh/config.macos").write_bytes(edited)
-        _, output = self.install(MacOSPlatform())
-        self.assertEqual((self.home / ".ssh/config.macos").read_bytes(), edited)
-        self.assertIn(f"Preserving modified retired path {self.home / '.ssh/config.macos'}", output)
-
-    def test_every_seeded_revision_is_fingerprinted(self) -> None:
-        listed = set(retired_paths.load(REPO)["ssh"]["~/.ssh/config.macos"])
-        self.assertIn(EMPTY, listed)
-        self.assertLessEqual(set(SEEDED.values()), listed)  # the frozen digests: proven with or without history
-        # Where the template's history is in the clone, each revision's blob is one of the frozen digests.
-        log = subprocess.run(["git", "log", "--format=%H", "--", TEMPLATE], cwd=REPO, capture_output=True, text=True)
-        revisions = [line for line in log.stdout.split() if line]
-        digests = {}
-        for revision in revisions if log.returncode == 0 else []:
-            shown = subprocess.run(["git", "show", f"{revision}:{TEMPLATE}"], cwd=REPO, capture_output=True)
-            if shown.returncode == 0:  # the deleting commit has no blob
-                digests[revision] = hashlib.sha256(shown.stdout).hexdigest()
-        self.assertLessEqual(set(digests.values()), set(SEEDED.values()), digests)
 
 
 if __name__ == "__main__":

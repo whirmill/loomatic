@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Retired hook scripts leave the harness settings: the foreground advice (mux/lib/foreground_advice.py, #159) and the
-lane authority guard (#167), as Claude Code's and Codex's syncs remove them (harness_config.drop_hook_matching, the
-merger's managed entries rule); the guard's always-allow stub answers the sessions started before the sync.
+"""The merger's managed entries rule (harness_config.drop_hook_matching), and the retired lane authority guard's
+always-allow stub, which answers the sessions started before the sync that dropped the guard's hook (#167).
 
-Each test drives a real sync plan (claude_config.plan, orchestration_config.plan) over a temporary home: the managed
-invocations of the retired script go, in every form a sync wrote, unrelated hooks, matchers, keys and order stay,
-emptied groups and events go, and an invocation the user edited stays and is reported."""
+The rule runs over the hooks object of Claude Code's settings.json or Codex's hooks.json in a temporary home, on the
+hook commands of two scripts as the last syncs that managed them wrote them (the foreground advice, #159, and the lane
+authority guard): frozen fixtures of a managed hook, whatever script it runs. The managed invocations of the script go,
+in every form a sync wrote, unrelated hooks, matchers, keys and order stay, emptied groups and events go, and an
+invocation the user edited stays and is reported. Since stage 8c (#171) no sync drops a retired script's hook any more
+(docs/cleanup.md); the rule keeps replacing the earlier forms of the current managed hooks."""
 from __future__ import annotations
 
 import contextlib
@@ -19,10 +21,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import claude_config
 import hook_fixtures
-import orchestration_config
-from harness_config import HOOK_PYTHON, RETIRED_HOOK_SCRIPTS
+from harness_config import HOOK_PYTHON, drop_hook_matching
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,12 +36,9 @@ FOREGROUND_ADVICE = (
     "printf '%s' \"$p\" | \"$py\" -I '/HOME/.local/lib/mux/foreground_advice.py' @HARNESS@ 2>/dev/null; exit 0")
 
 
-def advice(home: Path, harness: str, *, former_link: bool = False) -> dict:
-    """The managed hook entry of the foreground advice for `home`; `former_link`: as a sync before the hooks'
-    interpreter moved wrote it (the former link path)."""
+def advice(home: Path, harness: str) -> dict:
+    """The managed hook entry of the foreground advice for `home`."""
     command = FOREGROUND_ADVICE.replace("@HARNESS@", harness)
-    if former_link:
-        command = command.replace("/HOME/.local/lib/loomatic/python3", "/HOME/.local/lib/dotfiles/python3")
     return {"type": "command", "command": command.replace("/HOME", str(home)), "timeout": 5}
 
 
@@ -51,42 +48,34 @@ FIRST = {"type": "command", "command": "local-first", "timeout": 3}
 LAST = {"type": "command", "command": "local-last"}
 
 
-class RetiredHookTests(unittest.TestCase):
+# The scripts whose managed invocations the rule removes in these tests (home-relative).
+SCRIPTS = (".local/lib/mux/foreground_advice.py", hook_fixtures.LANE_GUARD)
+
+
+class ManagedEntriesRuleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name).resolve()
-        patch = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""})
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def synced(self, harness: str, hooks: dict) -> tuple[dict, str]:
-        """The hooks object sync would write for `hooks` (Claude Code's settings.json or Codex's hooks.json), and
-        what the plan printed on stderr."""
-        if harness == "claude":
-            path, plan = self.home / ".claude/settings.json", lambda: claude_config.plan(ROOT, self.home)
-        else:
-            path, plan = self.home / orchestration_config.CODEX_HOOKS, lambda: orchestration_config.plan(ROOT, self.home)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"hooks": hooks}))
+        """`hooks` (Claude Code's settings.json or Codex's hooks.json hooks object) without the managed invocations
+        of SCRIPTS, and what the rule printed on stderr."""
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            writes = [write for write in plan() if write.path == path]
-        written = json.loads(writes[0].content) if writes else json.loads(path.read_text())
-        return written["hooks"], err.getvalue()
+            kept = drop_hook_matching(hooks, *(self.home / script for script in SCRIPTS), home=self.home,
+                                      label=f"{harness} hooks")
+        return kept, err.getvalue()
 
     @staticmethod
     def local_groups(groups: list[dict]) -> list[dict]:
-        """`groups` without the groups the sync manages (the notifier's, the lane session's)."""
-        managed = ("mux_notify.py", "lane_session.py")
-        return [group for group in groups
-                if not any(name in hook.get("command", "") for hook in group["hooks"] for name in managed)]
+        return groups
 
     def test_every_managed_form_of_the_retired_script_goes(self) -> None:
         for harness in ("claude", "codex"):
             with self.subTest(harness=harness):
                 groups = [LOCAL_BEFORE, {"matcher": "^Bash$", "hooks": [advice(self.home, harness)]}, LOCAL_AFTER,
-                          {"matcher": "^Bash$", "hooks": [advice(self.home, harness, former_link=True)]}]
+                          {"matcher": "^Bash$", "hooks": [advice(self.home, harness)]}]
                 hooks, err = self.synced(harness, {"PreToolUse": groups})
                 self.assertNotIn("foreground_advice", json.dumps(hooks))
                 self.assertEqual(self.local_groups(hooks["PreToolUse"]), [LOCAL_BEFORE, LOCAL_AFTER])
@@ -108,7 +97,7 @@ class RetiredHookTests(unittest.TestCase):
         for harness in ("claude", "codex"):
             with self.subTest(harness=harness):
                 hooks, _ = self.synced(harness, {"PostToolUse": [{"matcher": "^Bash$", "hooks": [advice(self.home, harness)]},
-                                                                 {"hooks": [advice(self.home, harness, former_link=True)]}],
+                                                                 {"hooks": [advice(self.home, harness)]}],
                                                  "Stop": [{"hooks": [LAST]}]})
                 self.assertNotIn("PostToolUse", hooks)
                 self.assertEqual(hooks["Stop"], [{"hooks": [LAST]}])
@@ -130,7 +119,7 @@ class RetiredHookTests(unittest.TestCase):
                     self.assertNotIn("tee", line)  # the event and the script, never the command
 
     def test_another_absolute_interpreter_is_an_edited_invocation(self) -> None:
-        """Only the interpreter links of the hook's own home (HOOK_PYTHON, FORMER_HOOK_PYTHON under it) make a managed
+        """Only the interpreter link of the hook's own home (HOOK_PYTHON under it) makes a managed
         invocation: a quoted interpreter elsewhere that merely ends like one is the user's edit, kept and reported,
         for each retired script (the foreground advice, the lane guard) alike."""
         elsewhere = "/opt/.local/lib/loomatic/python3"
@@ -156,8 +145,8 @@ GUARD_STUB = ROOT / "tools/mux/lib/lane_authority.py"
 
 
 class RetiredLaneGuardTests(unittest.TestCase):
-    """The lane authority guard retired (#167): sync drops its hook in every form a sync wrote, and the always-allow
-    stub installed at its path answers the sessions started before the sync, which still run that hook."""
+    """The lane authority guard retired (#167): the rule drops its hook in every form a sync wrote, and the
+    always-allow stub installed at its path answers the sessions started before the sync, which still run that hook."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -167,9 +156,6 @@ class RetiredLaneGuardTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_the_guards_hook_script_is_retired(self) -> None:
-        self.assertIn(hook_fixtures.LANE_GUARD, RETIRED_HOOK_SCRIPTS)
-
     def test_every_form_a_sync_wrote_of_the_guards_hook_goes(self) -> None:
         for harness in ("claude", "codex"):
             with self.subTest(harness=harness):
@@ -178,9 +164,10 @@ class RetiredLaneGuardTests(unittest.TestCase):
                             *hook_fixtures.earlier_commands(self.home, last["hooks"][0]["command"])]
                 self.assertGreater(len(commands), 3)
                 guards = [{**last, "hooks": [{**last["hooks"][0], "command": command}]} for command in commands]
-                hooks, err = RetiredHookTests.synced(self, harness, {"PreToolUse": [LOCAL_BEFORE, *guards, LOCAL_AFTER]})
+                hooks, err = ManagedEntriesRuleTests.synced(self, harness,
+                                                            {"PreToolUse": [LOCAL_BEFORE, *guards, LOCAL_AFTER]})
                 self.assertNotIn("lane_authority", json.dumps(hooks))
-                self.assertEqual(RetiredHookTests.local_groups(hooks["PreToolUse"]), [LOCAL_BEFORE, LOCAL_AFTER])
+                self.assertEqual(hooks["PreToolUse"], [LOCAL_BEFORE, LOCAL_AFTER])
                 self.assertNotIn("lane_authority", err)
 
     def install_stub(self) -> None:

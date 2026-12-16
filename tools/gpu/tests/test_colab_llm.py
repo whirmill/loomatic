@@ -134,8 +134,6 @@ class ColabTests(unittest.TestCase):
         self.assertTrue((self.home / ".config/colab-llm/profiles.json").exists())
         loomatic = self.home / ".local/state/loomatic"
         self.assertTrue((loomatic / "colab-llm.installed").exists())
-        self.assertFalse((loomatic / "colab-qwen.installed").exists(), "the former marker is retired")
-        self.assertEqual(list((loomatic / "backups").glob("*/.local/state/loomatic/colab-qwen.installed")).__len__(), 1)
 
     def test_the_move_refuses_both_names_a_live_job_and_a_dry_run_moves_nothing(self) -> None:
         former = self.former_install()

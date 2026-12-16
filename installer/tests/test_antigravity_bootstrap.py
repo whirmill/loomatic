@@ -17,8 +17,7 @@ import antigravity_config
 import check_antigravity_runtime
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
-from harness_config import FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing
-from hook_fixtures import dual_lane_command, legacy_hook_command
+from harness_config import HOOK_PYTHON, hook_python_missing
 from render_contracts import render
 
 REPO = Path(__file__).resolve().parents[2]
@@ -43,9 +42,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
         hooks.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"model": "Gemini 3.1 Pro (High)", "colorScheme": "dark",
                                         "permissions": {"deny": ["command(sudo)"]}}))
-        # dotfiles-yolo: the group of the removed YOLO mode, dropped on sync.
-        hooks.write_text(json.dumps({**HERDR, antigravity_config.ENGRAM_GROUP: {"SessionStart": []},
-                                     "dotfiles-yolo": {"Stop": [{"type": "command", "command": "true"}]}}))
+        hooks.write_text(json.dumps({**HERDR, antigravity_config.ENGRAM_GROUP: {"SessionStart": []}}))
         return settings, hooks
 
     def test_default_component_baseline_and_exact_whitelist(self) -> None:
@@ -72,81 +69,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
         with_discord = antigravity_config.source_files(REPO, Path("/temporary/home"), {"discord"})
         self.assertIn(Path("/temporary/home/.gemini/config/skills/discord/SKILL.md"),
                       [target for _, target in with_discord])
-
-    def test_groups_written_on_the_former_interpreter_link_are_replaced_in_place(self) -> None:
-        # Groups are keyed by name: a sync before the hooks' interpreter moved left each managed group running
-        # the former link; the next sync replaces the group, never adds a second one.
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            hooks = home / antigravity_config.HOOKS
-            hooks.parent.mkdir(parents=True)
-            managed = antigravity_config.managed_hooks(home)
-
-            def legacy(node):
-                if isinstance(node, dict):
-                    return {key: legacy_hook_command(home, dual_lane_command(value)) if key == "command" else legacy(value)
-                            for key, value in node.items()}
-                return [legacy(item) for item in node] if isinstance(node, list) else node
-            before = {**HERDR, **legacy(managed)}
-            self.assertIn(str(home / FORMER_HOOK_PYTHON), json.dumps(before))
-            hooks.write_text(json.dumps(before))
-            self.install(self.app(home))
-            groups = json.loads(hooks.read_text())
-            self.assertEqual(groups, {**HERDR, **managed})
-            self.assertNotIn(str(home / FORMER_HOOK_PYTHON), hooks.read_text())
-
-    def test_groups_under_their_former_dotfiles_names_are_retired_not_doubled(self) -> None:
-        """Review of PR #160 (PR-A2, Family 7): the groups are named loomatic-*; a sync before the rename left
-        them as dotfiles-* (their commands testing DOTFILES_LANE alone, on either interpreter link). Sync drops the
-        former names (RETIRED_GROUPS) and writes the new ones once, so no hook runs twice; drift names a leftover.
-        The lane authority guard's group, under either name, is retired (#167): it goes too. Mutation caught: a
-        former name missing from RETIRED_GROUPS."""
-        from hook_fixtures import former_lane_command, lane_guard_command
-        former = {"loomatic-engram": "dotfiles-engram", "loomatic-root-only": "dotfiles-root-only",
-                  "loomatic-root-notify": "dotfiles-root-notify", "loomatic-lane-session": "dotfiles-lane-session"}
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            managed = antigravity_config.managed_hooks(home)
-            self.assertEqual(set(managed), set(former))
-            self.assertTrue(set(former.values()) <= set(antigravity_config.RETIRED_GROUPS))
-            # The retired guard's group as the last sync before its retirement wrote it.
-            guard = {"PreToolUse": [{"matcher": "run_command", "hooks": [
-                {"type": "command", "command": lane_guard_command(home, "agy"), "timeout": 15}]}]}
-            self.assertTrue({"loomatic-lane-authority", "dotfiles-lane-authority"}
-                            <= set(antigravity_config.RETIRED_GROUPS))
-
-            def old(node, form):
-                if isinstance(node, dict):
-                    return {key: form(value) if key == "command" else old(value, form) for key, value in node.items()}
-                return [old(item, form) for item in node] if isinstance(node, list) else node
-            for label, form in (("before the rename", lambda command: former_lane_command(dual_lane_command(command))),
-                                ("before the link moved",
-                                 lambda command: legacy_hook_command(home, dual_lane_command(command)))):
-                with self.subTest(form=label):
-                    hooks = home / antigravity_config.HOOKS
-                    hooks.parent.mkdir(parents=True, exist_ok=True)
-                    before = {**HERDR, **{former[name]: old(group, form) for name, group in managed.items()},
-                              "dotfiles-lane-authority": old(guard, form)}
-                    self.assertIn("${DOTFILES_LANE:-}", json.dumps(before))
-                    self.assertNotIn("${LOOMATIC_LANE", json.dumps(before))
-                    before["loomatic-lane-authority"] = guard
-                    hooks.write_text(json.dumps(before))
-                    self.assertIn("retired hook group dotfiles-lane-authority is still installed",
-                                  check_antigravity_runtime.hook_problems(home, before))
-                    for _ in range(2):
-                        self.install(self.app(home))
-                        self.assertEqual(json.loads(hooks.read_text()), {**HERDR, **managed})
-                    self.assertEqual(check_antigravity_runtime.hook_problems(home, json.loads(hooks.read_text())), [])
-            # During the rename the groups already had their loomatic-* names, their commands testing either lane
-            # name: replaced in place by name, never doubled.
-            hooks = home / antigravity_config.HOOKS
-            during = {**HERDR, **{name: old(group, dual_lane_command) for name, group in managed.items()}}
-            self.assertIn("${LOOMATIC_LANE:-${DOTFILES_LANE:-}}", json.dumps(during))
-            hooks.write_text(json.dumps(during))
-            for _ in range(2):
-                self.install(self.app(home))
-                self.assertEqual(json.loads(hooks.read_text()), {**HERDR, **managed})
-            self.assertNotIn("DOTFILES_LANE", hooks.read_text())
 
     def test_fresh_repeat_and_local_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -200,37 +122,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertEqual(antigravity_config.plan(REPO, home), [])
             self.install(self.app(home))
             self.assertEqual(before, {path: path.stat().st_mtime_ns for path in home.rglob("*") if path.is_file()})
-
-    def test_retired_settings_drop_only_formerly_managed_values(self) -> None:
-        retired = ((("oldTips",), (False,)), (("oldFlag",), (True,)), (("oldMode",), ("former",)))
-        current = {"oldTips": False, "oldFlag": 1, "oldMode": "mine", "colorScheme": "dark"}
-        merged = antigravity_config.merge_settings(current, BASELINE, retired)
-        self.assertNotIn("oldTips", merged)  # the exact former value goes
-        # A changed value (1 where true was managed, or another string) and unrelated keys stay.
-        self.assertEqual(merged, {**BASELINE, "oldFlag": 1, "oldMode": "mine", "colorScheme": "dark"})
-        self.assertEqual(antigravity_config.merge_settings(merged, BASELINE, retired), merged)
-        with self.assertRaisesRegex(ValueError, "both managed and retired"):
-            antigravity_config.merge_settings(current, BASELINE, ((("model",), (BASELINE["model"],)),))
-        declared = antigravity_config.retired_settings(REPO / antigravity_config.RETIRED_SETTINGS)
-        antigravity_config.merge_settings({}, BASELINE, declared)  # the declared list never clashes
-        with tempfile.TemporaryDirectory() as raw:
-            data = Path(raw) / "retired.toml"
-            data.write_text('[[keys]]\npath = ["oldTips"]\nvalues = [false, true]\n')
-            self.assertEqual(antigravity_config.retired_settings(data), ((("oldTips",), (False, True)),))
-            for bad in ("", 'keys = []\nallow = []\n', 'keys = [{path = ["x"], values = []}]\n'):
-                data.write_text(bad)
-                with self.assertRaises(ValueError):
-                    antigravity_config.retired_settings(data)
-            # Through a real sync: the former value goes, a changed one survives a later sync.
-            home = Path(raw, "home").resolve()
-            settings, _ = self.seed(home)
-            settings.write_text(json.dumps({"oldTips": False, "colorScheme": "dark"}))
-            with patch.object(antigravity_config, "retired_settings", return_value=((("oldTips",), (False,)),)):
-                self.install(self.app(home))
-                self.assertEqual(json.loads(settings.read_text()), {**BASELINE, "colorScheme": "dark"})
-                settings.write_text(json.dumps({**BASELINE, "oldTips": True}))
-                self.install(self.app(home))
-                self.assertTrue(json.loads(settings.read_text())["oldTips"])
 
     def test_dry_run_and_invalid_json_write_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -294,11 +185,10 @@ class AntigravityBootstrapTests(unittest.TestCase):
             managed = antigravity_config.managed_hooks(home)
             reordered = {name: installed[name] for name in reversed(list(installed))}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, reordered), [])
-            # Drift: a changed group, a retired group, a missing group, a missing and an edited skill file.
-            changed = {**installed, antigravity_config.NOTIFY_GROUP: {"PreToolUse": []}, "dotfiles-yolo": {}}
+            # Drift: a changed group, a missing group, a missing and an edited skill file.
+            changed = {**installed, antigravity_config.NOTIFY_GROUP: {"PreToolUse": []}}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, changed),
-                             [f"hook group {antigravity_config.NOTIFY_GROUP} differs from the managed one",
-                              "retired hook group dotfiles-yolo is still installed"])
+                             [f"hook group {antigravity_config.NOTIFY_GROUP} differs from the managed one"])
             missing = {name: group for name, group in installed.items() if name != antigravity_config.ENGRAM_GROUP}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, missing),
                              [f"hook group {antigravity_config.ENGRAM_GROUP} is missing"])
