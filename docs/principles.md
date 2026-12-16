@@ -298,10 +298,27 @@ without anyone noticing: a review done by a weaker model is not the review you a
 A Pi fallback must name a subscription provider (`google-ai-ultra` or `openai-codex`); any other Pi provider is
 pay-per-use and refused. `start` takes the fallback only when the primary's login check gives a positive
 "not logged in" answer (never a missing CLI, a timeout, a crash or a network error), when an unexpired quota
-marker names the primary, or when you pass `--fallback`. Quota markers come only from a harness's structured
-quota error (Pi's own error, which Rex receives as the program status) or from `lane quota mark` by hand,
-never from pane text. Every switch prints a `FALLBACK:` line and is recorded with its reason. A running lane is
-never moved: a lane that hit its quota stops, and restarting it on the fallback is the coordinator's step.
+marker names the primary, or when you pass `--fallback`; a fallback with its own unexpired marker is skipped
+too, and the start stops. Quota markers come only from the very error that failed a lane, matched against that
+harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
+line at the bottom of its screen (`config.ERROR_LINE`), which must start with the harness's glyph (agy's `⚠`,
+Codex's `■`, Claude's `⎿`), so never the lane's prose or the indented lines of its tools' output; or from
+`lane quota mark` by hand. How each text was verified is written beside it in `quota.DETECTORS`: agy's banner,
+OpenRouter's 402 and Pi's Google AI Ultra allowance on a captured live sample, Pi's other texts from its installed
+source, Codex's and Claude's only from the strings in their installed binaries (no live screen of theirs was
+captured, so the glyph before them is the one `ERROR_LINE` already anchors their errors to). One known residual,
+which you accepted: Claude Code shows a tool result's first line after the same `⎿` as its banner, so a tool whose
+first output line is exactly Claude's usage-limit text, on the last lines of a settled screen, sets a marker. Its
+bound: that screen already makes the lane FAILED without any marker, and the marker only moves the next
+`lane start --role` on that route to the fallback you declared, with a `FALLBACK:` line naming it; the remedy is
+`lane quota clear claude`. A test names it as the known residual, so a change to it is a deliberate one. A marker holds
+until the reset time the message gives (at most 35 days), else for its class: a usage window 5 h, a monthly
+allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
+`lane quota` shows each marker's source and the exact line. (Until issue #221 markers never came from the screen;
+you decided to allow its error line, since a false marker only moves a start to a route you declared, and says
+so.) Every switch prints a `FALLBACK:` line and is recorded with its reason. A running lane is never moved: a lane
+that hit its quota stops, it closes without `--force` (a FAILED lane is settled), and restarting it on the
+fallback is the coordinator's step.
 
 **Rejected.** A list of alternative routes per role, a fallback of a fallback, a fallback on a pay-per-use Pi
 provider, and any automatic switch of a running lane. Enabling paid usage to get past a quota wall.
@@ -337,9 +354,13 @@ rent GPUs. They are not default components and spend money only when you start t
   reported, root-only values reapplied last and any non-billing key refused
   (`installer/lib/loomatic_installer/billing_config.py`; `installer/tests/test_billing_overrides.py`).
 - `tools/mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
-  takes the fallback and prints `FALLBACK:`; `tools/mux/lib/mux_lane/quota.py` writes markers only from `lane wait`
-  and `lane watch` on a structured quota error. `tools/mux/tests/lane/test_lane_fallback.py` covers the table's
-  refusals, the logged-out answers, the markers and that `--resume` never switches.
+  takes the fallback and prints `FALLBACK:` (and skips a marked fallback); `tools/mux/lib/mux_lane/quota.py` writes
+  markers only from `lane wait` and `lane watch`, on a quota error of the failed lane's own harness
+  (`quota.DETECTORS`: Pi's structured error on Rex, the screen error line that failed the lane).
+  `tools/mux/tests/lane/test_lane_fallback.py` covers the table's refusals, the logged-out answers, the markers
+  and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
+  Claude lane's prose and tool output setting none (and the known residual), the holds per class,
+  `lane quota mark`'s flags, the skipped fallback and a FAILED lane's wait and close on Herdr and Rex.
 - [Routing](orchestration-routing.md#provider-or-model-failure-stop-and-ask): the stop-and-ask procedure for
   every failure the declared fallback does not cover.
 - The bootstrap and the test gate never log in, buy usage or run paid prompts or model inference

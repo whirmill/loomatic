@@ -23,9 +23,11 @@ SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish"))
 # a Codex error line (■), Claude's "API Error", its usage-limit, login and model banners, and Antigravity's
 # warning-signed quota refusal ("⚠ Individual quota reached. ... Resets in ..."; on Herdr agy's turn still reads
 # done, only Rex's root record says error). A lane's own words or its tools' output (403 Forbidden,
-# "Error: ECONNREFUSED") never match.
-# quota.structured relies on it: a failed lane's detail it matches is pane text, never a quota marker,
-# so a Pi error text added here would stop Rex's structured Pi error of that text from setting one.
+# "Error: ECONNREFUSED") never match, except Claude's texts below, whose ⎿ is optional here: a line of a Claude
+# lane that starts with one of them makes it FAILED, but sets a quota marker only after its ⎿ (quota.DETECTORS).
+# quota.source_of relies on it: a failed lane's detail it matches is a screen line, classified only by its
+# harness's screen banners (quota.DETECTORS), so a Pi error text added here would stop Rex's structured Pi error
+# of that text from setting a marker.
 ERROR_LINE = re.compile(
     r"^(?:■\s*\S"
     r"|⚠\ufe0f?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b"
