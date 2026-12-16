@@ -6,6 +6,8 @@ import math
 import time
 from collections.abc import Callable
 
+from mux_provider import EventStream
+
 from .api import lane_look, mirror_route
 from .backend import named, using
 from .config import CHECKPOINT_BACKSTOP_S, FILE_BACKSTOP_S, REMOTE_BACKSTOP_S
@@ -28,12 +30,12 @@ class Held:
     def __init__(self, waker: Waker | None = None) -> None:
         self.waker = waker
         self.unwoken_tick: float | None = None  # the tick while the stream cannot be woken (Herdr's), else the call's
-        self.stream = None
+        self.stream: EventStream | None = None
         self.backend: str | None = None
         self.panes: list[str] | None = None
         self.opened = 0  # streams subscribed (a watch across sends: 1)
 
-    def get(self, mux, panes: list[str]) -> tuple[object, bool]:
+    def get(self, mux, panes: list[str]) -> tuple[EventStream, bool]:
         """(the stream about `panes`, whether it is new: the states are read once more after subscribing)."""
         if self.stream is not None and self.backend == mux.name:
             if panes == self.panes:
@@ -43,12 +45,12 @@ class Held:
                 self.panes = panes
                 return self.stream, False
         self.close()
-        self.stream = mux.events(panes)
+        self.stream = stream = mux.events(panes)
         self.backend, self.panes = mux.name, panes
         self.opened += 1
-        if self.waker is not None and hasattr(self.stream, "wake_on"):
-            self.stream.wake_on(self.waker)
-        return self.stream, True
+        if self.waker is not None and hasattr(stream, "wake_on"):
+            stream.wake_on(self.waker)
+        return stream, True
 
     def wakes(self) -> bool:
         """The held stream ends a wait when the waker is set (else the follower bounds its waits by its tick)."""

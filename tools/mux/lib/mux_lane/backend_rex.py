@@ -285,6 +285,8 @@ class RexStream(rex_provider.RexStream):
             raise provider_error(f"rex events: {error}", EVENTS_UNAVAILABLE) from None
         super().__init__(blocks, rex, provider_error, route=tuple(host_route()), running=CURRENT,
                          probe=lambda: rex_run("whoami", "--json", timeout=10, binary=binary))
+
+
 class LaneClient(client.Client):
     """The Rex provider's client on the lane's transport (rex_run): the lane's route (`-S HOST` for a lane on a Rex
     host), ctx.CURRENT, the lane's bound and its errors (RexError, with rex's status), for the provider primitives
