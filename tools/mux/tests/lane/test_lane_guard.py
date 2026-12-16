@@ -17,8 +17,10 @@ from pathlib import Path
 import pytest
 
 from fake_provider import FakePane, FakeProvider
+from mux_herdr.provider import HerdrProvider
 from mux_lane import guard
 from mux_provider import ProviderError
+from mux_rex.provider import RexProvider
 
 
 class Scene:
@@ -373,15 +375,19 @@ def test_internal_errors_in_the_coordinator_check_are_silent(scene: Scene, monke
 @pytest.mark.parametrize("name", ["herdr", "rex"])
 def test_a_gone_service_pane_goes_to_mux_service_closed_for_the_provider(
         scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    """Each provider's own service records; `mux-service closed` with MUX_BACKEND naming the provider, its CLI first on
-    PATH (the service tool calls it from there). On Rex that command exits 69 naming the gap (mux-service's suite)."""
+    """Each provider's own service records, the pane under the provider's own key (id_keys' first: Herdr's pane_id,
+    Rex's block_id); `mux-service closed` with MUX_BACKEND naming the provider, its CLI first on PATH (the service tool
+    calls it from there). On Rex that command exits 69 naming the gap (mux-service's suite)."""
+    provider = {"herdr": HerdrProvider, "rex": RexProvider}[name]
     monkeypatch.setattr(scene.provider, "name", name)
+    monkeypatch.setattr(scene.provider, "id_keys", provider.id_keys)
     monkeypatch.setattr(scene.provider, "child_env", lambda: {"CLI": str(scene.base / "cli-bin/mux-cli")})
     records = scene.services if name == "herdr" else scene.state / "mux-service/rex"
     records.mkdir(parents=True, exist_ok=True)
-    (records / "tunnel.json").write_text(json.dumps({"pane_id": "w1:p6", "token": "generation"}))
+    (records / "tunnel.json").write_text(json.dumps({provider.id_keys[0]: "w1:p6", "token": "generation"}))
     if name == "rex":
         (scene.services / "tunnel.json").unlink()  # Herdr's records are not Rex's
+        (records / "other.json").write_text(json.dumps({"pane_id": "w1:p6", "token": "not-rex"}))  # not Rex's key
     called = f"closed w1:p6 --name tunnel --token generation MUX_BACKEND={name} PATH={scene.base / 'cli-bin'}"
     for kind in ("pane.exited", "pane.closed", "pane_closed"):
         scene.log.unlink(missing_ok=True)
@@ -401,9 +407,11 @@ def test_a_deliberately_stopped_or_gone_service_and_other_panes_are_not_passed_o
         scene.fire("w1:p6", kind="pane.exited")
         assert scene.services_called() == []
     scene.fire("w1:p4", kind="pane.closed")  # a lane, not a service
-    scene.fire("w1:p6", "blocked")  # other events do not reach it
     assert scene.services_called() == []
-    record.write_text(json.dumps({"pane_id": "w1:p6"}))
+    record.write_text(json.dumps({"pane_id": "w1:p6"}))  # a live service again: only its pane's end reaches it
+    for status in ("blocked", "idle", "done", "working"):
+        scene.fire("w1:p6", status)
+    assert scene.services_called() == []
     monkeypatch.setenv("LANE_GUARD_SERVICE_BIN", "/nonexistent")
     monkeypatch.setenv("HOME", str(scene.base))
     monkeypatch.setenv("PATH", "/nonexistent")

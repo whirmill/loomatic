@@ -12,7 +12,6 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -60,7 +59,6 @@ class Hook:
                     "FAKE_LOG": str(self.log), "XDG_STATE_HOME": str(base / "state"), "FAKE_LABEL": "",
                     "FAKE_AGENTS": str(self.agents), "LANE_GUARD_SETTLE_S": "0", "LANE_BIN": str(base / "missing"),
                     "LANE_GUARD_SERVICE_BIN": str(base / "mux-service")}
-        self.sleepers: list[subprocess.Popen[bytes]] = []
 
     def fire(self, pane: str, status: str = "", kind: str = "pane_agent_status_changed", prefix: str = "herdr notification",
              plugin: Path = PLUGIN / "laneguard.py", **env: str) -> list[str]:
@@ -73,14 +71,8 @@ class Hook:
 
 
 @pytest.fixture
-def hook(tmp_path: Path) -> Iterator[Hook]:
-    made = Hook(tmp_path)
-    try:
-        yield made
-    finally:
-        for sleeper in made.sleepers:
-            sleeper.kill()
-            sleeper.wait()
+def hook(tmp_path: Path) -> Hook:
+    return Hook(tmp_path)
 
 
 def test_the_plugin_keeps_its_id_events_launcher_and_one_installed_root() -> None:

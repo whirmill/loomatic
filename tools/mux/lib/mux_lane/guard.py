@@ -336,9 +336,10 @@ class Guard:
         if seam is None or not seam.records:
             return  # a provider with no services
         directory = mux_shared.state_home().joinpath(*seam.records)
+        key = self.provider.id_keys[0]  # the provider's own key for a pane (Herdr's pane_id, Rex's block_id)
         for path in sorted(directory.glob("*.json")):
             data = mux_shared.read_json(path)
-            if (isinstance(data, dict) and data.get("pane_id") == pane_id
+            if (isinstance(data, dict) and data.get(key) == pane_id
                     and not (data.get("stopped_at") or data.get("gone_at"))):
                 break
         else:
