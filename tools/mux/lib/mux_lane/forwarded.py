@@ -343,6 +343,8 @@ def forwarded_route(args, envelope: Envelope) -> None:
     elif isinstance(route.get("fallback_from"), dict):  # a coordinator from before the route chains (#221)
         from .results import route_of
         args.route_taken = route_of({"fallback": route["fallback_from"]})
+    from .forwarding import brief_fields
+    args.keep_brief = brief_fields(route.get("brief")) or None  # `lane reroute`'s brief, for the new record here
     if args.role is not None:
         explicit = tuple(str(item) for item in route.get("explicit") or [])
         # Fails closed: only a coordinator that says the role had a table route makes it a routed one (a listed

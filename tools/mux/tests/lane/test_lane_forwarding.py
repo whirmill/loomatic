@@ -1340,6 +1340,49 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertIn("The previous lane fix-x stopped on its route's quota or credit limit", prompts[-1])
         self.assertIn("run `git status` first", prompts[-1])
 
+    def test_a_rerouted_lane_there_keeps_its_brief_there_for_send_brief_and_a_second_reroute(self) -> None:
+        # #221 review: the restart's record there carries the brief (the start envelope), not only the pointer here.
+        self.tables(chain("claude claude-a", "pi openai-codex/gpt-x", "pi openai-codex/gpt-y"), PEER_ROUTES)
+        started = self.role_start()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        task = self.base / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        briefed = self.run_tool("brief", "fix-x", "--task", str(task), "--writes", "src", "--branch", "feat/x")
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        there = self.peer_record()
+
+        def fail(key: str, line: str) -> None:  # the failed outcome a forwarded wait brings back here
+            events = self.lanes / "fix-x.events"
+            seq = max(json.loads(row)["seq"] for row in events.read_text().splitlines())
+            with events.open("a") as handle:
+                handle.write(json.dumps({"seq": seq + 1, "t": time.time(), "ev": "failed", "line": line,
+                                         "quota": {"key": key, "class": "window"}}) + "\n")
+
+        fail("claude/claude-a", "⎿ Usage limit reached")
+        done = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        record = self.peer_record()
+        self.assertEqual((record["kind"], record["model"], record["route"]["index"]), ("pi", "openai-codex/gpt-x", 2))
+        self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
+                         (there["brief"], there["brief_result"], True))
+        # `send --brief` runs there, on that record.
+        resent = self.run_tool("send", "fix-x", "--brief", "--no-wait")
+        self.assertEqual(resent.returncode, 0, resent.stdout + resent.stderr)
+        prompts = [line for line in self.peer_calls() if "agent prompt fix-x" in line]
+        self.assertIn(f"Read and follow {there['brief']}.", prompts[-1])
+        # A second reroute walks on to route 3, each earlier entry skipped for its own reason, and keeps the brief.
+        fail("pi/openai-codex/gpt-x", "credits exhausted")
+        again = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        [line] = [line for line in again.stdout.splitlines() if line.startswith("FALLBACK")]
+        self.assertIn("-> route 3/3 pi / openai-codex/gpt-y: skipped claude / claude-a (lane reroute: fix-x failed on "
+                      "route 1: claude/claude-a: ⎿ Usage limit reached); pi / openai-codex/gpt-x (lane reroute: fix-x "
+                      "failed on route 2: pi/openai-codex/gpt-x: credits exhausted)", line)
+        record = self.peer_record()
+        self.assertEqual((record["model"], record["route"]["index"]), ("openai-codex/gpt-y", 3))
+        self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
+                         (there["brief"], there["brief_result"], True))
+
     def test_a_listed_metered_entry_reached_over_machine_is_billed_there(self) -> None:
         # #221 with stage 12: the walk runs here, the entry it reaches is forwarded as a tuple and box2's billing
         # validates it. Not listed there: refused there, the start stops (fail closed), nothing made.

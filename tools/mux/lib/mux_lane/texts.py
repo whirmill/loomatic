@@ -319,14 +319,17 @@ in a worktree keeps it from another writer.""",
 on its role's next route; nothing does it by itself (a failed wait or watch names this
 command). It needs the lane's last outcome since its start to be a recorded quota or
 credit failure (`history` shows it as QUOTA), else --reason TEXT, and a lane started with
---role. It never moves a running lane: a working one is refused, and so is one `close`
-refuses. It closes the lane (a FAILED lane is settled: no --force), starts the same name
+--role; it is refused before anything is closed when every entry after the failed one has
+a quota marker. It never moves a running lane: a working one is refused, and so is one
+`close` refuses. It closes the lane (a FAILED lane is settled: no --force), starts the same name
 with the same --role, --cwd, --wt-branch and --machine, walking the role's chain from the
 entry after the one it failed on (FALLBACK: names the skips; --route N takes entry N as it
 is), then resends its existing brief's kickoff, adding that the previous lane stopped on
 its quota and, for a writer, to run `git status` first: its worktree and branch are kept
-as they were. The send arms no wait: arm the one it prints. A lane without a brief is
-restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
+as they were. The new record keeps the brief (`send --brief` and a later reroute find it).
+The send arms no wait: arm the one it prints. A restart stopped on a startup dialog or
+sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
+names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
     "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
@@ -413,7 +416,7 @@ message gives ("Resets in 34h46m5s", "Try again in ~42 min"), within 5 min..35 d
 for its class: a usage window 5 h (LANE_QUOTA_HOURS), a monthly allowance 24 h, a key out of
 credits (402) until `quota clear`. Every entry of a chain is skipped on its own marker;
 --route N starts a marked entry anyway, with a warning. `quota` lists each marker's source
-(wait or watch, structured or screen) and the exact line. That outcome then names the
+(wait, watch, start or mark; structured or screen) and the exact line. That outcome then names the
 recovery, one command: `reroute <lane>` (`reroute --help`; none when it ran on its chain's
 last entry or its role declares one route); nothing restarts a lane by itself. A start
 whose harness comes up on its quota error before any prompt sets one too (source start)

@@ -2,12 +2,14 @@
 
 Nothing does it by itself: a failed wait or watch names this one command (quota.recovery), and the coordinator runs
 it. It needs the lane's last outcome since its start to be a recorded quota or credit failure (a `failed` event with
-its `quota`, which a wait or watch writes), or an explicit --reason. It never moves a running lane: a working one is
+its `quota`, which a wait or watch writes), or an explicit --reason, and an entry after the failed one that no
+unexpired quota marker names (all checked before anything is closed). It never moves a running lane: a working one is
 refused, and the close refuses any lane it would have to stop. Then it closes the lane (a FAILED lane is settled: no
 --force), starts the same name with the same --role, --cwd, worktree branch and machine, its role's chain walked
-from the entry after the failed one (or --route N, that entry as it is), and resends its existing brief's kickoff,
-telling a writer lane that the previous lane stopped on its quota and to run `git status` first. The send arms no
-wait: its output names the wait to arm.
+from the entry after the failed one (or --route N, that entry as it is), its brief kept in the new record (there, for
+a forwarded lane), and resends its existing brief's kickoff, telling a writer lane that the previous lane stopped on
+its quota and to run `git status` first. The send arms no wait: its output names the wait to arm. A restart stopped
+on a startup dialog or sign-in (exit 3) runs: its error names the kickoff to send once that is handled.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from .assignment import kickoff
 from .config import CLOSE_WAIT_MIN
 from .errors import LaneError
 from .results import route_of
-from .state import start_record, state_path, update_record
+from .state import start_record
 
 # The events that are a lane's outcome since its start, or start a new one (a send): the last one is its last outcome.
 OUTCOMES = frozenset({"send", "result", "failed", "settled", "quiet", "blocked", "gone"})
@@ -45,6 +47,14 @@ def writer(record: dict) -> bool:
     recorded, it started in its own worktree (--wt-branch)."""
     flag = record.get("brief_writer")
     return flag if isinstance(flag, bool) else bool(record.get("branch"))
+
+
+def earlier_whys(record: dict) -> list[str]:
+    """Why the lane's own start skipped each entry before the one it ran on (its record's `route`), in order."""
+    taken = route_of(record)
+    skipped = taken.get("skipped") if taken is not None else None
+    return [str(item.get("reason") or "") for item in skipped if isinstance(item, dict)] if isinstance(
+        skipped, list) else []
 
 
 def restart_note(name: str, why: str, writes: bool) -> str:
@@ -101,7 +111,17 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.route is None:
         start_args.walk_from = index  # 0-based: the entry after the failed one
     start_args.walk_why = f"lane reroute: {name} failed on route {index}: {why}"
-    plan(start_args)  # refused before anything is closed: no route after it, an unreadable table, a bad --route
+    start_args.walk_earlier = earlier_whys(record)
+    planned = plan(start_args)  # refused before anything is closed: no route after it, a bad table or --route
+    if planned is not None and planned.mode == "auto":  # every entry left marked: refused before the close too
+        from . import quota
+        from .starting import marker_text
+        left = [(route, quota.active(route.kind, route.model)) for route in planned.routes[planned.first:]]
+        if left and all(marker for _, marker in left):
+            raise LaneError(f"{name}: every route of role {role} after route {index} has a quota marker: "
+                            + "; ".join(f"{route.shown()} ({marker_text(marker)})" for route, marker in left)
+                            + f"; nothing was done ({ctx.TOOL} reroute {name} once one clears, or --route N starts a "
+                            "marked entry anyway)")
     # The start's own refusals, before anything is closed too: who may start lanes and how deep, a remote pause.
     from .api import start_role
     from .starting import depth_refusal
@@ -119,27 +139,45 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _, state, _ = lane_agent(name)
         if state == "working":
             raise LaneError(f"{name} is working: {ctx.TOOL} reroute never moves a running lane; nothing was done")
+    brief, result = record.get("brief"), record.get("brief_result")
+    has_brief = isinstance(brief, str) and bool(brief) and isinstance(result, str) and bool(result)
+    writes = writer(record)
+    fields = {"brief": brief, "brief_result": result, "brief_writer": writes} if has_brief else {}
+    # The new record keeps its brief (forwarded: in the start envelope, for the record there): `send --brief` and a
+    # later reroute find it, even when the start stops on a dialog (exit 3).
+    start_args.keep_brief = fields or None
     from .closing import close
-    if close(argparse.Namespace(names=[name], wait=False, force=False, timeout_min=CLOSE_WAIT_MIN, cascade=False)):
-        raise LaneError(f"{name} was not closed (above): nothing was restarted")
+    backend = ctx.BACKEND
+    try:
+        if close(argparse.Namespace(names=[name], wait=False, force=False, timeout_min=CLOSE_WAIT_MIN,
+                                    cascade=False)):
+            raise LaneError(f"{name} was not closed (above): nothing was restarted")
+    finally:
+        ctx.BACKEND = backend  # the close used the old record's backend; the start takes the launcher's
     try:
         code = start_main(start_args, parser)
     except LaneError as error:
+        new = (start_record(name) if remote is None else pointer(name)) if error.code == 3 else None
+        if new:  # it runs on the new route, stopped on a startup dialog or sign-in before any prompt: no new start
+            if fields:
+                text = kickoff({**new, **fields}) + restart_note(name, why, writes)
+                then = (f"then resend its brief with the restart note: "
+                        f"{shlex.join([ctx.TOOL, 'send', name, text, '--until-file', str(result)])}")
+            else:
+                then = f"then send its prompt again yourself ({ctx.TOOL} send {name} <its prompt>)"
+            raise LaneError(f"{name} was closed and restarted on its role's next route, but stopped before any "
+                            f"prompt: {error}. Handle that first, {then}", 3) from None
         raise LaneError(f"{name} was closed, but its restart failed: {error}. Its worktree is kept; start it again "
                         f"yourself ({shlex.join([ctx.TOOL, *argv])})", error.code) from None
     if code:
         return code
-    brief, result = record.get("brief"), record.get("brief_result")
-    if not (isinstance(brief, str) and brief and isinstance(result, str) and result):
+    if not fields:
         print(f"{name} restarted; it had no brief from {ctx.TOOL} brief: send its prompt again yourself "
               f"({ctx.TOOL} send {name} <its prompt>)", flush=True)
         return 0
-    writes = writer(record)
-    fields = {"brief": brief, "brief_result": result, "brief_writer": writes}
-    if remote is None:  # the new record keeps its brief: `send --brief` and a later reroute find it
-        update_record(state_path(name, ".lane"), lambda data: data.update(fields))
+    if remote is None:
         new = start_record(name) or {}
-    else:
+    else:  # its record there has the brief (the envelope); the pointer keeps it too, should that lane predate it
         from .forwarding import keep_brief
         keep_brief(name, fields)
         new = pointer(name) or {}

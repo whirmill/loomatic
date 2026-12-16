@@ -108,7 +108,7 @@ class RoutePlan:
     routed: bool = True  # False: no [roles.<role>] in path, the harness is the explicit flags' (EXPLICIT_ROLES)
     pinned: int = 0  # the entry (0-based) --route N or an off plan starts
     first: int = 0  # the entry (0-based) an auto plan's walk starts from (`lane reroute`: after the failed one)
-    first_why: str | None = None  # the skip recorded for each entry before `first`
+    first_whys: tuple[str, ...] = ()  # the skip recorded for each entry before `first`, in order
 
     @property
     def primary(self) -> Route:
@@ -380,8 +380,12 @@ def plan(args: argparse.Namespace, path: Path | None = None) -> RoutePlan | None
         if off or walk_from >= len(chain):
             raise LaneError(f"role {role}'s chain in {path} has no route after route {walk_from}/{len(chain)}: "
                             "nothing to walk on to (--route N starts a given entry)")
+        # Each entry before it: why the failed start skipped it (walk_earlier), then the failed one (walk_why).
+        earlier = [str(why) for why in getattr(args, "walk_earlier", None) or []][:walk_from - 1]
+        earlier += [f"not taken before route {walk_from}"] * (walk_from - 1 - len(earlier))
+        failed = str(getattr(args, "walk_why", None) or f"lane reroute after route {walk_from}")
         return RoutePlan(role, (primary, *chain[1:]), explicit, path, "auto", None, first=walk_from,
-                         first_why=str(getattr(args, "walk_why", None) or f"lane reroute after route {walk_from}"))
+                         first_whys=(*earlier, failed))
     return RoutePlan(role, (primary, *chain[1:]), explicit, path, "off" if off else "auto", off)
 
 

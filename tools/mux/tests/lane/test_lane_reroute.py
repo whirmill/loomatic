@@ -13,18 +13,22 @@ provider or user state is touched.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
+import types
 import unittest
+import unittest.mock
 
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_coordination import FAKE_WT  # noqa: E402
-from test_lane_core import LifecycleTestCase, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
 from test_lane_fallback import ALLOWANCE, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -36,6 +40,10 @@ AGY_KEY = "agy/gemini-4-neon-high"
 AGY_CODEX = ('[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n'
              '[[roles.review.routes]]\nkind = "codex"\nmodel = "gpt-6.1-sol"\n')
 TASK = "## Objective\n\nDo the thing.\n\n## Acceptance\n\nIt is done.\n"
+# Codex, Antigravity, then Codex on another model: a middle entry that rolls back.
+CODEX_AGY_CODEX = ('[[roles.review.routes]]\nkind = "codex"\nmodel = "gpt-6.1-sol"\n\n'
+                   '[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n\n'
+                   '[[roles.review.routes]]\nkind = "codex"\nmodel = "gpt-6.1-terra"\n')
 
 
 class StartupQuotaHerdrTests(LifecycleTestCase):
@@ -97,6 +105,29 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
                 self.assertFalse((self.base / f"xdg/lane/{name}.lane").exists())
                 self.assertEqual([pane["pane_id"] for pane in self.panes()], ["w1:p1"])  # no leaked pane
                 self.assertEqual([marker["key"] for marker in self.markers()], [AGY_KEY])
+
+    def test_a_rolled_back_entry_prints_no_fallback_billing_or_route_line_of_its_own(self) -> None:
+        # Entry 1 marked, entry 2 rolls back on its banner, entry 3 starts: one FALLBACK: line naming both skips and
+        # the route taken, no line for entry 2 (#221 review: it was announced before its start rolled back).
+        self.table = self.routing(CODEX_AGY_CODEX)
+        self.assertEqual(self.run_tool("quota", "mark", "codex/gpt-6.1-sol", "--hours", "1", **self.table).returncode,
+                         0)
+        result = self.start("rev-m", "--share-cwd", **self.banner())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        [line] = [line for line in result.stdout.splitlines() if line.startswith("FALLBACK")]
+        self.assertTrue(line.startswith("FALLBACK: role review: codex / gpt-6.1-sol -> route 3/3 codex / gpt-6.1-terra: "
+                                        "skipped codex / gpt-6.1-sol (quota marker codex/gpt-6.1-sol until"), line)
+        self.assertIn("; agy / gemini-4-neon-high (startup quota error: ", line)
+        self.assertNotIn("role review route 2/3", result.stdout)
+        self.assertIn("role review route 3/3: codex / gpt-6.1-terra", result.stdout)
+        # The rollback's own line comes first, then the route taken, once.
+        self.assertLess(result.stdout.index("rolled back (no pane, no record)"), result.stdout.index("FALLBACK:"))
+        self.assertEqual(self.lane_record("rev-m")["route"]["index"], 3)
+        # Pinned on entry 2, rolled back: nothing names a route taken.
+        pinned = self.start("rev-n", "--route", "2", "--share-cwd", **self.banner())
+        self.assertEqual(pinned.returncode, 1, pinned.stdout + pinned.stderr)
+        self.assertNotIn("FALLBACK", pinned.stdout)
+        self.assertNotIn("route 2/3", pinned.stdout)
 
     def test_no_entry_left_after_a_startup_quota_error_stops_naming_each(self) -> None:
         self.assertEqual(self.run_tool("quota", "mark", "codex/gpt-6.1-sol", "--hours", "1", **self.table).returncode, 0)
@@ -178,6 +209,34 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertEqual(self.lane_record("rev-r")["generation"], record["generation"])
         self.assertEqual(len(self.calls_of("pane close")), 1)
 
+    def test_a_restart_stopped_on_a_startup_dialog_keeps_its_brief_and_says_what_to_send(self) -> None:
+        before = self.briefed("rev-d", "--writes", "src", "--branch", "feat/x")
+        self.fail_on_quota("rev-d")
+        done = self.lane_cmd("reroute", "rev-d", FAKE_START="dialog")
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        self.assertIn("rev-d was closed and restarted on its role's next route, but stopped before any prompt: ",
+                      done.stderr)
+        self.assertNotIn("its restart failed", done.stderr)
+        self.assertIn("then resend its brief with the restart note: lane send rev-d ", done.stderr)
+        self.assertIn(f"--until-file {before['brief_result']}", done.stderr)
+        record = self.lane_record("rev-d")  # it runs, on the new route, with its brief
+        self.assertEqual((record["kind"], record["route"]["index"]), ("codex", 2))
+        self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
+                         (before["brief"], before["brief_result"], True))
+        self.assertEqual(self.calls_of("agent prompt rev-d"), self.calls_of("agent prompt rev-d")[:1])  # no kickoff
+
+    def test_reroute_refuses_before_the_close_when_every_route_left_is_marked(self) -> None:
+        before = self.briefed("rev-z", "--read-only")
+        self.fail_on_quota("rev-z")
+        self.assertEqual(self.lane_cmd("quota", "mark", "codex/gpt-6.1-sol", "--hours", "1").returncode, 0)
+        refused = self.lane_cmd("reroute", "rev-z")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("rev-z: every route of role review after route 1 has a quota marker: codex / gpt-6.1-sol (quota "
+                      "marker codex/gpt-6.1-sol until", refused.stderr)
+        self.assertIn("nothing was done", refused.stderr)
+        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertEqual(self.lane_record("rev-z")["generation"], before["generation"])
+
     def test_a_read_only_lane_gets_no_git_status_and_route_n_takes_that_entry(self) -> None:
         self.briefed("rev-o", "--read-only")
         self.fail_on_quota("rev-o")
@@ -216,6 +275,51 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("(lane reroute: rev-n failed on route 1: its provider said so on its screen)", forced.stdout)
         self.assertEqual(self.lane_record("rev-n")["kind"], "codex")
+
+
+class RerouteEngineTests(unittest.TestCase):
+    """`lane reroute` in process, its collaborators stubbed: what the restart inherits from the close."""
+
+    def test_the_restart_runs_on_the_launchers_backend_never_the_closed_records(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = lane_module("cli", XDG_STATE_HOME=tmp)
+            modules = {name: sys.modules[f"mux_lane.{name}"]
+                       for name in ("api", "closing", "ctx", "forwarding", "rerouting", "routing", "starting")}
+            ctx, seen = modules["ctx"], []
+
+            def close(_args: argparse.Namespace) -> int:
+                ctx.BACKEND = "rex"  # what closing.close_lane leaves behind (use_record of a Rex record)
+                return 0
+
+            def start_main(_args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+                seen.append(ctx.BACKEND)
+                return 5
+
+            record = {"pane_id": "w1:p2", "role": "review", "cwd": tmp}
+            failure = {"ev": "failed", "line": "limit", "quota": {"key": "agy/gemini-4-neon-high"}}
+            with unittest.mock.patch.object(modules["forwarding"], "checked_lane", return_value=None), \
+                    unittest.mock.patch.object(modules["rerouting"], "start_record", return_value=record), \
+                    unittest.mock.patch.object(modules["rerouting"], "quota_failure", return_value=failure), \
+                    unittest.mock.patch.object(modules["routing"], "plan",
+                                               return_value=types.SimpleNamespace(mode="pinned")), \
+                    unittest.mock.patch.object(modules["api"], "start_role", return_value=None), \
+                    unittest.mock.patch.object(modules["starting"], "depth_refusal", return_value=None), \
+                    unittest.mock.patch.object(modules["api"], "lane_agent", return_value=(None, "idle", None)), \
+                    unittest.mock.patch.object(modules["closing"], "close", close), \
+                    unittest.mock.patch.object(cli, "start_main", start_main), \
+                    unittest.mock.patch.object(ctx, "BACKEND", None):
+                code = modules["rerouting"].reroute(argparse.Namespace(lane="rev-b", route=2, reason=None),
+                                                    cli.build_parser())
+        self.assertEqual((code, seen), (5, [None]))
+
+    def test_quota_help_names_every_marker_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:  # a clean environment: no user state, no pane variables
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "XDG_STATE_HOME": tmp, "XDG_CONFIG_HOME": tmp}
+            shown = subprocess.run([sys.executable, str(TOOL), "quota", "--help"], capture_output=True, text=True,
+                                   timeout=30, env=env)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        flat = " ".join(shown.stdout.split())
+        self.assertIn("`quota` lists each marker's source (wait, watch, start or mark; structured or screen)", flat)
 
 
 class StartupQuotaRexTests(LaneRexTestCase):
@@ -265,10 +369,28 @@ class StartupQuotaRexTests(LaneRexTestCase):
         self.assertIn(f"rev-y: {AGY_KEY} came up on a quota or credit error before any prompt: rolled back (no pane, "
                       "no record)", done.stderr)
         self.assertFalse((self.lanes / "rev-y.lane").exists())
+        self.assertNotIn("FALLBACK", done.stdout)  # nothing runs on route 2: no line names it taken
         self.assertEqual(self.lane_blocks(), [])
         [marker] = self.markers()
         self.assertEqual((marker["key"], marker["source"], marker["origin"]), (AGY_KEY, "start", "screen"))
         self.assertAlmostEqual(marker["until"], time.time() + 34 * 3600 + 46 * 60 + 5, delta=120)
+
+    def test_a_metered_entry_rolled_back_at_startup_prints_no_billing_line(self) -> None:
+        # Its billing: line comes once the lane runs on it (#221 review: it came before the rollback).
+        (self.home / ".config/mux/routing.toml").write_text(
+            '[billing]\nmetered = "listed"\n[[billing.listed]]\nrole = "review"\nprovider = "openrouter-alt"\n'
+            'model = "vendor/model-a"\n\n[[roles.review.routes]]\nkind = "pi"\nmodel = "openrouter-alt/vendor/model-a"\n'
+            '\n[[roles.review.routes]]\nkind = "agy"\nmodel = "gemini-4-neon-high"\n')
+        done = self.lane("start", "rev-m", "--role", "review", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
+                         FAKE_AGENT_MODE_PI="start-error", FAKE_START_TEXT=ALLOWANCE)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("rev-m"))
+        self.assertIn("rev-m: pi/openrouter-alt/vendor/model-a came up on a quota or credit error before any prompt: "
+                      "rolled back", done.stdout)
+        self.assertNotIn("billing:", done.stdout)
+        [line] = [line for line in done.stdout.splitlines() if line.startswith("FALLBACK")]
+        self.assertIn("-> route 2/2 agy / gemini-4-neon-high: skipped pi / openrouter-alt/vendor/model-a (startup "
+                      "quota error: ", line)
+        self.assertEqual(self.record("rev-m")["kind"], "agy")
 
     def test_reroute_on_rex_restarts_a_failed_lane_on_its_next_route_with_its_brief(self) -> None:
         started = self.lane("start", "rev-p", "--role", "review", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle")

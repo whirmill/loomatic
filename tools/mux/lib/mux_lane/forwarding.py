@@ -483,6 +483,17 @@ def lane_command(lane: str, record: dict, argv: list[str], *, files: list[dict] 
 BRIEF_KEYS = ("brief", "brief_result", "brief_writer")
 
 
+def brief_fields(value: object) -> dict:
+    """The brief fields (BRIEF_KEYS) a restart carries on (`lane reroute`), well formed: the brief and its result
+    file (non-empty strings) and whether it writes (a bool, optional); {} for anything else."""
+    if not isinstance(value, dict):
+        return {}
+    brief, result, writes = value.get("brief"), value.get("brief_result"), value.get("brief_writer")
+    if not (isinstance(brief, str) and brief and isinstance(result, str) and result):
+        return {}
+    return {"brief": brief, "brief_result": result, **({"brief_writer": writes} if isinstance(writes, bool) else {})}
+
+
 def keep_brief(lane: str, fields: dict) -> None:
     """Keep a forwarded lane's brief fields (BRIEF_KEYS) in its pointer here."""
     current = pointer(lane)
