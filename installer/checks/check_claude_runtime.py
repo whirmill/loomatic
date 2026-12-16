@@ -47,9 +47,16 @@ MISE_KEY = "aqua:anthropics/claude-code"
 VERSION_REGEX = r"([0-9]+\.[0-9]+\.[0-9]+)"
 
 
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
 def pinned_claude() -> tuple[str | None, str]:
     """The installed claude when it is the pinned version and signed in, else None and why."""
-    pinned = str(tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"][MISE_KEY])
+    pinned = mise_pin(MISE_KEY)
     claude = shutil.which("claude")
     if not claude:
         return None, "claude is not installed"

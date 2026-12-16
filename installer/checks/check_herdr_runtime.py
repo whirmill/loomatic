@@ -31,8 +31,17 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
 # The herdr pin: the herdr component installs installer/mise.toml's github:herdrdev/herdr.
-PINNED = tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"]["github:herdrdev/herdr"]
+PINNED = mise_pin("github:herdrdev/herdr")
 
 # command -> flags the helpers pass
 CLI = {

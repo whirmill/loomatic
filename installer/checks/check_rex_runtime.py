@@ -42,8 +42,17 @@ MUX_LIB = ".local/lib/mux"
 # other tools/mux/lib entry but the other backend's is shared, and a stale one is a warning.
 OWN = ("mux_rex", "mux_job")
 OTHER_BACKEND = ("mux_herdr",)
+
+
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
 # The Linux pin: the rex component installs installer/mise.toml's http:rex there (macOS has Rex.app).
-PIN = tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"]["http:rex"]["version"]
+PIN = mise_pin("http:rex")
 # command -> flags the mux helpers (mux_rex, the Rex lane backend, rex_agents) pass; each must stay in its --help.
 CLI = {
     ("ls",): ("--json", "--short"),
