@@ -137,6 +137,7 @@ def test_the_end_notifies_with_notify_or_always_without_program_status(
     assert fake.sidebar[-1]["text"].startswith("build: sh finished at")
     assert fake.sidebar[-1]["title"].startswith("job-build: sh finished at")
     if notified:
+        assert len(fake.notices) == 1, fake.notices
         [(title, body, sound, here)] = fake.notices
         assert (title, sound, here) == ("Job build done", "done", True)
         assert body.startswith("build: sh finished at")
