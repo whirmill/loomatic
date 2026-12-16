@@ -140,7 +140,6 @@ def status(args: argparse.Namespace) -> int:
                      "situation": situation.kind if situation else None, "marks": marks, "warnings": warnings,
                      "wait_armed": bool(armed), "result_file": result_file, "result": result,
                      "owed": owed, "told": told_summary(marker),
-                     # None: none, or not known (a lane machine that does not list them)
                      "last_event": last_line(state_path(name, ".log"))[:200],
                      "heavy": [{key: slot.get(key) for key in ("slot", "pid", "command", "elapsed_s")}
                                for slot in busy if pane and slot.get("pane") == pane]})

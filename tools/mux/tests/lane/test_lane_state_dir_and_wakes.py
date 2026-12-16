@@ -108,9 +108,8 @@ def load_module_from_path(name: str, path: Path):
 
 
 def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
-    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and archived lane jobs
-    appear under
-    `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`."""
+    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and the release evidence
+    appear under `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"

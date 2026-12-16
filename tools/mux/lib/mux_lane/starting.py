@@ -501,7 +501,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             # name (local, or forwarded here) from passing the same check.
             try:
                 other = (None if claims.enter_context(cwd_claim(cwd))
-                         else f"another {ctx.TOOL} start, in flight,")
+                         else f"another {ctx.TOOL} start in flight")
                 other = other or cwd_taken(args.name, cwd, getattr(args, "admission_down", frozenset()))
                 taken = f"{other} already works in {cwd}: one writer per worktree" if other else ""
             except LaneError as error:  # mux-job could not tell: no proof the worktree is free

@@ -397,6 +397,8 @@ class ForwardedWriterTests(ForwardTestCase):
         self.assertEqual(sorted(outcomes.values()), [False, True], shown)
         loser = next(key for key, started in outcomes.items() if not started)
         self.assertIn(f"already works in {self.tree}: one writer per worktree", shown[loser])
+        # The winner's claim while it is held, or its record once released.
+        self.assertRegex(shown[loser], r"(another lane start in flight|lane fix-[fl]) already works in ")
         recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}.lane").exists()]
         self.assertEqual(len(recorded), 1, recorded)
         self.assertEqual(json.loads((self.peer / f"{recorded[0]}.lane").read_text())["cwd"], str(self.tree))
