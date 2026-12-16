@@ -321,8 +321,9 @@ until the reset time the message gives (at most 35 days), else for its class: a 
 allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
 `lane quota` shows each marker's source and the exact line. (Until issue #221 markers never came from the screen;
 you decided to allow its error line, since a false marker only moves a start to a route you declared, and says
-so.) A start on any entry but 1 prints one `FALLBACK:` line naming every skip and the route taken, then the
-`billing:` line of a metered route, and is recorded (`route`: the entry and every skip with its reason). A running
+so.) A start on any entry but 1 prints one `FALLBACK:` line naming every skip and the route taken once it runs
+(none for an entry rolled back on its startup quota error), then the `billing:` line of a metered route, and is
+recorded (`route`: the entry and every skip with its reason). A running
 lane is never moved: a lane that hit its quota after its first prompt stops, it closes without `--force` (a FAILED
 lane is settled), and restarting it along the chain is the coordinator's step, one command it runs: `lane reroute
 <name>` (never run by itself; it needs the recorded quota failure or an explicit `--reason`, refuses a working lane,

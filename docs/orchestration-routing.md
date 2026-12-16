@@ -263,8 +263,9 @@ effort = "high"
   or a missing cwd; so does every entry skipped, naming each reason. On `--machine` the walk runs here and each
   entry it reaches gets its own billing and login check there. A start on any entry but 1 prints one
   `FALLBACK: role <role>: <entry 1> -> route <k>/<n> <route>: skipped <route> (<reason>); ...` line once that
-  entry's check passed, then the `billing:` line of a metered entry and the route line (on `--machine` the target's
-  `billing:` line is relayed as it prints it, so it comes before the other two), and records `route`
+  entry's lane runs (an entry rolled back on its startup quota error prints none of these lines), then the
+  `billing:` line of a metered entry and the route line (on `--machine` the target's `billing:` line is relayed
+  as it prints it, so it comes before the other two), and records `route`
   (`index`, `of`, every skip with its reason) in the start record, the start event (`lane history`),
   `lane status` and `lane result`.
 - **A quota error at startup:** a harness that shows its quota or credit error before any prompt is sent (Rex: its
@@ -317,14 +318,16 @@ effort = "high"
 - **Recovery, never automatic:** the failed wait or watch names one command, `lane reroute <name>`, which the
   coordinator runs. It needs the lane's last outcome since its start to be a recorded quota or credit failure
   (the `failed` event with its `quota`; `lane history` shows QUOTA), else `--reason TEXT`, and a lane started with
-  `--role`; it is refused before anything is closed when its role's chain has no entry after the failed one, and
-  it never moves a running lane (a working one is refused, as is one `lane close` refuses). It closes the lane (a
+  `--role`; it is refused before anything is closed when its role's chain has no entry after the failed one or
+  every entry after it has an unexpired quota marker, and it never moves a running lane (a working one is refused, as is one `lane close` refuses). It closes the lane (a
   FAILED lane is settled: no `--force`), starts the same name with the same `--role`, `--cwd`, `--wt-branch` and
   `--machine`, walking the chain from the entry after the failed one (`FALLBACK:` names the skips; `--route N`
   takes entry N as it is), and resends its existing brief's kickoff with a note that the previous lane stopped on
   its quota; a writer (its brief's `--writes`) is told its worktree and branch are kept as they were and to run
-  `git status` first. The send arms no wait: arm the `lane wait` it prints. A lane without a brief is restarted
-  only (send its prompt yourself). Later starts of that role skip the marked route by themselves while the
+  `git status` first. The new start record keeps the brief (on `--machine` the target's record too), so `lane
+  send <name> --brief` and a later `lane reroute` find it. The send arms no wait: arm the `lane wait` it prints.
+  A restart that stops on a startup dialog or sign-in (exit 3) runs on the new route: handle that, then send the
+  kickoff the error names. A lane without a brief is restarted only (send its prompt yourself). Later starts of that role skip the marked route by themselves while the
   marker holds. A lane that ran on its chain's last entry, or whose role declares one route, gets no such
   command: there is no further declared route, so the outcome says so and the next route is the coordinator's
   choice (with the table unreadable here, the start record's `route` tells the last entry). A role removed from
