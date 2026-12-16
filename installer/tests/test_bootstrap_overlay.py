@@ -593,6 +593,37 @@ class OverlayTests(unittest.TestCase):
                 self.assertIn("name extra in [selection] components and drop 'old-tool'", lines[0])
                 self.assertIn("name other in [selection] components too and keep 'pair'", lines[1])
 
+    def test_an_overlays_components_and_retired_dependency_names_add_up_unless_the_command_line_chooses(self) -> None:
+        # One [selection] with components and a retired dependency name: both add to the defaults (the listed
+        # components first); --components leaves out both (each with its own line), --dependencies only the carrier.
+        manifest = {**SELECTABLE, "retired": {"dependencies": {"old-tool": ["extra"]}}}
+        self.manifest('[selection]\ncomponents = ["kit"]\ndependencies = ["old-tool"]\n')
+        for components_given, dependencies_given, expected in ((False, False, ["base", "kit", "extra"]),
+                                                               (True, False, ["base"]),
+                                                               (False, True, ["base", "kit"])):
+            with self.subTest(components_given=components_given, dependencies_given=dependencies_given):
+                app = self.app(manifest, dry_run=True)
+                output, errors = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    app.set_overlay(self.overlay, None)
+                    components, dependencies = app.add_overlay_selection(
+                        ["base"], ["git"], components_given=components_given, dependencies_given=dependencies_given)
+                self.assertEqual((components, dependencies), (expected, ["git"]))
+                self.assertEqual(len(errors.getvalue().splitlines()), 1, errors.getvalue())
+                log = output.getvalue()
+                if not components_given and not dependencies_given:
+                    self.assertIn("Overlay selection [selection]: components kit, extra added to the defaults", log)
+                    self.assertIn("selected instead", errors.getvalue())
+                elif components_given:
+                    self.assertIn("Overlay selection [selection]: components not added, --components", log)
+                    self.assertIn("Overlay selection [selection]: components extra for its retired dependency names "
+                                  "not added, --components (or LOOMATIC_PACKAGES) chooses the components", log)
+                    self.assertNotIn("added to the defaults", log)
+                else:
+                    self.assertIn("Overlay selection [selection]: components extra for its retired dependency names "
+                                  "not added, --dependencies (or LOOMATIC_DEPENDENCIES) chooses the dependencies", log)
+                    self.assertIn("Overlay selection [selection]: components kit added to the defaults", log)
+
     # The command line, with the real manifest
 
     def real_selection(self) -> None:
