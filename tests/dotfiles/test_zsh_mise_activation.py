@@ -60,7 +60,7 @@ def mise_fixture(home: Path, *, with_mise: bool = True) -> dict[str, str]:
     # The system directories may hold a real mise (a distro package): link everything else instead.
     for directory in (python_dir(), *(Path(item) for item in SYSTEM_DIRS)):
         for entry in sorted(directory.iterdir()) if directory.is_dir() else ():
-            if entry.name != "mise" and not (bin_dir / entry.name).exists():
+            if entry.name != "mise" and not (bin_dir / entry.name).is_symlink():
                 (bin_dir / entry.name).symlink_to(entry)
     env["PATH"] = str(bin_dir)
     return env
