@@ -301,7 +301,10 @@ python3 installer/sync.py install --yes --skip-dependency-install   # macOS: /op
 
 or, when an install cannot run, the link alone:
 `mkdir -p ~/.local/lib/loomatic && ln -sfn <absolute path of a Python 3.11+> ~/.local/lib/loomatic/python3`.
-Both are in the line the hooks print.
+Both are in the line the hooks print. Since stage 8a (#171) that line names `installer/sync.py` (before it, the
+removed `scripts/bootstrap.py` stub): the first sync after it rewrites every managed hook command that embeds the line
+(the Engram hooks of Claude Code and Codex among them), replacing the earlier form, never doubling it, so Codex may ask
+once to trust its hooks again.
 
 ### Legacy cleanup
 
