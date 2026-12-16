@@ -11,7 +11,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,8 +18,7 @@ from typing import Any
 from unittest import mock
 
 import bootstrap
-import bootstrap_downloads
-from bootstrap import BootstrapApp, BootstrapError, load_manifest
+from bootstrap import BootstrapApp
 from bootstrap_app.dependencies import PENDING_EXIT
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
@@ -303,82 +301,6 @@ class UnattendedSudoTests(unittest.TestCase):
                 self.assertEqual(app.pending_sudo, {}, f"root install deferred packages as PENDING: {output.getvalue()}")
                 self.assertTrue(target.exists(), f"fake-aptpkg was not installed as root; calls={self.calls()!r}")
                 self.assertFalse(any(call.startswith("sudo ") for call in self.calls()), self.calls())
-
-    @staticmethod
-    def _tar_gz_bytes(files: dict[str, bytes]) -> bytes:
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz") as archive:
-            for member_name, payload in files.items():
-                info = tarfile.TarInfo(name=member_name)
-                info.size = len(payload)
-                info.mode = 0o755
-                archive.addfile(info, io.BytesIO(payload))
-        return buf.getvalue()
-
-    def test_linux_gh_falls_back_to_verified_release_when_package_manager_fails(self) -> None:
-        # Regression (carbon-b F15): [dependencies.gh] documents a Linux ~/.local/bin/gh fallback
-        # ([dependencies.gh.installers.default], method = "gh-release"), but fallback_installer is
-        # missing and package-manager failure raises BootstrapError before any fallback runs.
-        real_manifest = load_manifest(REPO / "installer/manifest.toml")
-        gh_archive = self._tar_gz_bytes({"gh_2.105.0_linux/bin/gh": b"#!/bin/sh\necho 'gh version 2.105.0'\n"})
-        (self.bin / "apt-get").write_text(
-            "#!/bin/sh\n"
-            "echo \"apt-get $*\" >> \"$FAKE_LOG\"\n"
-            "if [ \"$1\" = \"install\" ]; then exit 1; fi\n"
-            "exit 0\n"
-        )
-        (self.bin / "apt-get").chmod(0o755)
-        self.tty = True
-        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=real_manifest, dry_run=False)
-        app.platform = linux()
-        self.assertIsNotNone(
-            app.fallback_dependency_installer(real_manifest["dependencies"]["gh"]),
-            "[dependencies.gh] has no wired Linux fallback_installer despite documenting gh-release fallback",
-        )
-        real_which = shutil.which
-
-        def fake_which(cmd: str, *args: Any, **kwargs: Any) -> str | None:
-            if cmd == "gh":
-                return None
-            return real_which(cmd, *args, **kwargs)
-
-        with self.env(), mock.patch("bootstrap_app.dependencies.stdin_is_terminal", return_value=True), \
-                mock.patch("shutil.which", side_effect=fake_which), \
-                mock.patch.object(bootstrap_downloads, "fetch", return_value=gh_archive), \
-                contextlib.redirect_stdout(io.StringIO()):
-            try:
-                app.install_dependency("gh")
-            except BootstrapError as error:
-                self.fail(f"gh package failure did not fall back to Linux gh-release: {error}")
-        self.assertTrue((self.home / ".local/bin/gh").is_file(), "gh fallback binary was not installed into ~/.local/bin/gh")
-
-    def test_unattended_linux_uses_no_sudo_fallback_for_gh(self) -> None:
-        # Regression (carbon-b F15): on unattended Linux without passwordless sudo, a dependency that declares a
-        # verified no-sudo user-local Linux fallback (gh -> gh-release) must run that fallback instead of deferring to
-        # pending_sudo. (neovim's linux-upstream fallback retired with its move to the package lists, F9.)
-        real_manifest = load_manifest(REPO / "installer/manifest.toml")
-        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=real_manifest, dry_run=False)
-        app.platform = linux()
-        gh_archive = self._tar_gz_bytes({"gh_2.105.0_linux/bin/gh": b"#!/bin/sh\necho 'gh version 2.105.0'\n"})
-
-        def fake_fetch(url: str, *, sha256: str) -> bytes:
-            return gh_archive
-
-        real_which = shutil.which
-
-        def fake_which(cmd: str, *args: Any, **kwargs: Any) -> str | None:
-            if cmd == "gh":
-                return None
-            return real_which(cmd, *args, **kwargs)
-
-        with self.env(), mock.patch("bootstrap_app.dependencies.stdin_is_terminal", return_value=False), \
-                mock.patch("shutil.which", side_effect=fake_which), \
-                mock.patch.object(bootstrap_downloads, "fetch", side_effect=fake_fetch), \
-                contextlib.redirect_stdout(io.StringIO()):
-            app.install_dependency("gh")
-
-        self.assertNotIn("gh", app.pending_sudo, "gh was deferred to pending_sudo instead of using gh-release fallback")
-        self.assertTrue((self.home / ".local/bin/gh").is_file(), "gh fallback binary was not installed")
 
 
 if __name__ == "__main__":

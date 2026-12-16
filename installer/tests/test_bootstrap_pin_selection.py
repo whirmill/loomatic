@@ -263,7 +263,7 @@ class PinSelectionTests(unittest.TestCase):
         code, synced, deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        self.assertIn("ripgrep", deps)  # nvim's (neovim itself comes from the package lists)
+        self.assertIn("nvm", deps)  # nvim's (the npm language servers' Node; the rest comes from the package lists)
         self.assertNotIn("claude-code", deps)
 
     def test_overlay_selection_adds_on_top_of_pinned_selection(self) -> None:
@@ -329,7 +329,8 @@ class PinSelectionTests(unittest.TestCase):
             with self.subTest(args=args):
                 code, synced, _deps, out, err = self.run_cli_install(*args)
                 self.assertEqual(code, 0, err + out)
-                self.assertEqual(set(synced), defaults)
+                # And the agent-shell component the default harnesses imply, which the install above installed.
+                self.assertEqual(set(synced), defaults | {"agent-shell"})
 
         code, synced, _deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)

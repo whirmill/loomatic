@@ -23,8 +23,6 @@ from render_contracts import render
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
-TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
-            *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = json.loads((REPO / antigravity_config.SETTINGS_SOURCE).read_text())
 HERDR = {"herdr": {"PreInvocation": [{"command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10,
                                       "type": "command"}]}}
@@ -267,11 +265,13 @@ class AntigravityBootstrapTests(unittest.TestCase):
                 with patch.object(app, "install_dependency") as install, \
                         patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list],
-                                 [] if skip else ["worktrunk", *TOOLBELT])
-                # The CLI itself comes from the package lists (installer/mise.toml, #171), on an explicit install only.
-                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list], [] if skip else [{"antigravity"}])
+                self.assertEqual([call.args[0] for call in install.call_args_list], [] if skip else ["worktrunk"])
+                # The CLI itself and the toolbelt (the agent-shell component it implies) come from the package lists
+                # (installer/mise.toml and the others, #171), on an explicit install only.
+                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list],
+                                 [] if skip else [{"antigravity", "agent-shell"}])
                 self.assertEqual(app.package_selection(["antigravity"])["mise"], ["http:antigravity-cli"])
+                self.assertEqual(app.implied_components(["antigravity"]), ["antigravity", "agent-shell"])
 
     def test_self_update_opt_out_is_exported_by_the_managed_shell_env(self) -> None:
         # antigravity.google/docs/cli/troubleshooting: set AGY_CLI_DISABLE_AUTO_UPDATE=true in the

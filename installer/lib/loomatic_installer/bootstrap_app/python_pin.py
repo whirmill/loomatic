@@ -40,6 +40,7 @@ from pathlib import Path
 from harness_config import HOOK_PYTHON, MIN_PYTHON, PINNED_PYTHON_DIR, PYTHON_PIN_FILE, bootstrap_python
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
+from .packages import lies_under
 
 UV_INSTALL_TIMEOUT_S = 600  # one CPython download (~30 MB) and its extraction
 VERIFY_TIMEOUT_S = 10  # below the lane authority guard's own deadline: an interpreter this slow is no hook interpreter
@@ -180,13 +181,14 @@ def uv_environment() -> dict[str, str]:
 
 class PythonPinMixin:
     def uv_executable(self) -> str | None:
-        """The bootstrap-managed ~/.local/bin/uv (a link into its pinned release under ~/.local/share/uv), else the
-        first uv on PATH's absolute entries (an empty or relative entry is the working directory: skipped); None
-        without one. An unmanaged ~/.local/bin/uv is only used when PATH names it."""
+        """The bootstrap-managed ~/.local/bin/uv (the package lists' link into mise's installs, where the agent-shell
+        component installs uv on Linux), else the first uv on PATH's absolute entries (an empty or relative entry is
+        the working directory: skipped); None without one. An unmanaged ~/.local/bin/uv is only used when PATH names
+        it."""
         managed = self.home / ".local/bin/uv"
-        config = self.dependencies.get("uv")
-        if (config is not None and managed.is_symlink() and self.is_managed_path(config, managed)
-                and managed.is_file() and os.access(managed, os.X_OK)):
+        installs = self.mise_installs(dict(os.environ) if self.is_own_home() else {})
+        if (managed.is_symlink() and lies_under(managed, installs) and managed.is_file()
+                and os.access(managed, os.X_OK)):
             return str(managed)
         for entry in os.environ.get("PATH", "").split(os.pathsep):
             if not entry or not os.path.isabs(entry):

@@ -194,7 +194,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 "PATH": str(protected / "bin"),
                 "PI_CODING_AGENT_DIR": str(outside), "CLAUDE_CONFIG_DIR": str(outside),
                 "OPENROUTER_API_KEY": private, "VAST_API_KEY": private,
-                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,agent-checks",
+                "LOOMATIC_PACKAGES": "none", "LOOMATIC_DEPENDENCIES": "kubernetes-azure,playwright-cli",
             }
 
             def run_preview(*args: str, home_in_env: bool = False) -> subprocess.CompletedProcess[str]:
@@ -235,9 +235,10 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(report["selection"] == {"components": "explicit", "dependencies": "explicit"},
                    "flag or environment selection was lost")
             components = report["components"]
-            # kubernetes-azure: the component carrying the retired dependency name.
-            ensure(set(components) == {"pi", "claude", "harlequin", "nvim", "vast-llm", "kubernetes-azure"},
-                   "preview did not use the explicit component selection and the retired name's carrier")
+            # kubernetes-azure: the component carrying the retired dependency name; agent-shell: the one the harnesses
+            # imply.
+            ensure(set(components) == {"pi", "claude", "harlequin", "nvim", "vast-llm", "kubernetes-azure", "agent-shell"},
+                   "preview did not use the explicit component selection, the retired name's carrier and the implied one")
             ensure(components["claude"]["destinations"][0]["path"] == str(linked_home / ".claude"),
                    "Claude's declared root was not projected lexically")
             ensure("settings" in components["pi"]["managed_sections"], "Pi's managed categories were lost")
@@ -249,9 +250,9 @@ exec(code, {'__name__': '__main__', '__file__': script})
                    "preview did not filter sync roots for the platform")
             ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
             dependencies = report["dependencies"]
-            ensure(dependencies["yamllint"]["selected"] and dependencies["yamllint"]["pinned_version"],
-                   "preview did not expand the named dependency alias")
-            ensure(not dependencies["uv"]["selected"] and dependencies["yamllint"]["requires"] == ["uv"],
+            ensure(dependencies["playwright-cli"]["selected"] and dependencies["playwright-cli"]["minimum_version"],
+                   "preview did not select the named dependency")
+            ensure(not dependencies["nvm"]["selected"] and dependencies["playwright-cli"]["requires"] == ["nvm"],
                    "preview did not distinguish selected dependencies from prerequisites")
             ensure({"pi-coding-agent", "worktrunk", "nvm"} <= dependencies.keys(),
                    "preview omitted harness dependencies or their prerequisites")
@@ -276,7 +277,9 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 defaults = manifest["defaults"]
                 ensure(report["selection"] == {"components": "platform_default", "dependencies": "platform_default"},
                        "default selection not identified")
-                ensure(report["home"] == str(home) and set(report["components"]) == set(defaults["components"][report["platform"]]),
+                # The defaults, and the agent-shell component their harnesses imply.
+                ensure(report["home"] == str(home) and
+                       set(report["components"]) == {*defaults["components"][report["platform"]], "agent-shell"},
                        "preview did not select manifest defaults")
                 ensure({name for name, config in report["dependencies"].items() if config["selected"]} ==
                        set(defaults["dependencies"][report["platform"]]), "preview did not select platform dependencies")
@@ -296,10 +299,11 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # the components carrying it, as install does, with one deprecation line on stderr (#171, 8a).
         manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
         full = set(manifest["aliases"]["dependencies"]["full"])
-        # The carriers and their kinds: full also named herdr, now the herdr component's, and its editor toolchain moved
-        # to the nvim component, both sync ones.
+        # The carriers and their kinds: full also named herdr, now the herdr component's, its editor toolchain moved
+        # to the nvim component, both sync ones, and its agent toolbelt to the agent-shell component.
         cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
-                 "full": ({"herdr": "sync", "nvim": "sync", "toolkit": "dependencies"}, full)}
+                 "full": ({"agent-shell": "dependencies", "herdr": "sync", "nvim": "sync", "toolkit": "dependencies"},
+                          full)}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             for name, (carriers, members) in cases.items():

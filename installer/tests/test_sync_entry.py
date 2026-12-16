@@ -96,26 +96,31 @@ def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, obje
     node_modules): a pinned selection (zsh, git, pi, the claude, codex and antigravity harnesses, herdr and rex, whose
     CLIs, Herdr TUI and Rex Linux server come from the package lists), a remembered overlay whose [selection] still
     names retired dependency names (the AKS toolchain's, the language servers', the editor toolchain's, full, the
-    former opt-in tools, a harness CLI's, herdr and herdr-core, which select components now), installed opt-ins (ssh;
+    former opt-in tools, a harness CLI's, herdr and herdr-core, the agent toolbelt's agent-checks and uv, which select
+    components now), installed opt-ins (ssh;
     semgrep of the dependencies kind; posting, lazydocker, kubernetes-azure, nvim, lsp-extra, toolkit and herdr-app,
     whose packages come from the package lists, lazydocker, kubernetes-azure, lsp-extra, toolkit and herdr-app of the
-    dependencies kind; the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs' and the
-    former herdr and rex dependency names still in the record, as an earlier Loomatic took them) and the hooks' Python
+    dependencies kind; the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs', the
+    agent toolbelt's and the former herdr and rex dependency names still in the record, as an earlier Loomatic took
+    them) and the hooks' Python
     recorded on this interpreter.
     Returns the install record."""
     overlay.mkdir()
     (overlay / "loomatic-overlay.toml").write_text(
         'format = 1\n[files]\n"~/.gitconfig.local" = "gitconfig.local"\n[selection]\ndependencies = ["kubernetes-azure", '
         '"kubectl", "lsp", "lsp-go", "lsp-rust", "full", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", '
-        '"bash", "tfswitch", "1password-cli", "dive", "codex-cli", "herdr", "herdr-core", "neovim", "ruff"]\n')
+        '"bash", "tfswitch", "1password-cli", "dive", "codex-cli", "herdr", "herdr-core", "neovim", "ruff", '
+        '"agent-checks", "uv"]\n')
     (overlay / "gitconfig.local").write_text("[user]\n\tname = Overlay Fixture\n")
     record: dict[str, object] = {
         "format": 1, "repo": str(ROOT),
         "components": ["antigravity", "claude", "codex", "git", "herdr", "herdr-app", "kubernetes-azure", "lazydocker",
                        "lsp-extra", "nvim", "pi", "posting", "rex", "semgrep", "ssh", "toolkit", "zsh"],
-        "dependencies": ["antigravity-cli", "argocd", "az-log-analytics", "azure-cli", "c-compiler", "claude-code",
-                         "codex-cli", "git", "helm", "herdr", "k9s", "kubectl", "kubelogin", "lsp-go", "lsp-rust",
-                         "lsp-web", "neovim", "rex", "ruff", "semgrep", "stern", "stylua", "tree-sitter", "zsh"],
+        "dependencies": ["actionlint", "antigravity-cli", "argocd", "ast-grep", "az-log-analytics", "azure-cli",
+                         "c-compiler", "claude-code", "codex-cli", "fd", "fzf", "gh", "git", "glab", "helm", "herdr",
+                         "jq", "k9s", "kubectl", "kubelogin", "lsp-go", "lsp-rust", "lsp-web", "neovim", "rex",
+                         "ripgrep", "ruff", "semgrep", "shellcheck", "shfmt", "stern", "stylua", "timeout",
+                         "tree-sitter", "uv", "yamllint", "yq", "zsh"],
         "pinned_components": ["zsh", "git", "pi", "claude", "codex", "antigravity", "herdr", "rex"],
         "overlay": {"path": str(overlay)}, **({"commit": head} if head else {}),
     }
@@ -282,11 +287,17 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(os.readlink(home / RECORDED), sys.executable)
                 # The record keeps the machine's selection.
                 kept = json.loads((home / INSTALL_RECORD).read_text())
-                for key in ("components", "pinned_components", "overlay"):
+                for key in ("pinned_components", "overlay"):
                     self.assertEqual(kept.get(key), record.get(key), key)
-                # but not the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs' or
-                # herdr's and rex's former dependency names: the manifest no longer has them.
-                self.assertEqual(kept["dependencies"], ["git", "semgrep", "zsh"])
+                # Its components, and the agent-shell component its former toolbelt dependencies show it has (the
+                # pinned harnesses imply it; adopts_dependencies).
+                self.assertEqual(kept["components"], sorted([*record["components"], "agent-shell"]))  # type: ignore[list-item]
+                # but not the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs', the
+                # agent toolbelt's, semgrep's or herdr's and rex's former dependency names: the manifest no longer has
+                # them.
+                self.assertEqual(kept["dependencies"], ["git", "zsh"])
+                installed = next(line for line in done.stdout.splitlines() if "Installed opt-in components" in line)
+                self.assertIn(" agent-shell,", installed)
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
                 # The overlay's former AKS dependency names select the kubernetes-azure component instead, each with
                 # one deprecation line (docs/bootstrap.md, "Package sources").
@@ -317,7 +328,10 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertIn("herdr-app", kept["components"])
                 # The overlay's retired dependency names load: one deprecation line each, naming the new spelling.
                 retired = [line for line in done.stderr.splitlines() if line.startswith("[bootstrap] Deprecated: ")]
-                self.assertEqual(len(retired), 21, retired)
+                self.assertEqual(len(retired), 23, retired)
+                for former in ("agent-checks", "uv"):
+                    self.assertIn(f"[bootstrap] Deprecated: overlay: [selection] dependencies: {former!r} is no longer "
+                                  "a dependency: the package lists install it with the component agent-shell", done.stderr)
                 self.assertIn("'codex-cli' is no longer a dependency: the package lists install it with the component "
                               "codex", done.stderr)
                 for former in ("neovim", "ruff"):
@@ -336,6 +350,10 @@ class SyncEntryTests(unittest.TestCase):
                 for entry in ("npm:basedpyright", "github:tamasfe/taplo", "go:golang.org/x/tools/gopls", "marksman",
                               "github:herdrdev/herdr"):
                     self.assertIn(entry, lists)
+                # So are the agent toolbelt's (the agent-shell component the harnesses imply) and semgrep's.
+                for entry in ("shellcheck", "yamllint", "semgrep"):
+                    self.assertIn(f" {entry}", lists)
+                self.assertEqual("aqua:astral-sh/uv" in lists, sys.platform.startswith("linux"), lists)
                 # So are the harness CLIs' (rows 1, 4 and 5), while their harnesses' configuration syncs.
                 for entry in ("aqua:anthropics/claude-code", "aqua:openai/codex", "http:antigravity-cli"):
                     self.assertIn(entry, lists)
@@ -354,14 +372,17 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(len(refused.stderr.splitlines()), 1, refused.stderr)
                 self.assertIn(f"{program}: needs Python 3.11+ (tomllib), not 3.9.6", refused.stderr)
                 (home / RECORDED).symlink_to(sys.executable)
-        # An explicit install on the same home still runs the package effects: the dependencies' package tools, and
-        # (its dependencies present) the pinned CPython through uv and antigen's download (refused here: no network).
+        # An explicit install on the same home still runs the package effects: the dependencies' first (nvm's verified
+        # download, which full selects, refused here: no network), and (its dependencies present) the pinned CPython
+        # through uv and antigen's download.
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace(" --skip-dependency-install", "")], home, path,
                        extra=NO_NETWORK)
-        self.assertTrue(calls.exists() and calls.read_text().strip(),
-                        f"an explicit install ran no package tool: {(explicit.stdout + explicit.stderr)[-4000:]}")
-        calls.unlink()
+        output = explicit.stdout + explicit.stderr
+        self.assertNotEqual(explicit.returncode, 0, output[-4000:])
+        self.assertNotIn("Configuration only:", explicit.stdout, output[-4000:])
+        self.assertIn("in install_nvm", explicit.stderr, output[-4000:])
+        calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
                                                               "--components zsh,git --dependencies none")],
                        home, path, extra=NO_NETWORK)
@@ -384,6 +405,23 @@ class SyncEntryTests(unittest.TestCase):
                        home, path, extra=NO_NETWORK)
         self.assertIn("mise install --locked aqua:gitleaks/gitleaks",
                       calls.read_text() if calls.exists() else "", (explicit.stdout + explicit.stderr)[-4000:])
+        # And the agent toolbelt's (the agent-shell component): the distro check and its pinned mise keys on Linux (the
+        # fake mise links nothing, which stops the run there), the Brewfile and then yamllint from uv-tools.toml on
+        # macOS.
+        calls.unlink(missing_ok=True)
+        explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
+                                                              "--components agent-shell --dependencies none")],
+                       home, path, extra=NO_NETWORK)
+        made = calls.read_text() if calls.exists() else ""
+        output = (explicit.stdout + explicit.stderr)[-4000:]
+        if sys.platform.startswith("linux"):
+            self.assertIn("pacman -T shellcheck shfmt actionlint ripgrep fd fzf jq github-cli coreutils", made, output)
+            self.assertIn("mise install --locked aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "
+                          "aqua:gitlab.com/gitlab-org/cli", made, output)
+        else:
+            self.assertIn("brew bundle install --no-upgrade", made, output)
+            self.assertIn("tool install --no-progress --python 3.13 --exclude-newer 2026-01-14T00:00:00Z "
+                          "yamllint==1.38.0", made, output)
 
 
 if __name__ == "__main__":

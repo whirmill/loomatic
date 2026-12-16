@@ -6,7 +6,6 @@ import io
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -349,10 +348,14 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw) / "home"
             app = self.app(home); calls = []; dependencies = []
             app.install_dependency = dependencies.append
+            package_lists: list[set[str]] = []
+            app.install_package_lists = lambda components: package_lists.append(set(components))
             app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
             with patch("shutil.which", return_value="/fake/pi"), contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
-            self.assertEqual(dependencies, ["pi-coding-agent", "worktrunk", "ripgrep", "fd", "jq", "fzf", "gh", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "timeout", "yamllint"])
+            self.assertEqual(dependencies, ["pi-coding-agent", "worktrunk"])
+            # The toolbelt comes from the package lists of the agent-shell component pi implies.
+            self.assertEqual(package_lists, [{"pi", "agent-shell"}])
             installs = [call for call in calls if "install" in call]
             self.assertEqual([call[-1] for call in installs], [item if isinstance(item, str) else item["source"] for item in BASELINE["packages"] if (item if isinstance(item, str) else item["source"]).startswith("npm:")])
             self.assertTrue(all(call[1] == f"PI_CODING_AGENT_DIR={home / '.pi/agent'}" for call in installs))
@@ -368,6 +371,7 @@ class PiBootstrapTests(unittest.TestCase):
                 calls: list[tuple[list[str], Path | None]] = []
                 logs: list[str] = []
                 app.install_dependency = lambda name: None
+                app.install_package_lists = lambda components: None  # the toolbelt's package lists: not under test
                 app.runner.run = lambda command, **kwargs: calls.append((command, kwargs.get("cwd"))) or RunResult(command, 0)
                 app.runner.log = logs.append
                 with patch("shutil.which", return_value="/fake/bin/npm"), contextlib.redirect_stdout(io.StringIO()):
@@ -991,171 +995,41 @@ class PiBootstrapTests(unittest.TestCase):
         self.assertFalse((REPO / "dotfiles/pi/.pi/agent/pi-subagent/config.json").exists())
 
     def test_shell_tools_check_accepts_the_floor_or_newer(self) -> None:
-        from check_agent_shell_tools import accepted_version
-        semgrep = MANIFEST["dependencies"]["semgrep"]
-        minimum = semgrep["minimum_version"]
-        major, minor, patch = (int(part) for part in minimum.split("."))
-        self.assertEqual(accepted_version("semgrep", semgrep, f"{minimum}\n"), minimum)
-        self.assertEqual(accepted_version("semgrep", semgrep, f"{major}.{minor + 1}.0"), f"{major}.{minor + 1}.0")
-        self.assertIsNone(accepted_version("semgrep", semgrep, f"{major}.{minor - 1}.{patch}"))
-        self.assertIsNone(accepted_version("semgrep", semgrep, "not semgrep"))
-        # Homebrew-owned agent-shell tools accept their floor or newer, in their own output format.
+        # check_agent_shell_tools keeps the floors the former manifest dependencies had (#171, 8a: the agent-shell
+        # component's package lists install the tools now); on Linux the pinned mise keys sit exactly at them.
+        from check_agent_shell_tools import TOOLS, accepted_version
+        floors = {"uv": "0.13.9", "yq": "4.54.3", "shellcheck": "0.11.0", "shfmt": "3.14.1", "actionlint": "1.7.12",
+                  "ast-grep": "0.51.3", "glab": "1.131.0", "semgrep": "1.186.0"}
+        self.assertEqual({name: config["minimum_version"] for name, config in TOOLS.items()}, floors)
+        mise = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
+        for name, key in (("uv", "aqua:astral-sh/uv"), ("yq", "aqua:mikefarah/yq"), ("ast-grep", "github:ast-grep/ast-grep"),
+                          ("glab", "aqua:gitlab.com/gitlab-org/cli")):
+            self.assertEqual(mise[key]["version"], floors[name], key)
+        uv_tools = tomllib.loads((REPO / "installer/uv-tools.toml").read_text())["tools"]
+        self.assertEqual(uv_tools["semgrep"]["package"], f"semgrep=={floors['semgrep']}")
+        # Each tool accepts its floor or newer, in its own output format (Homebrew's, the distro's, the release's).
         outputs = {"uv": "uv {} (Homebrew 2026-10-20)", "yq": "yq (https://github.com/mikefarah/yq/) version v{}",
                    "shellcheck": "ShellCheck - shell script analysis tool\nversion: {}\nlicense: GPLv3",
                    "shfmt": "{}", "actionlint": "{}\ninstalled by building from source", "ast-grep": "ast-grep {}",
-                   "glab": "glab {} (89d0008af)"}
-        self.assertEqual(set(outputs), set(MANIFEST["aliases"]["dependencies"]["agent-shell"]))
+                   "glab": "glab {} (89d0008af)", "semgrep": "{}\n"}
+        self.assertEqual(set(outputs), set(TOOLS))
         for name, template in outputs.items():
-            config = MANIFEST["dependencies"][name]
+            config = TOOLS[name]
             major, minor, patch = (int(part) for part in config["minimum_version"].split("."))
             self.assertEqual(accepted_version(name, config, template.format(config["minimum_version"])), config["minimum_version"], name)
             self.assertEqual(accepted_version(name, config, template.format(f"{major}.{minor + 1}.0")), f"{major}.{minor + 1}.0", name)
             older = f"{major}.{minor}.{patch - 1}" if patch else f"{major}.{minor - 1}.0" if minor else f"{major - 1}.0.0"
             self.assertIsNone(accepted_version(name, config, template.format(older)), name)
-        self.assertEqual(accepted_version("shfmt", MANIFEST["dependencies"]["shfmt"], "v3.14.1"), "3.14.1")
-
-    def test_semgrep_version_probe_skips_the_update_check_and_reads_the_version_line(self) -> None:
-        # semgrep 1.186.0 --version, as seen live: the version on stdout, then (from a network check) an update
-        # notice on stderr. The probe turns the check and metrics off, and still accepts the notice's shape.
-        config = MANIFEST["dependencies"]["semgrep"]
-        self.assertEqual(config["version_command"], ["env", "SEMGREP_ENABLE_VERSION_CHECK=0",
-                                                     "SEMGREP_SEND_METRICS=off", "semgrep", "--version"])
-        notice = "\\nA new version of Semgrep is available. See https://semgrep.dev/docs/upgrading\\n"
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            seen = home / "seen"
-            semgrep = home / "bin/semgrep"
-            semgrep.parent.mkdir()
-            for always_notice in (True, False):
-                checks = "true" if always_notice else '[ "$SEMGREP_ENABLE_VERSION_CHECK" != 0 ]'
-                semgrep.write_text(
-                    "#!/bin/sh\n"
-                    f"echo \"$SEMGREP_ENABLE_VERSION_CHECK $SEMGREP_SEND_METRICS\" > '{seen}'\n"
-                    "printf '1.186.0\\n'\n"
-                    f"if {checks}; then\n"
-                    f"  printf '{notice}' >&2\nfi\n")
-                semgrep.chmod(0o755)
-                app = self.app(home)
-                with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertTrue(app.dependency_command_check_passes(
-                        {**config, "_resolved_detect_command": str(semgrep)}), always_notice)
-                self.assertEqual(seen.read_text(), "0 off\n")
-        self.assertIsNone(re.search(config["version_regex"], "1.185.0\n" + notice))
-        self.assertIsNone(re.search(config["version_regex"], "semgrep 1.186.0.1\n"))
-
-    def test_homebrew_retires_a_shadowing_pinned_link(self) -> None:
-        def executable(path: Path, version: str) -> None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"#!/bin/sh\necho 'glab {version} (fixture)'\n"); path.chmod(0o755)
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            app = self.app(home)
-            config = MANIFEST["dependencies"]["glab"]
-            pinned = home / ".local/share/glab/1.131.0/bin/glab"
-            executable(pinned, "1.131.0")
-            link = home / ".local/bin/glab"; link.parent.mkdir(parents=True)
-            link.symlink_to(pinned)
-            brew_bin, other_bin = home / "brew/bin", home / "other/bin"
-            executable(brew_bin / "brew", "0")
-            executable(other_bin / "glab", "9.9.9")
-            calls = []
-            app.select_dependency_installer = lambda config: ("brew", config["installers"]["brew"])
-            path = os.pathsep.join([str(home / ".local/bin"), str(other_bin), str(brew_bin)])
-            with patch.dict("os.environ", {"PATH": path}), contextlib.redirect_stdout(io.StringIO()):
-                # Another glab on PATH is not Homebrew's: install, and keep the link while brew provides none.
-                app.run_dependency_installer = lambda *args: calls.append("noop")
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertTrue(link.is_symlink())
-                # A Homebrew copy below the floor does not replace a working pinned one.
-                app.run_dependency_installer = lambda *args: (calls.append("old"), executable(brew_bin / "glab", "1.0.0"))
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertTrue(link.is_symlink())
-                app.run_dependency_installer = lambda *args: (calls.append("brew"), executable(brew_bin / "glab", "1.131.0"))
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertFalse(link.exists() or link.is_symlink())
-                self.assertTrue(pinned.exists())
-                self.assertEqual(calls, ["noop", "old", "brew"])
-                # Unmanaged, edited or traversing links and archive-only platforms are left alone.
-                for destination in (brew_bin / "glab", home / ".local/share/glab/../custom/bin/glab",
-                                    home / ".local/share/glab/1.131.0/other/glab"):
-                    link.symlink_to(destination)
-                    app.retire_shadowing_archive_link("glab", config)
-                    self.assertTrue(link.is_symlink(), destination)
-                    link.unlink()
-                link.symlink_to(pinned)
-                app.select_dependency_installer = lambda config: ("default", config["installers"]["default"])
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertTrue(link.is_symlink())
-            self.assertEqual(calls, ["noop", "old", "brew"])
-
-    def test_raw_binary_release_installs_and_links_the_executable(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            app = self.app(home)
-            install = dict(url="https://example.invalid/shfmt_v3_darwin_arm64", name="shfmt", version="3.14.1",
-                           binary_path="shfmt", command="shfmt", ignore_detected_command=True, raw_binary=True)
-            app.manifest_digest_for_url = lambda url: "0" * 64
-            with patch("bootstrap_downloads.fetch", return_value=b"#!/bin/sh\necho v3.14.1\n") as fetch, \
-                    patch("bootstrap_downloads.extract_archive", side_effect=AssertionError("raw binary was unpacked")), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                app.install_archive_release(**install)
-                app.install_archive_release(**install)
-            fetch.assert_called_once()
-            binary = home / ".local/share/shfmt/3.14.1/shfmt"
-            self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho v3.14.1\n")
-            self.assertTrue(os.access(binary, os.X_OK))
-            self.assertEqual((home / ".local/bin/shfmt").resolve(), binary)
-            with patch("bootstrap_downloads.fetch", return_value=b"x"), contextlib.redirect_stdout(io.StringIO()):
-                with self.assertRaises(BootstrapError):
-                    app.install_archive_release(**{**install, "version": "9.9.9", "binary_path": "../escape"})
-            self.assertFalse((home / ".local/share/shfmt/escape").exists())
-
-    def test_shell_cli_pins_platform_dispatch_and_optional_semgrep(self) -> None:
-        from bootstrap_manifest import validate_manifest
-        from copy import deepcopy
-        self.assertEqual(validate_manifest(MANIFEST), [])
-        tools = MANIFEST["aliases"]["dependencies"]["agent-shell"]
-        self.assertEqual(tools, ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"])
-        for defaults in MANIFEST["defaults"]["dependencies"].values():
-            self.assertNotIn("semgrep", defaults)
-        self.assertFalse(any("semgrep" in names for names in MANIFEST["aliases"]["dependencies"].values()))
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            for name in tools:
-                config = MANIFEST["dependencies"][name]
-                installer = config["installers"]["default"]
-                self.assertEqual(set(installer["urls"]), {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"})
-                self.assertEqual(set(installer["sha256"]), set(installer["urls"].values()))
-                self.assertEqual(installer["version"], config["minimum_version"])
-                self.assertEqual(config["detect_commands"], [name])
-                self.assertEqual(config["installers"]["brew"], {"method": "package", "package": name})
-                for host in installer["urls"]:
-                    calls = []
-                    app.install_archive_release = lambda **kwargs: calls.append(kwargs)
-                    app.download_url_for_host = lambda config, host=host: config["urls"][host]
-                    app.value_for_host = lambda values, *, description, host=host: values[host]
-                    app.run_dependency_installer(name, "default", installer)
-                    self.assertEqual(calls[0]["binary_path"], installer["binary_paths"][host])
-                    self.assertEqual(calls[0]["url"], installer["urls"][host])
-                    self.assertEqual(calls[0]["command"], name)
-                    self.assertTrue(calls[0]["ignore_detected_command"])
-                    self.assertEqual(calls[0]["raw_binary"], name == "shfmt")
-            semgrep = MANIFEST["dependencies"]["semgrep"]
-            self.assertEqual(semgrep["requires"], ["uv"])
-            self.assertEqual(semgrep["installers"]["default"]["package"], "semgrep==1.186.0")
-            calls = []
-            app.runner.run = lambda command, **kwargs: calls.append(command)
-            with patch("shutil.which", return_value="/fixture/uv"):
-                app.run_dependency_installer("semgrep", "default", semgrep["installers"]["default"])
-            self.assertEqual(calls[0], ["env", f"UV_TOOL_BIN_DIR={app.home / '.local/bin'}", f"UV_TOOL_DIR={app.home / '.local/share/uv/tools'}", "/fixture/uv", "tool", "install", "--force", "--no-progress", "--python", "3.13", "semgrep==1.186.0"])
-        for field, value in (("package", "semgrep"), ("python", "latest")):
-            invalid = deepcopy(MANIFEST)
-            invalid["dependencies"]["semgrep"]["installers"]["default"][field] = value
-            self.assertTrue(validate_manifest(invalid))
-        invalid = deepcopy(MANIFEST)
-        invalid["dependencies"]["semgrep"]["requires"] = []
-        self.assertTrue(validate_manifest(invalid))
-
+        self.assertEqual(accepted_version("shfmt", TOOLS["shfmt"], "v3.14.1"), "3.14.1")
+        self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "not semgrep"))
+        # Semgrep's probe turns its network update check and metrics off, and reads the version line even when an
+        # update notice follows it.
+        self.assertEqual(TOOLS["semgrep"]["version_command"], ["env", "SEMGREP_ENABLE_VERSION_CHECK=0",
+                                                               "SEMGREP_SEND_METRICS=off", "semgrep", "--version"])
+        notice = "\nA new version of Semgrep is available. See https://semgrep.dev/docs/upgrading\n"
+        self.assertEqual(accepted_version("semgrep", TOOLS["semgrep"], "1.186.0\n" + notice), "1.186.0")
+        self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "1.185.0\n" + notice))
+        self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "semgrep 1.186.0.1\n"))
     def test_pi_dependency_requires_node_24_or_managed_shim(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw)

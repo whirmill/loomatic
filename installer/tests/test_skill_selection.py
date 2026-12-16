@@ -51,7 +51,8 @@ class SkillSelectionTests(unittest.TestCase):
         for name in ("browser-debug", "semgrep"):
             config = MANIFEST["components"][name]
             self.assertEqual(config["kind"], "dependencies")
-            self.assertEqual(config["adopts_dependencies"], config["dependencies"])
+            # Its former dependency: browser-debug's still one, semgrep's now its uv-tools.toml entry (#171, 8a).
+            self.assertEqual(config["adopts_dependencies"], config.get("dependencies") or config["packages"]["uv"])
         for platform, names in MANIFEST["defaults"]["dependencies"].items():
             self.assertNotIn("playwright-cli", names, platform)
         self.assertIn("playwright-cli", MANIFEST["aliases"]["dependencies"]["full"])

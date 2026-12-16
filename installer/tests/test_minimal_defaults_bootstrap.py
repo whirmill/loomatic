@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hermetic black-box tests for minimal bootstrap defaults (issue #25, phase B).
 
-Covers default components and dependencies, the harness agent-checks toolbelt,
+Covers default components and dependencies, the agent-shell component every harness implies,
 opt-in nvim/ssh markers and dependencies, the full alias and the toolkit component its former
 alias and tools select ([retired.dependencies]),
 existing-install preservation (install --yes, configuration only),
@@ -18,7 +18,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import bootstrap
@@ -47,9 +46,8 @@ DEFAULT_DEPENDENCIES_LINUX = ["git", "zsh"]
 DEFAULT_DEPENDENCIES_FALLBACK = ["git", "zsh"]
 DEFAULT_PACKAGE_ENTRIES = {"darwin": ["github:herdrdev/herdr"], "linux": ["github:herdrdev/herdr", "http:rex"]}
 
-AGENT_SEARCH = ["ripgrep", "fd", "jq", "fzf", "gh"]
-AGENT_SHELL = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
-AGENT_CHECKS = ["timeout", "yamllint"]
+# The agent toolbelt is the agent-shell component's package lists, implied by every harness (test_package_lists.py).
+TOOLBELT_COMPONENT = "agent-shell"
 # Each harness brings its CLI: Pi's as a manifest dependency, the others' from installer/mise.toml (#171, 8a).
 HARNESS_CLIS = {"pi": "pi-coding-agent"}
 HARNESS_CLI_PACKAGES = {
@@ -58,41 +56,33 @@ HARNESS_CLI_PACKAGES = {
     "antigravity": "http:antigravity-cli",
 }
 
-# The editor toolchain, ruff, the language servers and StyLua are nvim's package-list entries (test_package_lists.py);
-# nvm is the Node the npm servers run on, uv runs uv-tools.toml.
-NVIM_DEPENDENCIES = ["ripgrep", "fd", "uv", "nvm"]
+# The editor toolchain, ruff, the language servers, StyLua, ripgrep, fd and uv are nvim's package-list entries
+# (test_package_lists.py); nvm is the Node the npm servers run on.
+NVIM_DEPENDENCIES = ["nvm"]
 # A few of nvim's package-list entries: an install that does not select nvim names none of them.
 NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "marksman", "lua-language-server",
                         "tree-sitter-cli", "base-devel")
 # nvim's package lists (#171, 8a): the editor toolchain, lazygit, the default language servers, StyLua and ruff.
 NVIM_PACKAGES = {
     "brew": ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server",
-             "marksman", "mise"],
+             "marksman", "mise", "ripgrep", "fd", "uv"],
     "distro": ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit",
-               "lua-language-server", "marksman", "mise"],
+               "lua-language-server", "marksman", "mise", "ripgrep", "fd"],
     "mise": ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server",
              "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs",
              "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo",
-             "github:JohnnyMorganz/StyLua"],
+             "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"],
     "uv": ["ruff"],
 }
 # The former toolkit alias's tools: the toolkit component carries them now, and each former name selects it.
 TOOLKIT_FORMER = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
-# The editor toolchain and ruff left full for the nvim component, herdr for the herdr component
-# ([retired.dependencies]).
-FULL_DEPENDENCIES = [
-    "git", "zsh", "curl",
-    "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh",
-    "yamllint", "playwright-cli",
-    "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab",
-]
+# The editor toolchain and ruff left full for the nvim component, herdr for the herdr component, the agent toolbelt for
+# the agent-shell component ([retired.dependencies]).
+FULL_DEPENDENCIES = ["git", "zsh", "curl", "nvm", "playwright-cli"]
+# The components full's moved members select ([retired.dependencies]).
+FULL_CARRIERS = ["agent-shell", "herdr", "nvim", "toolkit"]
 # Former dependency names that select the nvim component now (and base and full, which also select the toolkit).
 EDITOR_FORMER = ["nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff"]
-
-
-def ensure(condition: bool, message: str) -> None:
-    if not condition:
-        raise AssertionError(message)
 
 
 def manifest() -> dict:
@@ -256,68 +246,23 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 app.platform = platform_for(key)
                 self.assertExactListMembers(app.default_dependencies(), expected, f"default_dependencies({key})")
 
-    # Criterion 3
-    def test_harnesses_bring_agent_checks_alias_alongside_toolbelt(self) -> None:
+    # Criterion 3: every harness implies the agent-shell component, its toolbelt (test_package_lists.py holds its
+    # packages and installs them).
+    def test_harnesses_imply_the_agent_shell_component(self) -> None:
         data = manifest()
-        aliases = data["aliases"]["dependencies"]
-        self.assertIn("agent-checks", aliases, "agent-checks alias is missing from [aliases.dependencies]")
-        self.assertExactListMembers(aliases["agent-checks"], AGENT_CHECKS, "aliases.dependencies.agent-checks")
-        self.assertExactListMembers(aliases.get("agent-search", []), AGENT_SEARCH, "aliases.dependencies.agent-search")
-        self.assertExactListMembers(aliases.get("agent-shell", []), AGENT_SHELL, "aliases.dependencies.agent-shell")
-        for dep in AGENT_CHECKS:
-            self.assertIn(dep, data["dependencies"])
-
-        expected_toolbelt = [*AGENT_SEARCH, *AGENT_SHELL, *AGENT_CHECKS]
+        for name in ("agent-shell", "agent-search", "agent-checks"):
+            self.assertNotIn(name, data["aliases"]["dependencies"], name)
         with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            app = BootstrapApp(repo_root=REPO, home=home, manifest=data, dry_run=True)
-            self.assertExactListMembers(app.resolve_dependencies("agent-checks"), AGENT_CHECKS, "resolve agent-checks")
+            app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
             for harness in [*HARNESS_CLIS, *HARNESS_CLI_PACKAGES]:
-                deps = app.component_dependencies([harness])
+                self.assertEqual(app.implied_components([harness]), [harness, TOOLBELT_COMPONENT], harness)
                 self.assertExactListMembers(
-                    deps,
-                    [*([HARNESS_CLIS[harness]] if harness in HARNESS_CLIS else []), "worktrunk", *expected_toolbelt],
+                    app.component_dependencies([harness]),
+                    [*([HARNESS_CLIS[harness]] if harness in HARNESS_CLIS else []), "worktrunk"],
                     f"component_dependencies([{harness}])",
                 )
                 if harness in HARNESS_CLI_PACKAGES:
                     self.assertEqual(app.package_selection([harness])["mise"], [HARNESS_CLI_PACKAGES[harness]], harness)
-                installed: list[str] = []
-                with patch.object(app, "install_dependency", side_effect=installed.append), \
-                        patch.object(app, "install_package_lists"), \
-                        patch.object(app, "sync_component"), \
-                        patch.object(app, "install_pi_extensions"), \
-                        patch.object(app, "doctor", return_value={"issues": []}), \
-                        patch.object(app, "print_next_steps"), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    app.apply_install(
-                        components=[harness],
-                        dependencies=[],
-                        skip_dependency_install=False,
-                        deps_only=False,
-                    )
-                self.assertTrue(
-                    set(AGENT_CHECKS) <= set(installed),
-                    f"{harness} install missed agent-checks {AGENT_CHECKS}: {installed}",
-                )
-                self.assertTrue(
-                    set(expected_toolbelt) <= set(installed),
-                    f"{harness} install missed toolbelt: {installed}",
-                )
-
-    # Moved unchanged from test_toolkit_bootstrap.py when the toolkit moved to the package lists (#171, 8a).
-    def test_yamllint_is_a_standalone_pinned_uv_tool(self) -> None:
-        data = manifest()
-        config = data["dependencies"]["yamllint"]
-        ensure(config["pinned_version"] == "1.38.0" and config["managed_only"] is True and config["requires"] == ["uv"],
-               f"yamllint pin: {config}")
-        ensure(config["installers"] == {"default": {"method": "uv-tool", "package": "yamllint==1.38.0", "python": "3.13",
-                                                    "exclude_newer": "2026-01-14T00:00:00Z"}},
-               f"yamllint installer: {config['installers']}")
-        with tempfile.TemporaryDirectory() as raw:
-            app = BootstrapApp(repo_root=REPO, home=Path(raw), manifest=data, dry_run=False)
-            for output, exact in (("yamllint 1.38.0\n", True), ("yamllint 1.37.1\n", False)):
-                with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")):
-                    ensure(app.dependency_command_check_passes(config) == exact, f"yamllint probe for {output!r}")
 
     # Criterion 4
     def test_nvim_component_marker_and_dependencies(self) -> None:
@@ -407,9 +352,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["toolkit"], name)
         for name in ("base", "full"):
             self.assertNotIn(name, data["dependencies"])
-            # base and full also named herdr, now the herdr component's, and the editor toolchain, now nvim's.
-            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), ["herdr", "nvim", "toolkit"],
-                             name)
+            # base and full also named herdr, now the herdr component's, the editor toolchain, now nvim's, and the
+            # agent toolbelt, now agent-shell's.
+            self.assertEqual(data.get("retired", {}).get("dependencies", {}).get(name), FULL_CARRIERS, name)
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
             errors = io.StringIO()
@@ -453,10 +398,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         self.assertExactListMembers(darwin_defaults, DEFAULT_DEPENDENCIES_DARWIN, "defaults.dependencies.darwin")
         full_set = set(aliases["full"])
         self.assertLess(set(darwin_defaults), full_set)
-        # The toolkit's tools left full for the toolkit component, herdr for the herdr component and the editor
-        # toolchain and ruff for the nvim component; full now also selects all three.
-        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), ["herdr", "nvim", "toolkit"])
-        self.assertTrue(set(aliases.get("agent-checks", [])) <= full_set and bool(aliases.get("agent-checks")))
+        # The toolkit's tools left full for the toolkit component, herdr for the herdr component, the editor toolchain
+        # and ruff for the nvim component and the agent toolbelt for the agent-shell component; full selects all four.
+        self.assertEqual(data.get("retired", {}).get("dependencies", {}).get("full"), FULL_CARRIERS)
         nvim_deps = data["components"]["nvim"].get("dependencies", [])
         self.assertTrue(set(nvim_deps) <= full_set and bool(nvim_deps))
 
@@ -535,7 +479,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
 
     # Criterion 9
     def test_fresh_home_install_dry_run_selects_minimal_defaults_and_toolbelts(self) -> None:
-        expected_toolbelts = set(AGENT_SEARCH) | set(AGENT_SHELL) | set(AGENT_CHECKS)
+        # The toolbelt's pinned Linux keys (macOS: the Brewfile): the agent-shell component the harnesses imply.
+        toolbelt_keys = {"darwin": [], "linux": ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep",
+                                                 "aqua:gitlab.com/gitlab-org/cli"]}
         for key, expected_core_deps in (
             ("darwin", DEFAULT_DEPENDENCIES_DARWIN),
             ("linux", DEFAULT_DEPENDENCIES_LINUX),
@@ -548,10 +494,12 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 self.assertEqual(list(home.iterdir()), [], f"dry-run on {key} wrote into the fresh home")
                 self.assertNotIn("nvim", synced, f"fresh home on {key} selected nvim")
                 self.assertNotIn("ssh", synced, f"fresh home on {key} selected ssh")
-                self.assertExactListMembers(synced, DEFAULT_COMPONENTS_WITH_REX, f"fresh home components on {key}")
+                self.assertExactListMembers(synced, [*DEFAULT_COMPONENTS_WITH_REX, TOOLBELT_COMPONENT],
+                                            f"fresh home components on {key}")
+                self.assertIn(f"Implied components: also installing {TOOLBELT_COMPONENT}", output)
 
                 dep_set = set(deps)
-                forbidden = set(NVIM_DEPENDENCIES) - set(AGENT_SEARCH) - set(AGENT_SHELL)  # nvm
+                forbidden = set(NVIM_DEPENDENCIES)  # nvm
                 self.assertFalse(
                     forbidden & dep_set,
                     f"fresh home on {key} selected excluded dependencies: {sorted(forbidden & dep_set)}",
@@ -567,10 +515,8 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     set(expected_core_deps) <= dep_set,
                     f"fresh home on {key} missed core deps: {set(expected_core_deps) - dep_set}",
                 )
-                self.assertTrue(
-                    expected_toolbelts <= dep_set,
-                    f"fresh home on {key} missed toolbelt deps: {expected_toolbelts - dep_set}",
-                )
+                self.assertEqual([entry for entry in toolbelt_keys["linux"] if entry in defaults_line], toolbelt_keys[key],
+                                 f"fresh home toolbelt entries on {key}: {defaults_line}")
                 self.assertTrue(
                     set(HARNESS_CLIS.values()) <= dep_set,
                     f"fresh home on {key} missed harness CLIs: {set(HARNESS_CLIS.values()) - dep_set}",
@@ -637,8 +583,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
             home = root / "home"
             home.mkdir()
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(data))
-            # full keeps its members and also selects the herdr and toolkit components, its former tools' carriers.
-            self.assertEqual(plan.selection.components, ("nvim", "ssh", "herdr", "toolkit"))
+            # full keeps its members and also selects the agent-shell, herdr and toolkit components, its former tools'
+            # carriers (and nvim, already named).
+            self.assertEqual(plan.selection.components, ("nvim", "ssh", "agent-shell", "herdr", "toolkit"))
             self.assertExactListMembers(list(plan.selection.dependencies), FULL_DEPENDENCIES, "overlay full")
 
             # Confirm the overlay actually adds nvim, ssh, and the non-default full tools over minimal defaults.

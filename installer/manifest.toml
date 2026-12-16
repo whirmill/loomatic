@@ -12,17 +12,11 @@ linux = ["git", "zsh"]
 default = ["git", "zsh"]
 
 [aliases.dependencies]
-# The agent toolbelt every harness component (pi, claude, codex) requires: pinned,
-# version-checked CLIs, and the search tools the root contracts name.
-agent-shell = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
-agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
-# The focused checks every harness's implementation skill runs (timeout for bounded waits, yamllint for YAML);
-# kept out of agent-shell, whose members check_agent_shell_tools version-probes.
-agent-checks = ["timeout", "yamllint"]
-base = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh"]
+base = ["git", "zsh", "curl", "nvm"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component, the editor toolchain and ruff for the nvim component ([retired.dependencies]).
-full = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
+# toolkit component, the editor toolchain and ruff for the nvim component, the agent toolbelt for the agent-shell
+# component ([retired.dependencies]).
+full = ["git", "zsh", "curl", "nvm", "playwright-cli"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
@@ -30,11 +24,16 @@ full = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "g
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]
+actionlint = ["agent-shell"]
+agent-checks = ["agent-shell"]
+agent-search = ["agent-shell"]
+agent-shell = ["agent-shell"]
 antigravity-cli = ["antigravity"]
 argocd = ["kubernetes-azure"]
+ast-grep = ["agent-shell"]
 az-log-analytics = []
 azure-cli = ["kubernetes-azure"]
-base = ["herdr", "nvim", "toolkit"]
+base = ["agent-shell", "herdr", "nvim", "toolkit"]
 bash = ["bash"]
 bat = ["toolkit"]
 btop = ["toolkit"]
@@ -43,13 +42,18 @@ claude-code = ["claude"]
 codex-cli = ["codex"]
 direnv = ["toolkit"]
 dive = ["dive"]
-full = ["herdr", "nvim", "toolkit"]
+fd = ["agent-shell"]
+full = ["agent-shell", "herdr", "nvim", "toolkit"]
+fzf = ["agent-shell"]
+gh = ["agent-shell"]
 gitleaks = ["toolkit"]
+glab = ["agent-shell"]
 hadolint = ["hadolint"]
 helm = ["kubernetes-azure"]
 herdr = ["herdr"]
 herdr-app = ["herdr-app"]
 herdr-core = []
+jq = ["agent-shell"]
 k9s = ["kubernetes-azure"]
 kubectl = ["kubernetes-azure"]
 kubelogin = ["kubernetes-azure"]
@@ -80,17 +84,25 @@ psql = ["psql"]
 pv = ["toolkit"]
 redis-cli = ["redis-cli"]
 rex = ["rex"]
+ripgrep = ["agent-shell"]
 ruff = ["nvim"]
+semgrep = ["semgrep"]
+shellcheck = ["agent-shell"]
+shfmt = ["agent-shell"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
 tar = ["nvim"]
 tfswitch = ["tfswitch"]
+timeout = ["agent-shell"]
 toolkit = ["toolkit"]
 tree = ["toolkit"]
 tree-sitter = ["nvim"]
 ty = ["ty"]
 unzip = ["nvim"]
+uv = ["agent-shell"]
 watch = ["toolkit"]
+yamllint = ["agent-shell"]
+yq = ["agent-shell"]
 
 [components.zsh]
 kind = "sync"
@@ -190,14 +202,14 @@ group = "editor"
 # Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
 installed_marker = "~/.local/state/loomatic/nvim.installed"
 former_default = true
-# ripgrep and fd (agent-search's tools), uv (it runs installer/uv-tools.toml until it moves) and nvm (the npm language
-# servers run on nvm's Node) stay dependencies.
-dependencies = ["ripgrep", "fd", "uv", "nvm"]
+# nvm stays a dependency: the npm language servers run on nvm's Node until Node moves to mise.
+dependencies = ["nvm"]
 # The editor toolchain (Neovim, the tree-sitter CLI, make, unzip, tar, curl; the C compiler on Linux, the Xcode Command
 # Line Tools a manual step on macOS), lazygit, marksman and lua-language-server from Brewfile.optional (macOS) or the
 # distro (Linux); the other language servers and StyLua from installer/mise.toml (npm: through aube, locked); ruff from
-# installer/uv-tools.toml. Homebrew's tree-sitter is the parsing library: the CLI is tree-sitter-cli.
-packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua"], uv = ["ruff"] }
+# installer/uv-tools.toml. Homebrew's tree-sitter is the parsing library: the CLI is tree-sitter-cli. ripgrep and fd from
+# the Brewfile or the distro, uv (it runs ruff) from the Brewfile on macOS and installer/mise.toml on Linux.
+packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd", "uv"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd"], mise = ["npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"], uv = ["ruff"] }
 description = "Opt-in Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim, with the editor's toolchain."
 consequences = ["Installs ripgrep, fd, uv and nvm (the Node its npm language servers run on) unless dependency installation is skipped; on an explicit install, the editor toolchain, lazygit, the ten default language servers, StyLua and ruff from the package lists: Neovim, the tree-sitter CLI, make, unzip, tar, curl, lazygit, marksman and lua-language-server with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), the other servers and StyLua with mise install --locked from installer/mise.toml, ruff 0.17.7 with uv tool install from installer/uv-tools.toml, linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
 targets = ["~/.config/nvim"]
@@ -223,13 +235,32 @@ consequences = ["On an explicit install, mise install --locked from installer/mi
 targets = ["~/.local/state/loomatic/lsp-extra.installed"]
 backup_targets = []
 
+[components.agent-shell]
+kind = "dependencies"
+group = "shell"
+label = "Agent toolbelt"
+description = "The agent toolbelt every harness component (pi, claude, codex, antigravity) implies: uv, yq, shellcheck, shfmt, actionlint, ast-grep and glab (version-checked by check_agent_shell_tools), the search tools the root contracts name (ripgrep, fd, fzf, jq, gh) and the focused checks of the implementation skill (timeout, yamllint 1.38.0)."
+# Unpinned tools from the Brewfile (macOS) and the distro (Linux, coreutils brings timeout); on Linux uv, yq, ast-grep
+# and glab come from installer/mise.toml instead (the Arch packages lag the floors or are another yq, F12; ast-grep
+# without its sg alias, F10), mise itself from the distro; yamllint from installer/uv-tools.toml.
+packages = { brew = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "ripgrep", "fd", "fzf", "jq", "gh", "coreutils"], distro = ["mise", "shellcheck", "shfmt", "actionlint", "ripgrep", "fd", "fzf", "jq", "github-cli", "coreutils"], mise = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli"], uv = ["yamllint"] }
+# A home whose install record lists the former toolbelt dependencies has this component.
+adopts_dependencies = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "ripgrep", "fd", "fzf", "jq", "gh", "timeout", "yamllint"]
+# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
+installed_marker = "~/.local/state/loomatic/agent-shell.installed"
+consequences = ["On an explicit install: on macOS brew bundle --no-upgrade installs uv, yq, shellcheck, shfmt, actionlint, ast-grep, glab, ripgrep, fd, fzf, jq, gh and coreutils (timeout) from installer/Brewfile, keeping any installed version; on Linux it checks the distro packages shellcheck, shfmt, actionlint, ripgrep, fd, fzf, jq, github-cli and coreutils and reports a missing one with its sudo command (exit 75), never running sudo, and installs uv 0.13.9, yq 4.54.3, ast-grep 0.51.3 (ast-grep only, not its sg alias) and glab 1.131.0 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin.", "Installs yamllint 1.38.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/yamllint. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config, and never logs in to gh or glab."]
+targets = ["~/.local/state/loomatic/agent-shell.installed"]
+backup_targets = []
+
 [components.codex]
 kind = "sync_codex"
 group = "ai"
 description = "Managed Codex root-only baseline: Rex or Herdr orchestration, native multi-agent flags off, retired native agent catalog and selected skills."
 # Codex CLI comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
 packages = { mise = ["aqua:openai/codex"], brew = ["mise"], distro = ["mise"] }
-consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
+# Selecting it selects the agent toolbelt component too.
+implies = ["agent-shell"]
+consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Retires formerly managed files only on an exact fingerprint match (installer/legacy/retired-paths.json) and skill-catalog entries only through their receipt; auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
 targets = ["~/.codex"]
 backup_targets = ["~/.codex/AGENTS.md", "~/.codex/config.toml", "~/.codex/config.local.example.toml"]
 managed_sections = ["agents_doc", "config", "rules", "skills"]
@@ -238,10 +269,12 @@ managed_sections = ["agents_doc", "config", "rules", "skills"]
 kind = "sync_pi"
 group = "ai"
 description = "Root-only Pi harness: Google AI Ultra Gemini 4 Neon (google-ai-ultra/gemini-4-neon)/high default, method/domain skills, Worktrunk and root-session delegation through Rex or Herdr; no subagent extension."
-consequences = ["Installs exactly Pi 1.9.1 and Worktrunk 0.84.0 (only the bootstrap-managed copies count), the agent toolbelt and the pinned npm extensions unless dependency installation is skipped; a local package with a package-lock.json runs npm ci --ignore-scripts on Pi's pinned Node only when the lockfile or the cutoff changed.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Retires only exact former copies (installer/legacy/retired-paths.json) and the package entries installer/legacy/pi/retired-settings.toml lists; Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
+consequences = ["Installs exactly Pi 1.9.1 and Worktrunk 0.84.0 (only the bootstrap-managed copies count), the agent toolbelt (the agent-shell component) and the pinned npm extensions unless dependency installation is skipped; a local package with a package-lock.json runs npm ci --ignore-scripts on Pi's pinned Node only when the lockfile or the cutoff changed.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Retires only exact former copies (installer/legacy/retired-paths.json) and the package entries installer/legacy/pi/retired-settings.toml lists; Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
 targets = ["~/.pi/agent", "~/.config/rpiv-ask-user-question/config.json", "~/.local/bin/safe-run", "~/.local/bin/pi-memory"]
 backup_targets = ["~/.pi/agent/settings.json", "~/.pi/agent/AGENTS.md", "~/.pi/agent/skills", "~/.config/rpiv-ask-user-question/config.json"]
 managed_sections = ["settings", "instructions", "skills", "shell_utilities"]
+# Selecting it selects the agent toolbelt component too.
+implies = ["agent-shell"]
 # npm --before for the lockfiles of local Pi packages (pi-render's Shiki 4.6.0, published 2026-11-02T04:35Z).
 npm_before = "2026-11-03T00:00:00Z"
 
@@ -493,7 +526,9 @@ label = "Claude Code"
 description = "Native Claude Code subscription baseline: managed settings (shipped with Opus/high), global instructions, selected skills and root-only orchestration (Rex or Herdr); Agent denied."
 # Claude Code comes from installer/mise.toml (locked in mise.lock); mise from the Brewfile on macOS and the distro on Linux.
 packages = { mise = ["aqua:anthropics/claude-code"], brew = ["mise"], distro = ["mise"] }
-consequences = ["On an explicit install, Claude Code 2.1.341 with mise install --locked (the official GitHub release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/claude (a different ~/.local/bin/claude moves to the run's backup; other copies stay where they are; DISABLE_AUTOUPDATER=1), plus Worktrunk 0.84.0 and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
+# Selecting it selects the agent toolbelt component too.
+implies = ["agent-shell"]
+consequences = ["On an explicit install, Claude Code 2.1.341 with mise install --locked (the official GitHub release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/claude (a different ~/.local/bin/claude moves to the run's backup; other copies stay where they are; DISABLE_AUTOUPDATER=1), plus Worktrunk 0.84.0 and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs whitelisted instruction and skill files as real files and merges owned settings leaves (bypassPermissions default, Agent denied, account login only, auto-memory off) plus the root notifier hooks (the retired lane authority guard's and foreground advice's groups are dropped); conflicts are backed up, installer/legacy/claude/retired-settings.toml keys and rules go only while they hold a formerly managed value, and exact former files go by fingerprint (installer/legacy/retired-paths.json).", "Keeps auth, sessions, trust, native project memory and local permission rules, hooks, plugins and MCPs untouched; refuses symlinked targets and a conflicting apiKeyHelper. Bash(gh pr merge *) is allowed only to avoid the classifier block and grants no merge authority."]
 targets = ["~/.claude"]
 backup_targets = ["~/.claude/CLAUDE.md", "~/.claude/settings.json", "~/.claude/skills"]
 managed_sections = ["instructions", "settings", "skills"]
@@ -506,7 +541,9 @@ description = "Antigravity CLI (agy) root harness on the user's Google account, 
 # agy comes from installer/mise.toml (an http: key, its vendor archive's url and sha256 per platform, F4); mise from the
 # Brewfile on macOS and the distro on Linux.
 packages = { mise = ["http:antigravity-cli"], brew = ["mise"], distro = ["mise"] }
-consequences = ["On an explicit install, Antigravity CLI 1.5.28 with mise install --locked (the official archive, checked against the sha256 in installer/mise.toml and mise.lock for macOS arm64/x64 and Linux x64/arm64, its antigravity executable renamed agy), linked from ~/.local/bin/agy (a different ~/.local/bin/agy moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
+# Selecting it selects the agent toolbelt component too.
+implies = ["agent-shell"]
+consequences = ["On an explicit install, Antigravity CLI 1.5.28 with mise install --locked (the official archive, checked against the sha256 in installer/mise.toml and mise.lock for macOS arm64/x64 and Linux x64/arm64, its antigravity executable renamed agy), linked from ~/.local/bin/agy (a different ~/.local/bin/agy moves to the run's backup), plus Worktrunk 0.84.0 (only the bootstrap-managed copy counts) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. agy's self-update is off through AGY_CLI_DISABLE_AUTO_UPDATE=true (zsh component).", "Writes ~/.gemini/GEMINI.md (the rendered root contract) and the whitelisted skills (plus Rex's rex stub once Rex set itself up) as real files (orchestration comes from ~/.agents/skills, which agy reads natively; an exact former copy under ~/.gemini/config/skills is retired by fingerprint), merges only its leaves into antigravity-cli/settings.json, and owns five named loomatic-* groups in ~/.gemini/config/hooks.json (Engram recall, root-only, root notify, lane session), removing their former dotfiles-* names, dotfiles-yolo and the retired lane authority group and keeping other groups.", "Never logs in, connects a Google Cloud project, enables paid credits or invokes a model; refuses symlinked targets and invalid JSON before the first write and backs up conflicting files."]
 targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 backup_targets = ["~/.gemini/GEMINI.md", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/hooks.json"]
 managed_sections = ["instructions", "settings", "hooks", "skills"]
@@ -589,12 +626,14 @@ kind = "dependencies"
 group = "ai"
 label = "Semgrep (local rules)"
 description = "Opt-in isolated Semgrep CLI, with the shared semgrep skill: scans with the project's own local rules only, never the registry, uploads or metrics."
-dependencies = ["semgrep"]
-# A home that installed semgrep as a plain dependency (--dependencies semgrep) has this component.
+# uv runs installer/uv-tools.toml; semgrep's pin and cutoff are there.
+# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
+packages = { uv = ["semgrep"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
+# A home that installed semgrep as a plain dependency (--dependencies semgrep, a former name) has this component.
 adopts_dependencies = ["semgrep"]
-# It syncs no files: a dependency install writes this marker, so later installs keep it selected where installed.
+# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/semgrep.installed"
-consequences = ["Installs the semgrep dependency (uv tool, pinned) unless dependency installation is skipped; with it skipped nothing is installed, marked or enabled.", "Enables the shared semgrep skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one."]
+consequences = ["Installs semgrep 1.186.0 from installer/uv-tools.toml (uv tool install on Python 3.13, exact pin and resolution cutoff, in ~/.local/share/uv/tools/semgrep, linked from ~/.local/bin/semgrep) on an explicit install; the configuration-only sync installs nothing, marks nothing and enables nothing. Linux wheels require glibc >=2.34 or musl >=1.2.", "Enables the shared semgrep skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one."]
 targets = ["~/.local/state/loomatic/semgrep.installed"]
 backup_targets = []
 
@@ -606,8 +645,8 @@ label = "Posting (API client TUI)"
 installed_marker = "~/.local/state/loomatic/posting.installed"
 description = "Opt-in Posting 2.11.1 (darvid/posting) terminal API client: requests saved as one YAML file per request in a collection directory, environments in .env files, curl/Postman/OpenAPI import; Dracula theme, see docs/posting.md."
 # uv runs installer/uv-tools.toml; posting's pin and cutoff are there.
-dependencies = ["uv"]
-packages = { uv = ["posting"] }
+# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
+packages = { uv = ["posting"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 consequences = ["Installs posting 2.11.1 from installer/uv-tools.toml (uv tool install: exact pin and resolution cutoff, in ~/.local/share/uv/tools/posting, linked from ~/.local/bin/posting) on an explicit install; the configuration-only sync installs nothing.", "Syncs the managed config.yaml as a real file to ~/.config/posting/config.yaml on macOS and Linux (Posting reads XDG paths on both); a conflicting local config is backed up first.", "Collections, .env files and Posting's response history (~/.local/share/posting) stay user-owned and are never synced; Posting contacts only the hosts its requests name."]
 targets = ["~/.config/posting/config.yaml"]
 backup_targets = ["~/.config/posting/config.yaml"]
@@ -737,8 +776,8 @@ group = "shell"
 label = "ty (Python type checker)"
 description = "Opt-in ty 1.4.0, Astral's Python type checker (projects usually pin their own in their dev dependencies)."
 # uv runs installer/uv-tools.toml; ty's pin and cutoff are there.
-dependencies = ["uv"]
-packages = { uv = ["ty"] }
+# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
+packages = { uv = ["ty"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 # A home that installed the former dependencies (their names in the install record) has this component.
 adopts_dependencies = ["ty"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
@@ -797,8 +836,8 @@ label = "Harlequin (SQL TUI)"
 installed_marker = "~/.local/state/loomatic/harlequin.installed"
 description = "Opt-in Harlequin 2.18.0 (tconbeer/harlequin) terminal SQL IDE with its PostgreSQL adapter (harlequin-postgres 1.6.0) for the Docker-only databases on 127.0.0.1; Dracula theme, see docs/lazydocker-harlequin.md."
 # uv runs installer/uv-tools.toml; harlequin's pin, its adapter's pin and the cutoff are there.
-dependencies = ["uv"]
-packages = { uv = ["harlequin"] }
+# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
+packages = { uv = ["harlequin"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 consequences = ["Installs harlequin 2.18.0 with harlequin-postgres 1.6.0 from installer/uv-tools.toml on an explicit install (the configuration-only sync installs nothing) and syncs the managed config.toml as a real file to Harlequin's per-platform user config path, backing up a conflicting one.", "The managed default profile names postgres on 127.0.0.1 with no user, password or connection string; credentials come from libpq or the command line, and query history, the catalog cache and project .harlequin.toml files stay user-owned."]
 targets = ["~/Library/Application Support/harlequin/config.toml", "~/.config/harlequin/config.toml"]
 backup_targets = ["~/Library/Application Support/harlequin/config.toml", "~/.config/harlequin/config.toml"]
@@ -823,9 +862,9 @@ group = "cloud"
 label = "Kubernetes on Azure (AKS)"
 description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, stern 1.35.0, argocd 3.6.6 and azure-cli 2.94.1; its log-analytics extension 1.0.0b3 is a documented manual step (docs/bootstrap.md, \"az-log-analytics\")."
 # kubectl, helm, kubelogin, k9s, stern and argocd come from installer/mise.toml (locked in mise.lock), mise from the
-# Brewfile on macOS and the distro on Linux; uv runs installer/uv-tools.toml, where azure-cli's pin and cutoff are.
-dependencies = ["uv"]
-packages = { mise = ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin", "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd"], uv = ["azure-cli"], brew = ["mise"], distro = ["mise"] }
+# Brewfile on macOS and the distro on Linux; uv runs installer/uv-tools.toml, where azure-cli's pin and cutoff are (uv
+# from the Brewfile on macOS and installer/mise.toml on Linux).
+packages = { mise = ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin", "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd", "aqua:astral-sh/uv"], uv = ["azure-cli"], brew = ["mise", "uv"], distro = ["mise"] }
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/kubernetes-azure.installed"
 consequences = ["Installs kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, stern and argocd with mise install --locked (the official release artifacts, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Installs azure-cli 2.94.1 from installer/uv-tools.toml (uv tool install on Python 3.13 with pip, resolved with --exclude-newer 2026-12-09T00:00:00Z), linked from ~/.local/bin/az. The az log-analytics extension is a manual step (docs/bootstrap.md, \"az-log-analytics\").", "Syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure; az login, ~/.azure and ~/.kube stay user-owned."]
@@ -991,141 +1030,6 @@ package = "curl"
 method = "package"
 package = "curl"
 
-[dependencies.ripgrep]
-group = "editor"
-description = "ripgrep for fast text search in editor and shell workflows."
-detect_commands = ["rg"]
-skip_with_package_flag = true
-consequences = ["Installs ripgrep only when it is missing.", "Supports both editor integrations and CLI workflows that assume rg is available."]
-
-[dependencies.ripgrep.installers.brew]
-method = "package"
-package = "ripgrep"
-
-[dependencies.ripgrep.installers.apt-get]
-method = "package"
-package = "ripgrep"
-
-[dependencies.ripgrep.installers.dnf]
-method = "package"
-package = "ripgrep"
-
-[dependencies.ripgrep.installers.yay]
-method = "package"
-package = "ripgrep"
-
-[dependencies.ripgrep.installers.pacman]
-method = "package"
-package = "ripgrep"
-
-[dependencies.fd]
-group = "editor"
-description = "fd for fast file discovery with distro-specific package names."
-detect_commands = ["fd", "fdfind"]
-skip_with_package_flag = true
-consequences = ["Installs fd only when neither fd nor fdfind is already available.", "Normalizes distro naming differences without changing the rest of the bootstrap logic."]
-
-[dependencies.fd.installers.brew]
-method = "package"
-package = "fd"
-
-[dependencies.fd.installers.apt-get]
-method = "package"
-package = "fd-find"
-
-[dependencies.fd.installers.dnf]
-method = "package"
-package = "fd-find"
-
-[dependencies.fd.installers.yay]
-method = "package"
-package = "fd"
-
-[dependencies.fd.installers.pacman]
-method = "package"
-package = "fd"
-
-[dependencies.fzf]
-group = "editor"
-description = "fzf for fuzzy navigation in shell and editor workflows."
-detect_commands = ["fzf"]
-skip_with_package_flag = true
-consequences = ["Installs fzf only when it is missing.", "Supports shell and editor flows that assume fuzzy selection is available."]
-
-[dependencies.fzf.installers.brew]
-method = "package"
-package = "fzf"
-
-[dependencies.fzf.installers.apt-get]
-method = "package"
-package = "fzf"
-
-[dependencies.fzf.installers.dnf]
-method = "package"
-package = "fzf"
-
-[dependencies.fzf.installers.yay]
-method = "package"
-package = "fzf"
-
-[dependencies.fzf.installers.pacman]
-method = "package"
-package = "fzf"
-
-[dependencies.jq]
-group = "core"
-description = "jq for JSON inspection in shell tooling and diagnostics."
-detect_commands = ["jq"]
-skip_with_package_flag = true
-consequences = ["Installs jq only when it is missing.", "Used by shell-side inspection flows and quick debugging tasks."]
-
-[dependencies.jq.installers.brew]
-method = "package"
-package = "jq"
-
-[dependencies.jq.installers.apt-get]
-method = "package"
-package = "jq"
-
-[dependencies.jq.installers.dnf]
-method = "package"
-package = "jq"
-
-[dependencies.jq.installers.yay]
-method = "package"
-package = "jq"
-
-[dependencies.jq.installers.pacman]
-method = "package"
-package = "jq"
-
-[dependencies.timeout]
-group = "core"
-description = "GNU timeout for bounding long-running commands in shell and agent workflows."
-detect_commands = ["timeout"]
-skip_with_package_flag = true
-consequences = ["Installs coreutils only when timeout is missing; Linux normally ships it already.", "On macOS Homebrew coreutils links timeout unprefixed and g-prefixes only the tools macOS already has; gnubin stays off PATH, so the BSD tools are not shadowed."]
-
-[dependencies.timeout.installers.brew]
-method = "package"
-package = "coreutils"
-
-[dependencies.timeout.installers.apt-get]
-method = "package"
-package = "coreutils"
-
-[dependencies.timeout.installers.dnf]
-method = "package"
-package = "coreutils"
-
-[dependencies.timeout.installers.yay]
-method = "package"
-package = "coreutils"
-
-[dependencies.timeout.installers.pacman]
-method = "package"
-package = "coreutils"
-
 [dependencies.nvm]
 group = "runtime"
 description = "Node Version Manager installed with the official upstream install script on macOS and Linux."
@@ -1153,46 +1057,6 @@ revision = "235311dbd282bd18dce1e965b3e9ffb13af04da2"
 url = "https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282bd18dce1e965b3e9ffb13af04da2/antigen.zsh"
 target = "~/.antigen/antigen.zsh"
 sha256 = "2c0b2e0f045cd2019c945714267959289ee0200ffad0f3324b0bf5c0c1c156f6"
-
-[dependencies.gh]
-group = "core"
-description = "GitHub CLI for repository automation and release workflows."
-detect_commands = ["gh"]
-fallback_installer = { linux = "default" }
-skip_with_package_flag = true
-consequences = ["Uses the native package manager when available.", "Falls back to a user-local gh binary under ~/.local/bin on Linux when packages fail or need sudo an unattended run cannot use.", "Keeps GitHub workflows available even when distro packaging is missing or broken."]
-
-[dependencies.gh.installers.brew]
-method = "package"
-package = "gh"
-
-[dependencies.gh.installers.apt-get]
-method = "package"
-package = "gh"
-
-[dependencies.gh.installers.dnf]
-method = "package"
-package = "gh"
-
-[dependencies.gh.installers.yay]
-method = "package"
-package = "github-cli"
-
-[dependencies.gh.installers.pacman]
-method = "package"
-package = "github-cli"
-
-[dependencies.gh.installers.default]
-method = "gh-release"
-version = "2.105.0"
-
-[dependencies.gh.installers.default.urls]
-linux-x64 = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_amd64.tar.gz"
-linux-arm64 = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_arm64.tar.gz"
-
-[dependencies.gh.installers.default.sha256]
-"https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_amd64.tar.gz" = "79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f"
-"https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_arm64.tar.gz" = "b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02"
 
 [dependencies.rex-app]
 group = "terminal"
@@ -1247,307 +1111,3 @@ linux-x64 = "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/wo
 "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-aarch64-unknown-linux-musl.tar.xz" = "a6435cc395fe5ac246dbf99285c7dae954f0c267cb2d8b9b3407ca882388498a"
 "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-x86_64-unknown-linux-musl.tar.xz" = "6a6b2fe1fc630f94402b931b7120c8feecd6d10761c6f36b3aa913c041c61fd5"
 
-[dependencies.uv]
-group = "shell"
-description = "uv CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it.", "Every install (even with --skip-dependency-install) also runs it while the pinned CPython is missing: uv python install <.python-version pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config --no-cache with every UV_* variable removed from its environment, for the hooks and launchers (docs/bootstrap.md); without uv that is a warning, never a failed install."]
-detect_commands = ["uv"]
-version_command = ["uv", "--version"]
-version_regex = '^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-minimum_version = "0.13.9"
-
-[dependencies.uv.installers.brew]
-method = "package"
-package = "uv"
-
-[dependencies.uv.installers.default]
-method = "archive-release"
-name = "uv"
-version = "0.13.9"
-command = "uv"
-ignore_detected_command = true
-
-[dependencies.uv.installers.default.binary_paths]
-darwin-arm64 = "uv-aarch64-apple-darwin/uv"
-darwin-x64 = "uv-x86_64-apple-darwin/uv"
-linux-arm64 = "uv-aarch64-unknown-linux-gnu/uv"
-linux-x64 = "uv-x86_64-unknown-linux-gnu/uv"
-
-[dependencies.uv.installers.default.urls]
-darwin-arm64 = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-apple-darwin.tar.gz"
-darwin-x64 = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-apple-darwin.tar.gz"
-linux-arm64 = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-unknown-linux-gnu.tar.gz"
-linux-x64 = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz"
-
-[dependencies.uv.installers.default.sha256]
-"https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-apple-darwin.tar.gz" = "5aeca67f2283f75235de40d0bd9c0a5bbc5fce23b6d48b3bf9fa1b2db08382ca"
-"https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-apple-darwin.tar.gz" = "617a3211261b0fc739562f0071aa34e9739797c510208ede8e2977c30903d041"
-"https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-unknown-linux-gnu.tar.gz" = "0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
-"https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz" = "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
-
-[dependencies.yq]
-group = "shell"
-description = "yq CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it."]
-detect_commands = ["yq"]
-version_command = ["yq", "-V"]
-version_regex = 'yq \(https://github\.com/mikefarah/yq/\) version v([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-minimum_version = "4.54.3"
-
-[dependencies.yq.installers.brew]
-method = "package"
-package = "yq"
-
-[dependencies.yq.installers.default]
-method = "archive-release"
-name = "yq"
-version = "4.54.3"
-command = "yq"
-ignore_detected_command = true
-
-[dependencies.yq.installers.default.binary_paths]
-darwin-arm64 = "yq_darwin_arm64"
-darwin-x64 = "yq_darwin_amd64"
-linux-arm64 = "yq_linux_arm64"
-linux-x64 = "yq_linux_amd64"
-
-[dependencies.yq.installers.default.urls]
-darwin-arm64 = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64.tar.gz"
-darwin-x64 = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_amd64.tar.gz"
-linux-arm64 = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64.tar.gz"
-linux-x64 = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64.tar.gz"
-
-[dependencies.yq.installers.default.sha256]
-"https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64.tar.gz" = "153069933ca07d6a3a2212641a4393f198aea0c7bfc7418a4a9d11445792cd6d"
-"https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_amd64.tar.gz" = "5874384a8a7ed8731c76da33fa571d1dc30c95a63e9689266bf8aeb4f0e94b01"
-"https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64.tar.gz" = "980de87c439acb5172707560dd137e9fe4a1628af5aaf6f33b293f04c71d4e9d"
-"https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64.tar.gz" = "09a25baa0e136b8633949e03117fc82cb9e50d10910f988ef17a1305539ebce4"
-
-[dependencies.shellcheck]
-group = "shell"
-description = "shellcheck CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it."]
-detect_commands = ["shellcheck"]
-version_command = ["shellcheck", "--version"]
-version_regex = 'version: ([0-9]+\.[0-9]+\.[0-9]+)\s'
-minimum_version = "0.11.0"
-
-[dependencies.shellcheck.installers.brew]
-method = "package"
-package = "shellcheck"
-
-[dependencies.shellcheck.installers.default]
-method = "archive-release"
-name = "shellcheck"
-version = "0.11.0"
-command = "shellcheck"
-ignore_detected_command = true
-
-[dependencies.shellcheck.installers.default.binary_paths]
-darwin-arm64 = "shellcheck-v0.11.0/shellcheck"
-darwin-x64 = "shellcheck-v0.11.0/shellcheck"
-linux-arm64 = "shellcheck-v0.11.0/shellcheck"
-linux-x64 = "shellcheck-v0.11.0/shellcheck"
-
-[dependencies.shellcheck.installers.default.urls]
-darwin-arm64 = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.xz"
-darwin-x64 = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.x86_64.tar.xz"
-linux-arm64 = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.aarch64.tar.xz"
-linux-x64 = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz"
-
-[dependencies.shellcheck.installers.default.sha256]
-"https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.xz" = "56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79"
-"https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.x86_64.tar.xz" = "3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6"
-"https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.aarch64.tar.xz" = "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
-"https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz" = "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
-
-[dependencies.shfmt]
-group = "shell"
-description = "shfmt CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it."]
-detect_commands = ["shfmt"]
-version_command = ["shfmt", "--version"]
-version_regex = '^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-minimum_version = "3.14.1"
-
-[dependencies.shfmt.installers.brew]
-method = "package"
-package = "shfmt"
-
-# Upstream publishes bare binaries, not archives.
-[dependencies.shfmt.installers.default]
-method = "archive-release"
-name = "shfmt"
-version = "3.14.1"
-command = "shfmt"
-ignore_detected_command = true
-raw_binary = true
-
-[dependencies.shfmt.installers.default.binary_paths]
-darwin-arm64 = "shfmt"
-darwin-x64 = "shfmt"
-linux-arm64 = "shfmt"
-linux-x64 = "shfmt"
-
-[dependencies.shfmt.installers.default.urls]
-darwin-arm64 = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_darwin_arm64"
-darwin-x64 = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_darwin_amd64"
-linux-arm64 = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_arm64"
-linux-x64 = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64"
-
-[dependencies.shfmt.installers.default.sha256]
-"https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_darwin_arm64" = "b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5"
-"https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_darwin_amd64" = "d33eee0da0f92835b3562e9767a05cee7e4eaeef47daa03bfd09da17b4b590a6"
-"https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_arm64" = "5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489"
-"https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64" = "76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf"
-
-[dependencies.actionlint]
-group = "shell"
-description = "actionlint CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it."]
-detect_commands = ["actionlint"]
-version_command = ["actionlint", "-version"]
-version_regex = '^([0-9]+\.[0-9]+\.[0-9]+)\s'
-minimum_version = "1.7.12"
-
-[dependencies.actionlint.installers.brew]
-method = "package"
-package = "actionlint"
-
-[dependencies.actionlint.installers.default]
-method = "archive-release"
-name = "actionlint"
-version = "1.7.12"
-command = "actionlint"
-ignore_detected_command = true
-
-[dependencies.actionlint.installers.default.binary_paths]
-darwin-arm64 = "actionlint"
-darwin-x64 = "actionlint"
-linux-arm64 = "actionlint"
-linux-x64 = "actionlint"
-
-[dependencies.actionlint.installers.default.urls]
-darwin-arm64 = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz"
-darwin-x64 = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_amd64.tar.gz"
-linux-arm64 = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_arm64.tar.gz"
-linux-x64 = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
-
-[dependencies.actionlint.installers.default.sha256]
-"https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_arm64.tar.gz" = "aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f"
-"https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_darwin_amd64.tar.gz" = "5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644"
-"https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_arm64.tar.gz" = "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
-"https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-
-[dependencies.ast-grep]
-group = "shell"
-description = "ast-grep CLI for structural code search and rewrites."
-detect_commands = ["ast-grep"]
-version_command = ["ast-grep", "--version"]
-version_regex = '^ast-grep ([0-9]+\.[0-9]+\.[0-9]+)\s*$'
-minimum_version = "0.51.3"
-consequences = ["Uses Homebrew when available and accepts newer releases (minimum_version is the floor); otherwise installs the pinned, checksum-verified release under ~/.local/share, linked into ~/.local/bin.", "Retires that managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it.", "The archive install links only ast-grep, not its sg alias (it collides with Linux's sg)."]
-
-[dependencies.ast-grep.installers.brew]
-method = "package"
-package = "ast-grep"
-
-[dependencies.ast-grep.installers.default]
-method = "archive-release"
-name = "ast-grep"
-version = "0.51.3"
-command = "ast-grep"
-ignore_detected_command = true
-
-[dependencies.ast-grep.installers.default.binary_paths]
-darwin-arm64 = "ast-grep"
-darwin-x64 = "ast-grep"
-linux-arm64 = "ast-grep"
-linux-x64 = "ast-grep"
-
-[dependencies.ast-grep.installers.default.urls]
-darwin-arm64 = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-apple-darwin.zip"
-darwin-x64 = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-apple-darwin.zip"
-linux-arm64 = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip"
-linux-x64 = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip"
-
-[dependencies.ast-grep.installers.default.sha256]
-"https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-apple-darwin.zip" = "7954eab1e2803d1485f263377be7f359db6d3915312b5d773cd575eb009330b1"
-"https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-apple-darwin.zip" = "af04ed50179e51316a0139b8bb39502a3841d6c8e9fd9a4bac40987a8c7c3acd"
-"https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip" = "5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08"
-"https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip" = "22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47"
-
-[dependencies.yamllint]
-group = "shell"
-label = "yamllint"
-description = "yamllint, the YAML linter the implementation skill's focused checks run on changed YAML files, pinned."
-detect_commands = ["yamllint"]
-requires = ["uv"]
-version_command = ["yamllint", "--version"]
-version_regex = '^yamllint ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-pinned_version = "1.38.0"
-managed_only = true
-consequences = ["Exactly yamllint 1.38.0 as a uv tool on Python 3.13, resolved with --exclude-newer 2026-01-14T00:00:00Z, linked from ~/.local/bin/yamllint; other installs stay shadowed, and a different ~/.local/bin/yamllint (such as the pip --user script the retired yaml-tools left) moves to the bootstrap backup.", "Installs the CLI only: no .yamllint is written and nothing is linted by the bootstrap; moving the pin is a repository change."]
-
-[dependencies.yamllint.installers.default]
-method = "uv-tool"
-package = "yamllint==1.38.0"
-python = "3.13"
-# The day after 1.38.0 reached PyPI (2026-01-13T07:47Z); its pathspec and PyYAML resolve with the same cutoff.
-exclude_newer = "2026-01-14T00:00:00Z"
-
-[dependencies.glab]
-group = "shell"
-description = "glab CLI for noninteractive bash workflows."
-consequences = ["Uses Homebrew when available (macOS) and accepts its newer releases; minimum_version is the floor.", "Without Homebrew installs the pinned, checksum-verified release under ~/.local/share and links it into ~/.local/bin.", "Retires that bootstrap-managed ~/.local/bin link once Homebrew provides the command, so no stale pinned copy shadows it."]
-detect_commands = ["glab"]
-version_command = ["glab", "version"]
-version_regex = '^glab ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)'
-minimum_version = "1.131.0"
-requires = ["git"]
-
-[dependencies.glab.installers.brew]
-method = "package"
-package = "glab"
-
-[dependencies.glab.installers.default]
-method = "archive-release"
-name = "glab"
-version = "1.131.0"
-command = "glab"
-ignore_detected_command = true
-
-[dependencies.glab.installers.default.binary_paths]
-darwin-arm64 = "bin/glab"
-darwin-x64 = "bin/glab"
-linux-arm64 = "bin/glab"
-linux-x64 = "bin/glab"
-
-[dependencies.glab.installers.default.urls]
-darwin-arm64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_darwin_arm64.tar.gz"
-darwin-x64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_darwin_amd64.tar.gz"
-linux-arm64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_arm64.tar.gz"
-linux-x64 = "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_amd64.tar.gz"
-
-[dependencies.glab.installers.default.sha256]
-"https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_darwin_arm64.tar.gz" = "905271694af2dd68cc254d9a2f3dae80036e5c752a82ea16dec5220f4bff1de7"
-"https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_darwin_amd64.tar.gz" = "81fa05337d7d4dd92e33c0341a568ebb7255819cfbe02da10d29b8977dfd993a"
-"https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_arm64.tar.gz" = "7c4befd271203745b674caae2a69590ea5f9c6e5dee78bd3b40ba0e2a7c74749"
-"https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_amd64.tar.gz" = "580dbca43835b47267e512476a442f6b2e8785a82b26ccacee22bd7010662b2d"
-
-[dependencies.semgrep]
-group = "ai"
-description = "Isolated Semgrep CLI, installed by the semgrep component; local project rules only."
-detect_commands = ["semgrep"]
-# No update check (it prints a notice after the version and needs the network) and no metrics.
-version_command = ["env", "SEMGREP_ENABLE_VERSION_CHECK=0", "SEMGREP_SEND_METRICS=off", "semgrep", "--version"]
-# The version line, wherever it is in the output (a notice may follow it).
-version_regex = '(?m)^\s*(1\.186\.0)\s*$'
-minimum_version = "1.186.0"
-requires = ["uv"]
-consequences = ["Opt-in only: installs Semgrep in an isolated uv tool environment, provisioning Python 3.13 if absent.", "Pinned top-level package; transitive Python dependencies are not locked. Linux wheels require glibc >=2.34 or musl >=1.2."]
-
-[dependencies.semgrep.installers.default]
-method = "uv-tool"
-package = "semgrep==1.186.0"
-python = "3.13"

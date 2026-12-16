@@ -244,19 +244,29 @@ class SelectionMixin:
         atomic_write_bytes(target, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode(), mode=0o644)
         self.runner.log(f"Install record: {target}")
 
+    def implied_components(self, components: Iterable[str]) -> list[str]:
+        """components followed by those they imply (a component's `implies`, transitively), each once: a harness
+        selects the agent-shell component, its toolbelt."""
+        selected = dedupe(components)
+        pending = list(selected)
+        while pending:
+            for name in self.components.get(pending.pop(0), {}).get("implies") or []:
+                if name not in selected:
+                    selected.append(name)
+                    pending.append(name)
+        return selected
+
     def component_dependencies(self, components: Iterable[str], manifest: dict[str, Any] | None = None) -> list[str]:
-        """Dependencies a component selection installs with it (its harness, toolbelt and named dependencies),
-        read from manifest (default: the loaded one)."""
+        """Dependencies a component selection installs with it (its harness and named dependencies), read from
+        manifest (default: the loaded one). The toolbelt is the agent-shell component's (implied_components)."""
         manifest = self.manifest if manifest is None else manifest
-        aliases = manifest.get("aliases", {}).get("dependencies", {})
-        toolbelt = [*aliases.get("agent-search", []), *aliases.get("agent-shell", []), *aliases.get("agent-checks", [])]
         implied = {
-            "pi": ["pi-coding-agent", "worktrunk", *toolbelt],
+            "pi": ["pi-coding-agent", "worktrunk"],
             "worktrunk": ["worktrunk"],
             # Their CLIs come from the package lists (the components' `packages`), not from a dependency.
-            "claude": ["worktrunk", *toolbelt],
-            "antigravity": ["worktrunk", *toolbelt],
-            "codex": ["worktrunk", *toolbelt],
+            "claude": ["worktrunk"],
+            "antigravity": ["worktrunk"],
+            "codex": ["worktrunk"],
         }
         selected = set(components)
         required: list[str] = []
