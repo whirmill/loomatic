@@ -313,7 +313,7 @@ def test_a_duplicate_start_and_a_close_of_an_unknown_lane_are_refused(engine: En
     assert engine.run("start", "dup", "--kind", "claude", "--cwd", str(work), "--workspace", "ws1")[0] == 0
     opened = [call for call in engine.fake.calls if call[0] == "open_lane"]
     code, out, err = engine.run("start", "dup", "--kind", "claude", "--cwd", str(work), "--workspace", "ws1")
-    assert code != 0, (out, err)
+    assert code != 0 and "a lane named dup is already recorded" in err, (out, err)  # its record: before any check
     assert [call for call in engine.fake.calls if call[0] == "open_lane"] == opened  # nothing opened again
     code, out, err = engine.run("close", "no-such-lane")
     assert code != 0, (out, err)

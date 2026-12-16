@@ -397,13 +397,14 @@ def test_a_moved_herdr_pane_is_found_by_its_label_and_shell_and_a_reused_id_is_n
     found = herdr.provider.locate(ids, "job-probe")
     assert found is not None and (found["pane_id"], found["tab_id"], found["workspace_id"]) == ("w2:p1", "w2:t1", "w2")
     herdr.edit(lambda state: state.pop("aliases"))
-    # The recorded ID now another pane's: another label, or the label with another shell.
+    # The recorded ID now another pane's: another label, or the label with another shell (each from the pane as it
+    # was, so the second keeps the label and changes only the shell).
+    original = herdr.load()["panes"]["w2:p1"]
+    herdr.edit(lambda state: state["panes"].pop("w2:p1"))
     for change in ({"label": "user-editor"}, {"pid": 1}):
         herdr.edit(lambda state, change=change: state["panes"].update(
-            {pane: {**state["panes"]["w2:p1"], **change, "workspace_id": "w1", "tab_id": "w1:t2"}}))
-        herdr.edit(lambda state: state["panes"].pop("w2:p1", None))
+            {pane: {**original, **change, "workspace_id": "w1", "tab_id": "w1:t2"}}))
         assert herdr.provider.locate(ids, "job-probe") is None
-        herdr.edit(lambda state: state["panes"].update({"w2:p1": state["panes"].pop(pane)}))
 
 
 def test_a_pane_in_another_workspace_than_the_callers_is_alive_read_and_closed(every: Harness) -> None:

@@ -18,6 +18,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.dont_write_bytecode = True  # no __pycache__ in the repository
+import bytecode_snapshot  # noqa: E402
 from fake_layouts import FAKE_REX  # noqa: E402
 from gate_python import system_path  # noqa: E402
 
@@ -391,6 +392,13 @@ class MuxRexLayoutTest(unittest.TestCase):
         bundled.mkdir(parents=True)
         shutil.copy2(self.bin / "rex", bundled / "rex")
         self.assertEqual(self.ok("main-left", path=system_path()), "main-left: 4 pane(s)\n")
+
+    def test_no_bytecode_in_repository(self) -> None:
+        lib = ROOT / "tools/mux/lib/mux_rex"
+        before = bytecode_snapshot.snapshot(lib)  # what this run writes, not what another left
+        self.messy()
+        self.ok("main-left")
+        self.assertEqual(bytecode_snapshot.written(before, lib), [])
 
 
 if __name__ == "__main__":

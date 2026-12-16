@@ -412,7 +412,7 @@ class MuxLaunchersTest(unittest.TestCase):
     def test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode(self) -> None:
         """mux-service with MUX_BACKEND=rex runs the Rex entry (mux_rex/service.py: list with no record asks Rex
         nothing); neither it nor the mux_rex package it imports leaves bytecode in the repository (moved from
-        test_mux_rex_service's launcher case and test_mux_rex_layout's bytecode case, #211; the installer's
+        test_mux_rex_service's launcher case, #211; the installer's
         CheckoutBytecodeTests runs this guard over a planted cache)."""
         before = {path: bytecode_snapshot.snapshot(path) for path in (LIB, LIB / "mux_rex")}
         done = self.run_tool("mux-service", "list", MUX_BACKEND="rex", XDG_STATE_HOME=str(self.tmp / "state"))
