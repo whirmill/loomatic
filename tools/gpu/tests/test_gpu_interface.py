@@ -41,6 +41,7 @@ class Home:
             code = self.path / ".local/share" / kit
             (code / "lib").mkdir(parents=True)
             shutil.copy(GPU / "lib/gpu.py", code / "lib/gpu.py")
+            (code / gpu_install.RECEIPT_NAME).write_text("{}\n")  # the installer's ownership receipt
             if name == "colab":
                 (self.path / ".config/colab-llm").mkdir(parents=True)
                 shutil.copy(PROFILES["colab"], self.path / ".config/colab-llm/profiles.json")
@@ -163,6 +164,15 @@ class InterfaceTests(unittest.TestCase):
                 for other in others:
                     self.assertEqual(home.cli("complete", f"{other} ").stdout.strip(), "")
         self.assertEqual(json.loads(Home(self).cli("describe").stdout), {"providers": []})
+
+    def test_a_kit_directory_without_its_receipt_is_not_offered(self) -> None:
+        # The same ownership rule as Pi's index.ts member(): a lib/gpu.py the installer did not record is never run.
+        home = Home(self, "colab", "vast")
+        (home.path / ".local/share/vast-llm" / gpu_install.RECEIPT_NAME).unlink()
+        described = json.loads(home.cli("describe").stdout)["providers"]
+        self.assertEqual([item["name"] for item in described], ["colab"])
+        self.assertEqual(home.cli("complete", "").stdout.split(), ["colab"])
+        self.assertEqual(getattr(gpu, "RECEIPT", None), gpu_install.RECEIPT_NAME, "gpu.py names the installer's receipt")
 
     def test_job_specs_keep_each_kits_names(self) -> None:
         home = Home(self, "colab", "vast", "azure")

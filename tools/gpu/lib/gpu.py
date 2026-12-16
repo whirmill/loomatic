@@ -28,6 +28,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+# A kit's ownership receipt (the installer's loomatic_paths.RECEIPT_NAME): only an installed kit is offered.
+RECEIPT = ".loomatic-managed.json"
+
+
 class Refused(ValueError):
     """A refused command: its message is the usage the user sees."""
 
@@ -401,8 +405,10 @@ PROVIDERS: dict[str, Provider] = {provider.name: provider for provider in (
 
 
 def installed(ctx: Context) -> list[Provider]:
-    """The providers whose kits are installed here: a one-kit home offers exactly its own."""
-    return [provider for provider in PROVIDERS.values() if (provider.code(ctx) / "lib/gpu.py").is_file()]
+    """The providers whose kits are installed here (their lib/gpu.py next to the installer's receipt, the rule of Pi's
+    index.ts): a one-kit home offers exactly its own."""
+    return [provider for provider in PROVIDERS.values()
+            if (provider.code(ctx) / "lib/gpu.py").is_file() and (provider.code(ctx) / RECEIPT).is_file()]
 
 
 def describe(ctx: Context) -> dict[str, Any]:
