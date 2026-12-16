@@ -114,6 +114,30 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.read_json(path), {"loomatic-engram": {"b": 2}, "mine": {"c": 3}})
 
+    # The Codex skill catalog.
+
+    def test_the_skill_catalog_goes_with_what_its_receipt_lists_only(self) -> None:
+        catalog = self.home / ".codex/skill-catalog"
+        for name in ("a", "b", "keep"):
+            (catalog / name).mkdir(parents=True)
+        outside = self.home / ".codex/x"
+        outside.mkdir()
+        self.write_json(".codex/skill-catalog/.dotfiles-managed.json", {"managed_skill_dirs": [
+            "a", "b", "../x", "", ".", ".."]})
+        result = self.run_sh(block("managed_skill_dirs"))
+        self.assertIn("Directory not empty", result.stderr)  # rmdir: what the receipt does not list stays
+        self.assertEqual(sorted(path.name for path in catalog.iterdir()), ["keep"])
+        self.assertTrue(outside.is_dir())
+
+    def test_a_receipt_that_names_itself_goes_last_with_the_catalog(self) -> None:
+        catalog = self.home / ".codex/skill-catalog"
+        (catalog / "a").mkdir(parents=True)
+        self.write_json(".codex/skill-catalog/.dotfiles-managed.json",
+                        {"managed_skill_dirs": [".dotfiles-managed.json", "a"]})
+        result = self.run_sh(block("managed_skill_dirs"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(os.path.lexists(catalog), "the catalog stays")
+
     # The hooks' former interpreter link.
 
     def former_interpreter(self, make) -> tuple[Path, subprocess.CompletedProcess[str]]:

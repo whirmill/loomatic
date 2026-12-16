@@ -83,14 +83,14 @@ rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local
 rm -- "$HOME/.ssh/config.macos"                        # move what you still need into ~/.ssh/config.local first
 ```
 
-The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists, then the receipt, then the
-directory once empty:
+The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists (never a path outside it, nor the
+receipt itself), then the receipt, then the directory once empty:
 
 ```sh
 catalog="$HOME/.codex/skill-catalog"
 jq -r '.managed_skill_dirs[]' "$catalog/.dotfiles-managed.json"   # review the list first
 jq -r '.managed_skill_dirs[]' "$catalog/.dotfiles-managed.json" | while IFS= read -r name; do
-  case $name in ''|.|..|*/*) continue;; esac
+  case $name in ''|.|..|*/*|.dotfiles-managed.json) continue;; esac
   rm -r -- "$catalog/$name"
 done
 rm -- "$catalog/.dotfiles-managed.json" && rmdir -- "$catalog"
