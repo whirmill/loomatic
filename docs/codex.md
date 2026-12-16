@@ -166,9 +166,10 @@ a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root
 Codex asks once to trust it.
 
-Retired hook scripts (the foreground advice, #159) leave `~/.codex/hooks.json` at the
-next sync: every form a sync wrote of their group goes, and one you edited stays and
-is reported (`harness_config.drop_hook_matching`).
+Retired hook scripts (the foreground advice, #159) stay in `~/.codex/hooks.json`
+since stage 8c (#171) until removed by hand ([cleanup.md](cleanup.md)). For the
+managed hooks a sync replaces every form an earlier sync wrote, and one you edited
+stays and is reported (`harness_config.drop_hook_matching`).
 
 A Codex lane in a checkout Codex does not trust yet would stop on Codex's
 folder-trust dialog, which 0.174.0 shows even under the lane's bypass flags.

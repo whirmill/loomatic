@@ -1467,8 +1467,6 @@ home without harnesses. The
 [develop flow](orchestration.md#gating-pull-requests-the-develop-flow) gates a
 promotion pull request with `verify --changed` on the workstation and CI green on
 its head commit, and runs it again on the default branch after each promotion.
-Retirement tests that rebuild formerly installed files from pre-snapshot Git
-history skip in a clone without it, saying so.
 
 ## Shell, editor and terminal notes
 

@@ -297,8 +297,9 @@ python3 installer/sync.py render-contracts
 `installer/lib/loomatic_installer/skill_selection.py` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
 model call, login or write. It fails unless `agy` on `PATH` is the managed copy
 reporting the pin, `~/.gemini/config/hooks.json` holds the five managed groups as
-rendered for this `$HOME` with no retired group (their order has no runtime effect
-and is only noted), and every
+rendered for this `$HOME` (their order has no runtime effect and is only noted;
+a group of another name, a retired one included, is only reported:
+[cleanup.md](cleanup.md) removes the retired ones), and every
 selected skill file is installed unchanged; other hook groups and unmanaged skills
 are only reported. Drift means the sync is pending: run the configuration-only
 install above. Without `agy` the gate reports it skipped. agy documents no

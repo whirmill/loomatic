@@ -275,5 +275,25 @@ class CleanupDocTests(unittest.TestCase):
                 self.assertEqual(set(kept), set(settings))
 
 
+# What the installer, its probes and its runbooks said the retired code did, which no code does since stage 8c (#171):
+# (file, claim), matched with whitespace runs folded to one space.
+RETIRED_CLAIMS = (
+    ("installer/manifest.toml", "the retired lane authority guard's and foreground advice's hook groups are dropped"),
+    ("docs/codex.md", "leave `~/.codex/hooks.json` at the next sync"),
+    ("docs/discord.md", "an unedited `~/.local/bin/discord` of the former name moves into the bootstrap backup"),
+    ("docs/antigravity.md", "with no retired group"),
+    ("installer/checks/check_antigravity_runtime.py", "and no retired group"),
+    ("docs/bootstrap.md", "Retirement tests that rebuild formerly installed files from pre-snapshot Git history"),
+)
+
+
+class RetiredClaimTests(unittest.TestCase):
+    def test_no_runbook_or_manifest_says_the_installer_still_retires(self) -> None:
+        for relative, claim in RETIRED_CLAIMS:
+            with self.subTest(relative):
+                text = " ".join((ROOT / relative).read_text(encoding="utf-8").split())
+                self.assertFalse(claim in text, f"{relative} still says: {claim}")
+
+
 if __name__ == "__main__":
     unittest.main()
