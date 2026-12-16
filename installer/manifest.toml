@@ -21,7 +21,8 @@ agent-search = ["ripgrep", "fd", "jq", "fzf", "gh"]
 agent-checks = ["timeout", "yamllint"]
 base = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh"]
 # Everything that was a default before the minimal defaults, plus playwright-cli; the toolkit's tools left it for the
-# toolkit component, the editor toolchain and ruff for the nvim component ([retired.dependencies]).
+# toolkit component, the editor toolchain and ruff for the nvim component, herdr for the herdr component
+# ([retired.dependencies]).
 full = ["git", "zsh", "curl", "ripgrep", "fd", "fzf", "jq", "timeout", "nvm", "gh", "yamllint", "playwright-cli", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"]
 
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
