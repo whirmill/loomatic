@@ -73,7 +73,11 @@ def run(command: list[str], home: Path, path: str, cwd: Path = ROOT,
     # reaches the user's ~/.local/share/mise either.
     mise = {"MISE_DATA_DIR": str(home / ".local/share/mise"), "MISE_CACHE_DIR": str(home / ".cache/mise"),
             "MISE_STATE_DIR": str(home / ".local/state/mise"), "MISE_CONFIG_DIR": str(home / ".config/mise")}
-    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **mise, **(extra or {})}
+    # The Rex and Herdr agent setups off: on macOS the rex component syncs the rex shim, which would run the host's
+    # Rex.app CLI.
+    agents = {"LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0"}
+    env = {"HOME": str(home), "PATH": path, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", **mise, **agents,
+           **(extra or {})}
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -311,8 +315,19 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(done.stderr.count("[bootstrap] Deprecated: overlay: [selection] dependencies: 'herdr' "
                                                    "is no longer a dependency"), 1, done.stderr)
                 self.assertTrue((home / ".config/herdr/config.toml").is_file())
-                for name in ("herdr", "rex", "herdr-core", "hc"):
+                for name in ("herdr", "herdr-core", "hc"):
                     self.assertFalse(os.path.lexists(home / ".local/bin" / name), name)
+                # rex: on Linux the server binary, skipped (no link); on macOS the rex component's shim (a synced
+                # file, never a link into mise) in front of Rex.app's CLI.
+                rex = home / ".local/bin/rex"
+                if sys.platform == "darwin":
+                    self.assertFalse(rex.is_symlink())
+                    self.assertEqual(rex.read_bytes(), (ROOT / "tools/helpers/bin/rex").read_bytes())
+                else:
+                    self.assertFalse(os.path.lexists(rex))
+                # The agent setups stayed off (the test's environment): no host Rex.app or Herdr is run.
+                self.assertIn("Rex agent setup skipped: LOOMATIC_REX_AGENT_SETUP=0", done.stdout)
+                self.assertIn("Herdr agent setup skipped: LOOMATIC_HERDR_AGENT_SETUP=0", done.stdout)
                 self.assertTrue((home / ".local/state/loomatic/herdr-app.installed").is_file())
                 self.assertIn("herdr-app", kept["components"])
                 # The overlay's retired dependency names load: one deprecation line each, naming the new spelling.
@@ -343,9 +358,12 @@ class SyncEntryTests(unittest.TestCase):
                     self.assertTrue((home / relative).is_file(), relative)
                 # The Rex server's entry is Linux's only (macOS has Rex.app).
                 self.assertEqual("http:rex" in lists, sys.platform.startswith("linux"), lists)
-                # So are the editor toolchain's and ruff (nvim's, from the distro list and uv-tools.toml).
-                for entry in ("neovim", "tree-sitter-cli", "base-devel", "ruff"):
+                # So are the editor toolchain's and ruff (nvim's, from Brewfile.optional or the distro list, and
+                # uv-tools.toml): the C compiler is base-devel on Linux, a manual step on macOS (whose tar is gnu-tar).
+                platform_only = ("gnu-tar", "base-devel") if sys.platform == "darwin" else ("base-devel", "gnu-tar")
+                for entry in ("neovim", "tree-sitter-cli", platform_only[0], "ruff"):
                     self.assertIn(f" {entry},", lists)
+                self.assertNotIn(f" {platform_only[1]},", lists)
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
                 (home / RECORDED).unlink()
                 refused = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)
