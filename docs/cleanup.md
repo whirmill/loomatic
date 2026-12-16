@@ -12,10 +12,11 @@ yours uses it.
 Nothing here asks you to delete a whole settings file: each settings item names the one entry to remove. An edited
 copy of a file below holds your changes: the retirement kept it for that reason, so read it before you remove it.
 
-The settings commands use this helper, which rewrites a JSON file in place through `jq` and keeps its mode:
+The settings commands use this helper, which rewrites a JSON file in place through `jq` and keeps its mode; when `jq`
+fails it leaves the file as it was and returns `jq`'s status:
 
 ```sh
-jqi() { tmp=$(mktemp) && jq "$1" "$2" > "$tmp" && cat "$tmp" > "$2"; rm -f "$tmp"; }
+jqi() { tmp=$(mktemp) || return; jq "$1" "$2" > "$tmp" && cat "$tmp" > "$2"; rc=$?; rm -f -- "$tmp"; return "$rc"; }
 ```
 
 ## Files and directories
