@@ -36,6 +36,11 @@ dotfiles/codex/.codex/config.local.toml
 # The installer suites' fixture Codex sources (installer/tests/fixtures/tree, #228).
 !installer/tests/fixtures/tree/dotfiles/codex/.codex/
 !installer/tests/fixtures/tree/dotfiles/codex/.codex/**
+# The negation above re-includes caches, logs and OS noise; ignore them again.
+installer/tests/fixtures/tree/dotfiles/codex/.codex/**/__pycache__/
+installer/tests/fixtures/tree/dotfiles/codex/.codex/**/*.py[cod]
+installer/tests/fixtures/tree/dotfiles/codex/.codex/**/.DS_Store
+installer/tests/fixtures/tree/dotfiles/codex/.codex/**/*.log
 
 # Colab source-only allowlist: runtime must never enter the repository.
 tools/gpu/providers/colab/.ssh/
