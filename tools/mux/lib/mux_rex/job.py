@@ -34,9 +34,9 @@ never other arguments.
 
 `wait` ends at the first of the jobs to finish (a finish within a second of it is reported along)
 or at --timeout-min (default 60): it watches the local job state files directly (0 `rex events`
-processes spawned) — on macOS via kqueue on the parent state directory so atomic `os.replace` wakes
-it immediately, and on Linux (or with MUX_JOB_WAIT_STAT_POLL=1) via a 0.25 s stat poll — with a 5 s
-backstop for a runner killed without updating its record. Like `lane wait`, --foreground waits here
+processes spawned) — on macOS via kqueue (mux_shared.FileWatcher) on the parent state directory, so an atomic
+`os.replace` wakes it immediately, and on each record, and on Linux (or with MUX_JOB_WAIT_STAT_POLL=1) via a 0.25 s
+stat poll — with a 5 s backstop for a runner killed without updating its record. Like `lane wait`, --foreground waits here
 and prints the outcome (implied in Claude Code, where CLAUDE_CODE_SESSION_ID is set: run it as a
 run_in_background command; Pi's job_wait tool runs it for you; Antigravity and a shell pass it), and
 it is refused as `... &` inside a compound command (exit 1: its outcome would wake nobody). Without

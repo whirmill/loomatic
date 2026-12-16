@@ -81,6 +81,7 @@ class NotifyTest(unittest.TestCase):
         self.home = self.tmp / "home"
         (self.home / ".local/lib/mux").mkdir(parents=True)
         shutil.copy2(NOTIFIER, self.home / harness_config.NOTIFIER)  # where the mux component installs it
+        shutil.copy2(NOTIFIER.with_name("mux_shared.py"), self.home / ".local/lib/mux/mux_shared.py")  # and beside it
         # The interpreter every install records: the hooks run the notifier on it, never a python3 on PATH.
         (self.home / harness_config.HOOK_PYTHON).parent.mkdir(parents=True)
         (self.home / harness_config.HOOK_PYTHON).symlink_to(sys.executable)

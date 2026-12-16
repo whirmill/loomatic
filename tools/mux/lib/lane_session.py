@@ -21,18 +21,20 @@ It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>.session, 0600 (atomic re
 A newer report replaces an older one (Codex's /clear or /new starts a new session; agy reports every turn).
 
 Outside a lane it does nothing. It never fails the harness: every error is silent and the exit status is 0;
-for agy, which expects a JSON object on stdout, it always prints `{}`.
+for agy, which expects a JSON object on stdout, it always prints `{}`. It reads and writes the lane state through
+mux_shared (installed beside it); without it (a partial install) it records nothing, and the hook's command still
+answers agy's `{}`.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
 import sys
-import tempfile
 import time
 from pathlib import Path
+
+import mux_shared
 
 VERSION = 1
 # harness -> (the payload field naming its session, the variable it passes to the commands it runs)
@@ -42,8 +44,8 @@ LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # mux_lane.config.LANE_NAME
 
 
 def state_dir() -> Path:
-    """The lane state directory, as mux_shared.lane_state_dir names it (this hook imports nothing of the mux library)."""
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "lane"
+    """The lane state directory (mux_shared.lane_state_dir)."""
+    return mux_shared.lane_state_dir()
 
 
 def lane_file(lane: str, suffix: str) -> Path:
@@ -53,11 +55,8 @@ def lane_file(lane: str, suffix: str) -> Path:
 def lane_record(lane: str, generation: str) -> dict | None:
     """The lane's start record (or mirror) on this machine with this generation; None when there is none."""
     for suffix in (".lane", ".mirror"):
-        try:
-            data = json.loads(lane_file(lane, suffix).read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and data.get("generation") == generation:
+        data = mux_shared.read_json(lane_file(lane, suffix))
+        if data is not None and data.get("generation") == generation:
             return data
     return None
 
@@ -78,20 +77,6 @@ def session_of(harness: str, payload: object, env: dict[str, str]) -> str | None
     return session
 
 
-def write_private(path: Path, data: dict) -> None:
-    fd, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")  # mkstemp: 0600
-    try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump(data, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(scratch, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(scratch)
-        raise
-
-
 def record(harness: str, raw: str, env: dict[str, str]) -> Path | None:
     """Write the lane's session file; the path written, or None when nothing was."""
     lane, generation = env.get("LOOMATIC_LANE") or "", env.get("LOOMATIC_LANE_GENERATION") or ""
@@ -109,8 +94,9 @@ def record(harness: str, raw: str, env: dict[str, str]) -> Path | None:
         return None
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     path = lane_file(lane, ".session")
-    write_private(path, {"v": VERSION, "harness": harness, "session": session, "cwd": cwd or os.getcwd(),
-                         "generation": generation, "pane_id": data.get("pane_id"), "at": time.time()})
+    entry = {"v": VERSION, "harness": harness, "session": session, "cwd": cwd or os.getcwd(), "generation": generation,
+             "pane_id": data.get("pane_id"), "at": time.time()}
+    mux_shared.write_private(path, json.dumps(entry))
     return path
 
 
