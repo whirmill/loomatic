@@ -22,8 +22,9 @@ from unittest.mock import patch
 import herdr_agents
 from bootstrap import BootstrapApp
 from gate_python import system_path
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 FAKE = f"""#!{sys.executable}
 import json, os, sys

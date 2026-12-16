@@ -1,0 +1,12 @@
+# Managed by loomatic bootstrap (harlequin component, docs/lazydocker-harlequin.md): edit the repository copy.
+# No credentials and no connection strings here: the password comes from libpq (PGPASSWORD or ~/.pgpass)
+# or from a ${VARIABLE} in a project's own untracked .harlequin.toml.
+default_profile = "local"
+
+[profiles.local]
+# The PostgreSQL adapter (harlequin-postgres), on the loopback address only: databases run in Docker,
+# published on 127.0.0.1. Pass the published port, user and database: harlequin -p 5433 -U app -d app
+adapter = "postgres"
+host = "127.0.0.1"
+# Dracula, as in Herdr and Rex (Textual's built-in dracula).
+theme = "dracula"

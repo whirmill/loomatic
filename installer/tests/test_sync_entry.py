@@ -11,18 +11,17 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 SYNC = ROOT / "installer/sync.py"
-# The post-merge command of the forge policy (.agents/forge.toml).
+# The post-merge command of the forge policy (.agents/forge.toml; tests/repo/test_installer_sources.py keeps them equal).
 POST_MERGE = ('py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; '
               '"$py" installer/sync.py install --yes --skip-dependency-install')
 RECORDED = ".local/lib/loomatic/python3"
@@ -137,33 +136,6 @@ def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, obje
     return record
 
 
-# The files that may still name the removed stubs (#171 review): the docs' history of their retirement and the frozen
-# hook lines earlier installs wrote (fixtures the first sync must replace). Anything else is a live reference: a command
-# that no longer exists.
-RETIRED_STUB = re.compile(r"scripts/(bootstrap|render_contracts)\.py")
-STUB_HISTORY = {
-    "docs/bootstrap.md": "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
-    "installer/tests/hook_fixtures.py": "",
-    "installer/tests/test_python_hygiene.py": "",
-    "installer/tests/test_sync_entry.py": "",
-    "tests/repo/compare_staged_homes.py": "",
-}
-
-
-class RetiredStubTests(unittest.TestCase):
-    def test_nothing_runs_the_removed_forwarding_stubs(self) -> None:
-        found = subprocess.run(["git", "grep", "-n", "-E", RETIRED_STUB.pattern], cwd=ROOT, capture_output=True,
-                               text=True, check=False)
-        self.assertIn(found.returncode, (0, 1), found.stderr)
-        live = []
-        for line in found.stdout.splitlines():
-            path, _, text = line.partition(":")
-            history = STUB_HISTORY.get(path)
-            if history is None or (history and not re.search(history, text.partition(":")[2])):
-                live.append(line)
-        self.assertEqual(live, [], "a live reference to a removed forwarding stub: name installer/sync.py")
-
-
 class SyncEntryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="sync-entry-")
@@ -235,29 +207,6 @@ class SyncEntryTests(unittest.TestCase):
             with self.subTest(probe=probe.name):
                 loaded = run([sys.executable, "-I", "-S", "-B", "-c", code, str(probe)], self.home, self.path)
                 self.assertEqual(loaded.returncode, 0, loaded.stderr[-2000:])
-
-    def test_the_pi_sdk_probes_import_files_that_exist(self) -> None:
-        # The Node probes left scripts/ for installer/checks (#174): each relative import (the Pi test kit's
-        # pi_sdk.mjs and lane_markers.mjs) still names a file, and each repository root they derive is the checkout.
-        probes = sorted((ROOT / "installer/checks").glob("check_*.mjs"))
-        # Seven when they moved (#174); check_vast_llm.mjs and check_colab_llm.mjs are one probe since #227.
-        self.assertGreaterEqual(len(probes), 6, probes)
-        for probe in probes:
-            with self.subTest(probe=probe.name):
-                text = probe.read_text()
-                imports = re.findall(r"""from\s+['"](\.{1,2}/[^'"]+)['"]""", text)
-                self.assertTrue(imports, "no relative import")
-                for relative in imports:
-                    self.assertTrue((probe.parent / relative).resolve().is_file(), relative)
-                for relative in re.findall(r"""new URL\(\s*['"](\.{1,2}/[^'"]*)['"]\s*,\s*import\.meta\.url""", text):
-                    self.assertEqual((probe.parent / relative).resolve(), ROOT, relative)
-                for relative in re.findall(r"""fileURLToPath\(import\.meta\.url\)\),\s*['"](\.\.[^'"]*)['"]\)""", text):
-                    self.assertEqual((probe.parent / relative).resolve(), ROOT, relative)
-
-    def test_the_policy_post_merge_is_the_configuration_only_sync(self) -> None:
-        # From 8.1 (#171) forge-task finish runs the configuration-only sync: the recorded-Python prefix stays.
-        command = tomllib.loads((ROOT / ".agents/forge.toml").read_text())["post_merge"]["command"]
-        self.assertEqual(command, POST_MERGE)
 
     def test_every_post_merge_command_syncs_the_recorded_selection_with_no_package_effect(self) -> None:
         # The post-merge string a finish runs (the policy before the merge), as forge-task runs it: a

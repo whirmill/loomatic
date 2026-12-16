@@ -1,0 +1,6 @@
+# Deprecated compatibility template.
+# Prefer ~/.config/zsh/secrets.zsh instead and see .config/zsh/secrets.zsh.example.
+# This file is still sourced as a fallback if ~/.config/zsh/secrets.zsh does not exist.
+
+# Optional: export the keys and machine settings you use, for example
+# export OPENROUTER_API_KEY="replace-me"

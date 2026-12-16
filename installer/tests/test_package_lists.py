@@ -37,8 +37,9 @@ from bootstrap_platforms.macos import MacOSPlatform
 from gate_python import python_dir
 from loomatic_paths import shim_header
 from runner import Runner
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 INSTALLER = ROOT / "installer"
 CUTOFF = "2026-12-01T00:00:00Z"
 # Inventory rows moved so far: component -> its entries per list (row numbers of docs/bootstrap.md's inventory).
@@ -788,7 +789,7 @@ class PackageStepTests(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.dict(os.environ, {**self.env(home), **(environ or {})}, clear=True), \
                 mock.patch("bootstrap_app.selection.detect_platform", return_value=platform), \
-                contextlib.redirect_stdout(output):
+                mock.patch.object(bootstrap, "REPO_ROOT", ROOT), contextlib.redirect_stdout(output):
             try:
                 code = bootstrap.main(argv)
             except (BootstrapError, OSError) as error:  # a failed install: exit 1, as installer/sync.py reports it

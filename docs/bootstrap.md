@@ -1380,7 +1380,21 @@ tests: the root contracts, skills, Codex and third-party checks, the source-only
 gate scripts (`tests/repo/check_*.py` and the test kit's `check_gate_python.py`,
 plain scripts by design, run as `tests/repo/test_gate_scripts.py` cases), the
 bootstrap dry run of the real manifest (`tests/repo/test_real_manifest.py`) and
-the CI path closures (`tests/repo/test_ci_paths.py`). The mux unit's own gate,
+the CI path closures (`tests/repo/test_ci_paths.py`). The installer's suites
+install from a fixture repository (`installer/tests/fixture_tree.py`, #228: the
+unit, the runtime code of the members it `uses` and the small stand-ins of
+`installer/tests/fixtures/tree`), never from the checkout's dotfiles, skills,
+contracts, tools or Pi packages, so a change to those runs pr-gate and not the
+installer's unit. What they assert about the real trees is pr-gate's: the checks
+of the real sources (`tests/repo/test_installer_sources.py`,
+`tests/repo/test_python_hygiene.py`, `tests/repo/test_codex_rules_seed.py`) and
+the suites whose assertions name the real baselines, rerun on the checkout
+(`tests/repo/test_installer_real_trees.py`, `LOOMATIC_INSTALLER_TREES=checkout`,
+the only value besides unset that `fixture_repo()` accepts). A guard about
+secrets, privacy, machine-local data or neutrality always reads the real files
+(the Posting and Harlequin configs' guards among them), never only the
+fixture's copy.
+The mux unit's own gate,
 `tools/mux/tests/check_lane_types.py`, runs in its workflow with basedpyright.
 The `test_*.mjs` (each Pi package's `test/`, `tests/pi-testkit`) run with
 `node --test`, in a clean environment (a multiplexer pane's variables leak into

@@ -14,8 +14,9 @@ import unittest
 import unittest.mock
 from pathlib import Path
 from gate_python import system_path
+from fixture_tree import fixture_repo
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = fixture_repo()  # never the checkout's trees (#228)
 CHECK = ROOT / "installer/checks/check_rex_runtime.py"
 import check_rex_runtime  # noqa: E402
 # Every --help lists every flag the helpers pass (FAKE_REX_LOST drops one).
@@ -181,7 +182,7 @@ class RexRuntimeCheckTests(unittest.TestCase):
             # find a Rex.app this test machine may have in /Applications).
             shim.write_text("#!/bin/sh\necho 'rex: no Rex CLI found; install Rex.app' >&2\nexit 127\n")
             shim.chmod(0o755)
-            self.assertIn("\nexit 127\n", (ROOT / "tools/helpers/bin/rex").read_text())
+            # That the real shim ends so: tests/repo/test_installer_sources.py (#228).
             env = {"HOME": str(base / "home"), "PATH": system_path(base)}
             with unittest.mock.patch.dict(os.environ, env):
                 for name in ("REX_BIN_DIR", "REX_APP"):

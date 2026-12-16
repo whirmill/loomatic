@@ -1,0 +1,11 @@
+# Rex.app settings, managed by the loomatic rex component (docs/rex.md).
+# Rex keeps these in the app, not in init.lua: apply them with `rex-app-settings apply`
+# (Rex.app open, Remote Control on in Settings > General). Each key is a
+# `client.setting.<key>` action; `rex -C <client> actions` lists them.
+
+[mac]
+# A Nerd Font, so prompt and file-type glyphs render.
+"terminal.typography.font" = "CaskaydiaCove Nerd Font Mono"
+"terminal.typography.size" = 15
+
+[ios]

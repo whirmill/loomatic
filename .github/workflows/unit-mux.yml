@@ -23,6 +23,7 @@ on:
       - "pyproject.toml"
       - "skills/orchestration/**"
       - "tests/testkit/**"
+      - "tools/gpu/**"
       - "tools/helpers/**"
       - "tools/mux/**"
       - "uv.lock"

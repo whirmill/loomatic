@@ -9,11 +9,8 @@ from pathlib import Path
 import tomllib
 import unittest
 
+from fixture_tree import copy_fixture_repo
 from render_codex_config import MANAGED_MARKER
-
-
-def repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
 
 
 def fail(message: str) -> None:
@@ -25,13 +22,13 @@ def log(message: str) -> None:
     print(f"[test_bootstrap_symlink_safety] {message}")
 
 
-def run_bootstrap(home: Path, packages: str | None = None) -> None:
+def run_bootstrap(repo: Path, home: Path, packages: str | None = None) -> None:
     env = os.environ.copy()
     env["HOME"] = str(home)
     # The default components include rex: never run the real Rex CLI (rex skill setup) from a test.
     env["LOOMATIC_REX_AGENT_SETUP"] = "0"
     result = subprocess.run(
-        ["python3", str(repo_root() / "installer/sync.py"), "install", "--yes", "--skip-dependency-install",
+        ["python3", str(repo / "installer/sync.py"), "install", "--yes", "--skip-dependency-install",
          *(["--packages", packages] if packages else [])],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -57,7 +54,8 @@ def run(root_arg: Path) -> int:
     fake_home = root_arg / "home"
     nested_home = root_arg / "nested-home"
     platform_home = root_arg / "platform-home"
-    repo = repo_root()
+    # A private fixture repository (fixture_tree.py, #228): the legacy links below point into it.
+    repo = copy_fixture_repo(root_arg / "repo")
     # An opt-in component with a platform-specific target, behind a legacy stow-style symlink.
     harlequin_repo_config = repo / "dotfiles/harlequin/.config/harlequin/config.toml"
     harlequin_target = (
@@ -82,7 +80,7 @@ def run(root_arg: Path) -> int:
     os.symlink(repo / "dotfiles/zsh/.config/zsh", fake_home / ".config/zsh")
 
     log(f"Running bootstrap against fake HOME rooted at {fake_home}")
-    run_bootstrap(fake_home, "default,nvim,ssh")  # nvim and ssh are opt-in
+    run_bootstrap(repo, fake_home, "default,nvim,ssh")  # nvim and ssh are opt-in
 
     for directory in [
         fake_home / ".codex",
@@ -145,7 +143,7 @@ trust_level = "trusted"
     )
 
     log("Re-running bootstrap to verify machine-local Codex state survives repeat syncs")
-    run_bootstrap(fake_home)
+    run_bootstrap(repo, fake_home)
 
     for unmanaged_runtime_file in [
         fake_home / ".codex/.tmp/plugins/plugins/github/runtime-cache",
@@ -192,7 +190,7 @@ trust_level = "trusted"
     os.symlink(repo / "dotfiles/nvim/.config/nvim/README.md", nested_home / ".config/nvim/README.md")
 
     log(f"Running bootstrap against nested-symlink HOME rooted at {nested_home}")
-    run_bootstrap(nested_home, "default,nvim")  # nvim is opt-in
+    run_bootstrap(repo, nested_home, "default,nvim")  # nvim is opt-in
 
     ensure((repo / "dotfiles/nvim/.config/nvim/lua/loomatic/health.lua").exists(), "Bootstrap removed tracked repo file in nested symlink scenario")
     ensure(not (nested_home / ".config/nvim/README.md").is_symlink(), "Nested repo-backed file symlink was not materialized before bootstrap")
@@ -213,8 +211,8 @@ trust_level = "trusted"
     os.symlink(harlequin_repo_config, harlequin_target)
 
     log(f"Running bootstrap against a platform-specific legacy symlink HOME rooted at {platform_home}")
-    run_bootstrap(platform_home)
-    run_bootstrap(platform_home, "harlequin")  # opt-in
+    run_bootstrap(repo, platform_home)
+    run_bootstrap(repo, platform_home, "harlequin")  # opt-in
 
     ensure(harlequin_repo_config.is_file(), "Bootstrap removed the tracked harlequin config behind the legacy symlink")
     expected_harlequin_config = harlequin_repo_config.read_bytes()

@@ -1,0 +1,6 @@
+# Managed by loomatic (worktrunk component); local edits are overwritten on sync.
+# Shared by Pi, Claude Code and Codex. Command approvals live in approvals.toml.
+
+# Sibling directory named after the repository and the branch:
+# ~/src/repo + feat/parser -> ~/src/repo.feat-parser
+worktree-path = "{{ repo_path }}/../{{ repo }}.{{ branch | sanitize }}"

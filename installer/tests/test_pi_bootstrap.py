@@ -21,8 +21,9 @@ import pi_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError, RunResult
 from pi_config import load_api_keys, load_settings, merge_settings, source_roots
+from fixture_tree import fixture_repo
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 BASELINE = load_settings(REPO / "dotfiles/pi/.pi/agent/settings.json")
 
@@ -61,43 +62,6 @@ class PiBootstrapTests(unittest.TestCase):
     def install(self, app: BootstrapApp) -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=True, deps_only=False)
-
-    def test_whitelist_and_pins(self) -> None:
-        selection = skill_selection.load(REPO)
-        self.assertEqual(set(selection.skills), {"implementation", "exploration", "review", "security-audit", "git-publish-workflow", "forge-pr-workflow", "finish-pr", "modern-python", "database-workflow", "frontend-design", "incident-triage"})
-        self.assertEqual({name: component for name, (component, _) in selection.optional.items()},
-                         {"discord": "discord", "browser-debug": "browser-debug", "semgrep": "semgrep",
-                          "api-probes": "posting"})
-        # The default is the Google AI Ultra plan's built-in subscription provider (a sign-in, no synced key).
-        self.assertEqual(BASELINE["defaultProvider"], "google-ai-ultra")
-        self.assertEqual(BASELINE["defaultModel"], "gemini-4-neon")
-        self.assertIn("google-ai-ultra/gemini-4-neon", BASELINE["enabledModels"])
-        self.assertEqual(BASELINE["modelThinkingLevels"]["google-ai-ultra/gemini-4-neon"], "high")
-        self.assertEqual(BASELINE["defaultThinkingLevel"], "high")
-        # Pi draws the real (blinking) terminal cursor instead of its reverse-video one.
-        self.assertIs(BASELINE["showHardwareCursor"], True)
-        self.assertIs(merge_settings({}, BASELINE)["showHardwareCursor"], True)
-        # Pi's one-time Radius intro stays marked shown, so an unattended lane never meets it.
-        self.assertIs(BASELINE["radiusIntroShown"], True)
-        self.assertIs(merge_settings({"radiusIntroShown": False}, BASELINE)["radiusIntroShown"], True)
-        self.assertIn("openai-codex/gpt-6-luna", BASELINE["enabledModels"])
-        for model in ("google-ai-ultra/gemini-4-hydrogen", "google-ai-ultra/gemini-4-carbon"):
-            self.assertIn(model, BASELINE["enabledModels"])
-            self.assertEqual(BASELINE["modelThinkingLevels"][model], "high")
-        self.assertFalse([model for model in BASELINE["enabledModels"] if model.startswith("zai/") or model == "openai/gpt-6-luna"])
-        self.assertIn("./packages/pi-render", BASELINE["packages"])
-        self.assertIn("./packages/pi-loomatic-core", BASELINE["packages"])
-        for retired in ("./packages/herdr-lane-wait", "./packages/pi-rex-status"):
-            self.assertNotIn(retired, BASELINE["packages"])
-        self.assertEqual(BASELINE["modelThinkingLevels"]["openai-codex/gpt-6-luna"], "high")
-        for platform in ("darwin", "linux", "default"):
-            self.assertIn("pi", MANIFEST["defaults"]["components"][platform])
-        # Pi's exact pin is installer/mise.toml's npm: key (#171, 8a), on mise's node, with the pi component.
-        tools = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
-        self.assertEqual(tools["npm:@earendil-works/pi-coding-agent"]["version"], "1.9.1")
-        self.assertEqual(MANIFEST["components"]["pi"]["packages"]["mise"],
-                         ["node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"])
-        self.assertNotIn("pi-coding-agent", MANIFEST["dependencies"])
 
     def pi_on_mise_node(self, app: BootstrapApp) -> Path:
         """The managed ~/.local/bin/pi and mise's node, as the explicit install's package step leaves them."""
@@ -788,20 +752,6 @@ class PiBootstrapTests(unittest.TestCase):
         for former in ("pi/selection.toml", "dotfiles/claude/selection.toml", "dotfiles/antigravity/selection.toml",
                        "dotfiles/codex/.codex/skill-selection.toml"):
             self.assertFalse((REPO / former).exists(), former)
-
-    def test_project_resources_are_not_synced_globally(self) -> None:
-        resources = REPO / "skills/project-resources"
-        skills = sorted(path.parent.name for path in resources.glob("*/SKILL.md"))
-        self.assertEqual(skills, ["azure-devops-pipeline-triage", "sentry-triage"])
-        for name in skills:
-            head = (resources / name / "SKILL.md").read_text().split("---")[1]
-            self.assertIn(f"name: {name}\n", head)
-            self.assertIn("description: ", head)
-        whitelist = skill_selection.load(REPO).every()
-        self.assertFalse(set(skills) & set(whitelist))
-        with tempfile.TemporaryDirectory() as raw:
-            for source, _, _ in source_roots(REPO, Path(raw)):
-                self.assertFalse(source.resolve().is_relative_to(resources.resolve()), source)
 
     def test_worktrunk_pin_and_profile_whitelist(self) -> None:
         # Worktrunk is installer/mise.toml's key with Pi (#171, 8d); its locked archives and their sha256 per platform

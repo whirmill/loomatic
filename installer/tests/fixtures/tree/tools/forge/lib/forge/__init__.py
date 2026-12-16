@@ -1,0 +1,1 @@
+"""A fixture forge package."""
