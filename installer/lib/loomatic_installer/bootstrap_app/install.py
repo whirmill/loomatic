@@ -242,8 +242,9 @@ class InstallMixin:
         if users:
             # Removing them now would break these commands: the install that moves them names the removal.
             install = f"{EXPLICIT_INSTALL} --components {','.join(RETIRED_NODE_COMMANDS[name] for name in users)}"
-            self.runner.log(f"{notice}, but ~/.local/bin/{' and ~/.local/bin/'.join(users)} still run on "
-                            f"{', '.join(found)}: keep them until an explicit install moves onto mise's Node "
+            verb, moved = ("runs", "it") if len(users) == 1 else ("run", "them")
+            self.runner.log(f"{notice}, but ~/.local/bin/{' and ~/.local/bin/'.join(users)} still {verb} on "
+                            f"{', '.join(found)}: keep them until an explicit install moves {moved} onto mise's Node "
                             f"({install}); that install names how to remove them")
         elif skip_dependency_install:
             # No command of ours runs on them, but mise's Node (the npm language servers' too) is not installed yet.
