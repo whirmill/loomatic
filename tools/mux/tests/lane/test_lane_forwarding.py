@@ -367,6 +367,43 @@ class ForwardedPointerTests(ForwardTestCase):
         self.assertIn("a lane named fix-x is already recorded (pane w1:p2 on box2", again.stderr)
 
 
+class ForwardedSendFailureTests(ForwardTestCase):
+    """send and wait on a forwarded lane that cannot be reached, or whose name is refused: a clear message and a
+    bounded exit, never a traceback (as every other command)."""
+
+    def test_an_unreachable_or_lane_less_machine_fails_send_and_wait_cleanly(self) -> None:
+        self.start()
+        cases = (({"FAKE_SSH_DOWN": "1"}, "box2 (me@box) is not reachable over SSH"),
+                 ({"FAKE_NO_LANE": "1"}, "no `lane` on box2's PATH"))
+        for env, said in cases:
+            for args in (("send", "fix-x", "go", "--no-wait"), ("send", "fix-x", "go", "--foreground"),
+                         ("send", "fix-x", "go", "--thread", "thread-1")):
+                out = self.run_tool(*args, "--timeout-min", "0.2", **env) if "--no-wait" not in args \
+                    else self.run_tool(*args, **env)
+                self.assertEqual(out.returncode, 1, (args, env, out.stdout + out.stderr))
+                self.assertNotIn("Traceback", out.stderr, (args, env))
+                self.assertIn(f"lane send fix-x: {said}", out.stderr, (args, env))
+        self.assertFalse((self.base / "codex.log").exists())  # nothing was armed
+
+    def test_a_name_both_here_and_forwarded_fails_send_and_wait_cleanly(self) -> None:
+        self.start()
+        (self.lanes / "fix-x.lane").write_text(json.dumps({"pane_id": "w9:p3", "kind": "claude",
+                                                          "cwd": str(self.worktree)}))
+        for args in (("send", "fix-x", "go", "--no-wait"), ("wait", "fix-x", "--foreground", "--timeout-min", "0.1")):
+            out = self.run_tool(*args)
+            self.assertEqual(out.returncode, 1, (args, out.stdout + out.stderr))
+            self.assertNotIn("Traceback", out.stderr, args)
+            self.assertIn(f"lane {args[0]} fix-x: fix-x: both a lane here and a pointer to box2", out.stderr, args)
+
+    def test_a_stale_pointer_refuses_a_foreground_send_with_exit_1(self) -> None:
+        self.start()
+        record = self.peer_record()
+        (self.peer / "fix-x.lane").write_text(json.dumps({**record, "pane_id": "w1:p7", "generation": "another"}))
+        refused = self.run_tool("send", "fix-x", "go", "--foreground", "--timeout-min", "0.1")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("not the lane your pointer binds", refused.stdout + refused.stderr)
+
+
 class ForwardedWaitTests(ForwardTestCase):
 
     def forwarded_children(self) -> list[str]:

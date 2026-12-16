@@ -354,6 +354,18 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     return None
 
 
+def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """send and wait (sending.py): a refusal before anything is armed (a forwarded lane's machine unreachable, its
+    `lane` missing or of another interface, a name both here and forwarded) is told and exits with its code, as for
+    every other command, never a traceback."""
+    from .sending import send_or_wait as run
+    try:
+        return run(args, parser)
+    except LaneError as error:
+        print(f"{ctx.TOOL} {args.command} {args.lane}: {error}", file=sys.stderr, flush=True)
+        return error.code
+
+
 def run_argv(argv: list[str]) -> int:
     """A command forwarded here (forwarded.py): parsed and run as `lane <argv>`, its exit code."""
     parser = build_parser()
@@ -361,7 +373,6 @@ def run_argv(argv: list[str]) -> int:
         args = parser.parse_args(argv)
         code = plain_command(args, parser)
         if code is None:
-            from .sending import send_or_wait
             code = send_or_wait(args, parser)
     except SystemExit as stop:
         code = stop.code if isinstance(stop.code, int) else 1
@@ -403,5 +414,4 @@ def main() -> int:
     code = plain_command(args, parser)
     if code is not None:
         return code
-    from .sending import send_or_wait
     return send_or_wait(args, parser)
