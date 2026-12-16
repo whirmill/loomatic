@@ -23,9 +23,11 @@ MACHINE_LOCATE_S = float(os.environ.get("FORGE_TASK_MACHINE_LOCATE_S") or 30)
 MACHINE_FF_S = float(os.environ.get("FORGE_TASK_MACHINE_FF_S") or 90)
 
 
-def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc") -> subprocess.CompletedProcess[str]:
+def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc",
+        errors: str = "strict") -> subprocess.CompletedProcess[str]:
     """script in a login zsh on target (its own PATH), batch mode and bounded; Stop on failure to connect. shell
-    "sh -c" runs it in a plain POSIX shell instead (skipped_by_record: a machine may have no zsh).
+    "sh -c" runs it in a plain POSIX shell instead (skipped_by_record: a machine may have no zsh); errors is how its
+    output decodes ("replace": a file read there, which need not be UTF-8).
 
     A connection of its own, never a master's session (`ControlMaster=no`, `ControlPath=none`, as the lane engine's
     held streams): the post-merge command lasts minutes, and the two short calls before it run once
@@ -35,7 +37,8 @@ def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc") -> sub
             "-o", "ServerAliveCountMax=2", "-o", "ControlMaster=no", "-o", "ControlPath=none", target,
             f"{shell} {shlex.quote(script)}"]
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                errors=errors, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Stop(f"timed out after {timeout:g} s") from None
     except OSError as error:
@@ -351,12 +354,16 @@ def parse_skip(post_merge: dict[str, Any]) -> MachineSkip | None:
 
 def skipped_by_record(target: str, skip: MachineSkip) -> str | None:
     """Why target's own record skips it ([post_merge.skip]: its file names key = one of values), or None (no such
-    file, not a JSON object, another value). Read with a plain sh, before anything needs the machine's zsh or tools."""
-    script = f'head -c {SKIP_READ_BYTES} -- "$HOME"/{shlex.quote(skip.file[2:])} 2>/dev/null; true'
-    result = ssh(target, script, MACHINE_LOCATE_S, shell="sh -c")
+    file, larger than SKIP_READ_BYTES, not UTF-8 JSON, not an object, another value). Read with a plain sh, before
+    anything needs the machine's zsh or tools, at most one byte past the bound: an oversized or endless file is
+    never read whole, and never read as a record."""
+    script = f'head -c {SKIP_READ_BYTES + 1} -- "$HOME"/{shlex.quote(skip.file[2:])} 2>/dev/null; true'
+    result = ssh(target, script, MACHINE_LOCATE_S, shell="sh -c", errors="replace")
+    if len(result.stdout.encode()) > SKIP_READ_BYTES or "\ufffd" in result.stdout:
+        return None
     try:
         data = json.loads(result.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested past the parser's depth
         return None
     value = data.get(skip.key) if isinstance(data, dict) else None
     if isinstance(value, str) and value in skip.values:

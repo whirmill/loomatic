@@ -1202,6 +1202,59 @@ time.sleep(10)
         self.assertIn(f"Packages m1: `{PACKAGES_COMMAND}` in {base / 'home-m1/Sources/o/r'}\n", result.stdout)
         self.assertIn(f"Packages m2: none ({self.SKIPPED.replace('skipped (', 'skipped: ')}\n", result.stdout)
 
+    def test_a_hostile_malformed_oversized_or_missing_record_never_skips_and_runs_nothing(self) -> None:
+        # Each machine's record says access-only only in a form the skip must not trust (or not at all): none is
+        # skipped, every one is fast-forwarded and gets its post-merge, and nothing in a record ever runs. The read
+        # is bounded: an endless record (/dev/zero) ends it, and a record over the bound is not read as a profile.
+        records: dict[str, bytes | None] = {
+            "bad-json": b'{"profile": "access-only"',
+            "array": b'["access-only"]',
+            "not-a-string": b'{"profile": ["access-only"]}',
+            "injection": b'{"profile": "$(touch \\"$HOME/pwned\\")access-only; touch \\"$HOME/pwned\\""}',
+            "oversized": b'{"profile": "access-only"}' + b" " * 70000,
+            "not-utf8": b'{"profile": "access-only", "note": "\xff\xfe"}',
+            "deep": b"[" * 65536,
+            "endless": None,  # a symlink to /dev/zero
+            "missing": b"",  # no record at all
+        }
+        base = self.machines(*((label, "Sources/o/r", True) for label in records))
+        for label, data in records.items():
+            record = base / f"home-{label}/.local/state/loomatic/installed.json"
+            record.parent.mkdir(parents=True, exist_ok=True)
+            if data is None:
+                record.symlink_to("/dev/zero")
+            elif data:
+                record.write_bytes(data)
+        self.config("", text=CONFIG + '[post_merge]\ncommand = "touch \\"$HOME/post-merge-ran\\""\ntimeout = 60\n'
+                    + self.SKIP)
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = self.state()["prs"]["9"]["mergeCommit"]["oid"]
+        self.assertNotIn("skipped (", result.stdout)
+        for label in records:
+            with self.subTest(record=label):
+                self.assertIn(f"Machine  {label}: ~/Sources/o/r: main fast-forwarded", result.stdout)
+                self.assertEqual(self.git("rev-parse", "HEAD", cwd=base / f"home-{label}/Sources/o/r"), merged)
+                self.assertTrue((base / f"home-{label}/post-merge-ran").exists())
+        self.assertEqual(list(base.rglob("pwned")), [], "a record's content never runs")
+
+    def test_the_record_path_is_read_literally_never_expanded_by_the_shell(self) -> None:
+        # A configured path with shell syntax names that literal file under the home: the skip still reads it, and
+        # the syntax never runs (neither in the sh -c script nor in the remote login shell that ssh hands it to).
+        name = '$(touch "$HOME/pwned")`touch "$HOME/pwned"`;touch "$HOME/pwned" *'
+        base = self.machines(("m1", "Sources/o/r", True))
+        record = base / "home-m1/.local/state" / name / "installed.json"
+        record.parent.mkdir(parents=True)
+        record.write_text('{"profile": "access-only"}\n')
+        skip = self.SKIP.replace("~/.local/state/loomatic/installed.json",
+                                 f"~/.local/state/{name}/installed.json".replace("\\", "\\\\").replace('"', '\\"'))
+        self.config("", text=CONFIG + '[post_merge]\ncommand = "true"\ntimeout = 60\n' + skip)
+        result = self.finish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Machine  m1: skipped (~/.local/state/{name}/installed.json names profile access-only)\n",
+                      result.stdout)
+        self.assertEqual(list(base.rglob("pwned")), [], "the configured path never runs")
+
     def test_post_merge_skip_policy_is_validated(self) -> None:
         tool, core = load_tool("policy"), load_tool("core")
         entry = {"file": "~/.local/state/loomatic/installed.json", "key": "profile", "values": ["access-only"]}

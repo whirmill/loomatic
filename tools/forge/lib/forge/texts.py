@@ -104,7 +104,8 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              With `[post_merge.skip]`, a machine whose own record (a JSON file
              under its home, read with a plain sh first) names one of its
              values is skipped with that reason: no fast-forward, post-merge
-             command or package command;
+             command or package command. A record over 64 KiB, not UTF-8 or
+             not a JSON object never skips;
           8. `wt remove --no-delete-branch <branch>` when the worktree is clean
              (with --delete-branches: `wt remove <branch>`, which deletes only a
              merged branch, and delete the remote branch in one push leased on
