@@ -43,7 +43,7 @@ class Held:
                 self.panes = panes
                 return self.stream, False
         self.close()
-        self.stream = mux.subscribe(panes)
+        self.stream = mux.events(panes)
         self.backend, self.panes = mux.name, panes
         self.opened += 1
         if self.waker is not None and hasattr(self.stream, "wake_on"):
@@ -71,7 +71,7 @@ class Held:
 def opened(mux, panes: list[str], held: Held | None):
     """The round's stream: a held one (kept when the round ends, dropped when it fails), else a new one."""
     if held is None:
-        with mux.subscribe(panes) as events:
+        with mux.events(panes) as events:
             yield events, True
         return
     events, fresh = held.get(mux, panes)

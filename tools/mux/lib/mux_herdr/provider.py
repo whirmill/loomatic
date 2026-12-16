@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, code_of, coded, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
                           Wakeup, pick_workspace)
 
 try:
@@ -156,10 +156,14 @@ class HerdrProvider:
         hint = f"set {self.cli_names[0]} to its CLI" if self.cli_names else "put herdr on PATH"
         raise self.error(f"herdr not found: install Herdr, or {hint}", None)
 
+    def argv(self, args: tuple[str, ...] | list[str]) -> list[str]:
+        """The argv of one herdr call: this seam's herdr (the lane engine's provider takes the lane's route)."""
+        return [self.binary(), *args]
+
     def herdr(self, *args: str, timeout: float = CALL_S) -> dict[str, Any]:
         """One herdr call: its `result`, or the tool's error with Herdr's error code as the message's tail."""
         try:
-            done = subprocess.run([self.binary(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            done = subprocess.run(self.argv(args), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=timeout, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"herdr {' '.join(args[:2])}: {error}", None) from None
@@ -175,20 +179,19 @@ class HerdrProvider:
         found = payload.get("error")
         detail: dict[str, Any] = found if isinstance(found, dict) else {}
         code = detail.get("code") or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[0]
-        failure = self.error(f"herdr {' '.join(args[:2])} failed ({code})", str(code))
-        failure.code = str(code)  # type: ignore[attr-defined]  # whatever the factory, the code is readable
-        raise failure
+        raise coded(self.error(f"herdr {' '.join(args[:2])} failed ({code})", str(code)), str(code))
 
     def pane_info(self, pane: str) -> dict[str, Any] | None:
         """`herdr pane get`'s pane, or None when there is no such pane."""
         try:
             return self.herdr("pane", "get", pane).get("pane") or {}
         except Exception as error:
-            if getattr(error, "code", None) == "pane_not_found":
+            if code_of(error) == "pane_not_found":
                 return None
             raise
 
-    def shell_pid(self, pane: str) -> int | None:
+    def pane_pid(self, pane: str) -> int | None:
+        """The pane's shell PID (its identity), None when Herdr cannot say."""
         try:
             pid = (self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}).get("shell_pid")
         except Exception:  # noqa: BLE001 - no PID is no identity
@@ -198,7 +201,7 @@ class HerdrProvider:
     def owned(self, ids: Mapping[str, Any], pane: str, found_label: object, label: str) -> bool:
         """Whether `pane` is the recorded one: labeled `label` and its shell the recorded one (pane_pid)."""
         pid = ids.get("pane_pid")
-        return (isinstance(pid, int) and pid > 0 and found_label == label and self.shell_pid(pane) == pid)
+        return (isinstance(pid, int) and pid > 0 and found_label == label and self.pane_pid(pane) == pid)
 
     # identity and workspaces ------------------------------------------------------------------------------
 
@@ -244,7 +247,7 @@ class HerdrProvider:
             self.herdr("pane", "rename", pane, label)
             # The shell's PID is the pane's identity (pane IDs are reused): no PID, no pane, as nothing could ever
             # prove the tab is this program's to close.
-            pid = self.shell_pid(pane)
+            pid = self.pane_pid(pane)
             if pid is None:
                 raise self.error(f"herdr pane process-info names no shell for {pane}", None)
             self.herdr("pane", "run", pane, line)
@@ -293,7 +296,7 @@ class HerdrProvider:
         try:
             self.herdr("pane", "close", pane)
         except Exception as error:
-            if getattr(error, "code", None) != "pane_not_found":
+            if code_of(error) != "pane_not_found":
                 raise
 
     def describe(self, pane: str) -> tuple[str, str]:
@@ -327,7 +330,7 @@ class HerdrProvider:
         """The pane's recent output (`pane read`, printed as plain text)."""
         args = ["pane", "read", pane, "--source", "recent", *(["--lines", str(lines)] if lines else [])]
         try:
-            done = subprocess.run([self.binary(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            done = subprocess.run(self.argv(args), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                   timeout=CALL_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"herdr pane read: {error}", None) from None
@@ -337,9 +340,7 @@ class HerdrProvider:
             except (json.JSONDecodeError, AttributeError):
                 code = None
             code = str(code) if code else f"exit {done.returncode}"
-            failure = self.error(f"herdr pane read failed ({code})", code)
-            failure.code = code  # type: ignore[attr-defined]  # whatever the factory, the code is readable (herdr())
-            raise failure
+            raise coded(self.error(f"herdr pane read failed ({code})", code), code)
         return done.stdout.rstrip("\n")
 
     # agents and events ------------------------------------------------------------------------------------
@@ -349,7 +350,7 @@ class HerdrProvider:
         try:
             agent = self.herdr("agent", "get", pane).get("agent") or {}
         except Exception as error:
-            if getattr(error, "code", None) in ("agent_not_found", "pane_not_found"):
+            if code_of(error) in ("agent_not_found", "pane_not_found"):
                 return None
             raise
         state = agent.get("agent_status") if isinstance(agent, dict) else None

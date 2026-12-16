@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, coded, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
                           Wakeup, pick_workspace)
 from mux_rex import client
 
@@ -434,9 +434,8 @@ class RexProvider:
 
     def _raise(self, message: str, status: int | None) -> Exception:
         code = None if status is None else str(status)
-        failure = self.error(message, code)
+        failure = coded(self.error(message, code), code)  # whatever the factory, the code is readable (code_of)
         failure.status = status  # type: ignore[attr-defined]  # client.block_window reads it
-        failure.code = code  # type: ignore[attr-defined]  # whatever the factory, the code is readable (code_of)
         return failure
 
     def rex(self, *args: str, timeout: float = client.DEFAULT_TIMEOUT_S, keep_scope: bool = False,

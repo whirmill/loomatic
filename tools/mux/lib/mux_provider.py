@@ -15,6 +15,10 @@ phases of #211). Its primitives:
 - machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1;
   mux_dispatch/hosts.py lists both providers' through it).
 
+The lane engine asks more of a lane's multiplexer: LaneProvider, the Provider primitives and its agents (look, submit,
+wait_state, open_lane, start_agent, ...), which the lane engine's providers (mux_lane/backend_rex.py's RexBackend, a
+RexProvider; backend_herdr.py's HerdrBackend, a HerdrProvider) and the tests' FakeProvider keep.
+
 Native differences are declared capabilities (mux_shared.Capability, docs/mux.md's table), never emulations: has()
 asks, require() refuses with exit 69 naming the gap. `mux backend set` and MUX_BACKEND choose the provider (select,
 mux_dispatch.core.select_backend); provider() builds one for a tool's seam (mux_shared.SEAMS: the variables naming its
@@ -53,8 +57,22 @@ class ProviderError(Exception):
 
 
 def code_of(error: BaseException) -> str | None:
-    """The multiplexer's code of a provider error, whatever factory built it."""
-    return getattr(error, "code", None)
+    """The multiplexer's code of a provider error, whatever factory built it: its `mux_code` (coded), else a textual
+    `code` (a factory that keeps the code there, ProviderError's; never a LaneError's exit status)."""
+    if (code := getattr(error, "mux_code", None)) is not None:
+        return str(code)
+    code = getattr(error, "code", None)
+    return code if isinstance(code, str) else None
+
+
+def coded(failure: Exception, code: str | None) -> Exception:
+    """`failure` (what the provider's error factory built) with the multiplexer's `code` readable by code_of: its
+    `mux_code`, and its `code` too where the factory left none (the lane engine's LaneError keeps its exit status
+    there)."""
+    failure.mux_code = code  # type: ignore[attr-defined]
+    if getattr(failure, "code", None) is None:
+        failure.code = code  # type: ignore[attr-defined]
+    return failure
 
 
 @dataclass(frozen=True)
@@ -263,6 +281,83 @@ class Provider(Protocol):
         """The seam's variable naming this provider's CLI, for a process it starts; the provider's error when there
         is no CLI."""
         ...
+
+
+class LaneProvider(Provider, Protocol):
+    """What the lane engine (mux_lane) asks of a lane's multiplexer: every Provider primitive, and its agents (a lane's
+    harness: docs/mux.md, lane on Rex; the Herdr provider is the reference). The lane engine's providers are
+    mux_lane/backend_rex.py's RexBackend (a RexProvider) and backend_herdr.py's HerdrBackend (a HerdrProvider), built
+    for the tool "lane" with its error factory (mux_lane.events.provider_error: a LaneError, an event stream's failure
+    EventsUnavailable); their calls take the lane's route (a lane on another machine). The tests' in-memory
+    FakeProvider keeps it too, so the generic lane suites run in process against it.
+
+    `target` and `lane` name a lane (its agent's name on Herdr; its start record's block on Rex) or a pane ID; a
+    `record` is the lane's start record, read when not given. Every failure is the factory's error, the multiplexer's
+    code at the end of its message where it has one ("... failed (pane_not_found)").
+
+    - identity: own_pane (the caller's pane: {pane_id, tab_id, workspace_id, label}, or the error saying to pass
+      --workspace), panes (the live panes as {pane_id, label} rows; `local`: this machine's server, not the lane's).
+    - agents: look ((pane, state, error, note) of the lane's agent now: note is a harness error or a dialog's text
+      where the provider knows it; error "agent_not_found" once it is gone), restore_identity (give a restarted
+      harness its lane name back: `restores_identity` says whether the provider names agents at all), agent_name (the
+      lane in a pane), named_agent (the pane of the live agent so named), wait_state (until the agent is in one of
+      `until`, None meaning settled: (state, None or the dialog's text) or (None, error): timeout, pane_gone,
+      `unresponsive`), submit ((refusal or None, a note for the outcome, what the submission showed: working,
+      blocked, exited or unconfirmed; None when nothing was sent)), screen_lines and screen_text (the lane's recent
+      screen; never the multiplexer's error answer as a screen), send_keys (Provider's, a lane name taken too),
+      shell_pid (the PID its harness runs under).
+    - lifecycle: open_lane (the lane's pane labeled after the lane: {"tab": {"tab_id"}, "root_pane": {"pane_id"}}),
+      start_agent (its harness in that pane, named after the lane: "agent_not_ready" in the error when it stops on a
+      dialog), close_lane (close the lane's pane: the error, ending "(pane_not_found)", for one already gone, unlike
+      Provider.close_pane), notice (a notification on this machine: None when shown, else why not; `sound`: with its
+      sound).
+    - events: events_unavailable (why the event stream cannot be used here, None when it may be), check_events (raise
+      the stream's failure, EventsUnavailable, when it cannot); the stream itself is Provider.events.
+    """
+
+    unresponsive: str  # the error code of a call the multiplexer did not answer in time
+    restores_identity: bool  # a look gives a restarted harness its lane name back (`send` looks first)
+
+    # identity
+    def own_pane(self) -> dict: ...
+
+    def panes(self, local: bool = False) -> list[dict]: ...
+
+    # agents
+    def look(self, lane: str, *, restore: bool = True,
+             record: dict | None = None) -> tuple[str | None, str | None, str | None, str | None]: ...
+
+    def restore_identity(self, lane: str, record: dict | None = None) -> bool: ...
+
+    def agent_name(self, pane: str, local: bool = False) -> str | None: ...
+
+    def named_agent(self, name: str) -> str | None: ...
+
+    def wait_state(self, target: str, until: tuple[str, ...] | None,
+                   timeout_ms: int) -> tuple[str | None, str | None]: ...
+
+    def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]: ...
+
+    def screen_lines(self, name: str) -> list[str] | None: ...
+
+    def screen_text(self, lane: str, lines: int | None) -> tuple[str | None, str | None]: ...
+
+    def shell_pid(self, pane: str) -> int: ...
+
+    # lifecycle
+    def open_lane(self, name: str, workspace: str, cwd: str, created: dict | None, *, moved_cwd: bool,
+                  env: dict[str, str], argv: list[str], generation: str) -> dict: ...
+
+    def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None: ...
+
+    def close_lane(self, pane: str) -> None: ...
+
+    def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None: ...
+
+    # events
+    def events_unavailable(self) -> str | None: ...
+
+    def check_events(self) -> None: ...
 
 
 def pick_workspace(rows: object, target: str, key: str, what: str, listing: str,

@@ -404,7 +404,7 @@ class FewerCallsWatchRexTest(unittest.TestCase):
             mock.patch.object(ctx, "TOLD", None), mock.patch.object(ctx, "SEEN", []),
             mock.patch.object(backend_rex, "rex_json", side_effect=self.answer),
             mock.patch.object(backend_rex, "rex_run", side_effect=self.run_rex),
-            mock.patch.object(backend_rex.RexBackend, "subscribe", autospec=True, side_effect=self.subscribe),
+            mock.patch.object(backend_rex.RexBackend, "events", autospec=True, side_effect=self.subscribe),
         ]
         for name in ("following", "watching", "engine"):
             patches.append(mock.patch.object(getattr(self.m, name), "time", self.clock))

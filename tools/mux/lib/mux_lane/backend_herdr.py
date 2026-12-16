@@ -18,7 +18,6 @@ from contextvars import ContextVar
 from pathlib import Path
 
 import herdr_shared
-import mux_shared
 from mux_herdr import provider as herdr_provider
 
 from . import ctx
@@ -233,13 +232,20 @@ class HerdrStream(herdr_provider.HerdrStream):
         super().__init__(panes, events_socket(), provider_error)
 
 
-class HerdrBackend:
-    name = "herdr"
-    label = "Herdr"
+class HerdrBackend(herdr_provider.HerdrProvider):
+    """The lane engine's Herdr provider (mux_provider.LaneProvider): HerdrProvider's primitives on the lane's route
+    (argv: herdr_argv, `--machine` or a pinned session), and a lane's agent through Herdr's own agent calls."""
+
     unresponsive = "herdr_unresponsive"
     # A look gives a restarted harness its lane name back (restore_identity): `send` looks first.
     restores_identity = True
-    capabilities = mux_shared.CAPABILITIES["herdr"]  # docs/mux.md, Capability differences
+
+    def __init__(self) -> None:
+        super().__init__("lane", provider_error)
+
+    def argv(self, args: tuple[str, ...] | list[str]) -> list[str]:
+        """The lane's route (herdr_argv): its machine, or the pinned session."""
+        return herdr_argv(tuple(args))
 
     # identity ---------------------------------------------------------------------------------------
 
@@ -258,13 +264,10 @@ class HerdrBackend:
                             "app-server inherits it from another pane). Pass --workspace <id> from `herdr workspace list`.")
         return own[0]
 
-    def own_pane_env(self) -> str | None:
-        return os.environ.get("HERDR_PANE_ID") or None
-
-    def resolve_workspace(self, value: str) -> str:
+    def resolve_workspace(self, target: str) -> str:
         """`--workspace`: the ID of the Herdr workspace with that ID or label (on the pinned machine, if any)."""
         rows = herdr_json("workspace", "list").get("workspaces") or []
-        return pick_workspace(rows, value, "workspace_id", "Herdr workspace", "herdr workspace list")
+        return pick_workspace(rows, target, "workspace_id", "Herdr workspace", "herdr workspace list")
 
     def panes(self, local: bool = False) -> list[dict]:
         return herdr_json("pane", "list", local=local).get("panes") or []
@@ -386,8 +389,9 @@ class HerdrBackend:
             error = error or " ".join((result.stderr or result.stdout).split())[-200:] or f"exit {result.returncode}"
         return None, error
 
-    def send_keys(self, target: str, *keys: str) -> None:
-        herdr_json("agent", "send-keys", target, *keys)
+    def send_keys(self, pane: str, *keys: str) -> None:
+        """Press `keys` in the lane's agent (`pane`: a pane ID, or the lane's agent name)."""
+        herdr_json("agent", "send-keys", pane, *keys)
 
     def shell_pid(self, pane: str) -> int:
         """The pid of the pane's shell (the harness runs below it); LaneError, KeyError or ValueError when unknown."""
@@ -419,7 +423,7 @@ class HerdrBackend:
         except LaneError:
             if made:  # nothing runs in it yet: never leak it (Rex's open_lane closes its block the same way)
                 with contextlib.suppress(LaneError):
-                    self.close_pane(created["root_pane"]["pane_id"])
+                    self.close_lane(created["root_pane"]["pane_id"])
             raise
         return created
 
@@ -447,11 +451,11 @@ class HerdrBackend:
                     continue
                 raise
 
-    def close_pane(self, pane: str) -> None:
+    def close_lane(self, pane: str) -> None:
         """Close a pane; LaneError (ending in "(pane_not_found)" for a pane already gone) otherwise."""
         herdr_json("pane", "close", pane)
 
-    def notify(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
+    def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
         """A Herdr notification on this machine: None when shown, else why not (OSError and
         SubprocessError propagate, as each caller handles them its own way)."""
         shown = subprocess.run(["herdr", "notification", "show", title, "--body", body,
@@ -463,7 +467,7 @@ class HerdrBackend:
 
     def events_unavailable(self) -> str | None:
         """Why this backend's event stream cannot be used here (None: it can); EventsUnavailable may still
-        come from subscribe."""
+        come from events()."""
         if EVENTS is None:
             return "herdr_events is not installed"
         return None
@@ -477,6 +481,7 @@ class HerdrBackend:
         if not socket or not socket.exists():
             raise EVENTS.EventsUnavailable(f"no Herdr socket at {socket}")
 
-    def subscribe(self, panes: list[str]) -> HerdrStream:
-        """The event stream about these panes; raises EventsUnavailable when the server refuses it."""
+    def events(self, panes: list[str]) -> HerdrStream:
+        """The event stream about these panes on the lane's session (HerdrStream); EventsUnavailable when the server
+        refuses it."""
         return HerdrStream(panes)

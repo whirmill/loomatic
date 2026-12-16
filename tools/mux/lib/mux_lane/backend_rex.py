@@ -49,6 +49,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import cast
 
@@ -58,6 +59,7 @@ from mux_shared import Capability
 from mux_rex import client
 from mux_rex import provider as rex_provider
 from mux_rex.client import NOT_FOUND, UNREACHABLE
+from mux_rex.provider import RexProvider
 # The Rex provider's status record rules and the stream's look times, re-exported for the engine and its tests.
 from mux_rex.provider import (  # noqa: F401
     LOOKED, STREAM_READY_S, STREAM_REPROBE_S, looked, mapped, parse_stamp, root_status, stale, status_note,
@@ -132,12 +134,13 @@ def host_route(local: bool = False) -> list[str]:
 
 
 def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False,
-            binary: str | None = None) -> str:
+            binary: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """One bounded rex call: its stdout, or RexError (status 3: not found; rex_unresponsive past the bound;
     rex_host_unreachable when the lane's Rex host did not answer). `local`: this machine's server, whatever the
     lane's route. Strips REX_BLOCK/REX_SESSION on explicit block targets (including -S HOST routes);
-    `keep_scope=True` preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam)."""
-    route = host_route(local)
+    `keep_scope=True` preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam);
+    `extra`: global options after the route (a provider call's own bound, `--timeout=3s`)."""
+    route = [*host_route(local), *extra]
     binary = binary or rex_bin()
     name = client.call_name(args)
     try:
@@ -151,7 +154,7 @@ def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_
     if call.returncode != 0:
         detail = client.first_line(stderr, call.returncode)[:200]
         code = "agent_not_found" if call.returncode == NOT_FOUND else detail
-        if route and call.returncode == UNREACHABLE:
+        if route[:1] == ["-S"] and call.returncode == UNREACHABLE:
             raise RexError(f"rex {name} on {route[1]} failed (rex_host_unreachable: {detail})",
                            call.returncode, "rex_host_unreachable")
         raise RexError(f"rex {name} failed ({code})", call.returncode, code)
@@ -281,14 +284,29 @@ class RexStream(rex_provider.RexStream):
             raise EventsUnavailable(f"rex events: {error}") from None
         super().__init__(blocks, rex, provider_error, route=tuple(host_route()), running=CURRENT,
                          probe=lambda: rex_run("whoami", "--json", timeout=10, binary=binary))
+class LaneClient(client.Client):
+    """The Rex provider's client on the lane's transport (rex_run): the lane's route (`-S HOST` for a lane on a Rex
+    host), ctx.CURRENT, the lane's bound and its errors (RexError, with rex's status), for the provider primitives
+    RexBackend inherits from RexProvider."""
+
+    def run(self, *args: str, timeout: float = client.DEFAULT_TIMEOUT_S, keep_scope: bool = False,
+            route: Iterable[str] = ()) -> str:
+        return rex_run(*args, timeout=timeout, keep_scope=keep_scope, extra=tuple(route))
 
 
-class RexBackend:
-    name = "rex"
-    label = "Rex"
+class RexBackend(RexProvider):
+    """The lane engine's Rex provider (mux_provider.LaneProvider): RexProvider's primitives on the lane's transport
+    (LaneClient), and a lane's agent as this module's docstring describes it."""
+
     unresponsive = "rex_unresponsive"
     restores_identity = False  # the block ID is the identity: `send` needs no look before its own
-    capabilities = mux_shared.CAPABILITIES["rex"]  # docs/mux.md, Capability differences
+
+    def __init__(self) -> None:
+        super().__init__("lane", provider_error)
+        self.client = LaneClient(self.client.names, self.client.missing, self._raise)
+
+    def binary(self) -> str:
+        return rex_bin()
 
     # identity ---------------------------------------------------------------------------------------
 
@@ -306,14 +324,11 @@ class RexBackend:
         return {"pane_id": row.get("block_id") or block, "tab_id": row.get("window_id"),
                 "workspace_id": info.get("session_id"), "label": row.get("label")}
 
-    def own_pane_env(self) -> str | None:
-        return os.environ.get("REX_BLOCK") or None
-
-    def resolve_workspace(self, value: str) -> str:
+    def resolve_workspace(self, target: str) -> str:
         """`--workspace`: the ID of the Rex session with that ID or label (on the Rex host, if any): a label kept as
         the lane's workspace_id would fail every later call that needs a session ID."""
         rows = rex_json("ls", "--json").get("sessions") or []
-        return pick_workspace(rows, value, "session_id", "Rex session", "rex ls")
+        return pick_workspace(rows, target, "session_id", "Rex session", "rex ls")
 
     def panes(self, local: bool = False) -> list[dict]:
         """Every block of every session (a lane's block may be moved to another session); `local`: this
@@ -602,10 +617,11 @@ class RexBackend:
             text = "\n".join(text.splitlines()[-lines:]) + "\n"
         return text, None
 
-    def send_keys(self, target: str, *keys: str) -> None:
-        block, _ = self.block_of(target)
+    def send_keys(self, pane: str, *keys: str) -> None:
+        """Press `keys` in the lane's block (`pane`: a block ID, or the lane's name)."""
+        block, _ = self.block_of(pane)
         if not block:
-            raise LaneError(f"rex send-key failed (agent_not_found): no Rex block recorded for {target}")
+            raise LaneError(f"rex send-key failed (agent_not_found): no Rex block recorded for {pane}")
         for key in keys:  # one key per call: rex send-key takes a single key
             rex_run("send-key", "-b", block, key)
 
@@ -783,7 +799,8 @@ class RexBackend:
             if stream is not None:
                 stream.close()
 
-    def close_pane(self, pane: str) -> None:
+    def close_lane(self, pane: str) -> None:
+        """Close the lane's block, verified gone; "(pane_not_found)" for one already gone."""
         try:
             rex_json("block", "inspect", pane, "--json")
         except RexError as error:
@@ -799,7 +816,7 @@ class RexBackend:
             raise
         raise LaneError(f"rex block close {pane}: the block is still open")
 
-    def notify(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
+    def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
         """Rex has no notification call: the notice is an OSC 9 notification on the caller's terminal (its Rex
         block, mux_shared.terminal_notice), and a line on stderr. None when a terminal took it, else why not (the
         stderr line is all there is; the retired lane guard's spool is gone)."""
@@ -820,6 +837,7 @@ class RexBackend:
         if (reason := self.events_unavailable()) is not None:
             raise EventsUnavailable(reason)
 
-    def subscribe(self, panes: list[str]) -> RexStream:
+    def events(self, panes: list[str]) -> RexStream:
+        """The lane's `rex events` stream (RexStream: on its route, its failures EventsUnavailable)."""
         return RexStream(panes)
 

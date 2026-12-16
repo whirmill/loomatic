@@ -9,6 +9,12 @@ pane, or closed behind the provider's back (vanish). The provider contract suite
 (tests/tools/test_mux_provider_contract.py) checks the real providers against their subprocess fakes; this one only
 stands in for them, and keeps the same contract (mux_provider.Provider's docstring; the contract suite runs its
 agreement cases over it too): a gone pane raises the provider's error where a real one would, never a KeyError.
+
+It is a mux_provider.LaneProvider too, so the generic lane suites (tests/lane/test_lane_generic.py) run the lane engine
+in process against it: a pane's agent has a state (`agent`, "unknown" until one is set), a note (a dialog's text or a
+harness error), a lane name (start_agent), and the states it moves through next (`steps`: submit takes the first, else
+"working"; wait_state follows them until one ends the wait). `streams=False` stands for a provider without an event
+stream here.
 """
 from __future__ import annotations
 
@@ -16,9 +22,10 @@ import itertools
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
-from mux_provider import ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, Wakeup, pick_workspace
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, Wakeup,
+                          pick_workspace)
 from mux_shared import Capability
 
 
@@ -34,6 +41,12 @@ class FakePane:
     keys: list[str] = field(default_factory=list)
     screen: str = ""
     agent: str | None = None
+    note: str | None = None  # what a blocked agent's dialog, or a settled agent's error, says
+    lane: str | None = None  # the lane whose agent runs here (start_agent names it)
+    kind: str | None = None
+    steps: list[str] = field(default_factory=list)  # the states the agent moves through next (submit, wait_state)
+    prompts: list[str] = field(default_factory=list)  # what submit gave it
+    pid: int = 4242  # its harness's PID (shell_pid)
 
 
 class FakeStream:
@@ -42,16 +55,16 @@ class FakeStream:
     waker: Wakeup | None = None
 
     def __init__(self, provider: FakeProvider, panes: list[str]) -> None:
-        self.provider, self.panes = provider, set(panes)
+        self.provider, self.followed = provider, set(panes)
 
     def wake_on(self, waker: Wakeup) -> None:
         self.waker = waker
 
     def follow(self, panes: list[str]) -> bool:
-        self.panes = set(panes)
+        self.followed = set(panes)
         return True
 
-    def __enter__(self) -> FakeStream:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -60,7 +73,7 @@ class FakeStream:
     def next(self, timeout: float) -> Event | None:
         while self.provider.pending:
             event = self.provider.pending.pop(0)
-            if event.panes & self.panes:
+            if event.panes & self.followed:
                 return event
         return None
 
@@ -81,7 +94,7 @@ class FakeProvider:
         self.error = error
         self.own = own  # this process's pane ID, None outside one
         self.workspaces = dict(workspaces or {"ws1": "work"})  # ID -> label
-        self.panes: dict[str, FakePane] = {}
+        self.table: dict[str, FakePane] = {}  # its panes by ID
         self.calls: list[tuple[Any, ...]] = []
         self.notices: list[tuple[str, str, str, bool]] = []
         self.sidebar: list[dict[str, Any]] = []
@@ -89,31 +102,34 @@ class FakeProvider:
         self.pending: list[Event] = []
         self.prepared = 0
         self.serial = itertools.count(1)
+        self.streams = True  # whether its event stream can be used here
 
     def _call(self, *call: Any) -> None:
         self.calls.append(call)
 
     def _pane(self, pane: str) -> FakePane:
         """The pane, or the provider's error as a real provider raises it for a gone one."""
-        found = self.panes.get(pane)
+        found = self.table.get(pane)
         if found is None:
             raise self.error(f"no fake pane {pane}", "pane_not_found")
         return found
 
+    pane_format = "{workspace}:p{serial}"  # its pane IDs (Herdr's form; "block:{serial:02d}" stands in for Rex's)
+
     def add_pane(self, label: str, workspace: str = "ws1", **fields: Any) -> str:
-        pane = f"{workspace}:p{next(self.serial)}"
-        self.panes[pane] = FakePane(pane, label, workspace, **fields)
+        pane = self.pane_format.format(workspace=workspace, serial=next(self.serial))
+        self.table[pane] = FakePane(pane, label, workspace, **fields)
         return pane
 
     def move(self, pane: str) -> str:
         """Give the pane a new ID (herdr-layout moving it)."""
-        moved = f"{self.panes[pane].workspace}:p{next(self.serial)}"
-        self.panes[moved] = self.panes.pop(pane)
-        self.panes[moved].pane_id = moved
+        moved = self.pane_format.format(workspace=self.table[pane].workspace, serial=next(self.serial))
+        self.table[moved] = self.table.pop(pane)
+        self.table[moved].pane_id = moved
         return moved
 
     def vanish(self, pane: str) -> None:
-        self.panes.pop(pane, None)
+        self.table.pop(pane, None)
 
     # identity and workspaces
     def own_ids(self) -> Ids:
@@ -123,7 +139,7 @@ class FakeProvider:
         self._call("own_workspace")
         if not self.own:
             raise self.error("not in a fake pane: pass --workspace", None)
-        pane = self.panes.get(self.own)
+        pane = self.table.get(self.own)
         return pane.workspace if pane else next(iter(self.workspaces))
 
     def resolve_workspace(self, target: str) -> str:
@@ -141,30 +157,30 @@ class FakeProvider:
 
     def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
         self._call("locate", ids.get("pane_id"), label)
-        pane = self.panes.get(str(ids.get("pane_id")))
+        pane = self.table.get(str(ids.get("pane_id")))
         if pane is not None and pane.label == label:
             return dict(ids)
-        for other in self.panes.values():  # moved: the one pane with the label (the fake's own identity)
+        for other in self.table.values():  # moved: the one pane with the label (the fake's own identity)
             if other.label == label and other.pane_id != ids.get("pane_id") and label:
                 return {**ids, "pane_id": other.pane_id, "workspace_id": other.workspace}
         return None
 
     def pane_alive(self, pane: str) -> bool:
         self._call("pane_alive", pane)
-        return pane in self.panes
+        return pane in self.table
 
     def list_panes(self, workspace: str | None = None) -> list[Pane]:
         self._call("list_panes", workspace)
-        return [Pane(pane.pane_id, pane.label, None, pane.workspace) for pane in self.panes.values()
+        return [Pane(pane.pane_id, pane.label, None, pane.workspace) for pane in self.table.values()
                 if workspace is None or pane.workspace == workspace]
 
     def close_pane(self, pane: str) -> None:
         self._call("close_pane", pane)
-        self.panes.pop(pane, None)
+        self.table.pop(pane, None)
 
     def describe(self, pane: str) -> tuple[str, str]:
         self._call("describe", pane)
-        found = self.panes.get(pane)
+        found = self.table.get(pane)
         return (self.workspaces.get(found.workspace, ""), found.label) if found else ("", "")
 
     # input and screen
@@ -173,8 +189,12 @@ class FakeProvider:
         self._pane(pane).typed += text
 
     def send_keys(self, pane: str, *keys: str) -> None:
+        """Press keys in a pane, or in the lane's agent (a lane name, as the lane engine's providers take one)."""
         self._call("send_keys", pane, *keys)
-        self._pane(pane).keys += keys
+        found = self.lane_pane(pane)
+        if found is None:
+            raise self.error(f"fake send-keys failed (pane_not_found): {pane}", "pane_not_found")
+        found.keys += keys
 
     def capture(self, pane: str, lines: int | None = None) -> str:
         self._call("capture", pane, lines)
@@ -184,10 +204,12 @@ class FakeProvider:
     # agents and events
     def agent_state(self, pane: str) -> str | None:
         self._call("agent_state", pane)
-        return self.panes[pane].agent if pane in self.panes else None
+        return self.table[pane].agent if pane in self.table else None
 
     def events(self, panes: list[str]) -> FakeStream:
         self._call("events", tuple(panes))
+        if not self.streams:
+            raise self.error("fake events: no event stream here", EVENTS_UNAVAILABLE)
         return FakeStream(self, panes)
 
     # outputs
@@ -217,3 +239,135 @@ class FakeProvider:
 
     def child_env(self) -> dict[str, str]:
         return {"FAKE_CLI": "/fake/cli"}
+
+    # lanes (mux_provider.LaneProvider) -----------------------------------------------------------------------------
+    unresponsive: str = "fake_unresponsive"
+    restores_identity: bool = False
+
+    def lane_pane(self, target: str, record: Mapping[str, Any] | None = None) -> FakePane | None:
+        """The pane a lane name or pane ID stands for (the record's pane first), None once it is gone."""
+        for candidate in ((record or {}).get("pane_id"), target):
+            if isinstance(candidate, str) and candidate in self.table:
+                return self.table[candidate]
+        return next((pane for pane in self.table.values() if pane.lane == target), None)
+
+    def add_lane(self, lane: str, *, agent: str = "idle", workspace: str = "ws1", **fields: Any) -> str:
+        """A pane whose agent is lane `lane`, already started: its pane ID."""
+        pane = self.add_pane(lane, workspace, agent=agent, lane=lane, **fields)
+        return pane
+
+    def own_pane(self) -> dict:
+        self._call("own_pane")
+        pane = self.table.get(self.own or "")
+        if pane is None:
+            raise self.error("cannot find your own fake pane: pass --workspace", None)
+        return {"pane_id": pane.pane_id, "tab_id": None, "workspace_id": pane.workspace, "label": pane.label}
+
+    def panes(self, local: bool = False) -> list[dict]:
+        self._call("panes", local)
+        return [{"pane_id": pane.pane_id, "label": pane.label} for pane in self.table.values()]
+
+    def look(self, lane: str, *, restore: bool = True,
+             record: dict | None = None) -> tuple[str | None, str | None, str | None, str | None]:
+        self._call("look", lane)
+        pane = self.lane_pane(lane, record)
+        if pane is None:
+            return None, None, "agent_not_found", None
+        return pane.pane_id, pane.agent or "unknown", None, pane.note
+
+    def restore_identity(self, lane: str, record: dict | None = None) -> bool:
+        return False
+
+    def agent_name(self, pane: str, local: bool = False) -> str | None:
+        return self._pane(pane).lane
+
+    def named_agent(self, name: str) -> str | None:
+        return next((pane.pane_id for pane in self.table.values() if pane.lane == name), None)
+
+    def wait_state(self, target: str, until: tuple[str, ...] | None,
+                   timeout_ms: int) -> tuple[str | None, str | None]:
+        """Until the agent is in one of `until` (None: settled, idle or done), following its `steps`; a blocked
+        agent ends a wait for work; a settled one with a note is "failed"; no step left is the timeout."""
+        self._call("wait_state", target, until)
+        pane = self.lane_pane(target)
+        if pane is None:
+            return None, "pane_gone"
+        wanted = until or ("idle", "done")
+        while True:
+            state = pane.agent
+            if state in wanted or (state == "blocked" and "working" in wanted):
+                if state == "blocked":
+                    return state, pane.note
+                if until is None and pane.note:
+                    return "failed", pane.note
+                return state, None
+            if not pane.steps:
+                return None, "timeout"
+            pane.agent = pane.steps.pop(0)
+
+    def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]:
+        self._call("submit", lane)
+        pane = self.lane_pane(lane)
+        if pane is None:
+            return f"{self.label} lane {lane}: the prompt failed (agent_not_found). Inspect the lane and its pane.", "", None
+        if pane.agent == "blocked":
+            return (f"{self.label} lane {lane} is waiting on a dialog, nothing was sent. Read the dialog in full.",
+                    "", None)
+        pane.prompts.append(text)
+        pane.typed += text
+        pane.agent = pane.steps.pop(0) if pane.steps else "working"
+        return None, "", "blocked" if pane.agent == "blocked" else "working"
+
+    def screen_text(self, lane: str, lines: int | None) -> tuple[str | None, str | None]:
+        pane = self.lane_pane(lane)
+        if pane is None:
+            return None, "agent_not_found"
+        text = pane.screen.rstrip("\n")
+        return ("\n".join(text.splitlines()[-lines:]) + "\n" if lines else text + "\n"), None
+
+    def screen_lines(self, name: str) -> list[str] | None:
+        text, _ = self.screen_text(name, None)
+        return None if text is None else [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+    def shell_pid(self, pane: str) -> int:
+        return self._pane(pane).pid
+
+    def open_lane(self, name: str, workspace: str, cwd: str, created: dict | None, *, moved_cwd: bool,
+                  env: dict[str, str], argv: list[str], generation: str) -> dict:
+        self._call("open_lane", name, workspace)
+        if created:
+            pane = created["root_pane"]["pane_id"]
+            self._pane(pane).label = name
+        else:
+            if workspace not in self.workspaces:
+                raise self.error(f"no fake workspace {workspace}", "workspace_not_found")
+            pane = self.add_pane(name, workspace, argv=list(argv), env=dict(env), cwd=cwd)
+        return {"tab": {"tab_id": f"tab-{pane}"}, "root_pane": {"pane_id": pane}}
+
+    def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None:
+        self._call("start_agent", name, kind, pane)
+        found = self._pane(pane)
+        found.lane, found.kind, found.argv = name, kind, list(argv)
+        found.env.update(env)
+        found.agent = found.agent or "idle"
+        if found.agent == "blocked":
+            raise self.error(f"{name} stopped on a dialog ({found.note or 'blocked'}) (agent_not_ready)",
+                             "agent_not_ready")
+
+    def close_lane(self, pane: str) -> None:
+        self._call("close_lane", pane)
+        if pane not in self.table:
+            raise self.error("fake pane close failed (pane_not_found)", "pane_not_found")
+        self.table.pop(pane)
+
+    def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
+        self._call("notice", title)
+        self.notices.append((title, body, "request" if sound else "", False))
+        return None
+
+    def events_unavailable(self) -> str | None:
+        return None if self.streams else "no fake event stream here"
+
+    def check_events(self) -> None:
+        if not self.streams:
+            raise self.error("no fake event stream here", EVENTS_UNAVAILABLE)
