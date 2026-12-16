@@ -8,20 +8,23 @@ XDG_STATE_HOME / XDG_CONFIG_HOME / HOME. Never touches real lanes, panes, slots 
 from __future__ import annotations
 
 import concurrent.futures
+import importlib
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  # noqa: E402
 from gate_python import system_path  # noqa: E402
-from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
 
 HEAVY_TOOL = ROOT / "tools/mux/bin/lane-heavy"
@@ -72,6 +75,28 @@ with open(os.environ["FAKE_REX_CALLS"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
 print("Error: could not reach Rex server", file=sys.stderr)
 sys.exit(4)
+"""
+
+# A `herdr` whose server fails one `pane list` (FAKE_FAIL_ONCE names a flag file the heavy report below arms right
+# before the admission count), then answers through the real fake (herdr-real).
+FLAKY_HERDR_WRAPPER = r"""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+flag = Path(os.environ.get("FAKE_FAIL_ONCE") or "/nonexistent")
+if sys.argv[1:3] == ["pane", "list"] and flag.exists():
+    flag.unlink()
+    print('{"error": {"code": "server_unreachable"}}')
+    sys.exit(1)
+os.execv(str(Path(__file__).with_name("herdr-real")), [str(Path(__file__).with_name("herdr-real")), *sys.argv[1:]])
+"""
+# The heavy report of a start, asked right before its admission count: arms FAKE_FAIL_ONCE on its first run only.
+ARMING_HEAVY = FAKE_HEAVY + """
+from pathlib import Path
+flag = Path(os.environ["FAKE_FAIL_ONCE"])
+armed = flag.with_suffix(".armed")
+if not armed.exists():
+    armed.touch()
+    flag.touch()
 """
 
 # Fake `rex` that hangs (unresponsive server): logs every call and sleeps until killed by CALL_S.
@@ -653,6 +678,24 @@ class HerdrAdmissionTests(LifecycleTestCase):
                                       "--share-cwd", FAKE_BUDGET="5")
         self.assertEqual(missing_start.returncode, 0, missing_start.stdout + missing_start.stderr)
 
+    def test_the_starts_own_multiplexer_down_in_admission_is_asked_again_for_its_one_writer_check(self) -> None:
+        # Review nit (#220): Herdr fails the admission count's `pane list`, then recovers before the one-writer check:
+        # that check asks Herdr (the start's own multiplexer) again, so lane-1, live in cwd, is still a writer there.
+        first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="5")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        (self.bin_dir / "herdr").rename(self.bin_dir / "herdr-real")
+        (self.bin_dir / "herdr").write_text(FLAKY_HERDR_WRAPPER)
+        (self.bin_dir / "herdr").chmod(0o755)
+        heavy = self.base / "arming-heavy.py"
+        heavy.write_text(ARMING_HEAVY)
+        flag = self.base / "fail-once"
+        second = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="5",
+                               LANE_HEAVY_BIN=str(heavy), FAKE_FAIL_ONCE=str(flag))
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertTrue(flag.with_suffix(".armed").exists())
+        self.assertFalse(flag.exists(), "the admission count's pane list never failed")
+        self.assertIn(f"warning: lane lane-1 already works in {self.cwd}: one writer per worktree", second.stdout)
+
     def test_unresponsive_rex_bounds_admission_probes_and_lock_wait(self) -> None:
         # 6 Rex records (4 lanes + 2 forwarded here) with a hanging Rex server and a short LANE_CALL_S:
         # without short-circuiting, counting holds the admission lock for >= 6 * CALL_S = 12 s, exceeding
@@ -1023,6 +1066,32 @@ class RexAdmissionTests(LaneRexTestCase):
 
         admitted2 = [name for name, res in results2.items() if res.returncode == 0]
         self.assertEqual(len(admitted2), 1, f"expected 1 admitted on Rex against K=1 free place, got {admitted2}")
+
+
+class AdmissionPanesDownTests(unittest.TestCase):
+    """Review nit (#220): a count's `down` holds the multiplexers whose server failed, never one that only timed out
+    (its panes may be alive: the one-writer check asks it again)."""
+
+    def test_a_failed_server_is_down_and_a_timed_out_one_is_not(self) -> None:
+        admission = lane_module("admission")
+        backend_herdr = importlib.import_module("mux_lane.backend_herdr")
+        backend_rex = importlib.import_module("mux_lane.backend_rex")
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            hang, fail = base / "hang", base / "fail"
+            hang.write_text("#!/bin/sh\nexec sleep 30\n")
+            fail.write_text("#!/bin/sh\necho '{\"error\": {\"code\": \"server_unreachable\"}}'\n"
+                            "echo 'Error: could not reach the server' >&2\nexit 4\n")
+            for script in (hang, fail):
+                script.chmod(0o755)
+            for name, script, down in (("herdr", hang, False), ("herdr", fail, True),
+                                       ("rex", hang, False), ("rex", fail, True)):
+                with self.subTest(backend=name, script=script.name):
+                    panes = admission.Panes(budget=1.0)
+                    with (unittest.mock.patch.object(backend_herdr, "herdr_argv", lambda args, s=script: [str(s), *args]),
+                          unittest.mock.patch.object(backend_rex, "rex_bin", lambda s=script: str(s))):
+                        self.assertIsNone(panes.live(name))
+                    self.assertEqual(name in panes.down, down, panes.down)
 
 
 class LaneHeavyStatusBreakdownTests(unittest.TestCase):

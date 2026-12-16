@@ -192,7 +192,8 @@ class Panes(LocalPanes):
         super().__init__()
         self.deadline = time.monotonic() + (PROBE_S if budget is None else budget)
         self.sets: dict[tuple[str, str | None], set[str] | None] = {}
-        self.down: set[str] = set()  # the multiplexers whose server failed (not those left out of time)
+        # the multiplexers whose server failed: not those that timed out or were left out of time
+        self.down: set[str] = set()
 
     def bound(self) -> float | None:
         """This call's timeout: CALL_S, or what is left of the count's deadline; None when none is."""
@@ -238,9 +239,11 @@ class Panes(LocalPanes):
         if key not in self.sets:
             try:
                 self.sets[key] = self.rex() if backend == "rex" else self.herdr(key[1])
-            except (LaneError, OSError):  # a server-level failure: not asked again in this count
+            except (LaneError, OSError) as error:  # a server-level failure: not asked again in this count
                 self.sets[key] = None
-                if key[1] is None:
+                # A server that failed is `down` (the one-writer check skips it); one that only ran out of time
+                # (unresponsive) is not: its panes may well be alive, so the one-writer check asks it again.
+                if key[1] is None and not unresponsive(error):
                     self.down.add(backend)
         return self.sets[key]
 
@@ -251,6 +254,12 @@ class Panes(LocalPanes):
         if session is not None and not isinstance(session, str):
             return False
         return pane_id in (self.live(backend, session) or ())
+
+
+def unresponsive(error: BaseException) -> bool:
+    """Whether a multiplexer call failed by its timeout (backend_herdr.herdr_json's herdr_unresponsive,
+    backend_rex.rex_run's rex_unresponsive), not by a server that answered with a failure or could not be run."""
+    return str(error).endswith(("(herdr_unresponsive)", "(rex_unresponsive)"))
 
 
 def local_lanes(skip: str | None, panes: Panes) -> list[tuple[str, dict]]:

@@ -502,7 +502,11 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             try:
                 other = (None if claims.enter_context(cwd_claim(cwd))
                          else f"another {ctx.TOOL} start in flight")
-                other = other or cwd_taken(args.name, cwd, getattr(args, "admission_down", frozenset()))
+                # The start's own multiplexer is asked again even if it failed during admission: the start opens
+                # its pane there next, so a server that recovered meanwhile has its live writers counted (one still
+                # down costs one more failing call, and then fails the start anyway).
+                down = frozenset(getattr(args, "admission_down", frozenset())) - {mux.name}
+                other = other or cwd_taken(args.name, cwd, down)
                 taken = f"{other} already works in {cwd}: one writer per worktree" if other else ""
             except LaneError as error:  # mux-job could not tell: no proof the worktree is free
                 taken = f"cannot tell whether a mux-job works in {cwd} ({error}): one writer per worktree"
