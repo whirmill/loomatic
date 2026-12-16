@@ -16,6 +16,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bootstrap_app.core import load_manifest
 from gate_python import system_path
@@ -299,6 +300,37 @@ class AntigenManualStepTests(InstallerHome):
         done = self.install("--yes", "--components", "zsh", "--skip-dependency-install")
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
         self.assertEqual(self.manual_lines(done.stdout), [])
+
+    def test_the_antigen_check_reads_a_bounded_prefix_and_accepts_any_spacing_of_the_function(self) -> None:
+        local = engine(self, "bootstrap_app.local")
+        target = self.home / ".antigen/antigen.zsh"
+        target.parent.mkdir(parents=True)
+        for text, real in (("antigen () {\n}\n", True), ("antigen() {\n}\n", True), ("antigen  ()\t{\n}\n", True),
+                           ("antigen()\n{\n}\n", True), (ANTIGEN_LOADER, False), ("# antigen () {\n", False),
+                           ("_antigen () {\n}\n", False), ("", False)):
+            with self.subTest(text=text):
+                target.write_text(text)
+                self.assertIs(local.is_real_antigen(target), real)
+        # Over the bound it is refused, read only up to one byte past it, even when its reported size is small (a
+        # /proc file reports 0, a growing file grows after the stat): the size is never trusted.
+        target.write_bytes(ANTIGEN_REAL.encode() + b"#" * local.ANTIGEN_MAX_BYTES)
+        self.assertFalse(local.is_real_antigen(target))
+        real_stat, real_fstat = Path.stat, os.fstat
+
+        def small(info: os.stat_result) -> os.stat_result:
+            return os.stat_result((*info[:6], 0, *info[7:10]))
+
+        with mock.patch.object(Path, "stat", lambda path, *a, **k: small(real_stat(path, *a, **k))), \
+                mock.patch("os.fstat", lambda fd: small(real_fstat(fd))):
+            self.assertFalse(local.is_real_antigen(target))
+        # A directory, a FIFO (never opened to block) or a missing path is not antigen.
+        target.unlink()
+        self.assertFalse(local.is_real_antigen(target))
+        os.mkfifo(target)
+        self.assertFalse(local.is_real_antigen(target))
+        target.unlink()
+        target.mkdir()
+        self.assertFalse(local.is_real_antigen(target))
 
     def test_the_named_command_installs_bin_antigen_at_its_pin_with_its_sha256(self) -> None:
         # docs/bootstrap.md carries the same command (tests/repo/test_bootstrap_docs.py).

@@ -25,7 +25,7 @@ ANTIGEN_URL = ("https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282
                "bin/antigen.zsh")
 ANTIGEN_SHA256 = "0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e"
 ANTIGEN_MAX_BYTES = 1 << 20
-_ANTIGEN_FUNCTION = re.compile(rb"^antigen \(\) \{", re.MULTILINE)
+_ANTIGEN_FUNCTION = re.compile(rb"^antigen\s*\(\)\s*\{", re.MULTILINE)  # antigen () {, however spaced
 _RECORD = re.compile(r"^\s*typeset -gaU _ANTIGEN_BUNDLE_RECORD; _ANTIGEN_BUNDLE_RECORD=\((.*)\)\s*$", re.MULTILINE)
 
 
@@ -83,13 +83,27 @@ def antigen_command(platform_key: str) -> str:
 
 def is_real_antigen(path: Path) -> bool:
     """Whether path is antigen itself (a regular file of at most ANTIGEN_MAX_BYTES defining the antigen function), not
-    the root loader, an empty placeholder or anything else."""
+    the root loader, an empty placeholder or anything else). The read stops one byte past the bound, whatever size
+    the file reports (a /proc file reports 0, a file can grow after a stat), and opens without blocking (a FIFO
+    swapped in after the check is refused, never waited on)."""
     try:
-        if not path.is_file() or path.stat().st_size > ANTIGEN_MAX_BYTES:
-            return False
-        return _ANTIGEN_FUNCTION.search(path.read_bytes()) is not None
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
     except OSError:
         return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        chunks: list[bytes] = []
+        left = ANTIGEN_MAX_BYTES + 1
+        while left and (chunk := os.read(fd, min(left, 1 << 16))):
+            chunks.append(chunk)
+            left -= len(chunk)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    return len(data) <= ANTIGEN_MAX_BYTES and _ANTIGEN_FUNCTION.search(data) is not None
 
 
 class LocalMixin:
