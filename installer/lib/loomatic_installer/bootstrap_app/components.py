@@ -6,7 +6,7 @@ import pwd
 import shutil
 from pathlib import Path
 
-from bootstrap_journal import PROBE_TIMED_OUT, BootstrapError
+from runner import PROBE_TIMED_OUT, BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from pi_config import (
     ASK_USER_CONFIG, ASK_USER_SOURCE, merge_ask_user_question as merge_pi_ask_user,
@@ -14,9 +14,7 @@ from pi_config import (
     merge_settings as merge_pi_settings, merge_web_access as merge_pi_web_access, source_roots as
     pi_source_roots,
 )
-import colab_llm
 from render_contracts import PROFILE, home_profile
-import retired_paths
 import herdr_agents
 import rex_agents
 import skill_selection
@@ -25,15 +23,6 @@ from .core import CUSTOM_KINDS, CustomKind, HERDR_PLUGINS, expand_user_path
 
 
 class ComponentsMixin:
-    def retire_fingerprinted_paths(self, component: str) -> None:
-        # Only an exact formerly managed copy is retired; edited ones stay.
-        exact, modified = retired_paths.split(self.repo_root, self.home, component)
-        for path in modified:
-            self.runner.log(f"Preserving modified retired path {path}; review and remove it manually")
-        for path in exact:
-            self.runner.log(f"Retiring fingerprint-matched path {path} into bootstrap backup")
-            self.backup_path(path)
-
     def retire_unselected_skills(self, component: str) -> None:
         """Retire the harness's exact managed copy of an optional shared skill whose component is not installed
         (skills/selection.toml); an edited copy stays and is reported. Codex retires its own the same way (its receipt)."""
@@ -166,14 +155,17 @@ class ComponentsMixin:
 
     def write_installed_marker(self, name: str, config: dict) -> None:
         """Write the opt-in marker (a state file under ~/.local/state/loomatic/ that only this bootstrap writes)
-        once the component is installed: --changed-since picks the component where it exists. Never a file the
+        once the component is installed: the configuration-only sync keeps the component where it exists. Never a file the
         tool itself creates (some write a default config on first launch), so a tool installed elsewhere is no
         opt-in."""
         marker = config.get("installed_marker")
         if not marker or self.runner.dry_run:
             return
+        if name in self.withheld_components:
+            self.runner.log(f"{name}: not marked installed, its package step is pending (see the PENDING line)")
+            return
         target = expand_user_path(marker, self.home)
-        # Its text is for a reader: --changed-since and skill selection read only its existence, and a repeat
+        # Its text is for a reader: the selection and skill selection read only its existence, and a repeat
         # install rewrites one whose text differs.
         content = f"{name} installed by loomatic bootstrap\n".encode()
         try:
@@ -186,7 +178,6 @@ class ComponentsMixin:
 
     def sync_component_files(self, name: str) -> None:
         config = self.components[name]
-        self.retire_fingerprinted_paths(name)
         if name in skill_selection.TARGETS:
             self.retire_unselected_skills(name)
         if name == "git":
@@ -250,14 +241,7 @@ class ComponentsMixin:
             for item in writes:
                 self.runner.log(f"{'Syncing' if item.content is not None else 'Removing'} {custom.label} file {item.path}")
             if not self.runner.dry_run:
-                def note_write(item: colab_llm.Write) -> None:
-                    if self._configuration_journal is None:
-                        return
-                    if item.content is None:
-                        self._configuration_journal.note_delete(item.path)
-                    else:
-                        self._configuration_journal.note_write(item.path, item.content, item.mode)
-                kit.apply(writes, on_write=note_write)
+                kit.apply(writes)
 
     def custom_component_problems(self, custom: CustomKind) -> list[str]:
         """What doctor reports for a custom component: missing sources or the error its plan raises."""
@@ -283,6 +267,10 @@ class ComponentsMixin:
             return []
         options = {"optional": self.optional_skills()} if custom.skills else {}
         try:
+            if getattr(custom.module, "CONTRACT", None):
+                # The profile its root contract is rendered with: a preflight plan does not render it, and nothing
+                # rolls back what the install wrote before a bad profile stops it.
+                self.check_contract_profile()
             if custom.preflight:
                 custom.module.plan(self.repo_root, self.home, preflight=True, **options)
             else:
@@ -320,39 +308,3 @@ class ComponentsMixin:
         merge_pi_ask_user(load_pi_settings(ask_user), load_pi_settings(self.repo_root / ASK_USER_SOURCE))
         if self.pi_api_keys():
             merge_pi_api_keys(load_pi_settings(self.pi_auth_target()), self.pi_api_keys())
-
-    def custom_component_paths(self, custom: CustomKind) -> list[Path]:
-        """The home paths a custom component may write, for the rollback journal."""
-        if custom.style == "codex":
-            codex = self.home / ".codex"
-            return [
-                codex / relative
-                for relative in (
-                    "AGENTS.md", "config.local.toml", "config.local.example.toml", "skills",
-                    "skill-catalog", "config.toml", "rules/default.rules",
-                    "app-server-daemon/settings.json",
-                )
-            ]
-        if custom.style == "pi":
-            # A shared skill's whole directory, as before its files were synced one by one: a rollback also removes
-            # the directories a failed run created.
-            skills = self.home / ".pi/agent/skills"
-            pi_paths = list(dict.fromkeys(
-                skills / target.relative_to(skills).parts[0] if target.is_relative_to(skills) else target
-                for _, target, _ in pi_source_roots(self.repo_root, self.home)))
-            pi_paths.extend(skill_selection.optional_targets(self.repo_root, self.home, "pi"))
-            pi_paths.extend(self.home / ".pi/agent" / name for name in ("settings.json", "models.json", "web-search.json"))
-            pi_paths.append(self.home / ASK_USER_CONFIG)
-            if self.pi_api_keys():
-                pi_paths.append(self.pi_auth_target())
-            # Materialization replaces ancestor links, not just managed files.
-            # Journal the shallowest link itself, never its source descendants:
-            # rollback must restore the link without writing into the checkout.
-            links = {ancestor for target in pi_paths for ancestor in (target, *target.parents)
-                     if ancestor.is_relative_to(self.home / ".pi") and ancestor.is_symlink()
-                     and self.path_resolves_within_repo(ancestor)}
-            links = {link for link in links if not any(parent in links for parent in link.parents)}
-            return [*links, *(target for target in pi_paths if not any(target.is_relative_to(link) for link in links))]
-        if custom.home_paths:
-            return list(custom.module.paths(self.home))
-        return list(custom.module.paths(self.repo_root, self.home))

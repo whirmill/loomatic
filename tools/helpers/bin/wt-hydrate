@@ -190,7 +190,7 @@ def screen(source: Path, planned: list[tuple[str, str]]) -> list[tuple[str, str,
 
 def hydrate_copy(root: Path, source: str | None, *, dry_run: bool) -> None:
     if shutil.which("wt") is None:
-        raise HydrateError("copy refused: wt is not on PATH (worktrunk dependency)")
+        raise HydrateError("copy refused: wt is not on PATH (the worktrunk component's, installer/mise.toml)")
     patterns = [*user_excludes(root), *DENY]
     plan = wt_json(copy_argv(patterns, source, dry_run=True), root)
     if not plan.get("entries"):

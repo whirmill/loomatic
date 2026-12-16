@@ -438,8 +438,11 @@ class PresetTests(unittest.TestCase):
         tab = next(tab for tab, label in herdr.tab_labels.items() if label == "ops")
         btop, logs, services = (herdr.typed[pane] for pane in layout.leaves(herdr.tree(tab)))
         self.assertIn("btop is not installed", btop)
+        # The toolkit is a component since its packages moved to the package lists (#171, 8a).
+        self.assertIn("installer/sync.py install --yes --components toolkit", btop)
         self.assertIn("no mux-job logs yet", logs)
         self.assertIn("watch is not installed", services)
+        self.assertIn("--components toolkit", services)
 
 
 class CommandLineTests(unittest.TestCase):

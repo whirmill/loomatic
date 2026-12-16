@@ -7,17 +7,16 @@ again every 7 days; no key is synced, and `installer/checks/check_pi_runtime.mjs
 explicit model/provider choices remain user-owned. The picker (`enabledModels`) offers
 Google AI Ultra Gemini 4 Neon, Hydrogen and Carbon, GPT-6 Luna through `openai-codex` (the ChatGPT plan's Codex
 service), Anthropic Claude Fable 5.1, Haiku 5.5, Opus 5.5 and Sonnet 5.5, OpenRouter DeepSeek V4.1 Flash, GPT-6.2 Sol, Claude Opus 5.5, Claude Haiku 5.5, Gemini 4 Neon and
-Gemini 3.8 Flash. Sync removes the entries the picker dropped
-(installer/legacy/pi/retired-settings.toml): Sol 6.1, Astra, GPT-5.6 Terra, Claude Opus 5, Sonnet 5 and
+Gemini 3.8 Flash. The entries the picker dropped (Sol 6.1, Astra, GPT-5.6 Terra, Claude Opus 5, Sonnet 5 and
 Fable 5, OpenRouter MiMo V2.6 Flash and Qwen3 Coder Next, the `openai` sign-in GPT-6 Luna and the
-Z.ai GLM 5.3 models. Pi now has **no native
+Z.ai GLM 5.3 models) are removed by hand where an earlier sync left them ([cleanup.md](cleanup.md)). Pi now has **no native
 subagent system**. All useful delegation, same or different harness, uses separate
 root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 
 ## Install, sync and verification
 
 ```sh
-python3 installer/sync.py install --yes --packages pi,mux,herdr,orchestration --dependencies pi-coding-agent,worktrunk,agent-search,agent-shell,agent-checks
+python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration   # wt with pi's package lists
 python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
 uv run pytest installer/tests/test_pi_bootstrap.py tests/repo/test_pi_package_manifests.py installer/tests/test_orchestration.py \
   tools/engram/tests/test_pi_engram_memory.py tests/repo/test_pi_browser_helper.py
@@ -30,19 +29,16 @@ node installer/checks/check_pi_render.mjs
 node installer/checks/check_pi_background.mjs
 ```
 
-Runtime checks are offline, no paid inference. Full install resolves exactly Pi 1.9.1
-from the bootstrap-managed copy only, on Pi's pinned Node (nvm's v24.24.0, `node_version`
-in the manifest, installed with `nvm install` when missing): that Node's `npm install -g
---prefix ~/.local --before 2026-12-11T00:00:00Z @earendil-works/pi-coding-agent@1.9.1` on
-macOS and Linux alike (the cutoff resolves the same transitive packages everywhere), into
-`~/.local/lib/node_modules/@earendil-works/pi-coding-agent`, with `~/.local/bin/pi` a
-managed shim that runs it on `~/.nvm/versions/node/v24.24.0/bin/node`, never the `PATH`
-or a project's Node, with `PI_SKIP_VERSION_CHECK=1`
-since Pi never updates itself here. Any other `pi`, even at 1.9.1, is replaced: an older,
-newer or unmanaged one is reported, and a different `~/.local/bin/pi` moves to the
-bootstrap backup. Nothing is written into a Homebrew or nvm prefix: a
-`pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed, shadowed and
-listed by `bootstrap.py doctor`. Worktrunk 0.84.0, the agent toolbelt (agent-search, agent-shell, agent-checks) and pinned npm packages. Transitive
+Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.9.1 from the package lists
+(#171, F6/F7): `installer/mise.toml`'s `npm:@earendil-works/pi-coding-agent` key, its whole npm graph locked in an aube
+sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-11, the former `npm --before`), with
+mise's Node 24.24.0 (the `node` key, nodejs.org's archive checked against the lock's sha256) installed first. On macOS
+and Linux alike `~/.local/bin/pi` is a managed shim that runs Pi's `cli.js` on that Node's resolved path
+(`<mise data>/installs/node/24.24.0/bin/node`), never the `PATH`'s, a project's or nvm's Node and never through shell
+startup, with `PI_SKIP_VERSION_CHECK=1` since Pi never updates itself here. A different `~/.local/bin/pi` (a hand-placed
+copy, a former npm link) moves to the run's backup; an earlier managed shim (nvm's Node) is rewritten in place. A
+Homebrew `pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed and shadowed. `pi install` of the pinned
+extensions and the local packages' `npm ci` run with that Node's npm first on `PATH`. Worktrunk 0.84.0, the agent toolbelt (the `agent-shell` component pi implies) and pinned npm packages. Transitive
 npm resolution is not byte-identical across dates; do not pi update blindly.
 Configuration-only sync installs no package. Runtime rules live in
 ~/.pi/agent/AGENTS.md, rendered from `contracts/`; it absorbed the former
@@ -67,17 +63,12 @@ model switches; Pi has no setting to drop it. No new network host or telemetry.
 Bootstrap copies an exact whitelist of instructions, prompts, skills, local
 package sources, the managed theme and ~/.local/bin helpers, merging settings/models while preserving
 auth, trust, sessions, other theme files, unrelated packages, skills and runtime state.
-Conflicts go to the run's directory under ~/.local/state/loomatic/backups/; configuration failures roll back the
-managed surface. Package installation/cache changes are external effects.
-Formerly managed files are retired through the shared fingerprint manifest
-([Retiring managed files](repository-map.md#retiring-managed-files)). Settings the
-baseline drops (a settings.json key, a model no longer selectable, a skill
-exclusion, a package entry, a web-search.json key, a models.json model) go in
-`installer/legacy/pi/retired-settings.toml`: sync removes each only while the installed entry or
-value is exactly the formerly managed one, so anything you changed or added stays
-(a retired model's thinking level goes with it). List a package as the baseline
-last wrote it, and a models.json model (`[[models_json]]`) by provider, id and
-every table the baseline gave it; its provider stays, even with no models left. Existing
+Conflicts go to the run's directory under ~/.local/state/loomatic/backups/, which a failed install keeps (nothing
+is rolled back). Package installation/cache changes are external effects.
+Sync never removes a formerly managed file or a settings entry the baseline dropped (a settings.json key, a model no
+longer selectable, a skill exclusion, a package entry, a web-search.json key, a models.json model): each is removed by
+hand, listed with its command in [cleanup.md](cleanup.md)
+([Retiring managed files](repository-map.md#retiring-managed-files)). Existing
 Pi roots must `/reload` or restart to unload already-running JavaScript; file
 removal does not unload an extension.
 
@@ -239,8 +230,7 @@ A provider of your own (another endpoint, or the same OpenRouter endpoint under 
 machine-local: add it to `~/.pi/agent/models.json` with `"apiKey": "$YOUR_VARIABLE"` (Pi reads that
 variable at request time; export it in secrets.zsh), and its `<provider>/<model>` entries to `enabledModels` and
 `modelThinkingLevels` in `~/.pi/agent/settings.json`. Sync keeps all three, never syncs that key and
-never removes a provider; only a model listed in installer/legacy/pi/retired-settings.toml goes, and only while its
-entry still equals a table the baseline once shipped. Choose it explicitly, never as a fallback.
+never removes a provider or a model. Choose it explicitly, never as a fallback.
 A resumed session retains its native model/provider until explicitly changed.
 
 Local and rented servers are opt-in components that add only their own provider to models.json:
@@ -300,7 +290,7 @@ Herdr tab), or stops a job
 `installer/checks/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
 
 The lane authority guard's `lane-authority.ts` is retired (#167;
-[lane authority](orchestration.md#lane-authority)): the `pi` component retires the installed copy by fingerprint.
+[lane authority](orchestration.md#lane-authority)): an installed copy is removed by hand ([cleanup.md](cleanup.md)).
 The root notifier (`root-notify.ts`) runs on the interpreter the bootstrap recorded
 (`~/.local/lib/loomatic/python3`), and sends nothing without it; a lane registers `lane_wait` too.
 

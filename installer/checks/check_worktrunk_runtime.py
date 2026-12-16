@@ -23,7 +23,18 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT / "tests/testkit/src"))
 
 from lane_markers import without_lane_markers  # noqa: E402
-MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text())
+
+
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as filter_bins), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
+
+
+# wt's pin: installer/mise.toml's key, which the worktrunk component and every harness install (#171).
+KEY = "aqua:max-sixty/worktrunk"
+PIN = mise_pin(KEY)
 CONFIG = ROOT / "dotfiles/worktrunk/.config/worktrunk/config.toml"
 BRANCH = "test/runtime-check"
 
@@ -31,11 +42,11 @@ BRANCH = "test/runtime-check"
 def main() -> int:
     wt = shutil.which("wt")
     if not wt:
-        raise SystemExit("wt is not on PATH; install the worktrunk dependency first")
-    pinned = MANIFEST["dependencies"]["worktrunk"]["installers"]["default"]["version"]
+        raise SystemExit("wt is not on PATH; install the worktrunk component's wt first (an explicit install, "
+                         "installer/mise.toml)")
     version = subprocess.run([wt, "--version"], capture_output=True, text=True, check=True).stdout.strip()
-    if version != f"wt v{pinned}":
-        raise SystemExit(f"Installed {version!r} differs from the pinned wt v{pinned}")
+    if version != f"wt v{PIN}":
+        raise SystemExit(f"Installed {version!r} differs from the pinned wt v{PIN}")
 
     with tempfile.TemporaryDirectory(prefix="wt-runtime-") as raw:
         base = Path(raw).resolve()

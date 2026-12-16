@@ -17,7 +17,9 @@ if is_managed_shim(entry.read_text(), 'browser'):
  node_executable = tokens[1]
  entry = pathlib.Path(tokens[2])
 if not node_executable: raise SystemExit('Node executable is unavailable; install the browser-debug component first')
-core=str(entry.parent/'node_modules/playwright-core/lib/coreBundle.js')
+# playwright-core as Node resolves it from the CLI: nested (npm) or beside it (mise's aube layout).
+core=next((str(d/'node_modules/playwright-core/lib/coreBundle.js') for d in entry.parents if (d/'node_modules/playwright-core/lib/coreBundle.js').is_file()),None)
+if not core: raise SystemExit(f'playwright-core is not resolvable from {entry}')
 with tempfile.TemporaryDirectory() as raw:
  root=pathlib.Path(raw);project=root/'project';project.mkdir();unsafe=root/'global';safe=root/'safe';safe.mkdir()
  bad={'browser':{'cdpEndpoint':'http://127.0.0.1:54321','userDataDir':'/tmp/not-owned'},'extension':True}

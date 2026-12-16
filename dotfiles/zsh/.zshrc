@@ -86,23 +86,19 @@ if (( ZSH_HAS_TTY )) && typeset -f antigen >/dev/null 2>&1; then
   # Load the theme.
   antigen theme romkatv/powerlevel10k
 
-  # nvm plugin
-  antigen bundle lukechilds/zsh-nvm
-
   # Tell antigen that you're done.
   antigen apply
 fi
 
-# Plugins such as zsh-nvm can mutate PATH; reapply only path priorities.
+# Plugins can mutate PATH; reapply only path priorities.
 if typeset -f zsh_env_reapply_paths >/dev/null 2>&1; then
   zsh_env_reapply_paths
 fi
 
-# nvm's default Node, then the per-project Node and corepack shim (env.zsh),
-# after zsh-nvm (loaded with NVM_NO_USE, so it put no Node on PATH) and its
-# chpwd hook; shells without a TTY already hooked it from env.zsh.
-if (( ZSH_HAS_TTY )) && typeset -f zsh_project_node_hook >/dev/null 2>&1; then
-  zsh_project_node_hook
+# mise activation (env.zsh), after the plugins and the path priorities; shells
+# without a TTY already activated it from env.zsh.
+if (( ZSH_HAS_TTY )) && typeset -f zsh_mise_activate >/dev/null 2>&1; then
+  zsh_mise_activate
 fi
 
 # Fresh default branch in the background (env.zsh), TTY shells only.

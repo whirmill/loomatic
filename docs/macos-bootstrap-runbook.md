@@ -14,18 +14,19 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    `nvim` and `ssh` are opt-in (a home that already has them keeps them); the overlay's
    [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
    `--components` adds them.
-2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`, `herdr`) and what the
-   harnesses bring (the `agent-search`, `agent-shell` and `agent-checks` tools; `yamllint` is an exact uv tool
-   pin, never Homebrew). The `nvim` component adds Neovim `0.12+`, tree-sitter CLI `0.26.1+`, the language
-   servers, `stylua`, `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks
-   lazygit`; `gitleaks` is an exact release pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
-   official artifacts, not Homebrew; global npm packages (Pi) go to `~/.local`
-   with `--prefix` when npm's global prefix is Homebrew's, so they never write
-   into brew-owned paths such as a `pi-coding-agent` formula's
-   `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command
+2. Installs through Homebrew (`brew bundle` with `installer/Brewfile`): `git` and `zsh` (the default git
+   and zsh components) and Rex.app's cask (the rex component; an existing app is adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `brew bundle` with `installer/Brewfile`, and
+   `yamllint`, an exact pin in `installer/uv-tools.toml`, never Homebrew). The Herdr TUI is no dependency: an explicit
+   install puts it in from `installer/mise.toml` with the default `herdr` component. The `nvim` component adds, from the package lists (`brew bundle` with
+   `installer/Brewfile.optional`), Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), `make`, archive
+   tools, `curl`, the language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
+   lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   official artifacts, not Homebrew; Pi and the Playwright CLI from `installer/mise.toml` (`npm:` keys on mise's
+   Node 24.24.0, run by managed `~/.local/bin` shims), so nothing is written into brew-owned paths such as a
+   `pi-coding-agent` formula's `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command
    Line Tools (`xcode-select --install`).
-3. Installs `nvm` into `~/.nvm` with the upstream installer and
-   `PROFILE=/dev/null`, so shell startup stays repo-managed.
+3. Installs Node 24.24.0 from `installer/mise.toml` with the components that run on it (`pi`, `nvim`, `lsp-extra`,
+   `browser-debug`); nvm is no longer installed or used (F7), and an existing `~/.nvm` is left for you to remove.
 4. Syncs managed files as real files, backing up conflicts into
    `~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/` (the 10 most recent
    runs are kept).
@@ -35,7 +36,7 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 ## Pinned harnesses
 
 The AI harnesses, herdr and Worktrunk are exact pins from their official artifacts (Pi: its npm
-package), the same as on Linux; Homebrew copies (casks and formulae such as `herdr` and `pi-coding-agent`) stay installed and
+package, locked in `installer/mise.lock`, on mise's Node), the same as on Linux; Homebrew copies (casks and formulae such as `herdr` and `pi-coding-agent`) stay installed and
 shadowed. Versions, the managed paths and the self-updater settings:
 [pinned harnesses](bootstrap.md#pinned-harnesses).
 
@@ -47,10 +48,11 @@ opt-in language servers) install only on request: the list, how each installs an
 
 ## Kubernetes on Azure (opt-in)
 
-The `kubernetes-azure` component installs the AKS toolchain from its official darwin-arm64/x64
-artifacts at the same pins as Linux (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli); Homebrew's
-`kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and `azure-cli` (and Docker Desktop's kubectl) stay installed
-and shadowed by the pinned copies in `~/.local/bin`. Pins, install and check commands:
+The `kubernetes-azure` component installs the AKS toolchain at the same pins as Linux, from the package lists
+(kubectl, helm, kubelogin, k9s, stern and argocd with `mise install --locked`, mise from `installer/Brewfile`;
+azure-cli from `installer/uv-tools.toml`); Homebrew's `kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and
+`azure-cli` (and Docker Desktop's kubectl) stay installed and shadowed by the pinned copies in `~/.local/bin`. The
+log-analytics az extension is a manual step. Pins and commands:
 [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine
@@ -65,9 +67,8 @@ python3 ./installer/sync.py install --yes --skip-dependency-install   # files on
 Neovim only:
 
 ```sh
-python3 installer/sync.py deps install --dependencies nvim --yes
 python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/sync.py doctor --components nvim
 python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 

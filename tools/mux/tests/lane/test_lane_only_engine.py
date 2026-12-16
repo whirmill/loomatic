@@ -12,14 +12,12 @@ Covers:
   on PATH or in ~/.local/bin, and `lane help all` contains no legacy lane or heavy names.
 - Env policy: neutral LANE_* and LANE_GUARD_SETTLE_S take effect; HERDR_LANE_* and HERDR_LANEGUARD_SETTLE_S
   alone have no effect; launcher prints no "overrides" note.
-- Bootstrap & retirement: `herdr/bin/herdr-lane` deleted and removed from manifest/install, fingerprinted in
-  `installer/legacy/retired-paths.json`, exact copy retired to backup, edited copy preserved and reported, and
-  `--changed-since` deleting `herdr/bin/herdr-lane` selects `mux` and `herdr`.
+- Bootstrap: `herdr/bin/herdr-lane` deleted and removed from manifest/install (an installed copy is removed by hand:
+  docs/cleanup.md).
 """
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import importlib.util
 import io
 import json
@@ -35,19 +33,14 @@ from unittest.mock import patch
 import pytest
 
 import fake_rex_hygiene as hygiene
-import retired_paths
 from bootstrap import BootstrapApp, load_manifest
 from fake_mux_fixtures import FAKE_AGENT, FAKE_CODEX, FAKE_HERDR_SERVER, FAKE_REX, FAKE_SHELL, write_fakes
 from gate_python import system_path
-from history_fixtures import former_blob
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
 LANEGUARD = REPO / "tools/mux/herdr-plugins/laneguard/laneguard.py"
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
-# Permanent main commit right before PR 3 removed herdr/bin/herdr-lane.
-BASE_COMMIT = "5d3b1ff"
-FORMER_HERDR_LANE_DIGEST = "8925034d89df3875c800070b346128e2cff44dd72e8199d81d4fa4eb1b1526e1"
 
 FAKE_SSH_CAPTURE = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -609,81 +602,3 @@ def test_herdr_lane_removed_from_repo_manifest_and_install() -> None:
         assert (home / ".local/bin/lane").is_file()
 
 
-def test_retired_paths_manifest_fingerprints_herdr_lane() -> None:
-    """`installer/legacy/retired-paths.json` fingerprints `~/.local/bin/herdr-lane` with its pre-PR-3 SHA-256."""
-    manifest = retired_paths.load(REPO)
-    target = "~/.local/bin/herdr-lane"
-    entries = [manifest.get(comp, {}).get(target) for comp in ("mux", "herdr") if target in manifest.get(comp, {})]
-    assert entries, f"{target} missing from installer/legacy/retired-paths.json under mux or herdr"
-    assert any(FORMER_HERDR_LANE_DIGEST in retired_paths.accepted(entry) for entry in entries), (
-        f"{target} does not match pre-PR-3 SHA-256 {FORMER_HERDR_LANE_DIGEST}"
-    )
-
-
-def test_retirement_exact_and_edited_herdr_lane_copies() -> None:
-    """Exact installed old `~/.local/bin/herdr-lane` moves to backup; edited copy stays and is reported."""
-    former = former_blob(REPO, BASE_COMMIT, "herdr/bin/herdr-lane")
-    assert hashlib.sha256(former).hexdigest() == FORMER_HERDR_LANE_DIGEST
-    relative = ".local/bin/herdr-lane"
-
-    with tempfile.TemporaryDirectory() as raw:
-        home = Path(raw).resolve()
-        target = home / relative
-        target.parent.mkdir(parents=True)
-        target.write_bytes(former)
-        app, output = install_components(home, ("mux",))
-        assert not target.exists(), f"{target} was not retired"
-        assert (app.backup_dir / relative).read_bytes() == former
-        assert f"Retiring fingerprint-matched path {target}" in output
-
-    edited = former + b"# local edit\n"
-    with tempfile.TemporaryDirectory() as raw:
-        home = Path(raw).resolve()
-        target = home / relative
-        target.parent.mkdir(parents=True)
-        target.write_bytes(edited)
-        _app, output = install_components(home, ("mux",))
-        assert target.exists() and target.read_bytes() == edited, f"edited {target} was not preserved"
-        assert f"Preserving modified retired path {target}" in output
-
-
-def test_changed_since_herdr_lane_deletion_selects_mux_and_herdr() -> None:
-    """`--changed-since` with a diff deleting `herdr/bin/herdr-lane` selects `mux` and `herdr`."""
-    base_manifest = former_blob(REPO, BASE_COMMIT, "config/bootstrap.toml")
-    base_retired = former_blob(REPO, BASE_COMMIT, "config/retired-paths.json")
-    base_tool = former_blob(REPO, BASE_COMMIT, "herdr/bin/herdr-lane")
-
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        repo = root / "repo"
-        home = root / "home"
-        repo.mkdir()
-        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-
-        def git(*args: str) -> str:
-            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, env=git_env,
-                                  check=True, capture_output=True, text=True).stdout.strip()
-
-        def write_bytes(rel: str, data: bytes) -> None:
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-
-        git("init", "-q", "-b", "main")
-        write_bytes("installer/manifest.toml", base_manifest)
-        write_bytes("installer/legacy/retired-paths.json", base_retired)
-        write_bytes("herdr/bin/herdr-lane", base_tool)
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        base_ref = git("rev-parse", "HEAD")
-
-        git("rm", "-q", "herdr/bin/herdr-lane")
-        write_bytes("installer/manifest.toml", (REPO / "installer/manifest.toml").read_bytes())
-        write_bytes("installer/legacy/retired-paths.json", (REPO / "installer/legacy/retired-paths.json").read_bytes())
-        git("add", "-A")
-        git("commit", "-q", "-m", "delete herdr-lane")
-
-        app = make_app(home, repo=repo, dry_run=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            picked = app.components_changed_since(base_ref)
-        assert {"mux", "herdr"} <= set(picked), f"picked={picked!r}"

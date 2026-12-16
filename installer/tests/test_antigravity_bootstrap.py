@@ -11,22 +11,17 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import antigravity_config
 import check_antigravity_runtime
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
-from harness_config import FORMER_HOOK_PYTHON, HOOK_PYTHON, hook_python_missing
-from hook_fixtures import dual_lane_command, legacy_hook_command
+from harness_config import HOOK_PYTHON, hook_python_missing
 from render_contracts import render
-from gate_python import system_path
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
-TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
-            *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = json.loads((REPO / antigravity_config.SETTINGS_SOURCE).read_text())
 HERDR = {"herdr": {"PreInvocation": [{"command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10,
                                       "type": "command"}]}}
@@ -47,9 +42,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
         hooks.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"model": "Gemini 3.1 Pro (High)", "colorScheme": "dark",
                                         "permissions": {"deny": ["command(sudo)"]}}))
-        # dotfiles-yolo: the group of the removed YOLO mode, dropped on sync.
-        hooks.write_text(json.dumps({**HERDR, antigravity_config.ENGRAM_GROUP: {"SessionStart": []},
-                                     "dotfiles-yolo": {"Stop": [{"type": "command", "command": "true"}]}}))
+        hooks.write_text(json.dumps({**HERDR, antigravity_config.ENGRAM_GROUP: {"SessionStart": []}}))
         return settings, hooks
 
     def test_default_component_baseline_and_exact_whitelist(self) -> None:
@@ -76,81 +69,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
         with_discord = antigravity_config.source_files(REPO, Path("/temporary/home"), {"discord"})
         self.assertIn(Path("/temporary/home/.gemini/config/skills/discord/SKILL.md"),
                       [target for _, target in with_discord])
-
-    def test_groups_written_on_the_former_interpreter_link_are_replaced_in_place(self) -> None:
-        # Groups are keyed by name: a sync before the hooks' interpreter moved left each managed group running
-        # the former link; the next sync replaces the group, never adds a second one.
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            hooks = home / antigravity_config.HOOKS
-            hooks.parent.mkdir(parents=True)
-            managed = antigravity_config.managed_hooks(home)
-
-            def legacy(node):
-                if isinstance(node, dict):
-                    return {key: legacy_hook_command(home, dual_lane_command(value)) if key == "command" else legacy(value)
-                            for key, value in node.items()}
-                return [legacy(item) for item in node] if isinstance(node, list) else node
-            before = {**HERDR, **legacy(managed)}
-            self.assertIn(str(home / FORMER_HOOK_PYTHON), json.dumps(before))
-            hooks.write_text(json.dumps(before))
-            self.install(self.app(home))
-            groups = json.loads(hooks.read_text())
-            self.assertEqual(groups, {**HERDR, **managed})
-            self.assertNotIn(str(home / FORMER_HOOK_PYTHON), hooks.read_text())
-
-    def test_groups_under_their_former_dotfiles_names_are_retired_not_doubled(self) -> None:
-        """Review of PR #160 (PR-A2, Family 7): the groups are named loomatic-*; a sync before the rename left
-        them as dotfiles-* (their commands testing DOTFILES_LANE alone, on either interpreter link). Sync drops the
-        former names (RETIRED_GROUPS) and writes the new ones once, so no hook runs twice; drift names a leftover.
-        The lane authority guard's group, under either name, is retired (#167): it goes too. Mutation caught: a
-        former name missing from RETIRED_GROUPS."""
-        from hook_fixtures import former_lane_command, lane_guard_command
-        former = {"loomatic-engram": "dotfiles-engram", "loomatic-root-only": "dotfiles-root-only",
-                  "loomatic-root-notify": "dotfiles-root-notify", "loomatic-lane-session": "dotfiles-lane-session"}
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            managed = antigravity_config.managed_hooks(home)
-            self.assertEqual(set(managed), set(former))
-            self.assertTrue(set(former.values()) <= set(antigravity_config.RETIRED_GROUPS))
-            # The retired guard's group as the last sync before its retirement wrote it.
-            guard = {"PreToolUse": [{"matcher": "run_command", "hooks": [
-                {"type": "command", "command": lane_guard_command(home, "agy"), "timeout": 15}]}]}
-            self.assertTrue({"loomatic-lane-authority", "dotfiles-lane-authority"}
-                            <= set(antigravity_config.RETIRED_GROUPS))
-
-            def old(node, form):
-                if isinstance(node, dict):
-                    return {key: form(value) if key == "command" else old(value, form) for key, value in node.items()}
-                return [old(item, form) for item in node] if isinstance(node, list) else node
-            for label, form in (("before the rename", lambda command: former_lane_command(dual_lane_command(command))),
-                                ("before the link moved",
-                                 lambda command: legacy_hook_command(home, dual_lane_command(command)))):
-                with self.subTest(form=label):
-                    hooks = home / antigravity_config.HOOKS
-                    hooks.parent.mkdir(parents=True, exist_ok=True)
-                    before = {**HERDR, **{former[name]: old(group, form) for name, group in managed.items()},
-                              "dotfiles-lane-authority": old(guard, form)}
-                    self.assertIn("${DOTFILES_LANE:-}", json.dumps(before))
-                    self.assertNotIn("${LOOMATIC_LANE", json.dumps(before))
-                    before["loomatic-lane-authority"] = guard
-                    hooks.write_text(json.dumps(before))
-                    self.assertIn("retired hook group dotfiles-lane-authority is still installed",
-                                  check_antigravity_runtime.hook_problems(home, before))
-                    for _ in range(2):
-                        self.install(self.app(home))
-                        self.assertEqual(json.loads(hooks.read_text()), {**HERDR, **managed})
-                    self.assertEqual(check_antigravity_runtime.hook_problems(home, json.loads(hooks.read_text())), [])
-            # During the rename the groups already had their loomatic-* names, their commands testing either lane
-            # name: replaced in place by name, never doubled.
-            hooks = home / antigravity_config.HOOKS
-            during = {**HERDR, **{name: old(group, dual_lane_command) for name, group in managed.items()}}
-            self.assertIn("${LOOMATIC_LANE:-${DOTFILES_LANE:-}}", json.dumps(during))
-            hooks.write_text(json.dumps(during))
-            for _ in range(2):
-                self.install(self.app(home))
-                self.assertEqual(json.loads(hooks.read_text()), {**HERDR, **managed})
-            self.assertNotIn("DOTFILES_LANE", hooks.read_text())
 
     def test_fresh_repeat_and_local_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -205,37 +123,6 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.install(self.app(home))
             self.assertEqual(before, {path: path.stat().st_mtime_ns for path in home.rglob("*") if path.is_file()})
 
-    def test_retired_settings_drop_only_formerly_managed_values(self) -> None:
-        retired = ((("oldTips",), (False,)), (("oldFlag",), (True,)), (("oldMode",), ("former",)))
-        current = {"oldTips": False, "oldFlag": 1, "oldMode": "mine", "colorScheme": "dark"}
-        merged = antigravity_config.merge_settings(current, BASELINE, retired)
-        self.assertNotIn("oldTips", merged)  # the exact former value goes
-        # A changed value (1 where true was managed, or another string) and unrelated keys stay.
-        self.assertEqual(merged, {**BASELINE, "oldFlag": 1, "oldMode": "mine", "colorScheme": "dark"})
-        self.assertEqual(antigravity_config.merge_settings(merged, BASELINE, retired), merged)
-        with self.assertRaisesRegex(ValueError, "both managed and retired"):
-            antigravity_config.merge_settings(current, BASELINE, ((("model",), (BASELINE["model"],)),))
-        declared = antigravity_config.retired_settings(REPO / antigravity_config.RETIRED_SETTINGS)
-        antigravity_config.merge_settings({}, BASELINE, declared)  # the declared list never clashes
-        with tempfile.TemporaryDirectory() as raw:
-            data = Path(raw) / "retired.toml"
-            data.write_text('[[keys]]\npath = ["oldTips"]\nvalues = [false, true]\n')
-            self.assertEqual(antigravity_config.retired_settings(data), ((("oldTips",), (False, True)),))
-            for bad in ("", 'keys = []\nallow = []\n', 'keys = [{path = ["x"], values = []}]\n'):
-                data.write_text(bad)
-                with self.assertRaises(ValueError):
-                    antigravity_config.retired_settings(data)
-            # Through a real sync: the former value goes, a changed one survives a later sync.
-            home = Path(raw, "home").resolve()
-            settings, _ = self.seed(home)
-            settings.write_text(json.dumps({"oldTips": False, "colorScheme": "dark"}))
-            with patch.object(antigravity_config, "retired_settings", return_value=((("oldTips",), (False,)),)):
-                self.install(self.app(home))
-                self.assertEqual(json.loads(settings.read_text()), {**BASELINE, "colorScheme": "dark"})
-                settings.write_text(json.dumps({**BASELINE, "oldTips": True}))
-                self.install(self.app(home))
-                self.assertTrue(json.loads(settings.read_text())["oldTips"])
-
     def test_dry_run_and_invalid_json_write_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
@@ -265,96 +152,17 @@ class AntigravityBootstrapTests(unittest.TestCase):
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
                 app = self.app(Path(raw))
-                with patch.object(app, "install_dependency") as install:
+                # Hermetic: no package manager runs here; the package-list steps are stubbed like the dependencies.
+                with patch.object(app, "install_dependency") as install, \
+                        patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list],
-                                 [] if skip else ["antigravity-cli", "worktrunk", *TOOLBELT])
-
-    def test_pinned_archives_per_host(self) -> None:
-        config = MANIFEST["dependencies"]["antigravity-cli"]
-        default = config["installers"]["default"]
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            for platform, machine, asset in (("darwin", "arm64", "darwin-arm/cli_mac_arm64"),
-                                             ("darwin", "x86_64", "darwin-x64/cli_mac_x64"),
-                                             ("linux", "x86_64", "linux-x64/cli_linux_x64"),
-                                             ("linux", "aarch64", "linux-arm/cli_linux_arm64")):
-                app.platform.key = platform
-                with self.subTest(platform=platform, machine=machine), patch(
-                        "os.uname", return_value=SimpleNamespace(machine=machine)):
-                    url = app.download_url_for_host(default)
-                    self.assertTrue(url.endswith(f"/1.5.28-5974023193100288/{asset}.tar.gz"), url)
-                    self.assertEqual(len(app.manifest_digest_for_url(url)), 64)
-
-    def test_only_the_managed_pinned_cli_is_preserved(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            with patch("shutil.which", return_value="/bin/agy"), patch.object(
-                app.runner, "run", return_value=subprocess.CompletedProcess(["agy"], 0, "1.5.28\n", "")
-            ), patch.object(app, "run_dependency_installer") as install, contextlib.redirect_stdout(io.StringIO()):
-                # managed_only: an agy at 1.5.28 elsewhere on PATH is not the managed copy.
-                with self.assertRaises(BootstrapError):
-                    app.install_dependency("antigravity-cli")
-                install.assert_called_once()
-                install.reset_mock()
-                binary = app.home / ".local/share/antigravity/1.5.28/antigravity"
-                binary.parent.mkdir(parents=True)
-                binary.write_text("#!/bin/sh\n")
-                (app.home / ".local/bin").mkdir(parents=True)
-                (app.home / ".local/bin/agy").symlink_to(binary)
-                app.invalidate_dependency_probe("antigravity-cli")
-                app.install_dependency("antigravity-cli")
-                install.assert_not_called()
-
-
-    def archive(self, version: str) -> bytes:
-        import tarfile
-        body = f"#!/bin/sh\necho {version}\n".encode()
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-            info = tarfile.TarInfo("antigravity")
-            info.size, info.mode = len(body), 0o755
-            archive.addfile(info, io.BytesIO(body))
-        return buffer.getvalue()
-
-    def test_upstream_copy_at_another_version_is_replaced_by_the_pin(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            upstream = home / ".local/bin/agy"  # what agy's own installer and updater leave
-            upstream.parent.mkdir(parents=True)
-            upstream.write_text("#!/bin/sh\necho 1.5.16\n")
-            upstream.chmod(0o755)
-            app = self.app(home)
-            app.platform.key = "darwin"
-            with patch("os.uname", return_value=SimpleNamespace(machine="arm64")), \
-                    patch("bootstrap_downloads.fetch", return_value=self.archive("1.5.28")) as fetch, \
-                    patch.dict("os.environ", {"PATH": system_path(upstream.parent)}), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                app.install_dependency("antigravity-cli")
-            fetch.assert_called_once()
-            pinned = home / ".local/share/antigravity/1.5.28/antigravity"
-            self.assertEqual(upstream.resolve(), pinned)
-            self.assertEqual([path.read_text() for path in app.backup_dir.rglob("agy")], ["#!/bin/sh\necho 1.5.16\n"])
-
-            # A self-update that rewrote the pinned directory in place is reinstalled.
-            pinned.write_text("#!/bin/sh\necho 1.5.20\n")
-            app.invalidate_dependency_probe("antigravity-cli")
-            with patch("os.uname", return_value=SimpleNamespace(machine="arm64")), \
-                    patch("bootstrap_downloads.fetch", return_value=self.archive("1.5.28")) as fetch, \
-                    patch.dict("os.environ", {"PATH": system_path(upstream.parent)}), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                app.install_dependency("antigravity-cli")
-            fetch.assert_called_once()
-            self.assertEqual(pinned.read_text(), "#!/bin/sh\necho 1.5.28\n")
-            self.assertEqual(upstream.resolve(), pinned)
-
-    def test_newer_cli_is_not_preserved(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            with patch("shutil.which", return_value="/bin/agy"), patch.object(
-                app.runner, "run", return_value=subprocess.CompletedProcess(["agy"], 0, "1.5.19\n", "")
-            ):
-                self.assertFalse(app.is_dependency_present("antigravity-cli", MANIFEST["dependencies"]["antigravity-cli"]))
+                self.assertEqual([call.args[0] for call in install.call_args_list], [])
+                # The CLI itself, Worktrunk and the toolbelt (the agent-shell component it implies) come from the
+                # package lists (installer/mise.toml and the others, #171), on an explicit install only.
+                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list],
+                                 [] if skip else [{"antigravity", "agent-shell"}])
+                self.assertEqual(app.package_selection(["antigravity"])["mise"], ["http:antigravity-cli", "aqua:max-sixty/worktrunk"])
+                self.assertEqual(app.implied_components(["antigravity"]), ["antigravity", "agent-shell"])
 
     def test_self_update_opt_out_is_exported_by_the_managed_shell_env(self) -> None:
         # antigravity.google/docs/cli/troubleshooting: set AGY_CLI_DISABLE_AUTO_UPDATE=true in the
@@ -377,11 +185,10 @@ class AntigravityBootstrapTests(unittest.TestCase):
             managed = antigravity_config.managed_hooks(home)
             reordered = {name: installed[name] for name in reversed(list(installed))}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, reordered), [])
-            # Drift: a changed group, a retired group, a missing group, a missing and an edited skill file.
-            changed = {**installed, antigravity_config.NOTIFY_GROUP: {"PreToolUse": []}, "dotfiles-yolo": {}}
+            # Drift: a changed group, a missing group, a missing and an edited skill file.
+            changed = {**installed, antigravity_config.NOTIFY_GROUP: {"PreToolUse": []}}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, changed),
-                             [f"hook group {antigravity_config.NOTIFY_GROUP} differs from the managed one",
-                              "retired hook group dotfiles-yolo is still installed"])
+                             [f"hook group {antigravity_config.NOTIFY_GROUP} differs from the managed one"])
             missing = {name: group for name, group in installed.items() if name != antigravity_config.ENGRAM_GROUP}
             self.assertEqual(check_antigravity_runtime.hook_problems(home, missing),
                              [f"hook group {antigravity_config.ENGRAM_GROUP} is missing"])
@@ -398,26 +205,41 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertEqual(unmanaged, ["mine"])
 
     def test_runtime_check_accepts_only_the_managed_pinned_cli(self) -> None:
-        config = MANIFEST["dependencies"]["antigravity-cli"]
-        pinned = config["pinned_version"]
+        pinned = check_antigravity_runtime.pinned_version(REPO)
+        self.assertEqual(pinned, tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"][
+            "http:antigravity-cli"]["version"])
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
-            binary = check_antigravity_runtime.managed_binary(home, config)
-            self.assertEqual(binary, home / f".local/share/antigravity/{pinned}/antigravity")
-            self.assertEqual(check_antigravity_runtime.cli_problems(home, config, None, ""), ["agy is not on PATH"])
+            # mise's install at the pin (its data directory: MISE_DATA_DIR, else $XDG_DATA_HOME/mise, else
+            # ~/.local/share/mise), which an explicit install links from ~/.local/bin/agy.
+            binary = check_antigravity_runtime.managed_binary(home, pinned, {})
+            self.assertEqual(binary, home / f".local/share/mise/installs/http-antigravity-cli/{pinned}/agy")
+            self.assertEqual(check_antigravity_runtime.managed_binary(home, pinned, {"XDG_DATA_HOME": "/x"}),
+                             Path(f"/x/mise/installs/http-antigravity-cli/{pinned}/agy"))
+            self.assertEqual(check_antigravity_runtime.managed_binary(home, pinned, {"MISE_DATA_DIR": "/m"}),
+                             Path(f"/m/installs/http-antigravity-cli/{pinned}/agy"))
+            self.assertEqual(check_antigravity_runtime.cli_problems(home, pinned, None, "", {}), ["agy is not on PATH"])
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/bin/sh\n")
             link = home / ".local/bin/agy"
             link.parent.mkdir(parents=True)
             link.symlink_to(binary)
-            self.assertEqual(check_antigravity_runtime.cli_problems(home, config, str(link), f"{pinned}\n"), [])
+            self.assertEqual(check_antigravity_runtime.cli_problems(home, pinned, str(link), f"{pinned}\n", {}), [])
             other = home / "elsewhere/agy"
             other.parent.mkdir()
             other.write_text("#!/bin/sh\n")
-            problems = check_antigravity_runtime.cli_problems(home, config, str(other), "1.5.99\n")
+            problems = check_antigravity_runtime.cli_problems(home, pinned, str(other), "1.5.99\n", {})
             self.assertEqual(len(problems), 2)
             self.assertIn("is not the managed copy", problems[0])
             self.assertIn("not the pinned", problems[1])
+            # The former archive install (~/.local/share/antigravity/<pin>) is no managed copy any more.
+            former = home / f".local/share/antigravity/{pinned}/antigravity"
+            former.parent.mkdir(parents=True)
+            former.write_text("#!/bin/sh\n")
+            link.unlink()
+            link.symlink_to(former)
+            self.assertIn("is not the managed copy",
+                          check_antigravity_runtime.cli_problems(home, pinned, str(link), f"{pinned}\n", {})[0])
 
 if __name__ == "__main__":
     unittest.main()

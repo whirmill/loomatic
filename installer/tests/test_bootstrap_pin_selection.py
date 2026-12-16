@@ -2,11 +2,10 @@
 """Pinned machine component selection (`--pin-selection` / `--unpin-selection`, issue #53).
 
 Hermetic tests through the bootstrap CLI and app entry points (temporary homes, synthetic git repos
-and temporary overlays): pinning a selection records it in installed.json and advances the commit,
-later `install --yes` and the configuration-only `install --yes --skip-dependency-install` (and its one-release
-alias `--changed-since installed`, #171) follow the pinned selection instead of platform defaults (overlay selection
-still adds on top), `--unpin-selection` returns the machine to defaults, and an unknown component in the pinned
-selection fails closed.
+and temporary overlays): pinning a selection records it in installed.json, later `install --yes` and the
+configuration-only `install --yes --skip-dependency-install` follow the pinned selection instead of platform defaults
+(overlay selection still adds on top), `--unpin-selection` returns the machine to defaults, and an unknown component
+in the pinned selection fails closed.
 """
 from __future__ import annotations
 
@@ -32,8 +31,8 @@ from bootstrap_app.overlay import OVERLAY_MANIFEST
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
-# Pre-existing install record keys (installer/lib/loomatic_installer/bootstrap_app/selection.py). Any pinned selection
-# field recorded in installed.json lives outside these standard keys.
+# Pre-existing install record keys (installer/lib/loomatic_installer/bootstrap_app/selection.py; "commit" in a record an
+# earlier Loomatic wrote). Any pinned selection field recorded in installed.json lives outside these standard keys.
 STANDARD_RECORD_KEYS = frozenset({"format", "commit", "time", "repo", "components", "dependencies", "overlay"})
 
 
@@ -80,7 +79,6 @@ class PinSelectionTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
-        self.write_repo("installer/legacy/retired-paths.json", "{}\n")
         self.write_repo("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
         self.write_repo("skills/selection.toml", (REPO / "skills/selection.toml").read_text(encoding="utf-8"))
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
@@ -149,9 +147,10 @@ class PinSelectionTests(unittest.TestCase):
                               side_effect=lambda _self, name: installed_deps.append(name)),
             mock.patch.object(BootstrapApp, "sync_component", autospec=True,
                               side_effect=lambda _self, name: synced.append(name)),
+            mock.patch.object(BootstrapApp, "install_package_lists", return_value=None),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
             mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
-            mock.patch.object(BootstrapApp, "install_antigen", return_value=None),
+            mock.patch.object(BootstrapApp, "check_antigen", return_value=None),
             mock.patch.object(BootstrapApp, "clear_zsh_runtime_artifacts", return_value=None),
             mock.patch.object(BootstrapApp, "ensure_local_templates", return_value=None),
             mock.patch.object(BootstrapApp, "print_next_steps", return_value=None),
@@ -170,7 +169,7 @@ class PinSelectionTests(unittest.TestCase):
                 code = 1
         return code, synced, installed_deps, stdout_buf.getvalue(), stderr_buf.getvalue()
 
-    def test_pin_selection_records_selection_and_advances_commit(self) -> None:
+    def test_pin_selection_records_the_selection(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install(
             "--components", "zsh,git,mux,nvim", "--pin-selection",
         )
@@ -180,7 +179,6 @@ class PinSelectionTests(unittest.TestCase):
             self.assertNotIn(unselected, synced)
 
         record = self.read_record()
-        self.assertEqual(record["commit"], self.base)
         self.assertTrue({"zsh", "git", "mux", "nvim"} <= set(record["components"]))
         extra = _pinned_extra_fields(record)
         self.assertIsNotNone(
@@ -188,13 +186,13 @@ class PinSelectionTests(unittest.TestCase):
             f"installed.json did not record the pinned selection outside standard keys: {record!r}",
         )
 
-        # Contrast: a plain partial --components install without --pin-selection does not advance commit.
+        # Contrast: a plain partial --components install without --pin-selection pins nothing.
         partial_home = self.root / "partial-home"
         partial_home.mkdir()
         code, synced, _deps, out, err = self.run_cli_install("--components", "zsh,git", home=partial_home)
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git"})
-        self.assertIsNone(self.read_record(partial_home).get("commit"))
+        self.assertIsNone(_find_pinned_list(_pinned_extra_fields(self.read_record(partial_home)), {"zsh", "git"}))
 
         # Dry run with --pin-selection writes nothing.
         dry_home = self.root / "dry-home"
@@ -205,39 +203,35 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(code, 0, err + out)
         self.assertFalse(self.record_path(dry_home).exists())
 
-    def test_plain_install_uses_pinned_selection_advances_commit_and_repinning_replaces_it(self) -> None:
+    def test_plain_install_uses_pinned_selection_and_repinning_replaces_it(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install(
             "--components", "zsh,git,mux", "--pin-selection",
         )
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux"})
-        self.assertEqual(self.read_record()["commit"], self.base)
 
         self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = changed\n")
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# changed\n")
-        c2 = self.commit("update git and claude")
+        self.commit("update git and claude")
 
-        # Plain `install --yes` uses the pinned selection, never platform defaults, and advances commit.
+        # Plain `install --yes` uses the pinned selection, never platform defaults.
         code, synced, _deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux"})
-        self.assertEqual(self.read_record()["commit"], c2)
         self.assertIsNotNone(_find_pinned_list(_pinned_extra_fields(self.read_record()), {"zsh", "git", "mux"}))
 
-        # A partial `--components git` without `--pin-selection` keeps the pin and does not advance commit.
+        # A partial `--components git` without `--pin-selection` keeps the pin.
         self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = changed-again\n")
-        c3 = self.commit("update git again")
+        self.commit("update git again")
         code, synced, _deps, out, err = self.run_cli_install("--components", "git")
         self.assertEqual(code, 0, err + out)
         self.assertEqual(synced, ["git"])
-        self.assertEqual(self.read_record()["commit"], c2)
         self.assertIsNotNone(_find_pinned_list(_pinned_extra_fields(self.read_record()), {"zsh", "git", "mux"}))
 
-        # Re-pinning replaces the pinned selection and advances commit.
+        # Re-pinning replaces the pinned selection.
         code, synced, _deps, out, err = self.run_cli_install("--components", "zsh,git", "--pin-selection")
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git"})
-        self.assertEqual(self.read_record()["commit"], c3)
 
         code, synced, _deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
@@ -250,27 +244,27 @@ class PinSelectionTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        self.assertEqual(self.read_record()["commit"], self.base)
 
-        # The configuration-only sync (and the retired --changed-since, its alias since 8.1, #171) syncs the
-        # pinned selection, never an unselected default, installs no dependency and keeps the recorded commit.
+        # The configuration-only sync syncs the pinned selection, never an unselected default, and installs no
+        # dependency.
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
         self.write_repo("tools/mux/bin/lane", "#!/bin/sh\necho mux\n")
         self.write_repo("installer/lib/loomatic_installer/bootstrap_sync.py", "# changed\n")
         self.commit("claude, mux and installer core")
-        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+        for args in (("--skip-dependency-install",),):
             with self.subTest(args=args):
                 code, synced, deps, out, err = self.run_cli_install(*args)
                 self.assertEqual(code, 0, err + out)
                 self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
                 self.assertEqual(deps, [])
-                self.assertEqual(self.read_record()["commit"], self.base)
 
         # An explicit install installs the pinned components' dependencies, never an unselected harness's.
         code, synced, deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        self.assertIn("neovim", deps)
+        # nvim's toolchain and Node come from the package lists (no dependency of its own since nvm retired); no
+        # unselected harness's dependency (Worktrunk) joins.
+        self.assertNotIn("worktrunk", deps)
         self.assertNotIn("claude-code", deps)
 
     def test_overlay_selection_adds_on_top_of_pinned_selection(self) -> None:
@@ -288,7 +282,7 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(set(synced), {"zsh", "git", "mux"})
 
         self.write_repo("README.md", "v2\n")
-        c2 = self.commit("v2")
+        self.commit("v2")
         code, synced, _deps, out, err = self.run_cli_install(
             "--overlay", str(overlay), "--overlay-machine", "umbrel",
         )
@@ -297,21 +291,19 @@ class PinSelectionTests(unittest.TestCase):
         for unselected in ("codex", "claude", "pi", "antigravity", "herdr"):
             self.assertNotIn(unselected, synced)
         record = self.read_record()
-        self.assertEqual(record["commit"], c2)
         self.assertEqual(record["overlay"], {"path": str(overlay), "machine": "umbrel"})
 
-        # Remembered overlay + pinned selection: the configuration-only sync (and its alias `--changed-since
-        # installed`, #171) picks both pinned and overlay-installed components, while ignoring unselected defaults.
+        # Remembered overlay + pinned selection: the configuration-only sync picks both pinned and overlay-installed
+        # components, while ignoring unselected defaults.
         self.write_repo("dotfiles/posting/.config/posting/config.yaml", "theme: nord\n")
         self.write_repo("dotfiles/git/.gitconfig", "[user]\n\tname = overlay\n")
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# ignored\n")
         self.commit("posting, git, claude")
-        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+        for args in (("--skip-dependency-install",),):
             with self.subTest(args=args):
                 code, synced, _deps, out, err = self.run_cli_install(*args)
                 self.assertEqual(code, 0, err + out)
                 self.assertEqual(set(synced), {"zsh", "git", "mux", "posting", "lazydocker"})
-                self.assertEqual(self.read_record()["commit"], c2)
 
     def test_unpin_selection_returns_machine_to_defaults(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install("--components", "zsh,git,mux", "--pin-selection")
@@ -319,29 +311,27 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(set(synced), {"zsh", "git", "mux"})
 
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
-        c2 = self.commit("claude change")
+        self.commit("claude change")
 
         code, synced, _deps, out, err = self.run_cli_install("--unpin-selection")
         self.assertEqual(code, 0, err + out)
         defaults = set(self.default_components())
         self.assertTrue(defaults <= set(synced), f"expected all defaults {sorted(defaults)}, got {sorted(synced)}")
         record = self.read_record()
-        self.assertEqual(record["commit"], c2)
         self.assertIsNone(
             _find_pinned_list(_pinned_extra_fields(record), {"zsh", "git", "mux"}),
             f"installed.json still holds pinned selection after --unpin-selection: {record!r}",
         )
 
-        # The configuration-only sync (and its alias `--changed-since installed`, #171) and plain `install --yes`
-        # use platform defaults again.
+        # The configuration-only sync and plain `install --yes` use platform defaults again.
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated again\n")
         self.commit("claude change 2")
-        for args in (("--changed-since", "installed"), ("--skip-dependency-install",)):
+        for args in (("--skip-dependency-install",),):
             with self.subTest(args=args):
                 code, synced, _deps, out, err = self.run_cli_install(*args)
                 self.assertEqual(code, 0, err + out)
-                self.assertEqual(set(synced), defaults)
-                self.assertEqual(self.read_record()["commit"], c2)
+                # And the agent-shell component the default harnesses imply, which the install above installed.
+                self.assertEqual(set(synced), defaults | {"agent-shell"})
 
         code, synced, _deps, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
@@ -360,16 +350,17 @@ class PinSelectionTests(unittest.TestCase):
                 self.assertEqual(synced, [])
                 self.assertFalse(self.record_path(fresh).exists())
 
-        # Refusing an unknown component preserves an existing valid pin and commit.
+        # Refusing an unknown component preserves an existing valid pin.
         code, _synced, _deps, out, err = self.run_cli_install("--components", "zsh,git", "--pin-selection")
         self.assertEqual(code, 0, err + out)
+        pinned = self.read_record()
         self.write_repo("README.md", "v2\n")
         self.commit("v2")
         code, synced, _deps, out, err = self.run_cli_install("--components", "zsh,no-such-component", "--pin-selection")
         self.assertEqual(code, 1, err + out)
         self.assertIn("no-such-component", err + out)
         self.assertEqual(synced, [])
-        self.assertEqual(self.read_record()["commit"], self.base)
+        self.assertEqual(self.read_record(), pinned)
 
     def test_fail_closed_unknown_component_in_recorded_pinned_selection(self) -> None:
         # Case 1 (schema-independent): a component that was validly pinned is later removed from the manifest.
@@ -378,7 +369,7 @@ class PinSelectionTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "harlequin"})
-        self.assertEqual(self.read_record()["commit"], self.base)
+        pinned = self.read_record()
 
         # Remove [components.harlequin] and its [[components.harlequin.sync_roots]] from the synthetic manifest.
         lines = (self.repo / "installer/manifest.toml").read_text(encoding="utf-8").splitlines(keepends=True)
@@ -393,17 +384,17 @@ class PinSelectionTests(unittest.TestCase):
         self.write_repo("installer/manifest.toml", "".join(filtered))
         self.commit("drop harlequin from manifest")
 
-        for args in ((), ("--changed-since", "installed")):
+        for args in ((), ("--skip-dependency-install",)):
             with self.subTest(case="dropped-from-manifest", args=args):
                 code, synced, _deps, out, err = self.run_cli_install(*args)
                 self.assertEqual(code, 1, f"expected fail-closed exit 1 for {args}, got {code}: {err}{out}")
                 self.assertIn("harlequin", err + out)
                 self.assertEqual(synced, [])
-                self.assertEqual(self.read_record()["commit"], self.base)
+                self.assertEqual(self.read_record(), pinned)
 
         # Case 2: installed.json's pinned selection itself holds an unknown or removed component name.
         self.write_repo("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
-        restored = self.commit("restore manifest")
+        self.commit("restore manifest")
         for bad in ("no-such-component", "yazi"):
             tampered_home = self.root / f"tampered-{bad}"
             tampered_home.mkdir()
@@ -416,13 +407,13 @@ class PinSelectionTests(unittest.TestCase):
             self.assertTrue(_replace_pinned_item(extra, "git", bad), f"could not locate pinned list in {record!r}")
             record.update(extra)
             self.record_path(tampered_home).write_text(json.dumps(record), encoding="utf-8")
-            for args in ((), ("--changed-since", "installed")):
+            for args in ((), ("--skip-dependency-install",)):
                 with self.subTest(case=f"tampered-{bad}", args=args):
                     code, synced, _deps, out, err = self.run_cli_install(*args, home=tampered_home)
                     self.assertEqual(code, 1, f"expected fail-closed exit 1 for {bad} {args}, got {code}: {err}{out}")
                     self.assertIn(bad, err + out)
                     self.assertEqual(synced, [])
-                    self.assertEqual(self.read_record(tampered_home)["commit"], restored)
+                    self.assertEqual(self.read_record(tampered_home), record)
 
     def test_cli_subprocess_pin_selection_syncs_only_pinned_components(self) -> None:
         env = {

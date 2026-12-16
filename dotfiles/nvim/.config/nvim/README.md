@@ -47,7 +47,7 @@ windows, and `x` for diagnostics.
 From the repository root, refresh managed files without package installation:
 
 ```sh
-python3 scripts/bootstrap.py install --yes --skip-dependency-install
+python3 installer/sync.py install --yes --skip-dependency-install
 ```
 
 For a complete isolated setup, including plugins, missing Mason tools, parsers,
@@ -66,8 +66,8 @@ configured tools.
 
 `loomatic.config.servers` lists every server; one is enabled only while its
 executable is on `PATH` (or in Mason's `bin`). The bootstrap installs the
-default ones at pinned versions (`lsp` alias, see
-[Language servers](../../../docs/bootstrap.md#language-servers)):
+default ones at pinned versions with the `nvim` component, from its package
+lists (see [Language servers](../../../docs/bootstrap.md#language-servers)):
 
 - Python: `basedpyright` for types, hover and navigation (its import organizing
   off) and `ruff` for lint, formatting (conform's `ruff_format`) and import
@@ -84,10 +84,11 @@ where the bootstrap has not installed it. The opt-in servers have none, so Mason
 never downloads them: `rust_analyzer`, `gopls`, `terraformls` (`.tf` files get
 the `terraform` filetype here), `postgres_lsp` (projects with a
 `postgres-language-server.jsonc`) and `tailwindcss`. Install them with
-`python3 scripts/bootstrap.py deps install --dependencies lsp-extra --yes`;
-`:checkhealth loomatic` lists the installed and missing ones. rustup's
-`rust-analyzer` proxy counts as installed even without the component: run
-`rustup component add rust-analyzer` (the `lsp-rust` dependency does).
+`python3 installer/sync.py install --yes --components lsp-extra` (all but
+rust-analyzer; gopls needs Go); `:checkhealth loomatic` lists the installed and
+missing ones. rust-analyzer is a manual step: rustup's `rust-analyzer` proxy
+counts as installed even without the component, so run
+`rustup component add rust-analyzer` yourself.
 
 ## Maintenance
 

@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import setup_nvim
+
 from bootstrap import BootstrapApp, load_manifest, parse_version, version_at_least
 from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
 from gate_python import system_path
-from setup_nvim import TOOLCHAIN_DEPENDENCIES, build_nvim_commands, isolated_environment, run_commands
+from setup_nvim import build_nvim_commands, isolated_environment, run_commands
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -27,75 +33,6 @@ class NvimBootstrapTests(unittest.TestCase):
         ensure(version_at_least("0.12.0", "0.12"), "equal padded versions did not compare")
         ensure(version_at_least("0.26.8", "0.26.1"), "newer tree-sitter was rejected")
         ensure(not version_at_least("0.11.5", "0.12.0"), "old Neovim was accepted")
-
-    def test_version_probe_accepts_only_sufficient_output(self) -> None:
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest={}, dry_run=False)
-        config = {
-            "detect_commands": ["nvim"],
-            "version_command": ["nvim", "--version"],
-            "version_regex": r"NVIM v([0-9]+\.[0-9]+\.[0-9]+)",
-            "minimum_version": "0.12.0",
-            "_resolved_detect_command": "/test/nvim",
-        }
-        with patch.object(
-            app.runner,
-            "run",
-            return_value=subprocess.CompletedProcess(["nvim"], 0, "NVIM v0.11.5\n", ""),
-        ):
-            ensure(not app.dependency_command_check_passes(config), "old Neovim passed the version probe")
-        with patch.object(
-            app.runner,
-            "run",
-            return_value=subprocess.CompletedProcess(["nvim"], 0, "NVIM v0.12.4\n", ""),
-        ):
-            ensure(app.dependency_command_check_passes(config), "supported Neovim failed the version probe")
-
-    def test_package_install_reprobes_then_uses_linux_fallback(self) -> None:
-        manifest = {
-            "dependencies": {
-                "neovim": {
-                    "minimum_version": "0.12.0",
-                    "fallback_installer": {"linux": "upstream"},
-                    "installers": {
-                        "apt-get": {"method": "package", "package": "neovim"},
-                        "upstream": {"method": "archive-release"},
-                    },
-                }
-            }
-        }
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=False)
-        app.platform.key = "linux"
-        # The package step needs sudo: without this the run asks the machine's own `sudo -n true`, and where sudo wants
-        # a password (tuxedo) it skips apt-get and goes straight to the fallback, whatever the probes say.
-        app.sudo_usable = lambda: True  # type: ignore[method-assign]
-        probes = iter((False, False, True))
-        installers: list[str] = []
-        app.is_dependency_present = lambda *_args: next(probes)  # type: ignore[method-assign]
-        app.select_dependency_installer = lambda _config: ("apt-get", manifest["dependencies"]["neovim"]["installers"]["apt-get"])  # type: ignore[method-assign]
-        app.run_dependency_installer = lambda _name, installer, _config: installers.append(installer)  # type: ignore[method-assign]
-        app.install_dependency("neovim")
-        ensure(installers == ["apt-get", "upstream"], f"unexpected installer order: {installers}")
-
-    def test_version_probe_prefers_user_local_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw)
-            local_nvim = home / ".local/bin/nvim"
-            local_nvim.parent.mkdir(parents=True)
-            local_nvim.write_text("fallback\n", encoding="utf-8")
-            config = {
-                "detect_commands": ["nvim"],
-                "version_command": ["nvim", "--version"],
-                "version_regex": r"NVIM v([0-9]+\.[0-9]+\.[0-9]+)",
-                "minimum_version": "0.12.0",
-            }
-            app = BootstrapApp(repo_root=Path("/repo"), home=home, manifest={}, dry_run=False)
-
-            def probe(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-                version = "0.12.6" if command[0] == str(local_nvim) else "0.11.5"
-                return subprocess.CompletedProcess(command, 0, f"NVIM v{version}\n", "")
-
-            with patch("shutil.which", return_value="/usr/bin/nvim"), patch.object(app.runner, "run", side_effect=probe):
-                ensure(app.is_dependency_present("neovim", config), "user-local verified fallback lost to old system Neovim")
 
     def test_doctor_filters_components_and_dependencies(self) -> None:
         manifest = {
@@ -367,16 +304,80 @@ vim.cmd 'qall!'
         ensure(result["filetypes"] == [compose, compose, compose, compose, "yaml", "terraform", "terraform-vars"],
                f"filetypes the servers attach to: {result['filetypes']}")
 
-    def test_repository_manifest_neovim_contract(self) -> None:
+    def test_setup_nvim_checks_the_toolchain_on_path_and_names_the_component_install(self) -> None:
+        # The toolchain comes from the nvim component's package lists (#171, 8a), not manifest dependencies: setup_nvim
+        # checks it on PATH (the home's ~/.local/bin first), Neovim and the tree-sitter CLI at their minimums, and
+        # names the component install for what is missing or too old.
         root = Path(__file__).resolve().parents[2]
-        manifest = load_manifest(root / "installer/manifest.toml")
-        dependencies = manifest["dependencies"]
-        ensure(dependencies["neovim"]["minimum_version"] == "0.12.0", "Neovim minimum drifted")
-        ensure(dependencies["tree-sitter"]["minimum_version"] == "0.26.1", "tree-sitter minimum drifted")
-        ensure(set(TOOLCHAIN_DEPENDENCIES).issubset(manifest["aliases"]["dependencies"]["nvim"]), "nvim alias lacks toolchain requirements")
-        fallback = dependencies["neovim"]["installers"]["linux-upstream"]
-        ensure(fallback["version"] == "0.12.6", "Neovim fallback is not pinned")
-        ensure(all(len(value) == 64 for value in fallback["sha256"].values()), "Neovim fallback digest is invalid")
+        with tempfile.TemporaryDirectory() as raw:
+            # Resolved: setup_nvim prints the resolved home (macOS's temporary directory is behind /var -> /private/var).
+            tools, home = Path(raw).resolve() / "tools", Path(raw).resolve() / "home"
+            tools.mkdir()
+            (home / ".local/bin").mkdir(parents=True)
+
+            def tool(name: str, output: str = "", where: Path = tools) -> None:
+                (where / name).write_text(f"#!/bin/sh\necho '{output}'\n")
+                (where / name).chmod(0o755)
+
+            for name in ("cc", "make", "unzip", "tar"):
+                tool(name)
+            tool("nvim", "NVIM v0.11.5")
+            tool("tree-sitter", "tree-sitter 0.27.2 (abc)")
+
+            def setup(*argv: str) -> tuple[int, str, str]:
+                out, err = io.StringIO(), io.StringIO()
+                with patch.dict(os.environ, {"PATH": str(tools)}), contextlib.redirect_stdout(out), \
+                        contextlib.redirect_stderr(err):
+                    code = setup_nvim.main(["--repo-root", str(root), "--home", str(home), "--dry-run", *argv])
+                return code, out.getvalue(), err.getvalue()
+
+            code, out, err = setup()
+            self.assertEqual((code, out), (1, ""), err)
+            self.assertEqual(err.strip(), "setup_nvim.py: Neovim toolchain is incomplete: neovim 0.11.5 (needs 0.12.0+), "
+                             "curl. Run: python3 installer/sync.py install --yes --components nvim (on Linux it names the "
+                             "distribution packages to install with sudo; on macOS the C compiler is xcode-select "
+                             "--install)")
+            # The home's ~/.local/bin comes first: a newer Neovim there passes; curl from PATH completes the toolchain.
+            tool("nvim", "NVIM v0.12.6", where=home / ".local/bin")
+            tool("curl")
+            code, out, err = setup()
+            self.assertEqual(code, 0, err)
+            self.assertIn(f"[setup-nvim] $ {home / '.local/bin/nvim'} --headless", out)
+            # An old tree-sitter CLI fails as Neovim does.
+            tool("tree-sitter", "tree-sitter 0.25.0")
+            code, out, err = setup()
+            self.assertEqual(code, 1)
+            self.assertIn("incomplete: tree-sitter 0.25.0 (needs 0.26.1+). Run:", err)
+
+    def test_the_toolchain_minimums_match_the_health_check_and_come_with_the_nvim_component(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        config = (root / "dotfiles/nvim/.config/nvim/lua/loomatic/config.lua").read_text(encoding="utf-8")
+        toolchain = setup_nvim.TOOLCHAIN
+        for name, key in (("neovim", "minimum_nvim"), ("tree-sitter", "minimum_tree_sitter_cli")):
+            minimum = re.search(rf"M\.{key} = {{ ([0-9]+), ([0-9]+), ([0-9]+) }}", config)
+            ensure(minimum is not None, f"config.lua has no {key}")
+            ensure(toolchain[name][1] == ".".join(minimum.groups()), f"{name} minimum drifted from config.lua")
+        ensure((toolchain["neovim"][1], toolchain["tree-sitter"][1]) == ("0.12.0", "0.26.1"), "toolchain minimums drifted")
+        # Each toolchain entry is one of the nvim component's package-list entries on both platforms (the macOS C
+        # compiler is the Xcode Command Line Tools, a manual step; Homebrew's CLI formula is tree-sitter-cli).
+        manifest = tomllib.loads((root / "installer/manifest.toml").read_text())
+        packages = manifest["components"]["nvim"]["packages"]
+        brew = {"neovim": "neovim", "tree-sitter": "tree-sitter-cli", "make": "make", "unzip": "unzip", "tar": "gnu-tar",
+                "curl": "curl"}
+        distro = {**brew, "tar": "tar", "c-compiler": "base-devel"}
+        ensure(set(distro) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
+        ensure(set(brew.values()) <= set(packages["brew"]), f"brew: {packages['brew']}")
+        ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
+        for name in toolchain:  # curl too, since nvm (its last other reason) retired
+            ensure(name not in manifest["dependencies"], f"{name} is still a manifest dependency")
+        # Its consequences name the package-list tools with the explicit install, not as dependencies the
+        # configuration-only sync would skip: it has none since nvm retired (Node is a package-list entry too).
+        consequence = manifest["components"]["nvim"]["consequences"][0]
+        ensure("dependencies" not in manifest["components"]["nvim"], "nvim takes a manifest dependency again")
+        ensure(consequence.startswith("On an explicit install, ") and "unless dependency installation is skipped"
+               not in consequence, f"nvim's consequences name a dependency step: {consequence}")
+        for name in ("ripgrep", "fd", "uv", "Node"):
+            ensure(re.search(rf"\b{name}\b", consequence) is not None, f"{name} is not named with the explicit install")
 
     def test_neovim_source_and_lock_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]

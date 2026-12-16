@@ -14,22 +14,26 @@ separate runtime checkout).
 python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
 python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components codex --dependencies codex-cli,worktrunk
+python3 installer/sync.py doctor --components codex
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
-Like Claude Code, the CLI is the `codex-cli` dependency, pinned exactly and
-identically on every machine: macOS (arm64/x64) and Linux musl (x86_64/ARM64) install
-the official 0.177.1 `codex-package` archive (the CLI with its bundled `rg` and
-helpers) under `~/.local/share/codex/0.177.1`, SHA-256 verified from the release's
-`codex-package_SHA256SUMS`, and link `~/.local/bin/codex` to it. Only that managed
-copy satisfies the pin: `~/.local/bin/codex` must link into
-`~/.local/share/codex/0.177.1` and report exactly 0.177.1. Any other `codex` is
-replaced, even at 0.177.1: an older, newer or unmanaged one is reported, and a
-different `~/.local/bin/codex` (such as the standalone `install.sh` link into
-`~/.codex/packages/standalone`) moves to the bootstrap backup. The standalone
-package and a Homebrew cask are never removed; `bootstrap.py doctor` lists
-shadowed copies under "Pinned versions".
+Like Claude Code, the CLI comes from the package lists ([package sources](bootstrap.md#package-sources)),
+pinned exactly and identically on every machine: `installer/mise.toml` names
+`aqua:openai/codex` 0.177.1, and an explicit install runs `mise install --locked`,
+which installs the official 0.177.1 `codex-package` archive (the CLI with its
+bundled `rg` and helpers) for macOS (arm64/x64) or Linux musl (x86_64/ARM64)
+whole under mise's installs (`~/.local/share/mise/installs/aqua-openai-codex/0.177.1`),
+checked against the sha256 `installer/mise.lock` records (the release's
+`codex-package_SHA256SUMS` values), and links its executables (`codex`,
+`codex-exec-server`, `codex-code-mode-host`) from `~/.local/bin`. A different
+`~/.local/bin/codex` (the standalone `install.sh` link into
+`~/.codex/packages/standalone`, the former archive install's link into
+`~/.local/share/codex/<version>`) moves to the run's backup. The standalone
+package, a Homebrew cask and a former `~/.local/share/codex` are never removed.
+The configuration-only sync installs nothing. Moving the pin: the version in
+`installer/mise.toml`, then `mise lock` with the oldest mise in use
+([mise rules](bootstrap.md#mise-rules)).
 
 Updates are off on two paths, each through its own documented setting:
 
@@ -53,7 +57,7 @@ installs dependencies, in the account's real home and not in dry-run:
    `~/.local/state/loomatic/backups/`
    (upstream prunes older releases after a new selection);
 2. runs `<pinned package>/bin/codex app-server daemon update --from-cli --yes`
-   from `~/.local/share/codex/0.177.1` (or the 0.177.1 package `codex` resolves to).
+   from the 0.177.1 package `~/.local/bin/codex` (else `codex` on `PATH`) resolves to, mise's install.
    This is the official "copy and pin this CLI package" command
    (`codex-rs/cli/src/main.rs`, `app-server-daemon/src/prepare_install.rs`): it
    copies the package into `packages/app-server-daemon/releases/local-<digest>-<target>`,
@@ -66,8 +70,8 @@ No daemon (no selected package and no daemon pid/log files): nothing happens and
 none is started. Already pinned: nothing happens. A failure is logged as a
 WARNING with the backup path and the restore steps. Files-only syncs
 (`--skip-dependency-install`) and temporary `--home` runs only report it.
-`bootstrap.py doctor` shows the daemon package under the Codex pin ("app-server
-daemon package: <version>[, latest channel] at <release>").
+`bootstrap.py doctor` with the codex component shows the daemon package ("Codex
+app-server daemon package: <version>[, latest channel] at <release>").
 
 Bootstrap syncs only repo-managed files into `~/.codex` as real files:
 
@@ -79,9 +83,8 @@ Bootstrap syncs only repo-managed files into `~/.codex` as real files:
 
 The former inactive `experimental.config.toml` profile and the
 `mcp-census.md` / `mcp-census.json` files (rendered from the retired
-`mcp-selection.toml`) are no longer installed: the sync moves an exact copy of the
-last managed version into the run's backup directory and keeps an edited one,
-logging "Preserving modified retired path ..." (`installer/legacy/retired-paths.json`).
+`mcp-selection.toml`) are no longer installed; a copy an earlier sync left is removed by hand
+([cleanup.md](cleanup.md)).
 
 Auth, sessions, logs, caches, SQLite state, history, approvals, project trust,
 `config.local.toml` and `skills/.system` are never touched. Old repo-backed
@@ -153,9 +156,8 @@ Worktrees follow the shared [Worktrunk policy](orchestration.md#worktrunk):
 `wt` only, `<type>/<slug>` branches, template paths; Codex Desktop worktrees are
 not used for repository work. The `worktrunk` component adds activity-marker
 hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
-`orchestration` component drops the retired lane authority guard's PreToolUse
-group there, in every form a sync wrote
-([lane authority](orchestration.md#lane-authority)), keeping every other hook. It adds a
+`orchestration` component keeps every other hook there (the retired lane authority guard's PreToolUse group is
+removed by hand: [cleanup.md](cleanup.md); [lane authority](orchestration.md#lane-authority)). It adds a
 SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the
@@ -164,9 +166,10 @@ a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root
 Codex asks once to trust it.
 
-Retired hook scripts (the foreground advice, #159) leave `~/.codex/hooks.json` at the
-next sync: every form a sync wrote of their group goes, and one you edited stays and
-is reported (`harness_config.drop_hook_matching`).
+Retired hook scripts (the foreground advice, #159) stay in `~/.codex/hooks.json`
+since stage 8c (#171) until removed by hand ([cleanup.md](cleanup.md)). For the
+managed hooks a sync replaces every form an earlier sync wrote, and one you edited
+stays and is reported (`harness_config.drop_hook_matching`).
 
 A Codex lane in a checkout Codex does not trust yet would stop on Codex's
 folder-trust dialog, which 0.174.0 shows even under the lane's bypass flags.
@@ -213,10 +216,8 @@ bootstrap backup, an edited copy kept (and still listed, so each sync reports it
 
 The former dormant catalog (vendored and install-time fetched third-party skills,
 bundles, promotion and the clean-room and project-skill helpers) is removed.
-Bootstrap retires an installed `~/.codex/skill-catalog/`: it removes only the
-entries its receipt (`.dotfiles-managed.json`, the name it had when the catalog was retired, before
-the project became Loomatic) lists, then the receipt, and the
-directory once empty; anything else there stays and is reported. Third-party skills that are still wanted come from
+An installed `~/.codex/skill-catalog/` is removed by hand since stage 8c (#171): the entries its receipt
+(`.dotfiles-managed.json`) lists, then the receipt, and the directory once empty ([cleanup.md](cleanup.md)). Third-party skills that are still wanted come from
 their upstream project, a plugin or a native connector.
 
 The rendered `config.toml` disables ambient copies of the project-scoped service

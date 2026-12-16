@@ -12,17 +12,17 @@ An overlay is a directory (often a private Git repository, never this one) holdi
     "~/.config/mux/routing.toml" = "box2/routing.toml"
 
     [selection]                          # optional components and dependencies to install with the defaults
-    components = ["posting"]
-    dependencies = ["kubernetes-azure"]  # a dependency or a dependency alias
+    components = ["posting", "toolkit"]
+    dependencies = ["full"]              # a dependency or a dependency alias
 
     [machines.box2.selection]            # added to [selection] with --overlay-machine box2
     components = ["lazydocker"]
 
 A target must be one of ALLOWED_TARGETS, the machine-local files Loomatic reads and leaves to the user; secret
 paths (DENIED_TARGETS, SECRET_PATTERNS) are refused by name before any file is read, and a source holding a
-private key is refused without printing it. The files are copied (never linked) inside the install's
-configuration journal, before the components sync: the contracts render with the overlay's profile and the
-Codex config merges its config.local.toml in the same run, and a failed install restores them. A target whose
+private key is refused without printing it. The files are copied (never linked) before the components sync:
+the contracts render with the overlay's profile and the Codex config merges its config.local.toml in the same
+run. A target whose
 content changes is backed up first, like every other managed target; an identical one is left alone.
 
 The selection (OverlaySelection) only names manifest items, never paths: an install without --components
@@ -37,12 +37,13 @@ import os
 import sys
 import tomllib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import billing_config
-from bootstrap_journal import BootstrapError
+from bootstrap_manifest import retired_dependencies, retired_dependency_notice, warn_deprecated
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from render_contracts import INSTALLED as CONTRACTS, PROFILE, parse_profile
 
@@ -143,6 +144,9 @@ class SelectionCatalog:
 
     components: Mapping[str, tuple[str, ...]]
     dependencies: Mapping[str, tuple[str, ...]]
+    # [retired.dependencies]: a former dependency name or alias -> the components that carry it now (empty: a
+    # documented manual step), accepted with a deprecation line.
+    retired_dependencies: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
     def of(cls, manifest: Mapping[str, Any]) -> SelectionCatalog:
@@ -159,20 +163,45 @@ class SelectionCatalog:
                         known[old] = (name,)
             return known
         aliases = manifest.get("aliases", {}).get("dependencies", {})
-        return cls(names("components", {}), names("dependencies", aliases if isinstance(aliases, dict) else {}))
+        return cls(names("components", {}), names("dependencies", aliases if isinstance(aliases, dict) else {}),
+                   retired_dependencies(manifest))
+
+
+@dataclass(frozen=True)
+class RetiredName:
+    """A retired dependency name ([retired.dependencies]) an overlay section's dependencies list names."""
+
+    section: str
+    name: str
+    carriers: tuple[str, ...]  # the components carrying it now (empty: a documented manual step)
+    alias: bool  # still a dependency alias (full, base), whose remaining members it keeps selecting
+
+    def notice(self, ignored: str | None = None) -> str:
+        """Its deprecation line; ignored: why this run adds no overlay component for it (a command-line list)."""
+        return retired_dependency_notice(self.name, self.carriers, f"overlay: [{self.section}] dependencies",
+                                         f"[{self.section}] components", alias=self.alias, ignored=ignored)
 
 
 @dataclass(frozen=True)
 class OverlaySelection:
     """The optional components and dependencies an overlay selects for this machine: [selection], then
-    [machines.<label>.selection], as manifest names (aliases expanded, renamed names mapped), in order."""
+    [machines.<label>.selection], as manifest names (aliases expanded, renamed names mapped), in order. The components
+    its retired dependency names select are kept apart (retired_components): they come from a dependencies list, so
+    either command-line list (--components or --dependencies) leaves them out."""
 
     components: tuple[str, ...] = ()
     dependencies: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()  # the sections that contributed, for the log
+    retired: tuple[RetiredName, ...] = ()  # the retired dependency names it mapped, once each
+    retired_components: tuple[str, ...] = ()  # the components carrying them
+
+    @property
+    def deprecations(self) -> tuple[str, ...]:
+        """One line per retired dependency name, as an install adding their components logs it."""
+        return tuple(item.notice() for item in self.retired)
 
     def __bool__(self) -> bool:
-        return bool(self.components or self.dependencies)
+        return bool(self.components or self.dependencies or self.retired_components)
 
 
 @dataclass(frozen=True)
@@ -289,16 +318,18 @@ def file_table(value: object, section: str) -> dict[str, object]:
     return value
 
 
-def selection_table(value: object, section: str, catalog: SelectionCatalog | None) -> dict[str, tuple[str, ...]]:
+def selection_table(value: object, section: str, catalog: SelectionCatalog | None) -> dict[str, tuple[Any, ...]]:
     """[section] as kind -> the manifest names it selects. Only components and dependencies lists of names are
-    accepted; with a catalog every name must be one the manifest knows (refused with the valid ones)."""
+    accepted; with a catalog every name must be one the manifest knows (refused with the valid ones), or a retired
+    dependency name ([retired.dependencies]), which selects the components carrying it instead ("retired", once
+    each, RetiredName)."""
     if not isinstance(value, dict):
         raise BootstrapError(f"overlay: [{section}] must be a table with components and dependencies lists")
     unknown = sorted(set(value) - set(SELECTION_KINDS))
     if unknown:
         raise BootstrapError(f"overlay: [{section}]: unknown keys {', '.join(unknown)} "
                              f"(known: {', '.join(SELECTION_KINDS)})")
-    chosen: dict[str, tuple[str, ...]] = {}
+    chosen: dict[str, tuple[Any, ...]] = {"retired": ()}
     for kind in SELECTION_KINDS:
         names = value.get(kind, [])
         if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
@@ -307,6 +338,13 @@ def selection_table(value: object, section: str, catalog: SelectionCatalog | Non
             chosen[kind] = tuple(names)
             continue
         known: Mapping[str, tuple[str, ...]] = getattr(catalog, kind)
+        retired = catalog.retired_dependencies if kind == "dependencies" else {}
+        # A retired alias (full) also keeps selecting its remaining members.
+        # Never a dependency (validate_manifest), maybe an alias; a name listed twice is one retired name.
+        moved = list(dict.fromkeys(name for name in names if name in retired))
+        if moved:
+            chosen["retired"] = tuple(RetiredName(section, name, retired[name], name in known) for name in moved)
+            names = [name for name in names if name not in moved or name in known]
         missing = [name for name in names if name not in known]
         if removed := removed_names(kind, missing):
             # Fail closed like any unknown name, but name the removal and the fix.
@@ -387,10 +425,16 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
     # The selection adds up: the common one, then this machine's (never another machine's).
     applied = [(section, table) for section, table in selections
                if section == "selection" or machine is not None and section == f"machines.{machine}.selection"]
+    retired_names = tuple(item for _, table in applied for item in table["retired"])
     selection = OverlaySelection(
         components=tuple(dict.fromkeys(name for _, table in applied for name in table["components"])),
         dependencies=tuple(dict.fromkeys(name for _, table in applied for name in table["dependencies"])),
-        sections=tuple(section for section, table in applied if table["components"] or table["dependencies"]))
+        # A section of manual-step retired names alone (no carrier) selects nothing: it is no contributor to name.
+        sections=tuple(section for section, table in applied
+                       if table["components"] or table["dependencies"]
+                       or any(item.carriers for item in table["retired"])),
+        retired=retired_names,
+        retired_components=tuple(dict.fromkeys(name for item in retired_names for name in item.carriers)))
     return OverlayPlan(root, machine, tuple(files), selection)
 
 
@@ -444,20 +488,32 @@ class OverlayMixin:
     def add_overlay_selection(self, components: list[str], dependencies: list[str], *, components_given: bool,
                               dependencies_given: bool) -> tuple[list[str], list[str]]:
         """components and dependencies with the overlay's selection added, each unless the command line (or its
-        environment knob) chose that list: the selection adds to the platform defaults, never replaces them."""
+        environment knob) chose that list: the selection adds to the platform defaults, never replaces them. The
+        components its retired dependency names select come from a dependencies list: either command-line list leaves
+        them out, and their deprecation lines (one per name, on stderr) say so."""
         selection = self.overlay_selection()
+        # The command-line list that leaves the retired names' components out, if any.
+        given = ("--components (or LOOMATIC_PACKAGES)", "components") if components_given else (
+            ("--dependencies (or LOOMATIC_DEPENDENCIES)", "dependencies") if dependencies_given else None)
+        ignored = f"{given[0]} chooses this run's {given[1]}" if given else None
+        for item in selection.retired:
+            warn_deprecated(item.notice(ignored if item.carriers else None))
         if not selection:
             return components, dependencies
         where = " and ".join(f"[{section}]" for section in selection.sections)
-        if selection.components:
-            if components_given:
-                self.runner.log(f"Overlay selection {where}: components not added, --components (or "
-                                "LOOMATIC_PACKAGES) chooses them")
-            else:
-                added = [name for name in selection.components if name not in components]
-                components = [*components, *added]
-                self.runner.log(f"Overlay selection {where}: components {', '.join(added) or 'none new'} "
-                                "added to the defaults")
+        if selection.components and components_given:
+            self.runner.log(f"Overlay selection {where}: components not added, --components (or "
+                            "LOOMATIC_PACKAGES) chooses them")
+        if selection.retired_components and given:
+            self.runner.log(f"Overlay selection {where}: components {', '.join(selection.retired_components)} "
+                            f"for its retired dependency names not added, {given[0]} chooses the {given[1]}")
+        candidates = [*(() if components_given else selection.components),
+                      *(() if given else selection.retired_components)]
+        if candidates:
+            added = [name for name in dict.fromkeys(candidates) if name not in components]
+            components = [*components, *added]
+            self.runner.log(f"Overlay selection {where}: components {', '.join(added) or 'none new'} "
+                            "added to the defaults")
         if selection.dependencies:
             if dependencies_given:
                 self.runner.log(f"Overlay selection {where}: dependencies not added, --dependencies (or "
@@ -474,20 +530,8 @@ class OverlayMixin:
                                     f"{self.platform.key} (limited to other platforms)")
         return components, dependencies
 
-    def pending_overlay_selection(self) -> tuple[list[str], list[str]]:
-        """The selected components and dependencies this home does not have yet (neither a default nor installed
-        per its markers and install record): a --changed-since run leaves them to the next full install."""
-        selection = self.overlay_selection()
-        if not selection:
-            return [], []
-        installed = {*self.base_components(), *self.installed_opt_in_components()}
-        used = self.used_dependencies()
-        return ([name for name in selection.components if name not in installed],
-                [name for name in selection.dependencies if name not in used and self.selectable_here(name)])
-
     def set_mux_backend(self, backend: str) -> None:
-        """Plan `backend = "<backend>"` in this home's mux config: written by apply_overlay (journaled, backed up,
-        atomic), other keys kept; nothing when it already says so. Every refusal happens here, before any write."""
+        """Plan `backend = "<backend>"` in this home's mux config: written by apply_overlay (backed up, atomic), other keys kept; nothing when it already says so. Every refusal happens here, before any write."""
         if backend not in MUX_BACKENDS:
             raise BootstrapError(f"--mux-backend {backend!r}: expected one of {', '.join(MUX_BACKENDS)}")
         if self.overlay is not None and any(item.target_name == MUX_CONFIG for item in self.overlay.files):
@@ -518,9 +562,6 @@ class OverlayMixin:
         """The overlay's files, then the mux config --mux-backend writes (never both: set_mux_backend refuses)."""
         files = list(self.overlay.files) if self.overlay else []
         return files + ([self.mux_backend_file] if self.mux_backend_file else [])
-
-    def overlay_target_paths(self) -> list[Path]:
-        return [item.target for item in self.overlay_files()]
 
     def overlay_dependents(self, components: Iterable[str]) -> list[str]:
         """Installed components rendering from an overlay file this run changes that are not selected yet: the
@@ -566,5 +607,3 @@ class OverlayMixin:
             if self.runner.dry_run:
                 continue
             atomic_write_bytes(target, item.content, mode=mode)
-            if self._configuration_journal is not None:
-                self._configuration_journal.note_write(target, item.content, mode)

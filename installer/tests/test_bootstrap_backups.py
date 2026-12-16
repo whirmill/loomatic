@@ -388,7 +388,9 @@ class SyncedDirectoryRemovalBackupTests(unittest.TestCase):
                 app.backup_dir,
             )
 
-    def test_failed_install_rollback_restores_backed_up_unmanaged_paths(self) -> None:
+    def test_a_failed_install_keeps_the_backups_of_the_unmanaged_paths_it_removed(self) -> None:
+        # No rollback (#171, 8b): what a run moved out of a synced directory stays in its backup when a later
+        # component fails, so nothing is lost.
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "repo").mkdir(parents=True)
@@ -437,7 +439,8 @@ class SyncedDirectoryRemovalBackupTests(unittest.TestCase):
                 real_sync_component(name)
 
             app.sync_component = fail_on_later  # type: ignore[method-assign]
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaisesRegex(
                 OSError, "injected later component failure"
             ):
                 app.apply_install(
@@ -448,22 +451,25 @@ class SyncedDirectoryRemovalBackupTests(unittest.TestCase):
                 )
 
             self.assertTrue(verified_backup_before_failure)
-            # Rollback restored the live directory (managed and unmanaged paths alike) and removed the run's backup.
-            self.assertEqual((target / "init.lua").read_bytes(), b"-- previous init\n")
-            self.assertEqual((target / "unmanaged.lua").read_bytes(), b"-- user top-level config\n")
-            self.assertEqual((target / "plugins/oil.lua").read_bytes(), b"return { 'stevearc/oil.nvim' }\n")
-            self.assertEqual((target / "lua/custom/opencode.lua").read_bytes(), b"return { 'opencode' }\n")
-            self.assertEqual((target / "lua/custom/nested/fff.lua").read_bytes(), b"return { 'fff' }\n")
+            # One line says how to recover: nothing rolled back, where the backups are, rerun the install.
+            self.assertIn(
+                "[bootstrap] The install did not finish: the files it already synced were not rolled back; the "
+                f"replaced files are backed up in {app.backup_dir}; fix the error and rerun installer/sync.py install\n",
+                output.getvalue(),
+            )
+            backed_up = app.backup_dir / ".config/editor"
+            self.assertTrue((backed_up / "unmanaged.lua").is_file(), "the failed install removed its backup")
+            self.assertEqual((backed_up / "unmanaged.lua").read_bytes(), b"-- user top-level config\n")
+            self.assertEqual((backed_up / "plugins/oil.lua").read_bytes(), b"return { 'stevearc/oil.nvim' }\n")
+            self.assertEqual((backed_up / "lua/custom/opencode.lua").read_bytes(), b"return { 'opencode' }\n")
+            self.assertEqual((backed_up / "lua/custom/nested/fff.lua").read_bytes(), b"return { 'fff' }\n")
+            self.assertEqual(os.readlink(backed_up / "external-link.lua"), str(outside / "secret.lua"))
+            # The excluded machine-local path and everything outside the plan are untouched.
             self.assertEqual((target / "local/machine.lua").read_bytes(), b"-- excluded machine-local config\n")
-            self.assertTrue((target / "external-link.lua").is_symlink())
-            self.assertEqual(os.readlink(target / "external-link.lua"), str(outside / "secret.lua"))
-            self.assertFalse((target / "lua/managed/core.lua").exists())
             self.assertFalse((home / ".config/later.conf").exists())
             self.assertEqual((home / ".config/other/untouched.txt").read_bytes(), b"sibling config outside the plan\n")
             self.assertEqual((home / ".unrelated.txt").read_bytes(), b"home root file outside the plan\n")
             self.assertEqual((outside / "secret.lua").read_bytes(), b"-- external target, must stay untouched\n")
-            self.assertFalse(app.backup_dir.exists(), "failed install left its run backup directory behind")
-            self.assertEqual(list(home.glob(".bootstrap-config-journal-*")), [])
 
 
 if __name__ == "__main__":

@@ -1,18 +1,19 @@
 """The hooks' and launchers' CPython, pinned and installed with uv (issue #96).
 
 The repository's one pin (harness_config.PYTHON_PIN_FILE, `3.<minor>`; CI's `uv python install` reads the same file)
-names the CPython every managed hook, shim and launcher runs on. Every install (never a dry run, which only says what
-it would do) makes sure it is in ~/PINNED_PYTHON_DIR: an interpreter already there is used as it is (no reinstall, no
-network), else `uv python install <pin> --install-dir ~/PINNED_PYTHON_DIR --no-bin --no-config --no-cache` puts it
+names the CPython every managed hook, shim and launcher runs on. Every explicit install (never a dry run, which only says
+what it would do, nor the configuration-only sync, which uses one already there) makes sure it is in
+~/PINNED_PYTHON_DIR: an interpreter already there is used as it is (no reinstall, no network), else
+`uv python install <pin> --install-dir ~/PINNED_PYTHON_DIR --no-bin --no-config --no-cache` puts it
 there, never in uv's own directory, ~/.local/bin or the user's default Python (no --default). uv runs without any
 inherited UV_* variable (UV_CONFIG_FILE and UV_PYTHON_DOWNLOADS_JSON_URL would replace uv's bundled download URLs and
-checksums despite --no-config), and only the bootstrap-managed ~/.local/bin/uv or the first uv on PATH's absolute
+checksums despite --no-config), and only the package lists' ~/.local/bin/uv or the first uv on PATH's absolute
 entries. Nothing in the directory is run or installed into while any path segment from the home down to it is a link
 or not a directory, and a candidate counts only while it resolves inside the directory (uv's own minor->patch link
 does). The interpreter is verified before anything records it: run with -I -B, it prints exactly one expected line
 (a fresh nonce, `cpython`, its version): it is CPython, exactly the pinned minor, at least MIN_PYTHON, and imports the
-standard-library modules the lane authority guard, Engram and the notifier use. Only then does the install point
-~/HOOK_PYTHON at it, inside the configuration journal (install.py), before the bytecode step compiles with it.
+standard-library modules the hooks, Engram and the notifier use. Only then does the install point ~/HOOK_PYTHON at it
+(install.py), before any component writes a hook or launcher that runs on it.
 
 No uv, a failed or timed-out uv, an unreadable or linked directory, or no candidate that passes verification is one
 WARNING, never a failed install: the link keeps its current target while that passes the same verification (any
@@ -40,6 +41,7 @@ from pathlib import Path
 from harness_config import HOOK_PYTHON, MIN_PYTHON, PINNED_PYTHON_DIR, PYTHON_PIN_FILE, bootstrap_python
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
+from .packages import lies_under
 
 UV_INSTALL_TIMEOUT_S = 600  # one CPython download (~30 MB) and its extraction
 VERIFY_TIMEOUT_S = 10  # below the lane authority guard's own deadline: an interpreter this slow is no hook interpreter
@@ -180,13 +182,14 @@ def uv_environment() -> dict[str, str]:
 
 class PythonPinMixin:
     def uv_executable(self) -> str | None:
-        """The bootstrap-managed ~/.local/bin/uv (a link into its pinned release under ~/.local/share/uv), else the
-        first uv on PATH's absolute entries (an empty or relative entry is the working directory: skipped); None
-        without one. An unmanaged ~/.local/bin/uv is only used when PATH names it."""
+        """The bootstrap-managed ~/.local/bin/uv (the package lists' link into mise's installs, where the agent-shell
+        component installs uv on Linux), else the first uv on PATH's absolute entries (an empty or relative entry is
+        the working directory: skipped); None without one. An unmanaged ~/.local/bin/uv is only used when PATH names
+        it."""
         managed = self.home / ".local/bin/uv"
-        config = self.dependencies.get("uv")
-        if (config is not None and managed.is_symlink() and self.is_managed_path(config, managed)
-                and managed.is_file() and os.access(managed, os.X_OK)):
+        installs = self.mise_installs(dict(os.environ) if self.is_own_home() else {})
+        if (managed.is_symlink() and lies_under(managed, installs) and managed.is_file()
+                and os.access(managed, os.X_OK)):
             return str(managed)
         for entry in os.environ.get("PATH", "").split(os.pathsep):
             if not entry or not os.path.isabs(entry):
@@ -280,9 +283,12 @@ class PythonPinMixin:
                 return str(python)
             rejected.append(str(python))
         if getattr(self, "skip_dependency_install", False):
+            profile = getattr(self, "profile", None)
+            how = (f"the {profile.name} profile installs none" if profile is not None and not profile.package_steps
+                   else f"an explicit install puts it there: {EXPLICIT_INSTALL}")
             return self.pin_fallback(f"{'[dry-run] ' if self.runner.dry_run else ''}{CONFIGURATION_ONLY} CPython {pin} "
-                                     f"({PYTHON_PIN_FILE}) is not in {where} and is not installed; an explicit install "
-                                     f"puts it there: {EXPLICIT_INSTALL}", warn=False, rejected=rejected)
+                                     f"({PYTHON_PIN_FILE}) is not in {where} and is not installed; {how}", warn=False,
+                                     rejected=rejected)
         uv = self.uv_executable()
         command = [uv or "uv", "python", "install", pin, "--install-dir", str(install_dir), "--no-bin", "--no-config",
                    "--no-cache", *(["--reinstall"] if rejected else [])]

@@ -57,24 +57,11 @@ ENV_ZSH_FUNCTIONS_REQUIRED = (
     "append_path",
     "prepend_fpath",
     "find_up_file",
-    "zsh_nvm_resolve_bin",
-    "zsh_nvm_apply_bin",
-    "zsh_nvm_default_node",
-    "zsh_project_node_select",
-    "zsh_project_node",
-    "zsh_project_node_hook",
+    "zsh_mise_activate",
+    "zsh_rex_bin_first",
     "zsh_ff_default_hook",
     "zsh_env_reapply_paths",
 )
-FAKE_NVM = """nvm() {
-  [[ $1 == version ]] || return 1
-  case $2 in
-    24|24.*|v24*) print -r -- v24.1.0 ;;
-    22|22.*|v22*) print -r -- v22.3.0 ;;
-    *) print -r -- N/A ;;
-  esac
-}
-"""
 
 
 def fixture(home: Path) -> dict[str, str]:
@@ -93,9 +80,10 @@ def fixture(home: Path) -> dict[str, str]:
         "HOME": str(home),
         "ZDOTDIR": str(home),
         "FPATH": str(completions),
-        "NVM_DIR": str(home / ".nvm"),
         "TERM": "xterm-256color",
         "LOOMATIC_FF_DEFAULT": "0",
+        # A real mise on the machine stays out of this suite (test_zsh_mise_activation.py covers its activation).
+        "LOOMATIC_MISE_ACTIVATE": "0",
     })
     return env
 
@@ -415,67 +403,6 @@ class ZshAgentShellTests(unittest.TestCase):
             self.assertGreater(int(lines[1]), 0)
             # Marked login shell still has bash-compat active after .zlogin finishes.
             self.assert_bash_compat(run_zsh(["-lc", PROBE], {**env, "CLAUDECODE": "1"}), "marked after zlogin")
-
-    def test_project_node_selection_identical_with_and_without_options(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="zsh-agent-node-") as raw:
-            home = Path(raw).resolve()
-            env = fixture(home)
-            (home / ".nvm").mkdir()
-            (home / ".nvm/nvm.sh").write_text(FAKE_NVM, encoding="utf-8")
-            for version in ("v24.1.0", "v22.3.0"):
-                bin_dir = home / f".nvm/versions/node/{version}/bin"
-                bin_dir.mkdir(parents=True)
-                node = bin_dir / "node"
-                node.write_text(f"#!/bin/sh\necho {version}\n", encoding="utf-8")
-                node.chmod(0o755)
-            (home / "nvmrc-project").mkdir()
-            (home / "nvmrc-project/.nvmrc").write_text("24\n", encoding="utf-8")
-            (home / "engines-project").mkdir()
-            (home / "engines-project/package.json").write_text(
-                '{"engines": {"node": "22.x"}}\n',
-                encoding="utf-8",
-            )
-            space_dir = home / "space dir/bin"
-            space_dir.mkdir(parents=True)
-            env["PATH"] = system_path(space_dir)
-            marked = {**env, "CLAUDECODE": "1"}
-
-            cmd = (
-                'cd "$HOME/nvmrc-project"; print -r -- "n1:${commands[node]}"; '
-                'cd "$HOME/engines-project"; print -r -- "n2:${commands[node]}"; '
-                'print -rl -- "${path[@]}"'
-            )
-            plain = run_zsh(["-lc", cmd], env)
-            agent = run_zsh(["-lc", cmd], marked)
-            self.assertEqual(plain.returncode, 0, plain.stderr)
-            self.assertEqual(agent.returncode, 0, agent.stderr)
-            self.assertEqual(agent.stdout, plain.stdout)
-            lines = agent.stdout.splitlines()
-            self.assertEqual(lines[0], f"n1:{home}/.nvm/versions/node/v24.1.0/bin/node")
-            self.assertEqual(lines[1], f"n2:{home}/.nvm/versions/node/v22.3.0/bin/node")
-            self.assertEqual(lines[2:].count(str(space_dir)), 1, lines[2:])
-
-            # Caller keeps bash-compat options after chpwd enters AND leaves a project (emulate -L zsh is local),
-            # and leaving strips the project nvm Node in both plain and marked non-TTY shells.
-            after_cd = run_zsh(["-lc", f'cd "$HOME/nvmrc-project"; {PROBE}'], marked)
-            self.assert_bash_compat(after_cd, "marked after cd into project")
-
-            leave_cmd = (
-                'cd "$HOME/nvmrc-project"; print -r -- "in:${commands[node]:-none}"; '
-                'cd "$HOME"; print -r -- "out:${commands[node]:-none}:${NVM_BIN-unset}:${ZSH_PROJECT_NODE_BIN-unset}"'
-            )
-            leave_plain = run_zsh(["-lc", leave_cmd], env)
-            leave_agent = run_zsh(["-lc", leave_cmd], marked)
-            self.assertEqual(leave_plain.returncode, 0, leave_plain.stderr)
-            self.assertEqual(leave_agent.returncode, 0, leave_agent.stderr)
-            self.assertEqual(leave_agent.stdout, leave_plain.stdout)
-            leave_lines = leave_agent.stdout.splitlines()
-            self.assertEqual(leave_lines[0], f"in:{home}/.nvm/versions/node/v24.1.0/bin/node")
-            self.assertNotIn("/.nvm/", leave_lines[1], leave_lines)
-            self.assertTrue(leave_lines[1].endswith(":unset:unset"), leave_lines)
-
-            after_leave = run_zsh(["-lc", f'cd "$HOME/nvmrc-project"; cd "$HOME"; {PROBE}'], marked)
-            self.assert_bash_compat(after_leave, "marked after cd out of project")
 
     def test_env_zsh_functions_have_emulate_l_zsh_and_zprofile_drops_orbstack(self) -> None:
         text = (ROOT / "dotfiles/zsh/.config/zsh/env.zsh").read_text(encoding="utf-8")

@@ -1,7 +1,6 @@
 """The Codex component: runtime skills, config and the app-server daemon."""
 from __future__ import annotations
 
-import errno
 import json
 import os
 import pwd
@@ -10,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 import skill_selection
 from loomatic_paths import RECEIPT_NAME
@@ -19,16 +18,15 @@ from render_codex_config import billing_notes as codex_billing_notes, render_cod
 
 from .core import path_relative_to_home, unique_backup_destination
 
-# The receipt of the retired skill catalog (~/.codex/skill-catalog), retired before the project was renamed from
-# dotfiles, so it only ever had this name: read only to remove what it lists (retire_codex_skill_catalog).
-CATALOG_RECEIPT_NAME = ".dotfiles-managed.json"
+# The Codex CLI's installer/mise.toml key (the codex component's package list): its version is the Codex pin.
+CODEX_MISE_KEY = "aqua:openai/codex"
 
 
 def valid_receipt_name(value: object) -> bool:
     """A single non-empty direct-child name: never the base, a parent, a nested or an absolute path."""
     return (
         isinstance(value, str)
-        and value not in ("", ".", "..", RECEIPT_NAME, CATALOG_RECEIPT_NAME)
+        and value not in ("", ".", "..", RECEIPT_NAME)
         and not any(separator in value for separator in ("/", "\\", "\0"))
     )
 
@@ -69,46 +67,6 @@ class CodexMixin:
             self.home / ".codex/skills",
             self._codex_sources.selected_skill_dirs(self.optional_skills()),
         )
-
-    def retire_codex_skill_catalog(self) -> None:
-        """Remove what the retired skill catalog's receipt claims in ~/.codex/skill-catalog, then the receipt.
-
-        The catalog (promotable, bundle and fetched skills) is no longer installed. Only the valid direct-child
-        names its receipt (CATALOG_RECEIPT_NAME) lists are removed, as a stale catalog entry was before; the
-        directory goes only once empty, so anything else in it stays. Without a receipt nothing is touched.
-        Copies a bundle or individual activation put into ~/.codex/skills were never in a receipt and stay.
-        """
-        catalog = self.home / ".codex/skill-catalog"
-        receipt = catalog / CATALOG_RECEIPT_NAME
-        if catalog.is_symlink() or not catalog.is_dir() or receipt.is_symlink() or not receipt.is_file():
-            return
-        names = self._read_managed_codex_receipt(receipt)
-        if names is None:
-            return
-        for name in sorted(names):
-            entry = catalog / name
-            if not entry.exists() and not entry.is_symlink():
-                continue
-            self.runner.log(f"Removing retired Codex skill catalog entry {entry}")
-            if self.runner.dry_run:
-                continue
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
-        self.runner.log(f"Removing the retired Codex skill catalog receipt {receipt}")
-        if self.runner.dry_run:
-            return
-        receipt.unlink()
-        try:
-            catalog.rmdir()
-        except OSError as error:
-            if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
-                self.runner.log(f"Keeping {catalog}: it holds entries the retired catalog did not manage")
-            else:
-                self.runner.log(f"Keeping {catalog}: {error}")
-        else:
-            self.runner.log(f"Removed the retired Codex skill catalog {catalog}")
 
     def _sync_managed_skill_dirs(self, target_base: Path, skill_sources: list[Path]) -> None:
         """Mirror skill_sources into target_base and record them in its .loomatic-managed.json receipt.
@@ -200,7 +158,6 @@ class CodexMixin:
             backup=False,
         )
         self.sync_codex_skills()
-        self.retire_codex_skill_catalog()
         message = render_codex_config(
             self.repo_root,
             self.home,
@@ -240,8 +197,6 @@ class CodexMixin:
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)  # Codex keeps it private
         content = (json.dumps(value, indent=2) + "\n").encode()
         atomic_write_bytes(target, content, mode=0o600)
-        if self._configuration_journal is not None:
-            self._configuration_journal.note_write(target, content, 0o600)
 
     def codex_daemon_state(self) -> dict[str, Any] | None:
         """The app-server daemon's selected package, or None when no daemon was ever set up.
@@ -273,7 +228,7 @@ class CodexMixin:
             pass
         # The installer's latest-channel marker; an explicit (pinned) selection clears it.
         follows_latest = present(root / "auto-update-version")
-        pinned = str(self.dependencies["codex-cli"]["pinned_version"])
+        pinned = self.codex_pin()
         return {
             "package": str(root),
             "release": os.path.realpath(root / "current") if present(root / "current") else None,
@@ -282,13 +237,16 @@ class CodexMixin:
             "exact": version == pinned and not follows_latest and root == dedicated,
         }
 
+    def codex_pin(self) -> str:
+        """The Codex CLI pin: its installer/mise.toml version."""
+        return str(self.package_lists().mise[CODEX_MISE_KEY]["version"])
+
     def pinned_codex_package(self) -> Path | None:
-        """A complete codex-package at the pin: the bootstrap install, else the package PATH's codex runs from."""
-        pinned = str(self.dependencies["codex-cli"]["pinned_version"])
-        candidates = [self.home / ".local/share/codex" / pinned]
+        """A complete codex-package at the pin: the one ~/.local/bin/codex (else PATH's codex) runs from, the mise
+        install an explicit install links there."""
+        pinned = self.codex_pin()
         resolved = self.resolved_dependency_command("codex")
-        if resolved:
-            candidates.append(Path(os.path.realpath(resolved)).parent.parent)
+        candidates = [Path(os.path.realpath(resolved)).parent.parent] if resolved else []
         for candidate in candidates:
             try:
                 manifest = json.loads((candidate / "codex-package.json").read_text())
@@ -310,7 +268,7 @@ class CodexMixin:
         state = self.codex_daemon_state()
         if state is None or state["exact"]:
             return
-        pinned = str(self.dependencies["codex-cli"]["pinned_version"])
+        pinned = self.codex_pin()
         selected = f"{state['version'] or 'an unreadable version'}{' on the latest channel' if state['follows_latest'] else ''}"
         update = ["app-server", "daemon", "update", "--from-cli", "--yes"]
         if self.runner.dry_run:
@@ -322,12 +280,14 @@ class CodexMixin:
             return
         if self.home.resolve() != Path(pwd.getpwuid(os.getuid()).pw_dir).resolve():
             self.runner.log(f"The Codex app-server daemon package in {self.home} is {selected}, not pinned {pinned}; "
-                            f"only the real home's daemon is changed. There: ~/.local/share/codex/{pinned}/bin/codex {' '.join(update)}")
+                            f"only the real home's daemon is changed. There, with Codex {pinned} in ~/.local/bin: "
+                            f"~/.local/bin/codex {' '.join(update)}")
             return
         source = self.pinned_codex_package()
         if source is None:
             self.runner.log(f"WARNING: no complete Codex {pinned} package to pin the app-server daemon from "
-                            f"(it is {selected}); install the codex-cli dependency, then rerun")
+                            f"(it is {selected}); install the codex component's CLI (an explicit install, installer/mise.toml), "
+                            "then rerun")
             return
         dedicated = self.home / ".codex/packages/app-server-daemon"
         backup = None

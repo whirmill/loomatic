@@ -68,27 +68,12 @@ class RootOrchestrationTests(unittest.TestCase):
             for hooked in ("codex", "pi", "claude", "herdr", "orchestration"):
                 self.assertLess(names.index("mux"), names.index(hooked), (platform, hooked))
 
-    def test_shared_sync_dry_run_and_rollback(self) -> None:
+    def test_shared_sync_dry_run_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=True)
             self.install(app, ["orchestration"])
             self.assertFalse(home.exists())
-            for name in TARGETS:
-                path = home / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"local old skill")
-            app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=False)
-            sync = app.sync_component
-            def fail(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected after shared skill sync")
-                sync(name)
-            app.sync_component = fail
-            with self.assertRaises(OSError):
-                self.install(app, ["orchestration", "git"])
-            for name in TARGETS:
-                self.assertEqual((home / name).read_bytes(), b"local old skill")
 
     def test_scope_questions_results_and_cleanup_are_explicit(self) -> None:
         text = " ".join(SKILL.read_text().split())

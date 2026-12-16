@@ -128,7 +128,6 @@ paths = [
     "installer/**",
     "pi-packages/**",
     "pyproject.toml",
-    "scripts/**",
     "skills/**",
     "tests/testkit/**",
     "tools/**",
@@ -220,10 +219,9 @@ merged = "Done"
 
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of
 # each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
-# no package effect: no dependency install, pinned CPython, antigen download or npm ci, each named with the explicit
-# install command that runs it; #171, 8.1). Bounded, never fatal. It runs on the Python the last install recorded
-# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). A finish runs the policy as it was
-# before the merge: the former `--changed-since installed` is accepted for one release as this same sync.
+# no package effect: no dependency install, pinned CPython or npm ci, each named with the explicit install command
+# that runs it; #171, 8.1; antigen is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
+# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9).
 [post_merge]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'
 timeout = 900
@@ -232,7 +230,8 @@ timeout = 900
 # packages, so when the merged diff touches a package list, finish prints this explicit install command for each machine
 # it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
 # packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
-# installer/manifest.toml is a coarse trigger while it still holds dependency tables (stage 8d drops it from the list).
+# installer/manifest.toml stays: each component's `packages` names the list entries it installs (a change there changes
+# what an explicit install installs), and antigen's dependency table is there until stage 8f.
 [post_merge.packages]
 paths = [
     "installer/Brewfile",
@@ -244,3 +243,11 @@ paths = [
     "installer/manifest.toml",
 ]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes'
+
+# A machine whose install record names the access-only profile (stage 8f, #171; docs/bootstrap.md, access-only) is a
+# home-only host without this repository's tools: the post-merge loop skips it by name, before any zsh call (no
+# fast-forward, no post-merge command, no package command), instead of failing on a missing zsh or git-ff-default.
+[post_merge.skip]
+file = "~/.local/state/loomatic/installed.json"
+key = "profile"
+values = ["access-only"]

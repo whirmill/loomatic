@@ -134,8 +134,6 @@ class ColabTests(unittest.TestCase):
         self.assertTrue((self.home / ".config/colab-llm/profiles.json").exists())
         loomatic = self.home / ".local/state/loomatic"
         self.assertTrue((loomatic / "colab-llm.installed").exists())
-        self.assertFalse((loomatic / "colab-qwen.installed").exists(), "the former marker is retired")
-        self.assertEqual(list((loomatic / "backups").glob("*/.local/state/loomatic/colab-qwen.installed")).__len__(), 1)
 
     def test_the_move_refuses_both_names_a_live_job_and_a_dry_run_moves_nothing(self) -> None:
         former = self.former_install()
@@ -167,7 +165,7 @@ class ColabTests(unittest.TestCase):
         app = self.app()
         self.assertIn("colab-llm", app.installed_opt_in_components())
         with contextlib.redirect_stdout(io.StringIO()):
-            app.write_install_record(components=["git"], dependencies=[], advance=False)
+            app.write_install_record(components=["git"], dependencies=[])
         self.assertEqual(json.loads(record.read_text())["components"], ["colab-llm", "git", "zsh"])
 
     def test_repeat_preserves_local_and_never_reads_auth(self) -> None:
@@ -197,17 +195,10 @@ class ColabTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.home / HOOK_PYTHON), bootstrap_python())
         self.assertEqual((self.agent / "models.json").stat().st_mode & 0o777, 0o600)
 
-    def test_custom_agent_outside_home_and_rollback(self) -> None:
+    def test_custom_agent_outside_home(self) -> None:
         custom = self.root / "custom-agent"
         with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": str(custom)}):
             app = self.app()
-            # Inject a failure after writes: the enclosing bootstrap journal restores external Pi files too.
-            original = app.ensure_local_templates
-            app.ensure_local_templates = lambda _: (_ for _ in ()).throw(OSError("injected"))
-            with self.assertRaisesRegex(OSError, "injected"): self.install(app=app)
-            self.assertFalse((custom / "models.json").exists())
-            self.assertFalse(self.snapshot())
-            app.ensure_local_templates = original
             self.install(app=app)
             self.assertTrue((custom / "models.json").exists())
             self.assertFalse((self.agent / "models.json").exists())
@@ -236,18 +227,6 @@ class ColabTests(unittest.TestCase):
             with self.assertRaisesRegex(BootstrapError, "writer is active"):
                 self.install()
         self.assertEqual(self.snapshot(), before)
-
-    def test_rollback_preserves_intervening_external_edit(self) -> None:
-        app = self.app()
-        replacement = b'{"providers":{"personal":{"models":[{"id":"external-fixture"}]}}}'
-        def external_edit_then_fail(_: set[str]) -> None:
-            (self.agent / "models.json").write_bytes(replacement)
-            raise OSError("injected concurrent edit")
-        app.ensure_local_templates = external_edit_then_fail
-        with self.assertRaisesRegex(OSError, "injected concurrent edit"):
-            self.install(app=app)
-        self.assertEqual((self.agent / "models.json").read_bytes(), replacement)
-        self.assertFalse((self.home / ".local/bin/colab-llm").exists())
 
     def test_bad_json_and_unmanaged_conflicts_fail_before_writes(self) -> None:
         for value in (b"malformed fixture (not a credential)", b"[]", b'{"providers":[]}', b'{"providers":{"colab":{"models":[{}]}}}'):

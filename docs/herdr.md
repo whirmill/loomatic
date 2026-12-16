@@ -117,9 +117,7 @@ engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) 
 the mux component's too (`tools/mux/lib`, installed in `~/.local/lib/mux`). The former
 copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py`) and the former guard shim in
-`~/.local/lib/herdr` are retired by fingerprint
-(`installer/legacy/retired-paths.json`): sync moves an exact copy into the bootstrap backup and
-reports an edited one, which stays.
+`~/.local/lib/herdr` are removed by hand ([cleanup.md](cleanup.md)).
 
 The herdr component also installs two Herdr plugins: `autoname`
 ([naming](orchestration.md#naming-every-root-session)) and `laneguard`
@@ -309,30 +307,25 @@ it: [orchestration.md](orchestration.md#heavy-commands-and-machine-load).
 herdr-core (`hc`) is a separate program from the `herdr` TUI this page is about: the core behind Herdr's
 desktop and mobile apps, with its own terminals and server. It does not see Rex or Herdr TUI lanes, panes or
 sessions, and nothing in the `herdr`, `mux` or orchestration components talks to it. The optional `herdr-app`
-component installs it, apart from the `herdr` component (the TUI, pinned and in the defaults), which it
-leaves unchanged:
+component installs the desktop app on macOS, apart from the `herdr` component (the TUI, pinned in
+`installer/mise.toml` and in the defaults), which it leaves unchanged:
 
 | Platform | What `herdr-app` installs | Updates |
 |---|---|---|
-| macOS | the Herdr desktop app: `brew install --cask --adopt herdr-app`, only while Homebrew has no `herdr-app` cask (an `/Applications/Herdr.app` installed by hand is adopted, not reinstalled); the app installs herdr-core itself (`~/.local/share/herdr-core`, `~/.local/bin/herdr-core` and `hc`) when it is missing | the app updates itself and the core (the cask is `auto_updates`); the bootstrap never upgrades either and never touches herdr-core there |
-| Linux (x86_64, aarch64) | herdr-core only, while no working `herdr-core` is on PATH or in `~/.local/bin`: the build `https://releases.herdr.dev/core/latest.json` names for this architecture, refused unless its SHA-256 matches that manifest and it is served over https from `releases.herdr.dev`, written to `~/.local/bin/herdr-core` in one rename; `~/.local/bin/hc` links to it only when no `hc` exists (some window managers ship one) | `hc update`; the bootstrap never replaces a working copy |
+| macOS | the Herdr desktop app: the `herdr-app` cask of `installer/Brewfile.optional`, through `brew bundle --no-upgrade` (which installs casks with `--adopt`: an `/Applications/Herdr.app` installed by hand is adopted, not reinstalled), only while Homebrew has no `herdr-app` cask; the app installs herdr-core itself (`~/.local/share/herdr-core`, `~/.local/bin/herdr-core` and `hc`) when it is missing | the app updates itself and the core (the cask is `auto_updates`); the bootstrap never upgrades either and never touches herdr-core there |
+| Linux | nothing: herdr-core is a manual step ([Bootstrap order](bootstrap.md#full-profile-arch-family-linux), F3): Herdr's documented herdr-core install, checked against the sha256 `https://releases.herdr.dev/core/latest.json` lists | `hc update` |
 
-The Linux install follows the official `install.sh`, but never runs it: same manifest, target names, checksum
-and `hc` rule, implemented by the bootstrap. It differs where the script does more: no `?src=` download
-counter, no `hc update --from` swap of an existing copy (a working one is left alone, a broken one in
-`~/.local/bin` moves to the bootstrap backup), and no mirror outside the manifest's origin. Neither platform
-starts a core server; the first `hc` command does.
+Neither platform starts a core server; the first `hc` command does.
 
 ```sh
 python3 installer/sync.py install --yes --components herdr-app --dependencies none
-python3 installer/sync.py doctor --components herdr-app --dependencies herdr-app,herdr-core
 ```
 
-The install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with `--skip-dependency-install`),
-so the post-merge configuration-only sync keeps the component where it is installed. Rex.app comes
-the same way, from its `rex-app` cask with `--adopt`, but with the default `rex` component
+An explicit install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with
+`--skip-dependency-install`), so the post-merge configuration-only sync keeps the component where it is installed.
+Rex.app comes from its `rex-app` cask with `--adopt` too, but with the default `rex` component
 ([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
-Hermetic tests: `installer/tests/test_herdr_app_bootstrap.py`.
+Hermetic tests: `installer/tests/test_package_lists.py`.
 
 ## Verification
 

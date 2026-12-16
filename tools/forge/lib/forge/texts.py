@@ -90,7 +90,7 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              and on each machine (appended to its `Machine` line) in the
              first checkout at the merge. At timeout, the machine running the
              command sends SIGTERM to its process group, then SIGKILL if needed
-             after 60 s of rollback grace. The remote watchdog requires `ps`
+             after 60 s of cleanup grace. The remote watchdog requires `ps`
              and survives SSH disconnects, but not necessarily session-manager
              teardown. Explicitly detached descendants are outside its process
              group. Remote summaries show only status and the log path:
@@ -100,7 +100,12 @@ finish  Run only after the user asked to finish this PR. In order, stopping at
              the merge commit, no rename detection) changes a listed path:
              `Packages` lines with the install command for here and each
              machine the loop synced (in its checkout; printed, never run), and
-             `none` with the reason for each machine it skipped;
+             `none` with the reason for each machine it skipped.
+             With `[post_merge.skip]`, a machine whose own record (a JSON file
+             under its home, read with a plain sh first) names one of its
+             values is skipped with that reason: no fast-forward, post-merge
+             command or package command. A record over 64 KiB, not UTF-8 or
+             not a JSON object never skips;
           8. `wt remove --no-delete-branch <branch>` when the worktree is clean
              (with --delete-branches: `wt remove <branch>`, which deletes only a
              merged branch, and delete the remote branch in one push leased on
@@ -173,5 +178,9 @@ finish --config-from-head.
   command = "make install" # printed, never run, for each machine the loop
                            # synced when the merge changes a listed path
                            # (GitHub `paths` syntax, as expected_jobs);
-                           # unset: no notice""",
+                           # unset: no notice
+  [post_merge.skip]        # opt-in: machines the loop skips by their record
+  file = "~/.local/state/app/record.json"  # a JSON object under the home
+  key = "profile"          # skipped when file's key is one of values,
+  values = ["access-only"] # with that reason; unset: none skipped""",
 }

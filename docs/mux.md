@@ -75,8 +75,8 @@ Not gaps; listed so nobody "fixes" them:
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand
   is adopted, not reinstalled) and update themselves; the bootstrap never upgrades either. Rex.app
   (`rex-app`) comes with the default `rex` component on macOS ([rex.md](rex.md#install)); the Herdr desktop
-  app (`herdr-app`) with the optional `herdr-app` component, which installs herdr-core on Linux and never
-  the lanes' TUI ([herdr.md](herdr.md#herdr-app-and-herdr-core)).
+  app (`herdr-app`) with the optional `herdr-app` component, never the lanes' TUI (herdr-core on Linux is a manual
+  step: [herdr.md](herdr.md#herdr-app-and-herdr-core)).
 - **Agent skill and hooks:** both run from the bootstrap: `rex skill setup` from the `rex` component, and
   `herdr integration install <harness>` from the `herdr` component for each harness set up in the home whose
   integration is missing or outdated (`LOOMATIC_HERDR_AGENT_SETUP=0` skips it).
@@ -284,8 +284,8 @@ and `herdr-layout` place the panes.
 Each pane is an interactive shell in the current directory with the tool's command typed into it (Rex:
 the shell block's `initial_input`; Herdr: `pane.send_input` with Enter), so quitting the tool leaves a shell
 there. A tool that is not installed, lazygit outside a Git worktree, or no mux-job log yet, makes its pane
-print a note instead, naming the fix (lazygit, Neovim, btop and watch are opt-in: the `nvim` component and the
-`toolkit` alias; btop's note names the bootstrap command and the system package manager): the preset still opens, with exit status 0,
+print a note instead, naming the fix (lazygit, Neovim, btop and watch are opt-in: the `nvim` and `toolkit`
+components; btop's note names the bootstrap command and the system package manager): the preset still opens, with exit status 0,
 and the report line ends with `a note instead of: <panes>`. Panes are labeled `<preset>:<tool>`
 (`review:nvim`, `ops:logs`). A preset already open (a tab of its label) is not opened again: the command says
 so and changes nothing. Closing the panes or the tab is the user's, as for any pane.
@@ -893,8 +893,8 @@ Tests:
 `tools/mux/tests/lane/test_lane_rex*.py`, `tools/mux/tests/tools/test_mux_notify.py`, `tools/mux/tests/tools/test_mux_herdr_library.py`. The Herdr library the
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools/mux/lib`, in `~/.local/lib/mux`), so
 `import mux_lane.api` works without the herdr component: a Rex-only machine needs only this component, and
-`lane` runs the engine in-process on Herdr too (the former Herdr-named launcher in `~/.local/bin` is retired by
-fingerprint, `installer/legacy/retired-paths.json`).
+`lane` runs the engine in-process on Herdr too (the former Herdr-named launcher in `~/.local/bin` is removed by
+hand, [cleanup.md](cleanup.md)).
 
 The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
 `engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
@@ -902,7 +902,7 @@ The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py
 acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
 strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
 `waiting.submission_confirmed`, `ledger.unacked`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
-basedpyright (the lsp-python dependency, opt-in with the nvim component; CI installs the same pin) over the modules
+basedpyright (`npm:basedpyright` of `installer/mise.toml`, opt-in with the nvim component; CI installs the same pin) over the modules
 holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
 without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
@@ -910,10 +910,9 @@ still branch with `if` chains on the outcome.
 
 Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`, beside the guard and the Herdr
 library `~/.local/lib/herdr/herdr_shared.py` and
-`herdr_events.py` (retired by fingerprint by this component, with no fallback import from there). A leftover copy of
-the former package shadows nothing (no code imports it) and can be deleted by hand. The shim that later stood at
-the old guard path is retired by fingerprint (`installer/legacy/retired-paths.json`): sync moves an exact copy into the
-bootstrap backup and reports an edited one, which stays. Remote protocol 6 calls a peer as `lane remote ...`, with
+`herdr_events.py` (no fallback import from there). A leftover copy of the former package, the library or the shim that
+later stood at the old guard path shadows nothing (no code imports it) and is removed by hand
+([cleanup.md](cleanup.md)). Remote protocol 6 calls a peer as `lane remote ...`, with
 the coordinator's `--backend`, and keeps lane state in `~/.local/state/lane/`; a peer speaking another protocol
 refuses every op and names the machine to sync. There is no migration: lanes are closed before the cutover, and
 the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine

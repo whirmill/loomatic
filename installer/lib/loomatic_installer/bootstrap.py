@@ -28,12 +28,12 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_app import BootstrapApp
-from bootstrap_app.dependencies import PENDING_EXIT
+from bootstrap_app.packages import PENDING_EXIT
 from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
+from bootstrap_app.profiles import DEFAULT_PROFILE, PROFILES, RECORD_KEY, Profile, load_profile
 from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
     CUSTOM_KINDS,
     INSTALL_RECORD,
-    INSTALLER_CORE,
     CustomKind,
     dedupe,
     load_manifest,
@@ -43,14 +43,7 @@ from bootstrap_app.core import (  # re-exported: tests and tools import them fro
 )
 from bootstrap_manifest import pinned_components
 from bootstrap_backups import BACKUP_ROOT, KEEP_RUNS, prune_backups, run_backup_dir  # re-exported
-from bootstrap_journal import (  # re-exported
-    BootstrapError,
-    ConfigurationJournal,
-    JournalEntry,
-    Runner,
-    RunResult,
-    shlex_quote,
-)
+from runner import BootstrapError, Runner, RunResult, shlex_quote  # re-exported
 from bootstrap_tui import BootstrapTUI, SelectionAborted, should_launch_tui  # re-exported
 from loomatic_paths import knob_value
 
@@ -65,16 +58,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install = subparsers.add_parser("install", help="Install dependencies and sync selected components.")
     install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
     install.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
-    install.add_argument("--changed-since", metavar="REF",
-                         help="Retired: accepted for one release as --skip-dependency-install (REF is ignored), the "
-                              "configuration-only sync forge-task's post-merge ran with it.")
     install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
     install.add_argument("--skip-dependency-install", action="store_true",
                          help="Configuration only: sync the files of the machine's selection (without --components, "
                               "the pinned selection or the defaults, every installed opt-in component and the "
                               "remembered overlay's selection) and run no package effect (no dependency install, "
-                              "pinned CPython, antigen download or npm ci); each skipped one is named with the "
+                              "pinned CPython or npm ci); each skipped one is named with the "
                               "explicit command that runs it.")
+    install.add_argument("--profile", metavar="NAME",
+                         help=f"The install profile ({PROFILES}/NAME.toml), recorded in the install record so later "
+                              "installs without --profile reapply it (default: the recorded one, else full). full: "
+                              "every component, the platform defaults. access-only: a home-only host without root, "
+                              "the zsh configuration started from ~/.bash_profile and nothing else (no package step, "
+                              "fetch or root command); zsh, antigen, Rex and Herdr are manual steps (docs/bootstrap.md).")
     install.add_argument("--deps-only", action="store_true", help="Install dependencies only.")
     install.add_argument("--dry-run", action="store_true",
                          help="Log planned actions; planning still reads local files and can run commands. "
@@ -93,7 +89,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     pinning.add_argument("--pin-selection", action="store_true",
                          help="Record the --components list as this machine's pinned selection in the install record: "
                               "later installs without --components select it instead of "
-                              "the platform defaults (an overlay's selection still adds to it). The run advances the record like a full install.")
+                              "the platform defaults (an overlay's selection still adds to it).")
     pinning.add_argument("--unpin-selection", action="store_true",
                          help="Forget the pinned selection: this install and later ones select the platform defaults.")
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,
@@ -119,12 +115,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     list_parser = subparsers.add_parser("list", help="List manifest items.")
     list_parser.add_argument("--kind", choices=("components", "dependencies", "all"), default="all")
     list_parser.add_argument("--format", choices=("text", "json"), default="text")
-
-    pins = subparsers.add_parser("pins", help="Report each pinned version against the latest upstream release "
-                                              "(network, read-only; never edits the manifest or installs).")
-    pins.add_argument("--dependencies", help="Space or comma separated pinned dependency names (default: every pin).")
-    pins.add_argument("--format", choices=("text", "json"), default="text")
-    pins.add_argument("--json", dest="format", action="store_const", const="json", help="Same as --format json.")
 
     deps = subparsers.add_parser("deps", help="Dependency helpers.")
     deps_subparsers = deps.add_subparsers(dest="deps_command")
@@ -190,29 +180,12 @@ def print_doctor(report: dict[str, Any], output_format: str) -> None:
     print(f"Platform: {report['platform']}")
     print(f"Python: {report['python']}")
     print("Available installers:", ", ".join(report["available_installers"]) or "(none)")
-    pins = {name: checks["pin"] for name, checks in report.get("dependencies", {}).items() if checks.get("pin")}
-    if pins:
-        print("Pinned versions:")
-        for name, pin in sorted(pins.items()):
-            found = f"{pin['version']} at {pin['command']}" if pin["version"] else pin["command"] or "missing"
-            state = ("ok" if pin["exact"] else "not the managed copy; install adds it" if pin.get("unmanaged")
-                     else "not on its pinned Node; install rewrites the shim"
-                     if pin.get("node") and not pin["node"]["exact"] and pin["version"] == pin["pinned"]
-                     else "wrong version; install replaces it")
-            print(f"  - {name} {pin['pinned']}: {found} ({state})")
-            for copy in pin["shadowed"]:
-                print(f"      shadowed, not used: {copy}")
-            node = pin.get("node")
-            if node:
-                node_state = "ok" if node["exact"] else "not the pinned Node; install rewrites the shim"
-                print(f"      shim Node: {node['version'] or 'unreadable'} at {node['path'] or 'no shim'} "
-                      f"(pin {node['pinned']}, {node_state})")
-            daemon = pin.get("daemon")
-            if daemon:
-                channel = ", latest channel" if daemon["follows_latest"] else ""
-                daemon_state = "ok" if daemon["exact"] else "not pinned; the codex component pins it"
-                print(f"      app-server daemon package: {daemon['version'] or 'unreadable'}{channel} at "
-                      f"{daemon['release'] or daemon['package']} ({daemon_state})")
+    daemon = report.get("components", {}).get("codex", {}).get("daemon")
+    if daemon:
+        channel = ", latest channel" if daemon["follows_latest"] else ""
+        daemon_state = "ok" if daemon["exact"] else "not pinned; the codex component pins it"
+        print(f"Codex app-server daemon package: {daemon['version'] or 'unreadable'}{channel} at "
+              f"{daemon['release'] or daemon['package']} ({daemon_state})")
     if report["issues"]:
         print("Issues:")
         for issue in report["issues"]:
@@ -274,6 +247,65 @@ def select_pinning(app: BootstrapApp, args: argparse.Namespace, packages_raw: st
         raise BootstrapError("--pin-selection needs --components LIST (the selection it pins)")
 
 
+def install_exit(app: BootstrapApp) -> int:
+    """An install's exit: PENDING_EXIT when distro packages were left for the user (synced otherwise, but not complete;
+    forge-task reports it as pending), else 0."""
+    return PENDING_EXIT if app.pending_packages else 0
+
+
+def select_profile(app: BootstrapApp, profile_arg: str | None, repo_root: Path, manifest: dict[str, Any]) -> Profile:
+    """This install's profile: --profile NAME, else the install record's, else full. Every refusal happens here,
+    before anything is written; a given but empty NAME is refused as unknown, never read as no --profile."""
+    recorded = app.read_install_record().get(RECORD_KEY)
+    recorded = recorded if isinstance(recorded, str) and recorded else None
+    given = profile_arg is not None
+    name = profile_arg if given else recorded or DEFAULT_PROFILE
+    try:
+        profile = load_profile(repo_root, name, manifest)
+    except ValueError as error:
+        hint = "" if given else f" (recorded in {app.install_record_path()}; pass --profile NAME)"
+        raise BootstrapError(f"profile: {error}{hint}") from error
+    if given and recorded and recorded != name:
+        app.runner.log(f"Profile: {name} (was {recorded})")
+    elif name != DEFAULT_PROFILE:
+        app.runner.log(f"Profile: {name}{'' if given else ' (the install record names it; --profile full leaves it)'}")
+    app.profile = profile
+    return profile
+
+
+def restricted_install(app: BootstrapApp, args: argparse.Namespace, profile: Profile) -> int:
+    """An install under a profile that lists its components (access-only): exactly those, or the --components subset
+    of them; no dependency, overlay, pinned selection or mux backend (each refused before anything is written), and
+    no package step when the profile has none."""
+    assert profile.components is not None
+    refused = [flag for flag, given in (
+        ("--deps-only", args.deps_only), ("--dependencies", bool(split_selector(args.dependencies or knob_value("DEPENDENCIES") or ""))),
+        ("--pin-selection", args.pin_selection), ("--unpin-selection", args.unpin_selection),
+        ("--mux-backend", bool(args.mux_backend)), ("--overlay", bool(args.overlay) and args.overlay != "none"),
+        ("--overlay-machine", bool(args.overlay_machine))) if given]
+    if refused:
+        raise BootstrapError(f"the {profile.name} profile syncs only {', '.join(profile.components)}: "
+                             f"{', '.join(refused)} is not available with it")
+    if app.read_install_record().get("overlay") and args.overlay != "none":
+        raise BootstrapError(f"the {profile.name} profile applies no overlay, and the install record remembers one: "
+                             "pass --overlay none to forget it")
+    if args.overlay == "none":
+        app.overlay_record = {}
+    packages_raw = args.packages or knob_value("PACKAGES")
+    components = list(profile.components)
+    if split_selector(packages_raw or ""):
+        components = app.resolve_components(packages_raw)
+        if outside := [name for name in components if name not in profile.components]:
+            raise BootstrapError(f"the {profile.name} profile syncs only {', '.join(profile.components)}, not "
+                                 f"{', '.join(outside)}")
+    if outside := [name for name in app.implied_components(components) if name not in profile.components]:
+        raise BootstrapError(f"the {profile.name} profile's components imply {', '.join(outside)}, outside it")
+    app.apply_install(components=components, dependencies=[],
+                      skip_dependency_install=args.skip_dependency_install or not profile.package_steps,
+                      deps_only=False)
+    return install_exit(app)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     repo_root = Path(__file__).resolve().parents[3]
@@ -290,18 +322,6 @@ def main(argv: list[str] | None = None) -> int:
         print_preview(report, args.format)
         return 0
 
-    if args.command == "pins":
-        from bootstrap_pins import build_report, render_json, render_text
-
-        names = None if args.dependencies is None else [name for name in args.dependencies.replace(",", " ").split() if name]
-        try:
-            reports = build_report(manifest, names=names)
-        except ValueError as error:
-            raise BootstrapError(str(error)) from error
-        # A report: pins behind upstream or unreachable sources still exit 0.
-        print(render_json(reports) if args.format == "json" else render_text(reports))
-        return 0
-
     if args.command == "list":
         app = BootstrapApp(repo_root=repo_root, home=Path.home(), manifest=manifest, dry_run=False)
         print_list(app, args.kind, args.format)
@@ -310,7 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
         components = None if args.components is None else app.resolve_components(args.components)
-        dependencies = None if args.dependencies is None else app.resolve_dependencies(args.dependencies)
+        dependencies = None if args.dependencies is None else app.resolve_dependencies(
+            args.dependencies, no_components="doctor checks no component for a --dependencies name")
         if args.format == "json":
             with contextlib.redirect_stdout(sys.stderr):
                 report = app.doctor(components=components, dependencies=dependencies)
@@ -321,7 +342,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "deps" and args.deps_command == "doctor":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
-        dependencies = None if args.dependencies is None else app.resolve_dependencies(args.dependencies)
+        dependencies = None if args.dependencies is None else app.resolve_dependencies(
+            args.dependencies, no_components="deps doctor checks no component")
         if args.format == "json":
             with contextlib.redirect_stdout(sys.stderr):
                 report = app.doctor(components=[], dependencies=dependencies)
@@ -336,32 +358,32 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "deps" and args.deps_command == "install":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
+        if (profile := select_profile(app, None, repo_root, manifest)).restricted:
+            raise BootstrapError(f"the {profile.name} profile installs no dependency (docs/bootstrap.md, "
+                                 "\"access-only (a no-root Linux host)\")")
         dependency_raw = args.dependencies or knob_value("DEPENDENCIES")
-        dependencies = app.resolve_dependencies(dependency_raw)
+        dependencies = app.resolve_dependencies(dependency_raw, no_components="deps install installs no component")
         app.apply_install(
             components=[],
             dependencies=dependencies,
             skip_dependency_install=False,
             deps_only=True,
         )
-        return PENDING_EXIT if app.pending_sudo else 0
+        return install_exit(app)
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
-    if args.changed_since is not None:  # even an empty REF: never fall through to an install with package effects
-        # forge-task finish runs the post-merge command of the policy as it was before the merge: the former one
-        # (--changed-since installed) is the configuration-only sync for one release (#171, 8.1; 8b removes it).
-        app.runner.log(f"--changed-since is retired: this run is the configuration-only sync of the recorded "
-                       f"selection (install --yes --skip-dependency-install; REF {args.changed_since} is ignored)")
-        args.skip_dependency_install = True
-    # The commit the install record stores, resolved once now.
-    app.pinned_head()
+    if select_profile(app, args.profile, repo_root, manifest).restricted:
+        return restricted_install(app, args, app.profile)
     select_overlay(app, args)
     packages_raw = args.packages or knob_value("PACKAGES")
     dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
     select_pinning(app, args, packages_raw)
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     components = app.resolve_components(packages_raw)
-    dependencies = app.resolve_dependencies(dependencies_raw)
+    dependencies = app.resolve_dependencies(
+        dependencies_raw, no_components="install --deps-only installs no component" if args.deps_only else None)
+    if split_selector(dependencies_raw or ""):
+        app.explicit_dependencies = ",".join(split_selector(dependencies_raw))  # a pending rerun keeps it
     if pinned is not None and not split_selector(packages_raw or ""):
         app.runner.log(f"Pinned selection: {', '.join(pinned)} (instead of the defaults; --unpin-selection "
                        "returns to them)")
@@ -377,6 +399,12 @@ def main(argv: list[str] | None = None) -> int:
         if installed := [name for name in app.installed_opt_in_components() if name not in components]:
             app.runner.log(f"Installed opt-in components: also syncing {', '.join(installed)}")
             components = [*components, *installed]
+    # A retired dependency name in --dependencies selects the components that carry it now ([retired.dependencies]);
+    # --deps-only installs no component (its deprecation line names the install command instead).
+    if not args.deps_only and (carriers := [name for name in app.retired_dependency_components
+                                            if name not in components]):
+        app.runner.log(f"Retired dependency names: also installing {', '.join(carriers)}")
+        components = [*components, *carriers]
     # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
     components, dependencies = app.add_overlay_selection(
         components, dependencies, components_given=bool(split_selector(packages_raw or "")),
@@ -417,28 +445,14 @@ def main(argv: list[str] | None = None) -> int:
             app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
             components = [*components, *dependents]
 
-    # The recorded commit moves only when every installed component and its dependencies are brought to HEAD: a
-    # selection covering the defaults and every opt-in component this home has, with dependencies (a
-    # configuration-only run keeps it; 8b retires the commit).
-    if args.pin_selection:
-        advance = True  # a pin starts the record afresh: this run installs the whole selection
-    elif args.skip_dependency_install:
-        advance = False
-    else:
-        advance = set(app.base_components()) <= set(components)
-        if advance and (skipped := [name for name in app.installed_opt_in_components() if name not in components]):
-            advance = False
-            app.runner.log(f"Installed opt-in components this run does not sync: {', '.join(skipped)}; the install "
-                           "record keeps its commit")
     app.apply_install(
         components=components,
         dependencies=dependencies,
         skip_dependency_install=args.skip_dependency_install,
         deps_only=args.deps_only,
-        advance_record=advance,
     )
-    # Package-manager steps left for an interactive run: synced otherwise, but not complete (forge-task: pending).
-    return PENDING_EXIT if app.pending_sudo else 0
+    # Distro packages left for the user: synced otherwise, but not complete (forge-task: pending).
+    return install_exit(app)
 
 
 if __name__ == "__main__":

@@ -261,13 +261,13 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_a_linux_rex_host_runs_the_setup_and_syncs_no_macos_file(self) -> None:
-        # On Linux the rex component is a default and pulls the pinned server binary, not the macOS cask; its sync
-        # roots are macOS files, so it copies none and only runs rex skill setup (against ~/.local/bin/rex there).
+        # On Linux the rex component is a default and pulls the pinned server binary (its package step, installer/
+        # mise.toml's http:rex), not the macOS cask; its sync roots are macOS files, so it copies none and only runs
+        # rex skill setup (against ~/.local/bin/rex there).
         app = self.app()
         app.platform = LinuxPlatform(key="linux")  # as detect_platform sets it
         self.assertIn("rex", app.default_components())
-        self.assertIn("rex", app.component_dependencies(["rex"]))
-        self.assertNotIn("rex-app", app.component_dependencies(["rex"]))
+        self.assertEqual(app.package_selection(["rex"]), {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
         self.assertEqual(app.sync_roots_for_platform(MANIFEST["components"]["rex"]), [])
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
@@ -278,11 +278,11 @@ class RexAgentSetupTests(unittest.TestCase):
             self.assertFalse((self.home / relative).exists(), relative)
         # The rex shim, a macOS file, never lands on Linux: ~/.local/bin/rex there is the pinned binary's link.
         self.assertFalse((self.home / ".local/bin/rex").exists())
-        # On a Mac it is the cask, never the Linux binary.
+        # On a Mac it is the cask (installer/Brewfile's rex-app, #171), never the Linux binary.
         mac = self.app()
         mac.platform = MacOSPlatform(key="darwin")
         self.assertIn("rex", mac.default_components())
-        self.assertEqual([name for name in mac.component_dependencies(["rex"]) if name.startswith("rex")], ["rex-app"])
+        self.assertEqual(mac.package_selection(["rex"]), {"brew": ["rex-app"], "distro": [], "mise": [], "uv": []})
 
     def test_summary_rejects_reports_without_steps(self) -> None:
         for output in ("", "[]", '{"steps": "x"}', '{"steps": [1]}'):
@@ -295,9 +295,6 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertIn("rex skill setup", component["description"])
         self.assertTrue(any("rex skill setup --agent claude --agent codex --agent pi --session-naming=false"
                             in line for line in component["consequences"]))
-        # --changed-since: a change to the step's module re-syncs the rex component (and antigravity, which imports it).
-        self.assertIn("installer/lib/loomatic_installer/rex_agents.py", self.app().component_sources("rex"))
-        self.assertIn("installer/lib/loomatic_installer/rex_agents.py", self.app().installer_paths("antigravity_config.py"))
         self.assertNotIn("does not run rex skill setup", " ".join(component["consequences"]))
 
 

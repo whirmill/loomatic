@@ -4,17 +4,18 @@
 Offline and read-only: no model call, no login or account check, no write. It
 verifies that
 - `agy` on PATH is the bootstrap-managed copy (~/.local/bin/agy linking into
-  ~/.local/share/antigravity/<pin>) and reports the pinned version;
+  mise's install of installer/mise.toml's http:antigravity-cli at its pin) and
+  reports the pinned version;
 - the installed ~/.gemini/config/hooks.json holds the component's named groups
-  exactly as antigravity_config renders them for this HOME, and no retired group
-  (group order has no runtime effect and a sync keeps existing positions, so a
-  different order is only noted);
+  exactly as antigravity_config renders them for this HOME (group order has no
+  runtime effect and a sync keeps existing positions, so a different order is
+  only noted);
 - every skill skills/selection.toml selects for this home (an optional one
   only where its component is installed), plus orchestration and
   engram-memory, is installed under ~/.gemini/config/skills with each
   whitelisted file identical to its source.
-Other hook groups (Herdr's integration) and unmanaged skills are reported, never
-failed. agy documents no turn-start or turn-end hook, so there are no Worktrunk
+Other hook groups (Herdr's integration, and a retired group docs/cleanup.md removes
+by hand) and unmanaged skills are reported, never failed. agy documents no turn-start or turn-end hook, so there are no Worktrunk
 turn markers to exercise.
 """
 from __future__ import annotations
@@ -37,38 +38,52 @@ ROOT = Path(__file__).resolve().parents[2]
 SYNC = "python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install"
 
 
-def dependency() -> dict:
-    return tomllib.loads((ROOT / "installer/manifest.toml").read_text())["dependencies"]["antigravity-cli"]
+# agy's installer/mise.toml key (the antigravity component's package list) and how `agy --version` shows its version.
+MISE_KEY = "http:antigravity-cli"
+VERSION_REGEX = r"([0-9]+\.[0-9]+\.[0-9]+)"
 
 
-def managed_binary(home: Path, config: dict) -> Path:
-    installer = config["installers"]["default"]
-    return home / ".local/share" / installer["name"] / config["pinned_version"] / installer["binary_path"]
+def mise_pin(key: str, repo: Path = ROOT) -> str:
+    """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
+    such as http: or github: ones), as the installer reads it (package_lists)."""
+    entry = tomllib.loads((repo / "installer/mise.toml").read_text())["tools"][key]
+    return str(entry["version"] if isinstance(entry, dict) else entry)
 
 
-def cli_problems(home: Path, config: dict, found: str | None, version_output: str) -> list[str]:
+def pinned_version(repo: Path = ROOT) -> str:
+    """agy's pin: its installer/mise.toml version."""
+    return mise_pin(MISE_KEY, repo)
+
+
+def managed_binary(home: Path, pinned: str, env: dict[str, str] | None = None) -> Path:
+    """Where mise installs agy at the pin: MISE_DATA_DIR (else $XDG_DATA_HOME/mise, else ~/.local/share/mise), under
+    installs/<the key, ':' and '/' as '-'>/<version>; the installer links ~/.local/bin/agy to it."""
+    env = os.environ if env is None else env
+    data = env.get("MISE_DATA_DIR") or str(Path(env.get("XDG_DATA_HOME") or home / ".local/share") / "mise")
+    return Path(data) / "installs" / re.sub(r"[:/]", "-", MISE_KEY) / pinned / "agy"
+
+
+def cli_problems(home: Path, pinned: str, found: str | None, version_output: str,
+                 env: dict[str, str] | None = None) -> list[str]:
     """Why the agy on PATH is not the managed, pinned copy (empty when it is)."""
-    pinned = config["pinned_version"]
-    expected = managed_binary(home, config)
+    expected = managed_binary(home, pinned, env)
     if not found:
         return ["agy is not on PATH"]
     problems = []
     if Path(found).resolve() != expected.resolve() or not expected.is_file():
         problems.append(f"agy on PATH ({found}) is not the managed copy {expected}")
-    match = re.search(config["version_regex"], version_output)
+    match = re.search(VERSION_REGEX, version_output)
     if not match or match.group(1) != pinned:
         problems.append(f"agy --version reports {version_output.strip()[:40]!r}, not the pinned {pinned}")
     return problems
 
 
 def hook_problems(home: Path, installed: dict) -> list[str]:
-    """Managed hook groups missing or different; retired groups still present. Group order is not checked."""
+    """Managed hook groups missing or different. Group order is not checked."""
     managed = antigravity_config.managed_hooks(home)
     problems = [f"hook group {name} is missing" for name in managed if name not in installed]
     problems += [f"hook group {name} differs from the managed one" for name, group in managed.items()
                  if name in installed and installed[name] != group]
-    problems += [f"retired hook group {name} is still installed" for name in antigravity_config.RETIRED_GROUPS
-                 if name in installed]
     return problems
 
 
@@ -88,17 +103,18 @@ def skill_problems(repo: Path, home: Path) -> tuple[list[str], list[str], list[s
 
 def main() -> int:
     home = Path.home()
-    config = dependency()
+    pinned = pinned_version()
     found = shutil.which("agy")
     if not found:
-        raise SystemExit("agy is not on PATH; install the antigravity-cli dependency first")
+        raise SystemExit("agy is not on PATH; install the antigravity component's CLI first (an explicit install, "
+                         "installer/mise.toml)")
     env = os.environ | {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
     try:
         version = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=30, env=env,
                                  stdin=subprocess.DEVNULL).stdout
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f"agy --version failed ({error})") from error
-    problems = cli_problems(home, config, found, version)
+    problems = cli_problems(home, pinned, found, version)
     hooks_path = home / antigravity_config.HOOKS
     try:
         installed = json.loads(hooks_path.read_text())
@@ -115,13 +131,13 @@ def main() -> int:
     if problems:
         print("\n".join(f"[check_antigravity_runtime] {problem}" for problem in problems), file=sys.stderr)
         print(f"[check_antigravity_runtime] Remedy: `{SYNC}` (configuration) or install the pinned "
-              "antigravity-cli dependency (docs/antigravity.md)", file=sys.stderr)
+              "antigravity CLI with an explicit install (docs/antigravity.md)", file=sys.stderr)
         return 1
     managed = list(antigravity_config.managed_hooks(home))
     others = [name for name in installed or {} if name not in managed]
     order = [name for name in installed or {} if name in managed]
     note = "" if order == managed else f", installed order {', '.join(order)} (no runtime effect)"
-    print(f"[check_antigravity_runtime] PASS: agy {config['pinned_version']} (managed copy); hook groups "
+    print(f"[check_antigravity_runtime] PASS: agy {pinned} (managed copy); hook groups "
           f"{', '.join(managed)} match{note} (others kept: {', '.join(others) or 'none'}); {len(selected)} "
           f"selected skills synced (unmanaged: {', '.join(unmanaged) or 'none'})")
     return 0

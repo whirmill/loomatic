@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from bootstrap import BootstrapApp, load_manifest
-from bootstrap_journal import BootstrapError
+from runner import BootstrapError
 from render_contracts import DEFAULTS, INSTALLED, PROFILE, ROOT, SOURCE, TARGETS, installed_drift, parse_profile, render
 
 BUDGET = 6400  # always-loaded context per harness

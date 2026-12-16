@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -14,7 +13,6 @@ import tomllib
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -22,16 +20,12 @@ sys.dont_write_bytecode = True  # importing the runtime check below must not wri
 
 import check_claude_runtime
 import claude_config
-import retired_paths
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
-from gate_python import system_path
 from harness_config import HOOK_PYTHON
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
-TOOLBELT = [*MANIFEST["aliases"]["dependencies"]["agent-search"], *MANIFEST["aliases"]["dependencies"]["agent-shell"],
-            *MANIFEST["aliases"]["dependencies"]["agent-checks"]]
 BASELINE = claude_config.read_settings(REPO / "dotfiles/claude/.claude/settings.json")
 # The never-used Claude Code tools the baseline removes from every session's context, and the skills left
 # without their tool (RemoteTrigger backs /schedule, per the tools reference).
@@ -188,7 +182,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
                                      "hooks": {"Stop": custom["hooks"]["Stop"],
                                                "PreToolUse": [notify["PreToolUse"]],
                                                "Notification": [notify["Notification"]]}})
-            # Local hooks stay; the managed groups are the root notifier's two (the lane authority guard's retired).
+            # Local hooks stay; the managed groups are the root notifier's two.
             self.assertEqual(notify["PreToolUse"]["matcher"], "^AskUserQuestion$")
             self.assertEqual(notify["Notification"]["matcher"], "permission_prompt")
             self.assertIn(f"'{home}/.local/lib/mux/mux_notify.py' hook claude",
@@ -222,84 +216,6 @@ class ClaudeBootstrapTests(unittest.TestCase):
                                     if (path.is_file() or path.is_symlink()) and not path.is_relative_to(backups)),
                              sorted([HOOK_PYTHON, ".local/state/loomatic/installed.json"]))
             self.assertTrue(os.path.samefile(home / HOOK_PYTHON, sys.executable))
-
-    def test_retired_settings_drop_only_formerly_managed_values(self) -> None:
-        retired = claude_config.RetiredSettings(
-            keys=((("env", "OLD_FLAG"), ("1",)), (("oldMode",), (True,)), (("oldPlugin", "options", "on"), (True,)),
-                  (("changedKey",), ("former",)), (("typed",), (True,))),
-            allow=frozenset({"Bash(old *)"}), deny=frozenset({"Read(old)"}))
-        current = {"env": {"OLD_FLAG": "1", "LOCAL_ONLY": "yes"}, "oldMode": True,
-                   "oldPlugin": {"options": {"on": True}}, "changedKey": "mine", "typed": 1,
-                   "permissions": {"allow": ["Bash(old *)", "Bash(git status *)"], "deny": ["Read(old)", "Read(secret)"]}}
-        merged = claude_config.merge_settings(current, BASELINE, retired)
-        # Exact former values go, and an object the removal empties goes with them.
-        self.assertNotIn("OLD_FLAG", merged["env"])
-        self.assertNotIn("oldMode", merged)
-        self.assertNotIn("oldPlugin", merged)
-        # A changed value (or 1 where true was managed) and every unrelated key or rule stay.
-        self.assertEqual(merged["changedKey"], "mine")
-        self.assertEqual(merged["typed"], 1)
-        self.assertEqual(merged["env"]["LOCAL_ONLY"], "yes")
-        self.assertEqual(merged["permissions"]["allow"], ["Bash(git status *)", "Bash(gh pr merge *)"])
-        self.assertEqual(merged["permissions"]["deny"], ["Read(secret)", *BASELINE["permissions"]["deny"]])
-        self.assertEqual(merged, claude_config.merge_settings(merged, BASELINE, retired))
-        self.assertEqual(claude_config.merge_settings(current, BASELINE),
-                         claude_config.merge_settings(current, BASELINE, claude_config.RetiredSettings()))
-        # Nothing may be both managed and retired.
-        for clash in (claude_config.RetiredSettings(keys=((("model",), ("opus",)),)),
-                      claude_config.RetiredSettings(deny=frozenset({"Agent"}))):
-            with self.assertRaisesRegex(ValueError, "both managed and retired"):
-                claude_config.merge_settings(current, BASELINE, clash)
-
-    def test_retired_settings_file_shape_and_sync(self) -> None:
-        declared = claude_config.retired_settings(REPO / claude_config.RETIRED_SETTINGS)
-        claude_config.merge_settings({}, BASELINE, declared)  # the declared list never clashes with the baseline
-        with tempfile.TemporaryDirectory() as raw:
-            data = Path(raw) / "retired.toml"
-            data.write_text('allow = ["Bash(old *)"]\ndeny = []\n[[keys]]\npath = ["env", "OLD"]\nvalues = ["1", "2"]\n')
-            self.assertEqual(claude_config.retired_settings(data), claude_config.RetiredSettings(
-                keys=((("env", "OLD"), ("1", "2")),), allow=frozenset({"Bash(old *)"})))
-            for bad in ('keys = []\nallow = []\n', 'keys = [{path = [], values = ["1"]}]\nallow = []\ndeny = []\n',
-                        'keys = [{path = ["x"], values = []}]\nallow = []\ndeny = []\n',
-                        'keys = [1]\nallow = []\ndeny = []\n', 'keys = []\nallow = [1]\ndeny = []\n'):
-                data.write_text(bad)
-                with self.assertRaises(ValueError):
-                    claude_config.retired_settings(data)
-            # Through a real sync: the former value goes, the changed one stays, the rest is untouched.
-            home = Path(raw, "home").resolve()
-            (home / ".claude").mkdir(parents=True)
-            settings = home / ".claude/settings.json"
-            settings.write_text(json.dumps({"env": {"OLD": "2", "KEEP": "x"}, "permissions": {"allow": ["Bash(old *)"]}}))
-            fixture = claude_config.RetiredSettings(keys=((("env", "OLD"), ("1", "2")),),
-                                                    allow=frozenset({"Bash(old *)"}))
-            with patch.object(claude_config, "retired_settings", return_value=fixture):
-                self.install(self.app(home))
-                installed = claude_config.read_settings(settings)
-                self.assertNotIn("OLD", installed["env"])
-                self.assertEqual(installed["env"]["KEEP"], "x")
-                self.assertEqual(installed["permissions"]["allow"], ["Bash(gh pr merge *)"])
-                installed["env"]["OLD"] = "3"
-                settings.write_text(json.dumps(installed))
-                self.install(self.app(home))
-                self.assertEqual(claude_config.read_settings(settings)["env"]["OLD"], "3")
-
-    def test_retires_exact_renamed_skill_and_preserves_modified(self) -> None:
-        old = b"former managed skill\n"
-        for modified in (False, True):
-            with self.subTest(modified=modified), tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                skill = home / ".claude/skills/github-pr-workflow"
-                skill.mkdir(parents=True)
-                (skill / "SKILL.md").write_bytes(old)
-                if modified:
-                    (skill / "notes.md").write_text("local addition")
-                retired = {"claude": {"~/.claude/skills/github-pr-workflow": {"SKILL.md": hashlib.sha256(old).hexdigest()}}}
-                app = self.app(home)
-                with patch.object(retired_paths, "load", return_value=retired):
-                    self.install(app)
-                self.assertEqual(skill.exists(), modified)
-                self.assertTrue((home / ".claude/skills/forge-pr-workflow/SKILL.md").is_file())
-                self.assertEqual((app.backup_dir / ".claude/skills/github-pr-workflow/SKILL.md").is_file(), not modified)
 
     def test_dry_run_and_invalid_settings_write_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -361,7 +277,8 @@ class ClaudeBootstrapTests(unittest.TestCase):
             self.assertEqual(backup.read_text(), '{"theme":"local"}')
             self.assertEqual(backup.stat().st_mode & 0o777, 0o640)
 
-    def test_failed_later_phase_restores_config_and_keeps_runtime(self) -> None:
+    def test_failed_later_phase_keeps_runtime_and_the_backups(self) -> None:
+        # No rollback (#171, 8b): what the run replaced stays in its backup, the runtime state untouched.
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             root = home / ".claude"
@@ -369,83 +286,45 @@ class ClaudeBootstrapTests(unittest.TestCase):
             (root / "CLAUDE.md").write_text("local instructions")
             (root / "settings.json").write_text('{"theme":"local"}')
             (root / "runtime-state").write_text("opaque runtime fixture")
-            # An exact retired skill is moved to the backup, so rollback must bring it back.
-            (root / "skills/github-pr-workflow").mkdir(parents=True)
-            (root / "skills/github-pr-workflow/SKILL.md").write_bytes(b"old")
-            retired = {"claude": {"~/.claude/skills/github-pr-workflow": {"SKILL.md": hashlib.sha256(b"old").hexdigest()}}}
-            before = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
             app = self.app(home)
-            with patch.object(retired_paths, "load", return_value=retired), \
-                    patch.object(app, "ensure_local_templates", side_effect=OSError("injected failure")):
+            with patch.object(app, "ensure_local_templates", side_effect=OSError("injected failure")):
                 with self.assertRaises(OSError):
                     self.install(app)
-            after = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
-            self.assertEqual(after, before)
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
-            self.assertFalse(app.backup_dir.exists())
+            self.assertEqual((root / "runtime-state").read_text(), "opaque runtime fixture")
+            self.assertTrue(app.backup_dir.is_dir(), "the failed install removed its backup directory")
+            self.assertEqual((app.backup_dir / ".claude/CLAUDE.md").read_text(), "local instructions")
 
     def test_component_selects_cli_worktrunk_and_toolbelt_only_without_skip(self) -> None:
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
                 app = self.app(Path(raw))
-                with patch.object(app, "install_dependency") as install:
+                # Hermetic: no package manager runs here; the package-list steps are stubbed like the dependencies.
+                with patch.object(app, "install_dependency") as install, \
+                        patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list], [] if skip else ["claude-code", "worktrunk", *TOOLBELT])
+                self.assertEqual([call.args[0] for call in install.call_args_list], [])
+                # The CLI itself, Worktrunk and the toolbelt (the agent-shell component it implies) come from the
+                # package lists (installer/mise.toml and the others, #171), on an explicit install only.
+                self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list],
+                                 [] if skip else [{"claude", "agent-shell"}])
+                self.assertEqual(app.package_selection(["claude"])["mise"], ["aqua:anthropics/claude-code", "aqua:max-sixty/worktrunk"])
+                self.assertEqual(app.implied_components(["claude"]), ["claude", "agent-shell"])
 
-    def test_same_pinned_artifact_on_macos_and_linux(self) -> None:
-        config = MANIFEST["dependencies"]["claude-code"]
-        default = config["installers"]["default"]
-        self.assertEqual(config["pinned_version"], "2.1.341")
+    def test_runtime_check_runs_only_the_claude_at_the_mise_toml_pin(self) -> None:
+        # installer/sync.py verify runs check_claude_runtime.py only on a signed-in claude at the pin, which is
+        # installer/mise.toml's aqua:anthropics/claude-code version since #171 (no manifest dependency any more).
+        pinned = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]["aqua:anthropics/claude-code"]
+        self.assertNotIn("claude-code", MANIFEST["dependencies"])
         with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw).resolve())
-            for platform, available in (("darwin", ["brew"]), ("linux", ["apt-get", "brew"])):
-                app.platform.key = platform
-                with patch.object(app.platform, "available_installers", return_value=available):
-                    self.assertEqual(app.select_dependency_installer(config)[0], "default")
-            for platform, machine, asset in (("darwin", "arm64", "darwin-arm64"), ("darwin", "x86_64", "darwin-x64"),
-                                             ("linux", "x86_64", "linux-x64"), ("linux", "aarch64", "linux-arm64")):
-                app.platform.key = platform
-                with self.subTest(platform=platform, machine=machine), patch(
-                        "os.uname", return_value=SimpleNamespace(machine=machine)):
-                    url = app.download_url_for_host(default)
-                    self.assertEqual(url, f"https://downloads.claude.ai/claude-code-releases/2.1.341/{asset}/claude")
-                    self.assertEqual(len(app.manifest_digest_for_url(url)), 64)
-            app.platform.key = "darwin"
-            binary = b"#!/bin/sh\necho '2.1.341 (Claude Code)'\n"
-            with patch("shutil.which", return_value=None), patch(
-                    "os.uname", return_value=SimpleNamespace(machine="arm64")), patch(
-                    "bootstrap_downloads.fetch", return_value=binary) as fetch, contextlib.redirect_stdout(io.StringIO()):
-                app.install_dependency("claude-code")
-            url = default["urls"]["darwin-arm64"]
-            fetch.assert_called_once_with(url, sha256=default["sha256"][url])
-            installed = app.home / ".local/share/claude-code/2.1.341/claude"
-            self.assertEqual(installed.read_bytes(), binary)
-            self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
-            self.assertEqual((app.home / ".local/bin/claude").resolve(), installed)
-
-    def test_other_versions_are_replaced_and_the_cask_is_left_shadowed(self) -> None:
-        # managed_only: the cask at the exact pin is not the managed copy either.
-        for found, replaced in (("2.1.341", True), ("2.1.326", True), ("2.1.400", True)):
-            with self.subTest(found=found), tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                app = self.app(home)
-                app.platform.key = "darwin"
-                cask = home / "homebrew/bin/claude"
-                cask.parent.mkdir(parents=True)
-                cask.write_text(f"#!/bin/sh\necho '{found} (Claude Code)'\n")
-                cask.chmod(0o755)
-                output = io.StringIO()
-                with patch("os.uname", return_value=SimpleNamespace(machine="arm64")), patch(
-                        "bootstrap_downloads.fetch", return_value=b"#!/bin/sh\necho '2.1.341 (Claude Code)'\n") as fetch, patch.dict(
-                        "os.environ", {"PATH": system_path(home / '.local/bin', cask.parent)}), contextlib.redirect_stdout(output):
-                    app.install_dependency("claude-code")
-                self.assertEqual(fetch.called, replaced)
-                self.assertTrue(cask.is_file())  # never uninstalled
-                if replaced:
-                    managed = ", not the managed copy" if found == "2.1.341" else ""
-                    self.assertIn(f"found {found} at {cask}{managed}", output.getvalue())
-                    self.assertIn(f"{cask} stays installed, shadowed by {home / '.local/bin/claude'}", output.getvalue())
-                    self.assertTrue((home / ".local/bin/claude").is_symlink())
+            claude = Path(raw) / "claude"
+            for version, expected in ((pinned, f"claude {pinned}"), ("2.1.340", f"is not the pinned {pinned}")):
+                with self.subTest(version=version):
+                    claude.write_text(f'#!/bin/sh\n[ "$1" = auth ] && echo \'{{"loggedIn": true}}\' || echo "{version} (Claude Code)"\n')
+                    claude.chmod(0o755)
+                    with patch("shutil.which", return_value=str(claude)):
+                        found, reason = check_claude_runtime.pinned_claude()
+                    self.assertEqual(found, str(claude) if version == pinned else None)
+                    self.assertIn(expected, reason)
 
     def test_sync_hook_groups_follow_the_merge(self) -> None:
         """A sync keeps the managed group's place among local groups, and makes the group exactly the managed one:
@@ -533,8 +412,6 @@ class ClaudeBootstrapTests(unittest.TestCase):
         for name in ("artifact-design", "artifact-capabilities", "artifact-diagramming", "design", "design-sync"):
             self.assertNotIn(name, overrides)
         self.assertEqual(overrides["loop"], "user-invocable-only")
-        # Not a managed key elsewhere: the retired list never names what the baseline now manages.
-        claude_config.merge_settings({}, BASELINE, claude_config.retired_settings(REPO / claude_config.RETIRED_SETTINGS))
 
     def test_runtime_skill_probe_reads_the_context_table(self) -> None:
         """The skill drift probe itself runs the installed claude (check_claude_runtime.py, installer/sync.py verify);

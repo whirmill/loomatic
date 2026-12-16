@@ -3,31 +3,22 @@
 
 A planned file write and the filter keeping the pending ones, the JSON object reader,
 writer and hook-group merge, the interpreter every managed hook runs on (HOOK_PYTHON, recorded by each
-install), the retired hook scripts' cleanup (drop_hook_matching), safe target checks, and the retired-settings
-list each harness keeps (`installer/legacy/<harness>/retired-settings.toml`): sync
-removes a retired key or list entry only while it holds exactly a formerly managed
-value, and refuses one the baseline still manages. Every installer
+install), the earlier forms of a managed hook's cleanup (drop_hook_matching) and safe target checks. Every installer
 module that imports this one counts as a source of the components it renders
 (bootstrap follows imports).
 """
 from __future__ import annotations
 
-import contextlib
 import copy
 import json
 import os
 import re
 import shutil
 import sys
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable, Iterable
 from typing import Any
-
-KeyPath = tuple[str, ...]
-# (key path, every value the baseline once gave it)
-RetiredKeys = tuple[tuple[KeyPath, tuple[Any, ...]], ...]
 
 # The lane session hook (mux component, tools/mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
 # for `lane start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
@@ -45,10 +36,6 @@ LANE_SET = "${LOOMATIC_LANE:-}"
 # the python3 first on PATH (macOS's /usr/bin/python3 is 3.9). A hook whose link is missing or dangling fails
 # closed with hook_python_missing(home), one line naming the fix; never a bare python3 that may fail open.
 HOOK_PYTHON = ".local/lib/loomatic/python3"
-# The link's path before the project was renamed from dotfiles, frozen: never edit. Nothing reads it any more; a hook
-# command an earlier sync wrote on it is still a managed invocation (drop_hook_matching), and
-# retire_former_hook_python removes the link an earlier sync kept there.
-FORMER_HOOK_PYTHON = ".local/lib/dotfiles/python3"
 MIN_PYTHON = (3, 11)
 # The CPython HOOK_PYTHON names (issue #96): the repository's one pin (PYTHON_PIN_FILE, one `3.<minor>` line, which CI's
 # `uv python install` reads too), installed by each install with uv into PINNED_PYTHON_DIR (never uv's own directory,
@@ -63,16 +50,12 @@ PINNED_PYTHON_DIR = ".local/share/loomatic/python"
 ENV_PYTHON_SHEBANG = b"#!/usr/bin/env python3\n"
 # Linux before 5.1 reads only the first 128 bytes of a script for its #! line (BINPRM_BUF_SIZE).
 MAX_SHEBANG = 127
-# The first line launcher_shebang gives in any home (a regular expression, anchored at the start of the file): what
-# checks that do not know the installing home's spelling (retired fingerprints) undo.
-INSTALLED_LAUNCHER_LINE = r"\A#!(?:/\S*)?/" + re.escape(HOOK_PYTHON) + r"\n"
 
 
 def launcher_shebang(home: Path) -> bytes | None:
     """The first line (with its newline) an installed Python launcher gets: `#!<home>/HOOK_PYTHON`; None when that
     path cannot be one: a relative home (the kernel would resolve it against the caller's working directory), a
-    whitespace or control byte in it (any byte up to 0x20, or 0x7f: what INSTALLED_LAUNCHER_LINE's \\S excludes
-    and more), or longer than MAX_SHEBANG."""
+    whitespace or control byte in it (any byte up to 0x20, or 0x7f), or longer than MAX_SHEBANG."""
     if not home.is_absolute():
         return None
     line = b"#!" + os.fsencode(home / HOOK_PYTHON)
@@ -95,7 +78,7 @@ def hook_python_missing(home: Path) -> str:
     version = f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"
     link = home / HOOK_PYTHON
     return (f"Loomatic: no Python {version} recorded at {link} (the interpreter of the managed hooks): rerun "
-            f"python3 scripts/bootstrap.py install --yes --skip-dependency-install from the Loomatic checkout with "
+            f"python3 installer/sync.py install --yes --skip-dependency-install from the Loomatic checkout with "
             f"Python {version} to record it, or restore the link alone: mkdir -p {link.parent} && ln -sfn "
             f"<absolute path of a Python {version}> {link}")
 
@@ -152,35 +135,6 @@ def record_hook_python(home: Path, python: str | None = None) -> bool:
     staged.symlink_to(target)
     os.replace(staged, link)
     return True
-
-
-def former_hook_python_plan(home: Path, targets: Iterable[str]) -> tuple[bool, str | None]:
-    """What retire_former_hook_python does with <home>/FORMER_HOOK_PYTHON, read-only: (remove, note). It is removed
-    only when it is a link whose target is one of `targets` (what <home>/HOOK_PYTHON pointed at before this run
-    recorded it, and what it points at now): an earlier sync kept it as a second link to the same interpreter.
-    Anything else there (a file, a directory, a link elsewhere) is never touched, only named in the note; nothing
-    there: (False, None)."""
-    former = home / FORMER_HOOK_PYTHON
-    if not os.path.lexists(former):
-        return False, None
-    if former.is_symlink() and os.readlink(former) in set(targets):
-        return True, f"~/{FORMER_HOOK_PYTHON} (the former link to the hooks' Python)"
-    return False, (f"~/{FORMER_HOOK_PYTHON} is kept: it is not a link to the hooks' Python "
-                   f"(~/{HOOK_PYTHON}); nothing reads it any more, remove it by hand once you no longer need it")
-
-
-def retire_former_hook_python(home: Path, targets: Iterable[str]) -> str | None:
-    """Remove <home>/FORMER_HOOK_PYTHON when former_hook_python_plan says so, then its directory when that is left
-    empty (a real directory, never a link); the line to log, or None when nothing is there."""
-    remove, note = former_hook_python_plan(home, targets)
-    if not remove:
-        return note
-    former = home / FORMER_HOOK_PYTHON
-    former.unlink()
-    with contextlib.suppress(OSError):  # not empty, or already gone: left as it is
-        if not former.parent.is_symlink():
-            former.parent.rmdir()
-    return f"Removed {note}"
 
 
 def hook_python_refusal(home: Path) -> str:
@@ -330,12 +284,6 @@ def pending(desired: list[Write]) -> list[Write]:
             or item.path.stat().st_mode & 0o777 != item.mode]
 
 
-# Hook scripts no component installs any more: sync removes their managed invocations (drop_hook_matching)
-# from Claude Code's settings.json and Codex's hooks.json; the scripts themselves retire by fingerprint
-# (installer/legacy/retired-paths.json). The foreground advice (#159); the lane authority guard (#167), whose path keeps, for
-# one release, an always-allow stub (tools/mux/lib/lane_authority.py) for the sessions started before the sync, which
-# hold the guard's hook (a framed hook refuses an answer without the guard's decided token).
-RETIRED_HOOK_SCRIPTS = (".local/lib/mux/foreground_advice.py", ".local/lib/mux/lane_authority.py")
 # A single-quoted absolute path in a hook command, as every sync quoted the paths it wrote.
 QUOTED_PATH = re.compile(r"'(/[^'\s]*)'")
 
@@ -347,12 +295,12 @@ def script_mention(path: Path) -> str:
 
 def hook_invocation(command: str, script_paths: Iterable[Path], home: Path) -> str | None:
     """Whether `command` runs one of `script_paths`: "managed" (the managed entries rule of drop_hook_matching),
-    "edited" (it names one otherwise), or None (it names none). The only interpreters a managed invocation names are
-    `home`'s own links (HOOK_PYTHON, FORMER_HOOK_PYTHON): any other absolute path, however it ends, is an edit."""
+    "edited" (it names one otherwise), or None (it names none). The only interpreter a managed invocation names is
+    `home`'s own link (HOOK_PYTHON): any other absolute path, however it ends, is an edit."""
     paths = [path for path in script_paths if script_mention(path) in command]
     if not paths:
         return None
-    allowed = {str(path) for path in paths} | {str(home / HOOK_PYTHON), str(home / FORMER_HOOK_PYTHON)}
+    allowed = {str(path) for path in paths} | {str(home / HOOK_PYTHON)}
     quoted = QUOTED_PATH.findall(command)
     if {str(path) for path in paths} & set(quoted) and set(quoted) <= allowed:
         return "managed"
@@ -376,7 +324,7 @@ def drop_hook_matching(settings: Any, *script_paths: Path, home: Path, keep: Ite
 
     The managed entries rule of this merger (hook_invocation): a hook runs a managed invocation of a script when its
     command names it as every sync wrote it, single-quoted ('<path>'), and names no other single-quoted absolute path
-    but `home`'s interpreter links (HOOK_PYTHON, FORMER_HOOK_PYTHON, exactly), whatever its lane marker, prefilter or
+    but `home`'s interpreter link (HOOK_PYTHON, exactly), whatever its lane marker, prefilter or
     interpreter was. Such a hook goes unless its command is in `keep` (the current form, which merge_hooks then
     updates in place); a group left without hooks goes, and an event left without groups; every other hook, matcher,
     key and the order stay. A hook that names a script otherwise (unquoted, through ~ or $HOME, beside a path of its
@@ -438,69 +386,3 @@ def merge_hooks(current: Any, managed: dict[str, dict[str, Any]], label: str) ->
         else:
             groups.append(copy.deepcopy(group))
     return result
-
-
-def load_retired(path: Path, key_tables: tuple[str, ...], lists: tuple[str, ...], *, label: str) -> dict[str, Any]:
-    """Read a harness retired-settings.toml holding exactly `key_tables` ([[name]] tables of `path`, a list of
-    key names, and `values`, every formerly managed value) and `lists` (formerly managed list entries).
-    Returns key tables as RetiredKeys and lists as tuples."""
-    data = tomllib.loads(path.read_text())
-    if set(data) != {*key_tables, *lists}:
-        raise ValueError(f"Retired {label} settings must hold exactly {', '.join((*key_tables, *lists))}: {path}")
-    result: dict[str, Any] = {}
-    for table in key_tables:
-        entries = []
-        if not isinstance(data[table], list):
-            raise ValueError(f"Retired {label} {table} must be an array of tables")
-        for entry in data[table]:
-            key_path, values = (entry.get("path"), entry.get("values")) if isinstance(entry, dict) else (None, None)
-            if (not isinstance(entry, dict) or set(entry) != {"path", "values"} or not isinstance(key_path, list)
-                    or not key_path or any(not isinstance(part, str) or not part for part in key_path)
-                    or not isinstance(values, list) or not values):
-                raise ValueError(f"Each retired {label} settings key needs a non-empty path of names and values")
-            entries.append((tuple(key_path), tuple(values)))
-        result[table] = tuple(entries)
-    for name in lists:
-        if not isinstance(data[name], list):
-            raise ValueError(f"Retired {label} {name} must be an array")
-        result[name] = tuple(data[name])
-    return result
-
-
-def same_json(left: Any, right: Any) -> bool:
-    """JSON equality that tells true from 1 and 1 from 1.0."""
-    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
-
-
-def drop_retired_keys(settings: dict[str, Any], baseline: dict[str, Any], retired: RetiredKeys, *, label: str) -> None:
-    """Remove, in place, each retired key that holds a formerly managed value; prune the objects that removal
-    empties. A key the baseline still manages is an error."""
-    for key_path, values in retired:
-        managed: Any = baseline
-        for part in key_path:
-            managed = managed.get(part) if isinstance(managed, dict) else None
-        if managed is not None:
-            raise ValueError(f"{label} setting {'.'.join(key_path)} is both managed and retired")
-        parents = [settings]
-        for part in key_path[:-1]:
-            child = parents[-1].get(part)
-            if not isinstance(child, dict):
-                break
-            parents.append(child)
-        else:
-            leaf = key_path[-1]
-            if leaf in parents[-1] and any(same_json(parents[-1][leaf], value) for value in values):
-                del parents[-1][leaf]
-                for depth in range(len(parents) - 1, 0, -1):
-                    if parents[depth]:
-                        break
-                    del parents[depth - 1][key_path[depth - 1]]
-
-
-def drop_retired_entries(entries: list[Any], retired: Any, managed: list[Any], *, label: str) -> list[Any]:
-    """`entries` without those exactly equal to a retired entry. A retired entry the baseline still lists is an
-    error."""
-    retired = list(retired)
-    if clash := [entry for entry in retired if any(same_json(entry, item) for item in managed)]:
-        raise ValueError(f"{label} entries both managed and retired: {', '.join(map(json.dumps, clash))}")
-    return [entry for entry in entries if not any(same_json(entry, item) for item in retired)]

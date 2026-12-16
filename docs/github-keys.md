@@ -222,8 +222,6 @@ the common `[files]`. Check the order with `ssh -G github.com | grep -i
 identityagent` (`none` expected), and the same for each saved machine.
 
 Earlier versions seeded `~/.ssh/config.macos` with a 1Password `Host *` rule on
-macOS (an empty file on Linux) and included it. The `ssh` component now retires
-that file while it is an exact copy (`installer/legacy/retired-paths.json`, into the
-bootstrap backup); an edited one stays and is reported, but `~/.ssh/config` no
-longer includes it: move what it holds into `~/.ssh/config.local` (check with
-`ssh -G <host>`).
+macOS (an empty file on Linux) and included it. `~/.ssh/config` no longer includes it: move
+what it holds into `~/.ssh/config.local` (check with `ssh -G <host>`), then remove it
+([cleanup.md](cleanup.md)).

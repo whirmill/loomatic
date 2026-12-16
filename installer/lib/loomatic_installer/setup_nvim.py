@@ -6,16 +6,28 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from bootstrap import BootstrapApp, BootstrapError, load_manifest, shlex_quote
+from bootstrap import BootstrapError, shlex_quote, version_at_least
 
-
-TOOLCHAIN_DEPENDENCIES = ("neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "curl")
+# The editor toolchain the nvim component installs from the package lists (docs/bootstrap.md, "Package sources",
+# rows 22-28): name -> the executables any one of which provides it, and the minimum version its `--version` must
+# report (the minimums of the Neovim config's health check, lua/loomatic/config.lua) with the pattern that reads it.
+TOOLCHAIN: dict[str, tuple[tuple[str, ...], str | None, str | None]] = {
+    "neovim": (("nvim",), "0.12.0", r"NVIM v([0-9]+\.[0-9]+\.[0-9]+)"),
+    "tree-sitter": (("tree-sitter",), "0.26.1", r"tree-sitter ([0-9]+\.[0-9]+\.[0-9]+)"),
+    "c-compiler": (("cc", "clang", "gcc"), None, None),
+    "make": (("make",), None, None),
+    "unzip": (("unzip",), None, None),
+    "tar": (("tar",), None, None),
+    "curl": (("curl",), None, None),
+}
+INSTALL_COMMAND = "python3 installer/sync.py install --yes --components nvim"
 
 
 def build_nvim_commands(nvim: str, health_report: Path, runtime_smoke: Path | None = None) -> list[list[str]]:
@@ -67,22 +79,37 @@ def isolated_environment(root: Path, config_source: Path) -> dict[str, str]:
     return env
 
 
-def validate_toolchain(repo_root: Path, home: Path) -> str:
-    manifest = load_manifest(repo_root / "installer/manifest.toml")
-    app = BootstrapApp(repo_root=repo_root, home=home, manifest=manifest, dry_run=False)
-    missing = [name for name in TOOLCHAIN_DEPENDENCIES if not app.is_dependency_present(name, app.dependencies[name])]
+def toolchain_problem(name: str) -> str | None:
+    """What keeps toolchain entry name from being usable on PATH (None: it is)."""
+    commands, minimum, pattern = TOOLCHAIN[name]
+    found = next((path for path in map(shutil.which, commands) if path), None)
+    if found is None:
+        return name
+    if minimum is None or pattern is None:
+        return None
+    try:
+        completed = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return f"{name} (its --version failed; needs {minimum}+)"
+    match = re.search(pattern, completed.stdout)
+    if completed.returncode != 0 or match is None:
+        return f"{name} (its --version failed; needs {minimum}+)"
+    if not version_at_least(match.group(1), minimum):
+        return f"{name} {match.group(1)} (needs {minimum}+)"
+    return None
+
+
+def validate_toolchain() -> str:
+    """The nvim executable, once every toolchain entry is on PATH at its minimum version."""
+    missing = [problem for problem in map(toolchain_problem, TOOLCHAIN) if problem]
     if missing:
         raise BootstrapError(
-            "Neovim toolchain is incomplete: "
-            + ", ".join(missing)
-            + ". Run: python3 installer/sync.py deps install --dependencies nvim --yes"
+            "Neovim toolchain is incomplete: " + ", ".join(missing) + f". Run: {INSTALL_COMMAND} (on Linux it names "
+            "the distribution packages to install with sudo; on macOS the C compiler is xcode-select --install)"
         )
     resolved = shutil.which("nvim")
-    local = home / ".local/bin/nvim"
-    if not resolved and local.is_file():
-        resolved = str(local)
     if not resolved:
-        raise BootstrapError("Neovim passed the manifest probe but its executable could not be resolved")
+        raise BootstrapError("Neovim passed the toolchain check but its executable could not be resolved")
     return resolved
 
 
@@ -99,7 +126,7 @@ def run_commands(commands: list[list[str]], *, env: dict[str, str], dry_run: boo
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[3])
-    parser.add_argument("--home", type=Path, default=Path.home(), help="Home used for dependency probes only.")
+    parser.add_argument("--home", type=Path, default=Path.home(), help="Home whose ~/.local/bin is searched first for the toolchain.")
     parser.add_argument("--xdg-root", type=Path, help="Keep the isolated XDG tree at this path instead of a temporary directory.")
     parser.add_argument("--live", action="store_true", help="Use the current XDG directories instead of an isolated copy.")
     parser.add_argument("--dry-run", action="store_true", help="Validate and print commands without running Neovim.")
@@ -111,7 +138,7 @@ def execute(args: argparse.Namespace) -> None:
     home = args.home.resolve()
     local_bin = home / ".local/bin"
     os.environ["PATH"] = os.pathsep.join((str(local_bin), os.environ.get("PATH", "")))
-    nvim = validate_toolchain(repo_root, home)
+    nvim = validate_toolchain()
     config_source = repo_root / "dotfiles/nvim/.config/nvim"
     if not config_source.is_dir():
         raise BootstrapError(f"Neovim config source is missing: {config_source}")

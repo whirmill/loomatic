@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -31,6 +32,9 @@ def test_missing_basedpyright_message_does_not_call_lsp_python_default(tmp_path:
     combined = (result.stdout + result.stderr).lower()
     assert "skip" in combined, result.stdout + result.stderr
     assert "default lsp-python" not in combined, result.stdout + result.stderr
+    # The pin it names is installer/mise.toml's (the nvim component's npm:basedpyright), not a manifest dependency's.
+    pin = tomllib.loads((ROOT / "installer/mise.toml").read_text())["tools"]["npm:basedpyright"]["version"]
+    assert f"basedpyright@{pin}" in combined and "--components nvim" in combined, result.stdout + result.stderr
 
 
 def test_missing_basedpyright_in_ci_does_not_skip_silently(tmp_path: Path) -> None:

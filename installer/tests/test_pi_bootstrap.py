@@ -6,7 +6,6 @@ import io
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +16,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import bootstrap_app.pi as bootstrap_pi
 import engram_config
 import pi_config
 import skill_selection
@@ -94,7 +92,22 @@ class PiBootstrapTests(unittest.TestCase):
         self.assertEqual(BASELINE["modelThinkingLevels"]["openai-codex/gpt-6-luna"], "high")
         for platform in ("darwin", "linux", "default"):
             self.assertIn("pi", MANIFEST["defaults"]["components"][platform])
-        self.assertEqual(MANIFEST["dependencies"]["pi-coding-agent"]["installers"]["default"]["package"], "@earendil-works/pi-coding-agent@1.9.1")
+        # Pi's exact pin is installer/mise.toml's npm: key (#171, 8a), on mise's node, with the pi component.
+        tools = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
+        self.assertEqual(tools["npm:@earendil-works/pi-coding-agent"]["version"], "1.9.1")
+        self.assertEqual(MANIFEST["components"]["pi"]["packages"]["mise"],
+                         ["node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"])
+        self.assertNotIn("pi-coding-agent", MANIFEST["dependencies"])
+
+    def pi_on_mise_node(self, app: BootstrapApp) -> Path:
+        """The managed ~/.local/bin/pi and mise's node, as the explicit install's package step leaves them."""
+        node = app.mise_node()
+        node.parent.mkdir(parents=True)
+        node.write_text("#!/bin/sh\n")
+        pi = app.home / ".local/bin/pi"
+        pi.parent.mkdir(parents=True, exist_ok=True)
+        pi.write_text("#!/bin/sh\n")
+        return node
 
     def test_pi_sync_preserves_colab_config_resource_filters(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -108,6 +121,18 @@ class PiBootstrapTests(unittest.TestCase):
             self.install(self.app(home))
             self.assertIn(entry, load_settings(settings)["packages"])
 
+    def test_a_pi_gpu_entry_keeps_its_place_options_and_filter(self) -> None:
+        # Moved from test_pi_packages_migration.py (stage 8c, #171) without its former-entry migration: the GPU kits'
+        # entry stays where and as the kits' components and the user left it.
+        gpu = "./packages/pi-gpu"
+        mine = {"source": gpu, "extensions": ["azure/index.ts"], "skills": []}
+        result = merge_settings({"packages": ["npm:mine@1", mine]}, BASELINE)
+        self.assertEqual(result["packages"][:2], ["npm:mine@1", mine])
+        self.assertEqual(merge_settings(result, BASELINE), result)
+        # A pi-gpu entry without a filter loads every kit already; it stays as it is.
+        result = merge_settings({"packages": [gpu]}, BASELINE)
+        self.assertEqual([item for item in result["packages"] if pi_config.source_of(item) == gpu], [gpu])
+
     def test_pi_sync_keeps_vast_package_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
@@ -119,34 +144,6 @@ class PiBootstrapTests(unittest.TestCase):
             packages = load_settings(settings)["packages"]
             self.assertIn(enabled, packages)
             self.assertNotIn({"source": "./packages/pi-gpu", "extensions": []}, packages)
-
-    def test_combined_sync_rollback_restores_pi_owned_colab_paths(self) -> None:
-        for colab_first in (False, True):
-            with self.subTest(colab_first=colab_first), tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                root = home / ".pi/agent"
-                root.mkdir(parents=True)
-                settings = root / "settings.json"
-                settings.write_text('{"theme":"local","packages":["npm:local@1"]}')
-                # Include an existing package file to verify restoration, plus absent
-                # files to verify cleanup of partially installed package resources.
-                package = root / "packages/pi-gpu"
-                (package / "colab").mkdir(parents=True)
-                (package / "colab/README.md").write_bytes((REPO / "pi-packages/pi-gpu/colab/README.md").read_bytes())
-                before = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
-                app = self.app(home)
-                components = ["colab-llm", "pi"] if colab_first else ["pi", "colab-llm"]
-                if colab_first:
-                    app.ensure_local_templates = lambda _: (_ for _ in ()).throw(OSError("after both components"))
-                    failure = contextlib.nullcontext()
-                else:
-                    failure = patch("colab_llm.apply", side_effect=OSError("after Pi sync"))
-                with failure, contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                    app.apply_install(components=components, dependencies=[], skip_dependency_install=True, deps_only=False)
-                after = {str(path.relative_to(home)): path.read_bytes() for path in home.rglob("*") if path.is_file()}
-                self.assertEqual(after, before)
-                self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
-                self.assertFalse(app.backup_dir.exists())
 
     def test_npm_pin_selects_managed_theme_and_keeps_resource_preferences(self) -> None:
         current = {
@@ -215,7 +212,6 @@ class PiBootstrapTests(unittest.TestCase):
                                  (REPO / "tools/engram/lib/engram_memory.py").read_bytes())
             self.assertFalse((home / ".local/share/pi-engram-memory").exists())
             self.assertEqual((root / "settings.json").stat().st_mode & 0o777, 0o600)
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     def test_dry_run_and_invalid_settings_do_not_write(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -301,28 +297,6 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertFalse(skill.parent.exists())
             self.assertTrue((app.backup_dir / ".pi/agent/skills/discord/SKILL.md").is_file())
 
-    def test_later_failure_restores_pi_and_wrappers(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"; home.mkdir()
-            root = home / ".pi/agent"; root.mkdir(parents=True)
-            (root / "settings.json").write_text('{"theme":"old"}')
-            (root / "AGENTS.md").write_text("old instructions")
-            (home / ".local/bin").mkdir(parents=True); (home / ".local/bin/safe-run").write_text("old wrapper")
-            app = self.app(home); original = app.sync_component
-            def failing(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected later failure")
-                original(name)
-            app.sync_component = failing
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            self.assertEqual((root / "settings.json").read_text(), '{"theme":"old"}')
-            self.assertEqual((root / "AGENTS.md").read_text(), "old instructions")
-            self.assertEqual((home / ".local/bin/safe-run").read_text(), "old wrapper")
-            self.assertFalse((root / "skills/implementation").exists())
-            self.assertFalse((root / "prompts/review.md").exists())
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
-
     def test_web_access_defaults_merge_over_local_keys(self) -> None:
         baseline = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
         self.assertEqual(baseline["provider"], "duckduckgo")
@@ -399,14 +373,24 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             app = self.app(home); calls = []; dependencies = []
+            node = self.pi_on_mise_node(app)
             app.install_dependency = dependencies.append
+            package_lists: list[set[str]] = []
+            app.install_package_lists = lambda components: package_lists.append(set(components))
             app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
-            with patch("shutil.which", return_value="/fake/pi"), contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
-            self.assertEqual(dependencies, ["pi-coding-agent", "worktrunk", "ripgrep", "fd", "jq", "fzf", "gh", "uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "timeout", "yamllint"])
+            # Pi itself and Worktrunk come from the package lists (installer/mise.toml, Pi on mise's node): no manifest
+            # dependency.
+            self.assertEqual(dependencies, [])
+            # The toolbelt comes from the package lists of the agent-shell component pi implies.
+            self.assertEqual(package_lists, [{"pi", "agent-shell"}])
             installs = [call for call in calls if "install" in call]
             self.assertEqual([call[-1] for call in installs], [item if isinstance(item, str) else item["source"] for item in BASELINE["packages"] if (item if isinstance(item, str) else item["source"]).startswith("npm:")])
-            self.assertTrue(all(call[1] == f"PI_CODING_AGENT_DIR={home / '.pi/agent'}" for call in installs))
+            # The managed pi runs them with mise's node's npm first on PATH, never the PATH's.
+            self.assertTrue(all(call[1].startswith(f"PATH={node.parent}{os.pathsep}")
+                                and call[2] == f"PI_CODING_AGENT_DIR={home / '.pi/agent'}"
+                                and call[3] == str(home / ".local/bin/pi") for call in installs), installs)
 
     def test_local_package_lockfiles_install_with_npm_ci_once_per_lockfile_and_cutoff(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -416,21 +400,27 @@ class PiBootstrapTests(unittest.TestCase):
 
             def run(manifest: dict[str, Any] = MANIFEST) -> tuple[list[tuple[list[str], Path | None]], list[str]]:
                 app = BootstrapApp(repo_root=REPO, home=home, manifest=manifest, dry_run=False)
+                if not app.mise_node().exists():
+                    self.pi_on_mise_node(app)
                 calls: list[tuple[list[str], Path | None]] = []
                 logs: list[str] = []
                 app.install_dependency = lambda name: None
+                app.install_package_lists = lambda components: None  # the toolbelt's package lists: not under test
                 app.runner.run = lambda command, **kwargs: calls.append((command, kwargs.get("cwd"))) or RunResult(command, 0)
                 app.runner.log = logs.append
-                with patch("shutil.which", return_value="/fake/bin/npm"), contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
                 return [(command, cwd) for command, cwd in calls if "ci" in command], logs
 
             ci, _ = run()
             target = home / ".pi/agent/packages/pi-render"
+            node = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=False).mise_node()
             self.assertEqual(len(ci), 1)
             command, cwd = ci[0]
             self.assertEqual(cwd, target)
-            self.assertEqual(command[2:], ["/fake/bin/npm", "ci", "--omit=dev", "--omit=peer", "--ignore-scripts",
+            # mise's node by resolved path: its own npm, its bin directory first on PATH (npm runs `node`).
+            self.assertTrue(command[1].startswith(f"PATH={node.parent}{os.pathsep}"), command)
+            self.assertEqual(command[2:], [str(node.parent / "npm"), "ci", "--omit=dev", "--omit=peer", "--ignore-scripts",
                                            "--no-audit", "--no-fund", "--before", cutoff])
             # The lockfile is synced beside package.json, so npm ci installs exactly it.
             self.assertEqual((target / "package-lock.json").read_bytes(), lockfile.read_bytes())
@@ -453,53 +443,6 @@ class PiBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(BootstrapError, "npm_before"):
                 run(missing)
 
-    def test_retired_npm_copy_is_removed_only_when_exact_and_unreferenced(self) -> None:
-        def run(settings: dict[str, Any], version: str | None, removes: bool = True) -> tuple[list[list[str]], list[str], Path]:
-            raw = tempfile.mkdtemp()
-            self.addCleanup(shutil.rmtree, raw, True)
-            home = Path(raw) / "home"
-            agent = home / ".pi/agent"
-            agent.mkdir(parents=True)
-            (agent / "settings.json").write_text(json.dumps(settings))
-            copy = agent / "npm/node_modules/old-pkg"
-            if version:
-                copy.mkdir(parents=True)
-                (copy / "package.json").write_text(json.dumps({"name": "old-pkg", "version": version}))
-            app = self.app(home)
-            calls: list[list[str]] = []
-            logs: list[str] = []
-
-            def fake(command: list[str], **kwargs: Any) -> RunResult:
-                calls.append(command)
-                if removes and "remove" in command:
-                    shutil.rmtree(copy)
-                # pi remove exits 1 once settings no longer list the package, after uninstalling it.
-                return RunResult(command, 1 if "remove" in command else 0)
-            app.runner.run = fake
-            app.runner.log = logs.append
-            with patch("shutil.which", return_value="/fake/pi"), patch.object(bootstrap_pi, "retired_settings", return_value=retired):
-                app.install_pi_extensions()
-            return [call for call in calls if "remove" in call], logs, copy
-
-        retired = pi_config.RetiredSettings(packages=("npm:old-pkg@1.0.0",))
-        removed, logs, copy = run({"packages": ["./packages/pi-render"]}, "1.0.0")
-        self.assertEqual(len(removed), 1)
-        self.assertEqual(removed[0][2:], ["/fake/pi", "remove", "npm:old-pkg@1.0.0"])
-        self.assertTrue(removed[0][1].startswith("PI_CODING_AGENT_DIR="))
-        self.assertFalse(copy.exists())
-        self.assertFalse([line for line in logs if line.startswith("Warning")])
-        # A copy pi remove leaves behind is reported, never an error.
-        removed, logs, copy = run({"packages": []}, "1.0.0", removes=False)
-        self.assertTrue(copy.exists())
-        self.assertTrue(any("stays inert" in line for line in logs), logs)
-        # A kept settings entry (the user's options), another version or no copy: nothing runs.
-        for settings, version in (({"packages": [{"source": "npm:old-pkg@1.0.0", "themes": []}]}, "1.0.0"),
-                                  ({"packages": ["npm:old-pkg"]}, "1.0.0"),
-                                  ({"packages": []}, "0.9.0"), ({"packages": []}, None)):
-            removed, logs, copy = run(settings, version)
-            self.assertEqual(removed, [], (settings, version))
-            self.assertEqual(copy.exists(), bool(version))
-
     def test_skipped_dependencies_sync_local_package_files_and_report_the_npm_step(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
@@ -518,112 +461,26 @@ class PiBootstrapTests(unittest.TestCase):
                               "src/chrome.ts", "src/diff.ts", "src/highlight.ts", "src/renderers.ts", "src/view.ts"})
             self.assertFalse((target / "node_modules").exists())
 
-    def test_models_that_left_the_plan_are_removed_on_sync(self) -> None:
-        retired = ("openai/gpt-6.1-sol", "openai/gpt-6-astra", "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash",
-                   "zai/glm-5.3-highspeed")
-        current = {"enabledModels": [*retired, "local/model"],
-                   "modelThinkingLevels": {**{model: "high" for model in retired}, "local/model": "low"}}
-        result = merge_settings(current, BASELINE)
-        for model in retired:
-            self.assertNotIn(model, result["enabledModels"])
-            self.assertNotIn(model, result["modelThinkingLevels"])
-        self.assertIn("local/model", result["enabledModels"])
-        self.assertIn("openai-codex/gpt-6-luna", result["enabledModels"])
-
     def test_curated_picker_drops_old_entries_and_adds_openrouter_ones(self) -> None:
-        # The dropped entries leave on sync (at any level), the OpenRouter additions arrive at high.
+        # The dropped entries left the baseline (an installed one stays until removed by hand, docs/cleanup.md); the
+        # OpenRouter additions arrive at high, and a local model keeps its entry and level.
         dropped = ("openai/gpt-5.6-terra", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5",
                    "anthropic/claude-fable-5", "openrouter/xiaomi/mimo-v2.6-flash", "openrouter/qwen/qwen3-coder-next")
         added = ("openrouter/openai/gpt-6.2-sol", "openrouter/anthropic/claude-opus-5.5",
                  "openrouter/anthropic/claude-haiku-5.5", "openrouter/google/gemini-4-neon",
                  "openrouter/google/gemini-3.8-flash")
-        self.assertTrue(set(dropped) <= set(pi_config.retired_settings().models))
-        current = {"enabledModels": [*dropped, "local/model"],
-                   "modelThinkingLevels": {**dict.fromkeys(dropped, "high"), "openrouter/qwen/qwen3-coder-next": "off",
-                                           "local/model": "low"}}
+        current = {"enabledModels": ["local/model"], "modelThinkingLevels": {"local/model": "low"}}
         result = merge_settings(current, BASELINE)
         for model in dropped:
             self.assertNotIn(model, BASELINE["enabledModels"])
             self.assertNotIn(model, result["enabledModels"])
-            self.assertNotIn(model, result["modelThinkingLevels"])
+        self.assertIn("local/model", result["enabledModels"])
+        self.assertIn("openai-codex/gpt-6-luna", result["enabledModels"])
         for model in added:
             self.assertIn(model, result["enabledModels"])
             self.assertEqual(result["modelThinkingLevels"][model], "high")
         self.assertEqual(result["modelThinkingLevels"]["local/model"], "low")
         self.assertEqual(merge_settings(result, BASELINE), result)
-
-    def test_retired_settings_drop_only_formerly_managed_entries(self) -> None:
-        declared = pi_config.retired_settings()
-        # The former RETIRED_MODELS live in installer/legacy/pi/retired-settings.toml, and the declared list never clashes.
-        self.assertTrue({"openai/gpt-6.1-sol", "openai/gpt-6-astra"} <= set(declared.models))
-        merge_settings({}, BASELINE, declared)
-        web = load_settings(REPO / "dotfiles/pi/.pi/agent/web-search.json")
-        pi_config.merge_web_access({}, web, declared)
-        retired = pi_config.RetiredSettings(
-            keys=((("oldKey",), ("former",)), (("changedKey",), ("former",))), models=("old/model",),
-            skills=("-~/old/skills",), packages=("npm:old-pkg@1.0.0", {"source": "./packages/old", "extensions": []},
-                                                 {"source": "./packages/old2", "extensions": []}),
-            web_search_keys=((("oldSearch",), ("x",)), (("keptSearch",), ("x",))))
-        current = {"oldKey": "former", "changedKey": "mine", "enabledModels": ["old/model", "local/model"],
-                   "modelThinkingLevels": {"old/model": "low", "local/model": "low"},
-                   "skills": ["-~/old/skills", "~/local/skills"],
-                   "packages": ["npm:old-pkg@1.0.0", {"source": "./packages/old", "extensions": []},
-                                {"source": "./packages/old2", "extensions": ["mine"]}, "npm:user@2"]}
-        result = merge_settings(current, BASELINE, retired)
-        self.assertNotIn("oldKey", result)
-        self.assertEqual(result["changedKey"], "mine")
-        self.assertNotIn("old/model", result["enabledModels"])
-        self.assertNotIn("old/model", result["modelThinkingLevels"])
-        self.assertEqual(result["modelThinkingLevels"]["local/model"], "low")
-        self.assertEqual(result["skills"], ["~/local/skills", *BASELINE["skills"]])
-        sources = [item if isinstance(item, str) else item["source"] for item in result["packages"]]
-        self.assertNotIn("npm:old-pkg@1.0.0", sources)
-        self.assertNotIn("./packages/old", sources)
-        # A changed entry (other options) and a user's own package stay.
-        self.assertIn({"source": "./packages/old2", "extensions": ["mine"]}, result["packages"])
-        self.assertIn("npm:user@2", sources)
-        self.assertEqual(merge_settings(result, BASELINE, retired), result)
-        searched = pi_config.merge_web_access({"oldSearch": "x", "keptSearch": "mine"}, web, retired)
-        self.assertNotIn("oldSearch", searched)
-        self.assertEqual(searched["keptSearch"], "mine")
-        # Nothing may be both managed and retired.
-        for clash in (pi_config.RetiredSettings(keys=((("defaultModel",), (BASELINE["defaultModel"],)),)),
-                      pi_config.RetiredSettings(models=(BASELINE["enabledModels"][0],)),
-                      pi_config.RetiredSettings(skills=(BASELINE["skills"][0],)),
-                      pi_config.RetiredSettings(packages=("npm:pi-web-access@0.47.0",))):
-            with self.assertRaisesRegex(ValueError, "both managed and retired"):
-                merge_settings(current, BASELINE, clash)
-        with self.assertRaisesRegex(ValueError, "both managed and retired"):
-            pi_config.merge_web_access({}, web, pi_config.RetiredSettings(web_search_keys=((("provider",), ("x",)),)))
-        with tempfile.TemporaryDirectory() as raw:
-            data = Path(raw) / "retired.toml"
-            lists = 'keys = []\nskills = []\nweb_search_keys = []\n'
-            for bad in ('keys = []\nmodels = []\nskills = []\npackages = []\nweb_search_keys = []\n',
-                        lists + 'models = [1]\npackages = []\nmodels_json = []\n',
-                        lists + 'models = []\npackages = [{extensions = []}]\nmodels_json = []\n',
-                        lists + 'models = []\npackages = []\nmodels_json = [{provider = "p", id = "m"}]\n',
-                        lists + 'models = []\npackages = []\nmodels_json = [{provider = "p", id = "m", values = []}]\n',
-                        lists + 'models = []\npackages = []\n'
-                        'models_json = [{provider = "p", id = "m", values = [{id = "other"}]}]\n'):
-                data.write_text(bad)
-                with self.assertRaises(ValueError):
-                    pi_config.retired_settings(data)
-            # Through a real sync (the bootstrap calls merge_settings(current, baseline)): the default list is read.
-            home = Path(raw) / "home"
-            root = home / ".pi/agent"; root.mkdir(parents=True)
-            (root / "settings.json").write_text(json.dumps({"oldKey": "former", "changedKey": "mine",
-                                                            "packages": ["npm:old-pkg@1.0.0", "npm:user@2"]}))
-            with patch.object(pi_config, "retired_settings", return_value=retired):
-                self.install(self.app(home))
-            installed = load_settings(root / "settings.json")
-            self.assertNotIn("oldKey", installed)
-            self.assertEqual(installed["changedKey"], "mine")
-            self.assertIn("npm:user@2", installed["packages"])
-            self.assertNotIn("npm:old-pkg@1.0.0", installed["packages"])
-            data.write_text(lists + 'models = []\npackages = []\n'
-                            'models_json = [{provider = "p", id = "m", values = [{id = "m", name = "M"}]}]\n')
-            self.assertEqual(pi_config.retired_settings(data).models_json,
-                             ({"provider": "p", "id": "m", "values": [{"id": "m", "name": "M"}]},))
 
     def test_a_local_provider_the_baseline_does_not_ship_survives_sync_with_its_own_key(self) -> None:
         # A machine-local provider (here a second OpenRouter key, as the baseline once shipped it) is the user's:
@@ -631,9 +488,6 @@ class PiBootstrapTests(unittest.TestCase):
         # never syncs its key; the entry's own apiKey reference loads it, only where that variable is set.
         for name in ("settings.json", "models.json"):
             self.assertNotIn("openrouter-alt", (REPO / "dotfiles/pi/.pi/agent" / name).read_text())
-        retired = pi_config.retired_settings()
-        self.assertFalse([model for model in retired.models if model.startswith("openrouter-alt/")])
-        self.assertFalse([entry for entry in retired.models_json if entry["provider"] == "openrouter-alt"])
         local_provider = {"name": "OpenRouter (local key)", "api": "openai-completions",
                           "baseUrl": "https://openrouter.ai/api/v1", "apiKey": "$OPENROUTER_ALT_API_KEY",
                           "models": [{"id": "google/gemini-4-neon", "name": "Gemini 4 Neon", "reasoning": True,
@@ -659,58 +513,6 @@ class PiBootstrapTests(unittest.TestCase):
                 self.assertIn(ref, settings["enabledModels"])
                 self.assertEqual(settings["modelThinkingLevels"][ref], "medium")
                 self.assertEqual(load_settings(agent / "auth.json")["openrouter-alt"], credential)
-
-    def test_retired_models_json_models_drop_only_while_unchanged(self) -> None:
-        baseline = load_settings(REPO / "dotfiles/pi/.pi/agent/models.json")
-        declared = pi_config.retired_settings()
-        pi_config.merge_models({}, baseline, declared)  # the declared list never clashes
-        former = {"id": "old/model", "name": "Old", "contextWindow": 1000, "cost": {"input": 0.1}}
-        older = {**former, "name": "Old (v1)"}
-        retired = pi_config.RetiredSettings(models_json=(
-            {"provider": "openrouter", "id": "old/model", "values": [former, older]},
-            {"provider": "openrouter", "id": "changed/model", "values": [{"id": "changed/model", "name": "C"}]},
-            {"provider": "openrouter", "id": "extended/model", "values": [{"id": "extended/model", "name": "E"}]},
-            {"provider": "gone", "id": "gone/model", "values": [{"id": "gone/model", "name": "G"}]},
-            {"provider": "absent", "id": "absent/model", "values": [{"id": "absent/model"}]}))
-        current = {"providers": {
-            "openrouter": {"apiKey": "opaque-local-credential", "models": [
-                former, {"id": "changed/model", "name": "Mine"}, {"id": "extended/model", "name": "E", "headers": {}},
-                {"id": "local/model"}]},
-            # A provider the baseline dropped: its retired model goes, the provider and its keys stay.
-            "gone": {"baseUrl": "https://example.invalid", "models": [{"id": "gone/model", "name": "G"}]}}}
-        result = pi_config.merge_models(current, baseline, retired)
-        ids = [model["id"] for model in result["providers"]["openrouter"]["models"]]
-        self.assertNotIn("old/model", ids)
-        # A locally changed or extended model and a user's own model stay.
-        self.assertIn({"id": "changed/model", "name": "Mine"}, result["providers"]["openrouter"]["models"])
-        self.assertIn({"id": "extended/model", "name": "E", "headers": {}}, result["providers"]["openrouter"]["models"])
-        self.assertIn("local/model", ids)
-        self.assertEqual(result["providers"]["openrouter"]["apiKey"], "opaque-local-credential")
-        self.assertEqual(result["providers"]["gone"], {"baseUrl": "https://example.invalid", "models": []})
-        self.assertNotIn("absent", result["providers"])
-        # Any formerly managed table matches; a number of another JSON type does not.
-        for installed, dropped in ((older, True), ({**former, "contextWindow": 1000.0}, False)):
-            got = pi_config.merge_models({"providers": {"openrouter": {"models": [installed]}}}, baseline, retired)
-            self.assertEqual(installed in got["providers"]["openrouter"]["models"], not dropped, installed)
-        self.assertEqual(pi_config.merge_models(result, baseline, retired), result)
-        # A model the baseline still manages cannot be retired.
-        managed = baseline["providers"]["openrouter"]["models"][0]
-        clash = pi_config.RetiredSettings(models_json=({"provider": "openrouter", "id": managed["id"],
-                                                        "values": [managed]},))
-        with self.assertRaisesRegex(ValueError, "both managed and retired"):
-            pi_config.merge_models({}, baseline, clash)
-        # Through a real sync (the bootstrap calls merge_models(current, baseline)): the default list is read.
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"
-            root = home / ".pi/agent"; root.mkdir(parents=True)
-            (root / "models.json").write_text(json.dumps(current))
-            with patch.object(pi_config, "retired_settings", return_value=retired):
-                self.install(self.app(home))
-            installed = load_settings(root / "models.json")
-            ids = [model["id"] for model in installed["providers"]["openrouter"]["models"]]
-            self.assertNotIn("old/model", ids)
-            self.assertIn("changed/model", ids)
-            self.assertEqual(installed["providers"]["gone"]["models"], [])
 
     def test_all_provider_choices_survive_sync_with_native_defaults_first(self) -> None:
         current = {"enabledModels": ["anthropic/*", "anthropic/claude-sonnet-5-5", "openrouter/x-ai/grok-4.7", "local/model"], "modelThinkingLevels": {"anthropic/claude-sonnet-5-5": "high", "openrouter/x-ai/grok-4.7": "high", "local/model": "low"}}
@@ -768,7 +570,6 @@ class PiBootstrapTests(unittest.TestCase):
                     self.install(self.app(home))
                 self.assertEqual(auth.read_bytes(), before)
             self.assertFalse(list(home.glob(".local/state/loomatic/backups/*/.pi/agent/auth.json*")))
-            self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     @unittest.skipUnless(shutil.which("zsh"), "zsh required for secrets file loading")
     def test_api_keys_reload_guarded_target_secrets_without_leaking_output(self) -> None:
@@ -801,31 +602,6 @@ class PiBootstrapTests(unittest.TestCase):
                 self.install(self.app(home))
             self.assertEqual(outside.read_text(), '{}')
             self.assertTrue(auth.is_symlink())
-
-    def test_api_auth_failure_rolls_back_new_and_existing_credentials(self) -> None:
-        for existing in (False, True):
-            with self.subTest(existing=existing), tempfile.TemporaryDirectory() as raw, patch.dict("os.environ", {"ANTHROPIC_API_KEY": "fixture-new"}):
-                home = Path(raw) / "home"
-                auth = home / ".pi/agent/auth.json"
-                if existing:
-                    auth.parent.mkdir(parents=True)
-                    auth.write_text('{"anthropic":{"type":"api_key","key":"fixture-old"}}'); auth.chmod(0o600)
-                    before = auth.read_bytes()
-                app = self.app(home)
-                sync = app.sync_component
-                def fail(name: str) -> None:
-                    if name == "git":
-                        raise OSError("injected after auth sync")
-                    sync(name)
-                app.sync_component = fail
-                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                    app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-                if existing:
-                    self.assertEqual(auth.read_bytes(), before)
-                    self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
-                else:
-                    self.assertFalse(auth.exists())
-                self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
 
     def test_skill_exclusions_merge_with_local_entries(self) -> None:
         managed = ["-~/.agents/skills/use-railway", "-~/.pi/agent/skills/use-railway"]
@@ -904,59 +680,47 @@ class PiBootstrapTests(unittest.TestCase):
                 if path.is_file():
                     self.assertEqual(path.read_bytes(), b"opaque-user-state")
 
-    def test_repo_backed_package_symlinks_obey_allowlist_and_rollback(self) -> None:
+    def test_repo_backed_package_symlinks_obey_allowlist(self) -> None:
         for relative in (".pi", ".pi/agent", ".pi/agent/packages", ".pi/agent/packages/pi-engram-memory",
                          ".pi/agent/packages/pi-engram-memory/cli"):
-            for failing in (False, True):
-                with self.subTest(relative=relative, failing=failing), tempfile.TemporaryDirectory() as raw:
-                    repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
-                    shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
-                    shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-                    shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
-                    shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
-                    shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
-                    shutil.copytree(REPO / "skills", repo / "skills")
-                    shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
-                    packages = repo / "dotfiles/pi/.pi/agent/packages"
-                    for name in ("pi-engram-memory",):
-                        for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
-                            path = packages / name / extra
-                            path.parent.mkdir(parents=True, exist_ok=True)
-                            path.write_bytes(b"unlisted checkout content")
-                    unrelated = packages / "unrelated/local-note"
-                    unrelated.parent.mkdir(parents=True)
-                    unrelated.write_text("unrelated package")
-                    link = home / relative
-                    link.parent.mkdir(parents=True)
-                    link.symlink_to(repo / "dotfiles/pi" / relative, target_is_directory=True)
-                    before = {str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}
-                    app = self.app(home, repo=repo)
-                    if failing:
-                        shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
-                        shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
-                        sync = app.sync_component
-                        def fail(name: str) -> None:
-                            if name == "git":
-                                raise OSError("injected after package link materialization")
-                            sync(name)
-                        app.sync_component = fail
-                        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                            app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-                        self.assertTrue(link.is_symlink())
-                    else:
-                        self.install(app)
-                        self.assertFalse(link.is_symlink())
-                        for name in ("pi-engram-memory",):
-                            target = home / ".pi/agent/packages" / name
-                            self.assertTrue((target / "package.json").is_file())
-                            self.assertFalse((target / "node_modules").exists())
-                            self.assertFalse((target / "cli/__pycache__").exists())
-                            self.assertFalse((target / ".npmrc").exists())
-                        if relative in (".pi", ".pi/agent", ".pi/agent/packages"):
-                            self.assertEqual((home / ".pi/agent/packages/unrelated/local-note").read_text(), "unrelated package")
-                    self.assertEqual({str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}, before)
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as raw:
+                repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
+                shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
+                shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
+                shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
+                shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
+                shutil.copytree(REPO / "skills", repo / "skills")
+                shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
+                packages = repo / "dotfiles/pi/.pi/agent/packages"
+                for name in ("pi-engram-memory",):
+                    for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
+                        path = packages / name / extra
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(b"unlisted checkout content")
+                unrelated = packages / "unrelated/local-note"
+                unrelated.parent.mkdir(parents=True)
+                unrelated.write_text("unrelated package")
+                link = home / relative
+                link.parent.mkdir(parents=True)
+                link.symlink_to(repo / "dotfiles/pi" / relative, target_is_directory=True)
+                before = {str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}
+                app = self.app(home, repo=repo)
+                self.install(app)
+                self.assertFalse(link.is_symlink())
+                for name in ("pi-engram-memory",):
+                    target = home / ".pi/agent/packages" / name
+                    self.assertTrue((target / "package.json").is_file())
+                    self.assertFalse((target / "node_modules").exists())
+                    self.assertFalse((target / "cli/__pycache__").exists())
+                    self.assertFalse((target / ".npmrc").exists())
+                if relative in (".pi", ".pi/agent", ".pi/agent/packages"):
+                    self.assertEqual((home / ".pi/agent/packages/unrelated/local-note").read_text(), "unrelated package")
+                self.assertEqual({str(p): p.read_bytes() for p in packages.rglob("*") if p.is_file()}, before)
 
-    def test_repo_backed_skills_symlink_rollback_preserves_checkout(self) -> None:
+    def test_repo_backed_skills_symlink_is_materialized_without_touching_the_checkout(self) -> None:
+        # A legacy ~/.pi/agent/skills linked into the checkout becomes a real directory of the selected skills;
+        # the sync never writes or deletes through the link into the checkout's skills.
         with tempfile.TemporaryDirectory() as raw:
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
@@ -966,22 +730,16 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
-            shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
-            shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
+            (repo / "skills/checkout-only-note").write_text("not a skill")
             link = home / ".pi/agent/skills"
             link.parent.mkdir(parents=True)
             link.symlink_to(repo / "skills", target_is_directory=True)
             before = {str(p): p.read_bytes() for p in (repo / "skills").rglob("*") if p.is_file()}
-            app = self.app(home, repo=repo)
-            sync = app.sync_component
-            def fail_before_pi(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected before pi materialization")
-                sync(name)
-            app.sync_component = fail_before_pi
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                app.apply_install(components=["git", "pi"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            self.assertTrue(link.is_symlink())
+            self.install(self.app(home, repo=repo))
+            self.assertFalse(link.is_symlink())
+            self.assertTrue(link.is_dir())
+            self.assertEqual((link / "implementation/SKILL.md").read_bytes(),
+                             (repo / "skills/implementation/SKILL.md").read_bytes())
             self.assertEqual({str(p): p.read_bytes() for p in (repo / "skills").rglob("*") if p.is_file()}, before)
 
     def test_foreign_local_package_symlink_fails_before_sync(self) -> None:
@@ -997,69 +755,6 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertTrue(cli.is_symlink())
             self.assertEqual(outside.read_text(), "private local source")
             self.assertFalse((home / ".pi/agent/settings.json").exists())
-
-    def test_local_package_sources_are_rolled_back_on_later_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw) / "home"
-            package = home / ".pi/agent/packages/pi-subagent-policy"
-            package.mkdir(parents=True)
-            (package / "index.ts").write_text("local modified source")
-            (package / "local-note").write_text("preserve this")
-            app = self.app(home)
-            sync = app.sync_component
-            def fail(name: str) -> None:
-                if name == "git":
-                    raise OSError("injected after local package sync")
-                sync(name)
-            app.sync_component = fail
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            self.assertEqual((package / "index.ts").read_text(), "local modified source")
-            self.assertEqual((package / "local-note").read_text(), "preserve this")
-            self.assertFalse((package / "policy.ts").exists())
-            self.assertFalse((home / ".pi/agent/packages/pi-engram-memory/cli/engram_memory.py").exists())
-
-    def test_retirement_fingerprint_preservation_and_rollback(self) -> None:
-        for modified, failing in ((False, False), (True, False), (False, True)):
-            with self.subTest(modified=modified, failing=failing), tempfile.TemporaryDirectory() as raw:
-                repo, home = Path(raw) / "repo", Path(raw) / "home"
-                shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
-                shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-                shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
-                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
-                shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
-                shutil.copytree(REPO / "skills", repo / "skills")
-                shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
-                old = home / ".pi/agent/packages/former-package"
-                old.mkdir(parents=True); (old / "index.ts").write_bytes(b"owned fixture")
-                manifest = {"pi": {"~/.pi/agent/packages/former-package": {"index.ts": hashlib.sha256(b"owned fixture").hexdigest()}}}
-                (repo / "installer/legacy").mkdir(parents=True)
-                (repo / "installer/legacy/retired-paths.json").write_text(json.dumps(manifest))
-                if modified:
-                    (old / "custom").write_text("unknown local work")
-                app = self.app(home, repo=repo)
-                if failing:
-                    shutil.copytree(REPO / "dotfiles/git", repo / "dotfiles/git")
-                    shutil.copytree(REPO / "tools/mux/bin", repo / "tools/mux/bin")  # git-ff-default (#174)
-                    original = app.sync_component
-                    def fail(name: str) -> None:
-                        if name == "git":
-                            raise OSError("injected after retirement")
-                        original(name)
-                    app.sync_component = fail
-                    with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(OSError):
-                        app.apply_install(components=["pi", "git"], dependencies=[], skip_dependency_install=True, deps_only=False)
-                    self.assertEqual((old / "index.ts").read_bytes(), b"owned fixture")
-                    self.assertFalse(list(home.glob(".bootstrap-config-journal-*")))
-                else:
-                    self.install(app)
-                    self.assertEqual(old.exists(), modified)
-                    if modified:
-                        self.assertEqual((old / "custom").read_text(), "unknown local work")
-                    else:
-                        backups = list(app.backup_dir.glob(".pi/agent/packages/former-package*"))
-                        self.assertEqual(len(backups), 1)
-                        self.assertEqual((backups[0] / "index.ts").read_bytes(), b"owned fixture")
 
     def test_pi_sources_are_independent_of_codex(self) -> None:
         forbidden = ("codex/.codex", "~/.codex", "$HOME/.codex", "CODEX_HOME", "references/shared", "shared_references")
@@ -1108,12 +803,12 @@ class PiBootstrapTests(unittest.TestCase):
             for source, _, _ in source_roots(REPO, Path(raw)):
                 self.assertFalse(source.resolve().is_relative_to(resources.resolve()), source)
 
-    def test_worktrunk_archives_and_profile_whitelist(self) -> None:
-        installer = MANIFEST["dependencies"]["worktrunk"]["installers"]["default"]
-        self.assertEqual(installer["version"], "0.84.0")
-        self.assertEqual(set(installer["urls"]), {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"})
-        self.assertEqual(set(installer["sha256"]), set(installer["urls"].values()))
-        self.assertTrue(all(len(value) == 64 for value in installer["sha256"].values()))
+    def test_worktrunk_pin_and_profile_whitelist(self) -> None:
+        # Worktrunk is installer/mise.toml's key with Pi (#171, 8d); its locked archives and their sha256 per platform
+        # are test_package_lists.py's (MISE_URLS, FORMER_SHA256).
+        self.assertEqual(tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"].get("aqua:max-sixty/worktrunk"),
+                         "0.84.0")
+        self.assertIn("aqua:max-sixty/worktrunk", MANIFEST["components"]["pi"]["packages"]["mise"])
         with tempfile.TemporaryDirectory() as raw:
             roots = source_roots(REPO, Path(raw))
         self.assertFalse(any("subagent" in str(source) for source, _, _ in roots))
@@ -1121,220 +816,61 @@ class PiBootstrapTests(unittest.TestCase):
         self.assertFalse((REPO / "dotfiles/pi/.pi/agent/pi-subagent/config.json").exists())
 
     def test_shell_tools_check_accepts_the_floor_or_newer(self) -> None:
-        from check_agent_shell_tools import accepted_version
-        semgrep = MANIFEST["dependencies"]["semgrep"]
-        minimum = semgrep["minimum_version"]
-        major, minor, patch = (int(part) for part in minimum.split("."))
-        self.assertEqual(accepted_version("semgrep", semgrep, f"{minimum}\n"), minimum)
-        self.assertEqual(accepted_version("semgrep", semgrep, f"{major}.{minor + 1}.0"), f"{major}.{minor + 1}.0")
-        self.assertIsNone(accepted_version("semgrep", semgrep, f"{major}.{minor - 1}.{patch}"))
-        self.assertIsNone(accepted_version("semgrep", semgrep, "not semgrep"))
-        # Homebrew-owned agent-shell tools accept their floor or newer, in their own output format.
+        # check_agent_shell_tools keeps the floors the former manifest dependencies had (#171, 8a: the agent-shell
+        # component's package lists install the tools now); on Linux the pinned mise keys sit exactly at them.
+        from check_agent_shell_tools import TOOLS, accepted_version
+        floors = {"uv": "0.13.9", "yq": "4.54.3", "shellcheck": "0.11.0", "shfmt": "3.14.1", "actionlint": "1.7.12",
+                  "ast-grep": "0.51.3", "glab": "1.131.0", "semgrep": "1.186.0"}
+        self.assertEqual({name: config["minimum_version"] for name, config in TOOLS.items()}, floors)
+        mise = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
+        for name, key in (("uv", "aqua:astral-sh/uv"), ("yq", "aqua:mikefarah/yq"), ("ast-grep", "github:ast-grep/ast-grep"),
+                          ("glab", "aqua:gitlab.com/gitlab-org/cli")):
+            self.assertEqual(mise[key]["version"], floors[name], key)
+        uv_tools = tomllib.loads((REPO / "installer/uv-tools.toml").read_text())["tools"]
+        self.assertEqual(uv_tools["semgrep"]["package"], f"semgrep=={floors['semgrep']}")
+        # Each tool accepts its floor or newer, in its own output format (Homebrew's, the distro's, the release's).
         outputs = {"uv": "uv {} (Homebrew 2026-10-20)", "yq": "yq (https://github.com/mikefarah/yq/) version v{}",
                    "shellcheck": "ShellCheck - shell script analysis tool\nversion: {}\nlicense: GPLv3",
                    "shfmt": "{}", "actionlint": "{}\ninstalled by building from source", "ast-grep": "ast-grep {}",
-                   "glab": "glab {} (89d0008af)"}
-        self.assertEqual(set(outputs), set(MANIFEST["aliases"]["dependencies"]["agent-shell"]))
+                   "glab": "glab {} (89d0008af)", "semgrep": "{}\n"}
+        self.assertEqual(set(outputs), set(TOOLS))
         for name, template in outputs.items():
-            config = MANIFEST["dependencies"][name]
+            config = TOOLS[name]
             major, minor, patch = (int(part) for part in config["minimum_version"].split("."))
             self.assertEqual(accepted_version(name, config, template.format(config["minimum_version"])), config["minimum_version"], name)
             self.assertEqual(accepted_version(name, config, template.format(f"{major}.{minor + 1}.0")), f"{major}.{minor + 1}.0", name)
             older = f"{major}.{minor}.{patch - 1}" if patch else f"{major}.{minor - 1}.0" if minor else f"{major - 1}.0.0"
             self.assertIsNone(accepted_version(name, config, template.format(older)), name)
-        self.assertEqual(accepted_version("shfmt", MANIFEST["dependencies"]["shfmt"], "v3.14.1"), "3.14.1")
-
-    def test_semgrep_version_probe_skips_the_update_check_and_reads_the_version_line(self) -> None:
-        # semgrep 1.186.0 --version, as seen live: the version on stdout, then (from a network check) an update
-        # notice on stderr. The probe turns the check and metrics off, and still accepts the notice's shape.
-        config = MANIFEST["dependencies"]["semgrep"]
-        self.assertEqual(config["version_command"], ["env", "SEMGREP_ENABLE_VERSION_CHECK=0",
-                                                     "SEMGREP_SEND_METRICS=off", "semgrep", "--version"])
-        notice = "\\nA new version of Semgrep is available. See https://semgrep.dev/docs/upgrading\\n"
+        self.assertEqual(accepted_version("shfmt", TOOLS["shfmt"], "v3.14.1"), "3.14.1")
+        self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "not semgrep"))
+        # Semgrep's probe turns its network update check and metrics off, and reads the version line even when an
+        # update notice follows it.
+        self.assertEqual(TOOLS["semgrep"]["version_command"], ["env", "SEMGREP_ENABLE_VERSION_CHECK=0",
+                                                               "SEMGREP_SEND_METRICS=off", "semgrep", "--version"])
+        notice = "\nA new version of Semgrep is available. See https://semgrep.dev/docs/upgrading\n"
+        self.assertEqual(accepted_version("semgrep", TOOLS["semgrep"], "1.186.0\n" + notice), "1.186.0")
+        self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "1.185.0\n" + notice))
+        self.assertIsNone(accepted_version("semgrep", TOOLS["semgrep"], "semgrep 1.186.0.1\n"))
+    def test_pi_waits_for_its_pending_package_step_and_needs_mises_node(self) -> None:
+        # Pi on mise's node (#171, 8a): while Pi's package step is pending (mise missing on Linux), its extensions and
+        # its local packages' npm ci wait for the rerun; with Pi installed but no node at its resolved path, the
+        # install stops naming the explicit install instead of running another Node.
         with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            seen = home / "seen"
-            semgrep = home / "bin/semgrep"
-            semgrep.parent.mkdir()
-            for always_notice in (True, False):
-                checks = "true" if always_notice else '[ "$SEMGREP_ENABLE_VERSION_CHECK" != 0 ]'
-                semgrep.write_text(
-                    "#!/bin/sh\n"
-                    f"echo \"$SEMGREP_ENABLE_VERSION_CHECK $SEMGREP_SEND_METRICS\" > '{seen}'\n"
-                    "printf '1.186.0\\n'\n"
-                    f"if {checks}; then\n"
-                    f"  printf '{notice}' >&2\nfi\n")
-                semgrep.chmod(0o755)
-                app = self.app(home)
-                with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertTrue(app.dependency_command_check_passes(
-                        {**config, "_resolved_detect_command": str(semgrep)}), always_notice)
-                self.assertEqual(seen.read_text(), "0 off\n")
-        self.assertIsNone(re.search(config["version_regex"], "1.185.0\n" + notice))
-        self.assertIsNone(re.search(config["version_regex"], "semgrep 1.186.0.1\n"))
-
-    def test_homebrew_retires_a_shadowing_pinned_link(self) -> None:
-        def executable(path: Path, version: str) -> None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"#!/bin/sh\necho 'glab {version} (fixture)'\n"); path.chmod(0o755)
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            app = self.app(home)
-            config = MANIFEST["dependencies"]["glab"]
-            pinned = home / ".local/share/glab/1.131.0/bin/glab"
-            executable(pinned, "1.131.0")
-            link = home / ".local/bin/glab"; link.parent.mkdir(parents=True)
-            link.symlink_to(pinned)
-            brew_bin, other_bin = home / "brew/bin", home / "other/bin"
-            executable(brew_bin / "brew", "0")
-            executable(other_bin / "glab", "9.9.9")
-            calls = []
-            app.select_dependency_installer = lambda config: ("brew", config["installers"]["brew"])
-            path = os.pathsep.join([str(home / ".local/bin"), str(other_bin), str(brew_bin)])
-            with patch.dict("os.environ", {"PATH": path}), contextlib.redirect_stdout(io.StringIO()):
-                # Another glab on PATH is not Homebrew's: install, and keep the link while brew provides none.
-                app.run_dependency_installer = lambda *args: calls.append("noop")
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertTrue(link.is_symlink())
-                # A Homebrew copy below the floor does not replace a working pinned one.
-                app.run_dependency_installer = lambda *args: (calls.append("old"), executable(brew_bin / "glab", "1.0.0"))
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertTrue(link.is_symlink())
-                app.run_dependency_installer = lambda *args: (calls.append("brew"), executable(brew_bin / "glab", "1.131.0"))
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertFalse(link.exists() or link.is_symlink())
-                self.assertTrue(pinned.exists())
-                self.assertEqual(calls, ["noop", "old", "brew"])
-                # Unmanaged, edited or traversing links and archive-only platforms are left alone.
-                for destination in (brew_bin / "glab", home / ".local/share/glab/../custom/bin/glab",
-                                    home / ".local/share/glab/1.131.0/other/glab"):
-                    link.symlink_to(destination)
-                    app.retire_shadowing_archive_link("glab", config)
-                    self.assertTrue(link.is_symlink(), destination)
-                    link.unlink()
-                link.symlink_to(pinned)
-                app.select_dependency_installer = lambda config: ("default", config["installers"]["default"])
-                app.retire_shadowing_archive_link("glab", config)
-                self.assertTrue(link.is_symlink())
-            self.assertEqual(calls, ["noop", "old", "brew"])
-
-    def test_raw_binary_release_installs_and_links_the_executable(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            app = self.app(home)
-            install = dict(url="https://example.invalid/shfmt_v3_darwin_arm64", name="shfmt", version="3.14.1",
-                           binary_path="shfmt", command="shfmt", ignore_detected_command=True, raw_binary=True)
-            app.manifest_digest_for_url = lambda url: "0" * 64
-            with patch("bootstrap_downloads.fetch", return_value=b"#!/bin/sh\necho v3.14.1\n") as fetch, \
-                    patch("bootstrap_downloads.extract_archive", side_effect=AssertionError("raw binary was unpacked")), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                app.install_archive_release(**install)
-                app.install_archive_release(**install)
-            fetch.assert_called_once()
-            binary = home / ".local/share/shfmt/3.14.1/shfmt"
-            self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho v3.14.1\n")
-            self.assertTrue(os.access(binary, os.X_OK))
-            self.assertEqual((home / ".local/bin/shfmt").resolve(), binary)
-            with patch("bootstrap_downloads.fetch", return_value=b"x"), contextlib.redirect_stdout(io.StringIO()):
-                with self.assertRaises(BootstrapError):
-                    app.install_archive_release(**{**install, "version": "9.9.9", "binary_path": "../escape"})
-            self.assertFalse((home / ".local/share/shfmt/escape").exists())
-
-    def test_shell_cli_pins_platform_dispatch_and_optional_semgrep(self) -> None:
-        from bootstrap_manifest import validate_manifest
-        from copy import deepcopy
-        self.assertEqual(validate_manifest(MANIFEST), [])
-        tools = MANIFEST["aliases"]["dependencies"]["agent-shell"]
-        self.assertEqual(tools, ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab"])
-        for defaults in MANIFEST["defaults"]["dependencies"].values():
-            self.assertNotIn("semgrep", defaults)
-        self.assertFalse(any("semgrep" in names for names in MANIFEST["aliases"]["dependencies"].values()))
-        with tempfile.TemporaryDirectory() as raw:
-            app = self.app(Path(raw))
-            for name in tools:
-                config = MANIFEST["dependencies"][name]
-                installer = config["installers"]["default"]
-                self.assertEqual(set(installer["urls"]), {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"})
-                self.assertEqual(set(installer["sha256"]), set(installer["urls"].values()))
-                self.assertEqual(installer["version"], config["minimum_version"])
-                self.assertEqual(config["detect_commands"], [name])
-                self.assertEqual(config["installers"]["brew"], {"method": "package", "package": name})
-                for host in installer["urls"]:
-                    calls = []
-                    app.install_archive_release = lambda **kwargs: calls.append(kwargs)
-                    app.download_url_for_host = lambda config, host=host: config["urls"][host]
-                    app.value_for_host = lambda values, *, description, host=host: values[host]
-                    app.run_dependency_installer(name, "default", installer)
-                    self.assertEqual(calls[0]["binary_path"], installer["binary_paths"][host])
-                    self.assertEqual(calls[0]["url"], installer["urls"][host])
-                    self.assertEqual(calls[0]["command"], name)
-                    self.assertTrue(calls[0]["ignore_detected_command"])
-                    self.assertEqual(calls[0]["raw_binary"], name == "shfmt")
-            semgrep = MANIFEST["dependencies"]["semgrep"]
-            self.assertEqual(semgrep["requires"], ["uv"])
-            self.assertEqual(semgrep["installers"]["default"]["package"], "semgrep==1.186.0")
-            calls = []
-            app.runner.run = lambda command, **kwargs: calls.append(command)
-            with patch("shutil.which", return_value="/fixture/uv"):
-                app.run_dependency_installer("semgrep", "default", semgrep["installers"]["default"])
-            self.assertEqual(calls[0], ["env", f"UV_TOOL_BIN_DIR={app.home / '.local/bin'}", f"UV_TOOL_DIR={app.home / '.local/share/uv/tools'}", "/fixture/uv", "tool", "install", "--force", "--no-progress", "--python", "3.13", "semgrep==1.186.0"])
-        for field, value in (("package", "semgrep"), ("python", "latest")):
-            invalid = deepcopy(MANIFEST)
-            invalid["dependencies"]["semgrep"]["installers"]["default"][field] = value
-            self.assertTrue(validate_manifest(invalid))
-        invalid = deepcopy(MANIFEST)
-        invalid["dependencies"]["semgrep"]["requires"] = []
-        self.assertTrue(validate_manifest(invalid))
-
-    def test_pi_dependency_requires_node_24_or_managed_shim(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw)
-            cli = home / ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-            cli.parent.mkdir(parents=True); cli.write_text("#!/usr/bin/env node\n")
-            shim = home / ".local/bin/pi"; shim.parent.mkdir(parents=True)
-            shim.symlink_to(cli)  # npm's own link into the managed package
-            app = self.app(home)
-            def run(command: list[str], **kwargs):
-                output = "v26.11.1" if command[0] == "/managed/node" else "v22.19.0" if command[-1] == "--version" and command[0] == "/shell/node" else "1.9.1"
-                return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
-            app.runner.run = run
-            # Without a node_version pin, any Node >= 24 in the shim qualifies (the pinned case is in test_bootstrap_npm_prefix).
-            config = {key: value for key, value in MANIFEST["dependencies"]["pi-coding-agent"].items() if key != "node_version"}
-            with patch("shutil.which", side_effect=lambda name: "/shell/node" if name == "node" else "/fake/pi"):
-                self.assertFalse(app.is_dependency_present("pi-coding-agent", config))  # the PATH Node is too old
-                shim.unlink()
-                # The shim's header names its owner: loomatic is ours, the name before the rename no longer is.
-                for owner, ours in (("loomatic", True), ("dotfiles", False)):
-                    shim.write_text(f'#!/usr/bin/env bash\n# Managed Pi CLI shim by {owner} bootstrap.\nexec /managed/node {cli} "$@"\n')
-                    app.invalidate_dependency_probe("pi-coding-agent")
-                    self.assertEqual(app.is_dependency_present("pi-coding-agent", config), ours, owner)
-                # A shim onto a Pi outside the managed package (an nvm global) is not the managed copy.
-                shim.write_text('#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec /managed/node /managed/pi "$@"\n')
-                app.invalidate_dependency_probe("pi-coding-agent")
-                self.assertFalse(app.is_dependency_present("pi-coding-agent", config))
-
-
-    def test_pi_dependency_is_exactly_the_pin(self) -> None:
-        config = {key: value for key, value in MANIFEST["dependencies"]["pi-coding-agent"].items() if key != "node_version"}
-        self.assertEqual(config["pinned_version"], "1.9.1")
-        self.assertTrue(config["managed_only"])
-        self.assertEqual(config["installers"]["default"]["package"], "@earendil-works/pi-coding-agent@1.9.1")
-        for reported, managed, exact in (("1.9.1", True, True), ("1.9.1", False, False), ("1.9.0", True, False), ("1.8.0", True, False),
-                                         ("1.6.1", True, False), ("1.5.9", True, False), ("1.7.0", True, False)):
-            with self.subTest(reported=reported, managed=managed), tempfile.TemporaryDirectory() as raw:
-                app = self.app(Path(raw))
-                if managed:
-                    cli = app.home / ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-                    cli.parent.mkdir(parents=True); cli.write_text("#!/usr/bin/env node\n")
-                    (app.home / ".local/bin").mkdir(parents=True)
-                    # The managed Pi is the Node-pinning shim, not npm's bare link.
-                    (app.home / ".local/bin/pi").write_text(
-                        f'#!/usr/bin/env bash\n# Managed Pi CLI shim by loomatic bootstrap.\nexec /shell/node {cli} "$@"\n')
-                app.runner.run = lambda command, **kwargs: subprocess.CompletedProcess(
-                    command, 0, stdout="v24.11.0" if command[-1] == "--version" and command[0] == "/shell/node" else f"{reported}\n", stderr="")
-                # The Homebrew formula's pi at the same version never satisfies the pin.
-                with patch("shutil.which", side_effect=lambda name: "/shell/node" if name == "node" else "/opt/homebrew/bin/pi"):
-                    self.assertEqual(app.is_dependency_present("pi-coding-agent", config), exact)
+            app = self.app(Path(raw) / "home")
+            calls: list[list[str]] = []
+            logs: list[str] = []
+            app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
+            app.runner.log = logs.append
+            app.pending_components = ["pi"]
+            app.install_pi_extensions()
+            self.assertEqual(calls, [])
+            self.assertTrue(any("Pi waits on the pending packages" in line for line in logs), logs)
+            app.pending_components = []
+            (app.home / ".local/bin").mkdir(parents=True)
+            (app.home / ".local/bin/pi").write_text("#!/bin/sh\n")
+            with self.assertRaisesRegex(BootstrapError, "Pi's Node is missing at .*installs/node/24.24.0/bin/node"):
+                app.install_pi_extensions()
+            self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

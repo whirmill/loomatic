@@ -3,26 +3,22 @@
 
 The settings merge also owns hook groups: the root notifier's (notify_hooks: PreToolUse on AskUserQuestion,
 Notification on permission prompts), which forward a root session's question to ntfy when `mux notify on`
-(docs/notify.md) and do nothing in a lane; a retired hook script's managed group goes
-(harness_config.RETIRED_HOOK_SCRIPTS: the foreground advice, #159, and the lane authority guard, #167). Sync also drops the settings keys and permission
-rules the baseline no longer manages (installer/legacy/claude/retired-settings.toml), each only while it holds
-a formerly managed value.
+(docs/notify.md) and do nothing in a lane. A key, rule or hook group the baseline no longer manages stays until you
+remove it (docs/cleanup.md).
 """
 from __future__ import annotations
 
 import copy
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import billing_config
 from render_contracts import INSTALLED, installed_contract
 import skill_selection
-from harness_config import (NOTIFIER, RETIRED_HOOK_SCRIPTS, RetiredKeys, Write, drop_hook_matching,
-                            drop_retired_entries, drop_retired_keys, json_write, load_retired, managed_commands,
-                            merge_hooks, notify_hooks, pending, read_settings, safe_target)
+from harness_config import (NOTIFIER, Write, drop_hook_matching, json_write, managed_commands, merge_hooks,
+                            notify_hooks, pending, read_settings, safe_target)
 
 
 def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[Path, Path]]:
@@ -42,48 +38,14 @@ def paths(repo: Path, home: Path) -> list[Path]:
     return [target for _, target in source_files(repo, home)] + [home / ".claude/settings.json"]
 
 
-RETIRED_SETTINGS = "installer/legacy/claude/retired-settings.toml"
-
-
-@dataclass(frozen=True)
-class RetiredSettings:
-    """Settings the baseline once managed: key paths with every formerly managed value, and permission rules."""
-    keys: RetiredKeys = ()
-    allow: frozenset[str] = frozenset()
-    deny: frozenset[str] = frozenset()
-
-
-def retired_settings(path: Path) -> RetiredSettings:
-    """Read installer/legacy/claude/retired-settings.toml: `keys` ([[keys]] path + values), `allow` and `deny` rule lists."""
-    data = load_retired(path, ("keys",), ("allow", "deny"), label="Claude")
-    for field in ("allow", "deny"):
-        if any(not isinstance(rule, str) for rule in data[field]):
-            raise ValueError(f"Retired Claude permissions.{field} must be a string array")
-    return RetiredSettings(data["keys"], frozenset(data["allow"]), frozenset(data["deny"]))
-
-
-def drop_retired(settings: dict[str, Any], baseline: dict[str, Any], retired: RetiredSettings) -> None:
-    """Remove retired keys holding a formerly managed value and retired rules, in place; prune emptied objects."""
-    permissions = settings.get("permissions")
-    managed_permissions = baseline.get("permissions") if isinstance(baseline.get("permissions"), dict) else {}
-    for field, rules in (("allow", retired.allow), ("deny", retired.deny)):
-        installed = permissions.get(field) if isinstance(permissions, dict) else None
-        kept = drop_retired_entries(installed if isinstance(installed, list) else [], sorted(rules),
-                                    managed_permissions.get(field, []), label=f"Claude permissions.{field}")
-        if isinstance(installed, list):
-            permissions[field] = kept
-    drop_retired_keys(settings, baseline, retired.keys, label="Claude")
-
-
 # Root-only orchestration and Engram: the baseline's values reasserted after a billing override (merge_settings).
 ROOT_ONLY_DENY = "Agent"
 ROOT_ONLY_LEAVES = ("autoMemoryEnabled",)
 
 
 def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
-                   retired: RetiredSettings = RetiredSettings(),
                    billing: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Own baseline leaves only; preserve unrelated permissions, hooks and plugins; drop retired settings. Then the
+    """Own baseline leaves only; preserve unrelated permissions, hooks and plugins. Then the
     machine's billing override (billing_config: its [claude] leaves, checked) over the baseline, and last the
     baseline's root-only values again (the Agent denial, native memories off), which no override changes."""
     if current.get("apiKeyHelper"):
@@ -116,7 +78,6 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     merge(result, baseline)
     for field, rules in unions.items():
         result["permissions"][field] = rules
-    drop_retired(result, baseline, retired)
     if billing:
         billing_config.apply_claude(result, billing)
     for key in ROOT_ONLY_LEAVES:
@@ -140,17 +101,15 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
         raise ValueError("CLAUDE_CONFIG_DIR differs from --home/.claude; select the intended home or unset it before sync")
     pairs = source_files(repo, home, optional)
     settings = home / ".claude/settings.json"
-    # Validate every destination and all settings before the first write/journal.
+    # Validate every destination and all settings before the first write.
     for target in [*(target for _, target in pairs), settings]:
         safe_target(target, home)
     current = read_settings(settings)
     merged = merge_settings(current, read_settings(repo / "dotfiles/claude/.claude/settings.json"),
-                            retired_settings(repo / RETIRED_SETTINGS),
-                            billing_config.load_overrides(home).get("claude"))
+                            billing=billing_config.load_overrides(home).get("claude"))
     notify = notify_hooks(home)
-    # Every earlier sync's form of the notifier goes (replaced, never doubled), and every retired script's group.
-    kept = drop_hook_matching(merged.get("hooks"), home / NOTIFIER,
-                              *(home / script for script in RETIRED_HOOK_SCRIPTS), home=home,
+    # Every earlier sync's form of the notifier goes (replaced, never doubled).
+    kept = drop_hook_matching(merged.get("hooks"), home / NOTIFIER, home=home,
                               keep=managed_commands(notify), label="~/.claude/settings.json hooks")
     merged["hooks"] = merge_hooks(kept, notify, "Claude")
     desired = []

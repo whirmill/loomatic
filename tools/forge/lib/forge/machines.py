@@ -10,18 +10,26 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .core import Repo, Stop, normalize_remote, run
+from typing import Any
+
+from .core import CONFIG, MachineSkip, Repo, Stop, normalize_remote, run
 from .machine_list import KIND, SavedMachine, saved_machines
 from .packages import Synced
 
-# Each machine's two SSH calls: finding its checkouts, then git-ff-default (a whole run is bounded at 45 s).
+# Each machine's two SSH calls: finding its checkouts, then git-ff-default (a whole run is bounded at 45 s); with
+# [post_merge.skip], one more before them reads the machine's record.
 # Machines run in parallel, so the step takes at most about LOCATE + FF seconds however many there are.
 MACHINE_LOCATE_S = float(os.environ.get("FORGE_TASK_MACHINE_LOCATE_S") or 30)
 MACHINE_FF_S = float(os.environ.get("FORGE_TASK_MACHINE_FF_S") or 90)
 
 
-def ssh(target: str, script: str, timeout: float) -> subprocess.CompletedProcess[str]:
-    """script in a login zsh on target (its own PATH), batch mode and bounded; Stop on failure to connect.
+def ssh(target: str, script: str, timeout: float, shell: str = "zsh -lc",
+        errors: str = "strict") -> subprocess.CompletedProcess[str]:
+    """script in a login zsh on target (its own PATH), batch mode and bounded; Stop on failure to connect. shell
+    "sh -c" runs it in a plain POSIX shell instead (skipped_by_record: a machine may have no zsh); errors is how its
+    output decodes from UTF-8 ("replace": a file read there, which need not be UTF-8). The output keeps its bytes'
+    line endings (no universal-newline translation), so its length is the remote output's: a CRLF-padded record over
+    skipped_by_record's bound never shrinks below it.
 
     A connection of its own, never a master's session (`ControlMaster=no`, `ControlPath=none`, as the lane engine's
     held streams): the post-merge command lasts minutes, and the two short calls before it run once
@@ -29,13 +37,15 @@ def ssh(target: str, script: str, timeout: float) -> subprocess.CompletedProcess
     """
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10",
             "-o", "ServerAliveCountMax=2", "-o", "ControlMaster=no", "-o", "ControlPath=none", target,
-            "zsh -lc " + shlex.quote(script)]
+            f"{shell} {shlex.quote(script)}"]
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        raw = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Stop(f"timed out after {timeout:g} s") from None
     except OSError as error:
         raise Stop(f"ssh is not available: {error}") from None
+    result = subprocess.CompletedProcess(argv, raw.returncode, raw.stdout.decode("utf-8", errors),
+                                         raw.stderr.decode("utf-8", errors))
     if result.returncode == 255:
         raise Stop(f"unreachable: {' '.join(result.stderr.split())[:200] or 'ssh exit 255'}")
     return result
@@ -43,9 +53,8 @@ def ssh(target: str, script: str, timeout: float) -> subprocess.CompletedProcess
 
 POST_MERGE_LOG = "~/.cache/forge-task/post-merge-{sha}.log"
 # After the [post_merge] timeout: SIGTERM to its process group, then SIGKILL after this grace.
-# Generous on purpose: this repository's command is the bootstrap install, which rolls its
-# configuration journal back on SIGTERM (restoring whole directory trees, which can take well over
-# 10 s), and a SIGKILL in the middle of that rollback leaves the home worse than no rollback at all.
+# Generous on purpose: a command that cleans up on SIGTERM (this repository's install removes its
+# staging and releases its lock) must not be killed in the middle of that cleanup.
 POST_MERGE_GRACE_S = float(os.environ.get("FORGE_TASK_POST_MERGE_GRACE_S") or 60)
 
 
@@ -113,7 +122,7 @@ POST_MERGE_TRANSPORT_S = 30  # includes the bounded checkout probes on the targe
 
 # Ship the watchdog itself: the target's installed forge-task may still be the old version.
 # The channel-side launcher just waits for one status. The watchdog has no channel fds and runs
-# in a separate session, so a disconnect can't interrupt the deadline or bootstrap's rollback.
+# in a separate session, so a disconnect can't interrupt the deadline or the command's cleanup.
 # The interpreter a Loomatic bootstrap records for its hooks (harness_config.HOOK_PYTHON), as a shell word.
 RECORDED_PYTHON = '"$HOME/.local/lib/loomatic/python3"'
 
@@ -201,7 +210,7 @@ def supervise(path, command, timeout, grace, out):
             if term is True:
                 return "timeout-term"
             if term is None:
-                # If visibility failed, don't spin or skip the rollback grace. We can
+                # If visibility failed, don't spin or skip the SIGTERM grace. We can
                 # still signal this pinned group, but cannot confirm it stopped.
                 time.sleep(max(0, term_deadline - time.monotonic()))
             signal_group(anchor.pid, signal.SIGKILL)
@@ -322,16 +331,63 @@ def machine_post_merge(target: str, paths: list[str], merged: str, post_merge: t
     return f"post-merge unconfirmed (unknown supervisor status; log {log})"
 
 
+SKIP_KEYS = {"file", "key", "values"}
+SKIP_READ_BYTES = 65536  # of the machine's record: enough for a JSON object of a few keys
+
+
+def parse_skip(post_merge: dict[str, Any]) -> MachineSkip | None:
+    """The [post_merge.skip] table of a policy; None when absent."""
+    if "skip" not in post_merge:
+        return None
+    table, where = post_merge["skip"], f"{CONFIG}: [post_merge.skip]"
+    if not isinstance(table, dict) or set(table) != SKIP_KEYS:
+        keys = ", ".join(sorted(table)) if isinstance(table, dict) else type(table).__name__
+        raise Stop(f"{where} needs exactly file, key and values (got {keys})")
+    file, key, values = table["file"], table["key"], table["values"]
+    if not (isinstance(file, str) and file.startswith("~/") and file[2:].strip("/")
+            and ".." not in file.split("/") and not any(c in file for c in "\0\n\r")):
+        raise Stop(f"{where}: file must be a path under the home, as ~/PATH (got {file!r})")
+    if not (isinstance(key, str) and key):
+        raise Stop(f"{where}: key must be the record's key")
+    if not (isinstance(values, list) and values and all(isinstance(v, str) and v for v in values)
+            and len(set(values)) == len(values)):
+        raise Stop(f"{where}: values must be a non-empty list of distinct strings")
+    return MachineSkip(file, key, tuple(values))
+
+
+def skipped_by_record(target: str, skip: MachineSkip) -> str | None:
+    """Why target's own record skips it ([post_merge.skip]: its file names key = one of values), or None (no such
+    file, larger than SKIP_READ_BYTES, not UTF-8 JSON, not an object, another value). Read with a plain sh, before
+    anything needs the machine's zsh or tools, at most one byte past the bound: an oversized or endless file is
+    never read whole, and never read as a record."""
+    script = f'head -c {SKIP_READ_BYTES + 1} -- "$HOME"/{shlex.quote(skip.file[2:])} 2>/dev/null; true'
+    result = ssh(target, script, MACHINE_LOCATE_S, shell="sh -c", errors="replace")
+    if len(result.stdout.encode()) > SKIP_READ_BYTES or "\ufffd" in result.stdout:
+        return None
+    try:
+        data = json.loads(result.stdout)
+    except (ValueError, RecursionError):  # not JSON, or nested past the parser's depth
+        return None
+    value = data.get(skip.key) if isinstance(data, dict) else None
+    if isinstance(value, str) and value in skip.values:
+        return f"skipped ({skip.file} names {skip.key} {value})"
+    return None
+
+
 def machine_fast_forward(target: str, origin: str, local_path: Path, merged: str | None = None,
-                         post_merge: tuple[str, float] | None = None) -> tuple[str, tuple[str, ...]]:
+                         post_merge: tuple[str, float] | None = None,
+                         skip: MachineSkip | None = None) -> tuple[str, tuple[str, ...]]:
     """git-ff-default on target's checkouts of origin: its lines, or why it was skipped; then the
     [post_merge] command when there is one. With the checkouts it synced: none when it was skipped, or when the
-    post-merge command was.
+    post-merge command was. With skip ([post_merge.skip]), a machine whose own record names one of its values is
+    skipped first, with that reason (no fast-forward, no post-merge command).
 
     The checkouts are found on that machine, under its own $SOURCES_ROOT/*/* (env.zsh
     exports it in the login zsh; ~/Sources when unset) and at this checkout's path when
     that exists there, by normalized origin; paths are never mapped.
     """
+    if skip and (reason := skipped_by_record(target, skip)):
+        return reason, ()
     found = ssh(target, "root=${SOURCES_ROOT:-$HOME/Sources}; print -r -- \"#root\"$'\\t'\"${root/#$HOME/~}\"; "
                         f"for d in $root/*/*(N/) {shlex.quote(str(local_path))}; do "
                         "[[ -d $d/.git ]] && print -r -- \"$d\"$'\\t'\"$(git -C \"$d\" config --get remote.origin.url)\"; "
@@ -390,7 +446,7 @@ def sync_machines(repo: Repo, path: Path, merged: str | None = None) -> tuple[li
         if not origin:
             return f"skipped ({repo.remote} is not a network remote, so no checkout there can be matched)", ()
         try:
-            return machine_fast_forward(machine.target, origin, path, merged, repo.post_merge)
+            return machine_fast_forward(machine.target, origin, path, merged, repo.post_merge, repo.machine_skip)
         except Stop as error:
             return f"skipped ({error})", ()
 

@@ -109,8 +109,7 @@ identical binary environment over time is not guaranteed.
 `~/.ssh/config`, Pi's defaults, `auth.json`, trust and sessions are not modified; in
 `settings.json` only the two entries above change. The Colab installers and `pi-sync`
 serialize with private advisory locks in the system temporary directory. The plan is
-checked again before replacements; rollback does not restore a snapshot over
-detected external changes. Editors and other programs do not share these locks: keep
+checked again before replacements. Editors and other programs do not share these locks: keep
 a single writer anyway, because optimistic checks do not remove every possible race.
 The provider uses a placeholder `apiKey: "colab"` so that Pi shows the models; **it
 is not a Google token**. The endpoint has no authentication and is loopback only:
@@ -280,8 +279,8 @@ database.
 the former install record entry or marker) first moves `~/.local/state/colab-qwen`, `~/.local/share/colab-qwen` and
 `~/.config/colab-qwen` to the `colab-llm` names, each with one atomic rename (the SSH key, records, profiles and
 permissions move as they are; nothing is copied or overwritten), then syncs as usual; `installed.json` names
-`colab-llm` and the former marker `~/.local/state/loomatic/colab-qwen.installed` moves into the run's backup
-directory (retired by fingerprint). The sync stops before installing or writing anything, with a message, when
+`colab-llm`, and the former marker `~/.local/state/loomatic/colab-qwen.installed` is removed by hand
+([cleanup.md](cleanup.md)). The sync stops before installing or writing anything, with a message, when
 both a former and a new directory exist (keep one, merging by hand), when a former one is a symlink, or while the
 former state still holds a job record or a live SSH socket (stop the job and the tunnel first: `/colab stop` or
 `colab-llm stop`). The Colab CLI's own `~/.config/colab-cli` is not touched.
@@ -328,7 +327,7 @@ node installer/checks/check_colab_llm.mjs  # needs the pinned Pi SDK already ins
 
 The tests use temporary homes and simulated CLIs, including paths with spaces, an
 external `PI_CODING_AGENT_DIR`, collisions, invalid JSON, symlinks, preservation,
-rollback (with external changes too), stop, deletions and the refusal of SSH
+stop, deletions and the refusal of SSH
 auto-creation; a fake `mux-job` that really runs the job checks the environment it inherits (the
 allowlist, never an unrelated secret). The SDK check also
 covers a failed deletion and stale completions, and loads the provider and the

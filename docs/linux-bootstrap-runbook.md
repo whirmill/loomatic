@@ -8,16 +8,21 @@ change made there.
 
 ## What the script does
 
-1. Installs the dependency set through apt, dnf, pacman or yay, then probes every
-   version again: the minimal defaults (`git`, `zsh`, `herdr` and the pinned `rex`
-   server binary, [Rex server](#rex-server-linux-only)) and what the harnesses bring (the
-   `agent-search`, `agent-shell` and `agent-checks` tools). The opt-in `nvim` component adds Neovim
-   `0.12+`, tree-sitter CLI `0.26.1+`, a C compiler, `make`, archive tools, language servers, `stylua`,
-   `ruff` and `lazygit`; the `toolkit` alias (`bat btop watch direnv tree pv gitleaks lazygit`) and
-   `full` (every former default) are opt-in too.
-2. Installs `antigen` to `~/.antigen/antigen.zsh` and `nvm` to `~/.nvm` with the
-   official pinned `install.sh` and `PROFILE=/dev/null`, so repo-managed shell
-   files stay authoritative.
+1. Runs no package manager and no sudo: it checks the distro packages of the selection, the defaults' `git` and `zsh`
+   (the git and zsh components) and what the harnesses bring: the `agent-shell` component's toolbelt from the package
+   lists (the distro packages `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli coreutils`, checked, with
+   their `sudo pacman -S` named when missing; uv, yq, ast-grep and glab from `installer/mise.toml`, the Arch packages
+   lagging their floors; yamllint from `installer/uv-tools.toml`) and Worktrunk (`wt`, from `installer/mise.toml`).
+   The Herdr TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) come from
+   `installer/mise.toml` too, with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
+   lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
+   Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
+   tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
+   package lists) and `full` (every former default) are opt-in too.
+2. Names antigen, a manual step ([antigen](bootstrap.md#antigen)), when `~/.antigen/antigen.zsh` is missing or
+   is not antigen itself; it never fetches it. Node (24.24.0) comes from `installer/mise.toml` with the
+   components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
+   (F7), and an existing `~/.nvm` is left for you to remove.
 3. Syncs the default components as real files: `zsh`, `git`, `herdr`, `mux`, the AI harnesses
    (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces (`orchestration`,
    `engram-memory`, `worktrunk`); `rex` syncs no file on Linux and runs
@@ -32,12 +37,14 @@ change made there.
 
 Fallbacks when packages are missing or too old:
 
-- Neovim older than `0.12`: the immutable official `v0.12.6` archive for x86_64 or
-  arm64, SHA-256 verified, linked from `~/.local/bin/nvim`. The distro package is
-  kept; an existing conflicting `~/.local/bin/nvim` must be moved manually.
+- Neovim and the tree-sitter CLI have no fallback any more (F9): they are the distro packages `neovim` and
+  `tree-sitter-cli`; where a distribution lacks them or ships them too old, [apt and dnf
+  hosts](bootstrap.md#apt-and-dnf-hosts) names their mise equivalents. A `~/.local/bin/nvim` or
+  `~/.local/bin/tree-sitter` an earlier install linked from `~/.local/share/neovim` or `~/.local/share/tree-sitter`
+  still shadows the distro package: remove the link and that directory by hand.
 - herdr, Claude Code (glibc), Codex (musl `codex-package`), agy and Worktrunk are
   not fallbacks: they always come from their pinned official x86_64/ARM64
-  artifacts, and Pi from its pinned npm package under `~/.local`, as on macOS
+  artifacts, and Pi from its locked npm package on mise's Node, as on macOS
   ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
   covered.
 - `gh`: its pinned, SHA-256-verified release installed to `~/.local/bin/gh`.
@@ -46,31 +53,30 @@ Fallbacks when packages are missing or too old:
   `checksums.txt`, under `~/.local/share/lazygit/0.67.0`, linked from
   `~/.local/bin/lazygit`; dnf, pacman and yay install their package. An installed
   lazygit of any version is kept.
-- Global npm packages (language servers, Playwright CLI) with a system npm
-  whose global prefix is root-owned (`/usr` on Arch and Manjaro): installed with
-  `npm install -g --prefix ~/.local`, binaries in `~/.local/bin`. Pi always
-  installs there, whatever npm's prefix. Do not set
-  `prefix` in `~/.npmrc` instead: nvm refuses to run with it and offers
-  `nvm use --delete-prefix` at every interactive shell. Remove an earlier one
-  with `npm config delete prefix`.
-- Old npm copies of a harness under nvm (`~/.nvm/versions/node/*/bin/codex`)
-  shadow the managed one whenever that Node is active (nvm puts its `bin`
-  first): remove them with that Node's npm, for example
-  `~/.nvm/versions/node/<v>/bin/npm uninstall -g --prefix ~/.nvm/versions/node/<v> @openai/codex`.
+- npm packages (Pi, the Playwright CLI, the npm language servers) are never installed with `npm install -g` any more:
+  they are `npm:` keys of `installer/mise.toml`, locked through aube, and a system npm's prefix does not matter. A
+  former `~/.local/lib/node_modules/@earendil-works/pi-coding-agent` or `@playwright/cli` (the earlier
+  `npm install -g --prefix ~/.local` copies) and `~/.nvm` stay until you remove them; the first install after the
+  change names them.
+- Old npm copies of a harness under nvm (`~/.nvm/versions/node/*/bin/codex`) shadow the managed one only while
+  something still puts that Node first on PATH (the managed zsh no longer does): remove them with that Node's npm, for
+  example `~/.nvm/versions/node/<v>/bin/npm uninstall -g --prefix ~/.nvm/versions/node/<v> @openai/codex`, or remove
+  `~/.nvm`.
 
 ## Pinned harnesses
 
-The AI harnesses, herdr and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
-(Pi: its npm package), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
+The AI harnesses and Worktrunk are exact pins from their official x86_64/ARM64 artifacts
+(Pi: its npm package, locked in `installer/mise.lock`, on mise's Node), the same as on macOS; distro or AUR packages stay installed and shadowed. Versions, the managed paths
 and the self-updater settings: [pinned harnesses](bootstrap.md#pinned-harnesses).
 
 ## Rex server (Linux only)
 
 Linux pins `rex` 1.0.1, the same version as the macOS Rex.app pin, so the machine can be a
-Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the official
-glibc tarball of that release, addressed by its commit (`release_commit`), SHA-256
-verified, unpacked under `~/.local/share/rex/1.0.1` and linked from
-`~/.local/bin/rex`. macOS has no installer for it: there `~/.local/bin/rex` is the
+Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the `rex` component's
+`http:rex` key of `installer/mise.toml` (Linux only), the official glibc tarball of that
+release, addressed by its commit, with its url and SHA-256 per platform there and in
+`mise.lock`; an explicit install runs `mise install --locked` and links it from
+`~/.local/bin/rex` (the configuration-only sync installs nothing). macOS has no installer for it: there `~/.local/bin/rex` is the
 `rex` component's shim (a darwin-only sync root), so the two never write the same
 path. The `rex` component is a Linux default too: it syncs no file there, and
 after the binary is installed runs `rex skill setup` for Claude Code, Codex and
@@ -80,9 +86,9 @@ server once from the machine that runs Rex.app with `rex server install --label 
 `ExecStart` is `~/.local/bin/rex`, and turns lingering on). The copy it installs
 in `~/.local/bin` is replaced by the pinned link (and kept in the backup). A
 running server keeps its version until it restarts; `systemctl --user restart
-rex.service` ends its sessions, so it stays the user's call;
-`bootstrap.py pins` reads Rex's release index. Moving the pin: the version, the
-release commit and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable`.
+rex.service` ends its sessions, so it stays the user's call. Moving the pin: the version, the
+release commit's two URLs and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable` in
+`installer/mise.toml`, then `mise lock` for `http:rex` ([mise rules](bootstrap.md#mise-rules)).
 
 ## sshd ClientAlive on a Linux machine
 
@@ -118,10 +124,11 @@ opt-in language servers) install only on request: the list, how each installs an
 
 ## Kubernetes on Azure (opt-in)
 
-The `kubernetes-azure` component installs the AKS toolchain from its official linux-amd64/arm64
-artifacts at the same pins as macOS (kubectl, helm, kubelogin, k9s, stern, argocd, azure-cli), with no
-pacman, AUR, apt or sudo; distro packages stay installed and shadowed. Pins, install and check commands:
-[Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
+The `kubernetes-azure` component installs the AKS toolchain at the same pins as macOS, from the package lists
+(kubectl, helm, kubelogin, k9s, stern and argocd with `mise install --locked`; azure-cli from
+`installer/uv-tools.toml`); the installer runs no sudo: a missing distro `mise` is reported with its `sudo pacman -S`
+command (exit 75). Distro packages stay installed and shadowed; the log-analytics az extension is a manual step.
+Pins and commands: [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
 ## Fresh machine
 
@@ -136,20 +143,17 @@ On a headless host, skip GUI-oriented components:
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes
 ```
 
-With the toolchain already installed, skip package-manager steps (including the
-`gh` fallback) with either form:
+With the toolchain already installed, sync the configuration only (no package step):
 
 ```sh
 python3 installer/sync.py install --yes --skip-dependency-install
-SKIP_PACKAGE_INSTALL=1 python3 installer/sync.py install --yes
 ```
 
-An unattended sync (the post-merge one `forge-task finish` runs over SSH, or one
-in a `mux-job`) cannot type the sudo password: unless sudo is passwordless (or it
-runs as root), it skips the apt, dnf, pacman and yay installs, except that neovim and
-gh get their verified user-local fallback in `~/.local`, syncs everything else and
-exits 75 with a `PENDING` line naming the packages; run `python3 installer/sync.py install --yes` in a terminal on this
-machine to install them ([Install behavior](bootstrap.md#install-behavior)).
+The installer never runs sudo or a package manager's install: an explicit install
+checks the selected distro packages (`installer/linux-packages.txt`, git and zsh
+among the defaults), syncs everything else and, when one is missing, exits 75 with
+a `PENDING` line naming the exact `sudo pacman -S --needed ...` and the rerun
+([Install behavior](bootstrap.md#install-behavior)).
 
 ## Running lanes on this machine from another one
 
@@ -168,9 +172,8 @@ See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
 ## Neovim only
 
 ```sh
-python3 installer/sync.py deps install --dependencies nvim --yes
 python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim --dependencies nvim
+python3 installer/sync.py doctor --components nvim
 python3 installer/lib/loomatic_installer/setup_nvim.py
 ```
 
@@ -230,6 +233,5 @@ to remove by hand, are described in
 
 ## Bootstrap TODO
 
-- Optional `node-lts` dependency layered on `nvm`.
 - Optional `sdkman` support, separate from the base shell path.
 - Optional Rust toolchain through the official `rustup` flow.

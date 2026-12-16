@@ -16,7 +16,7 @@ import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const root=process.env.PI_CODING_AGENT_DIR??path.join(os.homedir(),'.pi/agent');
 const pkg=path.join(root,'packages/pi-render');
-const remedy='run python3 installer/sync.py install --yes --changed-since installed (or a full install) to sync pi-render and npm ci its lockfile';
+const remedy='run python3 installer/sync.py install --yes to sync pi-render and npm ci its lockfile';
 globalThis.fetch=async()=>{throw new Error('Offline check: network blocked')};
 process.env.PI_OFFLINE='1';
 

@@ -56,7 +56,7 @@ export function resolvePiSdk() {
     const launcher = path.join(directory, 'pi');
     if (!fs.existsSync(launcher)) continue;
     let executable = fs.realpathSync(launcher);
-    // Homebrew and our own nvm shims refer to a second launcher/CLI.
+    // Homebrew's launcher and our managed shim (onto mise's Node) refer to a second launcher/CLI.
     for (let hop = 0; hop < 3; hop++) {
       const head = fs.readFileSync(executable, 'utf8').slice(0, 4096);
       if (!head.startsWith('#!') || !head.includes('exec ')) break;

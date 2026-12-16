@@ -11,26 +11,26 @@ CLI is **2.1.341**; actual model/account availability is verified after user log
 python3 installer/sync.py install --yes --packages claude,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
 python3 installer/sync.py install --yes --packages claude,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components claude --dependencies claude-code,worktrunk
+python3 installer/sync.py doctor --components claude
 ```
 
 Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
 
-The pin is exact and identical on every machine. macOS (arm64/x64) and Linux glibc
-(x86_64/ARM64) download the same official 2.1.341 binary
-(`downloads.claude.ai/claude-code-releases/2.1.341/<platform>/claude`), verify its
-SHA-256 from that release's manifest, install it as
-`~/.local/share/claude-code/2.1.341/claude` and link `~/.local/bin/claude` to it; no
-Homebrew cask and no remote shell installer. Other Linux architectures/libcs are not
-covered. Only that managed copy satisfies the pin: `~/.local/bin/claude` (first on
-`PATH`) must link into `~/.local/share/claude-code/2.1.341` and report exactly
-2.1.341. Any other `claude` is replaced, even at 2.1.341: an older, newer or
-unmanaged one is reported, and a different `~/.local/bin/claude` (a
-native-installer link into `~/.local/share/claude/versions`, an earlier plain
-binary) moves to the bootstrap backup. A Homebrew `claude-code` cask and the
-native installer's versions are never removed; they stay shadowed, and
-`bootstrap.py doctor` lists them under "Pinned versions" (remove them yourself,
-for example with `brew uninstall --cask claude-code`, if unwanted).
+The pin is exact and identical on every machine. The CLI comes from the package lists
+([package sources](bootstrap.md#package-sources)): `installer/mise.toml` names
+`aqua:anthropics/claude-code` 2.1.341, and an explicit install runs `mise install --locked`,
+which downloads the official GitHub release tarball for macOS (arm64/x64) or Linux
+(x86_64/ARM64), checks it against the sha256 `installer/mise.lock` records (each tarball
+holds the very binary the 2.1.341 manifest at `downloads.claude.ai` names, checked when the
+pin moved to mise), installs it under mise's installs and links `~/.local/bin/claude` to it;
+no Homebrew cask and no remote shell installer. Other Linux architectures/libcs are not
+covered. A different `~/.local/bin/claude` (a native-installer link into
+`~/.local/share/claude/versions`, the former archive install's link into
+`~/.local/share/claude-code/<version>`, an earlier plain binary) moves to the run's backup.
+A Homebrew `claude-code` cask, the native installer's versions and a former
+`~/.local/share/claude-code` are never removed (remove them yourself, for example with
+`brew uninstall --cask claude-code`, if unwanted). The configuration-only sync installs
+nothing; `check_claude_runtime.py` runs only on a claude that reports the pin.
 Claude Code's own doctor reports the bootstrap link as a custom launcher, which
 upstream keeps in place through updates.
 
@@ -41,8 +41,9 @@ documented switch ([setup: disable auto-updates](https://code.claude.com/docs/en
 binary ignores it for native installs that set `autoUpdatesProtectedForNative`; that
 is why a Linux machine whose Claude settings lacked `DISABLE_AUTOUPDATER` updated
 itself from 2.1.329 to 2.1.332. An explicit `claude update` still works; moving
-the pin is a repository change (URLs, SHA-256 and `pinned_version`), followed by a
-bootstrap on every machine. A new CLI/model may require revalidating this baseline.
+the pin is a repository change (the version in `installer/mise.toml`, then `mise lock`
+with the oldest mise in use, [mise rules](bootstrap.md#mise-rules)), followed by an
+explicit install on every machine. A new CLI/model may require revalidating this baseline.
 
 ### Subscription login: user-owned
 
@@ -84,14 +85,9 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   classifier block for `gh pr merge`; this does not grant authority to merge.
   Every merge still requires explicit user authority under the global instructions.
   Managed `allow`/`deny` rules are appended to local ones, so removing a rule
-  or key from the baseline alone does not revoke it: also list it in
-  `installer/legacy/claude/retired-settings.toml` (a key path with every value the baseline gave
-  it, or the rule). Sync then removes it from `~/.claude/settings.json` only
-  while the installed value is exactly a formerly managed one (an object the
-  removal empties goes too); a value you changed stays. A retired rule is a
-  plain string, so it goes even if you had also added it yourself. Antigravity and Pi keep the same kind of list
-  (`installer/legacy/antigravity/retired-settings.toml`, `installer/legacy/pi/retired-settings.toml`; shared code in
-  `installer/lib/loomatic_installer/harness_config.py`).
+  or key from the baseline does not revoke it in an installed home: sync never
+  removes a setting it no longer manages (Antigravity and Pi alike, since stage
+  8c, #171). Add the exact entry to remove to [cleanup.md](cleanup.md).
   Conflicting managed files are backed up; settings are private (0600).
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated
   with Claude Code" line in PRs; commits show only your identity and signature.
@@ -107,10 +103,11 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   looked different. Being a baseline leaf, a local value is reset on the next
   sync.
 - Retired hook scripts (the foreground advice, `~/.local/lib/mux/foreground_advice.py`, #159, and the lane authority
-  guard's `Bash` group, #167, [lane authority](orchestration.md#lane-authority)): sync removes
-  every form of their group an earlier sync wrote (`harness_config.drop_hook_matching`: a command naming the
-  script single-quoted, beside no other path but the hooks' interpreter), keeping every other hook, matcher and
-  the order; a form you edited stays and is reported.
+  guard's `Bash` group, #167, [lane authority](orchestration.md#lane-authority)): their groups are removed by hand
+  since stage 8c, #171 ([cleanup.md](cleanup.md)). For the managed hooks it still owns, sync replaces every form
+  an earlier sync wrote (`harness_config.drop_hook_matching`: a command naming the script single-quoted, beside no
+  other path but the hooks' interpreter), keeping every other hook, matcher and the order; a form you edited stays
+  and is reported.
 - Root notifier groups (`hooks.PreToolUse` on `AskUserQuestion`, `hooks.Notification` on
   `permission_prompt`): after `mux notify on` a root session's question or permission prompt
   goes to the machine-local ntfy server; in a lane or while off they return at once
@@ -150,8 +147,8 @@ through `wt switch --create` / `wt remove` ([Worktrunk policy](orchestration.md#
 
 Effort: `effortLevel=high` is the starting value, which a lane's `--effort` changes, and `maxEffortLevel=high` is
 the cap Claude clamps every request to (`/effort`, `--effort`, a model default). There is no
-`CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for, and sync
-removes the `high` an earlier one wrote (`installer/legacy/claude/retired-settings.toml`). The cap is a
+`CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for; the `high`
+an earlier sync wrote is removed by hand ([cleanup.md](cleanup.md)). The cap is a
 [billing setting](orchestration-routing.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
 effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Model aliases track upstream versions, not immutable model IDs.
 
@@ -228,7 +225,7 @@ repository:
   skipped when claude is missing, not the pinned version or not signed in.
 - Git instructions and the git status snapshot stay (`includeGitInstructions`,
   about 550 tokens).
-- Removing any of these keys later goes through `installer/legacy/claude/retired-settings.toml`
+- Removing any of these keys later leaves it in installed homes: add its removal to [cleanup.md](cleanup.md)
   (a skill is the key path `["skillOverrides", "<name>"]`, value
   `"user-invocable-only"`).
 
@@ -306,9 +303,8 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   coordinator in live sessions (`claude` and `claude-full`).
 
 To get a denied tool back for good, remove it from `permissions.deny` in
-`dotfiles/claude/.claude/settings.json` and list it under `deny` in
-`installer/legacy/claude/retired-settings.toml` (sync then removes it from
-`~/.claude/settings.json`), and set a skill that needs it back to its former
+`dotfiles/claude/.claude/settings.json`, remove it from `permissions.deny` in
+`~/.claude/settings.json` too (sync never removes it there), and set a skill that needs it back to its former
 value.
 
 ## Rex, Herdr and memory
@@ -378,4 +374,4 @@ References (checked 2026-10-24): [setup](https://code.claude.com/docs/en/setup.m
 YOLO mode (`/yolo`, unattended sessions in all four harnesses) was removed after
 real use: it caused more trouble than it saved and ran hooks on every turn. What
 it may have left behind is inert; the manual cleanup is in
-[Legacy cleanup](bootstrap.md#legacy-cleanup).
+[cleanup.md](cleanup.md).

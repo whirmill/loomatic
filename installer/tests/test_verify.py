@@ -133,16 +133,16 @@ def test_the_moved_pi_configuration_calls_for_the_pi_runtime_checks() -> None:
     # The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174); each
     # still calls for the Pi checks its former path did.
     for path in ("dotfiles/pi/.pi/agent/settings.json", "dotfiles/pi/.pi/agent/models.json",
-                 "dotfiles/pi/.config/rpiv-ask-user-question/config.json", "installer/legacy/pi/retired-settings.toml"):
+                 "dotfiles/pi/.config/rpiv-ask-user-question/config.json"):
         assert verify.selected({path}, "") == ["pi"], path
     for path in ("skills/PROVENANCE.md", "skills/project-resources/README.md"):
         assert "pi" in verify.selected({path}, ""), path
 
 
 def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -> None:
-    # The installer's engine left scripts/ for installer/lib/loomatic_installer, its runtime probes for installer/checks
-    # and the harnesses' retirement lists for installer/legacy (#174); each still calls for the checks its former path
-    # did, the entry point, the manifest's path alone and the moved tests for none.
+    # The installer's engine left scripts/ for installer/lib/loomatic_installer and its runtime probes for
+    # installer/checks (#174); each still calls for the checks its former path did, the entry point, the manifest's
+    # path alone and the moved tests for none.
     engine = "installer/lib/loomatic_installer/"
     for path, checks in ((f"{engine}claude_config.py", ["claude"]), (f"{engine}pi_config.py", ["pi"]),
                          (f"{engine}worktrunk_config.py", ["worktrunk"]), (f"{engine}antigravity_config.py", ["antigravity"]),
@@ -154,10 +154,7 @@ def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -
                          ("installer/checks/check_herdr_runtime.py", ["herdr"]),
                          ("installer/checks/check_antigravity_runtime.py", ["antigravity"]),
                          ("installer/checks/check_rex_runtime.py", ["rex"]),
-                         ("installer/checks/check_pi_packages.mjs", ["pi"]),
-                         ("installer/legacy/claude/retired-settings.toml", ["claude"]),
-                         ("installer/legacy/pi/retired-settings.toml", ["pi"]),
-                         ("installer/legacy/antigravity/retired-settings.toml", ["antigravity"])):
+                         ("installer/checks/check_pi_packages.mjs", ["pi"])):
         assert verify.selected({path}, "") == checks, path
     for path in ("installer/sync.py", "installer/tests/test_sync_entry.py", "installer/pyproject.toml"):
         assert verify.selected({path}, "") == [], path
@@ -249,6 +246,30 @@ def test_changed_paths_preserves_paths_with_spaces(tmp_path: Path) -> None:
     assert paths == {"docs/with space.md", "docs/untracked space.md"}, paths
 
 
+def test_a_harness_cli_pin_bump_in_mise_toml_calls_for_its_probe(tmp_path: Path) -> None:
+    # #171: the claude and antigravity CLIs' pins live in installer/mise.toml, so its diff names them as the manifest's
+    # did; a bump there alone (mise.toml and mise.lock) still calls for their probes.
+    repo = tmp_path / "repo"
+    (repo / "installer").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    toml = repo / "installer/mise.toml"
+    toml.write_text('[tools]\n"aqua:anthropics/claude-code" = "2.1.341"\n"aqua:openai/codex" = "0.177.1"\n\n'
+                    '[tools."http:antigravity-cli"]\nversion = "1.5.28"\nplatforms = { linux-x64 = { url = '
+                    '"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-1/linux-x64/x.tar.gz" } }\n')
+    _git(repo, "add", "installer/mise.toml")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "feat/bump")
+    toml.write_text(toml.read_text().replace("2.1.341", "2.1.342").replace("1.5.28", "1.5.29"))
+    paths, diff = verify.changed_paths(repo, "main")
+    assert paths == {"installer/mise.toml"}, paths
+    assert verify.selected(paths, diff) == ["claude", "antigravity"], diff
+    # Each line alone: Claude's key, and agy's version table (its url names antigravity-cli).
+    assert verify.selected(set(), '+"aqua:anthropics/claude-code" = "2.1.342"\n') == ["claude"]
+    assert verify.selected(set(), '+url = "https://x/antigravity-cli/1.5.29-1/linux-x64/x.tar.gz"\n') == ["antigravity"]
+    # A Codex-only bump calls for no probe (Codex has none).
+    assert verify.selected(set(), '+"aqua:openai/codex" = "0.177.2"\n') == []
+
+
 def test_changed_paths_on_main_after_a_merge_selects_merge_changes(tmp_path: Path) -> None:
     # carbon-b F12: on main right after a merge (HEAD == origin/main, clean tree), --changed still selects the merge.
     origin = tmp_path / "origin.git"
@@ -272,3 +293,34 @@ def test_changed_paths_on_main_after_a_merge_selects_merge_changes(tmp_path: Pat
     paths, manifest_diff = verify.changed_paths(repo, "origin/main")
     assert "dotfiles/rex/init.lua" in paths, paths
     assert "rex" in verify.selected(paths, manifest_diff)
+
+
+def test_a_pin_bump_in_mise_toml_calls_for_the_runtime_check_of_its_tool(tmp_path: Path) -> None:
+    # The herdr and rex pins live in installer/mise.toml (#171): bumping them there calls for their probes, as a
+    # manifest pin bump did; the file's other keys call for none.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    mise = repo / "installer/mise.toml"
+    mise.parent.mkdir()
+    rex_url = "https://blob.superlogical.com/download/rex/stable/{commit}/rex-linux-amd64.tar.gz"
+    old_url, new_url = rex_url.format(commit="a" * 40), rex_url.format(commit="b" * 40)
+    mise.write_text('[tools]\n"aqua:nektos/act" = "0.2.99"\n"github:herdrdev/herdr" = "0.9.5"\n\n'
+                    '[tools."http:rex"]\nversion = "1.0.1"\n'
+                    f'platforms = {{ linux-x64 = {{ url = "{old_url}" }} }}\n')
+    _git(repo, "add", "installer/mise.toml")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "feat/bump")
+    # Each bump on top of the previous ones: act's names no probe, herdr's its own, rex's (version and URL) rex's.
+    for edits, probes in (([('"aqua:nektos/act" = "0.2.99"', '"aqua:nektos/act" = "0.3.0"')], []),
+                          ([('herdr" = "0.9.5"', 'herdr" = "0.9.6"')], ["herdr"]),
+                          ([('version = "1.0.1"', 'version = "1.0.2"'), (old_url, new_url)], ["herdr", "rex"])):
+        text = mise.read_text()
+        for old, new in edits:
+            text = text.replace(old, new)
+        mise.write_text(text)
+        paths, diff = verify.changed_paths(repo, "main")
+        assert paths == {"installer/mise.toml"}, paths
+        # Only the pins' lines name a tool: the file's path alone calls for no probe.
+        assert verify.selected(paths, diff) == probes, (edits, diff)
+

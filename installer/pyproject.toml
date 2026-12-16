@@ -1,7 +1,6 @@
 # loomatic-installer: Loomatic's installer (stage 7 layout, #174). sync.py is the entry point (install, preview, doctor,
-# list, pins, deps, render-contracts; verify at 7f); lib/loomatic_installer holds the engine, moved whole from scripts/
-# (no rewrite: stage 8 adapts it); manifest.toml is the manifest (former config/bootstrap.toml, same schema); legacy/
-# holds the retirement lists until stage 8c (retired-paths.json and each harness's retired-settings.toml); checks/
+# list, deps, render-contracts; verify at 7f); lib/loomatic_installer holds the engine, moved whole from scripts/
+# (no rewrite: stage 8 adapts it); manifest.toml is the manifest (former config/bootstrap.toml, same schema); checks/
 # holds the runtime probes. sync.py stays standard-library only and finds lib/ from its own path, never through this
 # package. A built package (hatchling) only so the test suites of the workspace import the engine's modules by their
 # names (`from bootstrap import BootstrapApp`, as before the move): its wheel ships lib/loomatic_installer's modules
@@ -28,8 +27,7 @@ only-include = ["lib/loomatic_installer"]
 sources = ["lib/loomatic_installer"]
 
 [tool.pytest.ini_options]
-# The engine's modules (never ../scripts, whose one-release forwarding stubs bootstrap.py and render_contracts.py
-# must not shadow the engine's modules of those names). checks: the suites import the runtime probes
+# The engine's modules. checks: the suites import the runtime probes
 # (check_claude_runtime, check_rex_runtime, ...); tests: the frozen hook fixtures (hook_fixtures). bytecode_snapshot
 # comes from the test kit.
 pythonpath = ["lib/loomatic_installer", "checks", "tests"]
@@ -43,6 +41,6 @@ uses = []
 # conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
 # each), so a change to any other doc alone runs pr-gate only.
 # installer: the manifest's sources it installs from (every tools/* and pi-packages/* member, the dotfiles, the
-# skills and the contracts), the forwarding stubs (scripts/), the forge policy's post-merge command (.agents/forge.toml) and
-# every workflow's Python pin (.github/workflows).
-reads = [".agents/forge.toml", ".github/workflows", "contracts", "dotfiles", "pi-packages", "scripts", "skills", "tools"]
+# skills and the contracts), the forge policy's post-merge command (.agents/forge.toml) and every workflow's Python pin
+# (.github/workflows).
+reads = [".agents/forge.toml", ".github/workflows", "contracts", "dotfiles", "pi-packages", "skills", "tools"]

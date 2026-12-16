@@ -60,7 +60,7 @@ function M.check()
     vim.health.ok('Opt-in language servers enabled: ' .. table.concat(present, ', '))
   end
   if #absent > 0 then
-    vim.health.info('Opt-in language servers not installed (bootstrap lsp-extra): ' .. table.concat(absent, ', '))
+    vim.health.info('Opt-in language servers not installed (bootstrap component lsp-extra): ' .. table.concat(absent, ', '))
   end
 end
 

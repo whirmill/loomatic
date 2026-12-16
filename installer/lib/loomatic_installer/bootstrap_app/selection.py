@@ -1,28 +1,26 @@
-"""What to install: components, dependencies, the install record and --changed-since."""
+"""What to install: components, dependencies and the install record (the machine's selection)."""
 from __future__ import annotations
 
-import ast
 import json
 import os
-import subprocess
-import tomllib
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from bootstrap_backups import run_backup_dir
-from bootstrap_manifest import PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components
-from bootstrap_journal import BootstrapError, ConfigurationJournal, Runner
+from bootstrap_manifest import (PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components,
+                                retired_dependencies, retired_dependency_notice, warn_deprecated)
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
 from codex_source_inventory import CodexSourceInventory
 import render_contracts
-import retired_paths
+from runner import BootstrapError, Runner
 import skill_selection
 
-from .core import CUSTOM_KINDS, ENGINE, INSTALLER_CORE, INSTALL_RECORD, dedupe, split_selector
+from .core import INSTALL_RECORD, dedupe, split_selector
 from .overlay import removed_names
+from .profiles import RECORD_KEY, Profile
 
 
 class SelectionMixin:
@@ -43,27 +41,37 @@ class SelectionMixin:
         # answer until an installer changes the machine state.  Codex source
         # selection is likewise stable within a bootstrap run.
         self._dependency_probe_cache: dict[str, bool] = {}
-        # Last version each probed executable reported, for pin reports.
-        self._dependency_versions: dict[str, str] = {}
         self._codex_sources = CodexSourceInventory(repo_root)
         # The components this install run selects: an optional shared skill (skills/selection.toml) follows its
         # component when the run selects it, before its installed marker exists.
         self._run_components: set[str] = set()
         self.skip_dependency_install = False
         self._pi_api_keys: dict[str, str] | None = None
-        self._configuration_journal: ConfigurationJournal | None = None
-        # HEAD as this run first resolved it (pinned_head): the --changed-since diff and the install record use it.
-        self._pinned_head: tuple[str | None] | None = None
         # The overlay the install record remembers after this run: unchanged (None), a new {path, machine}, or
         # forgotten ({}, `--overlay none`).
         self.overlay_record: dict[str, str] | None = None
         # The pinned selection the install record holds after this run (--pin-selection, --unpin-selection):
         # unchanged (None), a new list, or forgotten ([]).
         self.pinned_record: list[str] | None = None
-        # Dependencies whose package-manager install was left for an interactive run (it needs sudo, which this
-        # unattended run cannot use): name -> (installer, packages), or ("", the pending requirements it waits on).
-        self.pending_sudo: dict[str, tuple[str, list[str]]] = {}
-        self._sudo_usable: bool | None = None
+        # linux-packages.txt entries an explicit install found missing (packages.py): it never installs them; the
+        # end of the run names the sudo command and it exits 75 (PENDING_EXIT).
+        self.pending_packages: list[str] = []
+        # mise.toml keys an explicit install skipped because mise itself is pending (packages.py).
+        self.deferred_mise_keys: list[str] = []
+        # uv-tools.toml entries an explicit install skipped because uv is missing and mise's uv is deferred with it.
+        self.deferred_uv_tools: list[str] = []
+        # Selected components whose package step is pending (deferred_components), and those of them the home does not
+        # have yet: neither marked nor recorded as installed by this run.
+        self.pending_components: list[str] = []
+        self.withheld_components: list[str] = []
+        # The --dependencies selector the run was given, if any: a rerun that names components keeps it.
+        self.explicit_dependencies: str | None = None
+        # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).
+        self.retired_dependency_components: list[str] = []
+        # This install's profile (installer/profiles, profiles.py), recorded; None outside an install (doctor, list).
+        self.profile: Profile | None = None
+        # The ~/.local/bin commands this run moved off a former nvm or npm --prefix ~/.local copy (npm.py).
+        self.retired_node_moved: list[str] = []
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:
@@ -112,71 +120,32 @@ class SelectionMixin:
         pinned = self.pinned_selection()
         return pinned if pinned is not None else self.default_components(manifest)
 
-    def component_sources(self, name: str) -> tuple[str, ...]:
-        """Repository paths whose change means the component needs a sync."""
-        config = self.components[name]
-        roots = tuple(root["source"] for root in config.get("sync_roots", []))
-        if name == "rex":  # it also runs rex skill setup
-            roots += (f"{ENGINE}/rex_agents.py",)
-        if name == "herdr":  # it also runs herdr integration install
-            roots += (f"{ENGINE}/herdr_agents.py",)
-        custom = CUSTOM_KINDS.get(config["kind"])
-        return roots + (custom.sources if custom else ())
-
-    def installer_paths(self, module: str) -> set[str]:
-        """The installer module (a module name of the engine, ENGINE, or the repository path of one outside it: the
-        gpu kits' planners in tools/gpu/install) and every module it imports from its own directory or ENGINE,
-        transitively: a change to any of them changes what the component writes (the harness installers take
-        their lane hook and shared writers from harness_config)."""
-        if "/" in module and (module.startswith("/") or ".." in module.split("/")):
-            raise ValueError(f"installer module {module!r} must be a repository-relative path without '..'")
-        seen: set[str] = set()
-        pending = [module if "/" in module else f"{ENGINE}/{module}"]
-        while pending:
-            path = pending.pop()
-            if path in seen or path == f"{ENGINE}/bootstrap.py":
-                continue
-            seen.add(path)
-            try:
-                tree = ast.parse((self.repo_root / path).read_text())
-            except (OSError, SyntaxError, ValueError):
-                continue
-            folders = dict.fromkeys((path.rpartition("/")[0], ENGINE))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    imported = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                    imported = [node.module]
-                else:
-                    continue
-                for top in (dotted.split(".")[0] for dotted in imported):
-                    found = next((f"{folder}/{top}.py" for folder in folders
-                                  if (self.repo_root / folder / f"{top}.py").is_file()), None)
-                    if found:
-                        pending.append(found)
-        return seen
-
     def effective_components(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
         """The selected components a run actually installs: without dependency installation (configuration only) a
         dependencies-kind component the home does not have yet installs nothing (no marker, no record entry, no
         optional skill it would carry); one it has (recorded or marked) stays in the selection."""
         if not skip_dependency_install:
             return list(components)
-        recorded = recorded_components(self.manifest, self.read_install_record())
-
-        def has(name: str, config: dict[str, Any]) -> bool:
-            marker = config.get("installed_marker")
-            return name in recorded or bool(marker and os.path.lexists(marker.replace("~", str(self.home), 1)))
-
         return [name for name in components if not (name in self.components
                                                     and self.components[name].get("kind") == "dependencies"
-                                                    and not has(name, self.components[name]))]
+                                                    and not self.has_component(name))]
+
+    def has_component(self, name: str) -> bool:
+        """Whether the home has component name: the install record names it or its installed_marker exists."""
+        marker = self.components.get(name, {}).get("installed_marker")
+        return (name in recorded_components(self.manifest, self.read_install_record())
+                or bool(marker and os.path.lexists(marker.replace("~", str(self.home), 1))))
+
+    def is_own_home(self) -> bool:
+        """Whether --home is this user's home (through a symlinked path too, as /var and /private/var on macOS)."""
+        return self.home.resolve() == Path.home().resolve()
 
     def skill_dependents(self, components: Iterable[str], skip_dependency_install: bool) -> list[str]:
         """Installed harnesses this run does not sync that an optional skill newly enabled by its components must
         reach (skills/selection.toml): selecting such a component alone puts its skill in every installed harness
-        in the same run. A harness is installed where its root contract is."""
-        selected = list(components)
+        in the same run, also when a selected component implies it (implies, expanded later by apply_install). A
+        harness is installed where its root contract is."""
+        selected = self.implied_components(components)
         run = self.effective_components(selected, skip_dependency_install)
         newly = (skill_selection.enabled_optional(self.repo_root, self.home, run)
                  - skill_selection.enabled_optional(self.repo_root, self.home))
@@ -238,23 +207,12 @@ class SelectionMixin:
             return {}
         return data if isinstance(data, dict) and data.get("format") == 1 else {}
 
-    def repo_head(self) -> str | None:
-        result = subprocess.run(["git", "-C", str(self.repo_root), "rev-parse", "--verify", "--quiet", "HEAD"],
-                                capture_output=True, text=True)
-        return result.stdout.strip() or None if result.returncode == 0 else None
-
-    def pinned_head(self) -> str | None:
-        """HEAD as this run first resolved it: the commit --changed-since diffs to and the install record stores,
-        so a checkout that moves during the run never records changes this run did not sync."""
-        if self._pinned_head is None:
-            self._pinned_head = (self.repo_head(),)
-        return self._pinned_head[0]
-
-    def write_install_record(self, *, components: list[str], dependencies: list[str], advance: bool) -> None:
-        """Record what this install brought the home to. The commit moves only when every installed component
-        and its dependencies were brought to HEAD (a full or --changed-since install with dependencies); it is the
-        HEAD the run pinned (pinned_head), not the one at its end. The overlay entry follows overlay_record.
-        Names the manifest no longer has (a removed component or dependency) are dropped from the record."""
+    def write_install_record(self, *, components: list[str], dependencies: list[str]) -> None:
+        """Record what this install brought the home to: the machine's selection (components and opt-ins,
+        dependencies, the pinned selection, the remembered overlay, the profile), read by later installs. The overlay entry follows
+        overlay_record. Names the manifest no longer has (a removed component or dependency) are dropped from the
+        record, and so are the fields it no longer keeps (the commit of the retired partial sync, #171): a record an
+        earlier Loomatic wrote is migrated in place by the first run."""
         if self.runner.dry_run:
             return
         previous = self.read_install_record()
@@ -263,114 +221,53 @@ class SelectionMixin:
             # A new pin starts the record afresh: it lists what the pinned selection brought, so a component or
             # dependency the machine had before is no longer synced, checked or counted as installed.
             previous = {key: value for key, value in previous.items() if key not in ("components", "dependencies")}
-        head = self.pinned_head() if advance else None
-        commit = head or previous.get("commit")
         record = {
             "format": 1,
-            "commit": commit,
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),
             "repo": str(self.repo_root),
             # A renamed component's former name becomes its current one (renamed_from), before unknown names drop.
-            "components": sorted({self.renamed_components(self.manifest).get(name, name)
-                                  for name in previous.get("components") or []} & set(self.components) | set(components)),
+            # A component the previous record shows by its former dependencies (adopts_dependencies, retired names
+            # among them) is written by name: those dependencies drop from the record below.
+            "components": sorted(recorded_components(self.manifest, previous) & set(self.components)
+                                 | set(components)),
             "dependencies": sorted(set(previous.get("dependencies") or []) & set(self.dependencies)
                                    | set(dependencies)),
         }
         overlay = previous.get("overlay") if self.overlay_record is None else self.overlay_record
         if overlay:
-            record["overlay"] = overlay  # reapplied by later installs without --overlay (--changed-since included)
+            record["overlay"] = overlay  # reapplied by later installs without --overlay (configuration-only too)
+        profile = previous.get(RECORD_KEY) if self.profile is None else self.profile.name
+        if profile:
+            record[RECORD_KEY] = profile  # reapplied by later installs without --profile; forge-task skips access-only
         pinned = previous.get(PINNED_COMPONENTS) if self.pinned_record is None else self.pinned_record
         if pinned:
-            record[PINNED_COMPONENTS] = pinned  # what later installs without --components select (--changed-since too)
+            record[PINNED_COMPONENTS] = pinned  # what later installs without --components select
         target = self.install_record_path()
         if target.exists() and {**previous, "time": None} == {**record, "time": None}:
             return  # unchanged: a repeat install leaves the home byte-identical
         target.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(target, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode(), mode=0o644)
-        if advance and head:
-            self.runner.log(f"Install record: {target} at {head[:12]}")
-        else:
-            self.runner.log(f"Install record: {target} kept at {(commit or 'no commit')[:12]} "
-                            "(a partial or files-only install does not advance it)")
+        self.runner.log(f"Install record: {target}")
 
-    def changed_since_covers_record(self, ref: str) -> bool:
-        """Whether a --changed-since ref run brings the home to HEAD: ref is the commit the install record holds or
-        one of its ancestors, so the changes it diffs include every one since the last full install. Without a
-        recorded commit nothing says what the home had before ref, so it does not."""
-        recorded = self.read_install_record().get("commit")
-        if not isinstance(recorded, str) or not recorded:
-            return False
-        git = ["git", "-C", str(self.repo_root)]
-        found = subprocess.run([*git, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], capture_output=True,
-                               text=True)
-        commit = found.stdout.strip()
-        if found.returncode != 0 or not commit:
-            return False
-        if commit == recorded:
-            return True
-        return subprocess.run([*git, "merge-base", "--is-ancestor", commit, recorded], capture_output=True).returncode == 0
-
-    def resolve_changed_since(self, ref: str) -> str:
-        """REF itself, or for `installed` the commit the last full install recorded."""
-        if ref != "installed":
-            return ref
-        commit = self.read_install_record().get("commit")
-        if not commit:
-            raise BootstrapError(f"--changed-since installed: no install record with a commit at "
-                                 f"{self.install_record_path()}; "
-                                 "run `bootstrap.py install --yes` once to write it")
-        return str(commit)
-
-    def manifests_at(self, ref: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        """installer/manifest.toml at ref and at the pinned HEAD, or None when either is missing or unreadable."""
-        found = []
-        for rev in (ref, self.pinned_head() or "HEAD"):
-            shown = subprocess.run(["git", "-C", str(self.repo_root), "show", f"{rev}:installer/manifest.toml"],
-                                   capture_output=True, text=True)
-            try:
-                found.append(tomllib.loads(shown.stdout) if shown.returncode == 0 else None)
-            except tomllib.TOMLDecodeError:
-                found.append(None)
-        before, after = found
-        return (before, after) if before is not None and after is not None else None
-
-    @staticmethod
-    def changed_tables(before: dict[str, Any], after: dict[str, Any], section: str) -> set[str]:
-        """Names of the [section.NAME] tables that differ (added, removed or changed), defaults lists included."""
-        old, new = before.get(section, {}), after.get(section, {})
-        names = {name for name in set(old) | set(new) if old.get(name) != new.get(name)}
-        old_defaults = before.get("defaults", {}).get(section, {})
-        new_defaults = after.get("defaults", {}).get(section, {})
-        for key in set(old_defaults) | set(new_defaults):
-            names |= set(new_defaults.get(key, [])) - set(old_defaults.get(key, []))
-        return names
+    def implied_components(self, components: Iterable[str]) -> list[str]:
+        """components followed by those they imply (a component's `implies`, transitively), each once: a harness
+        selects the agent-shell component, its toolbelt."""
+        selected = dedupe(components)
+        pending = list(selected)
+        while pending:
+            for name in self.components.get(pending.pop(0), {}).get("implies") or []:
+                if name not in selected:
+                    selected.append(name)
+                    pending.append(name)
+        return selected
 
     def component_dependencies(self, components: Iterable[str], manifest: dict[str, Any] | None = None) -> list[str]:
-        """Dependencies a component selection installs with it (its harness, toolbelt and named dependencies),
-        read from manifest (default: the loaded one)."""
+        """Dependencies a component selection installs with it (the ones each component names), read from manifest
+        (default: the loaded one). Their CLIs, Worktrunk and the toolbelt come from the package lists (packages.py)."""
         manifest = self.manifest if manifest is None else manifest
-        aliases = manifest.get("aliases", {}).get("dependencies", {})
-        toolbelt = [*aliases.get("agent-search", []), *aliases.get("agent-shell", []), *aliases.get("agent-checks", [])]
-        implied = {
-            "pi": ["pi-coding-agent", "worktrunk", *toolbelt],
-            "herdr": ["herdr"],
-            "worktrunk": ["worktrunk"],
-            "claude": ["claude-code", "worktrunk", *toolbelt],
-            "antigravity": ["antigravity-cli", "worktrunk", *toolbelt],
-            "codex": ["codex-cli", "worktrunk", *toolbelt],
-        }
-        selected = set(components)
-        required: list[str] = []
-        for component in ("pi", "herdr", "worktrunk", "claude", "antigravity", "codex"):
-            if component in selected:
-                required.extend(implied.get(component, []))
-        dependencies = manifest.get("dependencies", {})
-        for component in sorted(selected):
-            # Components such as kubernetes-azure name the dependencies they install; one limited to some
-            # platforms (`platforms`, herdr-app's cask or herdr-core) only there.
-            required.extend(name for name in manifest.get("components", {}).get(component, {}).get("dependencies", [])
-                            if self.platform.key in dependencies.get(name, {}).get("platforms", [self.platform.key]))
-        return dedupe(required)
+        configs = manifest.get("components", {})
+        return dedupe(name for component in sorted(set(components))
+                      for name in configs.get(component, {}).get("dependencies", []))
 
     def dependency_closure(self, names: Iterable[str], manifest: dict[str, Any] | None = None) -> set[str]:
         dependencies = (self.manifest if manifest is None else manifest).get("dependencies", {})
@@ -385,80 +282,6 @@ class SelectionMixin:
             if isinstance(requirements, list):
                 pending.extend(item for item in requirements if isinstance(item, str))
         return closure
-
-    def used_dependencies(self, manifest: dict[str, Any] | None = None) -> set[str]:
-        """Dependencies this home uses, per manifest (default: the loaded one): the defaults, those the default
-        and installed opt-in components install, those the install record names, and their prerequisites."""
-        manifest = self.manifest if manifest is None else manifest
-        defaults = manifest.get("defaults", {}).get("dependencies", {})
-        components = [*self.base_components(manifest), *self.installed_opt_in_components(manifest)]
-        return self.dependency_closure([*defaults.get(self.platform.key, defaults.get("default", [])),
-                                        *self.component_dependencies(components, manifest),
-                                        *(self.read_install_record().get("dependencies") or [])], manifest)
-
-    def dependencies_changed_since(self, ref: str) -> list[str]:
-        """Dependencies this home uses (used_dependencies) whose manifest table (pin, installer, cutoff) changed
-        since ref, or that the manifest newly requires (an alias, a component table's `dependencies` or a
-        `requires` list now names it). An installer-core change returns every used dependency: the hard-coded
-        harness and toolbelt mapping cannot be diffed, and install_dependency skips what is already present.
-        Unchanged dependencies of a component picked only by its files are not returned.
-        """
-        ref = self.resolve_changed_since(ref)
-        if self.installer_core_changed(self.changed_paths(ref)):
-            used = self.used_dependencies()
-            return [name for name in self.dependencies if name in used]
-        manifests = self.manifests_at(ref)
-        if manifests is None:
-            return []
-        before, after = manifests
-        changed = self.changed_tables(before, after, "dependencies")
-        used, previously = self.used_dependencies(after), self.used_dependencies(before)
-        return [name for name in self.dependencies if name in used and (name in changed or name not in previously)]
-
-    def changed_paths(self, ref: str) -> set[str]:
-        """Repository paths that differ between ref and the pinned HEAD, read NUL-separated (spaces, non-ASCII);
-        renames count as a deletion and an addition, so the old path's component is picked too."""
-        result = subprocess.run(["git", "-C", str(self.repo_root), "diff", "--name-only", "-z", "--no-renames", ref,
-                                 self.pinned_head() or "HEAD"], capture_output=True, text=True, encoding="utf-8",
-                                errors="surrogateescape")
-        if result.returncode != 0:
-            raise BootstrapError(f"--changed-since {ref}: {result.stderr.strip() or 'git diff failed'}")
-        return {path for path in result.stdout.split("\0") if path}
-
-    @staticmethod
-    def installer_core_changed(paths: set[str]) -> bool:
-        return bool(paths.intersection(INSTALLER_CORE))
-
-    def components_changed_since(self, ref: str) -> list[str]:
-        """Default and installed opt-in components whose sources, installer modules (with the engine modules
-        they import), retired paths or manifest table changed since ref (`installed`: the commit the last full
-        install recorded); every one of them when the installer core changed (a files sync is idempotent)."""
-        ref = self.resolve_changed_since(ref)
-        paths = self.changed_paths(ref)
-        candidates = [*self.base_components(), *self.installed_opt_in_components()]
-        if self.installer_core_changed(paths):
-            self.runner.log("The installer changed: every default (or pinned) and installed opt-in component is synced")
-            return dedupe(candidates)
-        git = ["git", "-C", str(self.repo_root)]
-        retired: set[str] = set()
-        if retired_paths.MANIFEST in paths:
-            old = subprocess.run([*git, "show", f"{ref}:{retired_paths.MANIFEST}"], capture_output=True, text=True)
-            before = json.loads(old.stdout) if old.returncode == 0 else {}
-            after = retired_paths.load(self.repo_root)
-            retired = {name for name in set(before) | set(after) if before.get(name) != after.get(name)}
-        tables: set[str] = set()
-        if "installer/manifest.toml" in paths:
-            manifests = self.manifests_at(ref)
-            tables = self.changed_tables(*manifests, "components") if manifests else set()
-        chosen = []
-        for name in candidates:
-            prefixes = self.component_sources(name)
-            custom = CUSTOM_KINDS.get(self.components[name]["kind"])
-            module = custom.installer if custom else None
-            if name in retired or name in tables or (module and self.installer_paths(module) & paths) or any(
-                    path == prefix or path.startswith(prefix.rstrip("/") + "/") for prefix in prefixes for path in paths):
-                chosen.append(name)
-        return dedupe(chosen)
 
     def default_dependencies(self) -> list[str]:
         defaults = self.manifest.get("defaults", {}).get("dependencies", {})
@@ -488,7 +311,26 @@ class SelectionMixin:
             kind="components",
         )
 
-    def resolve_dependencies(self, raw: str | None) -> list[str]:
+    def resolve_dependencies(self, raw: str | None, *, no_components: str | None = None) -> list[str]:
+        """The dependencies raw selects. A retired name ([retired.dependencies]) selects none: it is dropped with a
+        deprecation line, and the components carrying it go to retired_dependency_components (install and preview
+        add them). no_components: the mode adds no component (deps install, install --deps-only, doctor), said in
+        that phrase; the deprecation line then names the install command for the carriers instead."""
+        retired = retired_dependencies(self.manifest)
+        tokens = split_selector(raw or "")
+        # A retired alias (full) also keeps selecting its remaining members; a name given twice is one retired name,
+        # and none selects nothing (no component either), as it does for every other name it is given with.
+        moved = [] if "none" in tokens else list(dict.fromkeys(
+            token for token in tokens if token in retired and token not in self.dependencies))
+        for token in moved:
+            warn_deprecated(retired_dependency_notice(token, retired[token], "--dependencies", "--components",
+                                                      alias=token in self.dependency_aliases(),
+                                                      no_components=no_components))
+            self.retired_dependency_components = dedupe([*self.retired_dependency_components, *retired[token]])
+        if moved:
+            kept = [token for token in tokens if token not in moved or token in self.dependency_aliases()]
+            # Only retired names: no dependency of the run's own (not the defaults, as an empty selector would be).
+            raw = ",".join(kept) if kept else "none"
         return self._resolve_named_selection(
             raw,
             defaults=self.default_dependencies(),

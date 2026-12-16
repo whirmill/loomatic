@@ -25,7 +25,7 @@ dev = [
 package = false
 # The bootstrap's resolution cutoff (installer/manifest.toml): every machine resolves the same wheels.
 exclude-newer = "2026-12-01T00:00:00Z"
-# ruff follows its own bootstrap cutoff ([dependencies.ruff]): the day after 0.17.7 reached PyPI.
+# ruff follows its own bootstrap cutoff (installer/uv-tools.toml [tools.ruff]): the day after 0.17.7 reached PyPI.
 exclude-newer-package = { ruff = "2026-12-11T00:00:00Z" }
 
 [tool.uv.workspace]
@@ -61,7 +61,7 @@ uses = ["mux"]
 reads = ["dotfiles"]
 
 [tool.ruff]
-# `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/manifest.toml [dependencies.ruff]). Lint only:
+# `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/uv-tools.toml [tools.ruff]). Lint only:
 # no formatter is enforced.
 target-version = "py311"  # the bootstrap's floor (docs/bootstrap.md)
 line-length = 120

@@ -1,0 +1,50 @@
+# Loomatic's Python tools (docs/bootstrap.md, "Package sources"): one table per tool, its exact pin, the Python it
+# runs on, the resolution cutoff (exclude-newer, so every machine resolves the same transitive set) and any extra
+# exact pins (with). An explicit `installer/sync.py install` runs `uv tool install` for the tools its selected
+# components name (a component's `packages.uv` in installer/manifest.toml) into ~/.local/share/uv/tools, linked
+# from ~/.local/bin; the configuration-only sync never does. Moving a pin is a repository change.
+
+[tools.posting]
+package = "posting==2.11.1"
+python = "3.13"
+exclude-newer = "2026-12-01T00:00:00Z"
+
+[tools.harlequin]
+package = "harlequin==2.18.0"
+python = "3.13"
+exclude-newer = "2026-12-01T00:00:00Z"
+# The PostgreSQL adapter, the only one the projects use (docs/lazydocker-harlequin.md, "Adapters").
+with = ["harlequin-postgres==1.6.0"]
+
+[tools.azure-cli]
+package = "azure-cli==2.94.1"
+python = "3.13"
+# The day after 2.94.1 reached PyPI (2026-12-08T03:43Z); it carries the cryptography 50.0.2 and urllib3 2.8.0 fixes.
+exclude-newer = "2026-12-09T00:00:00Z"
+# az extension add runs pip in az's environment, and uv tool environments have none: pip at the version the cutoff
+# resolves (docs/bootstrap.md, "az-log-analytics").
+with = ["pip==26.3"]
+
+[tools.ty]
+package = "ty==1.4.0"
+python = "3.13"
+# The day after 1.4.0 reached PyPI (2026-12-10T21:25Z); ty has no runtime dependencies.
+exclude-newer = "2026-12-11T00:00:00Z"
+
+[tools.ruff]
+package = "ruff==0.17.7"
+python = "3.13"
+# The day after 0.17.7 reached PyPI (2026-12-10T16:21Z); ruff has no runtime dependencies.
+exclude-newer = "2026-12-11T00:00:00Z"
+
+[tools.yamllint]
+package = "yamllint==1.38.0"
+python = "3.13"
+# The day after 1.38.0 reached PyPI (2026-01-13T07:47Z); its pathspec and PyYAML resolve with the same cutoff.
+exclude-newer = "2026-01-14T00:00:00Z"
+
+[tools.semgrep]
+package = "semgrep==1.186.0"
+python = "3.13"
+# The day after 1.186.0 reached PyPI (2026-11-18T00:22Z); the former manifest pin resolved its dependencies unbounded.
+exclude-newer = "2026-11-19T00:00:00Z"
