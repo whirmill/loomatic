@@ -912,6 +912,9 @@ class HerdrJobTest(unittest.TestCase):
         self.assertEqual(labeled.returncode, 0, labeled.stderr)
         self.assertEqual(self.calls("tab", "create")[-1][:4], ["tab", "create", "--workspace", WORKSPACE])
         self.wait("x")
+        # The runner's last herdr calls (its notification, its own close) rewrite the state file: let them end first.
+        pane = self.record("x")["pane_id"]
+        self.wait_for(lambda: pane not in self.load()["panes"], what="the job's tab to close")
         state = json.loads(self.state.read_text())
         state["workspaces"] = [{"workspace_id": WORKSPACE, "label": "work"}, {"workspace_id": "w2", "label": "work"}]
         self.state.write_text(json.dumps(state))

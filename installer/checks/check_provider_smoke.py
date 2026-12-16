@@ -44,6 +44,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True  # it imports the repository's providers: no __pycache__ in the tree
 
 
 def mise_pin(key: str, repo: Path = ROOT) -> str:

@@ -305,10 +305,12 @@ class RexProviderSmokeTests(unittest.TestCase):
         self.log = self.dir / "calls.log"
 
     def run_check(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        # Bytecode allowed, as on a workstation: the check itself must not write any into the tree.
         base = {key: value for key, value in os.environ.items()
-                if key not in ("REX_BLOCK", "REX_SESSION", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID")}
+                if key not in ("REX_BLOCK", "REX_SESSION", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID",
+                               "PYTHONDONTWRITEBYTECODE")}
         base.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_REX_LOG=str(self.log), HOME=str(self.dir),
-                    PYTHONDONTWRITEBYTECODE="1", **env)
+                    **env)
         return subprocess.run([sys.executable, str(CHECK), *args], capture_output=True, text=True, env=base,
                               timeout=60)
 
@@ -325,6 +327,8 @@ class RexProviderSmokeTests(unittest.TestCase):
                       result.stdout)
         commands = [line.split(" ", 1)[1] for line in self.log.read_text().splitlines()]
         self.assertFalse([line for line in commands if " new" in line or " close" in line], commands)
+        # It imports the repository's providers without writing their bytecode into the tree.
+        self.assertFalse(any((ROOT / "tools/mux/lib").rglob("__pycache__")))
 
     def test_the_provider_is_required(self) -> None:
         result = self.run_check()
