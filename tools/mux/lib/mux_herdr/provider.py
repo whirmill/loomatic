@@ -160,13 +160,13 @@ class HerdrProvider:
             pid = (self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}).get("shell_pid")
         except Exception:  # noqa: BLE001 - no PID is no identity
             return None
-        return pid if isinstance(pid, int) and pid > 0 else None
+        return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
 
     def owned(self, ids: Mapping[str, Any], pane: str, found_label: object, label: str) -> bool:
         """Whether `pane` is the recorded one: labeled `label` and its shell the recorded one (pane_pid). A pane
         labeled so whose shell Herdr cannot name is the provider's error (it cannot tell), never a guess."""
         pid = ids.get("pane_pid")
-        if not (isinstance(pid, int) and pid > 0 and found_label == label):
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and found_label == label):
             return False
         shell = self.shell_pid(pane)
         if shell is None and self.pane_info(pane) is not None:

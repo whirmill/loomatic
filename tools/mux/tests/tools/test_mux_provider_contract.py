@@ -271,6 +271,16 @@ def test_locate_finds_an_open_pane_and_none_once_it_is_gone(every: Harness) -> N
     assert every.provider.locate(ids, "job-probe") is None
 
 
+def test_herdr_identity_never_takes_a_bool_for_a_pid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JSON's true is a Python int: a shell PID or a recorded pane_pid of true is no identity (as core.runner_alive and
+    mux_shared.pid_alive guard)."""
+    provider: Any = mux_provider.provider("herdr", "mux-job")
+    monkeypatch.setattr(provider, "herdr", lambda *args, **kwargs: {"process_info": {"shell_pid": True}})
+    assert provider.shell_pid("w1:p2") is None
+    monkeypatch.setattr(provider, "shell_pid", lambda pane: 1)
+    assert provider.owned({"pane_pid": True}, "w1:p2", "job-x", "job-x") is False
+    assert provider.owned({"pane_pid": 1}, "w1:p2", "job-x", "job-x") is True
+
 def test_pane_alive_is_true_for_an_open_pane_and_false_once_closed(every: Harness) -> None:
     pane = every.pane_of(every.open())
     assert every.provider.pane_alive(pane) is True
