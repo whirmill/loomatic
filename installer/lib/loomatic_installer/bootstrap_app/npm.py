@@ -35,7 +35,8 @@ RETIRED_NODE_COMMANDS = {"pi": "pi", "playwright-cli": "browser-debug"}
 class NpmMixin:
     def runs_on_retired_node(self, target: Path) -> bool:
         """Whether ~/.local/bin's target runs on a former nvm or npm --prefix ~/.local copy (RETIRED_NODE_PATHS): a
-        link resolving into one, or a script naming one (an earlier install's shim)."""
+        link resolving into one, or a script naming one (an earlier install's shim) as the home spells it or resolved
+        (a home reached through a link)."""
         roots = [self.home / relative for relative in RETIRED_NODE_PATHS]
         if target.is_symlink():
             resolved = Path(os.path.realpath(target))
@@ -44,7 +45,7 @@ class NpmMixin:
             text = target.read_text() if target.is_file() else ""
         except (OSError, UnicodeError):
             return False
-        return any(str(root) in text for root in roots)
+        return any(spelling in text for root in roots for spelling in {str(root), os.path.realpath(root)})
 
     def retired_node_users(self) -> list[str]:
         """The ~/.local/bin commands (RETIRED_NODE_COMMANDS) that still run on a former nvm or npm copy."""

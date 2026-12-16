@@ -10,7 +10,6 @@ from loomatic_paths import STATE
 NON_PACKAGE = {
     "archive-release",
     "download-file",
-    "download-binary",
 }
 FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
 MANAGED_METHODS = {"archive-release"}

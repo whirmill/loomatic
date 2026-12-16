@@ -4,7 +4,6 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -105,18 +104,15 @@ class BootstrapManifestTests(unittest.TestCase):
             broken.append(bool(validate_manifest(invalid)))
         ensure(all(broken), f"invalid pins were accepted: {broken}")
 
-    def test_npm_tools_are_pinned_exactly(self) -> None:
+    def test_no_dependency_installs_into_the_users_python(self) -> None:
+        # The npm-global method's exact-pin and --before checks retired with it: Pi and the Playwright CLI moved to
+        # installer/mise.toml's npm: keys (#171, 8a), whose pins and minimum_release_age test_package_lists.py checks.
         root = Path(__file__).resolve().parents[2]
         manifest = load_manifest(root / "installer/manifest.toml")
         dependencies = manifest["dependencies"]
         for name, config in dependencies.items():
             for installer_name, installer in config.get("installers", {}).items():
-                packages = installer.get("packages") or [installer.get("package", "")]
                 where = f"dependencies.{name}.installers.{installer_name}"
-                if installer.get("method") == "npm-global":
-                    ensure(all(re.fullmatch(r"(@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-9]+", package)
-                               for package in packages), f"{where} installs an unpinned npm package: {packages}")
-                    ensure(bool(installer.get("before")), f"{where} lacks npm's --before cutoff")
                 # pip --user --break-system-packages left with yaml-tools: Python tools are uv tools now.
                 ensure(installer.get("method") != "python-user", f"{where} installs into the user's Python with pip")
 
@@ -160,19 +156,20 @@ class BootstrapManifestTests(unittest.TestCase):
         ensure(bool(pi.get("npm_before")), "the pi component lacks the npm_before cutoff its local lockfiles need")
 
     def test_rejects_missing_or_invalid_digest(self) -> None:
-        missing = {"dependencies": {"tool": {"installers": {"default": {"method": "download-binary", "url": "https://example.test/tool"}}}}}
-        invalid = {"dependencies": {"tool": {"installers": {"default": installer("download-binary", "https://example.test/tool", "not-a-digest")}}}}
+        # An archive-release installer (Worktrunk's): the download-binary method retired with its last caller (#171, 8d).
+        missing = {"dependencies": {"tool": {"installers": {"default": {"method": "archive-release", "url": "https://example.test/tool"}}}}}
+        invalid = {"dependencies": {"tool": {"installers": {"default": installer("archive-release", "https://example.test/tool", "not-a-digest")}}}}
         ensure(validate_manifest(missing), "missing digest was accepted")
         ensure(validate_manifest(invalid), "invalid digest was accepted")
 
     def test_rejects_floating_urls_and_incomplete_digest_maps(self) -> None:
-        floating = {"dependencies": {"tool": {"installers": {"default": installer("download-binary", "https://example.test/main/tool", "a" * 64)}}}}
+        floating = {"dependencies": {"tool": {"installers": {"default": installer("archive-release", "https://example.test/main/tool", "a" * 64)}}}}
         mapped = {
             "dependencies": {
                 "tool": {
                     "installers": {
                         "default": {
-                            "method": "download-binary",
+                            "method": "archive-release",
                             "urls": {"linux-x64": "https://example.test/linux", "darwin-x64": "https://example.test/darwin"},
                             "sha256": {"https://example.test/linux": "a" * 64},
                         }

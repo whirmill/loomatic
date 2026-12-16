@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin freshness report: sources, comparison, cutoffs and the CLI, against a fake HTTP layer (no network)."""
+"""Pin freshness report: sources, comparison and the CLI, against a fake HTTP layer (no network)."""
 from __future__ import annotations
 
 import contextlib
@@ -24,8 +24,8 @@ EXPECTED_SOURCES = {
 # Pins the manifest no longer has since the harness CLIs (Pi's npm package with Node), herdr, ruff and the agent toolbelt
 # moved to the package lists (#171), kept as examples of the report's other cases: a GitHub release behind upstream (a
 # rust-v tag, as Codex's), a vendor archive with no release index (as agy's), whose reason is reported, a GitHub release
-# whose answer is not JSON, a uv tool on PyPI behind upstream, with its resolution cutoff (as yamllint's), and a pin
-# ahead of its upstream's latest (as Pi's was of npm's latest tag).
+# whose answer is not JSON, and a pin ahead of its upstream's latest (as Pi's was of npm's latest tag). The uv-tool
+# method, with its PyPI lookup and --exclude-newer cutoff, left the manifest with the last uv tool (#171, 8d).
 EXAMPLES = {
     "example-github": {"pinned_version": "0.177.1", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://github.com/example/tool/releases/download/rust-v0.177.1/tool-linux-x64.tar.gz"}}}},
@@ -33,9 +33,6 @@ EXAMPLES = {
         "linux-x64": "https://storage.example.test/tool/1.5.28/tool_linux_x64.tar.gz"}}}},
     "example-json": {"pinned_version": "0.9.5", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://github.com/example/json/releases/download/v0.9.5/json-linux-x86_64"}}}},
-    "example-pypi": {"pinned_version": "1.38.0", "installers": {"default": {
-        "method": "uv-tool", "package": "example-pypi==1.38.0", "python": "3.13",
-        "exclude_newer": "2026-01-14T00:00:00Z"}}},
     "example-ahead": {"pinned_version": "2.0.0", "installers": {"default": {"method": "archive-release", "urls": {
         "linux-x64": "https://github.com/example/ahead/releases/download/v2.0.0/ahead-linux-x64.tar.gz"}}}},
 }
@@ -79,14 +76,13 @@ class FakeHTTP:
 def fixtures(manifest: dict[str, object]) -> dict[str, object]:
     """Upstream answers: some pins current, some behind, one ahead, some malformed (a rate limit: rate_limited)."""
     deps = with_examples(manifest)["dependencies"]  # type: ignore[index]
-    names = [*EXPECTED_SOURCES, "example-github", "example-json", "example-pypi", "example-ahead"]
+    names = [*EXPECTED_SOURCES, "example-github", "example-json", "example-ahead"]
     url = {name: upstream_source(name, deps[name]).url for name in names}  # type: ignore[index]
     return {
         url["example-github"]: {"tag_name": "rust-v999.0.0"},
         url["example-ahead"]: {"tag_name": "v0.0.1"},
         url["example-json"]: b"not json",
         url["worktrunk"]: {"name": "no tag"},
-        url["example-pypi"]: {"info": {"version": "999.0.0"}},
     }
 
 
@@ -121,9 +117,6 @@ class BootstrapPinsTests(unittest.TestCase):
             ensure((source.url is None) == (kind == "none"), f"{name}: url {source.url}")
             if source.url:
                 ensure(source.url.startswith("https://"), f"{name}: {source.url}")
-        # An override names a pin the manifest still has (a removed one leaves with its pin).
-        stale = set(bootstrap_pins.UPSTREAM_OVERRIDES) - set(pinned)
-        ensure(not stale, f"UPSTREAM_OVERRIDES names no pinned dependency: {sorted(stale)}")
         # A GitHub release URL names its repository; a vendor archive has no known source, and says so.
         examples = with_examples(manifest)["dependencies"]
         github = upstream_source("example-github", examples["example-github"])
@@ -138,22 +131,18 @@ class BootstrapPinsTests(unittest.TestCase):
         fake = FakeHTTP(fixtures(manifest))
         with patch.object(bootstrap_pins.urllib.request, "urlopen", side_effect=AssertionError("network used")):
             reports = {report.name: report for report in build_report(manifest, opener=fake)}
-        ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) + 4, f"requests: {fake.calls}")
+        ensure(len(fake.calls) == len(set(fake.calls)) == len(EXPECTED_SOURCES) + 3, f"requests: {fake.calls}")
         expected = {"example-github": "behind", "example-vendor": "unknown", "example-json": "unknown",
-                    "example-ahead": "ahead", "worktrunk": "unknown", "example-pypi": "behind"}
+                    "example-ahead": "ahead", "worktrunk": "unknown"}
         ensure({name: report.status for name, report in reports.items()} == expected,
                f"statuses: {({name: report.status for name, report in reports.items()})}")
-        ensure(reports["example-github"].latest == "999.0.0" and reports["example-pypi"].latest == "999.0.0", "latest")
+        ensure(reports["example-github"].latest == "999.0.0", "latest")
         ensure("JSONDecodeError" in str(reports["example-json"].error), f"bad json: {reports['example-json'].error}")
         ensure("tag_name" in str(reports["worktrunk"].error), f"missing field: {reports['worktrunk'].error}")
         ensure("no upstream release source" in str(reports["example-vendor"].error), "vendor reason")
-        # Cutoffs are shown exactly as the manifest has them, never moved.
-        pypi = manifest["dependencies"]["example-pypi"]["installers"]["default"]["exclude_newer"]
-        ensure(reports["example-pypi"].cutoff == {"flag": "uv --exclude-newer", "value": pypi}, "uv cutoff")
-        ensure(reports["example-github"].cutoff is None, "no cutoff for archives")
         ensure(MANIFEST_PATH.read_bytes() == before, "the report changed the manifest")
         text = render_text(list(reports.values()))
-        ensure(f"uv --exclude-newer {pypi}" in text and "2 of 6 pins behind upstream" in text, text)
+        ensure("1 of 5 pins behind upstream: example-github." in text, text)
         # A rate-limited GitHub answer is reported, not raised.
         worktrunk = upstream_source("worktrunk", manifest["dependencies"]["worktrunk"]).url
         limited = build_report(manifest, names=["worktrunk"], opener=FakeHTTP(
@@ -165,8 +154,8 @@ class BootstrapPinsTests(unittest.TestCase):
     def test_dependency_filter_and_unknown_names(self) -> None:
         manifest = with_examples(bootstrap.load_manifest(MANIFEST_PATH))
         fake = FakeHTTP(fixtures(manifest))
-        reports = build_report(manifest, names=["example-pypi"], opener=fake)
-        ensure([report.name for report in reports] == ["example-pypi"] and len(fake.calls) == 1, f"filter: {fake.calls}")
+        reports = build_report(manifest, names=["example-github"], opener=fake)
+        ensure([report.name for report in reports] == ["example-github"] and len(fake.calls) == 1, f"filter: {fake.calls}")
         try:
             build_report(manifest, names=["tmux"], opener=fake)
         except ValueError as error:
@@ -188,7 +177,7 @@ class BootstrapPinsTests(unittest.TestCase):
                f"source: {pins['worktrunk']['source']}")
         code, output = run_cli(["pins", "--dependencies", "worktrunk"], FakeHTTP(responses))
         lines = output.splitlines()
-        ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source", "cutoff"], output)
+        ensure(code == 0 and lines[0].split() == ["dependency", "pinned", "latest", "status", "source"], output)
         ensure([line.split()[0] for line in lines[1:2]] == ["worktrunk"], output)
         code, output = run_cli(["pins"], FakeHTTP({}))
         ensure(code == 0 and "0 of 1 pins behind upstream" in output and "network error" in output, output)
