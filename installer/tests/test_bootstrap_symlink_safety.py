@@ -28,7 +28,6 @@ def log(message: str) -> None:
 def run_bootstrap(home: Path, packages: str | None = None) -> None:
     env = os.environ.copy()
     env["HOME"] = str(home)
-    env["SKIP_PACKAGE_INSTALL"] = "1"
     # The default components include rex: never run the real Rex CLI (rex skill setup) from a test.
     env["LOOMATIC_REX_AGENT_SETUP"] = "0"
     result = subprocess.run(

@@ -69,7 +69,7 @@ knobs: `LOOMATIC_INSTALL_LOCK_TIMEOUT`, `LOOMATIC_PROBE_TIMEOUT`,
 `LOOMATIC_REX_AGENT_SETUP`, `LOOMATIC_HERDR_AGENT_SETUP`, and the shell's
 `LOOMATIC_FF_DEFAULT` and `LOOMATIC_ZSH_BASH_COMPAT`). Other
 commands: `preview` (selection and declared destinations), `doctor` (manifest
-and platform state), `list`, `deps install|doctor`, `pins`. `install --home <dir>`
+and platform state), `list`, `deps install|doctor`. `install --home <dir>`
 selects a different target home.
 
 `install --mux-backend rex|herdr` writes this machine's multiplexer choice,
@@ -83,17 +83,13 @@ installed. On Linux, Herdr is the local terminal UI and Rex a server you drive
 from the Rex app or CLI. The write is backed up like an overlay
 file; `--deps-only` and an overlay that installs the same file refuse it.
 
-`pins [--dependencies <names>] [--json]` is a maintenance report, outside the
-gate: each `pinned_version` of the manifest's dependencies (Worktrunk's) against
-the latest GitHub release (one unauthenticated request per source, `unknown` on
-any error or when no index exists). It exits 0 even when pins are behind and
-never edits the manifest or installs: moving a pin stays a manifest change
-(version, URLs, SHA-256). The package lists' pins are `mise outdated`'s and uv's
-to report.
+Every pin is a package list's (`installer/mise.toml`, `installer/uv-tools.toml`): `mise outdated` and uv report
+them; the `pins` command, which compared the manifest's own pins (Worktrunk's last) with upstream, retired with them
+(#171, 8d).
 
 ```sh
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
-python3 installer/sync.py doctor --components claude --dependencies worktrunk
+python3 installer/sync.py doctor --components claude
 ```
 
 ### Preview a selection
@@ -169,27 +165,22 @@ end says so, naming that directory. A
 `~/.bootstrap-config-journal-*` directory a killed install of an earlier
 Loomatic left is no longer read: restore what you need from it by hand (its
 `index.json` names each path and its copy), then remove it.
-Presence and version probes read `/dev/null` and stop after 60 s
+Probes (the distro-package check's `pacman -T`) read `/dev/null` and stop after 60 s
 (`LOOMATIC_PROBE_TIMEOUT`); a probe that times out is logged by command and
 counts as not present. `herdr plugin link` is bounded the same way and logged as
 "Herdr server not reachable".
 Installers (`mise install`, `uv tool install`, `npm ci`) are not bounded.
 
-Linux package-manager steps that need sudo (`sudo apt-get|dnf|pacman ...`, and
-`yay`, which calls sudo itself) run in an unattended install (nowhere for sudo to
-prompt: stdin not a terminal, or no controlling terminal, as in the `forge-task
-finish` post-merge sync over SSH, a `mux-job`, a script) only when `sudo -n true`
-succeeds (passwordless sudo); the bootstrap never passes a password. As root
-(a container) they run without sudo. pacman and yay refresh with a full upgrade
-(`-Syu`): Arch supports no partial upgrade. Otherwise the steps
-are skipped, with the dependencies that require them, and the rest of the install
-completes; its last line, `PENDING (needs sudo in an interactive run): ...`, names
-the package commands and the command to run in a terminal (`cd <checkout> &&
-python3 installer/sync.py install --yes`). The install then exits 75 (pending,
-which `forge-task finish` reports as a warning) and the install record does not
-list the skipped dependencies. An interactive
-install prompts for sudo as before; Homebrew needs no sudo (and runs with
-`HOMEBREW_NO_ASK=1`).
+The installer never runs sudo or a Linux package manager's install (#171, 8d: the
+package-manager and sudo steps retired with git and zsh, their last callers). An
+explicit install checks the selected distro packages (git and zsh among the
+defaults) and, when one is missing, completes the rest and ends with one line,
+`PENDING (distro packages the installer never installs, it runs no sudo): sudo
+pacman -S --needed ...`, naming the rerun (`cd <checkout> && python3
+installer/sync.py install --yes`); it then exits 75 (pending, which `forge-task
+finish` reports as a warning), and a component waiting on the package is not
+recorded until then ([Package steps](#package-steps)). Homebrew needs no sudo
+(and runs with `HOMEBREW_NO_ASK=1`).
 
 ### Pinned selection
 
@@ -576,9 +567,9 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh`; antigen is a manual step ([antigen](#antigen)) |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh`; zsh itself from the package lists ([Package sources](#package-sources)); antigen is a manual step ([antigen](#antigen)) |
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
-| `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
+| `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default`; git itself from the package lists |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
 | `pi` | `dotfiles/pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `dotfiles/claude/` | managed files in `~/.claude` |
@@ -587,7 +578,7 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
 | `orchestration` | `skills/orchestration/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `tools/engram/` (`bin/agent-memory`, `hooks/`, `lib/`), `skills/engram-memory/` | `agent-memory` CLI, hooks and skill for Codex and Claude |
-| `worktrunk` | `dotfiles/worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate` |
+| `worktrunk` | `dotfiles/worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate`; `wt` 0.84.0 from `installer/mise.toml` (every harness component installs it too) |
 
 Opt-in former defaults, kept where a home already has them: `install --yes` without `--components` also syncs a
 component marked `former_default` when its marker exists or the install record names it, with no overlay change, and
@@ -643,8 +634,8 @@ local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-Default dependencies are minimal: `git zsh`. The default `herdr` component brings the Herdr TUI and, on Linux, the
-default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
+There are no default dependencies (#171, 8d): the default `git` and `zsh` components bring git and zsh, the default
+`herdr` component the Herdr TUI and, on Linux, the default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
 [package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
@@ -652,19 +643,20 @@ alone; everything else is opt-in, through the overlay's
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
   from the [package lists](#package-sources);
-- the `full` alias is every former default still a dependency (`git zsh`; the `base` alias the same); naming `full`
-  also selects the `agent-shell`, `browser-debug`, `herdr`, `nvim` and `toolkit` components, which carry its former
-  agent toolbelt, Playwright CLI, Herdr TUI, editor toolchain (`curl` included), `ruff` and people tools, and `base`
-  the same but `browser-debug`; nvm, also in both, retired for mise's Node ([Retired dependency
-  names](#retired-dependency-names));
+- `full` and `base`, the former aliases, are retired names now ([Retired dependency
+  names](#retired-dependency-names)): naming `full` selects the `agent-shell`, `browser-debug`, `git`, `herdr`,
+  `nvim`, `toolkit` and `zsh` components, which carry its former git, zsh, agent toolbelt, Playwright CLI, Herdr TUI,
+  editor toolchain (`curl` included), `ruff` and people tools, and `base` the same but `browser-debug`; nvm, also in
+  both, retired for mise's Node;
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
 components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
 install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
-`components = ["nvim", "ssh", "toolkit"]`, `dependencies = ["full"]` restores the former default set).
-Harness components also pull their own CLIs (`worktrunk` as a dependency; Claude Code, Codex, agy and Pi, with the Node
-it runs on, from `installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
+`components = ["nvim", "ssh", "toolkit", "agent-shell", "browser-debug", "git", "herdr", "zsh"]` restores the former
+default set, which the retired `dependencies = ["full"]` still selects with a deprecation line).
+Harness components also pull their own CLIs (Worktrunk, Claude Code, Codex, agy and Pi, with the Node it runs on, from
+`installer/mise.toml`, [package sources](#package-sources)) and imply the `agent-shell` component (the
 manifest's `implies`: selecting a harness selects it too, and an install says so in one `Implied components` line), the
 agent toolbelt every root contract names: the search tools (`ripgrep fd jq fzf gh`), the shell tools (`uv yq shellcheck
 shfmt actionlint ast-grep glab`) and the implementation skill's focused checks (`timeout yamllint`), from the
@@ -831,12 +823,14 @@ naming the new spelling, for example:
 [bootstrap] Deprecated: overlay: [selection] dependencies: 'dive' is no longer a dependency: the package lists install it with the component dive (docs/bootstrap.md, "Package sources"), selected instead; name dive in [selection] components and drop 'dive'
 ```
 
-A name that is still an alias keeps its key only with carriers, and keeps its other members (`full` and `base` select
-their remaining dependencies and the `agent-shell`, `herdr`, `nvim` and `toolkit` components, `full` also
-`browser-debug`); its line says that part moved and to keep the alias:
+A name that is still an alias keeps its key only with carriers, and keeps its other members; its line says that part
+moved and to keep the alias (`... is still a dependency alias, but part of it is no longer a dependency ...`). No
+alias is left: `full` and `base` named only git and zsh at the end, which moved to the git and zsh components (#171,
+8d), so both are retired names and select the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components,
+`full` also `browser-debug`:
 
 ```text
-[bootstrap] Deprecated: --dependencies: 'full' is still a dependency alias, but part of it is no longer a dependency: the package lists install that part with the components agent-shell, browser-debug, herdr, nvim, toolkit (docs/bootstrap.md, "Package sources"), selected alongside the alias's remaining members; name agent-shell, browser-debug, herdr, nvim, toolkit in --components too and keep 'full' for its remaining members
+[bootstrap] Deprecated: --dependencies: 'full' is no longer a dependency: the package lists install it with the components agent-shell, browser-debug, git, herdr, nvim, toolkit, zsh (docs/bootstrap.md, "Package sources"), selected instead; name agent-shell, browser-debug, git, herdr, nvim, toolkit, zsh in --components and drop 'full'
 ```
 
 Node's former names (#171, F7): `nvm` selects the `pi` component (its Node is mise's `node` now, which `pi`, `nvim`,
@@ -861,7 +855,7 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | Former name | Now selects |
 |---|---|
 | `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
-| `full`, `base` (still aliases) | their remaining members and the `agent-shell`, `herdr`, `nvim` and `toolkit` components |
+| `full`, `base` (the former aliases) | the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components (`full` also `browser-debug`) |
 | `agent-shell`, `agent-search`, `agent-checks` (the former aliases), `uv`, `yq`, `shellcheck`, `shfmt`, `actionlint`, `ast-grep`, `glab`, `ripgrep`, `fd`, `fzf`, `jq`, `gh`, `timeout`, `yamllint` | the `agent-shell` component (which every harness also implies) |
 | `semgrep` | the `semgrep` component |
 | `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
@@ -873,6 +867,9 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | `lsp-rust` | nothing: a manual step ([Language servers](#language-servers)) |
 | `claude-code`, `codex-cli`, `antigravity-cli` | the `claude`, `codex` and `antigravity` components (default harnesses whose CLIs come from `installer/mise.toml`) |
 | `herdr`, `rex`, `herdr-app` | the component of the same name (`rex`: its server binary on Linux only) |
+| `rex-app` | the `rex` component (Rex.app's cask on macOS) |
+| `git`, `zsh` | the component of the same name (a default: the Brewfile on macOS, the distro check on Linux) |
+| `worktrunk` | the `worktrunk` component (a default; every harness component installs `wt` too) |
 | `herdr-core` | nothing: a manual step on Linux ([Full profile, Arch-family Linux](#full-profile-arch-family-linux)) |
 
 Each group's pull request adds its own former names to the table (one line per key, sorted).
@@ -949,15 +946,13 @@ logins stay user-owned.
 Pins exist so every machine runs the same versions. Claude Code 2.1.341, Codex
 0.177.1, Pi 1.9.1, Antigravity CLI (agy) 1.5.28 and Worktrunk 0.84.0
 are exact on macOS and Linux alike, always from the pinned official artifacts.
-Claude Code, Codex and agy come from `installer/mise.toml` ([package sources](#package-sources)):
-an explicit install runs `mise install --locked`, each archive checked against `installer/mise.lock`'s
-sha256, and links their executables from `~/.local/bin` (a different `~/.local/bin/<command>`
-moves to the run's backup); `check_claude_runtime.py` and `check_antigravity_runtime.py` check
-the pinned version (agy's also that `~/.local/bin/agy` links into mise's install). For
-Worktrunk a pin is met only by the bootstrap-managed copy, `~/.local/bin/<command>` (first on
-`PATH`) linking into the managed install and reporting the pinned version. Worktrunk's
-artifacts are the official release for that version, SHA-256 verified and
-unpacked under `~/.local/share/<tool>/<version>`. Pi 1.9.1 is `installer/mise.toml`'s
+Claude Code, Codex, agy and Worktrunk come from `installer/mise.toml` ([package sources](#package-sources);
+Worktrunk as `aqua:max-sixty/worktrunk`, with the `worktrunk` component and every harness): an explicit install
+runs `mise install --locked`, each archive checked against `installer/mise.lock`'s sha256, and links their
+executables from `~/.local/bin` (a different `~/.local/bin/<command>`, such as the former
+`~/.local/share/worktrunk/0.84.0` link, moves to the run's backup; the former directory stays, yours to remove);
+`check_claude_runtime.py`, `check_antigravity_runtime.py` and `check_worktrunk_runtime.py` check
+the pinned version (agy's also that `~/.local/bin/agy` links into mise's install). Pi 1.9.1 is `installer/mise.toml`'s
 `npm:@earendil-works/pi-coding-agent` key (its npm graph locked through aube, `minimum_release_age` 2026-12-11), on
 mise's Node 24.24.0: `~/.local/bin/pi` is a managed shim that runs its `cli.js` on that Node's resolved path, the same
 on every machine, never the `PATH`'s, a project's or nvm's Node, with `PI_SKIP_VERSION_CHECK=1`; a former managed shim
@@ -986,7 +981,7 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 
 ## Package sources
 
-**Status: the stage 8 target (#171), partly the installer's behavior.** The package lists and the steps that read
+**Status: the installer's behavior (#171), but for antigen (row 38).** The package lists and the steps that read
 them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin), rows 10-17 (the
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
@@ -995,15 +990,16 @@ and 42 (the Herdr TUI with the `herdr` component, the Rex Linux server with the 
 with `herdr-app`; row 3, herdr-core on Linux, became a manual step), and the editor tooling, rows 22-28 and 71 (with
 the `nvim` component; row 25 on macOS, the Xcode Command Line Tools, a manual step; row 22's `curl` dependency retired
 with nvm, its last other reason), and the agent toolbelt, rows 29, 30, 32-34, 39, 65-70, 73 and 74 (the `agent-shell` component every
-harness implies), with row 83 (semgrep). Until each other 8a pull request moves its group,
-`installer/manifest.toml` installs the rest as the sections above describe. The harness CLIs, rows 1, 4 and 5
+harness implies), with row 83 (semgrep). The harness CLIs, rows 1, 4 and 5
 (codex-cli, claude-code, antigravity-cli), moved too, and so did Node with its consumers, rows 18, 19 and 37 (Pi with the
 `pi` component, playwright-cli with `browser-debug`, both on mise's `node`, which replaced nvm, F7). Stage 8d (D7)
 retired the installer code no dependency used any more: the `download-binary`, `package-list` and `npm-global` methods
-and the pins report's PyPI lookup and cutoff column. The manifest's four remaining dependencies keep theirs until their
-rows move: git and zsh (rows 20 and 21) the package-manager steps (with `sudo` on Linux, deferred as pending in an
-unattended run), rex-app (row 41) the `brew-cask` step and Worktrunk (row 64) the verified `archive-release` and the
-pins report. Antigen (row 38) became the manual step F5 names in stage 8f, and the `download-file` method left with it. This section
+and the pins report's PyPI lookup and cutoff column, then, when the last four rows moved (git and zsh, rows 20 and 21,
+with the git and zsh components; the rex-app cask, row 41, with `rex`; Worktrunk, row 64, from mise's
+`aqua:max-sixty/worktrunk` with the `worktrunk` component and every harness), the package-manager and `sudo` steps,
+the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. Antigen (row 38), the
+manifest's last dependency, became the manual step F5 names in stage 8f, and the `download-file` method left with it:
+no dependency has an installer any more, and the manifest refuses one. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1042,7 +1038,9 @@ A component names the package-list entries it needs in `installer/manifest.toml`
 dependencies and before any configuration is written, runs for the selected components only, in this order:
 
 1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
-   and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>).
+   and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>). A cask line adopts an app
+   already in `/Applications` (`brew bundle` installs casks with `--adopt`), and one whose conflicting cask Homebrew
+   already has is left out with one line (`rex-app` while `$HOMEBREW_PREFIX/Caskroom/rex-app@snapshot` exists).
 2. Linux: the distro-package check, `pacman -T` on the selected entries of `installer/linux-packages.txt` (a `mise`
    in `~/.local/bin` or on PATH satisfies the `mise` entry). The installer never runs `sudo`: what is missing ends the
    run with one `PENDING` line naming `sudo pacman -S --needed <packages>` and the rerun, and exit 75 (forge-task's
@@ -1197,7 +1195,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 38 keys: 33 on every platform (`node`, a mise core tool, the one
+which is not a manifest row. `installer/mise.toml` has 39 keys: 34 on every platform (`node`, a mise core tool, the one
 key without a backend prefix), plus five Linux-only keys (`os = ["linux"]`: uv, yq, glab, ast-grep and rex).
 
 Rows by source (counted from the table):

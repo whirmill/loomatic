@@ -128,9 +128,11 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
             private_cache = make_dir(antigen / "private-cache", 0o700)
             unrelated = make_dir(home / "unrelated-dir", 0o775)
 
+            # The installer never fetches antigen (a manual step, #171 8f; the download module retired with it): any
+            # URL opened during the sync fails the test.
             with process_umask(0o002), patch(
-                "bootstrap_downloads.fetch",
-                side_effect=AssertionError("antigen was re-downloaded when already present"),
+                "urllib.request.urlopen",
+                side_effect=AssertionError("the zsh sync opened a URL"),
             ):
                 run_zsh_sync(home)
 

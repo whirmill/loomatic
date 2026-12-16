@@ -17,23 +17,26 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 from types import ModuleType
+from contextlib import redirect_stdout
 from typing import Any
 from unittest import mock
+from unittest.mock import patch
 
 import bootstrap
-from bootstrap import BootstrapApp, BootstrapError, load_manifest
-from bootstrap_app.dependencies import PENDING_EXIT
+from bootstrap import PENDING_EXIT, BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST, SelectionCatalog, load_overlay
 from bootstrap_manifest import validate_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
 from gate_python import python_dir
 from loomatic_paths import shim_header
+from runner import Runner
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "installer"
@@ -54,6 +57,12 @@ UV_ENTRY = {"brew": ["uv"], "mise": ["aqua:astral-sh/uv"], "distro": ["mise"]}
 # The agent toolbelt's pinned Linux tools (rows 65, 66, 70 and 74), Linux-only mise keys: macOS takes them from the
 # Brewfile (F12).
 TOOLBELT_MISE = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli"]
+# Worktrunk (row 64): mise's aqua backend named explicitly (the registry's first backend is packslip:), with the worktrunk
+# component and every harness.
+WORKTRUNK = "aqua:max-sixty/worktrunk"
+# No manifest dependency is left (#171: the last four rows moved in 8a/8d, antigen became a manual step in 8f): the
+# alias and retired-name cases that need a current one add this detect-only fixture (~/.tool present).
+FIXTURE_DEPENDENCY = {"description": "A fixture dependency.", "detect_paths": ["~/.tool"]}
 PACKAGES = {
     "posting": {"uv": ["posting"], **UV_ENTRY},  # row 6
     "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], **MISE_ENTRY},  # row 7
@@ -89,17 +98,22 @@ PACKAGES = {
     "bash": {"brew": ["bash"]},
     "1password-cli": {"brew": ["1password-cli"]},
     # The harness CLIs, rows 1, 4, 5 and 18: default components' CLIs from mise (Pi on mise's node).
-    "codex": {"mise": ["aqua:openai/codex"], **MISE_ENTRY},
-    "pi": {"mise": [NODE, PI_KEY], **MISE_ENTRY},
+    "codex": {"mise": ["aqua:openai/codex", WORKTRUNK], **MISE_ENTRY},
+    "pi": {"mise": [NODE, PI_KEY, WORKTRUNK], **MISE_ENTRY},
     # Row 19: the Playwright CLI on mise's node, with the opt-in browser-debug component.
     "browser-debug": {"mise": [NODE, PLAYWRIGHT_KEY], **MISE_ENTRY},
-    "claude": {"mise": ["aqua:anthropics/claude-code"], **MISE_ENTRY},
-    "antigravity": {"mise": ["http:antigravity-cli"], **MISE_ENTRY},
+    "claude": {"mise": ["aqua:anthropics/claude-code", WORKTRUNK], **MISE_ENTRY},
+    "antigravity": {"mise": ["http:antigravity-cli", WORKTRUNK], **MISE_ENTRY},
+    "worktrunk": {"mise": [WORKTRUNK], **MISE_ENTRY},
+    # Rows 20 and 21: git and zsh, unpinned, from the Brewfile and the distro with the default git and zsh components.
+    "git": {"brew": ["git"], "distro": ["git"]},
+    "zsh": {"brew": ["zsh"], "distro": ["zsh"]},
     # The Rex and Herdr binaries: row 40 (the Herdr TUI, the default herdr component), row 42 (the Rex Linux server, the
     # default rex component; its http:rex key is Linux-only) and row 2 (the Herdr app cask); row 3 (herdr-core on
-    # Linux) is a manual step (F3, docs/bootstrap.md "Bootstrap order").
+    # Linux) is a manual step (F3, docs/bootstrap.md "Bootstrap order"); row 41, the Rex.app cask rex-app, from the
+    # Brewfile with the same rex component (macOS).
     "herdr": {"mise": ["github:herdrdev/herdr"], **MISE_ENTRY},
-    "rex": {"mise": ["http:rex"], "distro": ["mise"]},
+    "rex": {"brew": ["rex-app"], "mise": ["http:rex"], "distro": ["mise"]},
     "herdr-app": {"brew": ["herdr-app"]},
     # The agent toolbelt every harness implies: rows 65-70 and 74 (agent-shell), 29, 30, 32, 33 and 39 (agent-search;
     # gh is github-cli on Arch), 34 and 73 (agent-checks: coreutils brings timeout, yamllint from uv). Row 83 (semgrep)
@@ -118,16 +132,17 @@ YAMLLINT = "uv tool install --no-progress --python 3.13 --exclude-newer 2026-01-
 IMPLIES = {name: ["agent-shell"] for name in ("pi", "claude", "codex", "antigravity")}
 # The lists' entries, exactly.
 BREW = {"installer/Brewfile": ['brew "mise"', *(f'brew "{name}"' for name in (
-            "actionlint", "ast-grep", "coreutils", "fd", "fzf", "gh", "glab", "jq", "ripgrep", "shellcheck", "shfmt",
-            "uv", "yq"))],
+            "actionlint", "ast-grep", "coreutils", "fd", "fzf", "gh", "git", "glab", "jq", "ripgrep", "shellcheck",
+            "shfmt", "uv", "yq", "zsh")), 'cask "rex-app"'],
         "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "curl"', 'brew "direnv"',
                                         'brew "gnu-tar"', 'brew "lazygit"', 'brew "libpq"', 'brew "lua-language-server"',
                                         'brew "make"', 'brew "marksman"', 'brew "neovim"', 'brew "pandoc"', 'brew "pv"',
                                         'brew "redis"', 'brew "tree"', 'brew "tree-sitter-cli"', 'brew "unzip"',
                                         'brew "watch"', 'cask "1password-cli"', 'cask "herdr-app"']}
-DISTRO = ["mise", "actionlint", "base-devel", "bat", "btop", "coreutils", "curl", "direnv", "fd", "fzf", "github-cli",
-          "jq", "lazygit", "lua-language-server", "make", "marksman", "neovim", "pandoc-cli", "postgresql-libs",
-          "procps-ng", "pv", "ripgrep", "shellcheck", "shfmt", "tar", "tree", "tree-sitter-cli", "unzip", "valkey"]
+DISTRO = ["mise", "actionlint", "base-devel", "bat", "btop", "coreutils", "curl", "direnv", "fd", "fzf", "git",
+          "github-cli", "jq", "lazygit", "lua-language-server", "make", "marksman", "neovim", "pandoc-cli",
+          "postgresql-libs", "procps-ng", "pv", "ripgrep", "shellcheck", "shfmt", "tar", "tree", "tree-sitter-cli",
+          "unzip", "valkey", "zsh"]
 
 
 # The stable build of rex 1.0.1, addressed by its release commit.
@@ -157,6 +172,7 @@ MISE = {
     "aqua:argoproj/argo-cd": "3.6.6",
     "aqua:anthropics/claude-code": "2.1.341",
     "aqua:openai/codex": "0.177.1",
+    "aqua:max-sixty/worktrunk": "0.84.0",
     "github:herdrdev/herdr": "0.9.5",
     # The agent toolbelt on Linux only (F12); ast-grep without its sg alias, which would shadow /usr/bin/sg (F10).
     "aqua:astral-sh/uv": {"version": "0.13.9", "os": ["linux"]},
@@ -212,7 +228,7 @@ EXECUTABLES = {"aqua:jesseduffield/lazydocker": "lazydocker", "aqua:kubernetes/k
                "aqua:stern/stern": "stern", "aqua:argoproj/argo-cd": "argocd",
                "aqua:anthropics/claude-code": "claude", "aqua:openai/codex": "codex", "http:antigravity-cli": "agy",
                "aqua:gitlab.com/gitlab-org/cli": "glab", "aqua:astral-sh/uv": "uv", "aqua:mikefarah/yq": "yq",
-               "github:ast-grep/ast-grep": "ast-grep"}
+               "github:ast-grep/ast-grep": "ast-grep", WORKTRUNK: "wt"}
 # Each release-backed mise key's locked downloads are its upstream's own release assets: Azure/kubelogin's, never
 # int128's (F11).
 MISE_URLS = {
@@ -240,6 +256,7 @@ MISE_URLS = {
     "aqua:openai/codex": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-",
     "http:antigravity-cli": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/",
     "github:herdrdev/herdr": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/",
+    "aqua:max-sixty/worktrunk": "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-",
     "http:rex": REX_URL.format(asset=""),
     "aqua:astral-sh/uv": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-",
     # yq's raw release binaries (the former manifest pinned its tarballs: other digests), cosign-verified at lock.
@@ -272,6 +289,12 @@ FORMER_SHA256 = {
         "linux-x64": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
         "linux-arm64": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"},
     "http:rex": MISE["http:rex"]["platforms"],  # type: ignore[index]
+    # The former manifest's archive-release digests of Worktrunk 0.84.0's release archives.
+    "aqua:max-sixty/worktrunk": {
+        "macos-arm64": "ab996216f12c57803a791cdd94b19b46bc3110c9ae09149512be82bac9f8bed6",
+        "macos-x64": "bf025e6f29efed1186825829f78c02fb7745d88dca6368886fb503ded7b9110d",
+        "linux-x64": "6a6b2fe1fc630f94402b931b7120c8feecd6d10761c6f36b3aa913c041c61fd5",
+        "linux-arm64": "a6435cc395fe5ac246dbf99285c7dae954f0c267cb2d8b9b3407ca882388498a"},
 }
 FORMER_SHA256.update({
     "aqua:openai/codex": {
@@ -309,7 +332,7 @@ COMPONENT_DEPENDENCIES = {"posting": None, "harlequin": None, "lazydocker": None
                           "lsp-extra": None, "nvim": None, "pi": None, "browser-debug": None,
                           "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
                           "redis-cli": None, "hadolint": None, "ty": None, "bash": None, "1password-cli": None,
-                          "codex": None, "claude": None, "antigravity": None, "herdr": None, "rex": ["rex-app"],
+                          "codex": None, "claude": None, "antigravity": None, "herdr": None, "rex": None,
                           "herdr-app": None, "agent-shell": None, "semgrep": None}
 # Former dependency names and aliases -> the components now carrying them ([retired.dependencies]; [] = a manual step,
 # docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
@@ -318,8 +341,11 @@ RETIRED = {
     # The editor toolchain, curl (nvm, its last other reason, retired) and ruff left the nvim alias, base and full for
     # the nvim component; base and full also named herdr, now the herdr component's.
     **{name: ["nvim"] for name in ("nvim", "neovim", "tree-sitter", "c-compiler", "make", "unzip", "tar", "ruff", "curl")},
-    # base and full also named the agent toolbelt, now the agent-shell component's, and nvm; full playwright-cli too.
-    "base": ["agent-shell", "herdr", "nvim", "toolkit"], "full": ["agent-shell", "browser-debug", "herdr", "nvim", "toolkit"],
+    # base and full also named the agent toolbelt, now the agent-shell component's, and nvm; full playwright-cli too; at
+    # the end both named only git and zsh, now the git and zsh components' (rows 20 and 21).
+    "base": ["agent-shell", "git", "herdr", "nvim", "toolkit", "zsh"],
+    "full": ["agent-shell", "browser-debug", "git", "herdr", "nvim", "toolkit", "zsh"],
+    "git": ["git"], "zsh": ["zsh"], "worktrunk": ["worktrunk"], "rex-app": ["rex"],
     # Node: nvm retired for mise's node (F7), which the pi component brings; Pi and the Playwright CLI moved to mise.
     "nvm": ["pi"], "pi-coding-agent": ["pi"], "playwright-cli": ["browser-debug"],
     **{name: [name] for name in ("herdr", "rex", "herdr-app")}, "herdr-core": [],
@@ -342,11 +368,11 @@ RETIRED = {
                                           "timeout", "yamllint")},
     "semgrep": ["semgrep"],
 }
-# Former dependency aliases: what they named moved, the names themselves were no dependency. full and base stay
-# aliases of their remaining members (a retired alias key needs carriers).
+# Former dependency aliases: what they named moved, the names themselves were no dependency. None is left: full and
+# base named only git and zsh at the end.
 RETIRED_ALIASES = ("kubernetes-azure", "lsp", "lsp-extra", "toolkit", "nvim", "base", "full", "agent-shell",
                    "agent-search", "agent-checks")
-KEPT_ALIASES = ("base", "full")
+KEPT_ALIASES: tuple[str, ...] = ()
 UV = {
     "posting": {"package": "posting==2.11.1", "python": "3.13", "exclude-newer": CUTOFF},
     "harlequin": {"package": "harlequin==2.18.0", "python": "3.13", "exclude-newer": CUTOFF,
@@ -366,7 +392,8 @@ OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp
           "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli", "herdr-app", "semgrep",
           "agent-shell")
 # The default components whose packages moved to the lists: every platform's (rex: the macOS and Linux defaults).
-DEFAULT_PACKAGE_COMPONENTS = {"herdr": ("darwin", "linux", "default"), "rex": ("darwin", "linux")}
+DEFAULT_PACKAGE_COMPONENTS = {**{name: ("darwin", "linux", "default") for name in (
+    "herdr", "git", "zsh", "worktrunk", "codex", "pi", "claude", "antigravity")}, "rex": ("darwin", "linux")}
 # Former manifest dependencies whose install code left with their move (az-log-analytics and lsp-rust: to manual steps).
 MOVED = ("posting", "lazydocker", "harlequin", *(name for name in RETIRED if name not in RETIRED_ALIASES), "lsp-extra")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
@@ -512,7 +539,7 @@ class PackageListTableTests(unittest.TestCase):
     def test_the_rex_server_and_the_rex_shim_never_share_a_platform(self) -> None:
         # The two writers of ~/.local/bin/rex never meet: the shim syncs on darwin only, the server binary installs on
         # Linux only (its mise key's os); on Linux the rex component, a default there, syncs no file and so is only its
-        # package step and rex skill setup.
+        # package step and rex skill setup. Rex.app's cask is macOS's only (the Brewfile serves no other platform).
         manifest = load_manifest(INSTALLER / "manifest.toml")
         roots = manifest["components"]["rex"]["sync_roots"]
         shim = [root for root in roots if root["target"] == "~/.local/bin/rex"]
@@ -523,19 +550,22 @@ class PackageListTableTests(unittest.TestCase):
         lists = package_lists()
         loaded = lists.load(ROOT)
         self.assertEqual(lists.selection(loaded, manifest, ["rex"], "darwin"),
-                         {"brew": [], "distro": [], "mise": [], "uv": []})
+                         {"brew": ["rex-app"], "distro": [], "mise": [], "uv": []})
         self.assertEqual(lists.selection(loaded, manifest, ["rex"], "linux"),
                          {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
 
     def test_the_runtime_probes_check_the_mise_toml_pins(self) -> None:
-        # check_herdr_runtime.py and check_rex_runtime.py compare the installed version with installer/mise.toml's.
+        # check_herdr_runtime.py, check_rex_runtime.py and check_worktrunk_runtime.py compare the installed version
+        # with installer/mise.toml's.
         tools = read_toml("installer/mise.toml")["tools"]
-        for probe, attribute, pinned in (("check_herdr_runtime", "PINNED", tools.get("github:herdrdev/herdr")),
-                                         ("check_rex_runtime", "PIN", tools.get("http:rex", {}).get("version"))):
+        for probe, attribute, pinned in (("check_herdr_runtime", "PINNED", version(tools["github:herdrdev/herdr"])),
+                                         ("check_rex_runtime", "PIN", version(tools["http:rex"])),
+                                         ("check_worktrunk_runtime", "PIN", version(tools[WORKTRUNK]))):
             with self.subTest(probe):
                 module = importlib.import_module(probe)
                 self.assertEqual((getattr(module, attribute, None), pinned),
-                                 ({"check_herdr_runtime": "0.9.5", "check_rex_runtime": "1.0.1"}[probe],) * 2)
+                                 ({"check_herdr_runtime": "0.9.5", "check_rex_runtime": "1.0.1",
+                                   "check_worktrunk_runtime": "0.84.0"}[probe],) * 2)
 
     def test_the_mise_lock_is_readable_by_the_oldest_mise_and_covers_every_platform(self) -> None:
         lock = read_toml("installer/mise.lock")
@@ -588,18 +618,29 @@ class PackageListTableTests(unittest.TestCase):
     def test_a_retired_dependency_maps_only_to_components_and_is_no_current_name(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")
         self.assertIn("dependencies", manifest.get("retired", {}), "installer/manifest.toml has no [retired.dependencies]")
+        def alias(broken: dict[str, Any]) -> None:
+            # A current alias (none is left in the manifest: base and full retired whole) under a retired name.
+            broken["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+            broken["aliases"]["dependencies"]["base"] = ["tool"]
+            broken["retired"]["dependencies"]["base"] = []
+
+        def current(broken: dict[str, Any]) -> None:
+            # A current dependency (none is left in the manifest, #171: a detect-only fixture) under a retired name.
+            broken["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+            broken["retired"]["dependencies"]["tool"] = []
+
         for mutate, expected in (
-                (lambda retired: retired["dependencies"].__setitem__("git", []), "retired.dependencies.git is still"),
-                (lambda retired: retired["dependencies"].__setitem__("base", []),
-                 "retired.dependencies.base is still"),
-                (lambda retired: retired["dependencies"].__setitem__("kubectl", ["kubectl"]),
+                (current, "retired.dependencies.tool is still"),
+                (alias, "retired.dependencies.base is still"),
+                (lambda broken: broken["retired"]["dependencies"].__setitem__("kubectl", ["kubectl"]),
                  "retired.dependencies.kubectl must list the component names"),
-                (lambda retired: retired["dependencies"].__setitem__("helm", "kubernetes-azure"),
+                (lambda broken: broken["retired"]["dependencies"].__setitem__("helm", "kubernetes-azure"),
                  "retired.dependencies.helm must list the component names"),
-                (lambda retired: retired.__setitem__("components", {}), "retired must hold only a dependencies table")):
+                (lambda broken: broken["retired"].__setitem__("components", {}),
+                 "retired must hold only a dependencies table")):
             with self.subTest(expected):
                 broken = load_manifest(INSTALLER / "manifest.toml")
-                mutate(broken["retired"])
+                mutate(broken)
                 self.assertTrue(any(expected in issue for issue in validate_manifest(broken)),
                                 validate_manifest(broken))
         self.assertEqual(validate_manifest(manifest), [])
@@ -660,7 +701,7 @@ class PackageListTableTests(unittest.TestCase):
             (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = 5"),
             (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = true"),
             (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = 0"),
-            ("belongs to no component's packages", "installer/linux-packages.txt", "\nmise\n", "\nmise\ngit\n"),
+            ("belongs to no component's packages", "installer/linux-packages.txt", "\nmise\n", "\nmise\nhtop\n"),
             ("never a registry short name", "installer/mise.toml", '"aqua:jesseduffield/lazydocker"', '"lazydocker"'),
             # mise's name is macos: darwin would match no platform and skip every checksum check.
             ("os names darwin", "installer/mise.toml", lazydocker,
@@ -831,13 +872,15 @@ class PackageStepTests(unittest.TestCase):
                 self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
 
     def test_the_harness_clis_install_from_mise_and_replace_their_former_archive_links(self) -> None:
-        # Rows 1, 4 and 5: the claude, codex and antigravity components' CLIs, by component name, with the agent-shell
-        # component they imply (its toolbelt); Worktrunk still comes from the manifest.
-        keys = [*TOOLBELT_MISE, "http:antigravity-cli", "aqua:anthropics/claude-code", "aqua:openai/codex"]
+        # Rows 1, 4, 5 and 64: the claude, codex and antigravity components' CLIs, by component name, with the
+        # agent-shell component they imply (its toolbelt) and Worktrunk, all from the package lists: no manifest
+        # dependency. The former archive installs' links (Worktrunk's archive-release one too) move to the backup.
+        keys = [*TOOLBELT_MISE, "http:antigravity-cli", WORKTRUNK, "aqua:anthropics/claude-code", "aqua:openai/codex"]
         links = {}
         for name, former in (("claude", ".local/share/claude-code/2.1.341/claude"),
                              ("codex", ".local/share/codex/0.177.1/bin/codex"),
-                             ("agy", ".local/share/antigravity/1.5.28/antigravity")):
+                             ("agy", ".local/share/antigravity/1.5.28/antigravity"),
+                             ("wt", ".local/share/worktrunk/0.84.0/worktrunk-x86_64-unknown-linux-musl/wt")):
             target = self.home / former
             target.parent.mkdir(parents=True)
             target.write_text("#!/bin/sh\n")
@@ -858,7 +901,7 @@ class PackageStepTests(unittest.TestCase):
                     name = EXECUTABLES[key]
                     self.assertEqual(os.readlink(self.home / ".local/bin" / name),
                                      str(self.installs / name / version(MISE[key]) / name), key)
-                self.assertIn("worktrunk", [call.args[0] for call in dependencies.call_args_list])
+                self.assertEqual(dependencies.call_args_list, [])
                 if run == "first":
                     # The former archive installs' links move to the run's backup; their directories stay.
                     for link in links.values():
@@ -867,22 +910,23 @@ class PackageStepTests(unittest.TestCase):
                                      sorted(str(self.home / former) for former in (
                                          ".local/share/antigravity/1.5.28/antigravity",
                                          ".local/share/claude-code/2.1.341/claude",
-                                         ".local/share/codex/0.177.1/bin/codex")))
+                                         ".local/share/codex/0.177.1/bin/codex",
+                                         ".local/share/worktrunk/0.84.0/worktrunk-x86_64-unknown-linux-musl/wt")))
                 else:
                     self.assertNotIn("Backing up", output)  # the repeat run replaces nothing
         self.assertTrue({"agent-shell", "antigravity", "claude", "codex"} <= set(self.record()["components"]))
     def test_every_harness_brings_the_agent_toolbelt_from_the_package_lists(self) -> None:
         # Rows 29, 30, 32-34, 39, 65-70, 73 and 74: the agent-shell component every harness implies (claude here), its
         # tools from the distro check and mise's Linux pins, yamllint from uv-tools.toml through the uv mise just
-        # linked; no manifest dependency but Worktrunk, and a repeat run replaces nothing.
-        keys = [*TOOLBELT_MISE, "aqua:anthropics/claude-code"]
+        # linked, Worktrunk from mise too; no manifest dependency, and a repeat run replaces nothing.
+        keys = [*TOOLBELT_MISE, "aqua:anthropics/claude-code", WORKTRUNK]
         for run in ("first", "repeat"):
             with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency") as dependencies:
                 self.log.write_text("")
                 code, output = self.install(self.linux(), "claude")
                 self.assertEqual(code, 0, output[-3000:])
                 self.assertIn("Implied components: also installing agent-shell", output)
-                self.assertEqual([call.args[0] for call in dependencies.call_args_list], ["worktrunk"])
+                self.assertEqual(dependencies.call_args_list, [])
                 self.assertEqual(self.calls("pacman"), [TOOLBELT_PACMAN])
                 self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
                 self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
@@ -916,7 +960,7 @@ class PackageStepTests(unittest.TestCase):
         start = log.index(bundle[0]) + 1
         expected = [*(f'brew "{name}"' for name in PACKAGES["agent-shell"]["brew"]), 'brew "mise"']
         self.assertEqual(log[start:start + len(expected)], expected)
-        self.assertEqual(self.calls("mise install"), ["mise install --locked aqua:anthropics/claude-code"])
+        self.assertEqual(self.calls("mise install"), [f"mise install --locked aqua:anthropics/claude-code {WORKTRUNK}"])
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], [YAMLLINT])
         self.assertEqual(self.calls("pacman") + self.calls("sudo"), [])
         self.assertTrue((self.home / ".local/state/loomatic/agent-shell.installed").is_file())
@@ -985,6 +1029,82 @@ class PackageStepTests(unittest.TestCase):
         for name in ("herdr-core", "hc"):
             self.assertFalse(os.path.lexists(self.home / ".local/bin" / name), name)
         self.assertTrue((self.home / ".local/state/loomatic/herdr-app.installed").is_file())
+
+    def antigen(self) -> None:
+        """The zsh component's antigen, present: the install downloads nothing for it."""
+        antigen = self.home / ".antigen/antigen.zsh"
+        antigen.parent.mkdir(parents=True, exist_ok=True)
+        antigen.write_text("# antigen\n")
+
+    def test_git_and_zsh_come_from_the_distro_check_on_linux_and_wait_pending(self) -> None:
+        # Rows 20 and 21: the git and zsh components check their distro packages (never sudo, never a package
+        # manager's install); a missing zsh ends the run pending with its sudo command, the zsh component unrecorded
+        # until the rerun, and neither name is a manifest dependency any more.
+        self.antigen()
+        self.missing = "zsh"
+        code, output = self.install(self.linux(), "git,zsh")
+        self.assertEqual(code, PENDING_EXIT, output[-3000:])
+        self.assertEqual(self.calls("pacman"), ["pacman -T git zsh"])
+        self.assertEqual(self.calls("sudo") + self.calls("brew") + self.calls("mise"), [])
+        self.assertIn("PENDING (distro packages the installer never installs, it runs no sudo): sudo pacman -S --needed "
+                      "zsh;", output)
+        # Both are defaults: the rerun (an install without --components) selects them again.
+        pending = [line for line in output.splitlines() if "PENDING" in line]
+        self.assertEqual(len(pending), 1, output[-3000:])
+        self.assertTrue(pending[0].endswith(f"Then rerun: cd {ROOT} && python3 installer/sync.py install --yes"),
+                        pending[0])
+        record = self.record()
+        self.assertIn("git", record["components"])
+        self.assertNotIn("zsh", record["components"])
+        self.assertFalse({"git", "zsh"} & set(record["dependencies"]), record)
+        self.missing = ""
+        code, output = self.install(self.linux(), "git,zsh")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertTrue({"git", "zsh"} <= set(self.record()["components"]))
+
+    def test_macos_bundles_git_zsh_and_the_rex_app_cask_unless_the_snapshot_cask_is_there(self) -> None:
+        # Rows 20, 21 and 41: git and zsh from the Brewfile, Rex.app from its cask (brew bundle adopts an existing app);
+        # the rex component's mise key is Linux-only. A Homebrew with rex-app@snapshot, which conflicts with rex-app,
+        # gets no rex-app line.
+        self.antigen()
+        for run in ("stable", "snapshot"):
+            with self.subTest(run):
+                self.log.write_text("")
+                if run == "snapshot":
+                    (self.root / "Caskroom/rex-app@snapshot").mkdir(parents=True)  # under the fake brew's prefix
+                code, output = self.install(self.macos(), "git,rex,zsh")
+                self.assertEqual(code, 0, output[-3000:])
+                bundle = self.calls("brew bundle")
+                self.assertEqual(len(bundle), 1, self.calls())
+                log = self.log.read_text().splitlines()
+                start = log.index(bundle[0]) + 1
+                lines = ['brew "git"', *(['cask "rex-app"'] if run == "stable" else []), 'brew "zsh"']
+                self.assertEqual(log[start:start + len(lines)], lines)
+                self.assertEqual(log.count('cask "rex-app"'), int(run == "stable"))
+                self.assertEqual(self.calls("mise") + self.calls("pacman") + self.calls("sudo"), [])
+                self.assertEqual("Homebrew has rex-app@snapshot" in output, run == "snapshot", output[-3000:])
+                self.assertTrue({"git", "rex", "zsh"} <= set(self.record()["components"]))
+
+    def test_macos_rex_alone_with_the_snapshot_cask_runs_no_brew_bundle(self) -> None:
+        # The rex component alone on a Mac whose Homebrew has rex-app@snapshot: rex-app is its only Brewfile line, the
+        # snapshot cask drops it, and no brew bundle runs with an empty Brewfile.
+        self.antigen()
+        (self.root / "Caskroom/rex-app@snapshot").mkdir(parents=True)  # under the fake brew's prefix
+        code, output = self.install(self.macos(), "rex")
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.calls("brew"), [])
+        self.assertIn("Homebrew has rex-app@snapshot", output)
+        self.assertIn("rex", self.record()["components"])
+
+    def test_macos_without_homebrew_stops_before_the_rex_app_cask_naming_brew_sh(self) -> None:
+        # Rex.app's cask is a Brewfile line now (row 41): a Mac without Homebrew stops the explicit install, naming
+        # https://brew.sh, before any configuration is written (the former cask dependency warned and went on).
+        (self.bin / "brew").unlink()
+        code, output = self.install(self.macos(), "rex")
+        self.assertEqual(code, 1, output[-3000:])
+        self.assertIn("bootstrap error: Homebrew is missing and the selection needs rex-app from the installer's "
+                      "Brewfile: install Homebrew (https://brew.sh", output)
+        self.assertFalse((self.home / ".config/rex/init.lua").exists())
 
     def test_a_former_archive_link_moves_to_the_backup(self) -> None:
         former = self.home / ".local/share/lazydocker/0.25.2/lazydocker"
@@ -1266,7 +1386,7 @@ class PackageStepTests(unittest.TestCase):
                         mock.patch("bootstrap_app.selection.detect_platform", return_value=self.macos()), \
                         contextlib.redirect_stdout(io.StringIO()):
                     app = BootstrapApp(repo_root=repo, home=self.home, manifest=manifest, dry_run=False)
-                    app.install_package_lists([selected, "git"])
+                    app.install_package_lists([selected, "ssh"])
                 log = self.log.read_text().splitlines()
                 self.assertRegex(log[0], r"^brew bundle install --no-upgrade --file=\S+/Brewfile$")
                 self.assertEqual(log[1:], [line])  # the bundle's whole Brewfile, then no other call
@@ -1284,7 +1404,7 @@ class PackageStepTests(unittest.TestCase):
                         mock.patch("bootstrap_app.selection.detect_platform", return_value=platform), \
                         contextlib.redirect_stdout(io.StringIO()):
                     app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
-                    app.install_package_lists(["git", "lsp-extra", "nvim"])
+                    app.install_package_lists(["ssh", "lsp-extra", "nvim"])
                 self.assertEqual(self.calls("pacman"), distro_check)
                 bundle = self.calls("brew bundle")
                 self.assertEqual(len(bundle), int(platform.key == "darwin"), self.calls())
@@ -1319,7 +1439,7 @@ class PackageStepTests(unittest.TestCase):
                     mock.patch("bootstrap_app.selection.detect_platform", return_value=platform), \
                     contextlib.redirect_stdout(output):
                 app = BootstrapApp(repo_root=ROOT, home=self.home, manifest=manifest, dry_run=False)
-                app.install_package_lists(["git", "nvim"])
+                app.install_package_lists(["ssh", "nvim"])
                 app.report_pending_packages()
             return app, output.getvalue()
 
@@ -1393,18 +1513,48 @@ class PackageStepTests(unittest.TestCase):
                                                 "no-such-tool"])
         self.assertEqual((code, output.strip()), (1, "bootstrap error: Unknown selection item: no-such-tool"))
 
+    @staticmethod
+    def kept_alias(members: list[str]) -> Any:
+        """The manifest with base still a dependency alias of members (none is left since git and zsh moved, #171):
+        the notice of an alias that keeps members beside its retired part."""
+        load = bootstrap.load_manifest
+
+        def with_alias(path: Path) -> dict[str, Any]:
+            manifest = load(path)
+            manifest["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+            manifest["aliases"]["dependencies"]["base"] = list(members)
+            return manifest
+        return mock.patch("bootstrap.load_manifest", side_effect=with_alias)
+
     def test_a_kept_alias_on_the_command_line_keeps_its_members_and_says_so(self) -> None:
+        carriers = "agent-shell, git, herdr, nvim, toolkit, zsh"
+        errors = io.StringIO()
+        (self.home / ".tool").write_text("")  # the fixture dependency, present: none has an installer (#171)
+        with contextlib.redirect_stderr(errors), self.kept_alias(["tool"]):
+            code, output = self.main(self.linux(), ["install", "--yes", "--dry-run", "--home", str(self.home),
+                                                    "--components", "git", "--dependencies", "base"])
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(errors.getvalue().splitlines(), [
+            "[bootstrap] Deprecated: --dependencies: 'base' is still a dependency alias, but part of it is no longer a "
+            f"dependency: the package lists install that part with the components {carriers} "
+            "(docs/bootstrap.md, \"Package sources\"), selected alongside the alias's remaining members; name "
+            f"{carriers} in --components too and keep 'base' for its remaining members"])
+        self.assertIn("Retired dependency names: also installing agent-shell, herdr, nvim, toolkit, zsh", output)
+        self.assertIn("tool already present", output)  # the alias's remaining member, checked
+
+    def test_a_former_alias_on_the_command_line_selects_its_carriers_and_says_to_drop_it(self) -> None:
+        # base and full named only git and zsh at the end; both moved (rows 20 and 21), so neither is an alias any more.
+        carriers = "agent-shell, git, herdr, nvim, toolkit, zsh"
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             code, output = self.main(self.linux(), ["install", "--yes", "--dry-run", "--home", str(self.home),
                                                     "--components", "git", "--dependencies", "base"])
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(errors.getvalue().splitlines(), [
-            "[bootstrap] Deprecated: --dependencies: 'base' is still a dependency alias, but part of it is no longer a "
-            "dependency: the package lists install that part with the components agent-shell, herdr, nvim, toolkit "
-            "(docs/bootstrap.md, \"Package sources\"), selected alongside the alias's remaining members; name "
-            "agent-shell, herdr, nvim, toolkit in --components too and keep 'base' for its remaining members"])
-        self.assertIn("Retired dependency names: also installing agent-shell, herdr, nvim, toolkit", output)
+            "[bootstrap] Deprecated: --dependencies: 'base' is no longer a dependency: the package lists install it "
+            f"with the components {carriers} (docs/bootstrap.md, \"Package sources\"), selected instead; name "
+            f"{carriers} in --components and drop 'base'"])
+        self.assertIn("Retired dependency names: also installing agent-shell, herdr, nvim, toolkit, zsh", output)
 
     def test_modes_that_add_no_component_name_the_install_command_for_retired_names(self) -> None:
         # deps install, install --deps-only, doctor and deps doctor select no component for a retired dependency name
@@ -1419,12 +1569,15 @@ class PackageStepTests(unittest.TestCase):
             "deps doctor checks no component": ["deps", "doctor", "--home", home],
         }
         for phrase, argv in modes.items():
-            for name, carriers, alias in (("kubectl", ["kubernetes-azure"], False),
-                                          ("base", ["agent-shell", "herdr", "nvim", "toolkit"], True)):
-                with self.subTest(mode=phrase, name=name):
+            base = ["agent-shell", "git", "herdr", "nvim", "toolkit", "zsh"]
+            for name, carriers, alias in (("kubectl", ["kubernetes-azure"], False), ("base", base, False),
+                                          ("base", base, True)):
+                with self.subTest(mode=phrase, name=name, alias=alias):
                     self.log.write_text("")
                     errors = io.StringIO()
-                    with contextlib.redirect_stderr(errors):
+                    # An alias with no member left beside its retired part (kept_alias): it selects nothing else.
+                    kept = self.kept_alias([]) if alias else contextlib.nullcontext()
+                    with contextlib.redirect_stderr(errors), kept:
                         code, output = self.main(self.linux(), [*argv, "--dependencies", name])
                     self.assertEqual(code, 0, errors.getvalue() + output[-3000:])
                     moved = ("is still a dependency alias, but part of it is no longer a dependency: the package "
@@ -1491,7 +1644,7 @@ class PackageStepTests(unittest.TestCase):
         self.assertIn("agent-shell", self.record()["components"])
 
     def test_a_selection_without_package_lists_runs_no_package_step(self) -> None:
-        code, output = self.install(self.linux(), "git")
+        code, output = self.install(self.linux(), "ssh")
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(self.calls("mise") + self.calls("pacman") + self.calls("brew"), [])
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], [])
@@ -1518,7 +1671,7 @@ class PackageStepTests(unittest.TestCase):
         former.parent.mkdir(parents=True)
         former.write_text("// former\n")
         (bin_dir / "playwright-cli").symlink_to("../lib/node_modules/@playwright/cli/playwright-cli.js")
-        keys = [NODE, *TOOLBELT_MISE, PLAYWRIGHT_KEY, PI_KEY]
+        keys = [NODE, *TOOLBELT_MISE, PLAYWRIGHT_KEY, PI_KEY, WORKTRUNK]
         inodes: dict[str, int] = {}
         for run in ("first", "former managed shim", "repeat"):
             with self.subTest(run), mock.patch.object(BootstrapApp, "install_dependency"):
@@ -1714,30 +1867,29 @@ class RetiredDependencyNameTests(unittest.TestCase):
             home.mkdir()
             overlay = self.overlay(root, self.FORMER)
             plan = load_overlay(overlay, home, env={}, catalog=SelectionCatalog.of(manifest))
-            # full keeps its members (dependencies) and selects the agent toolbelt, browser-debug, herdr, nvim and the
-            # toolkit; each opt-in tool its own component.
+            # full, no alias any more (its last members, git and zsh, moved too), selects the agent toolbelt,
+            # browser-debug, git, herdr, nvim, the toolkit and zsh; each opt-in tool its own component.
             # (Kept apart from the components the overlay lists, none here: a command-line list leaves them out.)
             self.assertEqual((plan.selection.components, plan.selection.retired_components),
-                             ((), ("agent-shell", "browser-debug", "herdr", "nvim", "toolkit", *self.FORMER[1:])))
-            self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
+                             ((), ("agent-shell", "browser-debug", "git", "herdr", "nvim", "toolkit", "zsh",
+                                   *self.FORMER[1:])))
+            self.assertEqual(plan.selection.dependencies, ())
             app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=True)
             errors = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                 app.set_overlay(overlay, None)
                 components, _ = app.add_overlay_selection(["git"], [], components_given=False, dependencies_given=False)
-            self.assertEqual(components, ["git", "agent-shell", "browser-debug", "herdr", "nvim", "toolkit",
+            self.assertEqual(components, ["git", "agent-shell", "browser-debug", "herdr", "nvim", "toolkit", "zsh",
                                           *self.FORMER[1:]])
             # One deprecation line per former name, on stderr, naming the new spelling.
             notices = errors.getvalue().splitlines()
             self.assertEqual([line.split("'")[1] for line in notices], self.FORMER, notices)
-            # full is still an alias: the line says part of it moved, selected alongside its remaining members, and
-            # never to drop it (that would drop those members).
-            self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is still a "
-                             "dependency alias, but part of it is no longer a dependency: the package lists install "
-                             "that part with the components agent-shell, browser-debug, herdr, nvim, toolkit "
-                             "(docs/bootstrap.md, \"Package sources\"), selected alongside the alias's remaining members; "
-                             "name agent-shell, browser-debug, herdr, nvim, toolkit in [selection] components too and keep "
-                             "'full' for its remaining members")
+            # full is no alias any more: the line names its carriers and says to drop it.
+            self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is no longer "
+                             "a dependency: the package lists install it with the components agent-shell, browser-debug, "
+                             "git, herdr, nvim, toolkit, zsh (docs/bootstrap.md, \"Package sources\"), selected instead; "
+                             "name agent-shell, browser-debug, git, herdr, nvim, toolkit, zsh in [selection] components "
+                             "and drop 'full'")
             self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
 
     def test_an_overlay_naming_the_former_toolbelt_loads_and_selects_agent_shell(self) -> None:
@@ -1749,8 +1901,9 @@ class RetiredDependencyNameTests(unittest.TestCase):
             root = Path(raw).resolve()
             plan = load_overlay(self.overlay(root, former), root, env={}, catalog=SelectionCatalog.of(manifest))
             self.assertEqual((plan.selection.components, plan.selection.retired_components),
-                             ((), ("agent-shell", "browser-debug", "herdr", "nvim", "toolkit", "semgrep", "pandoc")))
-            self.assertEqual(plan.selection.dependencies, tuple(manifest["aliases"]["dependencies"]["full"]))
+                             ((), ("agent-shell", "browser-debug", "git", "herdr", "nvim", "toolkit", "zsh", "semgrep",
+                                   "pandoc")))
+            self.assertEqual(plan.selection.dependencies, ())
             self.assertEqual([line.split("'")[1] for line in plan.selection.deprecations], former)
             self.assertIn("'uv' is no longer a dependency: the package lists install it with the component agent-shell",
                           plan.selection.deprecations[3])
@@ -1784,8 +1937,9 @@ class RetiredDependencyNameTests(unittest.TestCase):
                                                     f"dependencies = {json.dumps(dependencies)}\n")
             plan = load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
             self.assertEqual(plan.selection.components, tuple(components))
-            self.assertEqual(plan.selection.dependencies, ("git", "zsh"))
+            self.assertEqual(plan.selection.dependencies, ())
             self.assertIn("browser-debug", plan.selection.retired_components)
+            self.assertTrue({"git", "zsh"} <= set(plan.selection.retired_components))
             self.assertEqual(len(plan.selection.deprecations), len(dependencies))
 
     def test_an_unknown_or_removed_name_still_fails_closed(self) -> None:
@@ -1817,11 +1971,14 @@ class RetiredDependencyNameTests(unittest.TestCase):
                 self.assertEqual(app.installed_opt_in_components(), expected)
 
     def test_the_manifest_refuses_an_inconsistent_retired_entry(self) -> None:
-        for entries, problem in (({"git": ["toolkit"]}, "retired.dependencies.git"),  # still a dependency
+        for entries, problem in (({"tool": ["toolkit"]}, "retired.dependencies.tool"),  # still a dependency
                                  ({"base": []}, "retired.dependencies.base"),  # an alias needs its carriers
                                  ({"gone": ["no-such-component"]}, "retired.dependencies.gone")):
             with self.subTest(entries):
                 manifest = load_manifest(INSTALLER / "manifest.toml")
+                # base, an alias again of a dependency again (none of either is left in the manifest, #171).
+                manifest["dependencies"]["tool"] = dict(FIXTURE_DEPENDENCY)
+                manifest["aliases"]["dependencies"]["base"] = ["tool"]
                 manifest.setdefault("retired", {}).setdefault("dependencies", {}).update(entries)
                 self.assertTrue(any(issue.startswith(problem) for issue in validate_manifest(manifest)),
                                 validate_manifest(manifest))
@@ -1844,14 +2001,47 @@ class PackageSelectionTests(unittest.TestCase):
                     ("darwin", {"brew": ["uv", "mise"], "distro": [], "mise": ["aqua:jesseduffield/lazydocker"],
                                 "uv": ["harlequin", "posting"]})):
                 app.platform.key = platform
-                self.assertEqual(app.package_selection(["posting", "lazydocker", "harlequin", "git"]), expected)
+                self.assertEqual(app.package_selection(["posting", "lazydocker", "harlequin", "ssh"]), expected)
             # Each list's entries once, by component name: kubernetes-azure's mise keys and mise itself.
             app.platform.key = "darwin"
             self.assertEqual(app.package_selection(["lazydocker", "kubernetes-azure"]),
                              {"brew": ["mise", "uv"], "distro": [], "uv": ["azure-cli"],
                               "mise": [*(key for key in PACKAGES["kubernetes-azure"]["mise"] if key not in TOOLBELT_MISE),
                                        "aqua:jesseduffield/lazydocker"]})
-            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": [], "distro": [], "mise": [], "uv": []})
+            self.assertEqual(app.package_selection(["ssh"]), {"brew": [], "distro": [], "mise": [], "uv": []})
+            # git and zsh (rows 20 and 21): the Brewfile's on macOS, the distro's on Linux.
+            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": ["git", "zsh"], "distro": [], "mise": [],
+                                                                     "uv": []})
+            app.platform.key = "linux"
+            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": [], "distro": ["git", "zsh"], "mise": [],
+                                                                     "uv": []})
+
+
+
+# Moved unchanged from test_package_batching.py when the package-manager installer it shared that file with retired
+# (#171, 8d): brew bundle runs through the runner too.
+class BrewNoAskTests(unittest.TestCase):
+    """Homebrew 7 asks before installing unless HOMEBREW_NO_ASK is set; the runner sets it for brew only."""
+
+    def run_env(self, command: list[str], env: dict[str, str] | None) -> object:
+        with patch("runner.subprocess.run",
+                   return_value=subprocess.CompletedProcess(command, 0, "", "")) as run, redirect_stdout(io.StringIO()):
+            Runner(dry_run=False).run(command, env=env)
+        return run.call_args.kwargs["env"]
+
+    def test_brew_gets_no_ask(self) -> None:
+        for command in (["brew", "install", "redis"], ["/opt/homebrew/bin/brew", "install", "--cask", "x"]):
+            env = self.run_env(command, None)
+            assert env["HOMEBREW_NO_ASK"] == "1"
+            assert env["PATH"] == os.environ["PATH"]
+
+    def test_caller_env_is_kept(self) -> None:
+        assert self.run_env(["brew", "install", "x"], {"PATH": "/bin", "A": "b"}) == {
+            "PATH": "/bin", "A": "b", "HOMEBREW_NO_ASK": "1"}
+
+    def test_other_commands_unchanged(self) -> None:
+        assert self.run_env(["yay", "-S", "x"], None) is None
+        assert self.run_env(["git", "status"], {"A": "b"}) == {"A": "b"}
 
 
 if __name__ == "__main__":

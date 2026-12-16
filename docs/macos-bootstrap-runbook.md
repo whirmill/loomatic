@@ -14,8 +14,8 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    `nvim` and `ssh` are opt-in (a home that already has them keeps them); the overlay's
    [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
    `--components` adds them.
-2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`) and what the
-   harnesses bring (the `agent-shell` component's toolbelt: `brew bundle` with `installer/Brewfile`, and
+2. Installs through Homebrew (`brew bundle` with `installer/Brewfile`): `git` and `zsh` (the default git
+   and zsh components) and Rex.app's cask (the rex component; an existing app is adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `brew bundle` with `installer/Brewfile`, and
    `yamllint`, an exact pin in `installer/uv-tools.toml`, never Homebrew). The Herdr TUI is no dependency: an explicit
    install puts it in from `installer/mise.toml` with the default `herdr` component. The `nvim` component adds, from the package lists (`brew bundle` with
    `installer/Brewfile.optional`), Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), `make`, archive

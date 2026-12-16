@@ -18,7 +18,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = ROOT / "installer/checks"
 KEYS = {"check_claude_runtime.py": "aqua:anthropics/claude-code", "check_herdr_runtime.py": "github:herdrdev/herdr",
-        "check_rex_runtime.py": "http:rex", "check_antigravity_runtime.py": "http:antigravity-cli"}
+        "check_rex_runtime.py": "http:rex", "check_antigravity_runtime.py": "http:antigravity-cli",
+        "check_worktrunk_runtime.py": "aqua:max-sixty/worktrunk"}
 VERSION = "9.8.7"
 
 
@@ -76,7 +77,7 @@ class MisePinTests(unittest.TestCase):
         module = copied_check(root, name)
         if name == "check_herdr_runtime.py":
             return module.PINNED
-        if name == "check_rex_runtime.py":
+        if name in ("check_rex_runtime.py", "check_worktrunk_runtime.py"):
             return module.PIN
         claude = root / "claude"
         claude.write_text('#!/bin/sh\n[ "$1" = auth ] && echo \'{"loggedIn": true}\' || echo "$PIN (Claude Code)"\n')

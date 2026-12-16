@@ -15,20 +15,21 @@ multiplexer of the pane they start in and, elsewhere, on the machine's choice
 The `rex` component is a default component on macOS and Linux (`installer/manifest.toml`), as `herdr` is. On
 Linux it syncs no file: an explicit install installs the pinned `rex` server binary from `installer/mise.toml`
 ([Linux runbook](linux-bootstrap-runbook.md#rex-server-linux-only)) and runs `rex skill setup` (below). On
-macOS its
-`rex-app` dependency installs Rex.app from the official Homebrew cask:
-`brew install --cask --adopt rex-app`, only while Homebrew has neither
-`rex-app` nor `rex-app@snapshot` (the two casks conflict). An
+macOS an explicit install brings Rex.app from the official Homebrew cask,
+`installer/Brewfile`'s `cask "rex-app"` (`brew bundle install --no-upgrade`,
+which installs casks with `--adopt`), left out while Homebrew has
+`rex-app@snapshot` (the two casks conflict). An
 `/Applications/Rex.app` installed by hand is adopted, not reinstalled. The cask
 needs macOS 15 or later and also links `$HOMEBREW_PREFIX/bin/rex` to the app's
 server binary; the managed shell puts `~/.local/bin` ahead of Homebrew, so the
 `rex` shim (below) still picks the CLI that matches the running server. Rex.app updates
 itself (Sparkle): the bootstrap pins no version, never upgrades the cask, and
-never starts or stops the app or its server. Without Homebrew the install logs
-a warning and goes on: install Rex.app by hand from the
-[download page](https://www.superlogical.com/rex/download).
-`--skip-dependency-install` skips the app. To install only the app:
-`python3 installer/sync.py deps install --yes --dependencies rex-app`.
+never starts or stops the app or its server. Homebrew is a prerequisite of the
+macOS install (it stops naming <https://brew.sh> without it); without it, install
+Rex.app by hand from the [download page](https://www.superlogical.com/rex/download).
+`--skip-dependency-install` skips the app. To install the app with the component:
+`python3 installer/sync.py install --yes --components rex` (the former
+`--dependencies rex-app` selects the same component, with a deprecation line).
 
 On macOS the component syncs:
 

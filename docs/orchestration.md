@@ -363,7 +363,7 @@ turn-start or turn-end hook for activity markers).
 - `wt remove` deletes a branch only when it is integrated; unmerged branches stay.
 
 ```sh
-python3 installer/sync.py install --yes --packages worktrunk --dependencies worktrunk
+python3 installer/sync.py install --yes --packages worktrunk   # wt itself from installer/mise.toml
 python3 installer/tests/test_worktrunk_bootstrap.py
 wt config show
 ```

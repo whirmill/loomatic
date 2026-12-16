@@ -7,30 +7,8 @@ from typing import Any
 
 from loomatic_paths import STATE
 
-NON_PACKAGE = {
-    "archive-release",
-}
-FLOATING_URL_MARKERS = ("/latest/", "/main/", "/master/", "/HEAD/")
-MANAGED_METHODS = {"archive-release"}
-# A dependency limited to some platforms (`platforms`) names these bootstrap platform keys.
-PLATFORMS = {"darwin", "linux"}
 # The package lists a component's `packages` names entries of (package_lists.SOURCES).
 PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
-
-
-def _is_digest(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value.lower())
-
-
-def _installer_urls(installer: dict[str, Any]) -> list[str]:
-    values: list[str] = []
-    url = installer.get("url")
-    if isinstance(url, str):
-        values.append(url)
-    urls = installer.get("urls", {})
-    if isinstance(urls, dict):
-        values.extend(value for value in urls.values() if isinstance(value, str))
-    return values
 
 
 def installed_marker(name: str) -> str:
@@ -136,78 +114,11 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
         for requirement in requirements:
             if requirement not in dependencies:
                 issues.append(f"dependencies.{name}.requires references unknown dependency {requirement}")
-        # minimum_version is a floor; pinned_version is exact (older and newer are wrong).
-        if config.get("minimum_version") and config.get("pinned_version"):
-            issues.append(f"dependencies.{name} must define minimum_version or pinned_version, not both")
-        bound = "pinned_version" if config.get("pinned_version") else "minimum_version"
-        version_fields = ("version_command", "version_regex", bound)
-        configured_version_fields = [field for field in version_fields if config.get(field)]
-        if configured_version_fields and len(configured_version_fields) != len(version_fields):
-            issues.append(f"dependencies.{name} must define version_command, version_regex, and minimum_version or pinned_version together")
-        if len(configured_version_fields) == len(version_fields):
-            try:
-                pattern = re.compile(str(config["version_regex"]))
-                if pattern.groups < 1:
-                    issues.append(f"dependencies.{name}.version_regex must capture the numeric version")
-            except re.error:
-                issues.append(f"dependencies.{name}.version_regex is invalid")
-            version = str(config[bound])
-            if not version.split(".") or any(not part.isdigit() for part in version.split(".")):
-                issues.append(f"dependencies.{name}.{bound} must be dotted numeric")
-        if config.get("pinned_version"):
-            for installer_name, installer in config.get("installers", {}).items():
-                versions = [installer["version"]] if "version" in installer else []
-                if installer.get("method") in ("package", "brew-cask") or not versions:
-                    issues.append(f"dependencies.{name}.installers.{installer_name} must install the pinned version")
-                for version in versions:
-                    if str(version) != str(config["pinned_version"]):
-                        issues.append(f"dependencies.{name}.installers.{installer_name} installs {version}, not pinned {config['pinned_version']}")
-                for url in [installer.get("url"), *installer.get("urls", {}).values()]:
-                    if url and f"{config['pinned_version']}" not in str(url):
-                        issues.append(f"dependencies.{name}.installers.{installer_name} URL is not version-exact: {url}")
-
-        if config.get("managed_only"):
-            # Only the bootstrap-managed copy behind ~/.local/bin satisfies the pin.
-            installers = config.get("installers", {})
-            if not config.get("pinned_version"):
-                issues.append(f"dependencies.{name}.managed_only requires pinned_version")
-            if set(installers) != {"default"} or installers["default"].get("method") not in MANAGED_METHODS:
-                issues.append(f"dependencies.{name}.managed_only requires one default archive-release installer")
-
-        platforms = config.get("platforms")
-        if platforms is not None and (not isinstance(platforms, list) or not platforms
-                                      or any(item not in PLATFORMS for item in platforms)):
-            issues.append(f"dependencies.{name}.platforms must be a non-empty list of {', '.join(sorted(PLATFORMS))}")
-
-        for installer_name, installer in config.get("installers", {}).items():
-            if installer.get("method") == "brew-cask" and not isinstance(installer.get("adopt", False), bool):
-                issues.append(f"dependencies.{name}.installers.{installer_name}.adopt must be true or false")
-            without_homebrew = installer.get("without_homebrew")
-            if without_homebrew is not None and (installer.get("method") != "brew-cask"
-                                                 or not isinstance(without_homebrew, str) or not without_homebrew.strip()):
-                # The hint a Mac without Homebrew logs instead of failing: how to install the app by hand.
-                issues.append(f"dependencies.{name}.installers.{installer_name}.without_homebrew must be a non-empty "
-                              "hint on a brew-cask installer")
-            if installer.get("method") not in NON_PACKAGE:
-                continue
-            prefix = f"dependencies.{name}.installers.{installer_name}"
-            urls = _installer_urls(installer)
-            if not urls:
-                issues.append(f"{prefix}.url or urls missing")
-                continue
-            if any(marker in url for marker in FLOATING_URL_MARKERS for url in urls):
-                issues.append(f"{prefix} uses a floating download URL")
-            digest = installer.get("sha256")
-            if isinstance(digest, str):
-                if len(urls) != 1 or not _is_digest(digest):
-                    issues.append(f"{prefix}.sha256 must be a SHA-256 digest for its single URL")
-                continue
-            if not isinstance(digest, dict):
-                issues.append(f"{prefix}.sha256 missing")
-                continue
-            for url in urls:
-                if not _is_digest(digest.get(url)):
-                    issues.append(f"{prefix}.sha256 missing or invalid for {url}")
+        if config.get("installers"):
+            # Every installer method retired (#171): the package-manager, cask and archive ones in 8d, antigen's
+            # download-file in 8f. A tool comes from a package list (a component's packages) or is a manual step.
+            issues.append(f"dependencies.{name}.installers is unsupported: a component's packages (the package lists) "
+                          "install it, or docs/bootstrap.md names it as a manual step")
     default_lists = manifest.get("defaults", {}).get("components", {}).values()
     defaults = {item for names in default_lists for item in names}
     for name, component in manifest.get("components", {}).items():

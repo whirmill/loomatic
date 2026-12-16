@@ -32,6 +32,9 @@ node = "24.24.0"
 # the whole codex-package (bin/codex with its bundled rg and helpers), which pins the app-server daemon too.
 "aqua:anthropics/claude-code" = "2.1.341"
 "aqua:openai/codex" = "0.177.1"
+# Worktrunk (wt), for the worktrunk component and every harness: aqua's spec, named explicitly (the registry's first
+# backend for worktrunk is packslip:).
+"aqua:max-sixty/worktrunk" = "0.84.0"
 # The Herdr TUI (the herdr component, a default): the official raw release binaries, provenance from GitHub attestations
 # at lock time.
 "github:herdrdev/herdr" = "0.9.5"

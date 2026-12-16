@@ -78,9 +78,9 @@ AGENTS = ("claude", "codex", "pi")
 SETTLED = {"current", "unsupported"}
 TIMEOUT_S = 30
 SYNC = "python3 installer/sync.py install --yes --skip-dependency-install"
-# Rex.app from its Homebrew cask (an app installed by hand is adopted); without Homebrew, by hand from
-# https://www.superlogical.com/rex/download.
-INSTALL_APP = "python3 installer/sync.py deps install --yes --dependencies rex-app"
+# Rex.app from its Homebrew cask in installer/Brewfile, with the rex component (an app installed by hand is adopted);
+# without Homebrew, by hand from https://www.superlogical.com/rex/download.
+INSTALL_APP = "python3 installer/sync.py install --yes --components rex"
 
 
 class CheckError(Exception):

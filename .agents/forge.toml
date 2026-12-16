@@ -230,7 +230,8 @@ timeout = 900
 # packages, so when the merged diff touches a package list, finish prints this explicit install command for each machine
 # it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
 # packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
-# installer/manifest.toml is a coarse trigger while it still holds dependency tables (stage 8d drops it from the list).
+# installer/manifest.toml stays: each component's `packages` names the list entries it installs (a change there changes
+# what an explicit install installs), and antigen's dependency table is there until stage 8f.
 [post_merge.packages]
 paths = [
     "installer/Brewfile",

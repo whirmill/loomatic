@@ -95,7 +95,8 @@ class PiBootstrapTests(unittest.TestCase):
         # Pi's exact pin is installer/mise.toml's npm: key (#171, 8a), on mise's node, with the pi component.
         tools = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
         self.assertEqual(tools["npm:@earendil-works/pi-coding-agent"]["version"], "1.9.1")
-        self.assertEqual(MANIFEST["components"]["pi"]["packages"]["mise"], ["node", "npm:@earendil-works/pi-coding-agent"])
+        self.assertEqual(MANIFEST["components"]["pi"]["packages"]["mise"],
+                         ["node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"])
         self.assertNotIn("pi-coding-agent", MANIFEST["dependencies"])
 
     def pi_on_mise_node(self, app: BootstrapApp) -> Path:
@@ -379,8 +380,9 @@ class PiBootstrapTests(unittest.TestCase):
             app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
             with contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
-            # Pi itself comes from the package lists (installer/mise.toml, on mise's node), Worktrunk from the manifest.
-            self.assertEqual(dependencies, ["worktrunk"])
+            # Pi itself and Worktrunk come from the package lists (installer/mise.toml, Pi on mise's node): no manifest
+            # dependency.
+            self.assertEqual(dependencies, [])
             # The toolbelt comes from the package lists of the agent-shell component pi implies.
             self.assertEqual(package_lists, [{"pi", "agent-shell"}])
             installs = [call for call in calls if "install" in call]
@@ -801,12 +803,12 @@ class PiBootstrapTests(unittest.TestCase):
             for source, _, _ in source_roots(REPO, Path(raw)):
                 self.assertFalse(source.resolve().is_relative_to(resources.resolve()), source)
 
-    def test_worktrunk_archives_and_profile_whitelist(self) -> None:
-        installer = MANIFEST["dependencies"]["worktrunk"]["installers"]["default"]
-        self.assertEqual(installer["version"], "0.84.0")
-        self.assertEqual(set(installer["urls"]), {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"})
-        self.assertEqual(set(installer["sha256"]), set(installer["urls"].values()))
-        self.assertTrue(all(len(value) == 64 for value in installer["sha256"].values()))
+    def test_worktrunk_pin_and_profile_whitelist(self) -> None:
+        # Worktrunk is installer/mise.toml's key with Pi (#171, 8d); its locked archives and their sha256 per platform
+        # are test_package_lists.py's (MISE_URLS, FORMER_SHA256).
+        self.assertEqual(tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"].get("aqua:max-sixty/worktrunk"),
+                         "0.84.0")
+        self.assertIn("aqua:max-sixty/worktrunk", MANIFEST["components"]["pi"]["packages"]["mise"])
         with tempfile.TemporaryDirectory() as raw:
             roots = source_roots(REPO, Path(raw))
         self.assertFalse(any("subagent" in str(source) for source, _, _ in roots))

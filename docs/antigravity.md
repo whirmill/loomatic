@@ -30,7 +30,7 @@ Reference: <https://antigravity.google/docs/>.
 python3 installer/sync.py install --yes --packages antigravity,engram-memory,orchestration
 # Configuration only; no installation, login or model call.
 python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install
-python3 installer/sync.py doctor --components antigravity --dependencies worktrunk
+python3 installer/sync.py doctor --components antigravity
 ```
 
 The CLI comes from the package lists ([package sources](bootstrap.md#package-sources), F4):

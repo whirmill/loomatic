@@ -65,14 +65,17 @@ class InstallRecordTests(unittest.TestCase):
         self.assertNotIn("git", json.loads(self.record.read_text())["components"])
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
+        # No manifest dependency is left (#171): a detect-only fixture one, tool, stands for a still-known dependency.
+        manifest = {**MANIFEST, "dependencies": {"tool": {"detect_paths": ["~/.tool"]}}}
         self.write_record({"format": 1, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
-                           "dependencies": ["worktrunk", "ghostty-font", "tmux"]})
+                           "dependencies": ["antigen", "ghostty-font", "tmux", "tool", "worktrunk"]})
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app().write_install_record(components=["herdr"], dependencies=["git"])
+            self.app(manifest=manifest).write_install_record(components=["herdr"], dependencies=[])
         written = json.loads(self.record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (worktrunk); tmux is gone too.
+        # A partial install keeps every still-known opt-in (vast-llm) and dependency (tool); tmux is gone too, and so
+        # are worktrunk, a package-list key since #171, and antigen, a manual step since 8f.
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["herdr", "vast-llm", "zsh"], ["git", "worktrunk"]))
+                         (["herdr", "vast-llm", "zsh"], ["tool"]))
 
     def test_a_component_adopted_from_retired_dependencies_stays_recorded(self) -> None:
         # dive and the toolkit's tools were dependencies (#171, 8a): a record listing them shows their components
@@ -83,14 +86,15 @@ class InstallRecordTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.app().write_install_record(components=["git"], dependencies=[])
         written = json.loads(self.record.read_text())
+        # worktrunk, a dependency until it moved to the package lists too (#171), drops with them.
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["dive", "git", "toolkit", "zsh"], ["worktrunk"]))
+                         (["dive", "git", "toolkit", "zsh"], []))
         self.assertTrue({"dive", "toolkit"} <= set(self.app().installed_opt_in_components()))
 
     def test_a_home_that_recorded_nvm_and_the_npm_clis_keeps_browser_debug_and_drops_the_names(self) -> None:
         # Node moved to mise (#171, 8a): nvm, curl, pi-coding-agent and playwright-cli are no dependency any more. A
         # record of a former default home lists them: browser-debug (it adopts playwright-cli) stays installed, by name
-        # once written, and the retired names drop from the record.
+        # once written, and the retired names drop from the record (git and zsh too, the git and zsh components' now).
         self.write_record({"format": 1, "components": ["pi", "zsh"],
                            "dependencies": ["git", "zsh", "curl", "nvm", "pi-coding-agent", "playwright-cli"]})
         self.assertIn("browser-debug", self.app().installed_opt_in_components())
@@ -98,7 +102,7 @@ class InstallRecordTests(unittest.TestCase):
             self.app().write_install_record(components=["pi"], dependencies=[])
         written = json.loads(self.record.read_text())
         self.assertEqual((written["components"], written["dependencies"]),
-                         (["browser-debug", "pi", "zsh"], ["git", "zsh"]))
+                         (["browser-debug", "pi", "zsh"], []))
         self.assertIn("browser-debug", self.app().installed_opt_in_components())
 
     def test_a_record_an_earlier_loomatic_wrote_is_migrated_in_place(self) -> None:

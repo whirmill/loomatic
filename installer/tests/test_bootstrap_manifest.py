@@ -4,32 +4,21 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import shutil
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from runner import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, Runner
 from bootstrap_manifest import validate_manifest
-from bootstrap import BootstrapApp, load_manifest
+from bootstrap import BootstrapApp, BootstrapError, load_manifest
 
 
 def ensure(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
-
-
-def installer(method: str, url: str, sha256: object) -> dict[str, object]:
-    return {"method": method, "url": url, "sha256": sha256}
-
-
-# The harness CLIs claude-code, codex-cli, antigravity-cli and pi-coding-agent and the Herdr TUI are installer/mise.toml
-# pins since #171 (their exact versions and per-platform sha256 or aube sidecars: test_package_lists.py).
-HARNESS_PINS = {"worktrunk": "0.84.0"}
 
 
 def fake_command(directory: Path, name: str, body: str) -> Path:
@@ -60,47 +49,12 @@ class BootstrapManifestTests(unittest.TestCase):
         issues = validate_manifest(manifest)
         ensure(not issues, f"repository manifest has supply-chain issues: {issues}")
 
-    def test_harness_pins_are_exact_and_validated(self) -> None:
-        from copy import deepcopy
-        root = Path(__file__).resolve().parents[2]
-        manifest = load_manifest(root / "installer/manifest.toml")
-        for name, pinned in HARNESS_PINS.items():
-            config = manifest["dependencies"][name]
-            ensure(config.get("pinned_version") == pinned and "minimum_version" not in config, f"{name} is not pinned exactly")
-            # Only the bootstrap-managed copy satisfies a harness pin.
-            ensure(config.get("managed_only") is True, f"{name} accepts unmanaged copies")
-            installers = config["installers"]
-            ensure(set(installers) == {"default"}, f"{name} must use one installer on every platform: {sorted(installers)}")
-            urls = installers["default"].get("urls", {})
-            ensure(set(urls) == {"darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"}, f"{name} lacks a platform artifact")
-            ensure(set(installers["default"]["sha256"]) == set(urls.values()), f"{name} digests do not match its URLs")
-        with tempfile.TemporaryDirectory() as raw:
-            app = BootstrapApp(repo_root=root, home=Path(raw), manifest=manifest, dry_run=False)
-            config = manifest["dependencies"]["worktrunk"]
-            for output, exact in (("wt v0.84.0\n", True), ("wt v0.83.9\n", False),
-                                  ("wt v0.80.0\n", False), ("wt v0.85.0\n", False)):
-                with patch.object(app.runner, "run", return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")):
-                    ensure(app.dependency_command_check_passes(config) == exact, f"pin check for {output!r}")
-        broken = []
-        for mutate in (
-            lambda deps: deps["worktrunk"].__setitem__("minimum_version", "0.84.0"),
-            lambda deps: deps["worktrunk"]["installers"]["default"].__setitem__("version", "0.84.1"),
-            lambda deps: deps["worktrunk"]["installers"].__setitem__("darwin", {"method": "brew-cask", "package": "worktrunk"}),
-            lambda deps: deps["worktrunk"]["installers"]["default"]["urls"].__setitem__("linux-x64", "https://example.test/latest/wt.tar.xz"),
-            lambda deps: deps["worktrunk"].pop("pinned_version"),
-            lambda deps: deps["worktrunk"]["installers"].__setitem__("brew", {"method": "package", "package": "worktrunk"}),
-        ):
-            invalid = deepcopy(manifest)
-            mutate(invalid["dependencies"])
-            broken.append(bool(validate_manifest(invalid)))
-        ensure(all(broken), f"invalid pins were accepted: {broken}")
-
     def test_no_dependency_installs_into_the_users_python(self) -> None:
         # The npm-global method's exact-pin and --before checks retired with it: Pi and the Playwright CLI moved to
         # installer/mise.toml's npm: keys (#171, 8a), whose pins and minimum_release_age test_package_lists.py checks.
         root = Path(__file__).resolve().parents[2]
         manifest = load_manifest(root / "installer/manifest.toml")
-        dependencies = manifest["dependencies"]
+        dependencies = manifest.get("dependencies", {})
         for name, config in dependencies.items():
             for installer_name, installer in config.get("installers", {}).items():
                 where = f"dependencies.{name}.installers.{installer_name}"
@@ -146,30 +100,18 @@ class BootstrapManifestTests(unittest.TestCase):
         pi = load_manifest(root / "installer/manifest.toml")["components"]["pi"]
         ensure(bool(pi.get("npm_before")), "the pi component lacks the npm_before cutoff its local lockfiles need")
 
-    def test_rejects_missing_or_invalid_digest(self) -> None:
-        # An archive-release installer (Worktrunk's): the download-binary method retired with its last caller (#171, 8d).
-        missing = {"dependencies": {"tool": {"installers": {"default": {"method": "archive-release", "url": "https://example.test/tool"}}}}}
-        invalid = {"dependencies": {"tool": {"installers": {"default": installer("archive-release", "https://example.test/tool", "not-a-digest")}}}}
-        ensure(validate_manifest(missing), "missing digest was accepted")
-        ensure(validate_manifest(invalid), "invalid digest was accepted")
-
-    def test_rejects_floating_urls_and_incomplete_digest_maps(self) -> None:
-        floating = {"dependencies": {"tool": {"installers": {"default": installer("archive-release", "https://example.test/main/tool", "a" * 64)}}}}
-        mapped = {
-            "dependencies": {
-                "tool": {
-                    "installers": {
-                        "default": {
-                            "method": "archive-release",
-                            "urls": {"linux-x64": "https://example.test/linux", "darwin-x64": "https://example.test/darwin"},
-                            "sha256": {"https://example.test/linux": "a" * 64},
-                        }
-                    }
-                }
-            }
-        }
-        ensure(validate_manifest(floating), "floating URL was accepted")
-        ensure(validate_manifest(mapped), "incomplete digest map was accepted")
+    def test_rejects_every_installer_method(self) -> None:
+        # Every installer method retired (#171): the package-manager, cask and archive ones in 8d, antigen's verified
+        # download-file in 8f (it is a manual step). A tool comes from a package list or is a documented manual step,
+        # so the manifest refuses any installers table instead of failing at install time.
+        issue = ("dependencies.tool.installers is unsupported: a component's packages (the package lists) install it, "
+                 "or docs/bootstrap.md names it as a manual step")
+        for method in ("download-file", "package", "brew-cask", "archive-release", "download-binary"):
+            with self.subTest(method):
+                manifest = {"dependencies": {"tool": {"installers": {"default": {"method": method, "package": "tool"}}}}}
+                ensure(issue in validate_manifest(manifest), f"{method} was accepted: {validate_manifest(manifest)}")
+        ensure(not validate_manifest({"dependencies": {"tool": {"detect_commands": ["tool"]}}}),
+               "a detect-only dependency was refused")
 
     def test_selector_aliases_expand_in_order_without_duplicates(self) -> None:
         manifest = {
@@ -252,22 +194,25 @@ class BootstrapManifestTests(unittest.TestCase):
                 zsh_app.apply_install(components=["zsh"], dependencies=[], skip_dependency_install=skip, deps_only=False)
                 ensure(zsh_probes == expected, f"zsh implicit Antigen preflight changed (skip={skip}): {zsh_probes}")
 
-    def test_a_prerequisite_is_installable_in_order(self) -> None:
+    def test_a_missing_prerequisite_is_reported_first(self) -> None:
+        # A fixture pair: the manifest's last requires (worktrunk on git) left with both to the package lists (#171).
+        # No dependency has an installer any more: a missing one fails the install, its prerequisite first.
         root = Path(__file__).resolve().parents[2]
-        config = load_manifest(root / "installer/manifest.toml")
-        ensure(config["dependencies"]["worktrunk"]["requires"] == ["git"], "worktrunk prerequisite drifted")
+        config = {"dependencies": {"wt": {"requires": ["git"]}, "git": {}}}
         with tempfile.TemporaryDirectory() as raw:
-            ui = BootstrapApp(repo_root=root, home=Path(raw), manifest={"dependencies": {"wt": {"requires": ["git"]}, "git": {}}}, dry_run=True)
+            ui = BootstrapApp(repo_root=root, home=Path(raw), manifest=config, dry_run=True)
             ui.is_dependency_present = lambda name, dep: True
             item = next(item for item in ui.build_selection_items() if item["name"] == "wt")
             ensure("Depends on: git" in item["meta"], "dependency UI does not display requires")
             app = BootstrapApp(repo_root=root, home=Path(raw), manifest=config, dry_run=True)
-            installed: list[str] = []
-            app.is_dependency_present = lambda name, dep: False
-            app.select_dependency_installer = lambda dep: ("default", {"method": "package"})
-            app.run_dependency_installer = lambda name, installer, options: installed.append(name)
-            app.install_dependency("worktrunk")
-            ensure(installed == ["git", "worktrunk"], f"prerequisite installation order wrong: {installed}")
+            probed: list[str] = []
+            app.is_dependency_present = lambda name, dep: probed.append(name) or False
+            with self.assertRaisesRegex(BootstrapError, "No supported installer is available for dependency: git"):
+                app.install_dependency("wt")
+            ensure(probed == ["wt", "git"], f"prerequisite order wrong: {probed}")
+            app.is_dependency_present = lambda name, dep: name == "git"
+            with self.assertRaisesRegex(BootstrapError, "No supported installer is available for dependency: wt"):
+                app.install_dependency("wt")
 
     def test_retired_opencode_and_fff_mcp_surfaces_are_absent(self) -> None:
         root = Path(__file__).resolve().parents[2]
@@ -275,7 +220,7 @@ class BootstrapManifestTests(unittest.TestCase):
         manifest = load_manifest(manifest_path)
         manifest_text = manifest_path.read_text(encoding="utf-8").lower()
         ensure("opencode" not in manifest["components"], "OpenCode remains a bootstrap component")
-        ensure("fff-mcp" not in manifest["dependencies"], "FFF MCP remains a bootstrap dependency")
+        ensure("fff-mcp" not in manifest.get("dependencies", {}), "FFF MCP remains a bootstrap dependency")
         ensure("fff-mcp" not in manifest_text, "FFF MCP remains in the bootstrap manifest")
         ensure(not (root / "opencode").exists(), "retired OpenCode source tree remains")
         ensure(
@@ -286,7 +231,8 @@ class BootstrapManifestTests(unittest.TestCase):
         ensure("dmtrKovalenko/fff.nvim" in editor, "fff.nvim editor integration was removed")
 
     def test_hanging_probes_end_at_the_bound_and_count_as_absent(self) -> None:
-        """A version probe reads /dev/null and stops at LOOMATIC_PROBE_TIMEOUT; the run goes on."""
+        """A probe (the runner's probe=True: pacman -T's distro check; formerly the version probes of the pinned
+        dependencies, retired with them, #171) reads /dev/null and stops at LOOMATIC_PROBE_TIMEOUT; the run goes on."""
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             tools = root / "bin"
@@ -298,13 +244,11 @@ class BootstrapManifestTests(unittest.TestCase):
             app = BootstrapApp(repo_root=root, home=root / "home", manifest={"components": {}}, dry_run=False)
 
             def check(command: Path) -> tuple[bool, float, str]:
-                config = {"detect_commands": [command.name], "version_command": [command.name, "--version"],
-                          "version_regex": r"tool ([0-9.]+)", "minimum_version": "1.0.0",
-                          "_resolved_detect_command": str(command)}
                 output = io.StringIO()
                 started = time.monotonic()
                 with contextlib.redirect_stdout(output):
-                    passed = app.dependency_command_check_passes(config)
+                    result = app.runner.run([str(command), "--version"], capture_output=True, check=False, probe=True)
+                passed = result.returncode == 0 and "tool 1.0.0" in result.stdout
                 return passed, time.monotonic() - started, output.getvalue()
 
             with patch.dict(os.environ, {PROBE_TIMEOUT_ENV: "0.5"}), stdin_that_never_ends():
@@ -332,40 +276,6 @@ class BootstrapManifestTests(unittest.TestCase):
             probe = runner.run(["sh", "-c", "sleep 5"], capture_output=True, check=False, probe=True)
             ensure(probe.returncode == PROBE_TIMED_OUT, f"the same command as a probe was not bounded: {probe}")
 
-    def test_foreign_command_is_never_absent_while_the_pin_replaces_it(self) -> None:
-        """A foreign ~/.local/bin/<command> is copied to the backup and replaced by one rename."""
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            home = root / "home"
-            source = home / ".local/share/tool/1.0.0/tool"
-            source.parent.mkdir(parents=True)
-            source.write_text("#!/bin/sh\necho pinned\n")
-            target = home / ".local/bin/tool"
-            target.parent.mkdir(parents=True)
-            target.write_text("#!/bin/sh\necho foreign\n")
-            target.chmod(0o750)
-            app = BootstrapApp(repo_root=root / "repo", home=home, manifest={"components": {}}, dry_run=False)
-            present: list[bool] = []
-            moved: list[str] = []
-            real_replace, real_move = os.replace, shutil.move
-
-            def replace(src: object, dst: object, **kwargs: object) -> None:
-                if Path(str(dst)) == target:
-                    present.append(target.exists() or target.is_symlink())
-                real_replace(src, dst, **kwargs)
-
-            def move(src: object, dst: object, *args: object, **kwargs: object) -> object:
-                moved.append(str(src))
-                return real_move(src, dst, *args, **kwargs)
-
-            with patch("os.replace", replace), patch("shutil.move", move), contextlib.redirect_stdout(io.StringIO()):
-                app.link_user_command(source=source, command="tool", managed_root=source.parent.parent, replace=True)
-            ensure((present, moved) == ([True], []), f"the command was absent or moved: {present}, {moved}")
-            ensure(target.is_symlink() and target.resolve() == source, "the pin is not linked")
-            backup = app.backup_dir / ".local/bin/tool"
-            ensure(backup.read_text() == "#!/bin/sh\necho foreign\n" and backup.stat().st_mode & 0o777 == 0o750,
-                   "the backup does not hold the foreign command")
-            ensure(not list(target.parent.glob(".tool.bootstrap-link")), "the temporary link was left behind")
 
 
 if __name__ == "__main__":

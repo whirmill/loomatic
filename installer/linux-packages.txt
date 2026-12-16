@@ -13,6 +13,7 @@ curl
 direnv
 fd
 fzf
+git
 github-cli
 jq
 lazygit
@@ -32,3 +33,4 @@ tree
 tree-sitter-cli
 unzip
 valkey
+zsh

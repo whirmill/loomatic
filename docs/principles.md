@@ -72,10 +72,10 @@ the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `b
 Every harness component installs the same toolbelt: it implies the `agent-shell` component (`implies` in
 `installer/manifest.toml`), whose package lists carry the search tools (ripgrep, fd, jq, fzf, gh), the shell tools
 (uv, yq, shellcheck, shfmt, actionlint, ast-grep, glab) and the implementation skill's focused checks (timeout,
-yamllint), the former `agent-search`, `agent-shell` and `agent-checks` groups. The default
-dependencies stay minimal (git, zsh; the default herdr component brings the Herdr TUI, and on Linux the rex
-component the Rex server, from the package lists): tools for people alone are opt-in (the `nvim`
-and `toolkit` components, the `full` alias).
+yamllint), the former `agent-search`, `agent-shell` and `agent-checks` groups. The defaults
+stay minimal (no default dependency: the default git and zsh components bring git and zsh, the herdr component the
+Herdr TUI, and on Linux the rex component the Rex server, from the package lists): tools for people alone are opt-in
+(the `nvim` and `toolkit` components, which the retired `full` name selects).
 
 **Why.** These tools work the same in every harness and need no server, index or account, and the agent's
 commands and their output stay visible in the transcript. Bounded output keeps the agent's context for the
@@ -108,8 +108,8 @@ work instead of for scrolling.
 - `installer/checks/check_agent_shell_tools.py`: an offline smoke of every toolbelt tool on fixtures, with its own
   version floors (the Linux mise pins sit at them).
 - `installer/tests/test_minimal_defaults_bootstrap.py`: the minimal defaults, the implied `agent-shell`, the opt-in `nvim` and
-  `ssh` components (kept where a home has them), the `full` alias and the `toolkit` component its former
-  names select ([retired.dependencies]; `installer/tests/test_package_lists.py` holds its packages).
+  `ssh` components (kept where a home has them), the retired `full` and `base` names and the `toolkit` component its
+  former names select ([retired.dependencies]; `installer/tests/test_package_lists.py` holds its packages).
 - `dotfiles/codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
   and `fzf --filter`, and a few read commands of `git`, `gh` and `docker logs`, without asking; `fd` (`-x` runs
   commands), `yq` (`-i` edits files) and `ast-grep` (`-U` rewrites) keep the normal approval.

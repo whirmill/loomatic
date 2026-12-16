@@ -1212,6 +1212,8 @@ time.sleep(10)
             "not-a-string": b'{"profile": ["access-only"]}',
             "injection": b'{"profile": "$(touch \\"$HOME/pwned\\")access-only; touch \\"$HOME/pwned\\""}',
             "oversized": b'{"profile": "access-only"}' + b" " * 70000,
+            # Over the bound only in bytes: newline translation of its CRLF padding would halve it below.
+            "oversized-crlf": b'{"profile": "access-only"}' + b"\r\n" * 35000,
             "not-utf8": b'{"profile": "access-only", "note": "\xff\xfe"}',
             "deep": b"[" * 65536,
             "endless": None,  # a symlink to /dev/zero
@@ -1417,8 +1419,8 @@ time.sleep(10)
                     with self.assertRaisesRegex(shared.HerdrError, "is disabled"):
                         shared.saved_machine(row["id"])
         command = ["git-ff-default", "a b", "--x"]
-        with mock.patch.object(tool.subprocess, "run",
-                               return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+        with mock.patch.object(tool.subprocess, "run",  # bytes: ssh decodes its output itself
+                               return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run:
             tool.ssh("user@m1", shlex.join(command), 5)
         bounds = {"ConnectTimeout=5": "ConnectTimeout=10", "ServerAliveInterval=10": "ServerAliveInterval=15",
                   "ServerAliveCountMax=2": "ServerAliveCountMax=4"}
