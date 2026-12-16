@@ -138,6 +138,17 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(os.path.lexists(catalog), "the catalog stays")
 
+    # Pi's former package directories.
+
+    def test_pi_former_package_directories_go_and_the_shell_stays_where_it_was(self) -> None:
+        packages = self.home / ".pi/agent/packages"
+        for name in ("loomatic-core", "pi-gpu-common", "pi-loomatic-core", "pi-gpu"):
+            (packages / name).mkdir(parents=True)
+        result = self.run_sh(block("pi-gpu-common") + '\npwd')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in packages.iterdir()), ["pi-gpu", "pi-loomatic-core"])
+        self.assertEqual(result.stdout.splitlines()[-1], str(self.cwd), "the command left the caller's directory")
+
     # The hooks' former interpreter link.
 
     def former_interpreter(self, make) -> tuple[Path, subprocess.CompletedProcess[str]]:

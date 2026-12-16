@@ -105,8 +105,8 @@ The packages merged into `pi-loomatic-core` (#130) and the directories the move 
 kit loads twice once its new filter is active.
 
 ```sh
-cd "$HOME/.pi/agent/packages" &&
-  rm -r -- herdr-lane-wait pi-rex-status loomatic-core engram-memory pi-colab pi-vast pi-azure pi-gpu-common
+(cd "$HOME/.pi/agent/packages" &&
+  rm -r -- herdr-lane-wait pi-rex-status loomatic-core engram-memory pi-colab pi-vast pi-azure pi-gpu-common)
 ```
 
 The Colab kit's former marker, once the kit runs under its colab-llm name:
