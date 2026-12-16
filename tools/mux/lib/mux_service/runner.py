@@ -481,13 +481,16 @@ def legacy_run(core: ServiceCore, name: str, token: str, command: list[str]) -> 
     if code == -signal.SIGHUP:  # a loaded machine may deliver the group's SIGHUP to the command first
         hung_up.wait(HANGUP_GRACE_S)
     if hung_up.is_set():
+        gone: Record | None = None
         with store.locked():
             current = store.read_record(name)
             if core.active_token(current, token):
                 assert current is not None
                 current["gone_at"] = time.time()
                 store.write_record(name, current)
-                notices.gone(current, current.get(core.pane_key), current["gone_at"])
+                gone = current
+        if gone is not None:  # told outside the lock, as Runner.finish does: the multiplexer may be slow
+            notices.gone(gone, gone.get(core.pane_key), gone["gone_at"])
         return 128 + signal.SIGHUP
     if interrupts:
         with store.locked():

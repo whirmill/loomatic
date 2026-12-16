@@ -52,6 +52,14 @@ if call == os.environ.get("FAKE_REPLACE_ON"):
     with (directory / ".lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # no global lock across an RPC
         (directory / "web.json").write_text(os.environ["FAKE_REPLACEMENT"])
+if call == os.environ.get("FAKE_LOCK_PROBE_ON"):  # is herdr-service's global record lock held across this call?
+    with (Path(os.environ["XDG_STATE_HOME"]) / "herdr-service" / ".lock").open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = "free"
+        except BlockingIOError:
+            held = "held"
+    open(os.environ["FAKE_LOG"], "a").write(f"probe: lock {held} during {call}\\n")
 if call == os.environ.get("FAKE_FAIL_ON"):
     fail("injected_failure")
 if (group, verb) == ("workspace", "create") and os.environ.get("FAKE_WS_CREATE_DELAY"):
@@ -387,13 +395,17 @@ class ServiceTests(unittest.TestCase):
         token = self.record("web")["token"]
         before = self.record("web")["run_started_at"]
         runner = subprocess.Popen([sys.executable, str(TOOL), "run", "web", "--token", token, "--", "sleep", "30"],
-                                  env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                  env={**self.env, "FAKE_LOCK_PROBE_ON": "notification show"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(runner.kill)
         self.wait_for(lambda: self.record("web")["run_started_at"] != before)
         time.sleep(0.2)  # its SIGHUP handler is set before the command starts
         runner.send_signal(signal.SIGHUP)
         self.assertEqual(runner.wait(timeout=30), 128 + signal.SIGHUP)
         self.assertTrue(self.record("web").get("gone_at"))
+        # Told outside the record lock: a slow `herdr notification show` never blocks every other record write.
+        self.assertEqual([c for c in self.calls() if c.startswith("probe:")],
+                         ["probe: lock free during notification show"])
         self.assertEqual([c for c in self.notifications() if "its pane closed" in c],
                          [next(c for c in self.notifications() if "its pane closed" in c)])
         self.assertIn("Pane w1:p1 closed while the service ran", self.notifications()[-1])
@@ -821,7 +833,7 @@ echo "remote ran: $last"
                     self.assertIn("web\tunknown (cannot verify shell identity", self.run_tool("list", **env).stdout)
 
     def test_an_unknown_hook_protocol_is_told_and_not_respawned(self) -> None:
-        self.run_tool("start", "web", "--cwd", "/tmp", "--respawn", "1", "--", "./serve")
+        self.legacy_start("web", "--cwd", "/tmp", "--respawn", "1", "--", "./serve")
         token = self.record("web")["token"]
         result = self.run_tool("exited", "web", "1", "--respawn", "--token", token, "--proto", "2", "--future", "x")
         self.assertEqual(result.returncode, 1)
