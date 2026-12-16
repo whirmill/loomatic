@@ -701,7 +701,11 @@ and agy from `installer/mise.toml`, [package sources](#package-sources)) and imp
 manifest's `implies`: selecting a harness selects it too, and an install says so in one `Implied components` line), the
 agent toolbelt every root contract names: the search tools (`ripgrep fd jq fzf gh`), the shell tools (`uv yq shellcheck
 shfmt actionlint ast-grep glab`) and the implementation skill's focused checks (`timeout yamllint`), from the
-[package lists](#package-sources). The contracts send
+[package lists](#package-sources). Validation refuses an `implies` cycle and an implied component that is not of the
+`dependencies` kind (one that syncs files would otherwise join a configuration-only sync unasked). A configuration-only
+sync (`--skip-dependency-install`) keeps an implied component the home already has (`Implied components: also
+keeping`) and installs, marks and records none it lacks (`Configuration only: implied components not installed`);
+their package-list entries are among the skipped ones. The contracts send
 agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fd | fzf
 --filter` for uncertain names, ast-grep for structural search and rewrites;
 fff (MCP search index) and RTK (output-rewriting hook) were evaluated and not

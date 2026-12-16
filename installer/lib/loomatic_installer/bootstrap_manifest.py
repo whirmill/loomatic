@@ -275,6 +275,11 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 not isinstance(item, str) or item == name or item not in manifest.get("components", {})
                 for item in implies)):
             issues.append(f"components.{name}.implies must be a non-empty list of other components")
+        elif implies is not None and any(manifest["components"][item].get("kind") != "dependencies"
+                                         for item in implies):
+            # A configuration-only sync installs no package and records no dependencies-kind component the home
+            # lacks (effective_components); a file-syncing one would be synced and recorded unasked.
+            issues.append(f"components.{name}.implies must name dependencies-kind components only")
     implied_visited: set[str] = set()
     implied_visiting: set[str] = set()
 

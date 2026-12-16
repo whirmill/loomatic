@@ -574,6 +574,16 @@ class PackageListTableTests(unittest.TestCase):
                 self.assertIn("components.claude.implies must be a non-empty list of other components",
                               validate_manifest(broken))
 
+    def test_implies_names_dependencies_kind_components_only(self) -> None:
+        # A configuration-only sync keeps a dependencies-kind component the home lacks out of the record; a
+        # file-syncing one would be synced and recorded there.
+        for target in ("posting", "nvim", "codex"):
+            with self.subTest(target):
+                broken = load_manifest(INSTALLER / "manifest.toml")
+                broken["components"]["claude"]["implies"] = ["agent-shell", target]
+                self.assertIn("components.claude.implies must name dependencies-kind components only",
+                              validate_manifest(broken))
+
     def test_implies_refuses_a_cycle_through_other_components(self) -> None:
         for cycle in (("agent-shell", "lazydocker"), ("agent-shell", "lazydocker", "toolkit")):
             with self.subTest(" -> ".join(cycle)):
@@ -1400,6 +1410,29 @@ class PackageStepTests(unittest.TestCase):
         for name in ("herdr", "rex"):
             self.assertFalse(os.path.lexists(self.home / ".local/bin" / name), name)
         self.assertTrue((self.home / ".config/nvim/init.lua").is_file())  # nvim's configuration still syncs
+
+    def test_the_configuration_only_sync_adds_no_implied_component_the_home_lacks(self) -> None:
+        # docs/bootstrap.md, "Implied components": the harness syncs; agent-shell, which the home does not have,
+        # installs nothing and is neither marked nor recorded, and the log says so.
+        marker = self.home / ".local/state/loomatic/agent-shell.installed"
+        code, output = self.install(self.linux(), "claude", extra=("--skip-dependency-install",))
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.log.read_text(), "")
+        self.assertNotIn("also installing", output)
+        self.assertIn("[bootstrap] Configuration only: implied components not installed: agent-shell; an explicit "
+                      "install adds them: installer/sync.py install --yes", output)
+        self.assertFalse(marker.exists())
+        self.assertNotIn("agent-shell", self.record()["components"])
+        self.assertIn("claude", self.record()["components"])
+        # A home that has it keeps it, still with no package step.
+        marker.write_text("agent-shell installed by loomatic bootstrap\n")
+        code, output = self.install(self.linux(), "claude", extra=("--skip-dependency-install",))
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.log.read_text(), "")
+        self.assertIn("[bootstrap] Implied components: also keeping agent-shell (the home has them)", output)
+        self.assertNotIn("implied components not installed", output)
+        self.assertTrue(marker.is_file())
+        self.assertIn("agent-shell", self.record()["components"])
 
     def test_a_selection_without_package_lists_runs_no_package_step(self) -> None:
         code, output = self.install(self.linux(), "git")
