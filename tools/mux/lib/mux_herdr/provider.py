@@ -321,6 +321,10 @@ class HerdrProvider:
         state = agent.get("agent_status") if isinstance(agent, dict) else None
         return str(state) if state else None
 
+    def named_agent_state(self, name: str) -> str | None:
+        """The status of the agent called `name` (`agent get` takes a name as well as a pane), None without one."""
+        return self.agent_state(name)
+
     def events(self, panes: list[str]) -> EventStream:
         return HerdrStreamAdapter(panes, self.error)
 
@@ -358,6 +362,11 @@ class HerdrProvider:
 
     def prepare_notify(self) -> None:
         """A Herdr notification needs nothing from the caller's terminal."""
+
+    def agent_read_hint(self, name: str, machine: str | None = None) -> str:
+        """`herdr agent read` of the agent's screen, unwrapped; through `--machine` for one on a saved machine."""
+        on = f" --machine {machine}" if machine else ""
+        return f"herdr{on} agent read {name} --source recent-unwrapped"
 
     # machines ---------------------------------------------------------------------------------------------
 

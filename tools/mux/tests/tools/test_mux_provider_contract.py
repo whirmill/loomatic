@@ -394,6 +394,38 @@ def test_agent_state_of_a_gone_pane_is_none(every: Harness) -> None:
     assert every.provider.agent_state(every.gone) is None
 
 
+def test_named_agent_state_is_the_state_of_the_agent_called_so(every: Harness) -> None:
+    """Herdr (and the fake) find an agent by its name, wherever its pane is; Rex names no agents: None, whatever the
+    block's label (a lane's start record is its only registry)."""
+    pane = every.pane_of(every.open("fix-auth"))
+    if every.name == "rex":
+        set_agent(every, pane, "working")
+        assert every.provider.agent_state(pane) == "working"
+        assert every.provider.named_agent_state("fix-auth") is None
+        return
+    if every.name == "herdr":
+        every.edit(lambda data: data["panes"][pane].update(agent="blocked", agent_name="fix-auth"))
+    else:
+        assert isinstance(every.provider, FakeProvider)
+        every.provider.panes[pane].agent, every.provider.panes[pane].agent_name = "blocked", "fix-auth"
+    assert every.provider.named_agent_state("fix-auth") == "blocked"
+    assert every.provider.named_agent_state("fix-other") is None  # no agent called so
+
+
+def test_agent_read_hint_names_the_command_that_reads_a_named_agent(every: Harness) -> None:
+    """No multiplexer call: a hint for a notice, here or through a saved machine."""
+    before = every.calls()
+    here, there = every.provider.agent_read_hint("fix-auth"), every.provider.agent_read_hint("fix-db", "box2")
+    if every.name == "herdr":
+        assert (here, there) == ("herdr agent read fix-auth --source recent-unwrapped",
+                                 "herdr --machine box2 agent read fix-db --source recent-unwrapped")
+    elif every.name == "rex":  # no agent names: the lane tool reads a lane wherever it runs
+        assert (here, there) == ("lane read fix-auth", "lane read fix-db")
+    else:
+        assert "fix-auth" in here and "fix-db" in there and "box2" in there
+    assert every.calls() == before
+
+
 class EventServer:
     """A Herdr event bus: accepts subscriptions and pushes events (as herdr_events reads them)."""
 

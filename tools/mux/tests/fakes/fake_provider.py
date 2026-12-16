@@ -34,6 +34,7 @@ class FakePane:
     keys: list[str] = field(default_factory=list)
     screen: str = ""
     agent: str | None = None
+    agent_name: str | None = None  # the agent's name (named_agent_state), as Herdr names a lane's
 
 
 class FakeStream:
@@ -175,6 +176,10 @@ class FakeProvider:
         self._call("agent_state", pane)
         return self.panes[pane].agent if pane in self.panes else None
 
+    def named_agent_state(self, name: str) -> str | None:
+        self._call("named_agent_state", name)
+        return next((pane.agent for pane in self.panes.values() if name and pane.agent_name == name), None)
+
     def events(self, panes: list[str]) -> FakeStream:
         self._call("events", tuple(panes))
         return FakeStream(self, panes)
@@ -203,6 +208,9 @@ class FakeProvider:
 
     def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
         return f"pane {pane.pane_id}", f"fake read {pane.pane_id}"
+
+    def agent_read_hint(self, name: str, machine: str | None = None) -> str:
+        return f"fake read {name}" + (f" on {machine}" if machine else "")
 
     def child_env(self) -> dict[str, str]:
         return {"FAKE_CLI": "/fake/cli"}

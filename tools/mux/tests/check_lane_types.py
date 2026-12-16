@@ -38,12 +38,12 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "tools/mux/lib"  # with herdr_shared, which the Herdr backend imports
 # The modules that define the enums or branch on them exhaustively; the lane backend Protocol, both backends that
 # implement it and the engine's calls through it (api.py).
-# The provider interface (mux_provider.py's Provider), both providers and mux-job's core, the generic tool that calls
-# it most (mux_heavy.py and mux_notify.py, which call it too, are not typed clean yet); the in-memory FakeProvider
-# (FAKES) is checked through the probe.
+# The provider interface (mux_provider.py's Provider), both providers, mux-job's core, the generic tool that calls
+# it most, and the lane guard (mux_lane/guard.py, the pane-state hook's handler) (mux_heavy.py and mux_notify.py,
+# which call it too, are not typed clean yet); the in-memory FakeProvider (FAKES) is checked through the probe.
 MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",
            "mux_lane/backend.py", "mux_lane/backend_herdr.py", "mux_lane/backend_rex.py", "mux_lane/api.py",
-           "mux_provider.py", "mux_rex/provider.py", "mux_herdr/provider.py", "mux_job/core.py")
+           "mux_provider.py", "mux_rex/provider.py", "mux_herdr/provider.py", "mux_job/core.py", "mux_lane/guard.py")
 FAKES = ROOT / "tools/mux/tests/fakes"  # fake_provider.py
 PROBE = '''from __future__ import annotations
 
