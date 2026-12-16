@@ -19,7 +19,8 @@ change made there.
    Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
    tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
    package lists) and `full` (every former default) are opt-in too.
-2. Installs `antigen` to `~/.antigen/antigen.zsh`. Node (24.24.0) comes from `installer/mise.toml` with the
+2. Names antigen, a manual step ([antigen](bootstrap.md#antigen)), when `~/.antigen/antigen.zsh` is missing or
+   is not antigen itself; it never fetches it. Node (24.24.0) comes from `installer/mise.toml` with the
    components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
    (F7), and an existing `~/.nvm` is left for you to remove.
 3. Syncs the default components as real files: `zsh`, `git`, `herdr`, `mux`, the AI harnesses

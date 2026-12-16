@@ -32,17 +32,36 @@ of the dependencies kind too, which keep their skills although their dependencie
 overlay with its selection, as a full sync of their files with backups of what it replaces. It runs no package
 effect: no dependency install, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
 used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
-installer's own interpreter; never `uv python install`), no antigen download, no `npm ci` of the local Pi packages.
+installer's own interpreter; never `uv python install`), no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
-it: `installer/sync.py install --yes`, `installer/sync.py deps install --yes --dependencies antigen`,
-`installer/sync.py install --yes --components pi`. A dependencies-kind component the home does not have yet is
+it: `installer/sync.py install --yes`, `installer/sync.py install --yes --components pi`. Antigen is a manual
+prerequisite on every run, explicit or not ([antigen](#antigen)): one `Manual step:` line names its command when
+`~/.antigen/antigen.zsh` is missing or is not antigen itself. A dependencies-kind component the home does not have yet is
 neither marked, recorded nor enabled by it.
 
 The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
-components and opt-ins, dependencies, pinned selection and remembered overlay. A record an earlier Loomatic wrote is
+components and opt-ins, dependencies, pinned selection, remembered overlay and [profile](#profiles). A record an earlier Loomatic wrote is
 migrated in place by the first run: those fields are read as before and the commit it held is dropped. Every install
 syncs its whole selection: the partial sync of `--changed-since` and its commit retired in stage 8b (#171), so the
 flag is no longer accepted. Package updates (a new pin, a new dependency) need an explicit install.
+
+### Profiles
+
+An install runs under a profile, `installer/profiles/<name>.toml` (stage 8f, #171), which the install record keeps:
+later installs without `--profile`, the configuration-only sync among them, reapply it, and `--profile NAME` changes it.
+
+- `full` (the default): every component; without `--components` the platform defaults below, with the pinned
+  selection, the installed opt-ins and an overlay's selection; an explicit install runs the package steps.
+- `access-only`: a home-only host reached over SSH, without root ([access-only](#access-only-a-no-root-linux-host)).
+  `install --yes --profile access-only` syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads
+  `~/.profile`, then starts zsh, `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start
+  leaves bash) and nothing else: no package step, dependency install, fetch or `sudo`, no harness, lane, mux tool or
+  service, no write outside the home. `--components` may name only those two; `--dependencies`, `--deps-only`,
+  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written, and
+  so is `deps install` on such a home. Each missing manual step (zsh, antigen, the Herdr TUI, the Rex Linux server) is
+  one `Manual step:` line naming its documented step. `forge-task finish` skips a machine whose install record names
+  `access-only`, with that reason (`.agents/forge.toml` `[post_merge.skip]`): no fast-forward, post-merge sync or
+  package command reaches it; update it by hand (`git pull`, then the same install).
 
 Select components and dependencies explicitly with `--packages`/`--components`
 and `--dependencies` (comma or space separated, `none` to skip), or with the
@@ -611,7 +630,7 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh` |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh`; antigen is a manual step ([antigen](#antigen)) |
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
 | `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default` |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
@@ -637,6 +656,7 @@ overlay's `[selection]` or `--components`.
 Opt-in: `colab-llm` ([Colab runbook](colab-llm.md); formerly `colab-qwen`, whose directories its next sync moves: [the rename](colab-llm.md#6-updating-and-removing)), `vast-llm`
 ([Vast.ai runbook](vast-llm.md)), `azure-llm` ([Azure GPU runbook](azure-llm.md)) (the three GPU kits' Pi
 packages run each launcher job with `mux-job`, from the default `mux` component: [GPU kit jobs](pi-harness.md#gpu-kit-jobs)),
+`bash-login` (`dotfiles/bash/.bash_profile` to `~/.bash_profile`, the [access-only profile](#profiles)'s login wiring),
 `kubernetes-azure` ([Kubernetes on Azure](#kubernetes-on-azure-opt-in)), `herdr-app` ([Herdr desktop app on macOS; herdr-core on Linux is a manual step](herdr.md#herdr-app-and-herdr-core)),
 `discord` ([Discord bot CLI](discord.md)),
 `browser-debug` ([Playwright CLI](browser-tools-and-process-lifecycle.md)), `semgrep` (Semgrep with local rules),
@@ -1034,10 +1054,10 @@ harness implies), with row 83 (semgrep). Until each other 8a pull request moves 
 (codex-cli, claude-code, antigravity-cli), moved too, and so did Node with its consumers, rows 18, 19 and 37 (Pi with the
 `pi` component, playwright-cli with `browser-debug`, both on mise's `node`, which replaced nvm, F7). Stage 8d (D7)
 retired the installer code no dependency used any more: the `download-binary`, `package-list` and `npm-global` methods
-and the pins report's PyPI lookup and cutoff column. The manifest's five remaining dependencies keep theirs until their
+and the pins report's PyPI lookup and cutoff column. The manifest's four remaining dependencies keep theirs until their
 rows move: git and zsh (rows 20 and 21) the package-manager steps (with `sudo` on Linux, deferred as pending in an
-unattended run), antigen (row 38) the verified `download-file`, rex-app (row 41) the `brew-cask` step and Worktrunk
-(row 64) the verified `archive-release` and the pins report. This section
+unattended run), rex-app (row 41) the `brew-cask` step and Worktrunk (row 64) the verified `archive-release` and the
+pins report. Antigen (row 38) became the manual step F5 names in stage 8f, and the `download-file` method left with it. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1344,7 +1364,10 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
    ```
 
 4. antigen (F5): see [antigen](#antigen).
-5. `python3 installer/sync.py install --profile access-only` (8f): it syncs only the zsh configuration.
+5. `python3 installer/sync.py install --yes --profile access-only` from the host's checkout ([Profiles](#profiles)):
+   it syncs the zsh configuration and `~/.bash_profile` (the previous one goes to the run's backup; keep machine-local
+   login lines in `~/.profile`), records the profile, and names each manual step above still missing. Rerun it after
+   a `git pull`; it is idempotent. `ssh -t HOST bash --noprofile` reaches a plain bash if zsh misbehaves.
 
 #### antigen
 
@@ -1356,7 +1379,9 @@ mkdir -p ~/.antigen && curl -fsSL -o ~/.antigen/antigen.zsh.new https://raw.gith
 ```
 
 The repository's top-level `antigen.zsh` at that commit is only a loader for `bin/antigen.zsh` beside it, so it does
-not work alone.
+not work alone. The installer never fetches antigen: every install, explicit or configuration-only, checks that
+`~/.antigen/antigen.zsh` defines the `antigen` function (the 84-byte loader an earlier installer pinned does not) and
+otherwise prints this command, with `sha256sum -c -` on Linux. The access-only profile names it the same way.
 
 #### az-log-analytics
 
@@ -1554,7 +1579,7 @@ history skip in a clone without it, saying so.
 - compinit audits its completion directories and asks about any that are
   group- or other-writable. Under a umask of 002 (Debian-style user private
   groups) Antigen creates `~/.antigen` and clones its bundles that way, so the
-  zsh component's sync, after installing Antigen or finding it present, removes
+  zsh component's sync, whether or not Antigen is present, removes
   group and other write from every real directory under `~/.antigen`, under the
   managed fpath entries in the home (`~/.docker/completions`) and from their
   parent (`~/.docker`; compaudit checks it too). It never follows a symlink,

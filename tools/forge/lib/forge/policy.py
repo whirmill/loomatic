@@ -9,6 +9,7 @@ from typing import Any
 
 from .core import CONFIG, DEFAULT_STATUS, METHODS, Repo, Stop, git, run
 from .jobs import parse_expected_jobs
+from .machines import parse_skip
 from .packages import parse_packages
 
 
@@ -72,13 +73,14 @@ def make_repo(data: dict[str, Any], slug: str | None, top: Path, base_ref: str, 
     if "required_checks" in data and not (
             isinstance(required, list) and required and all(isinstance(n, str) and n for n in required)):
         raise Stop(f"{CONFIG}: required_checks must be a non-empty list of check names")
-    post_merge, packages = data.get("post_merge"), None
+    post_merge, packages, machine_skip = data.get("post_merge"), None, None
     if post_merge is not None:
         command, timeout = (post_merge.get("command"), post_merge.get("timeout", 900)) if isinstance(post_merge, dict) else (None, None)
         if not (isinstance(command, str) and command.strip() and isinstance(timeout, int | float)
                 and not isinstance(timeout, bool) and 0 < timeout <= 3600):
             raise Stop(f"{CONFIG}: [post_merge] needs a command and a timeout of at most 3600 s")
         packages = parse_packages(post_merge)
+        machine_skip = parse_skip(post_merge)
         post_merge = (command, float(timeout))
     merge_method, project = data.get("merge_method"), data.get("project")
     if merge_method is not None and merge_method not in METHODS:
@@ -99,7 +101,8 @@ def make_repo(data: dict[str, Any], slug: str | None, top: Path, base_ref: str, 
     return Repo(slug, remote, top, merge_method, project, status,
                 bool(data.get("merge_queue", False)), required, post_merge, base_ref, source,
                 warning=retired, merge_author=merge_author, develop=develop,
-                expected_jobs=parse_expected_jobs(data), packages=packages)
+                expected_jobs=parse_expected_jobs(data), packages=packages,
+                machine_skip=machine_skip)
 
 
 def load_repo(slug: str | None) -> Repo:

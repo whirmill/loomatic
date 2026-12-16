@@ -20,6 +20,7 @@ import skill_selection
 
 from .core import INSTALL_RECORD, dedupe, split_selector
 from .overlay import removed_names
+from .profiles import RECORD_KEY, Profile
 
 
 class SelectionMixin:
@@ -73,6 +74,8 @@ class SelectionMixin:
         self.explicit_dependencies: str | None = None
         # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).
         self.retired_dependency_components: list[str] = []
+        # This install's profile (installer/profiles, profiles.py), recorded; None outside an install (doctor, list).
+        self.profile: Profile | None = None
         # The ~/.local/bin commands this run moved off a former nvm or npm --prefix ~/.local copy (npm.py).
         self.retired_node_moved: list[str] = []
 
@@ -212,7 +215,7 @@ class SelectionMixin:
 
     def write_install_record(self, *, components: list[str], dependencies: list[str]) -> None:
         """Record what this install brought the home to: the machine's selection (components and opt-ins,
-        dependencies, the pinned selection, the remembered overlay), read by later installs. The overlay entry follows
+        dependencies, the pinned selection, the remembered overlay, the profile), read by later installs. The overlay entry follows
         overlay_record. Names the manifest no longer has (a removed component or dependency) are dropped from the
         record, and so are the fields it no longer keeps (the commit of the retired partial sync, #171): a record an
         earlier Loomatic wrote is migrated in place by the first run."""
@@ -239,6 +242,9 @@ class SelectionMixin:
         overlay = previous.get("overlay") if self.overlay_record is None else self.overlay_record
         if overlay:
             record["overlay"] = overlay  # reapplied by later installs without --overlay (configuration-only too)
+        profile = previous.get(RECORD_KEY) if self.profile is None else self.profile.name
+        if profile:
+            record[RECORD_KEY] = profile  # reapplied by later installs without --profile; forge-task skips access-only
         pinned = previous.get(PINNED_COMPONENTS) if self.pinned_record is None else self.pinned_record
         if pinned:
             record[PINNED_COMPONENTS] = pinned  # what later installs without --components select

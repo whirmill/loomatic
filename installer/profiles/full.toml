@@ -1,0 +1,6 @@
+# The full profile (stage 8f, #171): every component may be selected, and an install without --components selects the
+# platform defaults of installer/manifest.toml ([defaults.components], with the pinned selection, the installed opt-ins
+# and an overlay's selection as docs/bootstrap.md describes). An explicit install runs the package steps (the package
+# lists and the manifest's dependencies); the configuration-only sync (--skip-dependency-install) runs none.
+description = "Every component: the platform defaults and any opt-in, with the package steps on explicit installs."
+package_steps = true
