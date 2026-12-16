@@ -12,9 +12,10 @@ import textwrap
 import unittest
 from pathlib import Path
 
-import bytecode_snapshot
-from fake_mux_fixtures import mux_launchers
-from gate_python import system_path
+sys.dont_write_bytecode = True  # no __pycache__ in the repository, run as a script too
+import bytecode_snapshot  # noqa: E402
+from fake_mux_fixtures import mux_launchers  # noqa: E402
+from gate_python import system_path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 BIN = ROOT / "tools/mux/bin"
