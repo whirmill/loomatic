@@ -700,8 +700,8 @@ def test_events_unavailable_and_check_events_agree(every: Harness, monkeypatch: 
     lanes = lane_provider(every, monkeypatch)
     if every.name == "herdr":  # the stream's socket: check_events asks for it, events_unavailable only the module
         listening = socket.socket(socket.AF_UNIX)
-        listening.bind(str(tmp_path / "h.sock"))
-        monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "h.sock"))
+        listening.bind(str(every.base / "h.sock"))
+        monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "h.sock"))
         stack = contextlib.closing(listening)
     else:
         stack = contextlib.nullcontext()
