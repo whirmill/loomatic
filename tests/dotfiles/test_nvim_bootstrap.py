@@ -413,6 +413,14 @@ vim.cmd 'qall!'
         ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
         for name in set(toolchain) - {"curl"}:  # curl stays a dependency while nvm requires it
             ensure(name not in manifest["dependencies"], f"{name} is still a manifest dependency")
+        # Its consequences name the package-list tools with the explicit install, not as dependencies the
+        # configuration-only sync would skip (only nvm still is one).
+        installs, _, explicit = manifest["components"]["nvim"]["consequences"][0].partition(
+            " unless dependency installation is skipped")
+        ensure(manifest["components"]["nvim"]["dependencies"] == ["nvm"], "nvim's dependencies changed")
+        for name in ("ripgrep", "fd", "uv"):
+            ensure(re.search(rf"\b{name}\b", installs) is None, f"{name} is named as a dependency: {installs}")
+            ensure(re.search(rf"\b{name}\b", explicit) is not None, f"{name} is not named with the explicit install")
 
     def test_neovim_source_and_lock_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]
