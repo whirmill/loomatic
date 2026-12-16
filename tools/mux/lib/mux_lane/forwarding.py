@@ -294,7 +294,8 @@ def binary_file(path: Path, name: str) -> dict:
 
 def caller() -> dict:
     """Who forwards: this machine, the coordinator pane (the lane's coordinator there) and its session's label."""
-    data: dict = {"machine": this_machine(), "pane": coordinator_pane()}
+    # A coordinator lane's lanes have its own pane as their coordinator, on whichever multiplexer it runs (api.Sub).
+    data: dict = {"machine": this_machine(), "pane": ctx.SUB.pane if ctx.SUB is not None else coordinator_pane()}
     if ctx.SUB is not None:
         data["lane"] = ctx.SUB.name
     return data

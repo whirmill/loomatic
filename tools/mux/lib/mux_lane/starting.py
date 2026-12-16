@@ -23,7 +23,7 @@ from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from . import forwarding
 from .errors import LaneError, LoginFailed
-from .forwarded import forwarded
+from .forwarded import forwarded, parent_fields
 from .ledger import coordinator_pane
 from .guards import guard_mode
 from .results import lane_result
@@ -530,8 +530,10 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # The role's primary it switched from and why (routed_check): shown by status, history, result.
                 **({"fallback": fallback} if (fallback := getattr(args, "fallback_from", None)) else {}),
                 **({"resume": resume} if resume else {}),
-                # A start forwarded from another machine: its coordinator pane is on that machine (never judged here).
+                # A start forwarded from another machine: its coordinator pane is on that machine (never judged here),
+                # and so is its parent lane, when a coordinator lane started it (D3).
                 **({"coordinator_machine": envelope.machine} if envelope is not None else {}),
+                **parent_fields(envelope),
                 **({"backend": mux.name} if mux.name != "herdr" else {})}
         with records_locked():  # a reader sees either the empty reservation or the whole record
             if not is_reservation(record, reservation):
@@ -634,7 +636,7 @@ def forward_start(args: argparse.Namespace) -> int:
             if value is not None:
                 argv += [flag, value]
         argv += [flag for flag, given in (("--force", args.force), ("--share-cwd", args.share_cwd)) if given]
-        route = {"role": getattr(args, "role", None), "trust": trust,
+        route = {"role": getattr(args, "role", None), "trust": trust, **parent_route(),
                  "fallback_from": getattr(args, "fallback_from", None),
                  "routed": bool(plan.routed) if plan is not None else None,
                  "explicit": list(plan.explicit) if plan is not None else []}
@@ -654,7 +656,17 @@ def forward_start(args: argparse.Namespace) -> int:
     forwarding.apply(answer, command.cursors)
     if not isinstance(identity, dict) or not identity.get("pane_id"):
         raise LaneError(f"{args.name}: {target.label} reported no record of the lane it started: read it there")
-    forwarding.write_pointer(args.name, target, identity, coordinator_pane())
+    forwarding.write_pointer(args.name, target, identity, identity.get("coordinator") or coordinator_pane())
     print(f"forwarded to {target.label} ({mux_shared.BACKEND_LABELS.get(target.backend or '', '?')}): {ctx.TOOL} "
           f"commands on {args.name} run there; this machine keeps its pointer and delivery record")
     return 0
+
+
+def parent_route() -> dict:
+    """A forwarded start's parent (D3): the coordinator lane it runs in (ctx.SUB, validated by api.start_role against
+    its own record here), with its machine, start identity and depth; nothing for a root's start."""
+    if ctx.SUB is None:
+        return {}
+    record = start_record(ctx.SUB.name) or {}
+    return {"parent": {"name": ctx.SUB.name, "machine": forwarding.this_machine(), "depth": ctx.SUB.depth,
+                       "generation": record.get("generation")}}

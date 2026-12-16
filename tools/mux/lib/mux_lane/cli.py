@@ -240,6 +240,11 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             # Only the root and coordinator lanes start lanes (their record's role), then the one depth check
             # (LANE_MAX_DEPTH), before anything is created. Every other command works from any lane.
             start_role()
+            from .forwarded import forwarded, forwarded_route
+            if (envelope := forwarded()) is not None:
+                # A start forwarded here: the route and role label the coordinator resolved (never resolved here)
+                # and the parent lane it runs for (ctx.SUB), before the depth check, which applies here too.
+                forwarded_route(args, envelope)
             from .starting import depth_refusal
             if reason := depth_refusal(args.name, getattr(args, "role", None)):
                 raise LaneError(reason)
@@ -266,17 +271,13 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("--kind or --role is required")
             # Before anything is checked or created; start takes its route (the primary or the fallback) and
             # prints it once.
-            args.route_plan = route_plan(args)
+            args.route_plan = None if forwarded() is not None else route_plan(args)
             if args.resume is not None and not valid_session(args.resume):
                 parser.error("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, "
                              "not starting with -")
             if args.machine:  # forwarded at entry: the lane runs there (forwarding.py)
                 from .starting import forward_start
                 return forward_start(args)
-            from .forwarded import forwarded
-            if (envelope := forwarded()) is not None:  # the route the coordinator resolved, never resolved here
-                from .forwarded import forwarded_route
-                forwarded_route(args, envelope)
             return start(args)
         if args.command in ("read", "result", "put", "brief") and ctx.FORWARDED is None:
             from .forwarding import checked_lane

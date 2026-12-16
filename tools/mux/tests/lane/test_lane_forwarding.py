@@ -544,6 +544,76 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertFalse((self.base / "trusted").exists())
 
 
+class ForwardedParentageTests(ForwardTestCase):
+    """Parentage over forwarding (D3): a coordinator lane here (sub, depth 1, its pane w9:p5) and its lanes on box2."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.lanes.mkdir(parents=True)
+        (self.lanes / "sub.lane").write_text(json.dumps({
+            "pane_id": "w9:p5", "tab_id": "w9:t5", "workspace_id": "w9", "kind": "claude", "cwd": str(self.worktree),
+            "coordinator": "w9:p1", "started": time.time(), "generation": "sub-gen", "role": "coordinator",
+            "orchestrate": True, "depth": 1}))
+        self.sub_env = {"LOOMATIC_LANE": "sub", "LOOMATIC_LANE_GENERATION": "sub-gen", "HERDR_PANE_ID": "w9:p5"}
+
+    def child(self, name: str = "child-x", *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
+                             *extra, **{**self.sub_env, **env})
+
+    def test_a_forwarded_child_records_its_parent_its_machine_and_its_depth_there(self) -> None:
+        started = self.child()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        record = self.peer_record("child-x")
+        self.assertEqual((record["parent"], record["depth"], record["coordinator"], record["parent_machine"],
+                          record["parent_generation"], record["coordinator_machine"]),
+                         ("sub", 2, "w9:p5", "mac", "sub-gen", "mac"))
+        self.assertNotIn("orchestrate", record)
+        pointer = self.pointer("child-x")
+        self.assertEqual((pointer["parent"], pointer["depth"], pointer["coordinator"]), ("sub", 2, "w9:p5"))
+
+    def test_the_targets_lane_max_depth_bounds_a_forwarded_child(self) -> None:
+        refused = self.child("child-c", "--role", "coordinator", "--model", "m", "--effort", "high",
+                             LANE_MAX_DEPTH="2", FAKE_PEER_LANE_MAX_DEPTH="1")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("a coordinator lane started by coordinator lane sub would be at depth 2, beyond LANE_MAX_DEPTH=1",
+                      refused.stderr)
+        self.assertFalse(any("tab create" in line for line in self.peer_calls()))
+        self.assertFalse((self.lanes / "child-c.forward").exists())
+        allowed = self.child("child-c", "--role", "coordinator", "--model", "m", "--effort", "high",
+                             LANE_MAX_DEPTH="2", FAKE_PEER_LANE_MAX_DEPTH="2")
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        self.assertEqual((self.peer_record("child-c")["depth"], self.peer_record("child-c")["orchestrate"]), (2, True))
+
+    def test_the_parent_sees_wakes_for_and_cascade_closes_its_forwarded_child(self) -> None:
+        started = self.child()
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        listed = self.run_tool("status", "--json", **self.sub_env)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        rows = {row["lane"]: row for row in json.loads(listed.stdout)}
+        self.assertEqual((rows["child-x"]["machine"], rows["child-x"]["parent"], rows["child-x"]["depth"]),
+                         ("box2", "sub", 2))
+        watch = subprocess.Popen([sys.executable, str(TOOL), "watch", "child-x", "--foreground", "--timeout-min",
+                                  "0.5"], env={**self.env, **self.sub_env, "FAKE_STATE": "working"},
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(hygiene.end_group, watch)
+        time.sleep(2.0)
+        child = self.peer_record("child-x")
+        asked = self.run_tool("checkpoint", "--kind", "question", "which base?", XDG_STATE_HOME=str(self.peer.parent),
+                              FAKE_ON_PEER="1", LOOMATIC_LANE="child-x", LOOMATIC_LANE_GENERATION=child["generation"],
+                              HERDR_PANE_ID=child["pane_id"])
+        self.assertEqual(asked.returncode, 0, asked.stdout + asked.stderr)
+        out, err = watch.communicate(timeout=60)
+        self.assertIn("which base?", out, err)
+        refused = self.run_tool("close", "sub")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("child-x", refused.stdout)
+        self.assertIn("--cascade", refused.stdout)
+        closed = self.run_tool("close", "sub", "--cascade")
+        self.assertIn("child-x: pane w1:p2 closed and released", closed.stdout, closed.stderr)
+        self.assertFalse((self.peer / "child-x.lane").exists())
+        self.assertFalse((self.lanes / "child-x.forward").exists())
+
+
 class ForwardedRexTests(RemoteRexTestCase):
     """A Rex host forwards as a Herdr machine does: the lane runs on the host's own Rex server, its pointer here."""
 

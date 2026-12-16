@@ -133,8 +133,8 @@ else:
 FAKE_CLAUDE = '#!/bin/sh\necho \'{"loggedIn": true}\'\n'
 
 # ssh: log the call, fail like a host that is down (FAKE_SSH_DOWN), else run the remote command as box2: its state
-# (FAKE_PEER_STATE), its config (FAKE_PEER_CONFIG) and home (FAKE_PEER_HOME) when given, and none of the caller's pane,
-# lane or harness variables.
+# (FAKE_PEER_STATE), its config (FAKE_PEER_CONFIG), home (FAKE_PEER_HOME) and LANE_MAX_DEPTH (FAKE_PEER_LANE_MAX_DEPTH)
+# when given, and none of the caller's pane, lane or harness variables.
 FORWARD_SSH = r"""#!/bin/sh
 if [ -n "$FAKE_SSH_ARGV" ]; then printf '%s\037' "$@" >> "$FAKE_SSH_ARGV"; echo >> "$FAKE_SSH_ARGV"; fi
 for last; do :; done
@@ -144,8 +144,10 @@ echo "ssh $target: $last" >> "$FAKE_LOG"
 if [ -n "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255; fi
 peer_home="${FAKE_PEER_HOME:-$HOME}"
 peer_config="${FAKE_PEER_CONFIG:-$XDG_CONFIG_HOME}"
+peer_depth="${FAKE_PEER_LANE_MAX_DEPTH:-${LANE_MAX_DEPTH:-}}"
 exec env -u REX_BLOCK -u HERDR_PANE_ID -u HERDR_ENV -u LOOMATIC_LANE -u LOOMATIC_LANE_GENERATION \
-  -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CONFIG_DIR \
+  -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CONFIG_DIR -u LANE_MAX_DEPTH \
+  ${peer_depth:+LANE_MAX_DEPTH=$peer_depth} \
   HOME="$peer_home" XDG_CONFIG_HOME="$peer_config" XDG_STATE_HOME="$FAKE_PEER_STATE" FAKE_ON_PEER=1 sh -c "$last"
 """
 # zsh -lc '<command>': box2's login shell. FAKE_PEER_ENV: where to dump the environment the command gets;

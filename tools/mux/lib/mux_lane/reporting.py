@@ -180,7 +180,7 @@ def status(args: argparse.Namespace) -> int:
     forwarded_warnings: list[str] = []
     if ctx.FORWARDED is None:  # the lanes this machine forwarded: one `status` per machine, there (fan-out)
         from .forwarding import status_rows
-        found, forwarded_warnings = status_rows(args, (own or {}).get("pane_id"))
+        found, forwarded_warnings = status_rows(args, sub.pane if sub is not None else (own or {}).get("pane_id"))
         rows += found
     # One footer warning per machine about mux-jobs that need someone: orphaned (their lane is gone) and
     # failure windows left open long (lane_jobs.footer); not inside a lane.

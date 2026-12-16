@@ -285,9 +285,37 @@ def forwarded_route(args, envelope: Envelope) -> None:
     route = envelope.start
     args.role = route.get("role") if isinstance(route.get("role"), str) else None
     args.route_plan = None
+    if (parent := forwarded_parent(envelope)) is not None:
+        ctx.SUB = parent
     if isinstance(route.get("fallback_from"), dict):
         args.fallback_from = route["fallback_from"]
     if args.role is not None:
         explicit = tuple(str(item) for item in route.get("explicit") or [])
         args.billing_plan = types.SimpleNamespace(path=table_path(), routed=route.get("routed") is not False,
                                                   explicit=explicit)
+
+
+def forwarded_parent(envelope: Envelope):
+    """The coordinator lane a forwarded start runs for (D3): the parent's identity its machine validated (its name,
+    machine and start identity) and depth, as an api.Sub whose pane is the envelope's coordinator; None for a root's
+    start. LaneError for a parent that is not whole: nothing is started for it."""
+    from .api import Sub
+    from .errors import LaneError
+    parent = envelope.start.get("parent")
+    if parent is None:
+        return None
+    name, depth = parent.get("name") if isinstance(parent, dict) else None, parent.get("depth") if isinstance(
+        parent, dict) else None
+    generation = parent.get("generation") if isinstance(parent, dict) else None
+    if (not isinstance(name, str) or not LANE_NAME.fullmatch(name) or type(depth) is not int or depth < 1
+            or not isinstance(generation, str) or not generation or envelope.coordinator is None):
+        raise LaneError(f"the forwarded start names an invalid parent lane ({parent!r}); nothing was started here")
+    return Sub(name, envelope.coordinator, False, None, depth)
+
+
+def parent_fields(envelope: Envelope | None) -> dict:
+    """A forwarded child's record fields beyond depth and parent: where its parent runs and which start of it."""
+    parent = envelope.start.get("parent") if envelope is not None else None
+    if not isinstance(parent, dict):
+        return {}
+    return {"parent_machine": envelope.machine, "parent_generation": parent.get("generation")}

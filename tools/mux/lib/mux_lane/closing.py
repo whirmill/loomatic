@@ -233,6 +233,17 @@ def cascade(name: str, snapshot: dict | None, args: argparse.Namespace,
                        f"first, or close them yourself; left open")
     failed = []
     for lane, record in lanes:
+        if record.get("forwarded") and ctx.FORWARDED is None:
+            from .forwarding import close as forward_close
+            try:  # a lane it started on another machine (its pointer): closed there, with its own lanes there
+                closed, why = forward_close(lane, record, args)
+            except (LaneError, OSError) as error:
+                closed, why = False, f"{lane}: {error}"
+            if why:
+                print(why, flush=True)
+            if not closed:
+                failed.append(lane)
+            continue
         try:
             closed, message = cascade(lane, record, args, above | {name}) or close_lane(
                 lane, record, args.timeout_min if args.wait else 0,
