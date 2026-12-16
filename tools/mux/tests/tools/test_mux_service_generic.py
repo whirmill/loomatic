@@ -850,14 +850,18 @@ def test_readiness_counts_only_the_services_own_lines_after_the_runs_marker(made
                     "mux-service web (tok1): run 1 (tok1.1.5)\nmux-service web (tok1): restart policy: runs once",
                     "mux-service web (tok1): run 1 (tok1.1.5)\nbooting\npolicy loaded"])
     seen: list[str] = []
+    asked: list[int] = []
 
     def output(lines: int) -> str:
         assert svc.store.read_record("web")["health"] == "starting"
+        asked.append(lines)
         seen.append(next(screens, ""))
         return seen[-1]
 
     runner.watch_up(svc, "web", "tok1", output, svc.store.read_record("web"), "tok1.1.5", threading.Event())
     assert svc.store.read_record("web")["health"] == "up" and len(seen) == 3
+    # Each poll asks for a bounded tail (herdr pane read --lines documents no maximum), as an older herdr-service did.
+    assert asked == [200, 200, 200]
     # A stopped record ends the watch without reading anything.
     svc.store.write_record("api", {"token": "t2", "health": "starting", "ready": "x", "timeout_s": 5,
                                    "stopped_at": time.time()})

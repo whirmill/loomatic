@@ -14,7 +14,8 @@ subscriptions below (herdr_events; pane.updated and pane.output_matched are the 
 herdr-service waited on before its generic runner, #211). It reads `--help`, then makes read-only calls and opens one
 event subscription on the Herdr server: inside Herdr its own (the current pane), outside Herdr (a Rex pane, a plain
 terminal) the one `herdr status server --json` finds running (HERDR_SOCKET_PATH, else ~/.config/herdr/herdr.sock; its
-first pane), and the Herdr provider's read-only primitives there (list_hosts, list_panes, describe of that pane). With no server running
+first pane), and the Herdr provider's read-only primitives there (list_hosts, list_panes, describe and capture of that
+pane: capture reads mux_service's READY_LINES, as each --ready poll does). With no server running
 outside Herdr, the expected state on a Rex-only machine, it checks the CLI help only and says so in its line.
 Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr config check` passes on the managed
 ~/.config/herdr/config.toml (a copy that differs from the repository's is a warning: bootstrap.py install syncs it);
@@ -24,7 +25,7 @@ match the repository; the other shared tools/mux/lib modules (mux_service, mux_l
 when missing or different (check_rex_runtime.py judges mux_rex).
 
 --provider rex. The Rex provider's read-only primitives against the server `rex whoami` reaches (never autostarted):
-list_hosts, and in a Rex terminal own_workspace, list_panes and describe of its own block; with no server reachable
+list_hosts, and in a Rex terminal own_workspace, list_panes, describe and capture of its own block; with no server reachable
 it says so and passes (check_rex_runtime.py is Rex's offline check).
 
 --write (either provider, by hand: verify never passes it). From this tree's launchers, on that provider (MUX_BACKEND),
@@ -98,10 +99,14 @@ CLI = {
     ("pane", "report-metadata"): ("--source", "--title", "--state-label", "--clear-title", "--clear-state-labels"),
 }
 # command -> its usage line as the Herdr provider passes its arguments (positional, in this order), pinned to the
-# --help of the pinned herdr: HerdrProvider.send_text and send_keys.
+# --help of the pinned herdr: HerdrProvider.send_text, send_keys and capture (`pane read <PANE_ID> --source recent
+# --lines N`; herdr 0.9.5 documents no upper bound for --lines, so mux-service's --ready poll asks for READY_LINES and
+# the live part below reads that many).
 USAGE = {("pane", "send-text"): "Usage: herdr pane send-text <PANE_ID> <TEXT>",
-         ("pane", "send-keys"): "Usage: herdr pane send-keys <PANE_ID> <KEY>..."}
-VALUES = {("agent", "wait", "--until"): ("idle", "working", "blocked", "done", "unknown"),
+         ("pane", "send-keys"): "Usage: herdr pane send-keys <PANE_ID> <KEY>...",
+         ("pane", "read"): "Usage: herdr pane read [OPTIONS] <PANE_ID>"}
+VALUES = {("pane", "read", "--source"): ("recent",),
+          ("agent", "wait", "--until"): ("idle", "working", "blocked", "done", "unknown"),
           ("agent", "read", "--source"): ("recent-unwrapped",),
           ("agent", "start", "--kind"): ("claude", "codex", "pi", "agy")}
 # Read-only socket methods herdr-layout uses; pane.move, pane.zoom, pane.focus,
@@ -313,10 +318,11 @@ def herdr_smoke() -> tuple[list[str], list[str]]:
 
 
 def provider_primitives(name: str, workspace: object, own: str | None = None) -> str:
-    """The provider's read-only primitives on the live server: list_hosts, list_panes of `workspace`, describe of
-    `own` (this process's pane)."""
+    """The provider's read-only primitives on the live server: list_hosts, list_panes of `workspace`, describe and
+    capture of `own` (this process's pane; capture of READY_LINES lines, the most a --ready poll reads)."""
     sys.path.insert(0, str(MUX_LIB_SOURCE))
     import mux_provider
+    from mux_service.core import READY_LINES
 
     provider = mux_provider.provider(name, "mux-job")
     listing = provider.list_hosts(timeout=30)
@@ -329,6 +335,8 @@ def provider_primitives(name: str, workspace: object, own: str | None = None) ->
             if own:
                 where = provider.describe(own)
                 done.append(f"describe ({' / '.join(part for part in where if part) or 'unnamed'})")
+                provider.capture(own, READY_LINES)
+                done.append(f"capture ({READY_LINES} lines)")
         except mux_provider.ProviderError as error:
             fail(f"the {name} provider: {error}")
     return f"{name} provider primitives {', '.join(done)}"

@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 import mux_provider
 import mux_shared
 from mux_shared import Capability
-from mux_service.core import Record, ServiceError, clock, exit_text, hhmmss, last_line, ready_after
+from mux_service.core import READY_LINES, Record, ServiceError, clock, exit_text, hhmmss, last_line, ready_after
 
 if TYPE_CHECKING:
     from mux_service.core import ServiceCore
@@ -168,7 +168,7 @@ def watch_up(core: ServiceCore, name: str, token: str, output: Any, data: Record
     while not done.wait(poll) and time.monotonic() < deadline:
         if not core.active_token(core.store.read_record(name), token):
             return
-        text = output(100000)
+        text = output(READY_LINES)
         if not text:
             continue
         seen, ready = ready_after(text.splitlines(), marker, seen, pattern, token)

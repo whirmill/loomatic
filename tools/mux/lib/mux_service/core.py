@@ -51,6 +51,10 @@ from mux_shared import Capability
 DEFAULT_WORKSPACE = "services"  # the dedicated workspace (Herdr) or session (Rex) services open in
 NAME = re.compile(r"[a-z][a-z0-9-]{0,27}")
 KNOBS = {"STOP_S": 15.0, "FAST_S": 60.0, "BACKOFF_MAX_S": 300.0, "POLL_S": 1.0}
+# The output lines each --ready poll reads (an older herdr-service read 200 past its runner): `herdr pane read
+# --lines` documents no upper bound, so the poll asks for no more than this; check_provider_smoke.py reads as many
+# live through the provider (#211).
+READY_LINES = 200
 DEBUG_LINE = re.compile(r"^\s*(?:debug\d*:|\[?debug\]?[\s:]|DEBUG\b|\[DEBUG\])", re.I)
 
 Record = dict[str, Any]
