@@ -85,12 +85,15 @@ Rex), and always where it does not (Herdr); a service's runner reports its state
 provider shows one (an OSC 9 notice beside a failure), and tells each transition as a notification where it does not. Tests: the provider contract suite
 (`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
 Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too, and the lane provider's cases
-over the lane backends and the fake), the generic suites in process against the in-memory fake provider
-(`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_service_generic.py`,
-`test_mux_provider_tools.py`, the lane guard's `tools/mux/tests/lane/test_lane_guard.py`, and the lane engine's
-`tools/mux/tests/lane/test_lane_generic.py`: start, send, wait, watch, read, result, status and close with the fake
-standing in for each backend), the Herdr provider's own
-suite (`test_mux_herdr_provider.py`: its pane-state hook plugin end to end), and one live smoke
+over the lane backends and the fake; the layout commands over both adapters; the capability table and the seams), the
+generic suites in process against the in-memory fake provider (`tools/mux/tests/fakes/fake_provider.py`:
+`test_mux_job_generic.py`, whose end-to-end cases run the runner in panes of `fakes/fake_running_provider.py`,
+`test_mux_service_generic.py`, `test_mux_layout_generic.py`, `test_mux_provider_tools.py`, the lane guard's
+`tools/mux/tests/lane/test_lane_guard.py`, and the lane engine's `tools/mux/tests/lane/test_lane_generic.py`: start,
+send, wait, watch, read, result, status and close with the fake standing in for each backend), each provider's own
+suite (`test_mux_rex_provider.py`: mux-layout on Rex; `test_mux_herdr_provider.py`: its pane-state hook plugin end to
+end, herdr-layout, herdr-service on the panes an older one started; the Rex lane engine's
+`tools/mux/tests/lane/test_lane_rex*.py`), and one live smoke
 per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
 with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
 `installer/sync.py verify` runs the Herdr one, which replaced `check_herdr_runtime.py`).
@@ -304,8 +307,9 @@ tab takes focus when Rex moves it, so `collect` and the templates give focus bac
 focused pane; `gather` focuses the destination. A zoomed tab is unzoomed by window, without moving
 focus. Floating layers are left alone. The tab's size comes from a terminal size some app is driving
 (Rex keeps a stale or default size for a tab no app shows); without one, `main-left` and `main-top`
-do not wrap. Tests: `tools/mux/tests/tools/test_mux_rex_layout.py` (a fake
-`rex` that simulates the session).
+do not wrap. Tests: `tools/mux/tests/tools/test_mux_rex_provider.py` (a fake
+`rex` that simulates the session), the layout cases of `tools/mux/tests/tools/test_mux_provider_contract.py` (the
+same commands over the Rex and Herdr adapters) and `tools/mux/tests/tools/test_mux_layout_generic.py` (the planner).
 
 ### Keys and pickers (`init.lua`)
 
@@ -391,8 +395,8 @@ so and changes nothing. Closing the panes or the tab is the user's, as for any p
 On Rex, each preset is one `session.new_window` (`focus: false`). On Herdr, each preset opens a tab
 (`tab.create`, `focus: false`) and splits its pane; `herdr-layout` loads the presets from the mux
 component (`~/.local/lib/mux`), and says to sync it when they are missing. A FILE that does not exist is
-refused before anything opens (exit 1). Tests: `tools/mux/tests/tools/test_mux_rex_layout.py` and
-`tools/mux/tests/tools/test_herdr_layout.py` (each preset's panes, typed lines, no focus, the missing-tool notes, and a
+refused before anything opens (exit 1). Tests: `tools/mux/tests/tools/test_mux_rex_provider.py` and
+`tools/mux/tests/tools/test_mux_herdr_provider.py` (each preset's panes, typed lines, no focus, the missing-tool notes, and a
 preset already open).
 
 ## Rex service
@@ -701,11 +705,14 @@ Native background features stay for what they are good at: Claude Code's `run_in
 agy's async `run_command` host these waits (and `lane wait --foreground`), and Ctrl+B rescues a
 foreground command that turned out slow. Plan long jobs as `mux-job` from the start.
 
-Tests: `tools/mux/tests/tools/test_mux_rex_job.py` (a fake rex whose windows really run the runner and assert
-`--autostart=false` with 0 `rex events` spawned; tests both kqueue parent-directory watching and stat-poll
-watching (the shared watcher's own cases, a file created, appended to, atomically replaced, in several directories:
-`tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` OSC 9 + OSC 7501 notices, failed jobs
-closing their window, owners, the lane-scoped `clean`, the overwrite guard and `prune`).
+Tests: `tools/mux/tests/tools/test_mux_job_generic.py`, once for every provider: in process against the in-memory
+fake provider, and end to end over a fake provider whose panes really run the runner
+(`tools/mux/tests/fakes/fake_running_provider.py`): a wait that spawns no process and watches the records (kqueue on
+the parent directory or a stat poll; the shared watcher's own cases, a file created, appended to, atomically replaced,
+in several directories: `tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` by the
+program-status capability, failed jobs closing their pane, owners, the lane-scoped `clean`, the overwrite guard and
+`prune`. Rex's own forms (`window new`, `--autostart=false` on every call, OSC 7501 and OSC 9) are the provider contract
+suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
 
 ### mux-job on Herdr
 
@@ -743,8 +750,9 @@ lane behaviour are the ones above; its messages and result file say `mux-job` to
   so a Herdr lane's jobs record their generation too.
 - No `--machine`: run `mux-job` on that machine, as on Rex.
 
-Tests: `tools/mux/tests/tools/test_mux_herdr_job.py` (a fake herdr whose tabs run a shell that execs the typed line; a fake event
-bus on a Unix socket).
+Tests: `tools/mux/tests/tools/test_mux_job_generic.py` (the generic core, as on Rex); Herdr's own forms (`tab create`, the
+typed `exec env` line, a moved pane found by its label and shell, a reused pane ID never closed) are the provider
+contract suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
 
 ## lane on Rex
 
@@ -992,8 +1000,8 @@ once: the `LOOMATIC_PYTHON_REEXEC` marker it sets stops an old interpreter there
 included), and a launcher on 3.11+ clears it, so `mux-service` or `mux-layout` on the Herdr backend, which
 exec `herdr-*` (started again on the old `python3` by its `#!` line), runs that one again too.
 Tests:
-`tools/mux/tests/tools/test_mux_launchers.py`, `tools/mux/tests/tools/test_mux_rex_layout.py`, `tools/mux/tests/tools/test_mux_rex_service.py`, `tools/mux/tests/tools/test_mux_rex_job.py`,
-`tools/mux/tests/tools/test_mux_herdr_job.py`,
+`tools/mux/tests/tools/test_mux_launchers.py`, `tools/mux/tests/tools/test_mux_rex_provider.py`, `tools/mux/tests/tools/test_mux_provider_contract.py`,
+`tools/mux/tests/tools/test_mux_job_generic.py`, `tools/mux/tests/tools/test_mux_service_generic.py`,
 `tools/mux/tests/lane/test_lane_rex*.py`, `tools/mux/tests/tools/test_mux_notify.py`, `tools/mux/tests/tools/test_mux_herdr_library.py`. The Herdr library the
 lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools/mux/lib`, in `~/.local/lib/mux`), so
 `import mux_lane.api` works without the herdr component: a Rex-only machine needs only this component, and

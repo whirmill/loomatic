@@ -24,7 +24,7 @@ loomatic-testkit = { workspace = true }
 loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
-# tests: check_lane_types (imported by the conformance contracts); tests/lane and tests/tools: the shards import each
+# tests: check_lane_types (imported by the provider contract suite); tests/lane and tests/tools: the shards import each
 # other's helpers (test_lane_core, test_herdr_events, ...). ../../installer/lib/loomatic_installer: the suites
 # that install through the engine or read its modules (`from bootstrap import ...`, harness_config).
 pythonpath = ["lib", "tests", "tests/fakes", "tests/lane", "tests/tools", "../../installer/lib/loomatic_installer"]

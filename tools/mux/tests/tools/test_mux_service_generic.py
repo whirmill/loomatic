@@ -11,14 +11,18 @@ and exit lines, its respawn backoff, a Ctrl-C by hand, a hangup, a stop, the lan
 it, and how it tells the user by the program-status capability (a status report and an OSC 9 notice on a failure where
 the provider shows a program's status, a notification per transition where it does not).
 
-The subprocess suites of each provider (test_mux_rex_service, test_herdr_service: the hooks of a pane an older
-herdr-service started, test_mux_conformance_service) run it end to end; the providers' own primitives are the
-contract suite's (test_mux_provider_contract.py).
+The scenarios the retired subprocess suites (test_mux_rex_service, test_mux_conformance_service) ran once per
+provider run here once (#211); the providers' own primitives are the contract suite's (test_mux_provider_contract.py),
+and the hooks of a pane an older herdr-service started the Herdr provider's suite's (test_mux_herdr_provider.py).
 """
 from __future__ import annotations
 
 import argparse
+import calendar
+import fcntl
+import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -1044,3 +1048,345 @@ def test_machine_routes_through_the_providers_saved_machines(made, home) -> None
         svc.machine_route("lan")
     remote = core.ServiceCore(fake, core.Entry(**{**ENTRY.__dict__, "remote_backend": True}))
     assert remote.machine_route("box2")[1] == ["MUX_BACKEND=fake", "MUX_SERVICE_MACHINE=Box2"]
+
+
+# The scenarios the Rex and Herdr service suites ran end to end (test_mux_rex_service, test_herdr_service), once ------
+
+def test_a_running_service_is_listed_with_its_stop_and_a_start_outside_any_pane_opens_in_services(made, home,
+                                                                                                  capsys) -> None:
+    svc, fake = service(made)
+    fake.own = None  # outside a terminal of the provider: the default needs no caller's workspace
+    assert start(svc, home, "web", "sh", "-c", "exec sleep 600", ready="up") == 0
+    record = svc.store.read_record("web")
+    assert record["session_label"] == "services" and "own_workspace" not in [call[0] for call in fake.calls]
+    capsys.readouterr()
+    svc.list_services()
+    assert capsys.readouterr().out == (f"web\trunning\t{record['pane_id']}\tsh -c 'exec sleep 600'\tstop: mux-service "
+                                       "stop web\n")
+
+
+def test_every_action_checks_the_name_and_one_operation_per_name_runs_at_a_time(made, home, capsys) -> None:
+    """A name that is not lowercase kebab is a usage error on every action (`stop ../escape` never reaches a file
+    beside the records); start, stop and restart of one name take its operation lock, another name is not held up."""
+    svc, fake = service(made)
+    outside = svc.store.record_dir().parent / "escape.json"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_text(json.dumps({"pane_id": "ws1:p99", "gone_at": 1.0, "token": "t", "cwd": "/tmp",
+                                   "command": ["true"]}))
+    calls = list(fake.calls)
+    for args in (["stop", "../escape"], ["stop", "ok", "../escape"], ["restart", "../escape"],
+                 ["start", "../escape", "--cwd", str(home / "project"), "--", "true"],
+                 ["run", "../escape", "--token", "t", "--", "true"]):
+        with pytest.raises(SystemExit) as refused:
+            svc.main(args)
+        assert refused.value.code == 2, args
+        assert "the name must be lowercase kebab" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as refused:
+        svc.main(["start", "x", "--cwd", str(home / "project"), "--respawn", "0", "--", "true"])
+    assert refused.value.code == 2
+    assert outside.exists() and fake.calls == calls
+    assert start(svc, home, "web") == 0
+    with open(svc.store.record_dir() / ".web.operation.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        for args in (["stop", "web"], ["restart", "web"], ["start", "web", "--cwd", str(home / "project"), "--",
+                                                           "true"]):
+            capsys.readouterr()
+            assert svc.main(args) == 1, args
+            out = capsys.readouterr()
+            assert "web: another start, stop or restart is in progress" in out.out + out.err
+        assert start(svc, home, "api") == 0  # another name
+        assert svc.stop(["api"]) == 0
+    assert svc.state_of("web", svc.store.read_record("web"))[0].startswith("running")
+
+
+def test_concurrent_starts_open_exactly_one_services_workspace(made, home) -> None:
+    svc, fake = service(made)
+    opened = fake.open_workspace
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.25)  # the second start comes while the first opens the workspace
+        return opened(*args, **kwargs)
+
+    fake.open_workspace = slow  # type: ignore[method-assign]
+    results: list[int | BaseException] = []
+
+    def begin(name: str) -> None:
+        try:
+            results.append(start(svc, home, name, "sh", "-c", "exec sleep 600"))
+        except BaseException as error:  # noqa: BLE001 - reported below
+            results.append(error)
+
+    threads = [threading.Thread(target=begin, args=(name,)) for name in ("alpha", "beta")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert results == [0, 0]
+    services = [key for key, label in fake.workspaces_by_id.items() if label == "services"]
+    assert len(services) == 1
+    assert [call[0] for call in fake.calls if call[0] in ("open_workspace", "open_pane")] == ["open_workspace",
+                                                                                              "open_pane"]
+    for name in ("alpha", "beta"):
+        record = svc.store.read_record(name)
+        assert (record["workspace_id"], record["session_label"]) == (services[0], "services")
+
+
+def test_a_services_workspace_closed_by_hand_is_opened_again_and_an_empty_one_is_reused(made, home) -> None:
+    svc, fake = service(made)
+    assert start(svc, home, "first") == 0
+    old = svc.store.read_record("first")["workspace_id"]
+    assert svc.stop(["first"]) == 0
+    del fake.workspaces_by_id[old]  # the user closed the services workspace
+    assert start(svc, home, "second") == 0
+    new = svc.store.read_record("second")["workspace_id"]
+    assert fake.workspaces_by_id[new] == "services"
+    assert [call[0] for call in fake.calls if call[0] == "open_workspace"] == ["open_workspace"] * 2  # opened again
+    assert list(fake.workspaces_by_id.values()).count("services") == 1
+    # A services workspace with no pane left is reused, never duplicated.
+    svc2, fake2 = service(made)
+    fake2.workspaces_by_id["ws77"] = "services"
+    assert start(svc2, home, "reused") == 0
+    assert [call for call in fake2.calls if call[0] == "open_workspace"] == []
+    assert ("open_pane", "ws77", "svc-reused") in fake2.calls
+    assert svc2.store.read_record("reused")["workspace_id"] == "ws77"
+
+
+def live_process() -> tuple[subprocess.Popen[bytes], str]:
+    """An unrelated process (its own group) and its start time as the runner records one."""
+    proc = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    return proc, mux_shared.pid_started(proc.pid)
+
+
+def test_stop_and_start_refuse_while_the_runner_lives_and_its_pane_cannot_be_found(made, home, capsys) -> None:
+    """The runner is alive (its pid and start time) but the provider no longer finds its pane: stop keeps the
+    record and says how to recover, start refuses to write over it; once the pane is found again it stops."""
+    svc, fake = service(made)
+    proc, started = live_process()
+    try:
+        assert start(svc, home, "alive") == 0
+        record = svc.store.read_record("alive")
+        pane = record["pane_id"]
+        svc.store.update("alive", record["token"], runner_pid=proc.pid, runner_started=started)
+        hidden = fake.table.pop(pane)
+        capsys.readouterr()
+        assert svc.stop(["alive"]) == 1
+        out = capsys.readouterr().out
+        assert "is still alive" in out and "record kept" in out
+        assert f"confirm/kill pid {proc.pid}" in out and str(svc.store.record_path("alive")) in out
+        kept = svc.store.read_record("alive")
+        assert kept is not None and "stopping_at" not in kept
+        with pytest.raises(core.ServiceError, match=f"runner pid {proc.pid} still alive"):
+            start(svc, home, "alive")
+        fake.table[pane] = hidden
+        svc.store.update("alive", record["token"], runner_pid=None, runner_started=None)
+        assert svc.stop(["alive"]) == 0
+        assert svc.store.read_record("alive")["stopped_at"]
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_a_reused_or_older_runner_pid_never_blocks_stop_and_never_signals_its_process(made, home, capsys) -> None:
+    """A record whose runner pid now names another process (another start time; for an older record without one, a
+    process started after the service) is stopped without touching that process, and never blocks a start; one whose
+    pid and start time still match is refused with the record's path and the recovery hint."""
+    svc, fake = service(made)
+    proc, started = live_process()
+    try:
+        began = calendar.timegm(time.strptime(started, "%a %b %d %H:%M:%S %Y"))
+        base = {"cwd": "/srv", "command": ["sleep", "600"], "workspace_id": "ws1", "runner_pid": proc.pid}
+        svc.store.write_record("reused", {**base, "token": "t1", "pane_id": "ws1:p91",
+                                          "runner_started": "Thu Jan  1 00:00:00 1970"})
+        assert svc.stop(["reused"]) == 0 and svc.store.read_record("reused")["stopped_at"]
+        svc.store.write_record("same", {**base, "token": "t2", "pane_id": "ws1:p92", "runner_started": started})
+        assert svc.stop(["same"]) == 1 and "stopped_at" not in svc.store.read_record("same")
+        svc.store.write_record("legacy-reused", {**base, "token": "t3", "pane_id": "ws1:p93",
+                                                 "started_at": began - 3600, "run_started_at": began - 3600})
+        assert svc.stop(["legacy-reused"]) == 0
+        svc.store.write_record("legacy-start", {**base, "token": "t4", "pane_id": "ws1:p94",
+                                                "started_at": began - 3600})
+        assert start(svc, home, "legacy-start") == 0  # not blocked by the reused pid
+        svc.store.write_record("legacy-live", {**base, "token": "t5", "pane_id": "ws1:p95", "started_at": began})
+        capsys.readouterr()
+        assert svc.stop(["legacy-live"]) == 1
+        out = capsys.readouterr().out
+        assert str(svc.store.record_path("legacy-live")) in out and f"confirm/kill pid {proc.pid}" in out
+        assert "remove" in out and svc.store.read_record("legacy-live")
+        assert proc.poll() is None  # never signalled
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_stop_reads_the_record_first_and_skips_what_it_says_is_over(made, home, capsys) -> None:
+    """A pane closed by hand: stopped with no provider call. Stopped with its pane still open: closed with no Ctrl-C;
+    with its pane gone: nothing closed. Exited, its shell idle: closed with no Ctrl-C."""
+    svc, fake = service(made)
+    base = {"cwd": "/srv", "command": ["sleep", "600"], "workspace_id": "ws1"}
+    svc.store.write_record("done-gone", {**base, "token": "t1", "pane_id": "ws1:p92", "gone_at": time.time() - 5})
+    calls = list(fake.calls)
+    assert svc.stop(["done-gone"]) == 0
+    assert fake.calls == calls and svc.store.read_record("done-gone")["stopped_at"]
+    left = fake.add_pane("svc-stopped-open")
+    svc.store.write_record("stopped-open", {**base, "token": "t2", "pane_id": left, "stopped_at": time.time() - 5})
+    assert svc.stop(["stopped-open"]) == 0
+    assert left not in fake.table and ("send_keys", left, "ctrl+c") not in fake.calls
+    svc.store.write_record("stopped-closed", {**base, "token": "t3", "pane_id": "ws1:p93",
+                                              "stopped_at": time.time() - 5})
+    before = len(fake.calls)
+    assert svc.stop(["stopped-closed"]) == 0
+    assert [call for call in fake.calls[before:] if call[0] in ("send_keys", "close_pane")] == []
+    idle = fake.add_pane("svc-exited")
+    svc.store.write_record("exited", {**base, "token": "t4", "pane_id": idle, "shell_pid": 1,
+                                      "exit": {"code": 0, "at": time.time()}})
+    assert svc.stop(["exited"]) == 0
+    assert idle not in fake.table and ("send_keys", idle, "ctrl+c") not in fake.calls
+
+
+def test_the_runner_names_a_signal_in_its_exit_line_and_says_a_stop(made, home, capfd, signals, no_exec) -> None:
+    svc, fake = service(made)
+    runs = home / "runs"
+    pane, token = record_run(svc, fake, "quiet", respawn=0.1, health="up")
+    script = f'echo r >> {runs}; [ "$(wc -l < {runs})" -ge 2 ] && {{ sleep 0.6; exit 0; }}; kill -TERM $$'
+
+    def stop_the_second_run() -> None:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if runs.exists() and len(runs.read_text().splitlines()) >= 2:
+                svc.store.update("quiet", token, stopping_at=time.time())  # what `stop` marks first
+                return
+            time.sleep(0.02)
+
+    threading.Thread(target=stop_the_second_run, daemon=True).start()
+    run_runner(svc, "quiet", token, "sh", "-c", script)
+    prefix = f"mux-service quiet ({token}): "
+    lines = [line.removeprefix(prefix) for line in capfd.readouterr().out.splitlines() if line.startswith(prefix)]
+    assert re.match(r"^restart policy: respawns 0.1 s after each exit \(doubling up to [0-9.]+ s while it exits "
+                    r"within [0-9.]+ s\); a Ctrl-C by hand ends it$", lines[2]), lines
+    assert re.match(r"^exited with code 143 \(SIGTERM\); runs again in [0-9.]+ s \(Ctrl-C stops it for good\)$",
+                    lines[4]), lines
+    assert re.match(r"^started .* \(run 2\) in /srv$", lines[5]), lines
+    assert lines[-1] == "exited with code 0; not run again (stopped by mux-service stop)", lines
+
+
+SSH = ('#!/bin/sh\nfor last; do :; done\necho "ssh $*" >> "$FAKE_SSH_LOG"\n'
+       '[ -n "$FAKE_SSH_DOWN" ] && { echo "ssh: connect to host box: Connection refused" >&2; exit 255; }\n'
+       'echo "remote ran: $last"\n')
+
+
+@pytest.mark.parametrize("remote_backend", [True, False], ids=["mux-service", "herdr-service"])
+def test_machine_runs_the_whole_command_there_over_ssh(made, home, capfd, monkeypatch, remote_backend) -> None:
+    """--machine runs the same command on that machine's own mux-service, over SSH (its login zsh): every --machine
+    dropped, however abbreviated (no second hop), from a lane its name as --lane-guard on start and restart only;
+    nothing opens here. mux-service names the provider there (MUX_BACKEND); herdr-service is Herdr's own."""
+    (home / "bin").mkdir()
+    (home / "bin/ssh").write_text(SSH)
+    (home / "bin/ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_SSH_LOG", str(home / "ssh.log"))
+    fake = RunningFake()
+    made.append(fake)
+    fake.hosts = [mux_provider.Host("fake", "Box2", "h1", True, "me@box", None)]
+    svc = core.ServiceCore(fake, core.Entry(**{**ENTRY.__dict__, "remote_backend": remote_backend}))
+    env = "env MUX_BACKEND=fake MUX_SERVICE_MACHINE=Box2" if remote_backend else "env MUX_SERVICE_MACHINE=Box2"
+
+    def remote(*argv: str, code: int = 0) -> str:
+        capfd.readouterr()
+        assert svc.main(list(argv)) == code
+        return capfd.readouterr().out.strip()
+
+    assert remote("start", "web", "--machine", "box2", "--cwd", "~/src/app", "--ready", "Listening on", "--", "npm",
+                  "run", "dev") == (f"remote ran: zsh -lc '{env} mux-service start web --cwd '\"'\"'~/src/app'\"'\"' "
+                                    "--ready '\"'\"'Listening on'\"'\"' -- npm run dev'")
+    assert (home / "ssh.log").read_text().startswith(
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "
+        "-o ControlMaster=no -o ControlPath=none me@box ")
+    assert [call for call in fake.calls if call[0] != "notify"] == [] and svc.store.read_record("web") is None
+    for argv, sent in ((("list", "--machine", "box2"), "list"),
+                       (("stop", "web", "api", "--machine", "box2"), "stop web api"),
+                       (("restart", "web", "--m", "box2"), "restart web"),
+                       (("start", "web", "--cwd", "/tmp", "--workspace", "w5", "--machine", "box2", "--", "echo",
+                         "hi"), "start web --cwd /tmp --workspace w5 -- echo hi"),
+                       (("start", "web", "--cwd", "/tmp", "--mac=box2", "--", "echo", "hi"),
+                        "start web --cwd /tmp -- echo hi"),
+                       (("start", "web", "--cwd", "/tmp", "--m", "box3", "--machine", "box2", "--", "echo", "hi"),
+                        "start web --cwd /tmp -- echo hi")):
+        assert remote(*argv) == f"remote ran: zsh -lc '{env} mux-service {sent}'", argv
+    monkeypatch.setenv("LOOMATIC_LANE", "lane-x")
+    started = remote("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev")
+    assert started.endswith("mux-service start web --cwd /srv --lane-guard=lane-x -- npm run dev'")
+    restarted = remote("restart", "web", "--machine", "box2")
+    assert restarted.endswith("mux-service restart web --lane-guard=lane-x'")
+    assert "--lane-allow" not in started + restarted
+    assert remote("list", "--machine", "box2").endswith("mux-service list'")  # not on list
+    monkeypatch.delenv("LOOMATIC_LANE")
+    monkeypatch.setenv("LOOMATIC_LANE_SHIMS", "/old/shims")  # a lane whose name is gone: the unnamed marker
+    assert "'\"'\"'--lane-guard=(unnamed)'\"'\"' -- npm run dev'" in remote("start", "web", "--machine", "box2",
+                                                                          "--cwd", "/srv", "--", "npm", "run", "dev")
+    monkeypatch.delenv("LOOMATIC_LANE_SHIMS")
+    monkeypatch.setenv("FAKE_SSH_DOWN", "1")
+    assert svc.main(["stop", "web", "--machine", "box2"]) == 255
+    monkeypatch.delenv("FAKE_SSH_DOWN")
+    capfd.readouterr()
+    assert svc.main(["list", "--machine", "nowhere"]) == 1
+    assert "no saved machine 'nowhere'" in capfd.readouterr().err
+    with pytest.raises(SystemExit) as refused:  # a bad name is refused here, before anything goes to the machine
+        svc.main(["stop", "../escape", "--machine", "box2"])
+    assert refused.value.code == 2
+
+
+def test_on_the_machine_the_hints_name_it_and_a_forwarded_lane_is_kept(made, home, capsys, monkeypatch) -> None:
+    """What --machine runs there: every hint names `--machine <it>`, and --lane-guard is the lane the service runs
+    for (an older caller's --lane-allow ignored)."""
+    monkeypatch.setenv("MUX_SERVICE_MACHINE", "box2")
+    svc, fake = service(made)
+    assert start(svc, home, "web") == 0
+    assert "stop with: mux-service stop web --machine box2" in capsys.readouterr().out
+    with pytest.raises(core.ServiceError, match="restart it: mux-service restart web --machine box2"):
+        start(svc, home, "web")
+    svc.list_services()
+    assert "\tstop: mux-service stop web --machine box2" in capsys.readouterr().out
+    assert svc.main(["restart", "web", "--lane-guard=lane-x", "--lane-allow=merge"]) == 0
+    assert svc.store.read_record("web")["lane"] == {"name": "lane-x"}
+    assert svc.stop(["web"]) == 0
+    capsys.readouterr()
+    svc.list_services()
+    assert "\trestart: mux-service restart web --machine box2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["rex", "herdr"])
+def test_machine_refusals_name_the_providers_saved_machines(made, home, monkeypatch, name) -> None:
+    """The kind of saved machine and how one is added, in the provider's own words (HOST_HINTS, HOST_KINDS)."""
+    svc, fake = service(made)
+    monkeypatch.setattr(fake, "name", name)
+    fake.hosts = [mux_provider.Host(name, "off", "h2", False, "me@off", None)]
+    unknown = {"rex": "no Rex host 'nowhere' (rex hosts); adding one is the user's: rex hosts add nowhere "
+                      "ssh://USER@HOST",
+               "herdr": "no saved Herdr machine 'nowhere' (herdr machine list); saving one is the user's: herdr "
+                        "machine add <ssh-target> --label nowhere"}[name]
+    with pytest.raises(core.ServiceError) as refused:
+        svc.machine_route("nowhere")
+    assert str(refused.value) == unknown
+    with pytest.raises(core.ServiceError, match=f"the {mux_shared.HOST_KINDS[name]} off is disabled"):
+        svc.machine_route("off")
+
+
+def test_the_knobs_are_the_neutral_mux_service_names(made, home, monkeypatch) -> None:
+    monkeypatch.setenv("MUX_SERVICE_STOP_S", "3")
+    monkeypatch.setenv("MUX_SERVICE_FAST_S", "9")
+    svc, fake = service(made)
+    assert (svc.knob("STOP_S"), svc.knob("FAST_S")) == (3.0, 9.0)
+    assert {key: value for key, value in svc.runner_env().items() if key in ("MUX_SERVICE_STOP_S",
+                                                                             "MUX_SERVICE_FAST_S")} == {
+        "MUX_SERVICE_STOP_S": "3", "MUX_SERVICE_FAST_S": "9"}
+
+
+def test_session_is_workspace_s_other_name_on_start_and_restart(made, home, capsys) -> None:
+    """--session (Rex's word) is --workspace on start and restart: a named one pins, `services` is the default."""
+    svc, fake = service(made)
+    assert svc.main(["start", "pinned", "--cwd", str(home / "project"), "--session", "other", "--", "sleep", "60"]) == 0
+    record = svc.store.read_record("pinned")
+    assert (record["workspace_id"], record["session_label"], record["workspace_override"]) == ("ws2", "other", True)
+    assert svc.main(["restart", "pinned", "--session", "services"]) == 0
+    record = svc.store.read_record("pinned")
+    assert fake.workspaces_by_id[record["workspace_id"]] == "services" and "workspace_override" not in record

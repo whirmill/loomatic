@@ -377,7 +377,7 @@ class RexNoticeTest(LaneRexTestCase):
 
     def test_a_detaching_rex_wait_remembers_the_terminal_before_it_forks(self) -> None:
         # The wiring of processes.detach (lane wait/watch); mux-job's is in
-        # test_mux_rex_job.py.
+        # test_mux_job_generic.py.
         lib = str(ROOT / "tools/mux/lib")
         sys.path.insert(0, lib)
         try:

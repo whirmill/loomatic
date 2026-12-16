@@ -68,6 +68,7 @@ class Engine:
         ctx = self.modules["ctx"]
         monkeypatch.setattr(ctx, "LAUNCHER_BACKEND", name)
         monkeypatch.setattr(ctx, "TOOL", "lane")
+        monkeypatch.setattr(ctx, "MACHINE", None)  # never a machine an earlier in-process lane test's record named
         monkeypatch.setitem(self.modules["backend"]._INSTANCES, name, self.fake)
 
     @property
@@ -260,3 +261,60 @@ def test_a_checkpoint_outside_a_known_pane_names_the_providers_pane_variable(
     label = engine.fake.label
     assert code == 1 and f"not run from a {label} pane this machine's {label} knows (FAKE_PANE_ID=p-unknown)" in err, (
         out, err)
+
+
+# moved from test_mux_conformance_lane.py (#211), once for every backend name -----------------------------------
+
+def test_send_foreground_submits_and_waits_for_the_agent_to_settle(engine: Engine) -> None:
+    """send --foreground: the submit, then the wait on the recorded result file in the same command, ended by the
+    agent's answer (here: idle with a fresh RESULT line, as the fake agent of the subprocess suites answered)."""
+    pane = engine.lane("lane-a")
+    looked = engine.fake.look
+
+    def answers(lane: str, **kwargs: Any) -> Any:  # the agent finished after the prompt was sent
+        if engine.fake.table[pane].agent != "idle":
+            time.sleep(0.02)
+            engine.result("lane-a").write_text("answered\nRESULT: done\n")
+            engine.fake.table[pane].agent = "idle"
+        return looked(lane, **kwargs)
+
+    engine.fake.look = answers  # type: ignore[method-assign]
+    code, out, err = engine.run("send", "lane-a", "quick prompt", "--foreground", "--timeout-min", "0.05")
+    assert code == 0, (out, err)
+    assert engine.fake.table[pane].prompts == ["quick prompt"]
+    assert out.startswith(f"{engine.fake.label} lane lane-a: {engine.result('lane-a')} ends with 'RESULT: done'."), out
+    assert [call[0] for call in engine.fake.calls if call[0] in ("submit", "look")][:2] == ["submit", "look"]
+
+
+def test_status_names_each_lanes_pane_and_kind_and_lists_none_once_closed(engine: Engine) -> None:
+    pane = engine.lane("lane-a", agent="working")
+    code, out, err = engine.run("status", "--json")
+    assert code == 0, (out, err)
+    [row] = json.loads(out)
+    assert (row["lane"], row["pane_id"], row["kind"]) == ("lane-a", pane, "claude")
+    engine.fake.table[pane].agent = "idle"  # settled, its result there: a close needs no --force
+    engine.result("lane-a").write_text("RESULT: done\n")
+    assert engine.run("close", "lane-a")[0] == 0
+    code, out, err = engine.run("status", "--json")
+    assert (code, json.loads(out)) == (0, [])
+
+
+def test_the_result_of_a_named_file_is_shown(engine: Engine) -> None:
+    engine.lane("lane-a")
+    other = engine.base / "gamma-result.md"
+    other.write_text("completed cleanly\nRESULT: done\n")
+    code, out, err = engine.run("result", "lane-a", "--file", str(other))
+    assert code == 0, (out, err)
+    assert "completed cleanly" in out and "RESULT: done" in out
+
+
+def test_a_duplicate_start_and_a_close_of_an_unknown_lane_are_refused(engine: Engine) -> None:
+    work = engine.base / "work"
+    work.mkdir()
+    assert engine.run("start", "dup", "--kind", "claude", "--cwd", str(work), "--workspace", "ws1")[0] == 0
+    opened = [call for call in engine.fake.calls if call[0] == "open_lane"]
+    code, out, err = engine.run("start", "dup", "--kind", "claude", "--cwd", str(work), "--workspace", "ws1")
+    assert code != 0 and "a lane named dup is already recorded" in err, (out, err)  # its record: before any check
+    assert [call for call in engine.fake.calls if call[0] == "open_lane"] == opened  # nothing opened again
+    code, out, err = engine.run("close", "no-such-lane")
+    assert code != 0, (out, err)

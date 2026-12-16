@@ -1,4 +1,4 @@
-"""Process hygiene shared by the fake-rex suites (test_mux_rex_job.py, test_mux_rex_service.py, test_lane_rex.py):
+"""Process hygiene shared by the fake-rex suites (the lane suites, test_lane_rex*.py, and the provider contract suite):
 a run prefix, the fakes' guard and strict session scoping, and a janitor.
 
 - The run prefix. Every temporary directory of a suite starts with `fakerex-<run>-<suite pid>-`, where <run> is

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The fake-rex hygiene (tools/mux/tests/fakes/fake_rex_hygiene.py) and the post-suite orphan check (check_fake_rex_orphans.py):
-the guard of a long-lived fake (`rex events`), the strict session scoping flag in the three fakes, the janitor
+the guard of a long-lived fake (`rex events`), the strict session scoping flag in the fake rex, the janitor
 after a SIGKILLed suite, and an orphan check that sees only its run's prefix. Every process here is started by
 the test and ended by it."""
 from __future__ import annotations
@@ -173,14 +173,13 @@ class HygieneTest(unittest.TestCase):
         self.assertEqual(self.scope(["window", "ls", "-s", OTHER], **on), (["window", "ls", "-s", OTHER], None))
         self.assertEqual(self.scope(["block", "inspect", "block:09"], REX_BLOCK="", REX_SESSION="", **on)[1], None)
 
-    def test_the_three_fakes_scope_strictly_by_default(self) -> None:
-        import test_lane_rex
-        import test_mux_rex_job
-        import test_mux_rex_service
+    def test_the_fake_rex_scopes_strictly_by_default(self) -> None:
+        """The one fake rex left (fake_mux_fixtures.FAKE_REX: the lane suites' and the provider contract suite's; the
+        job, service and layout suites' own fakes retired with their suites, #211)."""
+        import fake_mux_fixtures
         log = self.tmp / "calls.jsonl"
         log.touch()
-        for name, script in (("job", test_mux_rex_job.FAKE_REX), ("service", test_mux_rex_service.FAKE_REX),
-                             ("lane", test_lane_rex.FAKE_REX)):
+        for name, script in (("provider", fake_mux_fixtures.FAKE_REX),):
             with self.subTest(fake=name):
                 fake = self.tmp / f"bin/rex-{name}"
                 fake.write_text(script)

@@ -27,9 +27,11 @@ Herdr pane or Rex terminal, else `~/.config/mux/config.toml`). Every module of `
 
 ## Tests
 
-`tests/lane` (the lane engine) and `tests/tools` (the other tools, the backends and the conformance suites) are the two
-shards; `tests/fakes` holds the fake Rex and Herdr CLIs and their process hygiene and the in-memory fake provider
-(`fake_provider.py`), `tests/conftest.py` the fake-rex run
+`tests/lane` (the lane engine) and `tests/tools` (the other tools' generic suites, the provider contract suite and each
+provider's own suite) are the two
+shards; `tests/fakes` holds the fake Rex and Herdr CLIs and their process hygiene, the in-memory fake provider
+(`fake_provider.py`, and `fake_running_provider.py`, whose panes run their command), the layout adapters' fakes
+(`fake_layouts.py`), `tests/conftest.py` the fake-rex run
 id and the orphan check that fails a run leaving a fake behind, and `tests/check_lane_types.py` the basedpyright gate
 of the lane engine's and the provider interface's types. From the repository root:
 

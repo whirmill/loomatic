@@ -11,8 +11,11 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from fake_mux_fixtures import mux_launchers
-from gate_python import system_path
+
+sys.dont_write_bytecode = True  # no __pycache__ in the repository, run as a script too
+import bytecode_snapshot  # noqa: E402
+from fake_mux_fixtures import mux_launchers  # noqa: E402
+from gate_python import system_path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 BIN = ROOT / "tools/mux/bin"
@@ -340,7 +343,7 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertIn(f"the Rex backend of {name} is not available yet ({step})", done.stderr)
 
     def test_mux_job_runs_herdr_job_on_herdr(self) -> None:
-        # mux-job has both backends; on Herdr it execs herdr-job (test_mux_herdr_job.py runs it for real).
+        # mux-job has both backends; on Herdr it execs herdr-job (its core runs for real in test_mux_job_generic.py).
         for env in ({"MUX_BACKEND": "herdr"}, {"HERDR_ENV": "1"}):
             done = self.run_tool("mux-job", "status", "--json", MUX_JOB_POLL_S="0.5", **env)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -406,6 +409,20 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertIn(why, done.stderr)
             self.assertNotIn("Herdr pane", done.stderr)
         self.assertFalse(any((ROOT / "tools/mux/lib/mux_lane").rglob("__pycache__")), "lane must not write bytecode")
+
+    def test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode(self) -> None:
+        """mux-service with MUX_BACKEND=rex runs the Rex entry (mux_rex/service.py: list with no record asks Rex
+        nothing); neither it nor the mux_rex package it imports leaves bytecode in the repository (moved from
+        test_mux_rex_service's launcher case, #211; the installer's
+        CheckoutBytecodeTests runs this guard over a planted cache)."""
+        before = {path: bytecode_snapshot.snapshot(path) for path in (LIB, LIB / "mux_rex")}
+        done = self.run_tool("mux-service", "list", MUX_BACKEND="rex", XDG_STATE_HOME=str(self.tmp / "state"))
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        done = self.run_tool("mux-service", "--help", MUX_BACKEND="rex")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Rex backend of mux-service", done.stdout)
+        for path, snapshot in before.items():
+            self.assertEqual(bytecode_snapshot.written(snapshot, path), [], f"bytecode written in {path}")
 
     def test_rex_module_plugs_in(self) -> None:
         tree = self.tmp / "tree"
