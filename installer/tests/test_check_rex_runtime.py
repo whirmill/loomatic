@@ -69,6 +69,10 @@ class RexRuntimeCheckTests(unittest.TestCase):
                     shutil.copy(entry, home / ".local/lib/mux" / entry.name)
             if env.pop("stale", ""):
                 (home / ".local/lib/mux/mux_rex/lane.py").write_text("# stale\n")
+            if env.pop("stale_provider", ""):
+                (home / ".local/lib/mux/mux_provider.py").write_text("# stale\n")
+            if env.pop("missing_provider", ""):
+                (home / ".local/lib/mux/mux_provider.py").unlink()
             if env.pop("stale_shared", ""):
                 (home / ".local/lib/mux/mux_service/core.py").write_text("# stale\n")
                 (home / ".local/lib/mux/mux_notify.py").unlink()
@@ -101,6 +105,15 @@ class RexRuntimeCheckTests(unittest.TestCase):
         result, _ = self.run_check(stale="1")
         self.assertEqual(result.returncode, 1)
         self.assertIn("differs from tools/mux/lib/mux_rex in lane.py", result.stderr)
+
+    def test_a_stale_or_missing_provider_interface_fails(self) -> None:
+        # mux_rex and mux_job import mux_provider.py unconditionally: it is no shared module that only warns.
+        result, _ = self.run_check(stale_provider="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("mux_provider.py differs from tools/mux/lib/mux_provider.py in mux_provider.py", result.stderr)
+        result, _ = self.run_check(missing_provider="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("mux_provider.py is missing: install the mux component", result.stderr)
 
     def test_a_flag_the_helpers_pass_lost_from_its_help_fails(self) -> None:
         result, _ = self.run_check(FAKE_REX_LOST="--unwrap")

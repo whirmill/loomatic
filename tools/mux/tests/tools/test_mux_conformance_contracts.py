@@ -322,8 +322,8 @@ def test_all_tool_backends_expose_matching_capabilities(backend: str) -> None:
     expected = CAPABILITIES[backend]
     assert lane_backend.named(backend).capabilities == expected
 
-    job_backend = herdr_job.Herdr() if backend == "herdr" else rex_job.Rex()
-    assert job_backend.capabilities == expected
+    job_provider = (herdr_job if backend == "herdr" else rex_job).job_core().provider
+    assert job_provider.capabilities == expected
 
     herdr_service_mod = _load_script_module("_conformance_herdr_service", ROOT / "tools/mux/bin/herdr-service")
     service_backend = herdr_service_mod.Herdr() if backend == "herdr" else rex_service.Rex()

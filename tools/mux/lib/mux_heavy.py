@@ -106,7 +106,6 @@ commands to turn it off. It never runs them; system settings are the user's.
 """
 from __future__ import annotations
 
-import base64
 import contextlib
 import fcntl
 import json
@@ -121,6 +120,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import mux_provider
 import mux_shared
 from mux_shared import read_json, write_json
 
@@ -687,47 +687,15 @@ def run(argv: list[str]) -> int:
             os.close(fd)  # releases the slot
 
 
-def rex_queued(title: str | None) -> None:
-    """Show (or clear) the slot wait on this Rex block: an OSC 7501 child record (id lane-heavy-<pid>, so the
-    harness's own root record stays) written to the block's terminal (mux_shared.notice_terminal, a terminal device
-    this user owns); display only, silent on any failure."""
-    if os.environ.get("HERDR_ENV") == "1" or not os.environ.get("REX_BLOCK"):
-        return
-    path = mux_shared.notice_terminal()
-    if not path or not path.startswith("/dev/"):
-        return
-    pairs = [f"state={'working' if title else 'clear'}"]
-    if title:
-        pairs.append("app=lane-heavy")
-    pairs.append(f"id=lane-heavy-{os.getpid()}")
-    if title:
-        pairs.append("msg=" + base64.b64encode(title.encode()).decode())
-    sequence = f"\x1b]7501;{':'.join(pairs)}\x1b\\".encode()
-    with contextlib.suppress(OSError):
-        seen = os.lstat(path)
-        if not stat.S_ISCHR(seen.st_mode):
-            return
-        fd = os.open(path, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
-        try:
-            opened = os.fstat(fd)
-            if os.isatty(fd) and opened.st_uid == os.getuid() and opened.st_rdev == seen.st_rdev:
-                mux_shared.write_all(fd, sequence)
-        finally:
-            os.close(fd)
-
-
 def show_queued(title: str | None) -> None:
-    """Show (or clear) the slot wait on this Herdr pane, or on this Rex block (rex_queued); display only, silent on
-    any failure."""
-    rex_queued(title)
-    pane = os.environ.get("HERDR_PANE_ID")
-    if not pane or not os.environ.get("HERDR_SOCKET_PATH"):
-        return
-    change = (["--title", title, "--state-label", "working=heavy: queued"] if title
-              else ["--clear-title", "--clear-state-labels"])
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run([os.environ.get("HERDR_BIN_PATH") or "herdr", "pane", "report-metadata", pane,
-                        "--source", "lane-heavy", *change], capture_output=True, timeout=5)
+    """Show (or clear) the slot wait beside the terminal this runs in (mux_provider.terminals: its Rex block, as an OSC
+    7501 child record lane-heavy-<pid> so the harness's own root record stays; its Herdr pane, as a title and the
+    working state's label) through the provider's sidebar_status; display only, silent on any failure."""
+    for name, ids in mux_provider.terminals(os.environ):
+        with contextlib.suppress(Exception):
+            mux_provider.provider(name, "lane-heavy").sidebar_status(
+                ids, "", "lane-heavy", "working" if title else "clear", title or "", record=f"lane-heavy-{os.getpid()}",
+                badge="heavy: queued")
 
 
 def execute(argv: list[str], fd: int | None, slot: str, niceness: int, info: Path | None, threads: str) -> int:

@@ -805,13 +805,13 @@ def test_job_knobs_run_prune_and_core_neutral_only() -> None:
                 f"{label}: HERDR_JOB_AUTO_PRUNE=0 alone suppressed auto-prune instead of being ignored"
             )
 
-        # 4. Exact knob values in both mux_herdr.job.Herdr() and mux_rex.job.Rex().
+        # 4. Exact knob values in both mux_herdr.job.job_core() and mux_rex.job.job_core().
         probe = (
             f"import json, sys; sys.path.insert(0, {str(MUX_LIB)!r}); "
             "from mux_herdr import job as hj; from mux_rex import job as rj; "
             "ks = ('POLL_S', 'STOP_S', 'LOG_MAX_BYTES', 'CLOSE_DELAY_S', 'PRUNE_DONE_H'); "
-            "print(json.dumps({'herdr': {k: hj.Herdr().knob(k) for k in ks}, "
-            "'rex': {k: rj.Rex().knob(k) for k in ks}}))"
+            "print(json.dumps({'herdr': {k: hj.job_core().knob(k) for k in ks}, "
+            "'rex': {k: rj.job_core().knob(k) for k in ks}}))"
         )
         got_neutral = run_probe(probe, {**base_env, "MUX_JOB_POLL_S": "0.25", "MUX_JOB_STOP_S": "3",
                                         "MUX_JOB_LOG_MAX_BYTES": "8192", "MUX_JOB_CLOSE_DELAY_S": "0.1",

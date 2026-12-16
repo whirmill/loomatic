@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = ROOT / "installer/checks"
-KEYS = {"check_claude_runtime.py": "aqua:anthropics/claude-code", "check_herdr_runtime.py": "github:herdrdev/herdr",
+KEYS = {"check_claude_runtime.py": "aqua:anthropics/claude-code", "check_provider_smoke.py": "github:herdrdev/herdr",
         "check_rex_runtime.py": "http:rex", "check_antigravity_runtime.py": "http:antigravity-cli",
         "check_worktrunk_runtime.py": "aqua:max-sixty/worktrunk"}
 VERSION = "9.8.7"
@@ -75,7 +75,7 @@ class MisePinTests(unittest.TestCase):
             spec.loader.exec_module(module)
             return module.pinned_version(root)
         module = copied_check(root, name)
-        if name == "check_herdr_runtime.py":
+        if name == "check_provider_smoke.py":
             return module.PINNED
         if name in ("check_rex_runtime.py", "check_worktrunk_runtime.py"):
             return module.PIN

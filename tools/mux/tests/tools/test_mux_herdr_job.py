@@ -912,9 +912,12 @@ class HerdrJobTest(unittest.TestCase):
         self.assertEqual(labeled.returncode, 0, labeled.stderr)
         self.assertEqual(self.calls("tab", "create")[-1][:4], ["tab", "create", "--workspace", WORKSPACE])
         self.wait("x")
-        state = json.loads(self.state.read_text())
-        state["workspaces"] = [{"workspace_id": WORKSPACE, "label": "work"}, {"workspace_id": "w2", "label": "work"}]
-        self.state.write_text(json.dumps(state))
+        # The runner's last herdr calls (its notification, its own close) rewrite the state file: let them end first.
+        pane = self.record("x")["pane_id"]
+        self.wait_for(lambda: pane not in self.load()["panes"], what="the job's tab to close")
+        with self.edit_state() as state:
+            state["workspaces"] = [{"workspace_id": WORKSPACE, "label": "work"},
+                                   {"workspace_id": "w2", "label": "work"}]
         before = len(self.calls("tab", "create"))
         for value, message in (("work", "labels more than one Herdr workspace (w1, w2): pass its ID"),
                                ("nowhere", "no Herdr workspace 'nowhere'")):
@@ -937,9 +940,9 @@ class HerdrJobTest(unittest.TestCase):
     def test_herdr_job_reads_the_neutral_knobs(self) -> None:
         with mock.patch.dict(os.environ, {"MUX_JOB_STOP_S": "3", "MUX_JOB_POLL_S": "9",
                                           "MUX_JOB_HERDR": "/neutral/herdr"}):
-            backend = job.Herdr()
-            self.assertEqual((backend.knob("STOP_S"), backend.knob("POLL_S")), (3.0, 9.0))
-            self.assertEqual(job.herdr_bin(), "/neutral/herdr")
+            jobs = job.job_core()
+            self.assertEqual((jobs.knob("STOP_S"), jobs.knob("POLL_S")), (3.0, 9.0))
+            self.assertEqual(jobs.provider.binary(), "/neutral/herdr")
 
     def test_stop_reads_the_record_first_with_no_herdr_call_when_already_done(self) -> None:
         """Parity with test_mux_rex_job's record-first stop."""
@@ -1028,7 +1031,7 @@ class HerdrJobTest(unittest.TestCase):
 
     def test_summaries_match_the_rex_backend(self) -> None:
         self.assertEqual(job.summarize(["env", "A=1", "pnpm", "test", "--", "--token=x"]), "pnpm test")
-        self.assertFalse(hasattr(job.core, "B"), "no module-global backend: JobCore(backend) holds it")
+        self.assertFalse(hasattr(job.core, "B"), "no module-global backend: JobCore(provider) holds it")
 
     def test_fable_b4_lane_job_runs_with_the_lane_markers_in_a_fresh_shell(self) -> None:
         """fable-b #4 (Herdr): a job started from a lane runs with the lane's markers even when the job's Herdr tab

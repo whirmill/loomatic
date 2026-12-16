@@ -1,0 +1,208 @@
+"""The in-memory fake provider (mux_provider.Provider) the generic suites run against, in process.
+
+FakeProvider keeps its workspaces, panes, notices and sidebar reports in memory and records every call (`calls`), so
+a generic suite (mux-job's core, lane-heavy's sidebar status, the notifier) asserts what it asked of the multiplexer
+without a subprocess fake. Its capabilities are given (default: none, as a provider with no native extra), so one
+scenario runs with and without a capability. open_pane starts nothing: the suite drives the runner itself, and
+`opened` keeps the argv and env it was given. A pane can be moved to a new ID (move), as herdr-layout moves a Herdr
+pane, or closed behind the provider's back (vanish). The provider contract suite
+(tests/tools/test_mux_provider_contract.py) checks the real providers against their subprocess fakes; this one only
+stands in for them, and keeps the same contract (mux_provider.Provider's docstring; the contract suite runs its
+agreement cases over it too): a gone pane raises the provider's error where a real one would, never a KeyError.
+"""
+from __future__ import annotations
+
+import itertools
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from mux_provider import ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, pick_workspace
+from mux_shared import Capability
+
+
+@dataclass
+class FakePane:
+    pane_id: str
+    label: str
+    workspace: str
+    argv: list[str] = field(default_factory=list)
+    env: dict[str, str] = field(default_factory=dict)
+    cwd: str = ""
+    typed: str = ""
+    keys: list[str] = field(default_factory=list)
+    screen: str = ""
+    agent: str | None = None
+
+
+class FakeStream:
+    def __init__(self, provider: FakeProvider, panes: list[str]) -> None:
+        self.provider, self.panes = provider, set(panes)
+
+    def __enter__(self) -> FakeStream:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        pass
+
+    def next(self, timeout: float) -> Event | None:
+        while self.provider.pending:
+            event = self.provider.pending.pop(0)
+            if event.panes & self.panes:
+                return event
+        return None
+
+
+class FakeProvider:
+    """mux_provider.Provider in memory. `error` is the calling tool's error factory (message, code)."""
+
+    name: str = "fake"
+    label: str = "Fake"
+    place: str = "pane"
+    workspace_metavar: str = "WORKSPACE"
+    pane_env: str = "FAKE_PANE_ID"
+    id_keys: tuple[str, ...] = ("pane_id", "workspace_id")
+
+    def __init__(self, capabilities: frozenset[Capability] = frozenset(), error: ErrorFactory = ProviderError,
+                 own: str | None = None, workspaces: Mapping[str, str] | None = None) -> None:
+        self.capabilities = capabilities
+        self.error = error
+        self.own = own  # this process's pane ID, None outside one
+        self.workspaces = dict(workspaces or {"ws1": "work"})  # ID -> label
+        self.panes: dict[str, FakePane] = {}
+        self.calls: list[tuple[Any, ...]] = []
+        self.notices: list[tuple[str, str, str, bool]] = []
+        self.sidebar: list[dict[str, Any]] = []
+        self.hosts: list[Host] = []
+        self.pending: list[Event] = []
+        self.prepared = 0
+        self.serial = itertools.count(1)
+
+    def _call(self, *call: Any) -> None:
+        self.calls.append(call)
+
+    def _pane(self, pane: str) -> FakePane:
+        """The pane, or the provider's error as a real provider raises it for a gone one."""
+        found = self.panes.get(pane)
+        if found is None:
+            raise self.error(f"no fake pane {pane}", "pane_not_found")
+        return found
+
+    def add_pane(self, label: str, workspace: str = "ws1", **fields: Any) -> str:
+        pane = f"{workspace}:p{next(self.serial)}"
+        self.panes[pane] = FakePane(pane, label, workspace, **fields)
+        return pane
+
+    def move(self, pane: str) -> str:
+        """Give the pane a new ID (herdr-layout moving it)."""
+        moved = f"{self.panes[pane].workspace}:p{next(self.serial)}"
+        self.panes[moved] = self.panes.pop(pane)
+        self.panes[moved].pane_id = moved
+        return moved
+
+    def vanish(self, pane: str) -> None:
+        self.panes.pop(pane, None)
+
+    # identity and workspaces
+    def own_ids(self) -> Ids:
+        return {"pane_id": self.own} if self.own else {}
+
+    def own_workspace(self) -> str:
+        self._call("own_workspace")
+        if not self.own:
+            raise self.error("not in a fake pane: pass --workspace", None)
+        pane = self.panes.get(self.own)
+        return pane.workspace if pane else next(iter(self.workspaces))
+
+    def resolve_workspace(self, target: str) -> str:
+        self._call("resolve_workspace", target)
+        rows = [{"workspace_id": key, "label": label} for key, label in self.workspaces.items()]
+        return pick_workspace(rows, target, "workspace_id", "fake workspace", "fake workspaces", self.error)
+
+    # panes
+    def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
+        self._call("open_pane", workspace, label)
+        if workspace not in self.workspaces:
+            raise self.error(f"no fake workspace {workspace}", "workspace_not_found")
+        pane = self.add_pane(label, workspace, argv=list(argv), env=dict(env), cwd=str(cwd))
+        return {"pane_id": pane, "workspace_id": workspace}
+
+    def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
+        self._call("locate", ids.get("pane_id"), label)
+        pane = self.panes.get(str(ids.get("pane_id")))
+        if pane is not None and pane.label == label:
+            return dict(ids)
+        for other in self.panes.values():  # moved: the one pane with the label (the fake's own identity)
+            if other.label == label and other.pane_id != ids.get("pane_id") and label:
+                return {**ids, "pane_id": other.pane_id, "workspace_id": other.workspace}
+        return None
+
+    def pane_alive(self, pane: str) -> bool:
+        self._call("pane_alive", pane)
+        return pane in self.panes
+
+    def list_panes(self, workspace: str | None = None) -> list[Pane]:
+        self._call("list_panes", workspace)
+        return [Pane(pane.pane_id, pane.label, None, pane.workspace) for pane in self.panes.values()
+                if workspace is None or pane.workspace == workspace]
+
+    def close_pane(self, pane: str) -> None:
+        self._call("close_pane", pane)
+        self.panes.pop(pane, None)
+
+    def describe(self, pane: str) -> tuple[str, str]:
+        self._call("describe", pane)
+        found = self.panes.get(pane)
+        return (self.workspaces.get(found.workspace, ""), found.label) if found else ("", "")
+
+    # input and screen
+    def send_text(self, pane: str, text: str) -> None:
+        self._call("send_text", pane, text)
+        self._pane(pane).typed += text
+
+    def send_keys(self, pane: str, *keys: str) -> None:
+        self._call("send_keys", pane, *keys)
+        self._pane(pane).keys += keys
+
+    def capture(self, pane: str, lines: int | None = None) -> str:
+        self._call("capture", pane, lines)
+        text = self._pane(pane).screen.rstrip("\n")
+        return "\n".join(text.splitlines()[-lines:]) if lines else text
+
+    # agents and events
+    def agent_state(self, pane: str) -> str | None:
+        self._call("agent_state", pane)
+        return self.panes[pane].agent if pane in self.panes else None
+
+    def events(self, panes: list[str]) -> FakeStream:
+        self._call("events", tuple(panes))
+        return FakeStream(self, panes)
+
+    # outputs
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+        self._call("notify", title)
+        self.notices.append((title, body, sound, here))
+
+    def sidebar_status(self, ids: Mapping[str, Any], label: str, source: str, state: str, text: str = "", *,
+                       record: str | None = None, badge: str = "", title: str = "") -> None:
+        self._call("sidebar_status", state)
+        self.sidebar.append({"pane": ids.get("pane_id"), "ids": dict(ids), "label": label, "source": source, "state": state,
+                             "text": text, "record": record, "badge": badge, "title": title})
+
+    def prepare_notify(self) -> None:
+        self.prepared += 1
+
+    # machines
+    def list_hosts(self, timeout: float = 30.0) -> HostListing:
+        return HostListing("fake", "fake hosts", "listed", None, tuple(self.hosts))
+
+    # presentation
+    def where(self, label: str, ids: Mapping[str, Any]) -> str:
+        return f"pane {label} ({ids.get('pane_id')}, workspace {ids.get('workspace_id')})"
+
+    def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
+        return f"pane {pane.pane_id}", f"fake read {pane.pane_id}"
+
+    def child_env(self) -> dict[str, str]:
+        return {"FAKE_CLI": "/fake/cli"}

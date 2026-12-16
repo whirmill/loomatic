@@ -151,7 +151,7 @@ def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -
                          (f"{engine}harness_config.py", ["pi", "claude", "worktrunk", "herdr", "antigravity", "rex"]),
                          ("installer/checks/check_claude_runtime.py", ["claude"]),
                          ("installer/checks/check_worktrunk_runtime.py", ["worktrunk"]),
-                         ("installer/checks/check_herdr_runtime.py", ["herdr"]),
+                         ("installer/checks/check_provider_smoke.py", ["herdr"]),
                          ("installer/checks/check_antigravity_runtime.py", ["antigravity"]),
                          ("installer/checks/check_rex_runtime.py", ["rex"]),
                          ("installer/checks/check_pi_packages.mjs", ["pi"])):
@@ -181,6 +181,19 @@ def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, cap
     assert verify.runtime_checks(Path("/repo"), "main", {}) == (["worktrunk"], ["rex"])
     assert [Path(command[1]).name for command in ran] == ["check_worktrunk_runtime.py"]
     assert "rex runtime check: rex is not installed" in capsys.readouterr().out
+
+
+def test_the_herdr_probe_is_the_herdr_providers_live_smoke(monkeypatch: pytest.MonkeyPatch,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    # check_herdr_runtime.py retired into the provider live smoke (#211): read-only, never --write.
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/herdr/x"}, ""))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/bin/true" if name == "herdr" else None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == (["herdr"], [])
+    assert [command[1:] for command in ran] == [["/repo/installer/checks/check_provider_smoke.py", "--provider",
+                                                 "herdr"]]
+    capsys.readouterr()
 
 
 def test_rex_as_the_shim_without_rex_app_is_skipped(monkeypatch: pytest.MonkeyPatch,

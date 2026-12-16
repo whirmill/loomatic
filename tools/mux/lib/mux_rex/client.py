@@ -204,13 +204,18 @@ class Client:
             raise self.error(self.missing, None)
         return found
 
-    def run(self, *args: str, timeout: float = DEFAULT_TIMEOUT_S, keep_scope: bool = False) -> str:
-        """Run a rex command and return its stdout; a failure raises the client's error with rex's status.
+    def run(self, *args: str, timeout: float = DEFAULT_TIMEOUT_S, keep_scope: bool = False,
+            route: Iterable[str] = ()) -> str:
+        """Run a rex command (stdin closed) and return its stdout; a failure raises the client's error with rex's
+        status (None when it did not run or timed out).
 
-        Explicit block-targeted calls strip REX_BLOCK and REX_SESSION; caller-identity calls keep them."""
+        Explicit block-targeted calls strip REX_BLOCK and REX_SESSION; caller-identity calls keep them. `route`
+        (global options such as `--timeout=3s`) goes before the command, so the command is still judged by its
+        own words."""
         try:
-            done = subprocess.run(command(self.binary(), *args), capture_output=True, text=True, timeout=timeout,
-                                  check=False, env=scope_env(args, keep_scope=keep_scope))
+            done = subprocess.run(command(self.binary(), *args, route=route), stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=timeout, check=False,
+                                  env=scope_env(args, keep_scope=keep_scope))
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"rex {call_name(args)}: {error}", None) from None
         if done.returncode != 0:
@@ -218,8 +223,9 @@ class Client:
                              done.returncode)
         return done.stdout
 
-    def json(self, *args: str, keep_scope: bool = False) -> dict[str, Any]:
-        text = self.run(*args, keep_scope=keep_scope)
+    def json(self, *args: str, keep_scope: bool = False, timeout: float = DEFAULT_TIMEOUT_S,
+             route: Iterable[str] = ()) -> dict[str, Any]:
+        text = self.run(*args, keep_scope=keep_scope, timeout=timeout, route=route)
         return parse_object(text, lambda: self.error(f"rex {call_name(args)}: output is not JSON", None))
 
     def block_open(self, block: str | None) -> bool:
