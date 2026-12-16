@@ -275,6 +275,27 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 not isinstance(item, str) or item == name or item not in manifest.get("components", {})
                 for item in implies)):
             issues.append(f"components.{name}.implies must be a non-empty list of other components")
+    implied_visited: set[str] = set()
+    implied_visiting: set[str] = set()
+
+    def visit_implied(name: str) -> None:
+        # a -> b -> a (or longer): selection would stop, but the manifest is refused like a requires cycle.
+        if name in implied_visiting:
+            issues.append(f"components.{name}.implies forms a cycle")
+            return
+        if name in implied_visited:
+            return
+        implied_visiting.add(name)
+        implies = manifest["components"][name].get("implies")
+        if isinstance(implies, list):
+            for item in implies:
+                if isinstance(item, str) and item != name and item in manifest["components"]:
+                    visit_implied(item)
+        implied_visiting.remove(name)
+        implied_visited.add(name)
+
+    for name in manifest.get("components", {}):
+        visit_implied(name)
     for name, component in manifest.get("components", {}).items():
         # A former default: an install without --components keeps it where the home has it (its marker or record).
         former_default = component.get("former_default")

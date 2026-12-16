@@ -574,6 +574,17 @@ class PackageListTableTests(unittest.TestCase):
                 self.assertIn("components.claude.implies must be a non-empty list of other components",
                               validate_manifest(broken))
 
+    def test_implies_refuses_a_cycle_through_other_components(self) -> None:
+        for cycle in (("agent-shell", "lazydocker"), ("agent-shell", "lazydocker", "toolkit")):
+            with self.subTest(" -> ".join(cycle)):
+                broken = load_manifest(INSTALLER / "manifest.toml")
+                for name, target in zip(cycle, cycle[1:] + cycle[:1]):
+                    broken["components"][name]["implies"] = [target]
+                found = validate_manifest(broken)
+                self.assertTrue(any(issue.endswith(".implies forms a cycle") for issue in found), found)
+                broken["components"][cycle[-1]].pop("implies")  # the same chain, open: no cycle
+                self.assertEqual(validate_manifest(broken), [])
+
     def test_inconsistent_lists_are_problems(self) -> None:
         lists = package_lists()
         manifest = load_manifest(INSTALLER / "manifest.toml")
