@@ -409,9 +409,9 @@ def test_a_deliberately_stopped_or_gone_service_and_other_panes_are_not_passed_o
         record.write_text(json.dumps({"pane_id": "w1:p6", "token": "generation", **stopped}))
         scene.fire("w1:p6", kind="pane.exited")
         assert scene.services_called() == []
-    scene.fire("w1:p4", kind="pane.closed")  # a lane, not a service
-    assert scene.services_called() == []
     record.write_text(json.dumps({"pane_id": "w1:p6"}))  # a live service again: only its pane's end reaches it
+    scene.fire("w1:p4", kind="pane.closed")  # a lane, not a service, beside a live service record
+    assert scene.services_called() == []
     for status in ("blocked", "idle", "done", "working"):
         scene.fire("w1:p6", status)
     assert scene.services_called() == []
