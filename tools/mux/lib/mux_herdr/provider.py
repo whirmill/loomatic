@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, code_of, coded, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, code_of, coded_error, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
                           Wakeup, pick_workspace)
 
 try:
@@ -83,15 +83,15 @@ class HerdrStream:
     def __init__(self, panes: list[str], socket: Path | None, error: ErrorFactory = ProviderError) -> None:
         self.error = error
         if herdr_events is None:
-            raise error(f"{self.prefix}herdr_events is not available", EVENTS_UNAVAILABLE)
+            raise coded_error(error, f"{self.prefix}herdr_events is not available", EVENTS_UNAVAILABLE)
         if socket is None:
-            raise error(f"{self.prefix}no Herdr socket for this session", EVENTS_UNAVAILABLE)
+            raise coded_error(error, f"{self.prefix}no Herdr socket for this session", EVENTS_UNAVAILABLE)
         subscriptions = [{"type": "pane.agent_status_changed", "pane_id": pane} for pane in panes]
         subscriptions += [{"type": "pane.exited"}, {"type": "pane.closed"}, {"type": "pane.moved"}]
         try:
             self._events = herdr_events.Subscription(subscriptions, socket)
         except (herdr_events.EventsUnavailable, OSError) as failure:
-            raise error(f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
+            raise coded_error(error, f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
 
     def __enter__(self) -> Self:
         return self
@@ -111,7 +111,7 @@ class HerdrStream:
         try:
             event = self._events.next(timeout)
         except (herdr_events.EventsUnavailable, OSError) as failure:
-            raise self.error(f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
+            raise coded_error(self.error, f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
         if event is None:
             return None
         name = str(event.get("event")).replace(".", "_")
@@ -179,7 +179,7 @@ class HerdrProvider:
         found = payload.get("error")
         detail: dict[str, Any] = found if isinstance(found, dict) else {}
         code = detail.get("code") or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[0]
-        raise coded(self.error(f"herdr {' '.join(args[:2])} failed ({code})", str(code)), str(code))
+        raise coded_error(self.error, f"herdr {' '.join(args[:2])} failed ({code})", str(code))
 
     def pane_info(self, pane: str) -> dict[str, Any] | None:
         """`herdr pane get`'s pane, or None when there is no such pane."""
@@ -340,7 +340,7 @@ class HerdrProvider:
             except (json.JSONDecodeError, AttributeError):
                 code = None
             code = str(code) if code else f"exit {done.returncode}"
-            raise coded(self.error(f"herdr pane read failed ({code})", code), code)
+            raise coded_error(self.error, f"herdr pane read failed ({code})", code)
         return done.stdout.rstrip("\n")
 
     # agents and events ------------------------------------------------------------------------------------

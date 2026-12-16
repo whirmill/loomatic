@@ -19,13 +19,14 @@ from pathlib import Path
 
 import herdr_shared
 from mux_herdr import provider as herdr_provider
+from mux_provider import EVENTS_UNAVAILABLE
 
 from . import ctx
 from .backend import pick_workspace
 from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
-from .events import EVENTS, EventsUnavailable, provider_error
+from .events import EVENTS, EventsUnavailable, provider_error  # noqa: F401 (EventsUnavailable: re-exported)
 from .state import lane_record, log, state_path
 
 # The lane marker and its allow list: a new tab's shell gets the first when it is created, the lane's export sets
@@ -473,13 +474,13 @@ class HerdrBackend(herdr_provider.HerdrProvider):
         return None
 
     def check_events(self) -> None:
-        """Raise EventsUnavailable when the event stream cannot be used: without herdr_events or without the
-        socket (before any lane is read, as the follower always did)."""
+        """Raise EventsUnavailable (code EVENTS_UNAVAILABLE) when the event stream cannot be used: without
+        herdr_events or without the socket (before any lane is read, as the follower always did)."""
         if EVENTS is None:
-            raise EventsUnavailable("herdr_events is not available")
+            raise provider_error("herdr_events is not available", EVENTS_UNAVAILABLE)
         socket = events_socket()
         if not socket or not socket.exists():
-            raise EVENTS.EventsUnavailable(f"no Herdr socket at {socket}")
+            raise provider_error(f"no Herdr socket at {socket}", EVENTS_UNAVAILABLE)
 
     def events(self, panes: list[str]) -> HerdrStream:
         """The event stream about these panes on the lane's session (HerdrStream); EventsUnavailable when the server

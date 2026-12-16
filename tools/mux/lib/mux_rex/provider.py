@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, coded, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, coded_error, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
                           Wakeup, pick_workspace)
 from mux_rex import client
 
@@ -225,7 +225,7 @@ class RexStream:
                 os.set_blocking(fd, False)
         except OSError as failure:  # no descriptor left: no stream either
             self.close()
-            raise self.error(f"rex events: {failure}", EVENTS_UNAVAILABLE) from None
+            raise coded_error(self.error, f"rex events: {failure}", EVENTS_UNAVAILABLE) from None
         # Mask stop signals around Popen + running.append so SIGTERM during spawn never leaves an
         # orphan `rex events` process; restore old_mask in the child so terminate() kills it cleanly.
         old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
@@ -237,7 +237,7 @@ class RexStream:
                 )
             except OSError as failure:
                 self.close()  # its pipe
-                raise self.error(f"rex events: {failure}", EVENTS_UNAVAILABLE) from None
+                raise coded_error(self.error, f"rex events: {failure}", EVENTS_UNAVAILABLE) from None
             if self.running is not None:
                 self.running.append(self.proc)
         finally:
@@ -261,12 +261,12 @@ class RexStream:
                     continue
                 if line is None:
                     self.close()
-                    raise self.error("rex events ended at once (no server?)", EVENTS_UNAVAILABLE)
+                    raise coded_error(self.error, "rex events ended at once (no server?)", EVENTS_UNAVAILABLE)
                 self.pending.append(line)
                 break
             if not self.pending:
                 self.close()
-                raise self.error(f"rex events carried nothing within {STREAM_READY_S:g} s", EVENTS_UNAVAILABLE)
+                raise coded_error(self.error, f"rex events carried nothing within {STREAM_READY_S:g} s", EVENTS_UNAVAILABLE)
         except BaseException:
             self.close()
             raise
@@ -362,7 +362,7 @@ class RexStream:
                 except queue.Empty:
                     return None
             if line is None:
-                raise self.error("rex events ended (the server went away?)", EVENTS_UNAVAILABLE)
+                raise coded_error(self.error, "rex events ended (the server went away?)", EVENTS_UNAVAILABLE)
             event = self.normalize(line)
             if event is not None and not stale(event):
                 return event
@@ -434,7 +434,7 @@ class RexProvider:
 
     def _raise(self, message: str, status: int | None) -> Exception:
         code = None if status is None else str(status)
-        failure = coded(self.error(message, code), code)  # whatever the factory, the code is readable (code_of)
+        failure = coded_error(self.error, message, code)  # whatever the factory, the code is readable (code_of)
         failure.status = status  # type: ignore[attr-defined]  # client.block_window reads it
         return failure
 

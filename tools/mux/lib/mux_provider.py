@@ -75,6 +75,12 @@ def coded(failure: Exception, code: str | None) -> Exception:
     return failure
 
 
+def coded_error(error: ErrorFactory, message: str, code: str | None) -> Exception:
+    """What a provider raises: its error factory's `error(message, code)`, with `code` readable by code_of whatever
+    the factory kept (coded)."""
+    return coded(error(message, code), code)
+
+
 @dataclass(frozen=True)
 class Pane:
     """One row of list_panes: the pane (a Rex block, a Herdr pane), its label, its window or tab and workspace.

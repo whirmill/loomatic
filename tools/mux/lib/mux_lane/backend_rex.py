@@ -57,6 +57,7 @@ from typing import cast
 import mux_shared
 from mux_shared import Capability
 from mux_rex import client
+from mux_provider import EVENTS_UNAVAILABLE
 from mux_rex import provider as rex_provider
 from mux_rex.client import NOT_FOUND, UNREACHABLE
 from mux_rex.provider import RexProvider
@@ -281,7 +282,7 @@ class RexStream(rex_provider.RexStream):
         try:
             rex = binary or rex_bin()
         except LaneError as error:
-            raise EventsUnavailable(f"rex events: {error}") from None
+            raise provider_error(f"rex events: {error}", EVENTS_UNAVAILABLE) from None
         super().__init__(blocks, rex, provider_error, route=tuple(host_route()), running=CURRENT,
                          probe=lambda: rex_run("whoami", "--json", timeout=10, binary=binary))
 class LaneClient(client.Client):
@@ -835,7 +836,7 @@ class RexBackend(RexProvider):
 
     def check_events(self) -> None:
         if (reason := self.events_unavailable()) is not None:
-            raise EventsUnavailable(reason)
+            raise provider_error(reason, EVENTS_UNAVAILABLE)
 
     def events(self, panes: list[str]) -> RexStream:
         """The lane's `rex events` stream (RexStream: on its route, its failures EventsUnavailable)."""

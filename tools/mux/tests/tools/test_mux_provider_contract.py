@@ -528,6 +528,97 @@ def test_an_event_streams_failure_carries_the_events_unavailable_code(harness: H
         server.close()
 
 
+def _bare_error(message: str, code: str | None) -> Exception:
+    """An error factory that keeps no code (mux_provider.ErrorFactory): only coded() makes it readable."""
+    return RuntimeError(message)
+
+
+def _lane_error(message: str, code: str | None) -> Exception:
+    from mux_lane.events import provider_error
+    return provider_error(message, code)
+
+
+@pytest.mark.parametrize("factory", [_bare_error, _lane_error], ids=["bare", "lane"])
+def test_an_event_streams_failure_code_is_readable_whatever_error_factory_the_tool_gave(
+        every: Harness, factory: mux_provider.ErrorFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream that cannot be opened and one that ends mid-wait raise the tool's error with code_of
+    EVENTS_UNAVAILABLE, whatever the factory kept (a bare RuntimeError, the lane engine's EventsUnavailable); the
+    in-memory fake's check_events too, and its other failures keep their codes."""
+    from mux_lane.events import EventsUnavailable
+
+    expected = EventsUnavailable if factory is _lane_error else RuntimeError
+
+    def refused(call: Callable[[], object]) -> None:
+        with pytest.raises(expected) as failed:
+            call()
+        assert mux_provider.code_of(failed.value) == EVENTS_UNAVAILABLE
+
+    if every.name == "fake":
+        fake = FakeProvider(error=factory)
+        fake.streams = False
+        refused(lambda: fake.events(["p1"]))
+        refused(fake.check_events)
+        with pytest.raises(Exception) as gone:
+            fake.close_lane("p404")
+        assert mux_provider.code_of(gone.value) == "pane_not_found"
+        return
+    provider = mux_provider.provider(every.name, "mux-job", error=factory)
+    if every.name == "rex":
+        monkeypatch.setenv("FAKE_REX_EVENTS_DIE_AFTER", "0.5")  # `rex events` ends mid-wait
+
+        def ended_rex() -> None:
+            with provider.events([every.caller]) as stream:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    stream.next(1)
+        refused(ended_rex)
+        monkeypatch.setenv("FAKE_REX_NO_EVENTS", "1")
+        refused(lambda: provider.events([every.caller]))
+        return
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "no-server.sock"))
+    refused(lambda: provider.events([HERDR_CALLER]))
+    path = every.base / "h.sock"
+    server = EventServer(path)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(path))
+    try:
+        def ended_herdr() -> None:
+            with provider.events([HERDR_CALLER]) as stream:
+                deadline = time.monotonic() + 10
+                while not server.clients and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                server.close()
+                stream.next(5)
+        refused(ended_herdr)
+    finally:
+        server.close()
+
+
+def test_the_lane_engines_event_failures_carry_the_events_unavailable_code(monkeypatch: pytest.MonkeyPatch,
+                                                                          tmp_path: Path) -> None:
+    """The lane backends' check_events and the lane's Rex stream raise EventsUnavailable with code_of
+    EVENTS_UNAVAILABLE: no rex to run, no herdr_events, no Herdr socket."""
+    import mux_lane.backend_herdr as lane_herdr
+    import mux_lane.backend_rex as lane_rex
+    from mux_lane.events import EventsUnavailable
+
+    for key in ("LANE_REX", "MUX_SERVICE_REX"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("HOME", str(tmp_path))  # no Rex.app under it
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "no-server.sock"))
+    calls: list[Callable[[], object]] = [lane_rex.RexBackend().check_events, lambda: lane_rex.RexStream(["block:01"])]
+    if lane_herdr.EVENTS is not None:
+        calls.append(lane_herdr.HerdrBackend().check_events)  # no socket
+    for call in calls:
+        with pytest.raises(EventsUnavailable) as failed:
+            call()
+        assert mux_provider.code_of(failed.value) == EVENTS_UNAVAILABLE
+    monkeypatch.setattr(lane_herdr, "EVENTS", None)
+    with pytest.raises(EventsUnavailable) as failed:
+        lane_herdr.HerdrBackend().check_events()
+    assert mux_provider.code_of(failed.value) == EVENTS_UNAVAILABLE
+
+
 def test_herdr_events_without_the_event_module_are_the_providers_error(monkeypatch: pytest.MonkeyPatch,
                                                                       tmp_path: Path) -> None:
     """A Herdr provider whose herdr_events failed to import has no event stream: its error (EVENTS_UNAVAILABLE),

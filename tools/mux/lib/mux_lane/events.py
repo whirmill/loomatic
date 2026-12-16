@@ -34,10 +34,8 @@ EventsUnavailable = EVENTS.EventsUnavailable if EVENTS is not None else _EventsU
 def provider_error(message: str, code: str | None) -> Exception:
     """The lane engine's error factory for a provider (mux_provider.ErrorFactory): an event stream's failure
     (EVENTS_UNAVAILABLE) is EventsUnavailable, every other failure a LaneError (exit 1: a LaneError's `code` is its
-    exit status; the multiplexer's code is its `mux_code`, mux_provider.code_of)."""
-    if code == EVENTS_UNAVAILABLE:
-        return EventsUnavailable(message)
-    return coded(LaneError(message), code)
+    exit status); either way the multiplexer's code is readable by mux_provider.code_of (its `mux_code`)."""
+    return coded(EventsUnavailable(message) if code == EVENTS_UNAVAILABLE else LaneError(message), code)
 
 
 class Waker:

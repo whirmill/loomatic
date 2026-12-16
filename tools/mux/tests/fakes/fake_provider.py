@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, Wakeup,
-                          pick_workspace)
+                          coded_error, pick_workspace)
 from mux_shared import Capability
 
 
@@ -111,7 +111,7 @@ class FakeProvider:
         """The pane, or the provider's error as a real provider raises it for a gone one."""
         found = self.table.get(pane)
         if found is None:
-            raise self.error(f"no fake pane {pane}", "pane_not_found")
+            raise coded_error(self.error, f"no fake pane {pane}", "pane_not_found")
         return found
 
     pane_format = "{workspace}:p{serial}"  # its pane IDs (Herdr's form; "block:{serial:02d}" stands in for Rex's)
@@ -151,7 +151,7 @@ class FakeProvider:
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
         self._call("open_pane", workspace, label)
         if workspace not in self.workspaces:
-            raise self.error(f"no fake workspace {workspace}", "workspace_not_found")
+            raise coded_error(self.error, f"no fake workspace {workspace}", "workspace_not_found")
         pane = self.add_pane(label, workspace, argv=list(argv), env=dict(env), cwd=str(cwd))
         return {"pane_id": pane, "workspace_id": workspace}
 
@@ -193,7 +193,7 @@ class FakeProvider:
         self._call("send_keys", pane, *keys)
         found = self.lane_pane(pane)
         if found is None:
-            raise self.error(f"fake send-keys failed (pane_not_found): {pane}", "pane_not_found")
+            raise coded_error(self.error, f"fake send-keys failed (pane_not_found): {pane}", "pane_not_found")
         found.keys += keys
 
     def capture(self, pane: str, lines: int | None = None) -> str:
@@ -209,7 +209,7 @@ class FakeProvider:
     def events(self, panes: list[str]) -> FakeStream:
         self._call("events", tuple(panes))
         if not self.streams:
-            raise self.error("fake events: no event stream here", EVENTS_UNAVAILABLE)
+            raise coded_error(self.error, "fake events: no event stream here", EVENTS_UNAVAILABLE)
         return FakeStream(self, panes)
 
     # outputs
@@ -340,7 +340,7 @@ class FakeProvider:
             self._pane(pane).label = name
         else:
             if workspace not in self.workspaces:
-                raise self.error(f"no fake workspace {workspace}", "workspace_not_found")
+                raise coded_error(self.error, f"no fake workspace {workspace}", "workspace_not_found")
             pane = self.add_pane(name, workspace, argv=list(argv), env=dict(env), cwd=cwd)
         return {"tab": {"tab_id": f"tab-{pane}"}, "root_pane": {"pane_id": pane}}
 
@@ -351,13 +351,13 @@ class FakeProvider:
         found.env.update(env)
         found.agent = found.agent or "idle"
         if found.agent == "blocked":
-            raise self.error(f"{name} stopped on a dialog ({found.note or 'blocked'}) (agent_not_ready)",
-                             "agent_not_ready")
+            raise coded_error(self.error, f"{name} stopped on a dialog ({found.note or 'blocked'}) (agent_not_ready)",
+                              "agent_not_ready")
 
     def close_lane(self, pane: str) -> None:
         self._call("close_lane", pane)
         if pane not in self.table:
-            raise self.error("fake pane close failed (pane_not_found)", "pane_not_found")
+            raise coded_error(self.error, "fake pane close failed (pane_not_found)", "pane_not_found")
         self.table.pop(pane)
 
     def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
@@ -370,4 +370,4 @@ class FakeProvider:
 
     def check_events(self) -> None:
         if not self.streams:
-            raise self.error("no fake event stream here", EVENTS_UNAVAILABLE)
+            raise coded_error(self.error, "no fake event stream here", EVENTS_UNAVAILABLE)
