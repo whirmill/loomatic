@@ -10,6 +10,7 @@ so a tree without it fails by assertion.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import select
 import signal
@@ -165,6 +166,162 @@ def test_the_watcher_times_out_without_a_change_and_answers_none_once_closed(tmp
     assert watch.next(0.1) is None
 
 
+@pytest.mark.parametrize("mode", MODES)
+def test_the_watcher_wakes_when_its_file_is_removed_and_again_when_it_is_recreated(tmp_path: Path, mode: str) -> None:
+    target = tmp_path / "job.json"
+    target.write_text("{}")
+    watch = watcher([target], mode)
+    try:
+        for label, change in (("unlink", target.unlink),
+                              ("recreate", lambda: target.write_text('{"v": 2}')),
+                              ("append to the recreated file", lambda: append(target, "more\n"))):
+            settle(watch)
+            woke, elapsed = wakes_on(watch, change)
+            assert woke is True, label
+            assert elapsed < WAKE_BOUND_S[mode], f"{label}: {mode} woke in {elapsed:.3f} s"
+    finally:
+        watch.close()
+
+
+def test_the_watcher_polls_when_a_parent_directory_is_missing(tmp_path: Path) -> None:
+    """A parent directory that cannot be opened makes the whole watch a stat poll (kqueue too, even after an earlier
+    directory was registered), which still sees both targets, the missing directory's once it exists."""
+    present = tmp_path / "present"
+    present.mkdir()
+    first = present / "a.json"
+    missing = tmp_path / "missing"
+    later = missing / "b.json"
+    watch = shared("FileWatcher")([first, later])  # type: ignore[operator]
+    try:
+        assert watch.mode == "poll"
+        woke, _ = wakes_on(watch, lambda: first.write_text("{}"))
+        assert woke is True
+
+        def create() -> None:
+            missing.mkdir()
+            later.write_text("{}")
+
+        settle(watch)
+        woke, _ = wakes_on(watch, create)
+        assert woke is True
+    finally:
+        watch.close()
+
+
+@pytest.mark.skipif("kqueue" not in MODES, reason="kqueue only (macOS, BSD); the faked-kqueue cases cover the release")
+def test_removing_a_watched_directory_breaks_the_kqueue_watch_for_good(tmp_path: Path) -> None:
+    directory = tmp_path / "records"
+    directory.mkdir()
+    target = directory / "job.json"
+    target.write_text("{}")
+    watch = watcher([target], "kqueue")
+    try:
+        target.unlink()
+        directory.rmdir()
+        answers: list[bool | None] = []
+        for _ in range(5):  # the file's own removal may wake it first
+            answers.append(watch.next(1.0))
+            if answers[-1] is None:
+                break
+        assert answers[-1] is None, f"a removed watched directory must break the watch: {answers}"
+        assert watch._directories == {} and watch._files == {}, "a broken watch keeps no descriptor"
+        assert watch.next(0.3) is None and watch.next(0.3) is None, "a broken watch stays broken"
+    finally:
+        watch.close()
+
+
+# The kqueue path, faked: select.kqueue as FileWatcher uses it, on any platform (Linux has none).
+
+KQ_NOTES = {f"KQ_NOTE_{name}": 1 << bit
+            for bit, name in enumerate(("DELETE", "WRITE", "EXTEND", "ATTRIB", "LINK", "RENAME", "REVOKE"))}
+
+
+class FakeEvent:
+    def __init__(self, ident: int, filter: int = 0, flags: int = 0, fflags: int = 0) -> None:
+        self.ident, self.filter, self.flags, self.fflags = ident, filter, flags, fflags
+
+
+class FakeKqueue:
+    """Records each registration; each wait answers the next scripted batch (a list of events, or an exception to
+    raise), else none. Any use once closed fails the test."""
+
+    def __init__(self, made: list[FakeKqueue]) -> None:
+        self.registered: list[int] = []
+        self.waits: list[list[FakeEvent] | BaseException] = []
+        self.closed = False
+        made.append(self)
+
+    def control(self, changes: list[FakeEvent] | None, max_events: int, timeout: float | None = None) -> list[FakeEvent]:
+        assert not self.closed, "a closed kqueue was used"
+        if changes:
+            self.registered.extend(event.ident for event in changes)
+            return []
+        answer = self.waits.pop(0) if self.waits else []
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def fake_kqueue():
+    made: list[FakeKqueue] = []
+    with mock.patch.multiple(select, create=True, kqueue=lambda: FakeKqueue(made), kevent=FakeEvent,
+                             KQ_FILTER_VNODE=-4, KQ_EV_ADD=0x1, KQ_EV_CLEAR=0x20, **KQ_NOTES):
+        yield made
+
+
+@pytest.mark.parametrize("breaks", ["kqueue error", "directory deleted", "directory revoked"])
+def test_a_broken_kqueue_watch_releases_its_descriptors_and_stays_broken(tmp_path: Path, fake_kqueue,
+                                                                         breaks: str) -> None:
+    target = tmp_path / "job.json"
+    target.write_text("{}")
+    watch = shared("FileWatcher")([target])  # type: ignore[operator]
+    try:
+        assert watch.mode == "kqueue"
+        (kq,) = fake_kqueue
+        directory_fd, file_fd = next(iter(watch._directories)), watch._files[target][0]
+        assert sorted(kq.registered) == sorted([directory_fd, file_fd])
+        gone = {"directory deleted": select.KQ_NOTE_DELETE, "directory revoked": select.KQ_NOTE_REVOKE}
+        kq.waits.append(OSError(9, "kqueue failed") if breaks == "kqueue error"
+                        else [FakeEvent(directory_fd, fflags=gone[breaks])])
+        with mock.patch.object(mux_shared.os, "close", wraps=os.close) as closed:
+            assert watch.next(1.0) is None
+            assert kq.closed, "a broken watch closes its kqueue"
+            assert {call.args[0] for call in closed.call_args_list} >= {directory_fd, file_fd}, \
+                "a broken watch closes its directory's and its file's descriptors"
+            assert watch._directories == {} and watch._files == {}
+            closed.reset_mock()
+            for _ in range(3):
+                began = time.monotonic()
+                assert watch.next(0.5) is None, "a broken watch stays broken"
+                assert time.monotonic() - began < 0.25, "a broken watch answers at once"
+            closed.assert_not_called()
+    finally:
+        watch.close()
+
+
+def test_a_missing_parent_directory_releases_what_the_kqueue_watch_opened(tmp_path: Path, fake_kqueue) -> None:
+    present = tmp_path / "present"
+    present.mkdir()
+    first = present / "a.json"
+    first.write_text("{}")
+    with mock.patch.object(mux_shared.os, "close", wraps=os.close) as closed:
+        watch = shared("FileWatcher")([first, tmp_path / "missing/b.json"])  # type: ignore[operator]
+    try:
+        (kq,) = fake_kqueue
+        assert kq.registered, "the present directory was registered before the missing one failed"
+        assert watch.mode == "poll"
+        assert kq.closed, "the abandoned kqueue is closed"
+        assert set(kq.registered) <= {call.args[0] for call in closed.call_args_list}, \
+            "every descriptor the abandoned kqueue watched is closed"
+        assert watch._directories == {} and watch._files == {}
+    finally:
+        watch.close()
+
+
 def test_mux_job_waits_through_the_shared_watcher(tmp_path: Path) -> None:
     """mux-job's StateFileWatcher is an adapter: its records, in the shared watcher's mode."""
     shared("FileWatcher")
@@ -312,6 +469,22 @@ def test_write_fully_writes_all_of_a_large_payload_to_a_pipe() -> None:
     assert bytes(received) == payload
 
 
+def test_write_fully_goes_on_after_a_short_write(tmp_path: Path) -> None:
+    """A blocking pipe on Linux takes even 1 MiB in one os.write: a write taking at most 1000 bytes at a time makes
+    the loop's continuation certain on every platform."""
+    write_fully = shared("write_fully")
+    payload = os.urandom(10_000)
+    real_write = os.write
+    path = tmp_path / "out.bin"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        with mock.patch.object(mux_shared.os, "write", side_effect=lambda to, data: real_write(to, data[:1000])) as wrote:
+            write_fully(fd, payload)  # type: ignore[operator]
+    finally:
+        os.close(fd)
+    assert path.read_bytes() == payload
+    assert wrote.call_count == 10
+
 # The SSH runner -----------------------------------------------------------------------------------------------
 
 
@@ -347,6 +520,27 @@ def test_ssh_run_names_a_machine_without_zsh(tmp_path: Path) -> None:
         assert ssh_run("me@box", ["/bin/true"], label="box", login=False).returncode == 1  # type: ignore[operator]
 
 
+def test_ssh_run_probes_for_zsh_in_the_calls_environment(tmp_path: Path) -> None:
+    ssh_run, ssh_error = shared("ssh_run"), shared("SshError")
+    body = 'for last; do :; done\ncase "$last" in "zsh -lc"*) exit 127 ;; *) exit 1 ;; esac\n'
+    env = {**os.environ, **fake_ssh(tmp_path / "bin", body)}  # only the call's environment finds this ssh
+    with mock.patch.dict(os.environ, {"PATH": str(tmp_path / "empty")}):
+        with pytest.raises(ssh_error, match="zsh is not installed on box"):  # type: ignore[arg-type]
+            ssh_run("me@box", ["lane", "status"], label="box", env=env)  # type: ignore[operator]
+
+
+def test_ssh_run_bounds_its_zsh_probe_by_the_calls_timeout(tmp_path: Path) -> None:
+    ssh_run = shared("ssh_run")
+    # The login-zsh call fails 127 at once; the probe hangs far past the call's 1 s.
+    body = 'for last; do :; done\ncase "$last" in "zsh -lc"*) exit 127 ;; *) exec sleep 20 ;; esac\n'
+    with mock.patch.dict(os.environ, fake_ssh(tmp_path / "bin", body)):
+        began = time.monotonic()
+        done = ssh_run("me@box", ["lane", "status"], label="box", timeout=1)  # type: ignore[operator]
+        elapsed = time.monotonic() - began
+    assert done.returncode == 127, "a probe that cannot finish is not taken as missing zsh"
+    assert elapsed < 10, f"the zsh probe outlived the call's timeout: {elapsed:.1f} s"
+
+
 # The asynchronous-list check and the detach ---------------------------------------------------------------------
 
 
@@ -372,3 +566,39 @@ def test_detach_remembers_the_terminal_before_it_forks_only_when_asked(remember:
          mock.patch.object(mux_shared.os, "fork", side_effect=fork), pytest.raises(Forked):
         detach(remember=remember)  # type: ignore[operator]
     assert order == (["remember", "fork"] if remember else ["fork"])
+
+
+DETACHED_FDS = r"""
+import json, os, stat, sys
+import mux_shared
+null = os.stat(os.devnull).st_rdev
+if mux_shared.detach():
+    extra = []
+    for fd in range(3, 1024):
+        try:
+            info = os.fstat(fd)
+        except OSError:
+            continue
+        if stat.S_ISCHR(info.st_mode) and info.st_rdev == null:
+            extra.append(fd)
+    scratch = sys.argv[1] + ".tmp"
+    with open(scratch, "w") as handle:
+        json.dump(extra, handle)
+    os.replace(scratch, sys.argv[1])
+    os._exit(0)
+"""
+
+
+def test_the_detached_grandchild_keeps_no_extra_dev_null_descriptor(tmp_path: Path) -> None:
+    """detach() puts /dev/null on stdio and closes the descriptor it opened for it."""
+    shared("detach")
+    found = tmp_path / "fds.json"
+    env = {"HOME": str(tmp_path), "PATH": system_path(), "PYTHONPATH": str(Path(mux_shared.__file__).parent)}
+    done = subprocess.run([sys.executable, "-B", "-c", DETACHED_FDS, str(found)], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=30, env=env)
+    assert done.returncode == 0, done.stderr
+    deadline = time.monotonic() + 10
+    while not found.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert found.exists(), "the detached grandchild never reported"
+    assert json.loads(found.read_text()) == [], "the grandchild keeps an extra /dev/null descriptor"

@@ -228,18 +228,21 @@ def ssh_argv(target: str, command: list[str], *, login: bool = True, held: bool 
 # shell: the machine's PATH and secrets.zsh come from its login zsh (issue #2).
 ZSH_MISSING_FIX = "install zsh there; on umbrelOS after every OS update: sudo apt-get install -y zsh"
 ZSH_PROBE = ["sh", "-c", "command -v zsh"]
+ZSH_PROBE_S = 30  # the probe's longest wait
 
 
-def zsh_missing(argv: list[str], code: int, timeout: float = 30) -> bool:
+def zsh_missing(argv: list[str], code: int, timeout: float = ZSH_PROBE_S,
+                env: Mapping[str, str] | None = None) -> bool:
     """Whether the ssh call `argv` (a login-zsh one: its last word the remote command) failed because zsh is not
     installed there. Only an exit 127 is checked, then with one `sh -c 'command -v zsh'` over the same ssh options
-    and target: zsh is missing when that probe ran and found none (neither 0 nor SSH's 255). A probe that cannot run
-    is not taken as missing zsh."""
+    and target, in the call's environment `env` (None: this process's), within `timeout` s: zsh is missing when that
+    probe ran and found none (neither 0 nor SSH's 255). A probe that cannot run or finish is not taken as missing
+    zsh."""
     if code != 127:
         return False
     try:
         probe = subprocess.run([*argv[:-1], shlex.join(ZSH_PROBE)], stdin=subprocess.DEVNULL, capture_output=True,
-                               text=True, timeout=timeout)
+                               text=True, timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError):
         return False
     return probe.returncode not in (0, 255) and not probe.stdout.strip()
@@ -262,7 +265,8 @@ def ssh_run(target: str, command: list[str], *, label: str | None = None, login:
 
     SshError, naming the machine (`label`, else `target`), when ssh cannot start, when the call outlives `timeout`
     (None: no bound; the call is killed), or when a login-zsh call failed because zsh is missing there (zsh_missing,
-    zsh_missing_message). `run` goes to subprocess.run (stdin, capture_output, text, input, env...)."""
+    zsh_missing_message; its probe runs in the call's `env`, within `timeout` and at most ZSH_PROBE_S). `run` goes to
+    subprocess.run (stdin, capture_output, text, input, env...)."""
     name = label or target
     argv = ssh_argv(target, command, login=login, held=held)
     try:
@@ -271,7 +275,8 @@ def ssh_run(target: str, command: list[str], *, label: str | None = None, login:
         raise SshError(f"ssh to {name} did not finish within {timeout:g} s") from None
     except OSError as error:
         raise SshError(f"ssh to {name} failed: {error}") from None
-    if login and zsh_missing(argv, done.returncode):
+    probe_timeout = ZSH_PROBE_S if timeout is None else min(timeout, ZSH_PROBE_S)
+    if login and zsh_missing(argv, done.returncode, probe_timeout, run.get("env")):
         raise SshError(zsh_missing_message(name, target))
     return done
 
@@ -642,6 +647,8 @@ def detach(*, remember: bool = False) -> bool:
     null = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(null, fd)
+    if null > 2:
+        os.close(null)
     return True
 
 
@@ -749,8 +756,9 @@ class FileWatcher:
     every WATCH_POLL_S, a change of its device, inode, mtime or size being a wake.
 
     next(timeout) is True on a change, False when `timeout` s passed without one, None when the watch broke (a
-    watched directory removed, the kqueue failed): the caller falls back to its own poll. close() releases the
-    descriptors; a closed watcher answers None."""
+    watched directory removed, the kqueue failed): it releases its descriptors then and stays broken, answering None
+    from then on, and the caller falls back to its own poll. close() releases the descriptors; a closed watcher
+    answers None."""
 
     DIRECTORY_FLAGS = ("WRITE", "RENAME", "ATTRIB", "EXTEND", "LINK", "DELETE", "REVOKE")
     FILE_FLAGS = ("WRITE", "EXTEND", "ATTRIB", "RENAME", "LINK", "DELETE", "REVOKE")
@@ -862,6 +870,7 @@ class FileWatcher:
             try:
                 events = self._kq.control(None, WATCH_BATCH, max(0.0, deadline - time.monotonic()))
             except OSError:
+                self._release()
                 return None
             if not events:
                 return False
@@ -870,6 +879,7 @@ class FileWatcher:
             for event in events:
                 if event.ident in self._directories:
                     if event.fflags & gone:
+                        self._release()
                         return None
                 else:
                     touched = True
