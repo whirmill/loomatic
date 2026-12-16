@@ -15,8 +15,8 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
    `--components` adds them.
 2. Installs missing dependencies through Homebrew: the minimal defaults (`git`, `zsh`, `herdr`) and what the
-   harnesses bring (the `agent-search`, `agent-shell` and `agent-checks` tools; `yamllint` is an exact uv tool
-   pin, never Homebrew). The `nvim` component adds, from the package lists (`brew bundle` with
+   harnesses bring (the `agent-shell` component's toolbelt: `brew bundle` with `installer/Brewfile`, and
+   `yamllint`, an exact pin in `installer/uv-tools.toml`, never Homebrew). The `nvim` component adds, from the package lists (`brew bundle` with
    `installer/Brewfile.optional`), Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), `make`, archive
    tools, `curl`, the language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
    lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned

@@ -69,9 +69,10 @@ whole shared skill (`[optional.<skill>]` in `skills/selection.toml`), installed 
 the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `browser-debug`; Posting:
 `api-probes`). No contract or always-installed skill mentions an optional tool or says "if installed".
 
-Every harness component installs the same toolbelt, in three groups defined in `installer/manifest.toml`:
-`agent-search` (ripgrep, fd, jq, fzf, gh), `agent-shell` (uv, yq, shellcheck, shfmt, actionlint, ast-grep,
-glab) and `agent-checks` (timeout, yamllint: the implementation skill's focused checks). The default
+Every harness component installs the same toolbelt: it implies the `agent-shell` component (`implies` in
+`installer/manifest.toml`), whose package lists carry the search tools (ripgrep, fd, jq, fzf, gh), the shell tools
+(uv, yq, shellcheck, shfmt, actionlint, ast-grep, glab) and the implementation skill's focused checks (timeout,
+yamllint), the former `agent-search`, `agent-shell` and `agent-checks` groups. The default
 dependencies stay minimal (git, zsh; the default herdr component brings the Herdr TUI, and on Linux the rex
 component the Rex server, from the package lists): tools for people alone are opt-in (the `nvim`
 and `toolkit` components, the `full` alias).
@@ -99,13 +100,14 @@ work instead of for scrolling.
 - `installer/lib/loomatic_installer/skill_selection.py`: an `[optional.<skill>]` skill installs only where its component is installed
   (`installer/tests/test_skill_selection.py`); `tests/repo/test_skill_sizes.py` keeps every harness under its description
   budget with every optional skill installed.
-- `installer/lib/loomatic_installer/bootstrap_app/selection.py` (`component_dependencies`): the claude, codex, pi and antigravity
-  components pull the toolbelt groups; `installer/tests/test_claude_bootstrap.py`,
+- `installer/lib/loomatic_installer/bootstrap_app/selection.py` (`implied_components`): the claude, codex, pi and
+  antigravity components imply the `agent-shell` component; `installer/tests/test_package_lists.py` holds its
+  package lists and installs them with a harness, and `installer/tests/test_claude_bootstrap.py`,
   `installer/tests/test_minimal_defaults_bootstrap.py`, `installer/tests/test_antigravity_bootstrap.py` and
-  `installer/tests/test_pi_bootstrap.py` check it.
-- `installer/checks/check_agent_shell_tools.py`: an offline smoke of every `agent-search` and `agent-shell` tool on
-  fixtures, with version floors from the manifest.
-- `installer/tests/test_minimal_defaults_bootstrap.py`: the minimal defaults, `agent-checks`, the opt-in `nvim` and
+  `installer/tests/test_pi_bootstrap.py` check the implication.
+- `installer/checks/check_agent_shell_tools.py`: an offline smoke of every toolbelt tool on fixtures, with its own
+  version floors (the Linux mise pins sit at them).
+- `installer/tests/test_minimal_defaults_bootstrap.py`: the minimal defaults, the implied `agent-shell`, the opt-in `nvim` and
   `ssh` components (kept where a home has them), the `full` alias and the `toolkit` component its former
   names select ([retired.dependencies]; `installer/tests/test_package_lists.py` holds its packages).
 - `dotfiles/codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
