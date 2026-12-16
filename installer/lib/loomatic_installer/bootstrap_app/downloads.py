@@ -11,9 +11,6 @@ from typing import Any
 
 import bootstrap_downloads  # called through the module: one patch point for tests
 from runner import BootstrapError
-from bootstrap_sync import atomic_write_bytes
-
-from .core import expand_user_path
 
 # A staged install's temporary sibling: `.<final name>.bootstrap-staging-<random>`, a name nothing else uses.
 STAGING_INFIX = ".bootstrap-staging-"
@@ -95,17 +92,6 @@ class DownloadsMixin:
             temporary.unlink()
         temporary.symlink_to(source)
         os.replace(temporary, target)
-
-    def install_downloaded_file(self, *, url: str, target_path: str) -> None:
-        target = expand_user_path(target_path, self.home)
-        if target.exists():
-            self.runner.log(f"Verified download already present at {target}")
-            return
-        self.ensure_directory(target.parent)
-        self.runner.log(f"Downloading verified file from {url} to {target}")
-        if self.runner.dry_run:
-            return
-        atomic_write_bytes(target, bootstrap_downloads.fetch(url, sha256=self.manifest_digest_for_url(url)), mode=0o644)
 
     def validate_archive_member_path(self, name: str) -> None:
         member_path = Path(name)

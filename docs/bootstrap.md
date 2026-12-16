@@ -1054,10 +1054,10 @@ harness implies), with row 83 (semgrep). Until each other 8a pull request moves 
 (codex-cli, claude-code, antigravity-cli), moved too, and so did Node with its consumers, rows 18, 19 and 37 (Pi with the
 `pi` component, playwright-cli with `browser-debug`, both on mise's `node`, which replaced nvm, F7). Stage 8d (D7)
 retired the installer code no dependency used any more: the `download-binary`, `package-list` and `npm-global` methods
-and the pins report's PyPI lookup and cutoff column. The manifest's five remaining dependencies keep theirs until their
+and the pins report's PyPI lookup and cutoff column. The manifest's four remaining dependencies keep theirs until their
 rows move: git and zsh (rows 20 and 21) the package-manager steps (with `sudo` on Linux, deferred as pending in an
-unattended run), antigen (row 38) the verified `download-file`, rex-app (row 41) the `brew-cask` step and Worktrunk
-(row 64) the verified `archive-release` and the pins report. This section
+unattended run), rex-app (row 41) the `brew-cask` step and Worktrunk (row 64) the verified `archive-release` and the
+pins report. Antigen (row 38) became the manual step F5 names in stage 8f, and the `download-file` method left with it. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's

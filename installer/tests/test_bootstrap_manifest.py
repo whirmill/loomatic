@@ -171,26 +171,6 @@ class BootstrapManifestTests(unittest.TestCase):
         ensure(validate_manifest(floating), "floating URL was accepted")
         ensure(validate_manifest(mapped), "incomplete digest map was accepted")
 
-    def test_rejects_a_script_download_without_immutable_revision(self) -> None:
-        # A download-file installer (antigen's) names the commit it downloads from; nvm's install script, the other
-        # such installer, retired with nvm (#171, F7).
-        payload = {
-            "dependencies": {
-                "antigen": {
-                    "installers": {
-                        "default": {**installer(
-                            "download-file",
-                            "https://raw.githubusercontent.com/zsh-users/antigen/0123456789abcdef0123456789abcdef01234567/antigen.zsh",
-                            "a" * 64,
-                        ), "target": "~/.antigen/antigen.zsh"}
-                    }
-                }
-            }
-        }
-        ensure(validate_manifest(payload), "a script download without immutable revision was accepted")
-        payload["dependencies"]["antigen"]["installers"]["default"]["revision"] = "0123456789abcdef0123456789abcdef01234567"
-        ensure(not validate_manifest(payload), "a script download with its immutable revision was refused")
-
     def test_selector_aliases_expand_in_order_without_duplicates(self) -> None:
         manifest = {
             "defaults": {"dependencies": {"default": ["one"]}},

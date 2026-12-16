@@ -196,24 +196,6 @@ class BootstrapDownloadSafetyTests(unittest.TestCase):
                                                 ignore_detected_command=True)
             ensure(not (home / ".local/share/tool/escape").exists(), "an escaping binary path was written")
 
-    def test_downloaded_files_are_replaced_atomically(self) -> None:
-        # The downloaded-binary half retired with the download-binary method, which no dependency uses (#171, 8d).
-        with tempfile.TemporaryDirectory() as raw_home, contextlib.redirect_stdout(io.StringIO()):
-            home = Path(raw_home).resolve()
-            app = quiet_app(home)
-            target = home / "data/file.txt"
-            with patch("bootstrap_downloads.fetch", return_value=b"data"), \
-                    patch("bootstrap_sync.os.replace", side_effect=OSError("disk full")):
-                try:
-                    app.install_downloaded_file(url="https://example.invalid/file", target_path=str(target))
-                except OSError:
-                    pass
-            ensure(list(target.parent.iterdir()) == [], "a failed file download left a partial file")
-            with patch("bootstrap_downloads.fetch", return_value=b"data"):
-                app.install_downloaded_file(url="https://example.invalid/file", target_path=str(target))
-            ensure(target.read_bytes() == b"data" and stat.S_IMODE(target.stat().st_mode) == 0o644,
-                   "the downloaded file was not written with mode 0644")
-
 
 if __name__ == "__main__":
     unittest.main()
