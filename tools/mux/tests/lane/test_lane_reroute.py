@@ -14,6 +14,7 @@ provider or user state is touched.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -145,7 +146,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn(f"QUOTA: {AGY_KEY} reports Antigravity individual quota", failed.stdout, failed.stderr)
         # The failed outcome names the exact command.
         self.assertIn(f"Recovery, never automatic: lane reroute {name} (it closes {name}, runs lane start {name} "
-                      f"--role review --cwd {self.cwd} walking the chain from route 2 on, and resends its existing "
+                      f"--role review --cwd {self.cwd.resolve()} walking the chain from route 2 on, and resends its existing "
                       "brief (", failed.stdout)
 
     def test_reroute_closes_restarts_on_the_next_route_and_resends_the_brief(self) -> None:
@@ -159,7 +160,8 @@ class RerouteHerdrTests(LifecycleTestCase):
                       f"gemini-4-neon-high (lane reroute: rev-r failed on route 1: {AGY_KEY}: ⚠ Individual quota "
                       "reached.", done.stdout)
         record = self.lane_record("rev-r")
-        self.assertEqual((record["kind"], record["route"]["index"], record["cwd"]), ("codex", 2, str(self.cwd)))
+        self.assertEqual((record["kind"], record["route"]["index"], os.path.realpath(record["cwd"])),
+                         ("codex", 2, os.path.realpath(self.cwd)))  # the same directory (/private/var on macOS)
         self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
                          (before["brief"], before["brief_result"], True))
         prompt = self.calls_of("agent prompt rev-r")[-1]
