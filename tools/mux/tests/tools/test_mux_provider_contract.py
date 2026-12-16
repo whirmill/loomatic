@@ -302,6 +302,28 @@ def test_open_pane_is_each_providers_own_window_or_tab(harness: Harness, monkeyp
     assert (ids["workspace_id"], ids["tab_id"]) == ("w1", harness.load()["panes"][pane]["tab_id"])
 
 
+def test_open_workspace_is_each_providers_own_session_or_workspace(harness: Harness) -> None:
+    """Rex: one `rex new` whose first window is the pane's (no idle shell window, no --keep-open: the runner keeps
+    the window by exec'ing a login shell). Herdr: `workspace create` (no focus), the pane's tab, then the workspace's
+    idle shell pane closed."""
+    argv = [sys.executable, "-c", PROGRAM]
+    ids = harness.provider.open_workspace("services", "svc-probe", harness.base, argv, {"MARK": "spaced"})
+    calls = harness.calls()
+    if harness.name == "rex":
+        assert [row for row in calls if row[:1] == ["new"]] == [
+            ["new", "services", "--window", "svc-probe", "-c", str(harness.base), "--interactive", "--json", "--env",
+             "MARK=spaced", "--", *argv]]
+        assert [row for row in calls if row[:2] == ["window", "new"]] == []
+        return
+    [made] = [row for row in calls if row[:2] == ["workspace", "create"]]
+    assert made == ["workspace", "create", "--label", "services", "--cwd", str(harness.base), "--no-focus"]
+    workspace = ids["workspace_id"]
+    created = [row for row in calls if row[:2] == ["tab", "create"]]
+    assert created and created[0][:4] == ["tab", "create", "--workspace", workspace]
+    closed = [row[2] for row in calls if row[:2] == ["pane", "close"]]
+    assert len(closed) == 1 and closed[0] != harness.pane_of(ids)  # the idle shell, not the pane
+
+
 @pytest.mark.parametrize("refusal", ["refuse_run", "no_pid"])
 def test_a_herdr_pane_that_cannot_run_its_command_is_closed_and_refused(herdr: Harness, refusal: str) -> None:
     """A `pane run` Herdr refuses, or a pane whose shell Herdr cannot name (no shell PID: nothing could ever prove the

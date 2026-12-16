@@ -11,6 +11,8 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+import bytecode_snapshot
 from fake_mux_fixtures import mux_launchers
 from gate_python import system_path
 
@@ -406,6 +408,20 @@ class MuxLaunchersTest(unittest.TestCase):
             self.assertIn(why, done.stderr)
             self.assertNotIn("Herdr pane", done.stderr)
         self.assertFalse(any((ROOT / "tools/mux/lib/mux_lane").rglob("__pycache__")), "lane must not write bytecode")
+
+    def test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode(self) -> None:
+        """mux-service with MUX_BACKEND=rex runs the Rex entry (mux_rex/service.py: list with no record asks Rex
+        nothing); neither it nor the mux_rex package it imports leaves bytecode in the repository (moved from
+        test_mux_rex_service's launcher case and test_mux_rex_layout's bytecode case, #211; the installer's
+        CheckoutBytecodeTests runs this guard over a planted cache)."""
+        before = {path: bytecode_snapshot.snapshot(path) for path in (LIB, LIB / "mux_rex")}
+        done = self.run_tool("mux-service", "list", MUX_BACKEND="rex", XDG_STATE_HOME=str(self.tmp / "state"))
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        done = self.run_tool("mux-service", "--help", MUX_BACKEND="rex")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Rex backend of mux-service", done.stdout)
+        for path, snapshot in before.items():
+            self.assertEqual(bytecode_snapshot.written(snapshot, path), [], f"bytecode written in {path}")
 
     def test_rex_module_plugs_in(self) -> None:
         tree = self.tmp / "tree"
