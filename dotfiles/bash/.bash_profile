@@ -8,12 +8,12 @@ if [ -f "$HOME/.profile" ]; then
 	. "$HOME/.profile"
 fi
 # Interactive login shells only: `ssh HOST COMMAND` and servers started over SSH stay bash. The zsh-bin copy in
-# ~/.local/bin first, else zsh on PATH; one that fails to start leaves bash as it is. `ssh -t HOST bash --noprofile`
-# skips this file.
+# ~/.local/bin first, else the zsh file on PATH (type -P: never a function or alias ~/.profile defined), each an
+# executable regular file; one that fails to start leaves bash as it is. `ssh -t HOST bash --noprofile` skips this file.
 case $- in
 *i*)
-	for loomatic_zsh in "$HOME/.local/bin/zsh" "$(command -v zsh 2>/dev/null)"; do
-		if [ -n "$loomatic_zsh" ] && [ -x "$loomatic_zsh" ] && "$loomatic_zsh" -fc 'exit 0' >/dev/null 2>&1; then
+	for loomatic_zsh in "$HOME/.local/bin/zsh" "$(type -P zsh)"; do
+		if [ -n "$loomatic_zsh" ] && [ -f "$loomatic_zsh" ] && [ -x "$loomatic_zsh" ] && "$loomatic_zsh" -fc 'exit 0' >/dev/null 2>&1; then
 			export SHELL="$loomatic_zsh"
 			exec "$loomatic_zsh" -l
 		fi

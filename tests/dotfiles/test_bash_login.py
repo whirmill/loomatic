@@ -86,6 +86,20 @@ class BashLoginTests(unittest.TestCase):
         self.assertIn("still bash", done.stdout)
         self.assertEqual(self.started(), "")
 
+    def test_a_zsh_function_or_alias_from_the_profile_never_stands_for_the_zsh_on_path(self) -> None:
+        # ~/.profile may define zsh as a function or alias (and ~/.local/bin/zsh may be a directory): only an executable
+        # file is started, the one on PATH, by its absolute path.
+        for definition in ("zsh() { echo zsh-function; }", "alias zsh='echo zsh-alias'"):
+            with self.subTest(definition=definition):
+                (self.home / ".profile").write_text(f'echo "profile read"\n{definition}\n')
+                (self.home / ".local/bin/zsh").mkdir(parents=True, exist_ok=True)
+                on_path = self.fake_zsh(self.path_bin, "path")
+                done = self.login("-i")
+                self.assertNotIn("still bash", done.stdout)
+                self.assertNotIn("zsh-", done.stdout)
+                self.assertEqual(self.started(), f"path -l SHELL={on_path}\n")
+                (self.home / "zsh-started").unlink()
+
     def test_no_zsh_stays_bash(self) -> None:
         done = self.login("-i")
         self.assertIn("profile read", done.stdout)
