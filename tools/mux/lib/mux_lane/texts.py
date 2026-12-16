@@ -40,6 +40,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
                     [--service RULE]... [--forge TEXT] [--result PATH]
   lane prune  [--days N] [--dry-run] [--json]
   lane quota  [list [--json] | mark ROLE|KEY [--hours N|--until TIME|--until-cleared] | clear [ROLE|KEY]]
+  lane remote (pause [REASON] | resume | status [--json])
   lane whoami
   lane help   [<topic>]
 
@@ -420,6 +421,18 @@ would (cutoff LANE_PRUNE_DAYS, at least 1 day, else skipped); start and
 close only read the opt-out and a stamp, never scan. It logs one line per run
 (removed, with sizes; kept, by state) to <state dir>/.auto-prune/log; legacy
 directories stay listed only. LANE_AUTO_PRUNE=0 turns it off.""",
+    "remote": """`remote pause [REASON]` stops any new remote lane from being allocated from or to
+this machine while the machines are synced for a protocol change (a cutover): a
+marker in the lane state directory (.remote-pause/pause.json) with the reason, who
+paused (this machine and the coordinator pane or lane) and the time. While it
+holds, `start --machine M` here is refused before any SSH, and a start another
+machine forwards here is refused here before any login, worktree or pane. Commands
+on lanes that already exist (read, result, send, wait, watch, close, status) are
+never refused, so the remote lanes can be drained; local starts are not refused
+either. A pause has no expiry: it holds until `remote resume` lifts it. `status`
+shows a one-line note while it holds; `remote status [--json]` prints it. Pause
+and resume are refused inside a worker lane, as start is. Pause on every
+coordinator machine before a cutover (docs/orchestration-machines.md).""",
     "whoami": """`whoami` prints your own pane: the one whose agent session is yours
 (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID.""",
 }

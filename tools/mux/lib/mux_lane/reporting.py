@@ -157,11 +157,20 @@ def status(args: argparse.Namespace) -> int:
                              if record.get("pane_id") and not record.get("machine")}
         found, forwarded_warnings = status_rows(coordinators)
         rows += found
+    # This machine's remote pause (pausing.py), once: never in a status another machine forwarded here (its rows).
+    note = None
+    if ctx.FORWARDED is None:
+        from .pausing import status_note
+        note = status_note()
     if args.json:
         print(json.dumps(rows, indent=2))
         for warning in forwarded_warnings:
             print(f"warning: {warning}", file=sys.stderr)
+        if note:
+            print(note, file=sys.stderr)  # stdout stays the rows' JSON
         return 0
+    if note:
+        print(note)
     if not rows:
         print("no lanes recorded" + ("" if args.all or not own else f" for pane {own['pane_id']} (--all: every lane)"))
     for row in rows:

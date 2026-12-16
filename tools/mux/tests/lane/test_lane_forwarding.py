@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -402,6 +403,145 @@ class ForwardedWriterTests(ForwardTestCase):
         recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}.lane").exists()]
         self.assertEqual(len(recorded), 1, recorded)
         self.assertEqual(json.loads((self.peer / f"{recorded[0]}.lane").read_text())["cwd"], str(self.tree))
+
+
+class RemotePauseTests(ForwardTestCase):
+    """`lane remote pause|resume|status` (pausing.py): while a machine's pause holds, a remote start from it is refused
+    before any SSH, and one forwarded to it is refused there before anything is made; commands on lanes that exist
+    and local starts are not refused; status shows it; only resume lifts it."""
+
+    def pause(self, *reason: str, peer: bool = False, **env: str) -> subprocess.CompletedProcess[str]:
+        if peer:  # box2's own state: the fake ssh runs box2's lane on FAKE_PEER_STATE
+            env = {"XDG_STATE_HOME": str(self.peer.parent), "LANE_MACHINE_LABEL": "box2", **env}
+        paused = self.run_tool("remote", "pause", *reason, **env)
+        self.assertEqual(paused.returncode, 0, paused.stdout + paused.stderr)
+        return paused
+
+    def refused_start(self, lane: str = "fix-x") -> subprocess.CompletedProcess[str]:
+        refused = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertNotIn("Traceback", refused.stderr)
+        self.assertFalse((self.lanes / f"{lane}.forward").exists())
+        self.assertFalse((self.peer / f"{lane}.lane").exists())
+        return refused
+
+    def test_a_pause_here_refuses_a_start_there_before_any_ssh_until_resumed(self) -> None:
+        self.pause("cutover", "to interface 2")
+        marker = json.loads((self.lanes / ".remote-pause/pause.json").read_text())
+        self.assertEqual({key: marker[key] for key in ("reason", "machine", "pane", "lane")},
+                         {"reason": "cutover to interface 2", "machine": "mac", "pane": "w9:p1", "lane": None})
+        self.assertTrue(marker["time"])
+        refused = self.refused_start()
+        self.assertIn("remote starts paused since", refused.stderr)
+        self.assertIn("by pane w9:p1 on mac: cutover to interface 2", refused.stderr)
+        self.assertIn("A pause has no expiry: it lasts until `lane remote resume`", refused.stderr)
+        self.assertEqual(self.ssh_argvs(), [])  # nothing crossed SSH
+        self.assertEqual(self.peer_calls(), [])
+        # Still paused on a later try (no expiry), then lifted by resume alone.
+        self.refused_start()
+        resumed = self.run_tool("remote", "resume")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("resumed: remote starts paused", resumed.stdout)
+        self.assertFalse((self.lanes / ".remote-pause/pause.json").exists())
+        self.start()
+        self.assertTrue((self.lanes / "fix-x.forward").exists())
+
+    def test_a_pause_on_the_target_refuses_a_forwarded_start_there_before_anything_is_made(self) -> None:
+        self.pause("syncing box2", peer=True)
+        self.assertFalse((self.lanes / ".remote-pause").exists())  # box2's pause, not this machine's
+        refused = self.refused_start()
+        self.assertEqual(len(self.ssh_argvs()), 1)  # forwarded, then refused there
+        self.assertIn("this machine has remote starts paused since", refused.stderr)
+        self.assertIn("by pane w9:p1 on box2: syncing box2", refused.stderr)
+        self.assertIn("a start forwarded from mac is refused before anything is made", refused.stderr)
+        self.assertIn("no expiry", refused.stderr)
+        # No login check, workspace, worktree or pane there: not one call on box2.
+        self.assertEqual(self.peer_calls(), [])
+        # A Pi start, whose login check logs where it ran: none there.
+        pi = self.run_tool("start", "fix-p", "--kind", "pi", "--model", "google-ai-ultra/gemini-4-neon", "--cwd",
+                           str(self.worktree), "--machine", "box2")
+        self.assertEqual(pi.returncode, 1, pi.stdout + pi.stderr)
+        self.assertIn("this machine has remote starts paused", pi.stderr)
+        logged = (self.base / "pi.log").read_text() if (self.base / "pi.log").exists() else ""
+        self.assertNotIn("box2: pi", logged)
+        self.assertEqual(self.peer_calls(), [])
+        resumed = self.run_tool("remote", "resume", XDG_STATE_HOME=str(self.peer.parent))
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.start()
+        # Resumed, the same Pi start runs its login check there.
+        pi = self.run_tool("start", "fix-p", "--kind", "pi", "--model", "google-ai-ultra/gemini-4-neon", "--cwd",
+                           str(self.worktree), "--machine", "box2", "--share-cwd")
+        self.assertEqual(pi.returncode, 0, pi.stdout + pi.stderr)
+        self.assertIn("box2: pi", (self.base / "pi.log").read_text())
+
+    def test_a_pause_never_refuses_a_lane_that_exists_or_a_local_start(self) -> None:
+        self.start()
+        self.pause("draining")
+        self.pause("draining", peer=True)
+        result = self.base / "result.md"
+        result.write_text("done\nRESULT: done\n")
+        for args in (("read", "fix-x"), ("result", "fix-x", "--file", str(result)), ("send", "fix-x", "go", "--no-wait"),
+                     ("wait", "fix-x", "--foreground", "--timeout-min", "0.05"), ("status",)):
+            done = self.run_tool(*args)
+            self.assertNotIn("Traceback", done.stderr, args)
+            self.assertNotIn("is refused", done.stdout + done.stderr, args)
+            self.assertEqual(done.returncode, 0, (args, done.stdout + done.stderr))
+        local = self.run_tool("start", "local-x", "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd")
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        self.assertTrue((self.lanes / "local-x.lane").exists())
+        closed = self.run_tool("close", "fix-x", "local-x", "--force")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "local-x.lane").exists())
+        self.assertTrue((self.lanes / ".remote-pause/pause.json").exists())  # still paused
+
+    def test_status_shows_the_pause_while_it_holds(self) -> None:
+        before = self.run_tool("status")
+        self.assertNotIn("remote starts paused", before.stdout + before.stderr)
+        self.pause("cutover")
+        shown = self.run_tool("status")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        notes = [line for line in shown.stdout.splitlines() if "remote starts paused" in line]
+        self.assertEqual(len(notes), 1, shown.stdout)
+        self.assertTrue(notes[0].startswith("note: remote starts paused since "), notes[0])
+        self.assertIn("by pane w9:p1 on mac: cutover; no expiry: `lane remote resume` lifts it", notes[0])
+        listed = self.run_tool("status", "--json")
+        self.assertEqual(json.loads(listed.stdout), [])  # stdout stays the rows' JSON
+        self.assertIn("note: remote starts paused", listed.stderr)
+        own = self.run_tool("remote", "status", "--json")
+        self.assertEqual(json.loads(own.stdout)["reason"], "cutover")
+        self.assertEqual(self.run_tool("remote", "resume").returncode, 0)
+        after = self.run_tool("status")
+        self.assertNotIn("remote starts paused", after.stdout + after.stderr)
+        self.assertIsNone(json.loads(self.run_tool("remote", "status", "--json").stdout))
+
+    def test_a_worker_lane_cannot_pause_or_resume(self) -> None:
+        for op in ("pause", "resume"):
+            refused = self.run_tool("remote", op, LOOMATIC_LANE="worker-x")
+            self.assertEqual(refused.returncode, 1, (op, refused.stdout + refused.stderr))
+            self.assertIn("refused inside lane worker-x", refused.stderr, op)
+        self.assertFalse((self.lanes / ".remote-pause").exists())
+
+    def test_an_unreadable_marker_is_a_pause(self) -> None:
+        (self.lanes / ".remote-pause").mkdir(parents=True)
+        (self.lanes / ".remote-pause/pause.json").write_text("{not json")
+        refused = self.refused_start()
+        self.assertIn("an unreadable pause marker", refused.stderr)
+        self.assertEqual(self.ssh_argvs(), [])
+
+    def test_prune_never_removes_the_marker(self) -> None:
+        self.pause("long cutover")
+        marker = self.lanes / ".remote-pause/pause.json"
+        os.utime(marker, (0, 0))
+        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}):
+            sys.path.insert(0, str(LIB))
+            try:
+                from mux_lane import state
+                state.prune_state(days=0)
+            finally:
+                sys.path.remove(str(LIB))
+        self.assertTrue(marker.exists())
+        self.refused_start()
 
 
 class ForwardedPointerTests(ForwardTestCase):

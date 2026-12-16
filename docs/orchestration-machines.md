@@ -105,7 +105,27 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   owned there, records live there, the waits use that server's events, `start` defaults to the project workspace there.
   Exit and closed-pane notifications show on that machine's server and name `restart <name> --machine <label>`.
 
-## Cutover from mirrored lanes
+## Cutover
+
+A protocol change (a new forwarding interface, a changed record) reaches every machine at once, so no new remote lane
+may be allocated while the machines are synced:
+
+1. `lane remote pause "<reason>"` on every coordinator machine (each one that starts or receives remote lanes). It
+   writes a marker in that machine's lane state directory (`.remote-pause/pause.json`: the reason, who paused, the
+   machine and the coordinator pane or lane, and the time). While it holds, `lane start --machine M` there is refused
+   before any SSH, and a start another machine forwards there is refused there before any login, worktree or pane.
+   A pause has no expiry; `lane status` shows a one-line note while it holds, `lane remote status [--json]` prints it.
+2. Drain or close the remote lanes: commands on lanes that already exist (`read`, `result`, `send`, `wait`, `watch`,
+   `close`, `status`) are never refused, nor are local starts.
+3. Sync every machine (`python3 installer/sync.py install --yes --skip-dependency-install`, or the post-merge
+   `forge_task.py finish` runs on every saved Rex host and Herdr machine).
+4. Run the cutover test: the change's own live check across the machines.
+5. `lane remote resume` on every machine you paused.
+
+`lane remote` was the retired wire command of mirrored lanes (protocol 6): a call of it always names one of its own
+ops and `--protocol` (none of them pause, resume or status), so it is still answered with protocol 7.
+
+### From mirrored lanes
 
 Before #220 a remote lane's start record stayed on the coordinator (naming the machine) and the lane's machine kept a
 mirror (`<lane>.mirror`). Close such lanes before syncing. A start record from before (it names a `machine`) is no

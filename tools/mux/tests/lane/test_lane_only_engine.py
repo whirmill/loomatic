@@ -270,6 +270,29 @@ def test_a_retired_remote_call_is_told_to_sync() -> None:
         assert not (home / ".local/state/lane").exists() or not any((home / ".local/state/lane").iterdir())
 
 
+def test_remote_pause_resume_and_status_are_never_taken_for_the_retired_protocol() -> None:
+    """`lane remote pause|resume|status` (pausing.py) share the retired command's name: without `--protocol` they run,
+    while a retired call (one of its ops, or `--protocol`) is still answered with protocol 7."""
+    with tempfile.TemporaryDirectory() as raw:
+        home = Path(raw).resolve() / "home"
+        home.mkdir()
+        env = {**clean_env(home), "MUX_BACKEND": "herdr"}
+
+        def lane(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(LANE), "remote", *args], env=env, capture_output=True, text=True, timeout=30)
+
+        assert lane("status", "--json").stdout.strip() == "null"
+        paused = lane("pause", "cutover")
+        assert paused.returncode == 0, paused.stderr
+        assert json.loads(lane("status", "--json").stdout)["reason"] == "cutover"
+        for retired in (("status", "--protocol", "6"), ("status-batch", "--protocol", "6"), ("version",)):
+            assert parse_single_json_line(lane(*retired)) == {"error": "protocol", "protocol": 7}, retired
+        assert lane("resume").returncode == 0
+        assert lane("status", "--json").stdout.strip() == "null"
+        wrong = lane("pase")
+        assert wrong.returncode == 2 and "invalid choice: 'pase'" in wrong.stderr, wrong.stderr
+
+
 # ---------------------------------------------------------------------------
 # C. Mux-only machine (Rex) and Herdr without herdr-lane
 # ---------------------------------------------------------------------------

@@ -774,7 +774,9 @@ begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex w
 brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `LANE_<X>` settings
 (`mux_lane/texts.py`; `tool_words` only names the launcher's multiplexer). State lives in
 `${XDG_STATE_HOME:-~/.local/state}/lane/`, and a lane on another machine is reached by forwarding its commands to
-that machine's `lane` ([lanes on other machines](orchestration-machines.md#how-it-works)).
+that machine's `lane` ([lanes on other machines](orchestration-machines.md#how-it-works)). `lane remote pause
+[REASON]` stops new remote starts from and to a machine for a cutover until `lane remote resume`, on both backends;
+lanes that exist and local starts are never refused ([cutover](orchestration-machines.md#cutover)).
 
 - **The record decides.** A lane's start record names its backend (`"backend": "rex"`; a record
   without one is a Herdr lane). Every command on an existing lane goes through that backend, whichever

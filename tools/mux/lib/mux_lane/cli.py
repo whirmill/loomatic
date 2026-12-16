@@ -26,9 +26,20 @@ NEEDS_LAUNCHER_BACKEND = ("start", "whoami")
 # The remote protocol number a retired `lane remote` answers with: above the last one (6), so a coordinator that still
 # speaks it names its own machine as the one to sync.
 RETIRED_PROTOCOL = 7
+# The ops of that protocol (the last one, 6), none of them pause, resume or status (`lane remote`, pausing.py).
+RETIRED_REMOTE_OPS = frozenset({"version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
+                                "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put",
+                                "worktree", "job", "poll", "lanes", "status-batch", "session"})
 # Removed in #138, refused for one release with a pointer to what replaces them (not parser commands: `--help` omits them).
 REMOVED_COMMANDS = {"inventory": "prune --dry-run", "suspend": "start --resume SESSION",
                     "resume": "start --resume SESSION", "ack": "result LANE"}
+
+
+def retired_remote(rest: list[str]) -> bool:
+    """Whether `remote <rest>` is a call of the retired remote protocol: every one named `--protocol` and one of its
+    own ops (RETIRED_REMOTE_OPS: never pause, resume or status). Anything else is `remote pause|resume|status`
+    (pausing.py), whose parser answers a wrong one with its usage."""
+    return "--protocol" in rest or (bool(rest) and rest[0] in RETIRED_REMOTE_OPS)
 
 
 class CommandParsers:
@@ -196,9 +207,10 @@ def build_parser() -> argparse.ArgumentParser:
     # Internal: a command another machine forwards here (forwarding.py, forwarded.py), its envelope on stdin.
     inner = commands.add_parser("forwarded")
     inner.add_argument("--interface", type=int, required=True)
-    # Retired (#220): the remote protocol of mirrored lanes. A coordinator that still speaks it is told to sync.
-    retired = commands.add_parser("remote")
-    retired.add_argument("rest", nargs=argparse.REMAINDER)
+    # `remote pause|resume|status` (pausing.py, its own parser). Any other `remote` call is the retired (#220) remote
+    # protocol of mirrored lanes: a coordinator that still speaks it is told to sync (retired_remote).
+    remote = commands.add_parser("remote", help="pause or resume new remote lanes on this machine (a cutover)")
+    remote.add_argument("rest", nargs=argparse.REMAINDER, metavar="pause [REASON] | resume | status [--json]")
     for name in ("send", "wait"):
         command = commands.add_parser(name, help="submit a prompt or reply, then wait" if name == "send"
                                       else "wait for a lane to settle or to finish its result file")
@@ -237,11 +249,18 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .backend import no_choice
             raise LaneError(no_choice(), 2)
         if args.command == "start":
+            from .forwarded import forwarded, forwarded_route
+            if args.machine or forwarded() is not None:
+                # A remote start while this machine's remote pause holds (pausing.py): refused here, before any SSH
+                # (start --machine), or there, before any login, worktree or pane (a start forwarded here).
+                from .pausing import start_refusal
+                envelope = forwarded()
+                if reason := start_refusal(envelope.machine if envelope is not None else None):
+                    raise LaneError(reason)
             from .api import start_role
             # Only the root and coordinator lanes start lanes (their record's role), then the one depth check
             # (LANE_MAX_DEPTH), before anything is created. Every other command works from any lane.
             start_role()
-            from .forwarded import forwarded, forwarded_route
             if (envelope := forwarded()) is not None:
                 if args.machine:  # one hop: a start forwarded here runs here, never forwarded on
                     raise LaneError(f"a start forwarded from {envelope.machine} runs on this machine: --machine "
@@ -256,6 +275,9 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
             from .forwarded import forwarded_main
             return forwarded_main(args.interface, run_argv)
         if args.command == "remote":
+            if not retired_remote(args.rest):
+                from .pausing import remote_main
+                return remote_main(args.rest)
             # A mirrored lane's coordinator (protocol 6): its next protocol is forwarding, which it does not speak.
             print(json.dumps({"error": "protocol", "protocol": RETIRED_PROTOCOL}), flush=True)
             return 0
