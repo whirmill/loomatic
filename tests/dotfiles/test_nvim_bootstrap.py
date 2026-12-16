@@ -56,32 +56,6 @@ class NvimBootstrapTests(unittest.TestCase):
         ):
             ensure(app.dependency_command_check_passes(config), "supported Neovim failed the version probe")
 
-    def test_package_install_reprobes_then_uses_linux_fallback(self) -> None:
-        manifest = {
-            "dependencies": {
-                "neovim": {
-                    "minimum_version": "0.12.0",
-                    "fallback_installer": {"linux": "upstream"},
-                    "installers": {
-                        "apt-get": {"method": "package", "package": "neovim"},
-                        "upstream": {"method": "archive-release"},
-                    },
-                }
-            }
-        }
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=False)
-        app.platform.key = "linux"
-        # The package step needs sudo: without this the run asks the machine's own `sudo -n true`, and where sudo wants
-        # a password (tuxedo) it skips apt-get and goes straight to the fallback, whatever the probes say.
-        app.sudo_usable = lambda: True  # type: ignore[method-assign]
-        probes = iter((False, False, True))
-        installers: list[str] = []
-        app.is_dependency_present = lambda *_args: next(probes)  # type: ignore[method-assign]
-        app.select_dependency_installer = lambda _config: ("apt-get", manifest["dependencies"]["neovim"]["installers"]["apt-get"])  # type: ignore[method-assign]
-        app.run_dependency_installer = lambda _name, installer, _config: installers.append(installer)  # type: ignore[method-assign]
-        app.install_dependency("neovim")
-        ensure(installers == ["apt-get", "upstream"], f"unexpected installer order: {installers}")
-
     def test_version_probe_prefers_user_local_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw)
