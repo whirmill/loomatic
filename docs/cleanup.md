@@ -117,10 +117,14 @@ rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 
 ### The hooks' former interpreter link
 
-The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`):
+The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`), removed
+only while it is a link to the same interpreter as that one (anything else there is not the installer's: read it, and
+remove it yourself once nothing of yours uses it):
 
 ```sh
-rm -- "$HOME/.local/lib/dotfiles/python3" && rmdir -- "$HOME/.local/lib/dotfiles"
+link="$HOME/.local/lib/dotfiles/python3"
+[ -L "$link" ] && [ "$(readlink -- "$link")" = "$(readlink -- "$HOME/.local/lib/loomatic/python3")" ] &&
+  rm -- "$link" && rmdir -- "$HOME/.local/lib/dotfiles"
 ```
 
 ### What the rename and earlier syncs left

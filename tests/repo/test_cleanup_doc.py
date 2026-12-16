@@ -114,6 +114,33 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.read_json(path), {"loomatic-engram": {"b": 2}, "mine": {"c": 3}})
 
+    # The hooks' former interpreter link.
+
+    def former_interpreter(self, make) -> tuple[Path, subprocess.CompletedProcess[str]]:
+        current = self.home / ".local/lib/loomatic/python3"
+        current.parent.mkdir(parents=True)
+        current.symlink_to("/usr/bin/python3")
+        former = self.home / ".local/lib/dotfiles/python3"
+        former.parent.mkdir(parents=True)
+        make(former)
+        return former, self.run_sh(block('rmdir -- "$HOME/.local/lib/dotfiles"'))
+
+    def test_the_former_interpreter_link_goes_while_it_points_where_the_current_one_does(self) -> None:
+        former, result = self.former_interpreter(lambda path: path.symlink_to("/usr/bin/python3"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(os.path.lexists(former.parent))
+
+    def test_anything_else_at_the_former_interpreter_path_stays(self) -> None:
+        makes = {"a link elsewhere": lambda path: path.symlink_to("/opt/python3/bin/python3"),
+                 "a dangling link elsewhere": lambda path: path.symlink_to("../loomatic/python3.old"),
+                 "a file": lambda path: path.write_text("mine\n", encoding="utf-8")}
+        for name, make in makes.items():
+            with self.subTest(name):
+                self.tmp.cleanup()
+                self.setUp()
+                former, _ = self.former_interpreter(make)
+                self.assertTrue(os.path.lexists(former), "removed though it is not the former link")
+
     # Claude Code and Codex: the retired scripts' hook entries.
 
     def hook(self, script: str) -> dict:
