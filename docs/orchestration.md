@@ -268,8 +268,9 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1; `lane_budget_source`; an invalid value
   is ignored with a note, `lane_budget_note`), and the live count `lane start` holds against it (`live`).
 - **Lane start admission** (#105). The budget counts what loads the machine: its live lanes (starts in flight
-  included), each distinct live coordinator pane owning one and the live lanes mirrored there from other machines.
-  With one coordinator and no mirrors, enforced, a budget B admits B - 1 lanes: the coordinator counts. The check and
+  included; a lane another machine forwarded here counts as one) and each distinct live coordinator pane of this
+  machine owning one (a forwarded lane's coordinator is on its machine: never counted here). With one coordinator,
+  enforced, a budget B admits B - 1 lanes: the coordinator counts. The check and
   the start's in-flight entry hold the target machine's lock (`.admission/` in the lane state directory), so N
   concurrent starts against K free places admit at most K; an entry is flock-ed while it runs, so a killed start stops
   counting, and a second concurrent start of the same name is refused as a duplicate. The count lists each
@@ -278,8 +279,8 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   guard: `warn` by default (the start proceeds, prints one line naming the refusal and how to enforce it, and records
   an `admission` event), `enforce` refuses, `off` is silent (`[guards] lane_admission` in
   `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml`, or `MUX_GUARD_LANE_ADMISSION` for one call). `--force` passes any
-  budget refusal and is recorded the same way. A start on another machine reads that machine's count from its
-  preflight report plus its own lanes there not yet shown as mirrors. `lane status` shows the slot a lane's pane holds
+  budget refusal and is recorded the same way. A start on another machine is admitted there, by that machine's
+  `lane`, against its own count and lane-heavy budget ([forwarding](orchestration-machines.md#how-it-works)). `lane status` shows the slot a lane's pane holds
   and the busy count.
 - **Load rule** (measured CPU first, the load average as the predictive signal). `lane-heavy status` samples the CPU
   use over `LANE_HEAVY_CPU_SAMPLE_S` (default 1 s, at most 10, 0 turns it off): Linux reads `/proc/stat` twice (busy
@@ -462,7 +463,7 @@ below the root) and never broadens authority
   fallback: the role is the coordinator's, the harness your choice; with the route an
   explicit `--kind` must still be the route's. A quota failure of such a lane
   never suggests `--fallback`: its recovery says to close it and start the work
-  on another route, or wait for the reset. Its start record (and its mirror on `--machine`)
+  on another route, or wait for the reset. Its start record (on the lane's machine with `--machine`)
   holds `role = "coordinator"`, `orchestrate = true` and its depth (`depth = 1`
   from a root); every other lane holds its depth and no `orchestrate`. Brief it like
   any lane: its project, the authority it holds (what it may answer for you) and how it reports (checkpoints, its
@@ -478,8 +479,8 @@ below the root) and never broadens authority
   d <= `LANE_MAX_DEPTH` and a coordinator lane while d + 1 <= `LANE_MAX_DEPTH`
   (the default, 1: a root's sub starts plain lanes only, and they start none).
 - **What makes it one.** A plain role check on its own record (`start_role()`, #167): `lane start` from a lane passes
-  only when `LOOMATIC_LANE` (or the caller's own pane) names a lane whose record here (its mirror for a lane started
-  from another machine) holds `role = "coordinator"`, `orchestrate = true` and a depth (a whole number >= 1); any
+  only when `LOOMATIC_LANE` (or the caller's own pane) names a lane whose start record here (on the machine it runs
+  on, a lane forwarded there included) holds `role = "coordinator"`, `orchestrate = true` and a depth (a whole number >= 1); any
   other lane is refused in one line naming the way through (a root), with nothing created. A lane started by a sub
   carries only its own `LOOMATIC_LANE*` values.
 - **Questions and results.** Its lanes' questions go to it; it answers within
@@ -501,9 +502,10 @@ below the root) and never broadens authority
   ([who drives a lane](#who-drives-a-lane)); the records keep their tree. A
   crashed sub's lanes are orphans.
 - **Limits.** A plain role check, not a boundary: a lane that names another lane in its environment, or edits its own
-  record, passes it. `lane remote` trusts its SSH caller. A remote sub's lanes
-  are recorded on its machine, so the root's `status` and `close --cascade` do not see them from here: close them
-  through the sub, or on that machine. A sub's own workspace, shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part
+  record, passes it. A forwarded command trusts its SSH caller (the envelope names the coordinator and the parent).
+  A remote sub's lanes are recorded on its machine, under the sub; the root's `close <sub> --cascade` is forwarded
+  there and closes them there. A sub here that starts a lane on another machine carries its name, machine and depth
+  there (the child's record names them) and sees, wakes for and cascade-closes it from here. A sub's own workspace, shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part
   of this first level (#116, #117).
 
 ## Promoting a lane to coordinator
@@ -575,7 +577,7 @@ way through.
 
 Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). For a harness, Rex or
 Herdr upgrade, a restart or a reboot that needs zero running lanes: (1) let the lanes settle and note the session
-ID of each lane to resume BEFORE closing it (it is gone once the pane or mirror is closed): Herdr's `agent_session`,
+ID of each lane to resume BEFORE closing it (it is gone once the pane is closed): Herdr's `agent_session`,
 the Rex resume record, `<lane>.session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex
 resume`, `claude --resume`, `pi --resume`); never `--last` or `--continue`, which pick the newest session in that
 directory; (2) `lane close` every lane (maintenance needs zero running lanes, not only the accepted ones); (3) after

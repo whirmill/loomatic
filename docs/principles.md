@@ -231,7 +231,7 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
   Herdr, local and `--machine`.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
-  its mirror there. It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
+  its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
   guard and its capabilities are retired, the contract and the owner's review are the controls).
 
 ## 6. Fail closed where a mistake is expensive
