@@ -7,7 +7,8 @@ scenario runs with and without a capability. open_pane starts nothing: the suite
 `opened` keeps the argv and env it was given. A pane can be moved to a new ID (move), as herdr-layout moves a Herdr
 pane, or closed behind the provider's back (vanish). The provider contract suite
 (tests/tools/test_mux_provider_contract.py) checks the real providers against their subprocess fakes; this one only
-stands in for them.
+stands in for them, and keeps the same contract (mux_provider.Provider's docstring; the contract suite runs its
+agreement cases over it too): a gone pane raises the provider's error where a real one would, never a KeyError.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mux_provider import Event, Host, HostListing, Ids, Pane, ProviderError
+from mux_provider import ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, pick_workspace
 from mux_shared import Capability
 
 
@@ -56,14 +57,14 @@ class FakeStream:
 class FakeProvider:
     """mux_provider.Provider in memory. `error` is the calling tool's error factory (message, code)."""
 
-    name = "fake"
-    label = "Fake"
-    place = "pane"
-    workspace_metavar = "WORKSPACE"
-    pane_env = "FAKE_PANE_ID"
-    id_keys = ("pane_id", "workspace_id")
+    name: str = "fake"
+    label: str = "Fake"
+    place: str = "pane"
+    workspace_metavar: str = "WORKSPACE"
+    pane_env: str = "FAKE_PANE_ID"
+    id_keys: tuple[str, ...] = ("pane_id", "workspace_id")
 
-    def __init__(self, capabilities: frozenset[Capability] = frozenset(), error: Any = ProviderError,
+    def __init__(self, capabilities: frozenset[Capability] = frozenset(), error: ErrorFactory = ProviderError,
                  own: str | None = None, workspaces: Mapping[str, str] | None = None) -> None:
         self.capabilities = capabilities
         self.error = error
@@ -80,6 +81,13 @@ class FakeProvider:
 
     def _call(self, *call: Any) -> None:
         self.calls.append(call)
+
+    def _pane(self, pane: str) -> FakePane:
+        """The pane, or the provider's error as a real provider raises it for a gone one."""
+        found = self.panes.get(pane)
+        if found is None:
+            raise self.error(f"no fake pane {pane}", "pane_not_found")
+        return found
 
     def add_pane(self, label: str, workspace: str = "ws1", **fields: Any) -> str:
         pane = f"{workspace}:p{next(self.serial)}"
@@ -109,12 +117,8 @@ class FakeProvider:
 
     def resolve_workspace(self, target: str) -> str:
         self._call("resolve_workspace", target)
-        if target in self.workspaces:
-            return target
-        found = [key for key, label in self.workspaces.items() if label == target]
-        if len(found) != 1:
-            raise self.error(f"no fake workspace {target!r}", None)
-        return found[0]
+        rows = [{"workspace_id": key, "label": label} for key, label in self.workspaces.items()]
+        return pick_workspace(rows, target, "workspace_id", "fake workspace", "fake workspaces", self.error)
 
     # panes
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
@@ -138,10 +142,10 @@ class FakeProvider:
         self._call("pane_alive", pane)
         return pane in self.panes
 
-    def list_panes(self, workspace: str) -> list[Pane]:
+    def list_panes(self, workspace: str | None = None) -> list[Pane]:
         self._call("list_panes", workspace)
         return [Pane(pane.pane_id, pane.label, None, pane.workspace) for pane in self.panes.values()
-                if pane.workspace == workspace]
+                if workspace is None or pane.workspace == workspace]
 
     def close_pane(self, pane: str) -> None:
         self._call("close_pane", pane)
@@ -155,15 +159,15 @@ class FakeProvider:
     # input and screen
     def send_text(self, pane: str, text: str) -> None:
         self._call("send_text", pane, text)
-        self.panes[pane].typed += text
+        self._pane(pane).typed += text
 
     def send_keys(self, pane: str, *keys: str) -> None:
         self._call("send_keys", pane, *keys)
-        self.panes[pane].keys += keys
+        self._pane(pane).keys += keys
 
     def capture(self, pane: str, lines: int | None = None) -> str:
         self._call("capture", pane, lines)
-        text = self.panes[pane].screen
+        text = self._pane(pane).screen.rstrip("\n")
         return "\n".join(text.splitlines()[-lines:]) if lines else text
 
     # agents and events

@@ -138,8 +138,11 @@ class Event:
 
 
 class EventStream(Protocol):
-    """A provider's event stream about some panes, a context manager: next() waits up to `timeout` seconds for one
-    event (None: none came)."""
+    """A provider's event stream about some panes, a context manager (leaving it ends the stream).
+
+    next(timeout) waits up to `timeout` seconds for one event about the panes and returns it, None when none came in
+    time; it raises the provider's error when the stream ended or failed (the caller then asks again, or polls).
+    Opening the stream (Provider.events) raises the provider's error when it cannot be used here."""
 
     def __enter__(self) -> Self: ...
 
@@ -149,7 +152,25 @@ class EventStream(Protocol):
 
 
 class Provider(Protocol):
-    """What the generic mux tools ask of a multiplexer (the module docstring lists the primitives)."""
+    """What the generic mux tools ask of a multiplexer (the module docstring lists the primitives).
+
+    The contract every provider keeps (RexProvider, HerdrProvider, the tests' FakeProvider; the provider contract suite,
+    tools/mux/tests/tools/test_mux_provider_contract.py, holds each to it):
+
+    - Errors: a member that cannot do what it is asked raises the provider's error (`error(message, code)`), with
+      the multiplexer's code where it has one (code_of: a Herdr error code, a rex exit status as text) and None when
+      the call did not run or timed out. Nothing else escapes it (no KeyError, no lane-engine error). The members
+      documented as silent (describe, notify, sidebar_status, prepare_notify, list_hosts' failures) never raise.
+    - Timeouts: every multiplexer call is bounded; a bound that passes is the provider's error with code None. The
+      bounds are the provider's own: 30 s a call by default, DESCRIBE_S (3 s) for describe, 5 s for Herdr's
+      sidebar_status; list_hosts and EventStream.next take theirs as an argument.
+    - A gone pane: locate None, pane_alive False, close_pane nothing, describe ('', ''), agent_state None;
+      send_text, send_keys and capture raise the provider's error.
+    - "Alive" is the pane's ID only: pane_alive says whether the multiplexer still has a pane with that ID, not
+      whether its program still runs (a Rex block may stay open after its program exits) nor whether it is still
+      the one recorded (Herdr reuses pane IDs). Only locate proves a recorded pane is still the program's; close
+      what locate found, never a pane by a recorded ID alone.
+    """
 
     name: str  # "rex" | "herdr": the key of NAMES, LABELS and mux_shared.CAPABILITIES
     label: str  # "Rex" | "Herdr", in messages
@@ -160,55 +181,132 @@ class Provider(Protocol):
     capabilities: frozenset[Capability]  # mux_shared.CAPABILITIES[name]
 
     # identity and workspaces
-    def own_ids(self) -> Ids: ...
+    def own_ids(self) -> Ids:
+        """This process's terminal, from its environment only (no multiplexer call, never raises): its IDs under
+        id_keys' first key, {} outside one. Herdr adds `pane_pid`, this process's PID, which is the pane's identity
+        only for a process the pane's shell exec'd (open_pane's program); a child of it must not record it."""
+        ...
 
-    def own_workspace(self) -> str: ...
+    def own_workspace(self) -> str:
+        """The ID of the workspace (a Rex session, a Herdr workspace) holding this process's terminal; the provider's
+        error, saying to pass --workspace, outside one or when the multiplexer cannot tell."""
+        ...
 
-    def resolve_workspace(self, target: str) -> str: ...
+    def resolve_workspace(self, target: str) -> str:
+        """The ID of the workspace `target` names, by ID first, else by its one label (pick_workspace); the
+        provider's error, naming the listing command, for none or several."""
+        ...
 
     # panes
-    def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids: ...
+    def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
+        """Open a pane labeled `label` in `workspace` (an ID), never focused, running `argv` in `cwd` with `env`
+        added; its IDs (every id_keys key, Herdr's pane_pid too). The provider's error when it cannot (a Herdr pane
+        it opened and could not start is closed again)."""
+        ...
 
-    def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None: ...
+    def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
+        """Where the recorded pane `ids` (labeled `label`) is now: `ids` updated to its current IDs, None once it
+        is gone or no longer the program's (Herdr: its label and shell PID both, following a pane herdr-layout
+        moved to a new ID). The provider's error when the multiplexer cannot tell."""
+        ...
 
-    def pane_alive(self, pane: str) -> bool: ...
+    def pane_alive(self, pane: str) -> bool:
+        """Whether a pane with this ID exists (the ID only: see the class docstring); the provider's error when the
+        multiplexer cannot tell."""
+        ...
 
-    def list_panes(self, workspace: str) -> list[Pane]: ...
+    def list_panes(self, workspace: str | None = None) -> list[Pane]:
+        """The panes of `workspace` (an ID), every workspace's when None, each with its label and workspace ID.
+        On Rex a row is a window (the provider opens one block per window), labeled as the window, its pane the
+        window's first block."""
+        ...
 
-    def close_pane(self, pane: str) -> None: ...
+    def close_pane(self, pane: str) -> None:
+        """Close the pane; one already gone is no error."""
+        ...
 
-    def describe(self, pane: str) -> tuple[str, str]: ...
+    def describe(self, pane: str) -> tuple[str, str]:
+        """(its workspace's label, its own label) for a notice; ('', '') for what the multiplexer cannot say within
+        DESCRIBE_S (3 s). Never raises."""
+        ...
 
     # input and screen
-    def send_text(self, pane: str, text: str) -> None: ...
+    def send_text(self, pane: str, text: str) -> None:
+        """Type `text` into the pane as it is (a paste on Rex, `pane send-text` on Herdr; no Enter)."""
+        ...
 
-    def send_keys(self, pane: str, *keys: str) -> None: ...
+    def send_keys(self, pane: str, *keys: str) -> None:
+        """Press `keys` (key names: enter, down, esc, ...) in the pane, in order."""
+        ...
 
-    def capture(self, pane: str, lines: int | None = None) -> str: ...
+    def capture(self, pane: str, lines: int | None = None) -> str:
+        """The pane's recent output as plain text without trailing newlines, its last `lines` lines when given."""
+        ...
 
     # agents and events
-    def agent_state(self, pane: str) -> str | None: ...
+    def agent_state(self, pane: str) -> str | None:
+        """The state the agent in the pane last reported (working, blocked, idle, done, ...); None when the pane
+        runs no agent that reported one, or is gone. The provider's error when the multiplexer cannot tell."""
+        ...
 
-    def events(self, panes: list[str]) -> EventStream: ...
+    def events(self, panes: list[str]) -> EventStream:
+        """The event stream about `panes` (EventStream); the provider's error when it cannot be used here."""
+        ...
 
     # outputs
-    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None: ...
+    def notify(self, title: str, body: str, *, sound: str = "request", here: bool = False) -> None:
+        """A notification to the user (`here`: from this program's own terminal, else the caller's); never raises."""
+        ...
 
     def sidebar_status(self, ids: Mapping[str, Any], label: str, source: str, state: str, text: str = "", *,
                        record: str | None = None, badge: str = "",
-                       title: str = "") -> None: ...
+                       title: str = "") -> None:
+        """A program's status beside its pane (`state` "clear" removes it): display only, never raises (bounded:
+        5 s on Herdr). `ids`/`label`: the pane (verified with locate when `label` is given); `record`: a child
+        record beside the caller's own status; `badge`, `title`: what a provider without a program status shows."""
+        ...
 
-    def prepare_notify(self) -> None: ...
+    def prepare_notify(self) -> None:
+        """Before a wait detaches from the caller's terminal: keep what a later notify needs from it (Rex remembers
+        the terminal in MUX_NOTICE_TTY; Herdr needs nothing). Never raises."""
+        ...
 
     # machines
-    def list_hosts(self, timeout: float = 30.0) -> HostListing: ...
+    def list_hosts(self, timeout: float = 30.0) -> HostListing:
+        """The saved machines this provider reaches, bounded at `timeout` seconds; a failure is the listing's status
+        ("missing", "failed"), never raised."""
+        ...
 
     # presentation of its own IDs
-    def where(self, label: str, ids: Mapping[str, Any]) -> str: ...
+    def where(self, label: str, ids: Mapping[str, Any]) -> str:
+        """The recorded pane `ids` in words, for messages: its place, label and every ID."""
+        ...
 
-    def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]: ...
+    def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
+        """(the listed pane in words, the command that reads its output) for a refusal; `workspace` when the row
+        names none."""
+        ...
 
-    def child_env(self) -> dict[str, str]: ...
+    def child_env(self) -> dict[str, str]:
+        """The seam's variable naming this provider's CLI, for a process it starts; the provider's error when there
+        is no CLI."""
+        ...
+
+
+def pick_workspace(rows: object, target: str, key: str, what: str, listing: str,
+                   error: ErrorFactory = ProviderError) -> str:
+    """resolve_workspace's rule over a listing's `rows`: the row whose `key` (its ID) is `target`, else the one row
+    labeled `target`; `error` naming `what` ("Rex session") and `listing` (the command that lists them) for none or
+    several."""
+    found = [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)
+             and isinstance(row.get(key), str) and row[key]]
+    matches = [row for row in found if row[key] == target] or [row for row in found if row.get("label") == target]
+    if len(matches) == 1:
+        return str(matches[0][key])
+    if matches:
+        ids = ", ".join(str(row[key]) for row in matches[:5])
+        raise error(f"--workspace {target!r} labels more than one {what} ({ids}): pass its ID", None)
+    raise error(f"no {what} {target!r} (an ID or a label: {listing})", None)
 
 
 # The capability query ------------------------------------------------------------------------------------------

@@ -36,6 +36,7 @@ LIB = ROOT / "tools/mux/lib"
 JOB = LIB / "mux_rex/job.py"
 LAUNCHER = ROOT / "tools/mux/bin/mux-job"
 SESSION = "session:01-test"
+OTHER_SESSION = "session:02-other"
 CALLER = "block:00-caller"
 NO_PID = 99999999  # above any pid_max: a signal to it is ESRCH
 HOUR = 3600.0
@@ -93,6 +94,9 @@ def run(state, argv):
             print("Error: no session", file=sys.stderr)
             return 1
         print(json.dumps({"session_id": state["session"], "block_id": os.environ["REX_BLOCK"]}))
+        return 0
+    if argv[:2] == ["ls", "--json"]:  # the sessions (the provider's resolve_workspace, list_panes of every session)
+        print(json.dumps({"sessions": state.get("sessions") or [{"session_id": state["session"], "label": "test"}]}))
         return 0
     if argv[:2] == ["window", "ls"]:
         session = option(argv, "-s")
@@ -501,7 +505,9 @@ class RexJobTest(unittest.TestCase):
         # The caller's own block exists (an owner pane that is not gone); its PID is none that a close could signal.
         caller = {"window_id": "window:00", "session": SESSION, "pid": NO_PID}
         self.state.write_text(json.dumps({"session": SESSION, "serial": 0, "blocks": {CALLER: caller}, "windows": [],
-                                          "pids": [], "dir": str(self.tmp), "log": str(self.log)}))
+                                          "pids": [], "dir": str(self.tmp), "log": str(self.log),
+                                          "sessions": [{"session_id": SESSION, "label": "test"},
+                                                       {"session_id": OTHER_SESSION, "label": "other"}]}))
 
     def load(self) -> dict:
         # Safe unlocked: the fake replaces the state file atomically.

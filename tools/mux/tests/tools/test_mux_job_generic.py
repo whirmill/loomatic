@@ -1,11 +1,11 @@
 """mux-job's generic logic in process, against the in-memory fake provider (tests/fakes/fake_provider.py).
 
 What mux_job.core asks of its provider, whatever the multiplexer: the job's pane opened labeled job-<name> with only
-the runner (its command stays in the record), a stray labeled pane refused with the provider's read hint, a running
-job refused and a finished one's pane closed, the runner's sidebar status and its own close, the end notification
-by capability (program-status: only with --notify; without it always), a moved pane followed and recorded, a stop
-before the runner started, a window gone, an owner pane gone, and a failed Codex wake told through notify after the
-wait kept what its notices need (prepare_notify). The Rex and Herdr providers' own behavior is the contract suite's
+the runner (its command stays in the record), a stray labeled pane refused with the provider's read hint (in any
+workspace), a running job refused and a finished one's pane closed, the runner's sidebar status and its own close, the
+end notification by capability (program-status: only with --notify; without it always), a moved pane followed and
+recorded, a stop before the runner started, a window gone, an owner pane gone, and a failed Codex wake told through
+notify after the wait kept what its notices need (prepare_notify). The Rex and Herdr providers' own behavior is the contract suite's
 (test_mux_provider_contract.py); the subprocess suites of each provider (test_mux_rex_job, test_mux_herdr_job) stay
 until their unique scenarios are mapped (#211, 10d).
 """
@@ -102,6 +102,18 @@ def test_a_stray_labeled_pane_is_refused_with_the_providers_read_hint(home: Path
     assert str(refused.value) == (f"pane {stray} is labeled job-api but mux-job has no record of it (left over or "
                                   f"started by hand); read it (fake read {stray}) and close it yourself, then run "
                                   "again")
+    assert jobs.store.read_record("api") is None
+
+
+def test_a_stray_labeled_pane_in_another_workspace_is_refused_too(home: Path) -> None:
+    # The job records are this machine's, whatever workspace a job opened in: the stray check lists every one.
+    fake = provider()
+    fake.workspaces["ws2"] = "other"
+    stray = fake.add_pane("job-api", "ws2")
+    jobs = core.JobCore(fake)
+    with pytest.raises(core.JobError, match=f"pane {stray} is labeled job-api but mux-job has no record of it"):
+        run_job(jobs, home, "api", "true")
+    assert ("list_panes", None) in fake.calls
     assert jobs.store.read_record("api") is None
 
 

@@ -136,13 +136,14 @@ def host_route(local: bool = False) -> list[str]:
     return ["-S", str(ctx.MACHINE["label"]), f"--timeout={HOST_TIMEOUT_S:g}s"]
 
 
-def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False) -> str:
+def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False,
+            binary: str | None = None) -> str:
     """One bounded rex call: its stdout, or RexError (status 3: not found; rex_unresponsive past the bound;
     rex_host_unreachable when the lane's Rex host did not answer). `local`: this machine's server, whatever the
     lane's route. Strips REX_BLOCK/REX_SESSION on explicit block targets (including -S HOST routes);
-    `keep_scope=True` preserves them (used by `own_pane`)."""
+    `keep_scope=True` preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam)."""
     route = host_route(local)
-    binary = rex_bin()
+    binary = binary or rex_bin()
     name = client.call_name(args)
     try:
         call, stdout, stderr = client.bounded_call(binary, *args, timeout=timeout or CALL_S, route=route,
@@ -350,7 +351,8 @@ class RexStream:
     _ready: tuple[int, int] | None = None  # the reader's pipe: a byte per queued line
     _reading = False  # the reader thread started: it closes the pipe's write end when the stream ends
 
-    def __init__(self, blocks: list[str]) -> None:
+    def __init__(self, blocks: list[str], binary: str | None = None) -> None:
+        """`binary`: the rex to run (a provider's seam names its own), else rex_bin()'s."""
         self.blocks = set(blocks)
         self.lines: queue.Queue[str | None] = queue.Queue()
         try:
@@ -366,7 +368,7 @@ class RexStream:
         try:
             try:
                 self.proc = client.spawn(
-                    rex_bin(), "events", "--all", "--json", route=host_route(), stderr=subprocess.DEVNULL,
+                    binary or rex_bin(), "events", "--all", "--json", route=host_route(), stderr=subprocess.DEVNULL,
                     preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old_mask),
                 )
             except (OSError, LaneError) as error:
@@ -386,7 +388,7 @@ class RexStream:
             deadline = time.monotonic() + STREAM_READY_S
             for wait in (STREAM_REPROBE_S, STREAM_READY_S):
                 with contextlib.suppress(LaneError):
-                    rex_run("whoami", "--json", timeout=10)
+                    rex_run("whoami", "--json", timeout=10, binary=binary)
                 try:
                     line = self.lines.get(timeout=max(0.0, min(deadline, time.monotonic() + wait) - time.monotonic()))
                 except queue.Empty:

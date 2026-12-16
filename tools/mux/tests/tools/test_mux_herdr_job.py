@@ -915,9 +915,9 @@ class HerdrJobTest(unittest.TestCase):
         # The runner's last herdr calls (its notification, its own close) rewrite the state file: let them end first.
         pane = self.record("x")["pane_id"]
         self.wait_for(lambda: pane not in self.load()["panes"], what="the job's tab to close")
-        state = json.loads(self.state.read_text())
-        state["workspaces"] = [{"workspace_id": WORKSPACE, "label": "work"}, {"workspace_id": "w2", "label": "work"}]
-        self.state.write_text(json.dumps(state))
+        with self.edit_state() as state:
+            state["workspaces"] = [{"workspace_id": WORKSPACE, "label": "work"},
+                                   {"workspace_id": "w2", "label": "work"}]
         before = len(self.calls("tab", "create"))
         for value, message in (("work", "labels more than one Herdr workspace (w1, w2): pass its ID"),
                                ("nowhere", "no Herdr workspace 'nowhere'")):

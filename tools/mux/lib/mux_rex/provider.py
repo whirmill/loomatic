@@ -17,11 +17,13 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import mux_shared
-from mux_provider import ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json
+from mux_provider import (ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+                          pick_workspace)
 from mux_rex import client
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -100,13 +102,35 @@ def write_terminal(sequence: str) -> None:
             os.close(fd)
 
 
+def stamp_key(record: dict[str, Any]) -> tuple[int, datetime | str]:
+    """A program status record's `updated_at` (RFC 3339, any fraction width or offset) as a sortable key, read as
+    the lane engine reads it (mux_lane.backend_rex._stamp_key): an unreadable one sorts before every readable one."""
+    value = record.get("updated_at")
+    if isinstance(value, str) and value:
+        try:
+            stamp = datetime.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            return 1, stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    return 0, str(value or "")
+
+
 class RexStreamAdapter:
-    """The lane engine's `rex events` stream (mux_lane.backend_rex.RexStream) as a provider EventStream."""
+    """The lane engine's `rex events` stream (mux_lane.backend_rex.RexStream) as a provider EventStream, on the
+    provider's own rex (`binary`); the stream's failures are the provider's error."""
 
-    def __init__(self, panes: list[str]) -> None:
+    def __init__(self, panes: list[str], binary: str, error: ErrorFactory) -> None:
         from mux_lane.backend_rex import RexStream
+        from mux_lane.errors import LaneError
+        from mux_lane.events import EventsUnavailable
 
-        self._stream = RexStream(panes)
+        self.error = error
+        self._failures: tuple[type[BaseException], ...] = (EventsUnavailable, LaneError, OSError)
+        try:
+            self._stream = RexStream(panes, binary=binary)
+        except self._failures as failure:
+            raise error(f"rex events: {failure}", None) from None
 
     def __enter__(self) -> RexStreamAdapter:
         return self
@@ -115,7 +139,10 @@ class RexStreamAdapter:
         self._stream.close()
 
     def next(self, timeout: float) -> Event | None:
-        event = self._stream.next(timeout)
+        try:
+            event = self._stream.next(timeout)
+        except self._failures as failure:
+            raise self.error(f"rex events: {failure}", None) from None
         if event is None:
             return None
         return Event(event.kind, set(event.panes), event.state)
@@ -141,12 +168,15 @@ class RexProvider:
         self.client = client.Client(names, f"rex not found: install Rex, or {hint}", self._raise)
 
     def _raise(self, message: str, status: int | None) -> Exception:
-        failure = self.error(message, None if status is None else str(status))
+        code = None if status is None else str(status)
+        failure = self.error(message, code)
         failure.status = status  # type: ignore[attr-defined]  # client.block_window reads it
+        failure.code = code  # type: ignore[attr-defined]  # whatever the factory, the code is readable (code_of)
         return failure
 
-    def rex(self, *args: str, timeout: float = client.DEFAULT_TIMEOUT_S, keep_scope: bool = False) -> str:
-        return self.client.run(*args, timeout=timeout, keep_scope=keep_scope)
+    def rex(self, *args: str, timeout: float = client.DEFAULT_TIMEOUT_S, keep_scope: bool = False,
+            route: tuple[str, ...] = ()) -> str:
+        return self.client.run(*args, timeout=timeout, keep_scope=keep_scope, route=route)
 
     def rex_json(self, *args: str, keep_scope: bool = False) -> dict[str, Any]:
         return self.client.json(*args, keep_scope=keep_scope)
@@ -172,8 +202,9 @@ class RexProvider:
         return str(session)
 
     def resolve_workspace(self, target: str) -> str:
-        """Rex takes a session's ID or label as it is."""
-        return target
+        """A session by ID, else by its one label (`rex ls`), as the lane engine resolves one: its ID."""
+        return pick_workspace(self.rex_json("ls", "--json").get("sessions"), target, "session_id", "Rex session",
+                              "rex ls", self.error)
 
     # panes ------------------------------------------------------------------------------------------------
 
@@ -196,7 +227,23 @@ class RexProvider:
     def pane_alive(self, pane: str) -> bool:
         return self.client.block_open(pane)
 
-    def list_panes(self, workspace: str) -> list[Pane]:
+    def list_panes(self, workspace: str | None = None) -> list[Pane]:
+        """A session's windows (every session's, from `rex ls`, when `workspace` is None; one that ended meanwhile
+        is skipped), each as its first block, labeled as the window."""
+        if workspace is not None:
+            return self.session_panes(workspace)
+        rows: list[Pane] = []
+        for session in self.rex_json("ls", "--json").get("sessions") or []:
+            if not isinstance(session, dict) or not session.get("session_id"):
+                continue
+            try:
+                rows += self.session_panes(str(session["session_id"]))
+            except Exception as error:
+                if getattr(error, "status", None) != client.NOT_FOUND:
+                    raise
+        return rows
+
+    def session_panes(self, workspace: str) -> list[Pane]:
         windows = self.rex_json("window", "ls", "-s", workspace, "--json", "--short=false").get("windows") or []
         rows = []
         for row in windows:
@@ -215,10 +262,13 @@ class RexProvider:
                 raise
 
     def describe(self, pane: str) -> tuple[str, str]:
-        """(session label, block label), ('', '') when Rex cannot say within DESCRIBE_S."""
+        """(session label, block label), ('', '') when Rex cannot say within DESCRIBE_S. The bound is a global
+        option (a route), so `block inspect` still names its block explicitly, without REX_BLOCK and REX_SESSION:
+        a block in another session is found too."""
         def call(*args: str) -> dict[str, Any]:
             try:
-                return client.parse_object(self.rex(f"--timeout={DESCRIBE_S:g}s", *args, timeout=DESCRIBE_S + 1),
+                return client.parse_object(self.rex(*args, timeout=DESCRIBE_S + 1,
+                                                    route=(f"--timeout={DESCRIBE_S:g}s",)),
                                            lambda: ValueError("not JSON"))
             except Exception:  # noqa: BLE001 - a notice names what it can
                 return {}
@@ -235,11 +285,21 @@ class RexProvider:
     # input and screen -------------------------------------------------------------------------------------
 
     def send_text(self, pane: str, text: str) -> None:
-        """Paste `text` into the block (`api call block.event`), retried once in the block's current session when
-        it moved to another."""
+        """Paste `text` into the block (`api call block.event` in its session, from `block inspect`). As the lane
+        engine pastes (mux_lane.backend_rex.RexBackend.paste): when Rex no longer finds it there (it moved to another
+        session meanwhile), the block is inspected again and the paste retried once in its current session."""
         session = self.rex_json("block", "inspect", pane, "--json").get("session_id")
         payload = {"session_id": session, "block_id": pane, "event": {"type": "paste", "payload": {"text": text}}}
-        self.rex("api", "call", "block.event", json.dumps(payload))
+        try:
+            self.rex("api", "call", "block.event", json.dumps(payload))
+        except Exception as error:
+            if getattr(error, "status", None) != client.NOT_FOUND:
+                raise
+            fresh = self.rex_json("block", "inspect", pane, "--json").get("session_id")
+            if not fresh or fresh == session:
+                raise
+            payload["session_id"] = fresh
+            self.rex("api", "call", "block.event", json.dumps(payload))
 
     def send_keys(self, pane: str, *keys: str) -> None:
         for key in keys:  # one key per call: rex send-key takes a single key
@@ -252,17 +312,24 @@ class RexProvider:
     # agents and events ------------------------------------------------------------------------------------
 
     def agent_state(self, pane: str) -> str | None:
-        """The state of the block's root program status record (the agent's), None without one."""
-        answer = self.rex_json("block", "call", "-b", pane, "program_status")
+        """The state of the block's root program status record (the agent's; the latest by its time when there are
+        several), None without one or once the block is gone."""
+        try:
+            answer = self.rex_json("block", "call", "-b", pane, "program_status")
+        except Exception as error:
+            if getattr(error, "status", None) == client.NOT_FOUND:
+                return None
+            raise
         root = [row for row in answer.get("records") or [] if isinstance(row, dict) and not row.get("id")]
         if not root:
             return None
-        latest = max(root, key=lambda row: str(row.get("updated_at") or ""))
+        latest = max(root, key=stamp_key)
         state = latest.get("state")
         return str(state) if state else None
 
     def events(self, panes: list[str]) -> EventStream:
-        return RexStreamAdapter(panes)
+        """`rex events` (every session: a block may move) through this seam's rex."""
+        return RexStreamAdapter(panes, self.binary(), self.error)
 
     # outputs ----------------------------------------------------------------------------------------------
 
@@ -322,7 +389,7 @@ class RexProvider:
                 f"session {ids.get('session_id')})")
 
     def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
-        return f"window {pane.window_id}", f"rex capture -w {pane.window_id} -s {workspace}"
+        return f"window {pane.window_id}", f"rex capture -w {pane.window_id} -s {pane.workspace_id or workspace}"
 
     def child_env(self) -> dict[str, str]:
         """The seam's variable naming this rex, for a process the provider starts (its runner calls rex too)."""

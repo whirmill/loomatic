@@ -899,9 +899,10 @@ class JobCore:
         return self.provider.where(label_of(data.get("name")), data)
 
     def stray(self, workspace: str, name: str) -> str | None:
-        """A refusal when something labeled job-<name> is open that no record owns."""
+        """A refusal when something labeled job-<name> is open that no record owns, in any workspace (the records
+        are this machine's, whatever workspace a job opened in)."""
         label = label_of(name)
-        rows = [row for row in self.provider.list_panes(workspace) if row.label == label]
+        rows = [row for row in self.provider.list_panes(None) if row.label == label]
         if not rows:
             return None
         subject, reading = self.provider.read_hint(rows[0], workspace)

@@ -282,8 +282,11 @@ def run(argv):
         if block not in blocks:
             return missing(block)
         row = blocks[block]
+        session = row["session"]
+        if block in state.get("stale_inspect", {}):  # set by a test: once, the session it had before it moved
+            session = locked(lambda state: state["stale_inspect"].pop(block))
         print(json.dumps({"block": {"block_id": block, "window_id": row["window_id"], "label": row.get("label")},
-                          "session_id": row["session"]}))
+                          "session_id": session}))
         return 0
     if argv[:2] == ["ls", "--json"]:
         print(json.dumps({"sessions": state.get("sessions", [{"session_id": state["session"], "label": "test"}])}))

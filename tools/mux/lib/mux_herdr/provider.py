@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import mux_shared
-from mux_provider import ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json
+from mux_provider import (ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+                          pick_workspace)
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 NOTIFY_MAX = 400  # characters of a notification's body
@@ -60,12 +61,20 @@ def herdr_hosts_of(data: Any) -> list[Host] | None:
 
 
 class HerdrStreamAdapter:
-    """The lane engine's Herdr event bus stream (mux_lane.backend_herdr.HerdrStream) as a provider EventStream."""
+    """The lane engine's Herdr event bus stream (mux_lane.backend_herdr.HerdrStream, over the server's socket) as a
+    provider EventStream; the stream's failures are the provider's error."""
 
-    def __init__(self, panes: list[str]) -> None:
+    def __init__(self, panes: list[str], error: ErrorFactory) -> None:
         from mux_lane.backend_herdr import HerdrStream
+        from mux_lane.errors import LaneError
+        from mux_lane.events import EventsUnavailable
 
-        self._stream = HerdrStream(panes)
+        self.error = error
+        self._failures: tuple[type[BaseException], ...] = (EventsUnavailable, LaneError, OSError)
+        try:
+            self._stream = HerdrStream(panes)
+        except self._failures as failure:
+            raise error(f"herdr events: {failure}", None) from None
 
     def __enter__(self) -> HerdrStreamAdapter:
         return self
@@ -74,7 +83,10 @@ class HerdrStreamAdapter:
         self._stream.__exit__()
 
     def next(self, timeout: float) -> Event | None:
-        event = self._stream.next(timeout)
+        try:
+            event = self._stream.next(timeout)
+        except self._failures as failure:
+            raise self.error(f"herdr events: {failure}", None) from None
         if event is None:
             return None
         return Event(event.kind, set(event.panes), event.state)
@@ -113,8 +125,8 @@ class HerdrProvider:
     def herdr(self, *args: str, timeout: float = CALL_S) -> dict[str, Any]:
         """One herdr call: its `result`, or the tool's error with Herdr's error code as the message's tail."""
         try:
-            done = subprocess.run([self.binary(), *args], capture_output=True, text=True, timeout=timeout,
-                                  check=False)
+            done = subprocess.run([self.binary(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=timeout, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"herdr {' '.join(args[:2])}: {error}", None) from None
         try:
@@ -157,7 +169,8 @@ class HerdrProvider:
     # identity and workspaces ------------------------------------------------------------------------------
 
     def own_ids(self) -> Ids:
-        """This process's pane, and its PID as the pane's shell's (a runner the pane's shell exec'd)."""
+        """This process's pane, and its PID as the pane's shell's: true only for a process the pane's shell exec'd
+        (open_pane's program, mux-job's runner); a child of it must not record pane_pid."""
         pane = os.environ.get("HERDR_PANE_ID")
         return {"pane_id": pane, "pane_pid": os.getpid()} if pane else {}
 
@@ -176,16 +189,8 @@ class HerdrProvider:
 
     def resolve_workspace(self, target: str) -> str:
         """A workspace by ID, else by its one label (`tab create` takes an ID)."""
-        rows = [row for row in self.herdr("workspace", "list").get("workspaces") or [] if isinstance(row, dict)]
-        if any(str(row.get("workspace_id")) == target for row in rows):
-            return target
-        labeled = [str(row["workspace_id"]) for row in rows if row.get("workspace_id") and row.get("label") == target]
-        if len(labeled) == 1:
-            return labeled[0]
-        if labeled:
-            raise self.error(f"--workspace {target!r} labels more than one Herdr workspace ({', '.join(labeled)}): "
-                             f"pass its ID", None)
-        raise self.error(f"no Herdr workspace {target!r} (an ID or a label: herdr workspace list)", None)
+        return pick_workspace(self.herdr("workspace", "list").get("workspaces"), target, "workspace_id",
+                              "Herdr workspace", "herdr workspace list", self.error)
 
     # panes ------------------------------------------------------------------------------------------------
 
@@ -243,11 +248,12 @@ class HerdrProvider:
     def pane_alive(self, pane: str) -> bool:
         return self.pane_info(pane) is not None
 
-    def list_panes(self, workspace: str) -> list[Pane]:
-        """Every pane (Herdr answers for all workspaces; the job's stray check reads them all)."""
+    def list_panes(self, workspace: str | None = None) -> list[Pane]:
+        """The panes of `workspace` (`pane list` answers for every workspace; each row names its own), every pane
+        when None."""
         return [Pane(str(row.get("pane_id") or "") or None, row.get("label"), row.get("tab_id"),
                      row.get("workspace_id")) for row in self.herdr("pane", "list").get("panes") or []
-                if isinstance(row, dict)]
+                if isinstance(row, dict) and (workspace is None or row.get("workspace_id") == workspace)]
 
     def close_pane(self, pane: str) -> None:
         try:
@@ -276,17 +282,19 @@ class HerdrProvider:
     # input and screen -------------------------------------------------------------------------------------
 
     def send_text(self, pane: str, text: str) -> None:
+        """`herdr pane send-text <PANE_ID> <TEXT>` (Herdr 0.9.5: literal text, no Enter)."""
         self.herdr("pane", "send-text", pane, text)
 
     def send_keys(self, pane: str, *keys: str) -> None:
+        """`herdr pane send-keys <PANE_ID> <KEY>...` (Herdr 0.9.5)."""
         self.herdr("pane", "send-keys", pane, *keys)
 
     def capture(self, pane: str, lines: int | None = None) -> str:
         """The pane's recent output (`pane read`, printed as plain text)."""
         args = ["pane", "read", pane, "--source", "recent", *(["--lines", str(lines)] if lines else [])]
         try:
-            done = subprocess.run([self.binary(), *args], capture_output=True, text=True, timeout=CALL_S,
-                                  check=False)
+            done = subprocess.run([self.binary(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=CALL_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise self.error(f"herdr pane read: {error}", None) from None
         if done.returncode != 0:
@@ -294,24 +302,27 @@ class HerdrProvider:
                 code = (json.loads(done.stderr or done.stdout or "{}").get("error") or {}).get("code")
             except (json.JSONDecodeError, AttributeError):
                 code = None
-            raise self.error(f"herdr pane read failed ({code or done.returncode})", code)
+            code = str(code) if code else f"exit {done.returncode}"
+            failure = self.error(f"herdr pane read failed ({code})", code)
+            failure.code = code  # type: ignore[attr-defined]  # whatever the factory, the code is readable (herdr())
+            raise failure
         return done.stdout.rstrip("\n")
 
     # agents and events ------------------------------------------------------------------------------------
 
     def agent_state(self, pane: str) -> str | None:
-        """The agent's status in the pane (`agent get`), None when the pane runs no agent."""
+        """The agent's status in the pane (`agent get`), None when the pane runs no agent or is gone."""
         try:
             agent = self.herdr("agent", "get", pane).get("agent") or {}
         except Exception as error:
-            if getattr(error, "code", None) == "agent_not_found":
+            if getattr(error, "code", None) in ("agent_not_found", "pane_not_found"):
                 return None
             raise
         state = agent.get("agent_status") if isinstance(agent, dict) else None
         return str(state) if state else None
 
     def events(self, panes: list[str]) -> EventStream:
-        return HerdrStreamAdapter(panes)
+        return HerdrStreamAdapter(panes, self.error)
 
     # outputs ----------------------------------------------------------------------------------------------
 
@@ -330,18 +341,20 @@ class HerdrProvider:
                        record: str | None = None, badge: str = "",
                        title: str = "") -> None:
         """Display metadata on the pane: a title (`title`, else `text`; cleared on state clear) and, with `badge`,
-        the working state's label (cleared with a child `record`'s clear). `label`: verify the pane as the one labeled so (locate);
-        empty: the pane `ids` names, as it is."""
-        found = self.locate(ids, label) if label else (dict(ids) if ids.get("pane_id") else None)
-        if not found:
-            return
-        pane = str(found["pane_id"])
-        if state == "clear":
-            change = ["--clear-title", *(["--clear-state-labels"] if record or badge else [])]
-        else:
-            title = CONTROL.sub(" ", title or text).strip()[:TITLE_MAX]
-            change = ["--title", title, *(["--state-label", f"working={badge}"] if badge else [])]
-        self.herdr("pane", "report-metadata", pane, "--source", source, *change, timeout=STATUS_S)
+        the working state's label (cleared with a child `record`'s clear). `label`: verify the pane as the one labeled
+        so (locate); empty: the pane `ids` names, as it is. Display only: silent on any failure (a gone pane, no
+        Herdr), bounded at STATUS_S."""
+        with contextlib.suppress(Exception):
+            found = self.locate(ids, label) if label else (dict(ids) if ids.get("pane_id") else None)
+            if not found:
+                return
+            pane = str(found["pane_id"])
+            if state == "clear":
+                change = ["--clear-title", *(["--clear-state-labels"] if record or badge else [])]
+            else:
+                title = CONTROL.sub(" ", title or text).strip()[:TITLE_MAX]
+                change = ["--title", title, *(["--state-label", f"working={badge}"] if badge else [])]
+            self.herdr("pane", "report-metadata", pane, "--source", source, *change, timeout=STATUS_S)
 
     def prepare_notify(self) -> None:
         """A Herdr notification needs nothing from the caller's terminal."""
@@ -370,6 +383,7 @@ class HerdrProvider:
                 f"workspace {ids.get('workspace_id')})")
 
     def read_hint(self, pane: Pane, workspace: str) -> tuple[str, str]:
+        """A pane ID is Herdr-wide: `workspace` is not needed."""
         return f"pane {pane.pane_id}", f"herdr pane read {pane.pane_id} --source recent"
 
     def child_env(self) -> dict[str, str]:

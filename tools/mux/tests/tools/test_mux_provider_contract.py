@@ -4,8 +4,10 @@ new` really runs the window's command, and FAKE_HERDR_PANES, whose tabs really r
 
 Each case states what every provider does; where the multiplexers differ by nature (a Rex block keeps its ID, Herdr
 reuses pane IDs; Rex shows a program's status, Herdr only display metadata), the case checks each provider's own
-documented form. The generic logic that calls these primitives runs in process against the in-memory fake
-(test_mux_job_generic.py, test_mux_provider_tools.py).
+documented form. The cases of the contract every provider keeps alike (mux_provider.Provider's docstring: errors, a
+gone pane, workspaces, what list_panes lists) run over the in-memory fake too (`every`: FakeProvider, which the
+generic suites, test_mux_job_generic.py and test_mux_provider_tools.py, run against in process), so it cannot drift
+from the real providers.
 """
 from __future__ import annotations
 
@@ -30,9 +32,11 @@ import fake_rex_hygiene as hygiene
 import mux_provider
 import mux_shared
 from fake_mux_fixtures import FAKE_HERDR_PANES, FAKE_REX, temporary_directory, write_fakes
+from fake_provider import FakeProvider
 from mux_shared import Capability
 
 SESSION = "session:01-test"
+OTHER_SESSION = "session:02-other"
 REX_CALLER = "block:00"
 HERDR_CALLER = "w1:p1"
 OSC7501 = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
@@ -48,7 +52,8 @@ def _hygiene() -> None:
 
 
 class Harness:
-    """One provider over its subprocess fake, in this process's environment (the providers read os.environ)."""
+    """One provider over its subprocess fake, in this process's environment (the providers read os.environ); "fake":
+    the in-memory FakeProvider (its panes run nothing)."""
 
     def __init__(self, name: str, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.name, self.base = name, base
@@ -65,16 +70,15 @@ class Harness:
             write_fakes(self.bin, {"rex": FAKE_REX})
             self.state.write_text(json.dumps({
                 "session": SESSION, "serial": 0, "windows": [], "pids": [], "dir": str(base), "log": str(self.log),
-                "sessions": [{"session_id": SESSION, "label": "work"}],
+                "sessions": [{"session_id": SESSION, "label": "work"}, {"session_id": OTHER_SESSION, "label": "other"}],
                 "blocks": {REX_CALLER: {"window_id": "window:00", "session": SESSION, "label": "coord"}}}))
             monkeypatch.setenv("FAKE_REX_STATE", str(self.state))
             monkeypatch.setenv("REX_BLOCK", REX_CALLER)
-            monkeypatch.setenv("MUX_JOB_REX", str(self.bin / "rex"))
-            monkeypatch.setenv("LANE_REX", str(self.bin / "rex"))  # the lane engine's stream, behind events()
+            monkeypatch.setenv("MUX_JOB_REX", str(self.bin / "rex"))  # the seam's rex: events() runs it too
             monkeypatch.setenv("FAKE_REX_HOSTS", json.dumps([
                 {"id": "host:1", "label": "box2", "endpoints": ["ssh://me@box2.lan"]},
                 {"id": "host:2", "label": "web", "endpoints": ["https://web"]}]))
-        else:
+        elif name == "herdr":
             write_fakes(self.bin, {"herdr": FAKE_HERDR_PANES})
             caller = {"tab_id": "w1:t1", "workspace_id": "w1", "label": "coord", "pid": 0}
             self.state.write_text(json.dumps({
@@ -87,9 +91,17 @@ class Harness:
             monkeypatch.setenv("HERDR_PANE_ID", HERDR_CALLER)
             monkeypatch.setenv("MUX_JOB_HERDR", str(self.bin / "herdr"))
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}")
-        self.provider = mux_provider.provider(name, "mux-job")
-        self.caller = REX_CALLER if name == "rex" else HERDR_CALLER
+        self.provider: mux_provider.Provider
+        if name == "fake":
+            fake = FakeProvider(workspaces={"w1": "work", "w2": "other"})
+            fake.own = fake.add_pane("coord", "w1")
+            self.provider = fake
+        else:
+            self.provider = mux_provider.provider(name, "mux-job")
+        self.caller = {"rex": REX_CALLER, "herdr": HERDR_CALLER}.get(name, "w1:p1")
         self.workspace = SESSION if name == "rex" else "w1"
+        self.other_workspace = OTHER_SESSION if name == "rex" else "w2"
+        self.gone = {"rex": "block:99", "herdr": "w9:p9"}.get(name, "w9:p9")
 
     def load(self) -> dict[str, Any]:
         return json.loads(self.state.read_text())
@@ -103,8 +115,9 @@ class Harness:
         rows = [json.loads(line) for line in self.log.read_text().splitlines() if line.strip()]
         return [[word for word in row if word != "--autostart=false"] for row in rows]
 
-    def open(self, label: str = "job-probe", mark: str = "m1") -> dict[str, Any]:
-        return self.provider.open_pane(self.workspace, label, self.base, [sys.executable, "-c", PROGRAM],
+    def open(self, label: str = "job-probe", mark: str = "m1", workspace: str | None = None,
+             program: str = PROGRAM) -> dict[str, Any]:
+        return self.provider.open_pane(workspace or self.workspace, label, self.base, [sys.executable, "-c", program],
                                        {"MARK": mark})
 
     def pane_of(self, ids: dict[str, Any]) -> str:
@@ -129,19 +142,41 @@ class Harness:
         raise AssertionError(f"timed out waiting for {what}")
 
     def cleanup(self) -> None:
+        if self.name == "fake":
+            return
         for pid in self.load().get("pids", []):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pid, signal.SIGKILL)
 
 
+@contextlib.contextmanager
+def built(name: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
+    with temporary_directory(f"prov-{name}-", dir="/tmp" if Path("/tmp").is_dir() else None) as base:
+        made = Harness(name, Path(base), monkeypatch)
+        try:
+            yield made
+        finally:
+            made.cleanup()
+
+
 @pytest.fixture(params=mux_shared.BACKEND_NAMES)
 def harness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
-    with temporary_directory(f"prov-{request.param}-", dir="/tmp" if Path("/tmp").is_dir() else None) as base:
-        built = Harness(request.param, Path(base), monkeypatch)
-        try:
-            yield built
-        finally:
-            built.cleanup()
+    with built(request.param, monkeypatch) as made:
+        yield made
+
+
+@pytest.fixture(params=(*mux_shared.BACKEND_NAMES, "fake"))
+def every(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
+    """A harness over each real provider and the in-memory fake: the contract cases they keep alike."""
+    with built(request.param, monkeypatch) as made:
+        yield made
+
+
+@pytest.fixture
+def rex(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
+    """The Rex provider alone, for what only a Rex block has (a session it moves between, a child status record)."""
+    with built("rex", monkeypatch) as made:
+        yield made
 
 
 # capabilities ------------------------------------------------------------------------------------------------
@@ -202,14 +237,18 @@ def test_own_workspace_is_the_callers_and_outside_a_terminal_needs_workspace(
         harness.provider.own_workspace()
 
 
-def test_resolve_workspace_takes_an_id_or_a_label(harness: Harness) -> None:
-    assert harness.provider.resolve_workspace(harness.workspace) == harness.workspace
-    if harness.name == "rex":  # rex takes a session's ID or label as it is
-        assert harness.provider.resolve_workspace("work") == "work"
-        return
-    assert harness.provider.resolve_workspace("other") == "w2"
-    with pytest.raises(mux_provider.ProviderError, match="no Herdr workspace 'nope'"):
-        harness.provider.resolve_workspace("nope")
+def test_resolve_workspace_takes_an_id_or_a_label_and_refuses_an_unknown_one(every: Harness) -> None:
+    assert every.provider.resolve_workspace(every.workspace) == every.workspace
+    assert every.provider.resolve_workspace("other") == every.other_workspace  # a label: its ID
+    with pytest.raises(mux_provider.ProviderError, match=r"no \w+ (session|workspace) 'nope' \(an ID or a label: "):
+        every.provider.resolve_workspace("nope")
+
+
+def test_pick_workspace_refuses_a_label_several_workspaces_share() -> None:
+    rows = [{"id": "a", "label": "dup"}, {"id": "b", "label": "dup"}, {"id": "dup2", "label": "x"}]
+    assert mux_provider.pick_workspace(rows, "b", "id", "Rex session", "rex ls") == "b"
+    with pytest.raises(mux_provider.ProviderError, match=r"'dup' labels more than one Rex session \(a, b\): pass"):
+        mux_provider.pick_workspace(rows, "dup", "id", "Rex session", "rex ls")
 
 
 # panes -------------------------------------------------------------------------------------------------------
@@ -224,46 +263,92 @@ def test_open_pane_runs_the_command_with_its_env_in_a_labeled_unfocused_pane(har
     assert opened and ("--focus=false" in opened[0] or "--no-focus" in opened[0])
 
 
-def test_locate_finds_an_open_pane_and_none_once_it_is_gone(harness: Harness) -> None:
-    ids = harness.open()
-    found = harness.provider.locate(ids, "job-probe")
-    assert found is not None and harness.pane_of(found) == harness.pane_of(ids)
-    harness.provider.close_pane(harness.pane_of(ids))
-    assert harness.provider.locate(ids, "job-probe") is None
+def test_locate_finds_an_open_pane_and_none_once_it_is_gone(every: Harness) -> None:
+    ids = every.open()
+    found = every.provider.locate(ids, "job-probe")
+    assert found is not None and every.pane_of(found) == every.pane_of(ids)
+    every.provider.close_pane(every.pane_of(ids))
+    assert every.provider.locate(ids, "job-probe") is None
 
 
-def test_pane_alive_is_true_for_an_open_pane_and_false_once_closed(harness: Harness) -> None:
-    pane = harness.pane_of(harness.open())
-    assert harness.provider.pane_alive(pane) is True
-    harness.provider.close_pane(pane)
-    assert harness.provider.pane_alive(pane) is False
+def test_pane_alive_is_true_for_an_open_pane_and_false_once_closed(every: Harness) -> None:
+    pane = every.pane_of(every.open())
+    assert every.provider.pane_alive(pane) is True
+    every.provider.close_pane(pane)
+    assert every.provider.pane_alive(pane) is False
 
 
-def test_list_panes_lists_the_opened_panes_with_their_labels(harness: Harness) -> None:
-    harness.open("job-one")
-    harness.open("job-two")
-    labels = [row.label for row in harness.provider.list_panes(harness.workspace)]
+def test_list_panes_lists_the_opened_panes_with_their_labels(every: Harness) -> None:
+    every.open("job-one")
+    every.open("job-two")
+    labels = [row.label for row in every.provider.list_panes(every.workspace)]
     assert "job-one" in labels and "job-two" in labels
 
 
-def test_close_pane_closes_it_and_a_gone_pane_is_no_error(harness: Harness) -> None:
-    pane = harness.pane_of(harness.open())
-    harness.provider.close_pane(pane)
-    assert not harness.provider.pane_alive(pane)
-    harness.provider.close_pane(pane)  # already gone: no error
+def test_list_panes_lists_one_workspace_or_with_none_every_workspace(every: Harness) -> None:
+    here = every.pane_of(every.open("job-here"))
+    there = every.pane_of(every.open("job-there", workspace=every.other_workspace))
+    rows = {row.label: row for row in every.provider.list_panes(every.workspace)}
+    assert "job-here" in rows and "job-there" not in rows
+    assert (rows["job-here"].pane_id, rows["job-here"].workspace_id) == (here, every.workspace)
+    rows = {row.label: row for row in every.provider.list_panes(None)}
+    assert (rows["job-here"].pane_id, rows["job-here"].workspace_id) == (here, every.workspace)
+    assert (rows["job-there"].pane_id, rows["job-there"].workspace_id) == (there, every.other_workspace)
+    assert {row.label for row in every.provider.list_panes()} == set(rows)
 
 
-def test_describe_names_the_workspace_and_the_pane(harness: Harness) -> None:
-    assert harness.provider.describe(harness.caller) == ("work", "coord")
-    assert harness.provider.describe("block:99" if harness.name == "rex" else "w9:p9") == ("", "")
+def test_close_pane_closes_it_and_a_gone_pane_is_no_error(every: Harness) -> None:
+    pane = every.pane_of(every.open())
+    every.provider.close_pane(pane)
+    assert not every.provider.pane_alive(pane)
+    every.provider.close_pane(pane)  # already gone: no error
+
+
+def test_describe_names_the_workspace_and_the_pane(every: Harness) -> None:
+    assert every.provider.describe(every.caller) == ("work", "coord")
+    assert every.provider.describe(every.gone) == ("", "")
+
+
+def test_describe_finds_a_pane_in_another_workspace_than_the_callers(every: Harness) -> None:
+    # On Rex the caller's REX_BLOCK names a block of SESSION: a lookup that kept it would not find the other one.
+    pane = every.pane_of(every.open("job-there", workspace=every.other_workspace))
+    assert every.provider.describe(pane)[0] == "other"
+
+
+def test_a_gone_pane_is_the_providers_error_for_input_and_screen(every: Harness) -> None:
+    for call in (lambda: every.provider.send_text(every.gone, "x"), lambda: every.provider.send_keys(every.gone, "enter"),
+                 lambda: every.provider.capture(every.gone)):
+        with pytest.raises(mux_provider.ProviderError):
+            call()
 
 
 # input and screen ----------------------------------------------------------------------------------------------
+
+def test_a_failures_code_is_readable_whatever_error_factory_the_tool_gave(harness: Harness) -> None:
+    provider = mux_provider.provider(harness.name, "mux-job", error=lambda message, code: RuntimeError(message))
+    for call in (lambda: provider.capture(harness.gone), lambda: provider.send_keys(harness.gone, "enter")):
+        with pytest.raises(RuntimeError) as failed:
+            call()
+        assert mux_provider.code_of(failed.value) == ("3" if harness.name == "rex" else "pane_not_found")
+
 
 def test_send_text_reaches_the_pane(harness: Harness) -> None:
     pane = harness.pane_of(harness.open())
     harness.provider.send_text(pane, "typed words")
     assert harness.input(pane) == "typed words"
+    if harness.name == "herdr":  # Herdr 0.9.5: `herdr pane send-text <PANE_ID> <TEXT>` (check_provider_smoke's USAGE)
+        assert ["pane", "send-text", pane, "typed words"] in harness.calls()
+
+
+def test_send_text_follows_a_rex_block_that_moved_to_another_session_once(rex: Harness) -> None:
+    harness = rex  # a Herdr pane ID is server-wide: no session to retry in
+    pane = harness.pane_of(harness.open(workspace=OTHER_SESSION))
+    # The block moved between its inspect and the paste: the first inspect still names its former session.
+    harness.edit(lambda data: data.setdefault("stale_inspect", {}).update({pane: SESSION}))
+    harness.provider.send_text(pane, "moved words")
+    assert harness.input(pane) == "moved words"
+    pastes = [json.loads(row[3])["session_id"] for row in harness.calls() if row[:3] == ["api", "call", "block.event"]]
+    assert pastes == [SESSION, OTHER_SESSION]
 
 
 def test_send_keys_reaches_the_pane_one_key_after_another(harness: Harness) -> None:
@@ -276,6 +361,15 @@ def test_capture_reads_the_panes_output(harness: Harness) -> None:
     pane = harness.pane_of(harness.open(mark="screen"))
     harness.wait_for(lambda: "hello screen" in harness.output(pane), "the program's output")
     assert "hello screen" in harness.provider.capture(pane)
+
+
+def test_capture_with_lines_reads_the_last_ones(harness: Harness) -> None:
+    pane = harness.pane_of(harness.open(program="import sys, time; sys.stdout.write('one\\ntwo\\nthree\\n'); "
+                                                 "sys.stdout.flush(); time.sleep(60)"))
+    harness.wait_for(lambda: "three" in harness.output(pane), "the program's output")
+    assert harness.provider.capture(pane, lines=1) == "three"
+    assert harness.provider.capture(pane, lines=2) == "two\nthree"
+    assert harness.provider.capture(pane).endswith("one\ntwo\nthree")
 
 
 # agents and events --------------------------------------------------------------------------------------------
@@ -293,11 +387,11 @@ def test_agent_state_is_the_agents_reported_state(harness: Harness) -> None:
     set_agent(harness, pane, "working")
     assert harness.provider.agent_state(pane) == "working"
     harness.provider.close_pane(pane)
-    if harness.name == "herdr":  # no agent there: no state
-        assert harness.provider.agent_state(pane) is None
-    else:  # the block is gone: Rex says so
-        with pytest.raises(mux_provider.ProviderError):
-            harness.provider.agent_state(pane)
+    assert harness.provider.agent_state(pane) is None  # gone: no state, on every provider
+
+
+def test_agent_state_of_a_gone_pane_is_none(every: Harness) -> None:
+    assert every.provider.agent_state(every.gone) is None
 
 
 class EventServer:
@@ -365,6 +459,37 @@ def test_events_stream_an_agents_state_change(harness: Harness, monkeypatch: pyt
         server.close()
 
 
+def test_events_run_on_the_providers_own_cli_and_fail_as_its_error(harness: Harness,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    if harness.name == "rex":
+        # The seam's rex (MUX_JOB_REX), not the lane engine's variables: a stale LANE_REX is not run.
+        monkeypatch.setenv("LANE_REX", str(harness.base / "no-such-rex"))
+        monkeypatch.setenv("MUX_SERVICE_REX", str(harness.base / "no-such-rex"))
+        with harness.provider.events([harness.caller]) as stream:
+            assert stream.next(0.1) is None
+        assert any(row[:1] == ["events"] for row in harness.calls())
+        monkeypatch.setenv("FAKE_REX_NO_EVENTS", "1")  # rex events fails at once
+        with pytest.raises(mux_provider.ProviderError, match="rex events"):
+            harness.provider.events([harness.caller])
+        return
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(harness.base / "no-server.sock"))
+    with pytest.raises(mux_provider.ProviderError, match="herdr events"):
+        harness.provider.events([HERDR_CALLER])
+    path = harness.base / "h.sock"
+    server = EventServer(path)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(path))
+    try:
+        with harness.provider.events([HERDR_CALLER]) as stream:
+            deadline = time.monotonic() + 10
+            while not server.clients and time.monotonic() < deadline:
+                time.sleep(0.02)
+            server.close()  # the server went away: the stream ended
+            with pytest.raises(mux_provider.ProviderError, match="herdr events"):
+                stream.next(5)
+    finally:
+        server.close()
+
+
 # outputs ------------------------------------------------------------------------------------------------------
 
 def test_notify_reaches_the_user(harness: Harness, capfd: pytest.CaptureFixture[str],
@@ -410,6 +535,75 @@ def test_sidebar_status_shows_a_programs_state_beside_its_pane(harness: Harness,
         [pane, "--source", "loomatic:mux-job", "--title", "job-x: sh running"],
         [HERDR_CALLER, "--source", "lane-heavy", "--title", "queued", "--state-label", "working=heavy: queued"],
         [HERDR_CALLER, "--source", "lane-heavy", "--clear-title", "--clear-state-labels"]]
+
+
+def test_sidebar_status_child_record_goes_to_the_rex_callers_terminal(rex: Harness,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    # Herdr's child record is display metadata: test_sidebar_status_shows_a_programs_state_beside_its_pane.
+    harness = rex
+    master, slave = os.openpty()
+    try:
+        monkeypatch.setenv("MUX_NOTICE_TTY", os.ttyname(slave))
+        harness.provider.sidebar_status({"block_id": REX_CALLER}, "", "lane-heavy", "working", "queued",
+                                        record="lane-heavy-7", badge="heavy: queued")
+        assert select.select([master], [], [], 5)[0]
+        body = OSC7501.findall(os.read(master, 4096).decode())
+        pairs = dict(pair.split("=", 1) for pair in body[0].split(":"))
+        assert (pairs["state"], pairs["app"], pairs["id"]) == ("working", "lane-heavy", "lane-heavy-7")
+        assert base64.b64decode(pairs["msg"]).decode() == "queued"
+        monkeypatch.setenv("HERDR_ENV", "1")  # a Herdr pane nested in the block: its own status, not the block's
+        harness.provider.sidebar_status({"block_id": REX_CALLER}, "", "lane-heavy", "clear", record="lane-heavy-7")
+        assert not select.select([master], [], [], 0.3)[0]
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_sidebar_status_never_fails_its_caller(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = every.provider.id_keys[0]
+    every.provider.sidebar_status({key: every.gone}, "", "lane-heavy", "working", "queued", record="r1", badge="b")
+    every.provider.sidebar_status({key: every.gone, "pane_pid": 1}, "job-x", "loomatic:mux-job", "clear")
+    monkeypatch.setenv("MUX_JOB_HERDR", str(every.base / "no-such-herdr"))
+    monkeypatch.setenv("MUX_JOB_REX", str(every.base / "no-such-rex"))
+    every.provider.sidebar_status({key: every.caller}, "", "lane-heavy", "working", "queued", record="r1", badge="b")
+
+
+def test_prepare_notify_keeps_what_a_later_notice_needs(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MUX_NOTICE_TTY", raising=False)  # the hygiene's "none": as a caller with nothing chosen
+    harness.provider.prepare_notify()  # it only remembers: no notice is written anywhere
+    if harness.name == "rex":  # the caller's terminal, remembered ("none" outside a Rex block's terminal)
+        assert os.environ.get("MUX_NOTICE_TTY")
+        monkeypatch.setenv("MUX_NOTICE_TTY", "/dev/pts/chosen")
+        harness.provider.prepare_notify()
+        assert os.environ["MUX_NOTICE_TTY"] == "/dev/pts/chosen"  # an explicit one stays
+    else:  # a Herdr notification needs nothing from the caller's terminal
+        assert "MUX_NOTICE_TTY" not in os.environ and "MUX_NOTICE_TTY_ANCHOR" not in os.environ
+
+
+# presentation -------------------------------------------------------------------------------------------------
+
+def test_where_names_the_place_the_label_and_every_id(every: Harness) -> None:
+    ids = every.open("job-where")
+    text = every.provider.where("job-where", ids)
+    assert "job-where" in text
+    assert all(str(ids[key]) in text for key in every.provider.id_keys)
+
+
+def test_read_hint_names_the_listed_pane_and_how_to_read_it(every: Harness) -> None:
+    every.open("job-read", workspace=every.other_workspace)
+    row = next(row for row in every.provider.list_panes(None) if row.label == "job-read")
+    subject, command = every.provider.read_hint(row, every.workspace)
+    if every.name == "rex":  # a window, read in its own session (not the workspace the caller passed)
+        assert (subject, command) == (f"window {row.window_id}", f"rex capture -w {row.window_id} -s {OTHER_SESSION}")
+    elif every.name == "herdr":
+        assert (subject, command) == (f"pane {row.pane_id}", f"herdr pane read {row.pane_id} --source recent")
+    else:
+        assert row.pane_id and row.pane_id in subject and row.pane_id in command
+
+
+def test_child_env_names_the_seams_cli(harness: Harness) -> None:
+    variable = {"rex": "MUX_JOB_REX", "herdr": "MUX_JOB_HERDR"}[harness.name]
+    assert harness.provider.child_env() == {variable: str(harness.bin / harness.name)}
 
 
 # machines -----------------------------------------------------------------------------------------------------

@@ -56,21 +56,23 @@ builds one for a tool's seam. Its primitives:
 
 | Group | Primitives |
 |---|---|
-| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a label) |
-| panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive`, `list_panes`, `close_pane`, `describe` (its workspace's and its own label) |
+| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID) |
+| panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive` (the ID only: never proof the pane is still the program's), `list_panes` (one workspace, or every one), `close_pane`, `describe` (its workspace's and its own label) |
 | input and screen | `send_text`, `send_keys`, `capture` |
 | agents | `agent_state`, `events` (the event stream about some panes) |
 | outputs | `notify` (a notification: Herdr's, or OSC 9 on Rex), `sidebar_status` (a program's status beside its pane: OSC 7501 on Rex, pane metadata on Herdr) |
 | machines | `list_hosts` (the saved machines, as [`mux hosts --json`](#backend-choice)'s host records: `backend`, `name`, `id`, `enabled`, `ssh_target`, `unusable`) |
 
-The capability query is `mux_provider.has` (and `require`, the exit-69 refusal) over the table below. The generic
+Each primitive's contract (arguments, return value, errors, timeouts, a gone pane, what "alive" means) is the
+`Provider` docstring in `mux_provider.py`; every provider, the in-memory fake included, keeps it, and the contract suite
+holds them to it. The capability query is `mux_provider.has` (and `require`, the exit-69 refusal) over the table below. The generic
 logic of `mux-job` (`mux_job/core.py`), `lane-heavy`'s queued status and the notifier's terminal names call only the
 provider; `mux-service`, `mux-layout` and the lane engine follow in the later phases of
 [#211](https://github.com/whirmill/loomatic/issues/211). A capability can change what the generic logic does, never
 how: a job's end notifies with `--notify` where the provider shows a program's status by itself (`program-status`,
 Rex), and always where it does not (Herdr). Tests: the provider contract suite
 (`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and per capability over the Rex and
-Herdr subprocess fakes), the generic suites in process against the in-memory fake provider
+Herdr subprocess fakes, the cases every provider keeps alike over the in-memory fake too), the generic suites in process against the in-memory fake provider
 (`tools/mux/tests/fakes/fake_provider.py`: `test_mux_job_generic.py`, `test_mux_provider_tools.py`), and one live smoke
 per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
 with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
@@ -483,8 +485,8 @@ mux-job prune [--dry-run]
   28 characters; `--cwd` defaults to the current directory. A name whose job still runs is refused; a
   finished one is replaced (its window, if still open, is closed and its files are overwritten), except
   one owned by another lane that is still open (below): that is the lane's evidence, so `run` refuses,
-  names the lane and suggests a free name (`tests-2`). A window labeled `job-<name>` it has no record of
-  is refused, as `mux-service` does.
+  names the lane and suggests a free name (`tests-2`). A window labeled `job-<name>` it has no record of,
+  in any session or workspace (the records are this machine's), is refused, as `mux-service` does.
 - Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
   generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
   `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
