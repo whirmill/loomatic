@@ -17,13 +17,11 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
 
-import herdr_shared
 from mux_herdr import provider as herdr_provider
 from mux_provider import EVENTS_UNAVAILABLE
 
-from . import ctx
 from .backend import pick_workspace
-from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
+from .config import CALL_S, KNOWN_SETTLED, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
 from .events import EVENTS, EventsUnavailable, provider_error  # noqa: F401 (EventsUnavailable: re-exported)
@@ -44,28 +42,13 @@ def herdr_session(value: object) -> str:
 
 
 @contextlib.contextmanager
-def pinned_herdr(session: str, *, target: str | None = None) -> Iterator[None]:
-    """For start/close or a peer liveness check: select the same explicit session on every call."""
-    token = _PINNED_ROUTE.set((herdr_session(session), target))
+def pinned_herdr(session: str) -> Iterator[None]:
+    """The calls inside on this machine's Herdr session `session` (admission counts each session's panes)."""
+    token = _PINNED_ROUTE.set((herdr_session(session), None))
     try:
         yield
     finally:
         _PINNED_ROUTE.reset(token)
-
-
-@contextlib.contextmanager
-def mirror_route(mirror: dict | None) -> Iterator[None]:
-    """On a lane's machine, the calls inside on the Herdr session its mirror record names (start pinned it
-    there): over SSH a plain `herdr` call and the default socket reach the default session instead. `mirror`
-    is a .mirror record only (a coordinator's start record of a remote lane names the same session, for
-    `herdr --machine`); a Rex mirror, the default session and an already pinned route are left as they are.
-    LaneError for an invalid recorded session."""
-    session = mirror.get("session") if mirror and mirror.get("backend") != "rex" else None
-    if session is None or session == "default" or _PINNED_ROUTE.get() is not None:
-        yield
-        return
-    with pinned_herdr(session):
-        yield
 
 
 _SESSION_SOCKETS: dict[str, Path | None] = {}
@@ -103,21 +86,11 @@ def session_socket(session: str) -> Path | None:
     return Path(found[0]["socket_path"]) if len(found) == 1 else None
 
 
-def herdr_argv(args: tuple[str, ...], local: bool = False) -> list[str]:
-    """Use a pinned route when requested; otherwise keep ordinary --machine routing.
-
-    Over SSH, a herdr path the lane machine's preflight reported (ctx.MACHINE["herdr_path"], same target) runs
-    without a login shell: the Herdr CLI needs neither its PATH nor secrets.zsh."""
-    if not local and (route := _PINNED_ROUTE.get()):
-        session, target = route
-        command = ["herdr", "--session", session, *args]
-        if not target:
-            return command
-        known = ctx.MACHINE.get("herdr_path") if ctx.MACHINE and ctx.MACHINE.get("target") == target else None
-        if isinstance(known, str) and known.startswith("/"):
-            return herdr_shared.ssh_argv(target, [known, *command[1:]], login=False)
-        return herdr_shared.ssh_argv(target, command)
-    return ["herdr", *(["--machine", ctx.MACHINE["label"]] if ctx.MACHINE and not local else []), *args]
+def herdr_argv(args: tuple[str, ...]) -> list[str]:
+    """This machine's herdr, on the pinned session when one is (pinned_herdr)."""
+    if route := _PINNED_ROUTE.get():
+        return ["herdr", "--session", route[0], *args]
+    return ["herdr", *args]
 
 
 def call_bound(args: tuple[str, ...]) -> float:
@@ -154,12 +127,12 @@ def herdr(*args: str) -> tuple[str | None, str | None]:
     return None, (payload.get("error") or {}).get("code") or f"exit {call.returncode}"
 
 
-def herdr_json(*args: str, local: bool = False, timeout: float | None = None) -> dict:
+def herdr_json(*args: str, timeout: float | None = None) -> dict:
     """A herdr call's `result`, or LaneError with its error code (`local`: this machine's server; `timeout`: a
     tighter bound than call_bound's). Run as `herdr` and Rex's rex_run run theirs: no stdin (a remote op's stdin
     is its coordinator's SSH session), in CURRENT and through stopped_with (a call a wait's replacement stopped ends that wait replaced, not exit -15)."""
     try:
-        with subprocess.Popen(herdr_argv(args, local), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        with subprocess.Popen(herdr_argv(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                               stdin=subprocess.DEVNULL) as call:
             CURRENT.append(call)
             try:
@@ -250,8 +223,18 @@ class HerdrBackend(herdr_provider.HerdrProvider):
 
     # identity ---------------------------------------------------------------------------------------
 
+    def workspace_label(self, workspace: str | None) -> str | None:
+        """The label of this machine's Herdr workspace `workspace` (a forwarded start opens its lane in the workspace
+        labeled so on the target), None when it has none or is not listed."""
+        if not workspace:
+            return None
+        with contextlib.suppress(LaneError):
+            return next((str(row.get("label")) for row in herdr_json("workspace", "list")
+                         .get("workspaces") or [] if row.get("workspace_id") == workspace and row.get("label")), None)
+        return None
+
     def own_pane(self) -> dict:
-        panes = herdr_json("pane", "list", local=True).get("panes") or []
+        panes = herdr_json("pane", "list").get("panes") or []
         # The session each harness exports (agy: its conversation), as lane_session.py reads them.
         sessions = {os.environ.get(key) for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
                                                     "ANTIGRAVITY_CONVERSATION_ID")} - {None, ""}
@@ -270,8 +253,8 @@ class HerdrBackend(herdr_provider.HerdrProvider):
         rows = herdr_json("workspace", "list").get("workspaces") or []
         return pick_workspace(rows, target, "workspace_id", "Herdr workspace", "herdr workspace list")
 
-    def panes(self, local: bool = False) -> list[dict]:
-        return herdr_json("pane", "list", local=local).get("panes") or []
+    def panes(self) -> list[dict]:
+        return herdr_json("pane", "list").get("panes") or []
 
     # agents -----------------------------------------------------------------------------------------
 
@@ -289,7 +272,14 @@ class HerdrBackend(herdr_provider.HerdrProvider):
                 agent = herdr_json("agent", "get", lane)["agent"]
             except LaneError:
                 return None, None, code, None
-        return agent.get("pane_id"), agent.get("agent_status"), None, None
+        pane, state = agent.get("pane_id"), agent.get("agent_status")
+        if state == "unknown" and pane:
+            from .engine import harness_error  # the engine imports the backends' api
+            if failure := harness_error(self.screen_lines(pane) or []):
+                # Settled on its harness's error line: idle with that failure, as Rex's look reads one, so a wait
+                # judges it FAILED and a close takes it as settled (#221).
+                return pane, "idle", None, failure
+        return pane, state, None, None
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         """Give the lane's name back to the agent in its pane: Herdr clears an agent's name when it
@@ -317,9 +307,9 @@ class HerdrBackend(herdr_provider.HerdrProvider):
             return True
         return False
 
-    def agent_name(self, pane: str, local: bool = False) -> str | None:
+    def agent_name(self, pane: str) -> str | None:
         """The name of the agent in a pane (`start` names a lane's agent after the lane); raises LaneError."""
-        return herdr_json("agent", "get", pane, local=local)["agent"].get("name")
+        return herdr_json("agent", "get", pane)["agent"].get("name")
 
     def named_agent(self, name: str) -> str | None:
         """The pane of a live agent called `name`, None when there is none."""
@@ -329,14 +319,39 @@ class HerdrBackend(herdr_provider.HerdrProvider):
             return None
         return agent.get("pane_id")
 
+    def failed_unknown(self, target: str) -> str | None:
+        """The harness error line an `unknown` lane settled on, as look reads it (idle with that failure); None for
+        any other lane, or one this look cannot read."""
+        _, state, error, failure = self.look(target, restore=False)
+        return failure if state == "idle" and not error else None
+
     def wait_state(self, target: str, until: tuple[str, ...] | None, timeout_ms: int) -> tuple[str | None, str | None]:
         """`herdr agent wait`: (state, None) once it is one of `until` (None: settled), else (None, error), as
         Rex's wait_state answers: a gone agent is pane_gone, and a settled wait on a harness error on its screen
-        is ("failed", that line), as the engine judges it."""
-        state, error = herdr("agent", "wait", target, *until_args(until), "--timeout", str(timeout_ms))
+        is ("failed", that line), as the engine judges it.
+
+        A lane `unknown` to Herdr (a silent harness) whose screen ends on its harness's error line is idle with
+        that failure, as look reads it on both backends: a settled wait is ("failed", that line) and a wait for
+        idle ends idle. Herdr never ends a wait that does not name `unknown` on such a lane (plain `herdr agent
+        wait` matches idle, done or blocked), so a wait for idle names it too; an `unknown` lane without an error
+        line goes on waiting as asked for what is left (#221)."""
+        settled = until is None
+        asked = until or KNOWN_SETTLED
+        blind = "idle" in asked and "unknown" not in asked
+        deadline = time.monotonic() + timeout_ms / 1000
+        state, error = herdr("agent", "wait", target, *until_args((*asked, "unknown") if blind else until),
+                             "--timeout", str(timeout_ms))
+        if state == "unknown" and "idle" in asked:
+            if failure := self.failed_unknown(target):
+                return ("failed", failure) if settled else ("idle", None)
+            if blind:
+                left = round((deadline - time.monotonic()) * 1000)
+                if left <= 0:
+                    return None, "timeout"
+                state, error = herdr("agent", "wait", target, *until_args(until), "--timeout", str(left))
         if error == "agent_not_found":
             return None, "pane_gone"
-        if until is None and state in ("idle", "done"):
+        if settled and state in ("idle", "done"):
             from .engine import harness_error  # the engine imports the backends' api
             if failure := harness_error(self.screen_lines(target) or []):
                 return "failed", failure

@@ -22,8 +22,7 @@ def valid_session(session: object) -> bool:
 
 def hook_session_of(data: object, record: dict) -> str | None:
     """The session in a lane session hook's <lane>.session (mux/lib/lane_session.py, read by the caller) when it
-    is of this lane's start (`record`: its generation and kind) and a safe argv word; None otherwise. Used by
-    `remote session` (a mirror on the lane's machine)."""
+    is of this lane's start (`record`: its generation and kind) and a safe argv word; None otherwise."""
     if not isinstance(data, dict) or data.get("generation") != record.get("generation") or \
             data.get("harness") != record.get("kind") or not valid_session(data.get("session")):
         return None

@@ -319,7 +319,7 @@ def empty_listing(tool: str, argv: list[str], env: Mapping[str, str]) -> int:
 def run_lane(argv: list[str], backend: str | None) -> int:
     """The lane engine's command line in this process (mux_lane, beside mux_dispatch), on either backend, with
     `backend` for new lanes and calls that name no recorded lane; None: no backend chosen, so only the commands keyed
-    by a lane record run (mux_lane.ctx.LAUNCHER_BACKEND; `lane remote` takes its backend from --backend)."""
+    by a lane record run (mux_lane.ctx.LAUNCHER_BACKEND; a forwarded command takes its backend from its envelope)."""
     if argv[:1] == ["guard"]:
         from mux_rex.lane import GUARD_RETIRED
 

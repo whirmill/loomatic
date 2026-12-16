@@ -8,7 +8,7 @@ Pins:
   into its child pane; an invalid LOOMATIC_LANE cannot hide children.
 - Another root driving and closing both levels, `--close-on-done` on a sub with live lanes, cross-multiplexer
   starts pinning the sub's pane, status self-warnings and admission counting, on Rex and Herdr.
-- Remote: a remote Rex sub's mirror lets it start lanes there.
+- Remote: a remote Rex sub's record there (forwarded, #220) lets it start lanes there.
 """
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ from fake_mux_fixtures import (  # noqa: E402
 )
 from gate_python import system_path  # noqa: E402
 from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
-from test_lane_machines import (  # noqa: E402
-    FAKE_CLAUDE, FAKE_HERDR, FAKE_SSH as MACHINE_FAKE_SSH, FAKE_ZSH as MACHINE_FAKE_ZSH,
+from fake_forwarding import (  # noqa: E402
+    FAKE_CLAUDE, FAKE_HERDR, MACHINE_SSH as MACHINE_FAKE_SSH, MACHINE_ZSH as MACHINE_FAKE_ZSH,
+    REX_HOST_SSH as REX_FAKE_SSH, REX_HOST_ZSH as REX_FAKE_ZSH,
 )
 from test_lane_rex import CALLER, HERDR_LANE, ROOT, SESSION, LaneRexTestCase  # noqa: E402
-from test_lane_rex_remote import FAKE_SSH as REX_FAKE_SSH, FAKE_ZSH as REX_FAKE_ZSH  # noqa: E402
 
 NO_AUTO_PRUNE = no_auto_prune()
 
@@ -1107,8 +1107,7 @@ class RemoteHerdrTestCase(_SubCoordAssertionsMixin, unittest.TestCase):
             "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
             "LANE_HEAVY_BIN": str(heavy),
         }
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "FAKE_REMOTE_PROTOCOL",
-                    "CLAUDE_CONFIG_DIR"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "CLAUDE_CONFIG_DIR"):
             self.env.pop(key, None)
         for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k != "LANE_HEAVY_BIN"]:
             del self.env[key]
@@ -1124,6 +1123,10 @@ class RemoteHerdrTestCase(_SubCoordAssertionsMixin, unittest.TestCase):
 
     def record(self, lane: str) -> dict:
         return json.loads((self.state / f"lane/{lane}.lane").read_text())
+
+    def pointer(self, lane: str) -> dict:
+        """A forwarded lane's pointer here (#220): its machine and the identity of its record there."""
+        return json.loads((self.state / f"lane/{lane}.forward").read_text())
 
 
 class RemoteRexTestCase(_SubCoordAssertionsMixin, LaneRexTestCase):
@@ -1177,22 +1180,27 @@ class RemoteRexTestCase(_SubCoordAssertionsMixin, LaneRexTestCase):
                                 stdin_text=stdin_text)
 
     def mirror(self, name: str) -> dict:
-        return json.loads((self.peer_lanes / f"{name}.mirror").read_text())
+        """The lane's start record on the Rex host (forwarded there, #220)."""
+        return json.loads((self.peer_lanes / f"{name}.lane").read_text())
+
+    def pointer(self, name: str) -> dict:
+        """A forwarded lane's pointer here: its machine and the identity of its record there."""
+        return json.loads((self.lanes / f"{name}.forward").read_text())
 
 
 class RemoteRexSubCoordinatorTests(RemoteRexTestCase):
-    """Remote `--machine` sub-coordinator on a Rex host: mirror carries depth/parent/orchestrate and
-    authorizes depth-2 children on the Rex host; `lane remote` write ops refused inside any lane."""
+    """Remote `--machine` sub-coordinator on a Rex host (forwarded, #220): its record there carries
+    depth/parent/orchestrate and authorizes depth-2 children on the Rex host."""
 
-    def test_remote_rex_sub_mirror_records_and_authorizes_children(self) -> None:
-        """Starting a remote Rex sub writes role=coordinator, orchestrate=true, depth=1 in both start
-        record and mirror; on the Rex host the sub starts a depth-2 child and cannot start a 3rd level."""
+    def test_remote_rex_sub_records_and_authorizes_children(self) -> None:
+        """Starting a remote Rex sub writes role=coordinator, orchestrate=true, depth=1 in its record there and
+        its pointer here; on the Rex host the sub starts a depth-2 child and cannot start a 3rd level."""
         started = self.lane("start", "sub-rx", "--role", "coordinator", "--machine", "box2", "--cwd", str(self.cwd),
                             FAKE_AGENT_MODE="idle")
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        rec = self.record("sub-rx")
+        rec = self.pointer("sub-rx")
         mirror = self.mirror("sub-rx")
-        for where, data in (("start record", rec), ("mirror", mirror)):
+        for where, data in (("pointer", rec), ("record there", mirror)):
             self.assertEqual(data.get("role"), "coordinator", f"{where}: {data!r}")
             self.assertIs(data.get("orchestrate"), True, f"{where}: {data!r}")
             self.assertEqual(data.get("depth"), 1, f"{where}: {data!r}")
@@ -1227,9 +1235,9 @@ class RemoteRexSubCoordinatorTests(RemoteRexTestCase):
             "remote rex depth-2 child",
         )
 
-    def test_local_sub_starting_remote_child_mirrors_depth_and_parent(self) -> None:
+    def test_local_sub_starting_remote_child_records_depth_and_parent(self) -> None:
         """A local Rex sub starting a remote child with `--machine box2` records depth=2 and parent=<sub>
-        in both the local start record and the remote mirror."""
+        in both its pointer here and its record there."""
         sub = self.lane("start", "sub-loc", "--role", "coordinator", "--cwd", str(self.cwd), "--force",
                         FAKE_AGENT_MODE="idle")
         self.assertEqual(sub.returncode, 0, sub.stdout + sub.stderr)
@@ -1242,9 +1250,9 @@ class RemoteRexSubCoordinatorTests(RemoteRexTestCase):
         child = self.lane_in_block(sub_rec["pane_id"], "start", "child-rem", "--kind", "claude", "--machine", "box2",
                                    "--cwd", str(self.cwd), "--force", FAKE_AGENT_MODE="idle", **sub_env)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
-        child_rec = self.record("child-rem")
+        child_rec = self.pointer("child-rem")
         child_mirror = self.mirror("child-rem")
-        for where, data in (("start record", child_rec), ("mirror", child_mirror)):
+        for where, data in (("pointer", child_rec), ("record there", child_mirror)):
             self.assertEqual(data.get("depth"), 2, f"{where}: {data!r}")
             self.assertEqual(data.get("parent"), "sub-loc", f"{where}: {data!r}")
             self.assertFalse(data.get("orchestrate"), f"{where}: {data!r}")
@@ -1297,7 +1305,7 @@ class RemoteRexSubCoordinatorTests(RemoteRexTestCase):
                                 "FAKE_AGENT_MODE": "idle"}),
                 )
                 self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-                rec = self.record(child_name)
+                rec = self.pointer(child_name)
                 self.assertEqual(
                     (rec.get("coordinator"), rec.get("parent"), rec.get("depth"), rec.get("machine"),
                      rec.get("backend")),
@@ -1326,12 +1334,14 @@ class RemoteRexSubCoordinatorTests(RemoteRexTestCase):
         refused = self.lane("close", "sub-h", **herdr_root)
         self.assertIn("--cascade", self.assert_refused_clean(refused, "plain close sub-h with remote Rex children"))
         self.assertTrue((self.lanes / "sub-h.lane").exists())
-        self.assertTrue((self.lanes / "child-rem-rex.lane").exists())
+        self.assertTrue((self.lanes / "child-rem-rex.forward").exists())
 
         cascaded = self.lane("close", "sub-h", "--cascade", **herdr_root)
         self.assertEqual(cascaded.returncode, 0, cascaded.stdout + cascaded.stderr)
-        for name in ("sub-h", "child-rem-rex", "child-rem-rex2"):
-            self.assertFalse((self.lanes / f"{name}.lane").exists())
+        self.assertFalse((self.lanes / "sub-h.lane").exists())
+        for name in ("child-rem-rex", "child-rem-rex2"):
+            self.assertFalse((self.lanes / f"{name}.forward").exists())
+            self.assertFalse((self.peer_lanes / f"{name}.lane").exists())
 
 
 if __name__ == "__main__":

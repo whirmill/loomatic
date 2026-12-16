@@ -7,14 +7,14 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
-from . import ctx
-from .api import live_lanes
-from .backend import LocalPanes
+from mux_job import core as job_core
+
+from .backend import LocalPanes, record_backend
 from .config import BRANCH_NAME, FRESH_MAIN_S
 from .errors import LaneError
-from .remote import remote
 from .state import lane_records
 
 
@@ -77,18 +77,10 @@ def fresh_main(cwd: str, busy: list | None = None, own_pane: str | None = None) 
 
 
 def lane_fresh_main(cwd: str, exclude: str, own_pane: str | None = None) -> str:
-    """fresh_main where the lane runs, skipped when a recorded lane there works in the primary checkout."""
-    label = ctx.MACHINE["label"] if ctx.MACHINE else None
+    """fresh_main here, where the lane runs, skipped when a recorded lane here works in the primary checkout."""
     busy = [{"lane": name, "cwd": record.get("cwd")} for name, record in lane_records()
-            if name != exclude and record.get("machine") == label and record.get("cwd")]
-    if not ctx.MACHINE:
-        return fresh_main(cwd, busy, own_pane)
-    try:
-        line = remote("fresh", "--cwd", cwd, "--data", json.dumps(busy), *(["--pane", own_pane] if own_pane else []),
-                      timeout=FRESH_MAIN_S + 30).get("line")
-    except LaneError as error:
-        return f"fresh main skipped on {ctx.MACHINE['label']} ({error})"
-    return f"{line or 'fresh main: no answer'} (on {ctx.MACHINE['label']})"
+            if name != exclude and not record.get("machine") and record.get("cwd")]
+    return fresh_main(cwd, busy, own_pane)
 
 
 ORIGIN_FETCH_S = 60.0  # one branch's fetch from origin, before a new branch is made
@@ -187,16 +179,67 @@ def make_worktree(repo: str, branch: str, base: str | None) -> dict:
             **({"note": note} if note else {})}
 
 
-def cwd_taken(name: str, cwd: str, here: LocalPanes | None = None) -> str | None:
-    """Another live lane recorded here in the same cwd on the same machine (one writer per worktree); `here`: this
-    machine's panes as the caller already listed them."""
-    label = ctx.MACHINE["label"] if ctx.MACHINE else None
-    # Compare resolved paths locally: macOS /var and /tmp are links to /private/..., and an older record or
-    # a hand-written path may hold the unresolved form. A remote cwd is compared as recorded.
+JOB_BACKENDS = ("rex", "herdr")  # mux-job's record directories, one per backend (mux_dispatch RECORD_DIRS)
+JOB_STATUS_S = 60.0  # one backend's `mux-job status --json`
+
+
+def job_rows() -> list[dict]:
+    """Every job of this machine as `mux-job status --json` reports it (its state, cwd, owner), both backends and
+    every owner, each row with its "backend". Run as mux-job's own module (as its runner is), so its rules hold; a
+    backend with no record is not asked. LaneError when one cannot answer."""
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mux-job"
+    lib = Path(__file__).resolve().parents[1]
+    rows: list[dict] = []
+    for backend in JOB_BACKENDS:
+        if not any((state / backend).glob("*.json")):
+            continue
+        try:
+            done = subprocess.run([sys.executable, "-B", str(lib / f"mux_{backend}" / "job.py"), "status", "--json"],
+                                  capture_output=True, text=True, timeout=JOB_STATUS_S, stdin=subprocess.DEVNULL,
+                                  check=False)
+            found = json.loads(done.stdout).get("jobs") if done.returncode == 0 else None
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as error:
+            raise LaneError(f"mux-job status ({backend}) failed: {error}") from None
+        if not isinstance(found, list):
+            detail = " ".join((done.stderr or done.stdout).split())[-200:]
+            raise LaneError(f"mux-job status ({backend}) failed (exit {done.returncode}): {detail or 'no answer'}")
+        rows += [{**row, "backend": backend} for row in found if isinstance(row, dict) and row.get("name")]
+    return rows
+
+
+def running_jobs() -> list[dict]:
+    """job_rows() that are not finished (mux-job's FINAL states)."""
+    return [row for row in job_rows() if row.get("state") not in job_core.FINAL]
+
+
+def within(path: object, tree: str) -> bool:
+    """Whether path, resolved, is tree (resolved) or lies inside it."""
+    if not isinstance(path, str) or not path:
+        return False
+    return Path(os.path.realpath(path)).is_relative_to(os.path.realpath(tree))
+
+
+def cwd_taken(name: str, cwd: str, down: frozenset[str] = frozenset()) -> str | None:
+    """Who holds cwd here (one writer per worktree; a start forwarded here is checked here too): another live lane
+    recorded in the same cwd ("lane <name>"), else a running mux-job of any owner whose cwd is it or lies inside it
+    ("mux-job <name> (...)"); None when nobody does. A lane recorded there is asked live on its multiplexer now,
+    never on a listing taken before (admission's): a start that opened its pane and recorded the cwd since then
+    holds it (state.cwd_claim hands over to its record); `down`: the multiplexers the start found unreachable,
+    not asked again. LaneError when mux-job cannot tell (job_rows)."""
+    # Compare resolved paths: macOS /var and /tmp are links to /private/..., and an older record or a hand-written
+    # path may hold the unresolved form.
     def same(recorded: object) -> bool:
         if not isinstance(recorded, str):
             return False
-        if recorded == cwd:
-            return True
-        return not ctx.MACHINE and os.path.realpath(recorded) == os.path.realpath(cwd)
-    return next((lane for lane, record in live_lanes(label, name, here) if same(record.get("cwd"))), None)
+        return recorded == cwd or os.path.realpath(recorded) == os.path.realpath(cwd)
+    there = [(lane, record) for lane, record in lane_records()
+             if lane != name and not record.get("machine") and same(record.get("cwd"))]
+    # Lists a multiplexer on first ask: none when no lane is recorded there (the common case).
+    here = LocalPanes(dict.fromkeys(down))
+    lane = next((lane for lane, record in there
+                 if record.get("pane_id") in (here.live(record_backend(record) or "herdr") or ())), None)
+    if lane:
+        return f"lane {lane}"
+    job = next((row for row in running_jobs() if within(row.get("cwd"), cwd)), None)
+    return (f"mux-job {job['name']} ({job['backend']}, {job.get('state')} in {job.get('cwd')}; "
+            f"stop: MUX_BACKEND={job['backend']} mux-job stop {job['name']})") if job else None

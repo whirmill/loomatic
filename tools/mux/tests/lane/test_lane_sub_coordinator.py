@@ -9,7 +9,7 @@ Pins:
   lane at depth d starts lanes when d <= LANE_MAX_DEPTH and a coordinator lane only when d + 1 <= LANE_MAX_DEPTH.
 - With the setting raised, nested coordinator lanes are covered by the `lane status` tree, `close --cascade`
   (deepest first; a working lane leaves its coordinator open), ancestor close and question escalation.
-- A remote coordinator lane starts lanes on its machine through its mirror.
+- A remote coordinator lane (forwarded, #220) starts lanes on its machine through its record there.
 Their fixtures, and the other-root drive, cross-multiplexer, close-on-done, status and admission pins on
 Rex and Herdr: test_lane_sub_coordinator_tree.py.
 """
@@ -275,23 +275,23 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
 
 
 class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
-    """A remote coordinator lane (`--machine`) on Herdr: its mirror grants it on its machine."""
+    """A remote coordinator lane (`--machine`, forwarded) on Herdr: its record there grants it on its machine."""
 
-    def test_remote_herdr_sub_mirror_records_and_authorizes_children(self) -> None:
-        """Starting a remote Herdr sub writes role=coordinator, orchestrate=true, depth=1 in both start
-        record and mirror; on the remote machine the sub starts depth-2 children via its mirror grant."""
+    def test_remote_herdr_sub_records_and_authorizes_children(self) -> None:
+        """Starting a remote Herdr sub writes role=coordinator, orchestrate=true, depth=1 in its start record
+        there and its pointer here; on the remote machine the sub starts depth-2 children by that record."""
         started = self.run_tool("start", "sub-r", "--role", "coordinator", "--machine", "box2",
                                 "--cwd", str(self.worktree))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        rec = self.record("sub-r")
-        mirror = json.loads((self.peer / "sub-r.mirror").read_text())
-        for where, data in (("start record", rec), ("mirror", mirror)):
+        rec = self.pointer("sub-r")
+        mirror = json.loads((self.peer / "sub-r.lane").read_text())
+        for where, data in (("pointer", rec), ("record there", mirror)):
             self.assertEqual(data.get("role"), "coordinator", f"{where}: {data!r}")
             self.assertIs(data.get("orchestrate"), True, f"{where}: {data!r}")
             self.assertEqual(data.get("depth"), 1, f"{where}: {data!r}")
             self.assertIsNone(data.get("parent"), f"{where}: {data!r}")
 
-        # On the remote machine (only sub-r.mirror exists there, no sub-r.lane): sub-r starts child-r.
+        # On the remote machine (sub-r.lane there, only its pointer here): sub-r starts child-r.
         peer_sub_env = {
             "XDG_STATE_HOME": str(self.peer.parent),
             "FAKE_ON_PEER": "1",
@@ -328,7 +328,7 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
         started = self.run_tool("start", "sub-r", "--role", "coordinator", "--machine", "box2",
                                 "--cwd", str(self.worktree))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        mirror = json.loads((self.peer / "sub-r.mirror").read_text())
+        mirror = json.loads((self.peer / "sub-r.lane").read_text())
         peer = {"XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1", **DEEPER}
 
         def inside(name: str, record: dict) -> dict[str, str]:

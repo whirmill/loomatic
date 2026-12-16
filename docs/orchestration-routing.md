@@ -245,17 +245,37 @@ model = "<model>"   # agy model IDs carry the effort
   each other and are refused with `--resume`, which never switches harness.
 - **Quota markers:** `<state dir>/.quota/` on the coordinator's machine (`lane quota` lists them), keyed by
   kind and model (`pi/<provider>/<model>`) and valid for every machine started from that
-  coordinator. Only `lane wait` and `lane watch` write one, when a lane fails and its harness's structured
-  error is a quota error: Pi's own message on Rex (OSC 7501 `state=error`), matched against Pi 1.9.1's
-  usage-limit texts (the Google AI Ultra allowance, the ChatGPT limit of `openai-codex` ("You have hit your
-  ChatGPT usage limit"), Z.ai plan limits, `insufficient_quota`, `quota exceeded`; never a per-minute or
-  per-second limit). Never from pane text, never by `lane status`; a Pi lane started without `--model` sets
-  none (no role's route names it). A marker expires at the reset time the message gives (`Resets in 5h 18m`,
-  `Try again in ~42 min`), clamped to 5 min..24 h, else after `LANE_QUOTA_HOURS` (default 2) hours, clamped
-  the same way. Herdr's Pi reports no structured error: there, and for any other case,
-  `lane quota mark <role|key> [--hours N]` sets one by hand and `lane quota clear [<role|key>]` lifts it
-  (both refused inside a lane).
-- **Recovery, never automatic:** the failed wait or watch prints it: `lane close <name>`, then
+  coordinator. Only `lane wait` and `lane watch` write one, when a lane fails and the very error that failed
+  it is a quota error of its own harness (`quota.DETECTORS`, issue #221; how each text was verified is written
+  beside it: agy's banner, OpenRouter's 402 and the Google AI Ultra allowance on a captured live sample, Pi's other
+  texts from its installed source, Codex's and Claude's only from the strings in their installed binaries, never a
+  captured live screen):
+  - **structured:** Pi's own message on Rex (OSC 7501 `state=error`), matched against Pi 1.9.1's usage-limit
+    texts (the Google AI Ultra allowance, monthly or daily; the ChatGPT limit of `openai-codex` ("You have hit
+    your ChatGPT usage limit"); OpenCode and Z.ai plan limits; `insufficient_quota`; `quota exceeded`) and
+    OpenRouter's credit refusal (`402`, "requires more credits", "Insufficient credits");
+  - **screen:** the harness error line (`config.ERROR_LINE`) on the last lines of its screen that made the lane
+    FAILED, which must start with the harness's glyph: agy's `⚠ Individual quota reached`, Codex's
+    `■ You’ve hit your usage limit`, Claude's `⎿ You've hit your limit` / `⎿ You've hit your usage limit` /
+    `⎿ Usage limit reached`.
+
+  Never the lane's prose or the indented lines of its tools' output (one known residual: Claude Code shows a tool
+  result's first line after the same `⎿`, so a tool whose first output line is exactly Claude's text, on the last
+  lines of a settled screen, sets a marker; the lane is FAILED anyway, the marker only sends the next `--role`
+  start to the declared fallback with a `FALLBACK:` line, and `lane quota clear claude` lifts it:
+  [principles](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)), never a per-minute or
+  per-second limit (a throttle), never by `lane status`; a Pi lane started without `--model` sets none (no role's
+  route names it). A marker holds until the reset time
+  the message gives (`Resets in 5h 18m`, `Resets in 34h46m5s`, `Try again in ~42 min`), exactly, within
+  5 min..35 days; without one, for its class: `window` 5 h (`LANE_QUOTA_HOURS` sets it), `monthly` 24 h,
+  `credit` until `lane quota clear` (topping a key up is yours). It records where it came from (`wait` or
+  `watch`, `structured` or `screen`) and the exact line, which `lane quota` lists. A declared fallback with its
+  own unexpired marker is skipped too: the start stops with both reasons (`--fallback` starts it anyway, with a
+  warning). Herdr's Pi reports no structured error: there, and for any other case,
+  `lane quota mark <role|key> [--hours N | --until <ISO time> | --until-cleared]` sets one by hand (`--hours` up
+  to 840, 35 days) and `lane quota clear [<role|key>]` lifts it.
+- **Recovery, never automatic:** the failed wait or watch prints it: `lane close <name>` (a FAILED lane is
+  settled: no `--force`), then
   `lane start <name> --role <role> --fallback --cwd <its worktree>` with its `--machine`, then
   `lane send <name> --until-file <its result file> '<its kickoff prompt>'`, which resends the brief it already
   has. Later starts of that role take the fallback by themselves while the marker holds. A lane that already

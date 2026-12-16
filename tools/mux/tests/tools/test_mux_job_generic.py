@@ -775,8 +775,9 @@ class Runs:
     def states(self, pane: str) -> list[str]:
         return [row["state"] for row in self.provider.refresh().sidebar if row["pane"] == pane]
 
-    def open_lane(self, lane: str, generation: str = "g1", suffix: str = ".mirror") -> Path:
-        """A lane open on this machine: its mirror (or start) record in the lane state directory."""
+    def open_lane(self, lane: str, generation: str = "g1", suffix: str = ".lane") -> Path:
+        """A lane open on this machine: its start record in the lane state directory (a lane forwarded here from
+        another machine has one too)."""
         directory = self.home / "state/lane"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{lane}{suffix}"
@@ -1562,7 +1563,7 @@ def test_the_owner_is_recorded_and_shown_tagged(runs: Runs) -> None:
     before = len([call for call in runs.calls("pane_alive") if call[1] == runs.caller])
     runs.cli("status")
     assert len([call for call in runs.calls("pane_alive") if call[1] == runs.caller]) - before == 1
-    # The lane released here (its mirror gone): closed. A local start record keeps it open just as well.
+    # The lane released here (its record gone): closed. A new start record (a new generation) opens it again.
     lane.unlink()
     assert owners()["inlane"] == "owner lane-a (closed)"
     runs.open_lane("lane-a", generation="g2", suffix=".lane")  # resumed: a new generation, still that lane

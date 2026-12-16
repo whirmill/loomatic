@@ -96,8 +96,8 @@ class PruneFixture(unittest.TestCase):
         (self.dir / "live-c.lane").write_text(json.dumps({"pane_id": "w1:p3", "generation": "g9"}))
         self.lane("reserved-d")
         (self.dir / "reserved-d.lane").touch()  # an empty O_EXCL reservation: a start in progress
-        self.lane("mirror-e")
-        (self.dir / "mirror-e.mirror").write_text(json.dumps({"pane_id": "w1:p4"}))
+        self.lane("pointer-e")  # a lane this machine forwarded to another: its pointer holds the name here
+        (self.dir / "pointer-e.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p4"}))
         self.lane("fresh-f")
         (self.dir / "fresh-f/nested/deeper/new.md").write_text("late")
         self.age(self.dir / "fresh-f")  # its directories too; then only the nested file is a day old
@@ -164,7 +164,7 @@ class PruneTests(PruneFixture):
             "done-a": ("released", True, "released"), "legacy-b": ("legacy", False, "no release evidence"),
             "live-c": ("active", False, "start record (live-c.lane): the lane is live"),
             "reserved-d": ("active", False, "empty or unreadable start record"),
-            "mirror-e": ("active", False, "mirror record"),
+            "pointer-e": ("active", False, "pointer to another machine"),
             "fresh-f": ("released", False, "fresh-f/nested/deeper/new.md was written after its release"),
             "after-g": ("released", False, "was written after its release"),
             "writer-h": ("released", False, f"other.lane names {self.dir / 'writer-h/wt'}"),
@@ -885,7 +885,7 @@ class AutoPruneTests(PruneFixture):
         self.assertEqual({path for path in before if after.get(path) != before[path] and Path(path) != self.dir}, set())
         [line] = self.log_lines()
         self.assertRegex(line, r"removed 1 \(\S+ \S+\) in [0-9.]+ s: done-a \(")
-        # Active: live-c, reserved-d, mirror-e; legacy (never removed): legacy-b, remote-l (another machine's),
+        # Active: live-c, reserved-d, pointer-e; legacy (never removed): legacy-b, remote-l (another machine's),
         # wrong-m; released but held: fresh-f, after-g, writer-h, ref-i, wait-j, reuse-k; symlink: link-n.
         self.assertRegex(line, r"; kept: 3 active, 3 legacy, 6 released, 1 symlink; lock_ms=([0-9.]+)$")
         lock_ms = float(re.search(r"lock_ms=([0-9.]+)$", line).group(1))

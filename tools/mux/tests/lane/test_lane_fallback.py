@@ -24,7 +24,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-import test_lane_machines as machines  # noqa: E402
 from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -275,37 +274,45 @@ class QuotaRulesTests(unittest.TestCase):
                            ('{"error":{"code":"1308","message":"limit"}}', "Z.ai plan usage limit (1308)"),
                            ("Quota exceeded for this project", "quota exceeded")):
             with self.subTest(text=text):
-                self.assertEqual(quota.quota_error(text), what)
+                found = quota.classify("pi", quota.STRUCTURED, text)
+                self.assertIsNotNone(found)
+                self.assertEqual(getattr(found, "label", None), what)
         for text in ("429 Resource has been exhausted (e.g. check quota).", "429 Too Many Requests",
-                     "RESOURCE_EXHAUSTED", "429 Quota exceeded for quota metric 'requests' per minute",
-                     "Quota exceeded: 10 requests per second", "QuotaExceeded: GenerateRequestsPerSecond",
+                     "RESOURCE_EXHAUSTED",
                      "You've hit your usage limit",  # Claude's screen banner (ERROR_LINE), never Pi's text
                      "insufficient balance", "gemini-4-neon is not available on the Google AI Ultra plan. Choose another model.",
                      "401 Run /login to sign in again."):
             with self.subTest(text=text):
-                self.assertIsNone(quota.quota_error(text))
+                self.assertIsNone(quota.classify("pi", quota.STRUCTURED, text))
+        # A per-minute or per-second limit is a throttle Pi retries: never a marker class.
+        for text in ("429 Quota exceeded for quota metric 'requests' per minute",
+                     "Quota exceeded: 10 requests per second", "QuotaExceeded: GenerateRequestsPerSecond"):
+            with self.subTest(text=text):
+                found = quota.classify("pi", quota.STRUCTURED, text)
+                self.assertTrue(found is None or found.cls == quota.THROTTLE, found)
 
     def test_expiry_is_the_parsed_reset_clamped_else_the_default(self) -> None:
         quota, now = self.quota, 1_000_000.0
         self.assertEqual(quota.expiry(ALLOWANCE, now)[0], now + 5 * 3600 + 18 * 60)
-        self.assertEqual(quota.expiry(UNEXPLAINED, now), (now + 86_400, "reset time given (292 h), clamped to 24 h"))
+        # 12d 4h is held as given (#221: the cap is 35 days, no longer 24 h).
+        self.assertEqual(quota.expiry(UNEXPLAINED, now), (now + 292 * 3600, "reset time given"))
         self.assertEqual(quota.expiry("insufficient_quota. Resets in 2m", now)[0], now + 300)
-        self.assertEqual(quota.expiry("insufficient_quota", now)[0], now + 7200)
+        self.assertEqual(quota.expiry("insufficient_quota", now)[0], now + 5 * 3600)  # the window default
         with unittest.mock.patch.dict(os.environ, {"LANE_QUOTA_HOURS": "3"}):
             self.assertEqual(quota.expiry("insufficient_quota", now)[0], now + 3 * 3600)
         # openai-codex's own reset hint, and seconds; a given 0 is due now: the 5 min floor, not the default.
         self.assertEqual(quota.expiry(CHATGPT, now), (now + 42 * 60, "reset time given"))
         self.assertEqual(quota.expiry("You have hit your ChatGPT usage limit. Try again in ~0 min.", now)[0], now + 300)
         self.assertEqual(quota.expiry("You have hit your ChatGPT usage limit. Try again in ~1500 min.", now)[0],
-                         now + 86_400)
+                         now + 1500 * 60)
         self.assertEqual(quota.reset_s("quota exceeded, resets in 45s"), 45.0)
         self.assertEqual(quota.expiry("quota exceeded, resets in 45s", now)[0], now + 300)
         self.assertEqual(quota.expiry("quota exceeded, resets in 0m", now)[0], now + 300)
 
     def test_the_default_expiry_is_clamped_as_any_marker(self) -> None:
         quota, now = self.quota, 1_000_000.0
-        for hours, seconds in (("48", 86_400), ("0.01", 300), ("24", 86_400), ("0.5", 1800), ("-1", 7200),
-                               ("nan", 7200), ("two", 7200)):
+        for hours, seconds in (("48", 172_800), ("0.01", 300), ("24", 86_400), ("0.5", 1800), ("-1", 18_000),
+                               ("nan", 18_000), ("two", 18_000), ("1000", 35 * 86_400)):
             with self.subTest(hours=hours), unittest.mock.patch.dict(os.environ, {"LANE_QUOTA_HOURS": hours}):
                 self.assertEqual(quota.default_s(), seconds)
                 self.assertEqual(quota.expiry("insufficient_quota", now)[0], now + seconds)
@@ -313,12 +320,15 @@ class QuotaRulesTests(unittest.TestCase):
     def test_only_a_pi_lanes_structured_error_on_rex_counts(self) -> None:
         quota = self.quota
         pi = {"kind": "pi", "backend": "rex"}
-        self.assertTrue(quota.structured(pi, ALLOWANCE))
-        self.assertFalse(quota.structured({"kind": "pi"}, ALLOWANCE))  # Herdr: no structured message
-        self.assertFalse(quota.structured({"kind": "claude", "backend": "rex"}, ALLOWANCE))
-        # A detail that is a screen error line (engine.harness_error) is pane text, never structured.
-        self.assertFalse(quota.structured(pi, "API Error: 429 quota exceeded"))
-        self.assertFalse(quota.structured(pi, "■ quota exceeded"))
+        self.assertEqual(quota.source_of(pi, ALLOWANCE), quota.STRUCTURED)
+        self.assertIsNone(quota.source_of({"kind": "pi"}, ALLOWANCE))  # Herdr: no structured message
+        self.assertIsNone(quota.source_of({"kind": "claude", "backend": "rex"}, ALLOWANCE))
+        # A detail that is a screen error line (engine.harness_error) is pane text, never structured: a Pi lane has
+        # no screen banner, so it is no quota error at all.
+        for line in ("API Error: 429 quota exceeded", "■ quota exceeded"):
+            with self.subTest(line=line):
+                self.assertEqual(quota.source_of(pi, line), quota.SCREEN)
+                self.assertIsNone(quota.classify("pi", quota.SCREEN, line))
 
     def record(self, lane: str, **fields: object) -> None:
         path = Path(self.tmp.name) / "lane" / f"{lane}.lane"
@@ -617,7 +627,7 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertEqual(self.mark("mark", "pi/zai/glm-5", "--hours", "0.5").returncode, 0)
         rows = json.loads(self.mark("list", "--json").stdout)
         self.assertEqual([row["key"] for row in rows], ["codex", "pi/zai/glm-5"])
-        for args, words in ((("mark", "codex", "--hours", "25"), "--hours must be between 0.08333 (5 min) and 24"),
+        for args, words in ((("mark", "codex", "--hours", "841"), "--hours must be between 0.08333 (5 min) and 840"),
                             (("mark", "codex", "--hours", "0.01"), "--hours must be between"),
                             (("mark",), "needs a role or a route key"), (("mark", "gemini/x"), "neither a role"),
                             (("mark", "pi"), "a pi key names its model"), (("clear", "claude"), "no quota marker"),
@@ -634,73 +644,17 @@ class FallbackStartTests(LifecycleTestCase):
         self.assertIn("cleared 2 quota marker(s)", self.mark("clear").stdout)
         self.assertEqual(self.mark("mark", "codex", **inside).returncode, 0)
         self.assertIn("cleared 1 quota marker(s)", self.mark("clear", **inside).stdout)
-        # The printed lower bound is itself accepted; LANE_QUOTA_HOURS past 24 h is clamped as --hours would be.
+        # The printed lower bound is itself accepted; LANE_QUOTA_HOURS past 840 h (35 days) is clamped as --hours
+        # would be.
         self.assertEqual(self.mark("mark", "codex", "--hours", "0.08333").returncode, 0)
-        clamped = self.mark("mark", "claude", LANE_QUOTA_HOURS="48")
+        clamped = self.mark("mark", "claude", LANE_QUOTA_HOURS="1000")
         self.assertEqual(clamped.returncode, 0, clamped.stderr)
-        self.assertIn("(in 24h 00m)", clamped.stdout)
+        self.assertIn("(in 840h 00m)", clamped.stdout)
         self.mark("clear")
         # The marker directory is no lane directory: prune --dry-run never lists it.
         self.mark("mark", "codex")
         dry = json.loads(self.run_tool("prune", "--dry-run", "--json").stdout)
         self.assertNotIn(".quota", json.dumps(dry))
-
-class FallbackMachineTests(unittest.TestCase):
-    """On --machine the login checks run there: the fallback gets its own remote preflight."""
-
-    setUp = machines.MachineLaneTests.setUp
-    tearDown = machines.MachineLaneTests.tearDown
-    run_tool = machines.MachineLaneTests.run_tool
-    lines = machines.MachineLaneTests.lines
-    record = machines.MachineLaneTests.record
-
-    def config(self) -> dict[str, str]:
-        for name, body in (("pi", FAKE_PI), ("agy", '#!/bin/sh\nprintf "gemini-4-neon-high\\tGemini 4 Neon\\n"\n')):
-            (self.bin_dir / name).write_text(body)
-            (self.bin_dir / name).chmod(0o755)
-        config = self.base / "config"
-        (config / "mux").mkdir(parents=True, exist_ok=True)
-        (config / "mux/routing.toml").write_text(REVIEW)
-        return {"XDG_CONFIG_HOME": str(config)}
-
-    def routed(self, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(cwd), "--machine", "box2",
-                             **self.config(), **env)
-
-    def test_a_coordinator_marker_holds_for_a_start_on_another_machine(self) -> None:
-        """The marker lives on the coordinator's machine and moves a --machine start too: the marked primary is
-        never checked there, the fallback gets the one remote preflight."""
-        marked = self.run_tool("quota", "mark", "review", "--hours", "1", **self.config())
-        self.assertEqual(marked.returncode, 0, marked.stderr)
-        result = self.routed(self.worktree)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("-> agy / gemini-4-neon-high: quota marker pi/google-ai-ultra/gemini-4-neon until", result.stdout)
-        preflights = [line for line in self.lines() if "lane remote preflight" in line]
-        self.assertEqual(len(preflights), 1, preflights)
-        self.assertIn("--kind agy --model gemini-4-neon-high", preflights[0])
-        self.assertEqual((self.record()["kind"], self.record()["machine"]), ("agy", "box2"))
-
-    def test_a_remote_login_failure_checks_the_fallback_there(self) -> None:
-        result = self.routed(self.worktree, FAKE_PI_LOGIN="not_ready")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> agy / gemini-4-neon-high: "
-                      "login check failed: box2: pi is not logged in", result.stdout)
-        self.assertIn("login ok (agy) on box2", result.stdout)
-        preflights = [line for line in self.lines() if "lane remote preflight" in line]
-        self.assertEqual(len(preflights), 2, preflights)
-        self.assertIn("--kind pi --model google-ai-ultra/gemini-4-neon", preflights[0])
-        self.assertIn("--kind agy --model gemini-4-neon-high", preflights[1])
-        record = self.record()
-        self.assertEqual((record["kind"], record["machine"], record["fallback"]["primary"]["kind"]),
-                         ("agy", "box2", "pi"))
-
-    def test_a_missing_cwd_there_never_switches(self) -> None:
-        result = self.routed(self.base / "nowhere", FAKE_PI_LOGIN="not_ready")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("is not a directory on this machine", result.stderr)
-        self.assertNotIn("FALLBACK", result.stdout + result.stderr)
-        self.assertEqual(len([line for line in self.lines() if "lane remote preflight" in line]), 1)
-
 
 class QuotaWaitRexTests(LaneRexTestCase):
     """A Pi lane on Rex that fails on its provider's quota: the wait or watch sets the marker here and names
@@ -815,7 +769,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance", done.stdout, done.stderr)
         [marker] = self.markers()
         self.assertEqual(marker["source"], "watch")
-        self.assertAlmostEqual(marker["until"], time.time() + 86_400, delta=120)  # 12d 4h, clamped to 24 h
+        self.assertAlmostEqual(marker["until"], time.time() + 292 * 3600, delta=120)  # 12d 4h, held as given
 
     def test_explicit_flag_coordinator_quota_failure_recovery_omits_fallback(self) -> None:
         """Issue #130 AC5 (end-to-end Rex): a coordinator started on explicit flags without routing.toml gets a

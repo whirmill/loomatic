@@ -5,18 +5,19 @@ server's event and passes it to hook(): an agent's state changed (`pane.agent_st
 closed (`pane.exited`, `pane.closed`). The handler decides what is news and says it through the provider's notify
 (mux_provider.Provider), the unattended notifications nobody's wait reports:
 
-- a lane with no armed wait (its `.pid` or `.watch` here, or a remote watch's `.remote-pid`, names a live lane wait on
+- a lane with no armed wait (its `.pid` or `.watch` here, or a forwarded wait's `.remote-pid`, names a live lane wait on
   that lane) that turns `blocked` (an approval or question dialog): the lane and the commands to read and re-arm it;
-  or that settles (`idle`, `done`) with a fresh final RESULT: line in its recorded result file (written after the
+  or (a lane started here) that settles (`idle`, `done`) with a fresh final RESULT: line in its recorded result file
+  (a lane forwarded here is the coordinator's to judge: its delivery record is there) (written after the
   last send): "a result nobody is waiting for", once per result (`<lane>.announced` keeps its digest, never
   `<lane>.seen`, which says a wait or watch delivered it to the coordinator: a notification reaches the user, not
   the coordinator, so the next watch still reports it). Both only after a settle re-check (LANE_GUARD_SETTLE_S,
   default 3 s, at most 5): a quick lane may settle before its send armed the wait;
-- a coordinator pane (the recorded coordinator of start records here, lanes on other machines included) that turns
-  `idle` or `done` while lanes it started need a wait nothing will arm: one with no armed wait that is `working` or
-  `blocked`, or settled with a fresh RESULT: line no wait or watch delivered (announced or not); a lane on another
-  machine is asked nothing (its state lives there) and is named as "state not known here" unless a wait delivered its
-  result since the last send (its local copy `<lane>.result.md` is newer). After the settle, silent when the
+- a coordinator pane (the recorded coordinator of start records here, and of the pointers of lanes it forwarded to
+  other machines) that turns `idle` or `done` while lanes it started need a wait nothing will arm: one with no armed
+  wait that is `working` or `blocked`, or settled with a fresh RESULT: line no wait or watch delivered (announced or
+  not); a lane on another machine is asked nothing (its state lives there) and is named as "state not known here"
+  unless a wait delivered its result since the last send (its delivery record here). After the settle, silent when the
   coordinator works again; then once per idle spell (`.laneguard-idle-<pane>` records it, removed when the pane works
   again or a check finds nothing to tell);
 - a coordinator pane that is gone with open lanes: their names, once (`.coordinator-gone-<pane>`: both events fire
@@ -27,11 +28,10 @@ A gone pane that a service record of this provider names (mux-service's records,
 already reported; a stopped or already gone record is not passed on. On Rex, which runs no server hook on a block's
 state, the armed waits and watches cover these notices, and `mux-service closed` exits 69 naming the gap.
 
-A lane is a pane `lane start` recorded on this machine: its start record (a lane started here) or its mirror record
-(a lane started from another machine, which names that machine's label for it), by the record's pane first, else by
-the pane's label. Start records of lanes on other machines are skipped: their pane IDs belong to another server.
-The lane-state reads (start and mirror records, `.sent`, `.seen`, `.announced`, `.pid`, `.watch`, `.remote-pid`,
-`<lane>.result.md`) follow the current engine (mux_lane.state, results, processes).
+A lane is a pane `lane start` recorded on this machine (a lane started here, or forwarded here by another machine:
+its coordinator, `coordinator_machine`, is there and never judged here), by the record's pane first, else by the
+pane's label. The lane-state reads (start records and pointers, `.sent`, `.seen`, `.announced`, `.pid`, `.watch`,
+`.remote-pid`) follow the current engine (mux_lane.state, results, processes).
 
 The multiplexer calls go through the provider only: agent_state and named_agent_state (an agent's state, by its name
 first: a moved pane keeps it), describe (a pane's label), agent_read_hint (the read command in hints) and notify. A
@@ -96,10 +96,10 @@ def gone_file(pane_id: str) -> Path:
 
 
 def records() -> list[tuple[str, dict, bool]]:
-    """(lane, record, is_mirror) for every lane whose pane lives on this machine's server."""
-    return [*((lane, data, False) for lane, data in state.lane_records(".lane")
-              if not data.get("machine")),  # a start record of a lane on another machine
-            *((lane, data, True) for lane, data in state.lane_records(".mirror"))]
+    """(lane, record, its coordinator is on another machine) for every lane whose pane lives on this machine's
+    server (a start record of a lane mirrored elsewhere before #220 names that machine: skipped)."""
+    return [(lane, data, bool(data.get("coordinator_machine"))) for lane, data in state.lane_records(".lane")
+            if not data.get("machine")]
 
 
 def lane_for(pane_id: str, label: str | None) -> tuple[str, dict, bool] | None:
@@ -114,8 +114,8 @@ def lane_for(pane_id: str, label: str | None) -> tuple[str, dict, bool] | None:
 
 
 def wait_armed(lane: str) -> bool:
-    """A pid file here (the coordinator's wait or `lane watch`, or a remote lane's watch) names a live wait on this
-    lane."""
+    """A pid file here (the coordinator's wait or `lane watch`, or a wait another machine forwarded here) names a
+    live wait on this lane."""
     from .processes import waits_on  # the wait machinery, only once a lane is in question
 
     for suffix in (".pid", ".watch", ".remote-pid"):
@@ -141,7 +141,7 @@ def fresh_result(lane: str, record: dict, mirror: bool,
     if not result_file:
         return None
     path = Path(result_file).expanduser()
-    marker = record.get("marker") if mirror else state.sent_marker(lane)
+    marker = state.sent_marker(lane)
     line = results.result_line(path, marker if isinstance(marker, dict) else {"time": 0.0})
     if not line:
         return None
@@ -219,8 +219,8 @@ class Guard:
 
     def commands(self, lane: str, record: dict, mirror: bool) -> tuple[str, str]:
         """(where it runs, the read command) as the coordinator types them."""
-        label = record.get("machine") if mirror else None
-        where = f" on {label} (coordinator: {record.get('coordinator_host') or 'another machine'})" if label else ""
+        label = record.get("machine_label") if mirror else None
+        where = f" on {label or 'this machine'} (coordinator: {record.get('coordinator_machine')})" if mirror else ""
         return where, self.provider.agent_read_hint(lane, label)
 
     # the notices --------------------------------------------------------------------------------------------
@@ -256,7 +256,8 @@ class Guard:
         if now is not None and (now != "blocked" if status == "blocked" else now not in SETTLED):
             return
         if status != "blocked":
-            self.unread_result(lane, record, mirror)
+            if not mirror:  # forwarded here: its delivery record (and so what is unread) is its coordinator's
+                self.unread_result(lane, record, mirror)
             return
         where, read = self.commands(lane, record, mirror)
         tool = ctx.TOOL
@@ -267,14 +268,13 @@ class Guard:
     def unwaited_lanes(self, pane_id: str) -> list[tuple[str, str]]:
         """(lane, why) for each lane this coordinator pane started that needs a wait and has none armed."""
         found = []
-        for lane, record in state.lane_records(".lane"):
-            if record.get("coordinator") != pane_id or not LANE_NAME.fullmatch(lane) or wait_armed(lane):
+        for lane, record in [*state.lane_records(".lane"), *state.lane_records(".forward")]:
+            if (record.get("coordinator") != pane_id or record.get("coordinator_machine")
+                    or not LANE_NAME.fullmatch(lane) or wait_armed(lane)):
                 continue
-            if record.get("machine"):  # its agent and result file live on that machine
-                copy = state.state_dir() / f"{lane}.result.md"
-                with contextlib.suppress(OSError):
-                    if copy.stat().st_mtime >= float(state.sent_marker(lane).get("time") or 0):
-                        continue  # a wait delivered its result since the last send
+            if record.get("machine"):  # a pointer: its agent and result file live on that machine
+                if isinstance(state.sent_marker(lane).get("delivered"), dict):
+                    continue  # a wait delivered its result since the last send
                 found.append((lane, f"on {record['machine']}, state not known here"))
                 continue
             now = self.lane_status(lane, record)
@@ -317,7 +317,8 @@ class Guard:
     def coordinator_gone(self, pane_id: str) -> None:
         """The pane that started recorded lanes went away: name its open lanes, once."""
         lanes = [f"{name} (on {data['machine']})" if data.get("machine") else name
-                 for name, data in state.lane_records(".lane") if data.get("coordinator") == pane_id]
+                 for name, data in [*state.lane_records(".lane"), *state.lane_records(".forward")]
+                 if data.get("coordinator") == pane_id and not data.get("coordinator_machine")]
         if not lanes:
             return
         seen = gone_file(pane_id)

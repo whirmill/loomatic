@@ -7,9 +7,8 @@ defaults), then writes the lane's start record. The runner:
 
 1. waits up to LANE_START_READY_S (30 s) for that record: this lane's name, this block (REX_BLOCK) and
    this generation. Without it (the start failed or was replaced) it exits 1 and the window closes, so a
-   failed start never leaves a harness behind. On a Rex host (a lane started from another machine with
-   `--machine`) the record here is the lane's mirror (<lane>.mirror), which the coordinator publishes over
-   SSH; either counts. With --cwd it also exits 1 unless it runs in DIR: Rex starts a terminal in the
+   failed start never leaves a harness behind (a start another machine forwarded here writes it here too).
+   With --cwd it also exits 1 unless it runs in DIR: Rex starts a terminal in the
    home directory, without an error, when its -c names no directory, and a harness must never run in the
    wrong checkout;
 2. checks the lane's marker (LOOMATIC_LANE: a start that lost its environment, or one from a coordinator older
@@ -47,8 +46,8 @@ def record_path(name: str) -> Path:
 
 
 def own_record(name: str, generation: str, block: str | None) -> bool:
-    """The lane's start record, or its mirror on a Rex host, names this generation and this block."""
-    for path in (record_path(name), record_path(name).with_suffix(".mirror")):
+    """The lane's start record names this generation and this block."""
+    for path in (record_path(name),):
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):

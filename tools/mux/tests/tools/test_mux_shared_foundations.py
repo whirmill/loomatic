@@ -602,3 +602,38 @@ def test_the_detached_grandchild_keeps_no_extra_dev_null_descriptor(tmp_path: Pa
         time.sleep(0.05)
     assert found.exists(), "the detached grandchild never reported"
     assert json.loads(found.read_text()) == [], "the grandchild keeps an extra /dev/null descriptor"
+
+
+def test_the_control_path_fits_a_socket_address_for_a_long_home(tmp_path: Path) -> None:
+    """With a long HOME the sockets move to /tmp/mux-ssh-<uid>; the ControlPath, with ssh's temporary
+    `.<16 random>` suffix and %C's 40 hex digits, stays under macOS's 104-byte socket address. Moved from the retired
+    test_lane_machines.py (#220): no lane call is a short one any more, the policy is mux_shared's."""
+    import shutil
+    import tempfile
+    short_root = Path(tempfile.mkdtemp(dir="/tmp"))
+    try:
+        long_home = tmp_path / ("h" * 90) / "home"
+
+        def control_path(**env: str) -> str | None:
+            with mock.patch.dict(os.environ, env), mock.patch.object(mux_shared, "SSH_CONTROL_TMP", short_root):
+                if "XDG_STATE_HOME" not in env:
+                    os.environ.pop("XDG_STATE_HOME", None)
+                argv = mux_shared.ssh_argv("me@box", ["lane", "status"])
+            paths = [word.removeprefix("ControlPath=") for word in argv if word.startswith("ControlPath=")]
+            assert len(paths) == 1, argv
+            return None if paths[0] == "none" else paths[0]
+
+        fallback = control_path(HOME=str(long_home))
+        assert fallback == f"{short_root}/mux-ssh-{os.getuid()}/%C"
+        assert len(fallback.replace("%C", "0" * 40).encode()) + len(".0123456789abcdef") < 104
+        assert not (long_home / ".local/state/mux-ssh").exists()
+        # A short state directory keeps them there.
+        assert control_path(HOME=str(long_home), XDG_STATE_HOME=str(short_root / "s")) == f"{short_root}/s/mux-ssh/%C"
+        # The /tmp fallback must be this user's own private directory: else no multiplexing at all.
+        (short_root / f"mux-ssh-{os.getuid()}").chmod(0o755)
+        assert control_path(HOME=str(long_home)) is None
+        # A held stream (every forwarded lane command) never gets a ControlPath.
+        argv = mux_shared.ssh_argv("me@box", ["lane", "forwarded", "--interface", "1"], held=True)
+        assert argv[9:13] == ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
+    finally:
+        shutil.rmtree(short_root, ignore_errors=True)

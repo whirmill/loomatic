@@ -203,9 +203,9 @@ class LifecycleStatusTests(LifecycleTestCase):
         none = self.run_tool("history", "lane-none")
         self.assertIn("lane-none: no events recorded here", none.stdout)
         self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
-        # Inside a lane started from another machine, the history is on its coordinator's machine.
-        (self.base / "xdg/lane/lane-m.mirror").write_text(json.dumps({"pane_id": "w1:p1",
-                                                                            "coordinator_host": "box3"}))
+        # Inside a lane started from another machine (forwarded here), the history is on its coordinator's machine.
+        (self.base / "xdg/lane/lane-m.lane").write_text(json.dumps({"pane_id": "w1:p1",
+                                                                          "coordinator_machine": "box3"}))
         inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
         self.assertEqual(inside.returncode, 0, inside.stderr)
         self.assertIn("lane-m: its history is on its coordinator's machine (box3)", inside.stdout)

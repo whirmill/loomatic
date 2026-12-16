@@ -951,10 +951,6 @@ def lane_provider(every: Harness, monkeypatch: pytest.MonkeyPatch) -> mux_provid
     monkeypatch.setenv("XDG_STATE_HOME", str(every.base / "xdg"))
     for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
         monkeypatch.delenv(key, raising=False)  # Herdr's own_pane looks for the caller's harness session first
-    from mux_lane import ctx
-    # The machine a lane record named (mux_lane.state.set_machine) is process state: an earlier in-process lane test
-    # in this worker may have left one, which would route these calls over ssh to it. These run on this machine.
-    monkeypatch.setattr(ctx, "MACHINE", None)
     if every.name == "rex":
         from mux_lane.backend_rex import RexBackend
         monkeypatch.setenv("LANE_REX", str(every.bin / "rex"))

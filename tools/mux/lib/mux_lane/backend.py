@@ -4,10 +4,10 @@ Every call about a lane's pane, agent, screen or events goes through the backend
 lane's start record names it (`"backend": "rex"`; a record without one is a Herdr lane, as every
 record written before Rex was), so an existing lane is always driven through its own backend,
 whichever backend the launcher chose. A new lane, or a call that names no recorded lane, uses the launcher's
-backend: the one `mux_dispatch` chose for `lane` (`lane remote --backend` on a lane's machine). With no backend
+backend: the one `mux_dispatch` chose for `lane` (a forwarded command's envelope names it on a lane's machine). With no backend
 chosen, `lane` has none (there is no built-in one): such a call exits 2 with no_choice().
 
-`ctx.BACKEND` holds the backend of the record the process works on (`state.set_machine` sets it
+`ctx.BACKEND` holds the backend of the record the process works on (`state.use_record` sets it
 with the machine route); None means the launcher's (`ctx.LAUNCHER_BACKEND`).
 
 The backends are providers (mux_provider.py): HerdrBackend (backend_herdr.py) is a HerdrProvider and RexBackend
@@ -16,7 +16,7 @@ route; both keep mux_provider.LaneProvider (LaneBackend here), the Provider prim
 event streams are the providers' (RexStream, HerdrStream: Provider.events). named() is typed with it, so
 scripts/check_lane_types.py (basedpyright) fails when either drifts from it. A backend's `capabilities` are
 mux_shared.CAPABILITIES[name] (docs/mux.md, Capability differences). Everything the engine asks of a lane's
-multiplexer goes through these members; a backend's own extras (Rex's block_of, rex_host, host_session) are
+multiplexer goes through these members; a backend's own extras (Rex's block_of, host_session) are
 reached only where the engine has already branched on that backend.
 """
 from __future__ import annotations
@@ -51,12 +51,11 @@ def pick_workspace(rows: list, value: str, key: str, what: str, listing: str) ->
     `listing`, the command that lists them, before anything is created."""
     rows = [row for row in rows if isinstance(row, dict) and isinstance(row.get(key), str) and row[key]]
     matches = [row for row in rows if row[key] == value] or [row for row in rows if row.get("label") == value]
-    where = f" on {ctx.MACHINE['label']}" if ctx.MACHINE else ""
     if not matches:
-        raise LaneError(f"--workspace {value}: no {what}{where} has that ID or label: pick one from `{listing}`")
+        raise LaneError(f"--workspace {value}: no {what} has that ID or label: pick one from `{listing}`")
     if len(matches) > 1:
         ids = ", ".join(row[key] for row in matches[:5])
-        raise LaneError(f"--workspace {value}: {len(matches)} {what}s{where} have that label ({ids}): pass the ID")
+        raise LaneError(f"--workspace {value}: {len(matches)} {what}s have that label ({ids}): pass the ID")
     return matches[0][key]
 
 
@@ -97,7 +96,7 @@ class LocalPanes:
     def live(self, name: str) -> set[str] | None:
         if name not in self._live:
             try:
-                self._live[name] = {item["pane_id"] for item in named(name).panes(local=True)}
+                self._live[name] = {item["pane_id"] for item in named(name).panes()}
             except LaneError:
                 self._live[name] = None
         return self._live[name]
@@ -156,7 +155,7 @@ def current() -> LaneBackend:
 
 
 def lane_backend(lane: str) -> str:
-    """The backend of a lane by its records here (start record, else mirror), else the current one (a LaneError,
+    """The backend of a lane by its start record here, else the current one (a LaneError,
     exit 2, when neither is known: current_name)."""
     from .state import lane_record  # state imports nothing of the backends
     return record_backend(lane_record(lane)) or current_name()

@@ -105,12 +105,11 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
 
     PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
              "from mux_lane import backend_rex, config\n"
-             "print(json.dumps({'REX_HOST_TIMEOUT_S': backend_rex.HOST_TIMEOUT_S,"
-             " 'REX_PASTE_SETTLE_S': backend_rex.PASTE_SETTLE_S,"
+             "print(json.dumps({'REX_PASTE_SETTLE_S': backend_rex.PASTE_SETTLE_S,"
              " 'REX_QUIET_READY_S': backend_rex.QUIET_READY_S, 'REX_SUBMIT_S': backend_rex.SUBMIT_S,"
              " 'REX': backend_rex.rex_bin(), 'REX_RUNNER': str(backend_rex.runner_path()),"
              " 'CALL_S': config.CALL_S}))\n")
-    NAMES = ("REX_HOST_TIMEOUT_S", "REX_PASTE_SETTLE_S", "REX_QUIET_READY_S", "REX_SUBMIT_S", "REX", "REX_RUNNER")
+    NAMES = ("REX_PASTE_SETTLE_S", "REX_QUIET_READY_S", "REX_SUBMIT_S", "REX", "REX_RUNNER")
     CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
 
     def bare_env(self, **extra: str) -> dict[str, str]:

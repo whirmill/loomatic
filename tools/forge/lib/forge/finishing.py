@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,11 +31,55 @@ def fast_forward(repo: Repo, default: str, path: Path, merged_sha: str) -> str:
     return local
 
 
+# mux-job's backends and its finished states (tools/mux/lib/mux_job/core.py FINAL): forge never imports mux.
+JOB_BACKENDS = ("rex", "herdr")
+JOB_FINAL = ("done", "failed", "stopped", "gone")
+JOB_STATUS_S = 60.0
+MISSING = 127  # the mux launcher's exit when a backend's tool is not installed (no job of it can run here)
+
+
+def job_holding(path: Path) -> str | None:
+    """A running mux-job, of any owner, whose resolved cwd is path or lies inside it: its description, else None.
+    Asks `mux-job status --json` on each backend when mux-job is installed (nothing to ask otherwise); Stop when one
+    cannot answer, since a worktree in use must not be removed."""
+    tool = shutil.which("mux-job")
+    if not tool:
+        return None
+    tree = Path(os.path.realpath(path))
+    for backend in JOB_BACKENDS:
+        try:
+            done = subprocess.run([tool, "status", "--json"], capture_output=True, text=True, timeout=JOB_STATUS_S,
+                                  stdin=subprocess.DEVNULL, env={**os.environ, "MUX_BACKEND": backend}, check=False)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Stop(f"cannot tell whether a mux-job uses {path} (mux-job status, {backend}: {error}); "
+                       "the worktree was kept: rerun finish once mux-job status answers") from None
+        if done.returncode == MISSING:
+            continue
+        try:
+            rows = json.loads(done.stdout).get("jobs") if done.returncode == 0 else None
+        except (ValueError, AttributeError):
+            rows = None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):  # garbage: no answer
+            detail = " ".join((done.stderr or done.stdout).split())[-200:] or f"exit {done.returncode}"
+            raise Stop(f"cannot tell whether a mux-job uses {path} (mux-job status, {backend}: {detail}); "
+                       "the worktree was kept: rerun finish once mux-job status answers")
+        for row in rows:
+            cwd = row.get("cwd")
+            if row.get("state") in JOB_FINAL or not isinstance(cwd, str) or not cwd:
+                continue
+            if Path(os.path.realpath(cwd)).is_relative_to(tree):
+                return (f"mux-job {row.get('name')} ({backend}, {row.get('state')} in {cwd}; stop it with "
+                        f"MUX_BACKEND={backend} mux-job stop {row.get('name')}, or wait for it)")
+    return None
+
+
 def remove_worktree(repo: Repo, branch: str, head: str, path: Path | None, default_path: Path,
                     delete: bool) -> list[str]:
     lines = []
     if path:
         require_clean(path, "feature")
+        if holder := job_holding(path):
+            raise Stop(f"the worktree {path} is in use by {holder}; it was kept: rerun finish once the job ended")
         run("wt", "-C", str(default_path), "remove", "--foreground", *(() if delete else ("--no-delete-branch",)), branch)
         if branch in worktrees(default_path):
             raise Stop(f"the worktree {path} is still listed after wt remove")

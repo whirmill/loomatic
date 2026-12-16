@@ -3,7 +3,7 @@
 
 Covers:
 - State dir writer: records, mirrors, ledger, `.session` (lane_session hook), checkpoints, lane dirs and
-  archived lane jobs all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
+  the release evidence all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
   2. git-ff-default busy-checkout detection (`tools/mux/bin/git-ff-default`)
@@ -15,8 +15,8 @@ Covers:
 - Wake paths:
   - Pi `lane_wait` runs `~/.local/bin/lane` (fallback `lane`, never `herdr-lane`) and wakes with
     customType `"lane"`.
-  - Process scan (`mux_lane.processes.waits_on`) and laneguard count `lane wait`, `lane watch`, and
-    `lane remote lanes --lane <lane>` as armed.
+  - Process scan (`mux_lane.processes.waits_on`) and laneguard count `lane wait`, `lane watch`, and a wait
+    forwarded here (`lane forwarded --interface N`, its `.remote-pid` naming the lane) as armed.
   - Laneguard notice hints say `lane watch <lanes>` / `lane wait <lane>`, never `herdr-lane`.
 - Repository guard: tracked files (`git ls-files`) contain no `herdr-lane|herdr_lane|HERDR_LANE_|state/herdr-lane`,
   `herdr-heavy|HERDR_HEAVY_|/tmp/herdr-heavy`, or `HERDR_SERVICE_|HERDR_JOB_|HERDR_CALL_S` outside the explicit
@@ -108,8 +108,8 @@ def load_module_from_path(name: str, path: Path):
 
 
 def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
-    """Records, mirrors, ledger, `.session`, checkpoints, lane dirs and archived lane jobs appear under
-    `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`."""
+    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and the release evidence
+    appear under `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -174,39 +174,26 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
         assert hook.returncode == 0, hook.stderr
         assert (new_dir / "demo.session").is_file(), f"missing {new_dir / 'demo.session'}"
 
-        # 4. Mirror (.mirror) and lane dir via `lane remote`.
-        mirror_payload = json.dumps({
-            "pane_id": "block:7", "backend": "rex", "generation": "gen-peer-1",
-            "coordinator": "w1:p1", "kind": "claude", "cwd": str(cwd),
-        })
-        rec = subprocess.run(
-            [str(LANE), "remote", "record", "--protocol", "6", "--backend", "rex",
-             "--lane", "peer-demo", "--data", mirror_payload],
-            env=clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home)),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert rec.returncode == 0, rec.stdout + rec.stderr
-        assert json.loads(rec.stdout).get("ok") is True, rec.stdout
-        assert (new_dir / "peer-demo.mirror").is_file(), f"missing {new_dir / 'peer-demo.mirror'}"
+        # 4. A lane dir (`put`) and a forwarded command's scratch (lane/.forwarded/, removed after it).
+        brief = root / "brief.md"
+        brief.write_text("# Brief\n")
+        put = subprocess.run([str(LANE), "put", "demo", str(brief)], env=env, capture_output=True, text=True,
+                             timeout=30)
+        assert put.returncode == 0, put.stdout + put.stderr
+        assert (new_dir / "demo/brief.md").is_file()
+        envelope = {"argv": ["status"], "backend": "herdr", "caller": {"machine": "mac", "pane": "w9:p1"},
+                    "nonce": "0" * 32}
+        forwarded = subprocess.run([str(LANE), "forwarded", "--interface", "1"], input=json.dumps(envelope) + "\n",
+                                   env=clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home),
+                                                 FAKE_STATE=str(state_file), FAKE_LOG=str(root / "herdr.log")),
+                                   capture_output=True, text=True, timeout=30)
+        assert forwarded.returncode == 0, forwarded.stdout + forwarded.stderr
+        assert (new_dir / ".forwarded").is_dir() and not any((new_dir / ".forwarded").iterdir())
 
-        made_dir = subprocess.run(
-            [str(LANE), "remote", "dir", "--protocol", "6", "--backend", "rex", "--lane", "peer-demo"],
-            env=clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home)),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert made_dir.returncode == 0, made_dir.stdout + made_dir.stderr
-        assert (new_dir / "peer-demo").is_dir()
-
-        # 5. Archived lane job (<state>/lane/demo/jobs/<name>/).
-        job_dir = state_home / "mux-job/herdr"
-        job_dir.mkdir(parents=True, exist_ok=True)
-        (job_dir / "j1.json").write_text(json.dumps({
-            "name": "j1", "token": "t1", "state": "failed", "exit_code": 1,
-            "owner_lane": "demo", "pane_id": "w1:p99", "summary": "pytest",
-        }))
+        # 5. Close: its release evidence (.released). (Lane jobs are no longer archived there: #220, 12b.)
         closed = subprocess.run([str(LANE), "close", "demo"], env=env, capture_output=True, text=True, timeout=30)
         assert closed.returncode == 0, closed.stdout + closed.stderr
-        assert (new_dir / "demo/jobs/j1/j1.json").is_file(), "archived job missing under lane/demo/jobs/j1"
+        assert (new_dir / "demo.released").is_file(), f"missing {new_dir / 'demo.released'}"
 
         assert not old_dir.exists(), f"legacy state dir should never be created: {old_dir}"
 
@@ -500,16 +487,15 @@ console.log(JSON.stringify({
 
 
 def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> None:
-    """`lane wait X`, `lane watch ... X`, and `lane remote lanes --lane ...X...` all count as armed for
-    the process scan (`mux_lane.processes.waits_on`) and laneguard."""
+    """`lane wait X`, `lane watch ... X`, and a wait forwarded here (`lane forwarded`, its `.remote-pid` naming X)
+    all count as armed for the process scan (`mux_lane.processes.waits_on`) and laneguard."""
     code = (
         f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
         "from mux_lane.processes import waits_on; "
         "cases = ["
         "  'python3 /Users/u/.local/bin/lane wait demo --foreground',"
         "  'python3 /Users/u/.local/bin/lane watch alpha demo --foreground',"
-        "  'python3 /Users/u/.local/bin/lane remote lanes --protocol 6 --backend rex --lane alpha,demo,omega',"
-        "  'python3 /Users/u/.local/bin/lane remote watch --protocol 6 --backend herdr --lane demo',"
+        "  'python3 /Users/u/.local/bin/lane forwarded --interface 1',"
         "]; "
         "print(json.dumps({cmd: waits_on(cmd, 'demo') for cmd in cases}))"
     )
@@ -560,8 +546,7 @@ def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> No
             armed_cases = (
                 (".pid", ("lane", "wait", "demo", "--foreground")),
                 (".watch", ("lane", "watch", "alpha", "demo", "--foreground")),
-                (".remote-pid", ("lane", "remote", "lanes", "--protocol", "6", "--backend", "herdr",
-                                 "--lane", "alpha,demo,omega")),
+                (".remote-pid", ("lane", "forwarded", "--interface", "1")),
             )
             for suffix, argv in armed_cases:
                 for old_suffix in (".pid", ".watch", ".remote-pid"):

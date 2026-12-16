@@ -23,9 +23,11 @@ SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish"))
 # a Codex error line (■), Claude's "API Error", its usage-limit, login and model banners, and Antigravity's
 # warning-signed quota refusal ("⚠ Individual quota reached. ... Resets in ..."; on Herdr agy's turn still reads
 # done, only Rex's root record says error). A lane's own words or its tools' output (403 Forbidden,
-# "Error: ECONNREFUSED") never match.
-# quota.structured relies on it: a failed lane's detail it matches is pane text, never a quota marker,
-# so a Pi error text added here would stop Rex's structured Pi error of that text from setting one.
+# "Error: ECONNREFUSED") never match, except Claude's texts below, whose ⎿ is optional here: a line of a Claude
+# lane that starts with one of them makes it FAILED, but sets a quota marker only after its ⎿ (quota.DETECTORS).
+# quota.source_of relies on it: a failed lane's detail it matches is a screen line, classified only by its
+# harness's screen banners (quota.DETECTORS), so a Pi error text added here would stop Rex's structured Pi error
+# of that text from setting a marker.
 ERROR_LINE = re.compile(
     r"^(?:■\s*\S"
     r"|⚠\ufe0f?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b"
@@ -49,17 +51,9 @@ KNOWN_SETTLED = ("idle", "done", "blocked")
 SETTLED = tuple(arg for state in SETTLED_UNTIL for arg in ("--until", state))  # as herdr agent wait flags
 SUBMIT_MS = 60_000
 START_READY_S = 15
-# Bump when `lane remote` changes incompatibly. 2: mirror records (record, release), the
-# remote watch's pid file, fresh main's --busy and every remote lane wait as a remote watch.
-# 3: `remote watch` no longer marks `.seen` (the coordinator calls `remote seen` after printing and
-# flushing), and `watch_spec` forwards `delivered`/`result_unsettled` for `remote lanes`/`poll`.
-# 4: `lane start --resume`: mirror records carry the start's model, effort and resumed session.
-# 5: fewer SSH round trips: `preflight` also answers the `version` fields, lane-heavy's report and
-# the machine's herdr path (a start makes no `version` or `heavy` call), and `status-batch` answers a `status`
-# round (heavy, then each lane's result, checkpoints and job) in one call.
-# 6: `lane remote` (the lane engine's one name), `--backend rex|herdr` for the launcher's backend there (a lane's
-# record still wins), the state directory `lane`.
-REMOTE_PROTOCOL = 6
+# The forwarding interface (D16, forwarding.py and forwarded.py): one integer every forwarded command carries; a
+# target with another number refuses before doing anything and names the machine to sync.
+FORWARD_INTERFACE = 1
 # Every herdr or rex call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S,
 # else MUX_CALL_S (mux_shared.CALL_S_NAMES).
 CALL_S = float(call_s_env() or 60)
@@ -71,12 +65,8 @@ FLUSHER_TIMEOUT_S = lane_env_float("FLUSHER_TIMEOUT_S", 120)
 STOPPED_FLUSH_TIMEOUT_S = 2.0
 FLUSH_SWEEP_AGE_S = 86_400.0  # autoprune sweeps/replays .claims/flush-*.json older than 1 day
 CODEX_QUEUE_TIMEOUT_S = lane_env_float("CODEX_QUEUE_TIMEOUT_S", 30)
-REMOTE_CALL_S = 120  # a remote op other than the watch (login checks run 30 s each)
-REMOTE_WATCH_SLACK_S = 90  # the remote watch ends at its own timeout; this covers SSH and settling
-# Bounded, best-effort timeout for post-flush `remote("seen")` so it never delays the local flush.
-REMOTE_SEEN_TIMEOUT_S = lane_env_float("REMOTE_SEEN_TIMEOUT_S", 15)
 PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
-REMOTE_BACKSTOP_S = 10  # a remote watch notices a vanished coordinator this often
+REMOTE_BACKSTOP_S = 10  # a follow with an `alive` check asks it this often
 RESULT_TEXT_MAX = 1_000_000
 FRESH_MAIN_S = lane_env_float("FRESH_MAIN_S", 60)  # bound for git-ff-default
 TRUST_READY_MS = 90_000  # readiness after the trust dialog, like `herdr agent start --timeout`
@@ -90,6 +80,21 @@ class TrustDialog:
     yes: re.Pattern[str]
     footer: re.Pattern[str]
     cursor: str  # the selected option's marker
+
+    def find(self, lines: list[str]) -> tuple[int, int] | None:
+        """This dialog on screen: (cursor row, "Yes" row) among its lines, else None."""
+        headers = [index for index, line in enumerate(lines) if self.header.match(line)]
+        if not headers:
+            return None
+        footer = next((index for index in range(headers[-1], len(lines)) if self.footer.match(lines[index])), None)
+        if footer is None:
+            return None
+        dialog = lines[headers[-1]:footer]
+        cursors = [index for index, line in enumerate(dialog) if line.startswith(self.cursor)]
+        yes = [index for index, line in enumerate(dialog) if self.yes.match(line)]
+        if not any(self.question.search(line) for line in dialog) or len(cursors) != 1 or len(yes) != 1:
+            return None
+        return cursors[0], yes[0]
 
 
 # Claude Code's workspace-trust dialog (2.1.332), as `herdr agent read` shows it with spaces collapsed:
@@ -129,9 +134,8 @@ REPLACED_EXIT = 5  # a wait replaced by a newer send or wait on its lane: not an
 NOT_ARMED_EXIT = 2
 RESULT_LINES = 200  # `result` prints at most this many last lines by default
 WATCH_POLL_S = lane_env_float("WATCH_POLL_S", 5)  # `watch`: lanes on this machine
-WATCH_REMOTE_POLL_S = lane_env_float("WATCH_REMOTE_POLL_S", 30)  # `watch`: retry of an unreachable machine
 # `watch`: how often it checks its lanes' records and send markers with no event (a stat each: they are read
-# only when changed). A remote machine's news wakes it at once (events.Waker), not at this tick.
+# only when changed).
 WATCH_TICK_S = lane_env_float("WATCH_TICK_S", 10)
 PUT_MAX = 1_000_000
 PUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
