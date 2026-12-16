@@ -1,4 +1,4 @@
-"""Verified downloads: a file (antigen) and release archives (Worktrunk)."""
+"""Verified downloads: release archives (Worktrunk), each checked against its manifest sha256 before it is unpacked."""
 from __future__ import annotations
 
 import contextlib
