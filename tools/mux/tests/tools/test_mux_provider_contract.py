@@ -7,7 +7,10 @@ reuses pane IDs; Rex shows a program's status, Herdr only display metadata), the
 documented form. The cases of the contract every provider keeps alike (mux_provider.Provider's docstring: errors, a
 gone pane, workspaces, what list_panes lists) run over the in-memory fake too (`every`: FakeProvider, which the
 generic suites, test_mux_job_generic.py and test_mux_provider_tools.py, run against in process), so it cannot drift
-from the real providers.
+from the real providers. The lane provider's block (mux_provider.LaneProvider: the lane engine's RexBackend and
+HerdrBackend over the same fakes, and the fake) covers what the three keep alike: own_pane, open_lane, panes,
+close_lane, look, named_agent, events_unavailable and check_events, and a stream's wake_on; the agent primitives that
+need a running harness (start_agent, submit, wait_state) stay with the lane suites (tests/lane).
 """
 from __future__ import annotations
 
@@ -39,6 +42,7 @@ SESSION = "session:01-test"
 OTHER_SESSION = "session:02-other"
 REX_CALLER = "block:00"
 HERDR_CALLER = "w1:p1"
+EVENTS_UNAVAILABLE = "events_unavailable"  # mux_provider.EVENTS_UNAVAILABLE: an event stream's failure code
 OSC7501 = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
 # The pane's program, one line (Herdr types it): says hello with its MARK, reports itself working (OSC 7501, a root
 # record), then sleeps.
@@ -276,8 +280,8 @@ def test_herdr_identity_never_takes_a_bool_for_a_pid(monkeypatch: pytest.MonkeyP
     mux_shared.pid_alive guard)."""
     provider: Any = mux_provider.provider("herdr", "mux-job")
     monkeypatch.setattr(provider, "herdr", lambda *args, **kwargs: {"process_info": {"shell_pid": True}})
-    assert provider.shell_pid("w1:p2") is None
-    monkeypatch.setattr(provider, "shell_pid", lambda pane: 1)
+    assert provider.pane_pid("w1:p2") is None
+    monkeypatch.setattr(provider, "pane_pid", lambda pane: 1)
     assert provider.owned({"pane_pid": True}, "w1:p2", "job-x", "job-x") is False
     assert provider.owned({"pane_pid": 1}, "w1:p2", "job-x", "job-x") is True
 
@@ -382,7 +386,7 @@ def test_the_fake_pane_busy_is_what_the_suite_set(monkeypatch: pytest.MonkeyPatc
     fake = FakeProvider()
     pane = fake.add_pane("svc-busy", busy=True)
     assert fake.pane_busy(pane) is True
-    fake.panes[pane].busy = False
+    fake.table[pane].busy = False
     assert fake.pane_busy(pane) is False
     assert fake.pane_busy("w9:p9") is False
 
@@ -528,7 +532,7 @@ def test_named_agent_state_is_the_state_of_the_agent_called_so(every: Harness) -
         every.edit(lambda data: data["panes"][pane].update(agent="blocked", agent_name="fix-auth"))
     else:
         assert isinstance(every.provider, FakeProvider)
-        every.provider.panes[pane].agent, every.provider.panes[pane].agent_name = "blocked", "fix-auth"
+        every.provider.table[pane].agent, every.provider.table[pane].agent_name = "blocked", "fix-auth"
     assert every.provider.named_agent_state("fix-auth") == "blocked"
     assert every.provider.named_agent_state("fix-other") is None  # no agent called so
 
@@ -641,6 +645,285 @@ def test_events_run_on_the_providers_own_cli_and_fail_as_its_error(harness: Harn
                 stream.next(5)
     finally:
         server.close()
+
+
+def test_an_event_streams_failure_carries_the_events_unavailable_code(harness: Harness,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening a stream that cannot be used and a stream that ends mid-wait both raise the provider's error with code
+    EVENTS_UNAVAILABLE (the lane engine's factory makes that its EventsUnavailable, and polls)."""
+    if harness.name == "rex":
+        monkeypatch.setenv("FAKE_REX_EVENTS_DIE_AFTER", "0.5")  # `rex events` ends mid-wait
+        with harness.provider.events([harness.caller]) as stream:
+            with pytest.raises(mux_provider.ProviderError, match="rex events ended") as ended:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    stream.next(1)
+        assert mux_provider.code_of(ended.value) == EVENTS_UNAVAILABLE
+        monkeypatch.setenv("FAKE_REX_NO_EVENTS", "1")
+        with pytest.raises(mux_provider.ProviderError) as refused:
+            harness.provider.events([harness.caller])
+        assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+        return
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(harness.base / "no-server.sock"))
+    with pytest.raises(mux_provider.ProviderError) as refused:
+        harness.provider.events([HERDR_CALLER])
+    assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+    path = harness.base / "h.sock"
+    server = EventServer(path)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(path))
+    try:
+        with harness.provider.events([HERDR_CALLER]) as stream:
+            deadline = time.monotonic() + 10
+            while not server.clients and time.monotonic() < deadline:
+                time.sleep(0.02)
+            server.close()
+            with pytest.raises(mux_provider.ProviderError) as ended:
+                stream.next(5)
+        assert mux_provider.code_of(ended.value) == EVENTS_UNAVAILABLE
+    finally:
+        server.close()
+
+
+def _bare_error(message: str, code: str | None) -> Exception:
+    """An error factory that keeps no code (mux_provider.ErrorFactory): only coded() makes it readable."""
+    return RuntimeError(message)
+
+
+def _lane_error(message: str, code: str | None) -> Exception:
+    from mux_lane.events import provider_error
+    return provider_error(message, code)
+
+
+@pytest.mark.parametrize("factory", [_bare_error, _lane_error], ids=["bare", "lane"])
+def test_an_event_streams_failure_code_is_readable_whatever_error_factory_the_tool_gave(
+        every: Harness, factory: mux_provider.ErrorFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream that cannot be opened and one that ends mid-wait raise the tool's error with code_of
+    EVENTS_UNAVAILABLE, whatever the factory kept (a bare RuntimeError, the lane engine's EventsUnavailable); the
+    in-memory fake's check_events too, and its other failures keep their codes."""
+    from mux_lane.events import EventsUnavailable
+
+    expected = EventsUnavailable if factory is _lane_error else RuntimeError
+
+    def refused(call: Callable[[], object]) -> None:
+        with pytest.raises(expected) as failed:
+            call()
+        assert mux_provider.code_of(failed.value) == EVENTS_UNAVAILABLE
+
+    if every.name == "fake":
+        fake = FakeProvider(error=factory)
+        fake.streams = False
+        refused(lambda: fake.events(["p1"]))
+        refused(fake.check_events)
+        with pytest.raises(Exception) as gone:
+            fake.close_lane("p404")
+        assert mux_provider.code_of(gone.value) == "pane_not_found"
+        return
+    provider = mux_provider.provider(every.name, "mux-job", error=factory)
+    if every.name == "rex":
+        monkeypatch.setenv("FAKE_REX_EVENTS_DIE_AFTER", "0.5")  # `rex events` ends mid-wait
+
+        def ended_rex() -> None:
+            with provider.events([every.caller]) as stream:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    stream.next(1)
+        refused(ended_rex)
+        monkeypatch.setenv("FAKE_REX_NO_EVENTS", "1")
+        refused(lambda: provider.events([every.caller]))
+        return
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "no-server.sock"))
+    refused(lambda: provider.events([HERDR_CALLER]))
+    path = every.base / "h.sock"
+    server = EventServer(path)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(path))
+    try:
+        def ended_herdr() -> None:
+            with provider.events([HERDR_CALLER]) as stream:
+                deadline = time.monotonic() + 10
+                while not server.clients and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                server.close()
+                stream.next(5)
+        refused(ended_herdr)
+    finally:
+        server.close()
+
+
+def test_the_lane_engines_event_failures_carry_the_events_unavailable_code(monkeypatch: pytest.MonkeyPatch,
+                                                                          tmp_path: Path) -> None:
+    """The lane backends' check_events and the lane's Rex stream raise EventsUnavailable with code_of
+    EVENTS_UNAVAILABLE: no rex to run, no herdr_events, no Herdr socket."""
+    import mux_lane.backend_herdr as lane_herdr
+    import mux_lane.backend_rex as lane_rex
+    from mux_lane.events import EventsUnavailable
+
+    for key in ("LANE_REX", "MUX_SERVICE_REX"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("HOME", str(tmp_path))  # no Rex.app under it
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "no-server.sock"))
+    calls: list[Callable[[], object]] = [lane_rex.RexBackend().check_events, lambda: lane_rex.RexStream(["block:01"])]
+    if lane_herdr.EVENTS is not None:
+        calls.append(lane_herdr.HerdrBackend().check_events)  # no socket
+    for call in calls:
+        with pytest.raises(EventsUnavailable) as failed:
+            call()
+        assert mux_provider.code_of(failed.value) == EVENTS_UNAVAILABLE
+    monkeypatch.setattr(lane_herdr, "EVENTS", None)
+    with pytest.raises(EventsUnavailable) as failed:
+        lane_herdr.HerdrBackend().check_events()
+    assert mux_provider.code_of(failed.value) == EVENTS_UNAVAILABLE
+
+
+def test_herdr_events_without_the_event_module_are_the_providers_error(monkeypatch: pytest.MonkeyPatch,
+                                                                      tmp_path: Path) -> None:
+    """A Herdr provider whose herdr_events failed to import has no event stream: its error (EVENTS_UNAVAILABLE),
+    never an AttributeError on the missing module."""
+    import mux_herdr.provider as herdr_provider
+    import mux_lane.backend_herdr as lane_herdr
+
+    monkeypatch.setattr(herdr_provider, "herdr_events", None, raising=False)
+    monkeypatch.setattr(lane_herdr, "EVENTS", None)  # the lane engine's own view of the module: missing too
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "h.sock"))
+    with pytest.raises(mux_provider.ProviderError, match="herdr events: herdr_events is not available") as refused:
+        mux_provider.provider("herdr", "mux-job").events(["w1:p1"])
+    assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+
+
+# the lane provider (mux_provider.LaneProvider): the lane engine's backends over the same fakes ---------------------
+
+def lane_provider(every: Harness, monkeypatch: pytest.MonkeyPatch) -> mux_provider.LaneProvider:
+    """The harness's lane provider: the lane engine's backend over its fake (lane records under its base), or the
+    in-memory fake itself."""
+    if every.name == "fake":
+        return every.provider  # type: ignore[return-value]
+    monkeypatch.setenv("XDG_STATE_HOME", str(every.base / "xdg"))
+    for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+        monkeypatch.delenv(key, raising=False)  # Herdr's own_pane looks for the caller's harness session first
+    if every.name == "rex":
+        from mux_lane.backend_rex import RexBackend
+        monkeypatch.setenv("LANE_REX", str(every.bin / "rex"))
+        return RexBackend()
+    from mux_lane.backend_herdr import HerdrBackend
+    return HerdrBackend()
+
+
+def test_a_lane_providers_attributes_and_own_pane(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`unresponsive` names a code, `restores_identity` is a bool, own_pane is the caller's pane as one row."""
+    lanes = lane_provider(every, monkeypatch)
+    assert isinstance(lanes.unresponsive, str) and lanes.unresponsive
+    assert isinstance(lanes.restores_identity, bool)
+    own = lanes.own_pane()
+    assert {"pane_id", "tab_id", "workspace_id", "label"} <= set(own)
+    assert (own["pane_id"], own["workspace_id"]) == (every.caller, every.workspace)
+
+
+def test_open_lane_labels_the_pane_after_the_lane_and_close_lane_refuses_a_gone_one(
+        every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """open_lane: the lane's tab and pane, the pane listed by panes() with the lane's label; close_lane closes it,
+    and a second close is the error ending "(pane_not_found)" (unlike Provider.close_pane)."""
+    lanes = lane_provider(every, monkeypatch)
+    cwd = every.base / "project"
+    cwd.mkdir()
+    opened = lanes.open_lane("lane-k", every.workspace, str(cwd), None, moved_cwd=False,
+                             env={"LOOMATIC_LANE": "lane-k"}, argv=[sys.executable, "-c", "pass"], generation="g1")
+    pane = opened["root_pane"]["pane_id"]
+    assert pane and opened["tab"]["tab_id"]
+    assert {"pane_id": pane, "label": "lane-k"} in [{key: row.get(key) for key in ("pane_id", "label")}
+                                                     for row in lanes.panes()]
+    lanes.close_lane(pane)
+    assert pane not in [row.get("pane_id") for row in lanes.panes()]
+    with pytest.raises(Exception) as gone:
+        lanes.close_lane(pane)
+    assert str(gone.value).endswith("(pane_not_found)"), str(gone.value)
+
+
+def test_a_lane_with_no_agent_is_agent_not_found(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    lanes = lane_provider(every, monkeypatch)
+    assert lanes.look("lane-none", restore=False) == (None, None, "agent_not_found", None)
+    assert lanes.named_agent("lane-none") is None
+
+
+def test_events_unavailable_and_check_events_agree(every: Harness, monkeypatch: pytest.MonkeyPatch,
+                                                   tmp_path: Path) -> None:
+    """A reason from events_unavailable means check_events raises the factory's error with code EVENTS_UNAVAILABLE
+    (the lane engine's: EventsUnavailable); with the stream usable here both pass."""
+    from mux_lane.events import EventsUnavailable
+
+    lanes = lane_provider(every, monkeypatch)
+    if every.name == "herdr":  # the stream's socket: check_events asks for it, events_unavailable only the module
+        listening = socket.socket(socket.AF_UNIX)
+        listening.bind(str(every.base / "h.sock"))
+        monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "h.sock"))
+        stack = contextlib.closing(listening)
+    else:
+        stack = contextlib.nullcontext()
+    with stack:
+        assert lanes.events_unavailable() is None
+        lanes.check_events()
+    if every.name == "fake":
+        every.provider.streams = False  # type: ignore[attr-defined]
+    elif every.name == "rex":
+        for key in ("LANE_REX", "MUX_SERVICE_REX"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+        monkeypatch.setenv("HOME", str(tmp_path))  # no Rex.app under it
+    else:
+        import mux_lane.backend_herdr as lane_herdr
+        monkeypatch.setattr(lane_herdr, "EVENTS", None)
+    assert lanes.events_unavailable()
+    with pytest.raises(mux_provider.ProviderError if every.name == "fake" else EventsUnavailable) as refused:
+        lanes.check_events()
+    assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+
+
+def test_a_set_wakeup_ends_a_streams_next_at_once(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EventStream.wake_on: a Wakeup set while next() waits ends it with None, long before its timeout."""
+    from mux_lane.events import Waker
+
+    server = None
+    if every.name == "herdr":
+        server = EventServer(every.base / "h.sock")
+        monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "h.sock"))
+    waker = Waker()
+    try:
+        with every.provider.events([every.caller]) as stream:
+            stream.wake_on(waker)
+            if server is not None:
+                deadline = time.monotonic() + 10
+                while not server.clients and time.monotonic() < deadline:
+                    time.sleep(0.02)
+            timer = threading.Timer(0.3, waker.set)
+            timer.start()
+            started = time.monotonic()
+            try:
+                assert stream.next(20) is None
+            finally:
+                timer.cancel()
+            assert time.monotonic() - started < 5
+    finally:
+        waker.close()
+        if server is not None:
+            server.close()
+
+
+def test_rex_agent_state_is_the_latest_root_record_whatever_its_stamps_form() -> None:
+    """Several root program status records: the latest by its time, whatever its fraction width or offset; an
+    unreadable stamp sorts below every readable one; a child record never counts."""
+    import mux_rex.provider as rex_provider
+
+    records = [
+        {"state": "idle", "updated_at": "2026-12-16T09:00:00.123456789Z"},  # nanoseconds, UTC
+        {"state": "working", "updated_at": "2026-12-16T10:00:00.5+01:00"},  # 09:00:00.5 UTC: the latest
+        {"state": "blocked", "updated_at": "2026-12-16T08:59:59.999Z"},
+        {"state": "done", "updated_at": "not a time"},
+        {"state": "error", "updated_at": "2026-12-16T09:30:00Z", "id": "child"},  # a child record
+    ]
+    assert rex_provider.root_status({"records": records}) == records[1]
+    assert rex_provider.root_status({"records": [records[3], records[2]]}) == records[2]
+    assert rex_provider.root_status({"records": [records[3]]}) == records[3]
+    assert rex_provider.root_status({"records": [records[4]]}) is None
+    assert sorted(records[:4], key=rex_provider.stamp_key) == [records[3], records[2], records[0], records[1]]
 
 
 # outputs ------------------------------------------------------------------------------------------------------

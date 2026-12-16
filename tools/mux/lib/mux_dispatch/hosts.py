@@ -1,8 +1,9 @@
 """`mux hosts [--json] [--timeout SECONDS]`: the machine registry, every backend's saved machines (docs/mux.md,
 Machine registry).
 
-It lists the Rex hosts and the Herdr machines through each provider's host lister (mux_rex/hosts.py,
-mux_herdr/hosts.py: list_hosts(env, timeout)), both in parallel and each bounded at --timeout. It never connects to
+It lists the Rex hosts and the Herdr machines through each provider's list_hosts (mux_provider.Provider: RexProvider
+and HerdrProvider, for the tool "mux-hosts", whose CLI is found on env's PATH), both in parallel and each bounded at
+--timeout. It never connects to
 a machine and never starts a server, and it needs no backend choice: `backend` says this machine's (as `mux backend`
 picks it), null when there is none or the choice is invalid (a warning on stderr). The hosts are in the fixed
 BACKENDS order, each backend's as it lists them, never merged: a consumer that wants one entry per machine (forge-task
@@ -15,13 +16,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import importlib
 import json
 import math
 import sys
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 
+import mux_provider
 import mux_shared
 
 from .core import BACKENDS, EX_UNAVAILABLE, MuxError, select_backend
@@ -29,13 +30,12 @@ from .core import BACKENDS, EX_UNAVAILABLE, MuxError, select_backend
 SCHEMA = 1
 DEFAULT_TIMEOUT_S = 30.0
 MAX_TIMEOUT_S = 86400.0  # a day: far past any listing, and well inside what select() can wait
-LISTERS = {"rex": "mux_rex.hosts", "herdr": "mux_herdr.hosts"}  # each provider's host lister: list_hosts(env, timeout)
+TOOL = "mux-hosts"  # the providers' tool: no seam of its own, so each finds its CLI on env's PATH
 
 
 def list_hosts(backend: str, env: Mapping[str, str], timeout: float) -> mux_shared.HostListing:
-    """One provider's listing."""
-    lister = importlib.import_module(LISTERS[backend])
-    return lister.list_hosts(env, timeout)
+    """One provider's listing (Provider.list_hosts)."""
+    return mux_provider.provider(backend, TOOL).list_hosts(timeout, env)
 
 
 def registry(env: Mapping[str, str], timeout: float) -> tuple[str | None, str | None, list[mux_shared.HostListing]]:

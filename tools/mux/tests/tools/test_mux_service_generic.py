@@ -197,7 +197,7 @@ def start(svc: core.ServiceCore, home: Path, name: str, *command: str, ready: st
 
 
 def panes(fake: FakeProvider, label: str) -> list[str]:
-    return [pane.pane_id for pane in fake.panes.values() if pane.label == label]
+    return [pane.pane_id for pane in fake.table.values() if pane.label == label]
 
 
 # start -----------------------------------------------------------------------------------------------------------
@@ -209,9 +209,9 @@ def test_start_opens_the_services_workspace_once_records_the_pane_and_refuses_a_
     record = svc.store.read_record("web")
     workspace = record["workspace_id"]
     assert fake.workspaces_by_id[workspace] == "services" and ("open_workspace", "services", "svc-web") in fake.calls
-    assert fake.panes[pane].argv == [sys.executable, "-B", "/lib/mux-service-runner.py", "run", "web", "--token",
+    assert fake.table[pane].argv == [sys.executable, "-B", "/lib/mux-service-runner.py", "run", "web", "--token",
                                      record["token"], "--", "npm", "run", "dev"]
-    assert fake.panes[pane].env == {"FAKE_CLI": "/fake/cli", "XDG_STATE_HOME": str(home / "state"),
+    assert fake.table[pane].env == {"FAKE_CLI": "/fake/cli", "XDG_STATE_HOME": str(home / "state"),
                                     "MUX_SERVICE_STOP_S": "2", "MUX_SERVICE_POLL_S": "0.02"}
     assert (record["pane_id"], record["health"], record["backend"], record["session_label"]) == (
         pane, "up", "fake", "services")
@@ -276,7 +276,7 @@ def test_ready_and_cwd_are_checked_before_anything_opens(made, home) -> None:
 def test_without_ready_start_waits_for_the_runner_and_fails_when_it_never_begins(made, home, monkeypatch) -> None:
     monkeypatch.setattr(core, "START_S", 0.3)
     svc, fake = service(made, begin=False)
-    fake.panes[fake.own].screen = ""
+    fake.table[fake.own].screen = ""
     with pytest.raises(core.ServiceError) as failed:
         start(svc, home, "web", "sleep", "60")
     [pane] = panes(fake, "svc-web")
@@ -289,7 +289,7 @@ def test_not_ready_says_its_last_output_and_leaves_the_service_up(made, home) ->
 
     def screen(label: str) -> None:
         threading.Timer(0.05, lambda: [setattr(pane, "screen", "booting\nTraceback: port 8000 already in use\n")
-                                       for pane in fake.panes.values() if pane.label == label]).start()
+                                       for pane in fake.table.values() if pane.label == label]).start()
 
     fake.on_open = screen
     with pytest.raises(core.ServiceError) as failed:
@@ -298,7 +298,7 @@ def test_not_ready_says_its_last_output_and_leaves_the_service_up(made, home) ->
     assert message.startswith("api not ready after 0.5 s; it is still running. api: workspace ")
     assert message.endswith("\nbooting\nTraceback: port 8000 already in use")
     record = svc.store.read_record("api")
-    assert record["health"] == "starting" and record["pane_id"] in fake.panes  # up for you to inspect or stop
+    assert record["health"] == "starting" and record["pane_id"] in fake.table  # up for you to inspect or stop
     assert svc.state_of("api", record)[0] == "running, not ready yet"
 
 
@@ -403,7 +403,7 @@ def test_a_closed_hook_for_the_old_pane_during_a_launch_leaves_the_new_record(ma
     fake.on_open = lambda label: svc.closed("ws1:p50")
     assert start(svc, home, "web") == 0
     record = svc.store.read_record("web")
-    assert record["token"] != "old1" and "gone_at" not in record and record["pane_id"] in fake.panes
+    assert record["token"] != "old1" and "gone_at" not in record and record["pane_id"] in fake.table
     assert fake.notices == [] and fake.sidebar == []
 
 
@@ -445,7 +445,7 @@ def test_restart_stops_it_and_starts_again_with_the_recorded_spec_lane_and_pin(m
     monkeypatch.delenv("LOOMATIC_LANE")
     assert svc.restart("tunnel", None) == 0
     second = svc.store.read_record("tunnel")
-    assert first["pane_id"] not in fake.panes and second["pane_id"] in fake.panes
+    assert first["pane_id"] not in fake.table and second["pane_id"] in fake.table
     assert second["token"] != first["token"]
     for key in ("cwd", "command", "ready", "timeout_s", "respawn", "workspace_id", "workspace_override", "lane"):
         assert second[key] == first[key], key
@@ -468,7 +468,7 @@ def test_restart_refuses_a_pinned_workspace_that_is_gone_before_stopping_and_tak
     with pytest.raises(core.ServiceError, match=r"web: workspace 'ws2' no longer exists; pass --workspace with a "
                                                 r"current workspace ID or label$"):  # matched by either
         svc.restart("web", None)
-    assert svc.store.read_record("web") == record and record["pane_id"] in fake.panes  # nothing stopped
+    assert svc.store.read_record("web") == record and record["pane_id"] in fake.table  # nothing stopped
     assert svc.restart("web", "work") == 0
     record = svc.store.read_record("web")
     assert (record["workspace_id"], record["session_label"], record["workspace_override"]) == ("ws1", "work", True)
@@ -494,7 +494,7 @@ def test_stop_marks_interrupts_waits_closes_and_keeps_a_stopped_record(made, hom
     capsys.readouterr()
     assert svc.stop(["web", "other"]) == 1
     assert capsys.readouterr().out == f"web: stopped, pane {pane} closed\nother: not started by mux-service\n"
-    assert ("send_keys", pane, "ctrl+c") in fake.calls and pane not in fake.panes
+    assert ("send_keys", pane, "ctrl+c") in fake.calls and pane not in fake.table
     record = svc.store.read_record("web")
     assert record["stopped_at"] and record["command"] == ["sleep", "60"] and record["ready"] == "up"
     for key in ("pane_id", "runner_pid", "stopping_at", "gone_at", "health"):
@@ -516,7 +516,7 @@ def test_a_service_that_ignores_ctrl_c_is_reported_and_its_mark_cleared(made, ho
     assert svc.stop(["web"]) == 1
     assert capsys.readouterr().out == f"web: still running in {pane} after Ctrl-C; inspect it (fake read {pane})\n"
     record = svc.store.read_record("web")
-    assert "stopping_at" not in record and "stopped_at" not in record and pane in fake.panes
+    assert "stopping_at" not in record and "stopped_at" not in record and pane in fake.table
 
 
 def test_stop_never_signals_or_closes_a_pane_that_is_not_the_services(made, home, capsys) -> None:
@@ -524,11 +524,11 @@ def test_stop_never_signals_or_closes_a_pane_that_is_not_the_services(made, home
     assert start(svc, home, "web") == 0
     record = svc.store.read_record("web")
     pane = record["pane_id"]
-    fake.panes[pane].label = "someone-else"  # its ID now names another program's pane
+    fake.table[pane].label = "someone-else"  # its ID now names another program's pane
     capsys.readouterr()
     svc.stop(["web"])
     assert ("send_keys", pane, "ctrl+c") not in fake.calls and ("close_pane", pane) not in fake.calls
-    assert pane in fake.panes
+    assert pane in fake.table
 
 
 def test_a_moved_pane_is_followed_recorded_and_stopped_where_it_is(made, home, capsys) -> None:
@@ -541,7 +541,7 @@ def test_a_moved_pane_is_followed_recorded_and_stopped_where_it_is(made, home, c
     svc.list_services()
     assert capsys.readouterr().out.startswith(f"web\trunning, not ready yet\t{moved}\t")
     assert svc.store.read_record("web")["pane_id"] == moved
-    assert svc.stop(["web"]) == 0 and moved not in fake.panes
+    assert svc.stop(["web"]) == 0 and moved not in fake.table
 
 
 def test_a_pane_without_a_recorded_runner_moved_during_the_stop_is_waited_on_and_closed_where_it_is(made, home,
@@ -557,7 +557,7 @@ def test_a_pane_without_a_recorded_runner_moved_during_the_stop_is_waited_on_and
     def ctrl_c(pane: str, *sent: str) -> None:  # the pane moves; its command ends a moment later
         keys(pane, *sent)
         moved.append(fake.move(pane))
-        threading.Timer(0.3, lambda: setattr(fake.panes[moved[0]], "busy", False)).start()
+        threading.Timer(0.3, lambda: setattr(fake.table[moved[0]], "busy", False)).start()
 
     fake.send_keys = ctrl_c
     capsys.readouterr()
@@ -566,7 +566,7 @@ def test_a_pane_without_a_recorded_runner_moved_during_the_stop_is_waited_on_and
     assert capsys.readouterr().out == f"web: stopped, pane {now} closed\n"
     assert ("pane_busy", now) in fake.calls and ("pane_busy", pane) not in fake.calls[fake.calls.index(
         ("send_keys", pane, "ctrl+c")):]
-    assert ("close_pane", now) in fake.calls and now not in fake.panes
+    assert ("close_pane", now) in fake.calls and now not in fake.table
     assert svc.store.read_record("web")["stopped_at"]
 
 def test_a_stop_that_fails_clears_only_its_own_mark_and_keeps_a_newer_record(made, home, capsys) -> None:
@@ -588,7 +588,7 @@ def test_a_stop_that_fails_clears_only_its_own_mark_and_keeps_a_newer_record(mad
     assert capsys.readouterr().out == ("web: its record changed during stop (a newer start?); run mux-service list; "
                                        "record kept\n")
     assert svc.store.read_record("web") == newer  # neither stopped nor its own mark cleared by this stop
-    assert pane not in fake.panes
+    assert pane not in fake.table
     # A stop that fails clears its own mark only: a newer start's mark stays.
     svc.store.record_path("web").unlink()
     assert start(svc, home, "web") == 0
@@ -616,7 +616,7 @@ def test_list_says_each_state_with_the_command_to_act_on_it(made, home, capsys) 
     svc.store.write_record("lost", {"command": ["true"], "token": "t3", "pane_id": "ws1:p98"})
     svc.store.write_record("away", {"command": ["true"], "token": "t4", "pane_id": "ws1:p97",
                                     "runner_pid": os.getpid(), "runner_started": mux_shared.pid_started(os.getpid())})
-    fake.panes[pane].label = "svc-idle"  # the idle service's pane
+    fake.table[pane].label = "svc-idle"  # the idle service's pane
     fake.add_pane("svc-run1")
     capsys.readouterr()
     svc.list_services()
@@ -784,7 +784,7 @@ def test_finish_applies_the_lanes_markers_before_the_shell_even_without_a_run(ma
 def test_exits_are_told_by_the_program_status_capability(made, home, capfd, signals, no_exec) -> None:
     svc, fake = service(made, STATUS)
     pane, token = record_run(svc, fake, "api", health="up")
-    fake.panes[pane].screen = "debug1: noise\nTraceback: port 8000 already in use\n"
+    fake.table[pane].screen = "debug1: noise\nTraceback: port 8000 already in use\n"
     run_runner(svc, "api", token, "sh", "-c", "exit 3")
     states = [(row["state"], row["text"]) for row in fake.sidebar]
     assert states[-1][0] == "error" and states[-1][1].startswith("api exited with code 3 at ")
@@ -799,7 +799,7 @@ def test_exits_are_told_by_the_program_status_capability(made, home, capfd, sign
 def test_without_program_status_each_transition_is_a_notification(made, home, signals, no_exec) -> None:
     svc, fake = service(made)
     pane, token = record_run(svc, fake, "tunnel", health="up")
-    fake.panes[pane].screen = "Traceback: port 8000 already in use\n"
+    fake.table[pane].screen = "Traceback: port 8000 already in use\n"
     run_runner(svc, "tunnel", token, "sh", "-c", "exit 3")
     [(title, body, sound, here, whole)] = fake.notices
     # Uncut (whole), as herdr-service sent its notifications: the hint at the end is the next step.
@@ -937,15 +937,15 @@ def test_the_runner_reads_only_its_own_pane_where_it_is_now(made, home) -> None:
     ID (moved from test_herdr_service's readiness-watcher cases)."""
     svc, fake = service(made)
     pane, token = record_run(svc, fake, "web")
-    fake.panes[pane].screen = "mine\n"
+    fake.table[pane].screen = "mine\n"
     reader = runner.Runner(svc, "web", token, ["x"])
     assert reader.output(10) == "mine"
-    fake.panes[pane].label = "someone-else"
-    fake.panes[pane].screen = "foreign policy line\n"
+    fake.table[pane].label = "someone-else"
+    fake.table[pane].screen = "foreign policy line\n"
     assert reader.output(10) == ""
-    fake.panes[pane].label = "svc-web"
+    fake.table[pane].label = "svc-web"
     moved = fake.move(pane)
-    fake.panes[moved].screen = "moved policy line\n"
+    fake.table[moved].screen = "moved policy line\n"
     assert reader.output(10) == "moved policy line"
     assert svc.store.read_record("web")["pane_id"] == moved  # recorded where it is now
 

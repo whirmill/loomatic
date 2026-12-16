@@ -61,7 +61,8 @@ done
 ### Orchestration (mux and herdr components)
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,
-the Rex lane guard and the lane authority guard's package (#74, #141, #159, #167). The always-allow stub
+the Rex lane guard, the lane authority guard's package and the per-backend host listers, now in the providers (#74,
+#141, #159, #167, #211). The always-allow stub
 `~/.local/lib/mux/lane_authority.py` is still installed by the mux component: leave it.
 
 ```sh
@@ -71,6 +72,7 @@ rm -- "$HOME/.local/lib/mux/foreground_advice.py"
 rm -- "$HOME/.local/lib/mux/mux_dispatch/handoff.py"
 rm -- "$HOME/.local/lib/mux/mux_lane/ownership.py"
 rm -- "$HOME/.local/lib/mux/mux_rex/lane_guard.py"
+rm -- "$HOME/.local/lib/mux/mux_rex/hosts.py" "$HOME/.local/lib/mux/mux_herdr/hosts.py"
 rm -r -- "$HOME/.local/lib/mux/lane_auth"   # the guard's package, file by file before, and its __pycache__
 ```
 

@@ -16,8 +16,13 @@ Its primitives:
 - agents: agent_state, named_agent_state (by the agent's name), events (the event stream about some panes);
 - outputs: notify (a notification to the user), sidebar_status (a program's status beside its pane);
 - layout: layout (the tab layout around a pane: mux_layout_plan.LayoutBackend, which mux-layout's commands run on);
-- machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1);
+- machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1;
+  mux_dispatch/hosts.py lists both providers' through it);
 - presentation: where, read_hint, agent_read_hint (the command that reads a named agent, for a notice), child_env.
+
+The lane engine asks more of a lane's multiplexer: LaneProvider, the Provider primitives and its agents (look, submit,
+wait_state, open_lane, start_agent, ...), which the lane engine's providers (mux_lane/backend_rex.py's RexBackend, a
+RexProvider; backend_herdr.py's HerdrBackend, a HerdrProvider) and the tests' FakeProvider keep.
 
 Native differences are declared capabilities (mux_shared.Capability, docs/mux.md's table), never emulations: has()
 asks, require() refuses with exit 69 naming the gap. `mux backend set` and MUX_BACKEND choose the provider (select,
@@ -31,15 +36,14 @@ Standard library only; installed as ~/.local/lib/mux/mux_provider.py (mux compon
 from __future__ import annotations
 
 import importlib
-import json
-import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, Self
 
 import mux_shared
-from mux_shared import Capability
+from mux_shared import Capability, Host, HostListing, host_listing_json  # noqa: F401  (the machine registry's records)
 
 if TYPE_CHECKING:
     from mux_layout_plan import LayoutBackend
@@ -61,8 +65,28 @@ class ProviderError(Exception):
 
 
 def code_of(error: BaseException) -> str | None:
-    """The multiplexer's code of a provider error, whatever factory built it."""
-    return getattr(error, "code", None)
+    """The multiplexer's code of a provider error, whatever factory built it: its `mux_code` (coded), else a textual
+    `code` (a factory that keeps the code there, ProviderError's; never a LaneError's exit status)."""
+    if (code := getattr(error, "mux_code", None)) is not None:
+        return str(code)
+    code = getattr(error, "code", None)
+    return code if isinstance(code, str) else None
+
+
+def coded(failure: Exception, code: str | None) -> Exception:
+    """`failure` (what the provider's error factory built) with the multiplexer's `code` readable by code_of: its
+    `mux_code`, and its `code` too where the factory left none (the lane engine's LaneError keeps its exit status
+    there)."""
+    failure.mux_code = code  # type: ignore[attr-defined]
+    if getattr(failure, "code", None) is None:
+        failure.code = code  # type: ignore[attr-defined]
+    return failure
+
+
+def coded_error(error: ErrorFactory, message: str, code: str | None) -> Exception:
+    """What a provider raises: its error factory's `error(message, code)`, with `code` readable by code_of whatever
+    the factory kept (coded)."""
+    return coded(error(message, code), code)
 
 
 @dataclass(frozen=True)
@@ -77,87 +101,56 @@ class Pane:
     workspace_id: str | None = None
 
 
-@dataclass(frozen=True)
-class Host:
-    """One saved machine of one provider (`mux hosts --json`'s host record, schema 1): its name (the provider's
-    label), the provider's own key for it (`id`, None without one), whether it is enabled there, and the SSH target
-    that drives it (None, with the reason in `unusable`, when it has none)."""
-
-    backend: str
-    name: str
-    id: str | None
-    enabled: bool
-    ssh_target: str | None
-    unusable: str | None = None
-
-
-@dataclass(frozen=True)
-class HostListing:
-    """One provider's listing: `command` (as messages name it), `status` "listed", "missing" (its CLI is not
-    installed) or "failed" (`error` says why), and the hosts it listed."""
-
-    backend: str
-    command: str
-    status: str
-    error: str | None = None
-    hosts: tuple[Host, ...] = ()
-
-
 WORKSPACE_GONE = "workspace_not_found"  # the code of open_pane's error when its workspace no longer exists
-HOST_KINDS = {"rex": "Rex host", "herdr": "Herdr machine"}  # one saved machine of each provider, in messages
-
-
-def host_listing_json(argv: list[str], backend: str, command: str, timeout: float, *,
-                      missing_status: int | None = None) -> tuple[Any, HostListing | None]:
-    """(the parsed JSON stdout of a listing command, None), or (None, the HostListing of its failure). Bounded at
-    `timeout` seconds, stdin closed; `missing_status`: an exit status that means the CLI is not really installed
-    (the managed rex shim without Rex.app exits 127). Empty output is no rows."""
-    kind = HOST_KINDS[backend]
-    try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:
-        return None, HostListing(backend, command, "missing", f"{argv[0]} not found")
-    except subprocess.TimeoutExpired:
-        return None, HostListing(backend, command, "failed",
-                                 f"cannot list the saved {kind}s: {command} timed out after {timeout:g} s")
-    except (OSError, subprocess.SubprocessError) as error:
-        return None, HostListing(backend, command, "failed", f"cannot list the saved {kind}s: {error}")
-    if missing_status is not None and result.returncode == missing_status:
-        return None, HostListing(backend, command, "missing", f"{argv[0]} exited {missing_status} (not installed)")
-    detail = " ".join(result.stderr.split())[:200]
-    if result.returncode != 0:
-        return None, HostListing(backend, command, "failed",
-                                 f"{command} failed: {detail or f'exit {result.returncode}'}")
-    if not result.stdout.strip():
-        return None, None
-    try:
-        return json.loads(result.stdout), None
-    except ValueError:
-        return None, HostListing(backend, command, "failed", f"{command} failed: its output is not JSON")
+EVENTS_UNAVAILABLE = "events_unavailable"  # the code of an event stream's failure: it cannot be used, or it ended
 
 
 @dataclass
 class Event:
-    """One event about some panes: kind "state" (the agent in `panes` reports `state`) or "changed" (the panes
-    exited, closed or moved: ask again where they are)."""
+    """One event about some panes.
+
+    kind "state": the agent in `panes` reports `state` (`note`: a harness error or dialog text, where the provider
+    reports one: Rex); kind "changed": the panes exited, closed or moved (`moved`: a Herdr pane move; `closed`: a Rex
+    block closed; `destroyed`: the Rex session destroyed, whose blocks may be among `panes` with no `block_closed` of
+    their own), so the caller asks again where and in what state each pane's agent is. `updated_at`: when the
+    harness made the report (Rex's record time, timezone-aware; None on Herdr)."""
 
     kind: str
     panes: set[str] = field(default_factory=set)
     state: str | None = None
+    note: str | None = None
+    moved: bool = False
+    closed: bool = False
+    updated_at: datetime | None = None
+    destroyed: str | None = None
+
+
+class Wakeup(Protocol):
+    """What wakes a caller blocked on an event stream (mux_lane.events.Waker, a self-pipe): readable once set."""
+
+    def fileno(self) -> int: ...
+
+    def clear(self) -> None: ...
 
 
 class EventStream(Protocol):
-    """A provider's event stream about some panes, a context manager (leaving it ends the stream).
+    """A provider's event stream about some panes (RexStream, HerdrStream, the tests' FakeStream), a context manager
+    (leaving it ends the stream).
 
     next(timeout) waits up to `timeout` seconds for one event about the panes and returns it, None when none came in
-    time; it raises the provider's error when the stream ended or failed (the caller then asks again, or polls).
-    Opening the stream (Provider.events) raises the provider's error when it cannot be used here."""
+    time or a Wakeup given to wake_on was set; it raises the provider's error with code EVENTS_UNAVAILABLE when the
+    stream ended or failed (the caller then asks again, or polls). Opening the stream (Provider.events) raises the same
+    when it cannot be used here. wake_on(wakeup) lets `wakeup` end a next() at once; a stream that cannot (a Herdr
+    event module that predates it) leaves next() to its timeout, and has no `waker` attribute set. A stream may also
+    have `follow(panes) -> bool` (Rex: be about other panes on the same stream)."""
 
     def __enter__(self) -> Self: ...
 
     def __exit__(self, *_: object) -> None: ...
 
     def next(self, timeout: float) -> Event | None: ...
+
+    def wake_on(self, waker: Wakeup) -> None: ...
 
 
 class Provider(Protocol):
@@ -288,7 +281,8 @@ class Provider(Protocol):
         ...
 
     def events(self, panes: list[str]) -> EventStream:
-        """The event stream about `panes` (EventStream); the provider's error when it cannot be used here."""
+        """The event stream about `panes` (EventStream); the provider's error with code EVENTS_UNAVAILABLE when it
+        cannot be used here."""
         ...
 
     # outputs
@@ -323,9 +317,11 @@ class Provider(Protocol):
         ...
 
     # machines
-    def list_hosts(self, timeout: float = 30.0) -> HostListing:
-        """The saved machines this provider reaches, bounded at `timeout` seconds; a failure is the listing's status
-        ("missing", "failed"), never raised."""
+    def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
+        """The saved machines this provider reaches (`mux hosts --json`'s host records), bounded at `timeout` seconds
+        and mux_shared.MAX_LISTING_BYTES of output, never connecting to a machine nor starting a server; a failure is
+        the listing's status ("missing", "failed"), never raised. `env` (default os.environ): where its CLI is looked
+        for (the seam's variables, else its PATH, os.defpath without one) and the listing command's environment."""
         ...
 
     # presentation of its own IDs
@@ -349,6 +345,83 @@ class Provider(Protocol):
         """The seam's variable naming this provider's CLI, for a process it starts; the provider's error when there
         is no CLI."""
         ...
+
+
+class LaneProvider(Provider, Protocol):
+    """What the lane engine (mux_lane) asks of a lane's multiplexer: every Provider primitive, and its agents (a lane's
+    harness: docs/mux.md, lane on Rex; the Herdr provider is the reference). The lane engine's providers are
+    mux_lane/backend_rex.py's RexBackend (a RexProvider) and backend_herdr.py's HerdrBackend (a HerdrProvider), built
+    for the tool "lane" with its error factory (mux_lane.events.provider_error: a LaneError, an event stream's failure
+    EventsUnavailable); their calls take the lane's route (a lane on another machine). The tests' in-memory
+    FakeProvider keeps it too, so the generic lane suites run in process against it.
+
+    `target` and `lane` name a lane (its agent's name on Herdr; its start record's block on Rex) or a pane ID; a
+    `record` is the lane's start record, read when not given. Every failure is the factory's error, the multiplexer's
+    code at the end of its message where it has one ("... failed (pane_not_found)").
+
+    - identity: own_pane (the caller's pane: {pane_id, tab_id, workspace_id, label}, or the error saying to pass
+      --workspace), panes (the live panes as {pane_id, label} rows; `local`: this machine's server, not the lane's).
+    - agents: look ((pane, state, error, note) of the lane's agent now: note is a harness error or a dialog's text
+      where the provider knows it; error "agent_not_found" once it is gone), restore_identity (give a restarted
+      harness its lane name back: `restores_identity` says whether the provider names agents at all), agent_name (the
+      lane in a pane), named_agent (the pane of the live agent so named), wait_state (until the agent is in one of
+      `until`, None meaning settled: (state, None or the dialog's text) or (None, error): timeout, pane_gone,
+      `unresponsive`), submit ((refusal or None, a note for the outcome, what the submission showed: working,
+      blocked, exited or unconfirmed; None when nothing was sent)), screen_lines and screen_text (the lane's recent
+      screen; never the multiplexer's error answer as a screen), send_keys (Provider's, a lane name taken too),
+      shell_pid (the PID its harness runs under).
+    - lifecycle: open_lane (the lane's pane labeled after the lane: {"tab": {"tab_id"}, "root_pane": {"pane_id"}}),
+      start_agent (its harness in that pane, named after the lane: "agent_not_ready" in the error when it stops on a
+      dialog), close_lane (close the lane's pane: the error, ending "(pane_not_found)", for one already gone, unlike
+      Provider.close_pane), notice (a notification on this machine: None when shown, else why not; `sound`: with its
+      sound).
+    - events: events_unavailable (why the event stream cannot be used here, None when it may be), check_events (raise
+      the stream's failure, EventsUnavailable, when it cannot); the stream itself is Provider.events.
+    """
+
+    unresponsive: str  # the error code of a call the multiplexer did not answer in time
+    restores_identity: bool  # a look gives a restarted harness its lane name back (`send` looks first)
+
+    # identity
+    def own_pane(self) -> dict: ...
+
+    def panes(self, local: bool = False) -> list[dict]: ...
+
+    # agents
+    def look(self, lane: str, *, restore: bool = True,
+             record: dict | None = None) -> tuple[str | None, str | None, str | None, str | None]: ...
+
+    def restore_identity(self, lane: str, record: dict | None = None) -> bool: ...
+
+    def agent_name(self, pane: str, local: bool = False) -> str | None: ...
+
+    def named_agent(self, name: str) -> str | None: ...
+
+    def wait_state(self, target: str, until: tuple[str, ...] | None,
+                   timeout_ms: int) -> tuple[str | None, str | None]: ...
+
+    def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]: ...
+
+    def screen_lines(self, name: str) -> list[str] | None: ...
+
+    def screen_text(self, lane: str, lines: int | None) -> tuple[str | None, str | None]: ...
+
+    def shell_pid(self, pane: str) -> int: ...
+
+    # lifecycle
+    def open_lane(self, name: str, workspace: str, cwd: str, created: dict | None, *, moved_cwd: bool,
+                  env: dict[str, str], argv: list[str], generation: str) -> dict: ...
+
+    def start_agent(self, name: str, kind: str, pane: str, env: dict[str, str], argv: list[str]) -> None: ...
+
+    def close_lane(self, pane: str) -> None: ...
+
+    def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None: ...
+
+    # events
+    def events_unavailable(self) -> str | None: ...
+
+    def check_events(self) -> None: ...
 
 
 def pick_workspace(rows: object, target: str, key: str, what: str, listing: str,

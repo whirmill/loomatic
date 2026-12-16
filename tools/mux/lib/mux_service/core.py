@@ -697,7 +697,7 @@ class ServiceCore:
         """--machine LABEL: (the SSH target of the provider's saved machine, the variables the remote command runs
         with, `NAME=value`)."""
         listing = self.provider.list_hosts()
-        kind = mux_provider.HOST_KINDS.get(self.provider.name, "saved machine")
+        kind = mux_shared.HOST_KINDS.get(self.provider.name, "saved machine")
         if listing.status != "listed":
             raise ServiceError(listing.error or f"cannot list the saved {kind}s ({listing.command})")
         host = next((host for host in listing.hosts if label in (host.name, host.id)), None)

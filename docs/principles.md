@@ -381,8 +381,9 @@ is a default dependency).
 - known gaps between the backends are tracked as bugs in issue #141.
 
 **Enforced today.** The shared core above (the service and layout lifecycles included: `mux_service.core`,
-`mux_layout_plan`, with thin backend adapters), the lane backend Protocol (`LaneBackend` in
-`tools/mux/lib/mux_lane/backend.py`, checked by `tools/mux/tests/check_lane_types.py`), and mirrored test suites that drive the
+`mux_layout_plan`, with thin backend adapters), the lane provider Protocol (`LaneProvider` in
+`tools/mux/lib/mux_provider.py`, `LaneBackend` in `tools/mux/lib/mux_lane/backend.py`, checked by
+`tools/mux/tests/check_lane_types.py`), and mirrored test suites that drive the
 same commands end to end against a fake Rex and a fake Herdr (for example `tools/mux/tests/tools/test_mux_rex_job.py` and its
 mirror `tools/mux/tests/tools/test_mux_herdr_job.py`). One parameterised conformance suite per tool over both fakes, on the
 seams of `mux_shared.SEAMS`, is issue #1's last step.

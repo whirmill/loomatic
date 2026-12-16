@@ -13,7 +13,7 @@ with the block's `program_status` method and followed on `rex events --all --jso
   means the harness exited ("agent_not_found", as Herdr says of a pane whose agent is gone); Claude's trust
   dialog or a Codex startup dialog on screen means blocked (they come before any report); else unknown.
 
-Stream rules (RexStream): a root report is an event with its state and `updated_at`, judged as
+Stream rules (the Rex provider's RexStream, mux_rex/provider.py; RexStream here binds it to the lane): a root report is an event with its state and `updated_at`, judged as
 it comes with no further rex call; a child record, or a removal naming only child ids, is no event; a
 removal naming the root (`""`), no ids or an unknown shape, a process change, an exit, a closed block or a
 destroyed session asks for a look (program_status, then the processes and screen). A report strictly older
@@ -44,16 +44,12 @@ import contextlib
 import hashlib
 import json
 import os
-import queue
 import re
-import select
 import shutil
-import signal
 import subprocess
 import sys
-import threading
 import time
-from datetime import datetime, timezone
+from collections.abc import Iterable
 from pathlib import Path
 from typing import cast
 
@@ -61,16 +57,23 @@ from typing import cast
 import mux_shared
 from mux_shared import Capability
 from mux_rex import client
+from mux_provider import EVENTS_UNAVAILABLE
+from mux_rex import provider as rex_provider
 from mux_rex.client import NOT_FOUND, UNREACHABLE
+from mux_rex.provider import RexProvider
+# The Rex provider's status record rules and the stream's look times, re-exported for the engine and its tests.
+from mux_rex.provider import (  # noqa: F401
+    LOOKED, STREAM_READY_S, STREAM_REPROBE_S, looked, mapped, parse_stamp, root_status, stale, status_note,
+)
 
 from . import ctx
-from .backend import Event, pick_workspace
+from .backend import pick_workspace
 from .config import (
     CALL_S, FILE_BACKSTOP_S, SCREEN_TAIL, SETTLED_UNTIL, SHELLS, START_READY_S, SUBMIT_MS, TRUST_READY_MS,
 )
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
-from .events import EventsUnavailable, Waker
+from .events import EventsUnavailable, provider_error
 from .kinds import Submitted
 from .state import lane_record, lane_records
 
@@ -95,9 +98,6 @@ NO_EVENTS_POLL_S = float(mux_shared.lane_env("REX_NO_EVENTS_POLL_S") or 1.0)
 # What the submission of a prompt showed (the send marker's `submitted`): the harness reported
 # work, stopped on a dialog or exited on it; or nothing showed within SUBMIT_S.
 SUBMITTED = tuple(Submitted)
-# How long a new event stream waits for its first line.
-STREAM_READY_S = float(mux_shared.lane_env("REX_STREAM_READY_S") or 3.0)
-STREAM_REPROBE_S = 0.3  # ...before it connects a client again (the first may have come before the stream did)
 # Codex's own startup dialogs (before 0.174 they came before Codex reported any status): their headings.
 CODEX_DIALOGS = (
     re.compile(r"^Trust this folder\?"),  # 0.174.0's folder trust (reported blocked too, id "startup/trust")
@@ -109,8 +109,6 @@ CODEX_DIALOGS = (
 # with its saved login; its screen's last line is then its "Signing in..." spinner. The next report supersedes
 # it: idle once signed in, or its next dialog (workspace trust, first-run setup). Seen as long as a token refresh.
 AGY_SIGNING_IN = re.compile(r"\bSigning in\.\.\.")
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-_STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
 class RexError(LaneError):
@@ -137,12 +135,13 @@ def host_route(local: bool = False) -> list[str]:
 
 
 def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_scope: bool = False,
-            binary: str | None = None) -> str:
+            binary: str | None = None, extra: tuple[str, ...] = ()) -> str:
     """One bounded rex call: its stdout, or RexError (status 3: not found; rex_unresponsive past the bound;
     rex_host_unreachable when the lane's Rex host did not answer). `local`: this machine's server, whatever the
     lane's route. Strips REX_BLOCK/REX_SESSION on explicit block targets (including -S HOST routes);
-    `keep_scope=True` preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam)."""
-    route = host_route(local)
+    `keep_scope=True` preserves them (used by `own_pane`). `binary`: this rex, not rex_bin()'s (a provider's seam);
+    `extra`: global options after the route (a provider call's own bound, `--timeout=3s`)."""
+    route = [*host_route(local), *extra]
     binary = binary or rex_bin()
     name = client.call_name(args)
     try:
@@ -156,7 +155,7 @@ def rex_run(*args: str, timeout: float | None = None, local: bool = False, keep_
     if call.returncode != 0:
         detail = client.first_line(stderr, call.returncode)[:200]
         code = "agent_not_found" if call.returncode == NOT_FOUND else detail
-        if route and call.returncode == UNREACHABLE:
+        if route[:1] == ["-S"] and call.returncode == UNREACHABLE:
             raise RexError(f"rex {name} on {route[1]} failed (rex_host_unreachable: {detail})",
                            call.returncode, "rex_host_unreachable")
         raise RexError(f"rex {name} failed ({code})", call.returncode, code)
@@ -182,74 +181,7 @@ def codex_dialog(lines: list[str]) -> str | None:
     return None
 
 
-def parse_stamp(value: object) -> datetime | None:
-    """A record's `updated_at` (RFC 3339) as an aware datetime, truncated to the microsecond as
-    datetime.fromisoformat does with Rex's nanoseconds; None when absent or unreadable."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        stamp = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
-
-
-def _stamp_key(record: dict) -> tuple[int, datetime | str]:
-    stamp = parse_stamp(record.get("updated_at"))
-    return (1, stamp) if stamp else (0, str(record.get("updated_at") or ""))
-
-
-def root_status(answer: dict) -> dict | None:
-    """The block's root status record (no `id`), the latest when there are several; None without one.
-    Child records (background tasks, a Pi lane's waits) never stand for the harness."""
-    root = [record for record in answer.get("records") or [] if isinstance(record, dict) and not record.get("id")]
-    return max(root, key=_stamp_key) if root else None
-
-
 UNREAD = object()  # look(): no status record read yet
-
-# The `updated_at` of the root record each block's last look read (RexBackend.status): a stream report
-# strictly older than it is stale (it was queued before the look) and is dropped.
-LOOKED: dict[str, datetime] = {}
-
-
-def looked(block: str, record: dict | None) -> None:
-    """Remember the root record's time a look read for `block` (never moving back)."""
-    stamp = parse_stamp((record or {}).get("updated_at"))
-    if stamp and (block not in LOOKED or stamp > LOOKED[block]):
-        LOOKED[block] = stamp
-
-
-def stale(event: Event) -> bool:
-    """A state event strictly older than its block's last look (an equal time is kept)."""
-    if event.kind != "state" or event.updated_at is None or len(event.panes) != 1:
-        return False
-    seen = LOOKED.get(next(iter(event.panes)))
-    return seen is not None and event.updated_at < seen
-
-
-def status_note(record: dict) -> str | None:
-    """What a blocked or error record says: its kind and message."""
-    message = CONTROL.sub(" ", str(record.get("msg") or "")).strip()
-    kind = str(record.get("kind") or "").strip()
-    if record.get("state") == "error":
-        return message or "error (no message)"
-    if record.get("state") == "blocked":
-        return f"{kind}: {message}" if kind and message else (message or kind or None)
-    return None
-
-
-def mapped(record: dict) -> tuple[str | None, str | None]:
-    """(state, note) of a status record in lane terms: error is a settled lane with its failure."""
-    state = record.get("state")
-    if state == "error":
-        return "idle", status_note(record)
-    if state == "blocked":
-        return "blocked", status_note(record)
-    if state in ("working", "idle", "done"):
-        return state, None
-    return None, None
-
 
 def sign_in_record(record: dict, kind: str | None) -> bool:
     """agy's root report that it has no session yet (blocked, kind auth): at startup, while it signs in."""
@@ -337,220 +269,47 @@ def runner_path() -> Path:
     raise LaneError("mux_rex/lane_runner.py not found: sync the mux component (Loomatic bootstrap)")
 
 
-class RexStream:
-    """`rex events --all --json` about some blocks, as normalized events (all sessions: a lane's block may be
-    moved to another session). Every line is queued as it comes, so a burst of reports is never lost; the stream
-    rules (module docstring) decide which lines are events.
+class RexStream(rex_provider.RexStream):
+    """The Rex provider's `rex events` stream (mux_rex.provider.RexStream: its rules) bound to the lane being worked
+    on: rex_bin()'s rex, the lane's route (host_route: `-S HOST` for a lane on a Rex host), ctx.CURRENT (a stop
+    signal ends it with its caller), a `whoami` through rex_run as its probe; its failures are EventsUnavailable."""
 
-    A follower keeps one stream across its rounds: `follow` changes the blocks it is about (the
-    lines still queued are judged by the new set), `wake_on` lets a Waker (events.py) end a next() at once.
-    The reader thread signals each queued line on its own pipe, so next() waits on both with one select."""
-
-    waker: Waker | None = None
-    proc: subprocess.Popen | None = None
-    _ready: tuple[int, int] | None = None  # the reader's pipe: a byte per queued line
-    _reading = False  # the reader thread started: it closes the pipe's write end when the stream ends
+    error = staticmethod(provider_error)
+    running = CURRENT
 
     def __init__(self, blocks: list[str], binary: str | None = None) -> None:
-        """`binary`: the rex to run (a provider's seam names its own), else rex_bin()'s."""
-        self.blocks = set(blocks)
-        self.lines: queue.Queue[str | None] = queue.Queue()
+        """`binary`: the rex to run, else rex_bin()'s."""
         try:
-            self._ready = os.pipe()
-            for fd in self._ready:
-                os.set_blocking(fd, False)
-        except OSError as error:  # no descriptor left: no stream either
-            self.close()
-            raise EventsUnavailable(f"rex events: {error}") from None
-        # Mask stop signals around Popen + CURRENT.append so SIGTERM during spawn never leaves an
-        # orphan `rex events` process; restore old_mask in the child so terminate() kills it cleanly.
-        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
-        try:
-            try:
-                self.proc = client.spawn(
-                    binary or rex_bin(), "events", "--all", "--json", route=host_route(), stderr=subprocess.DEVNULL,
-                    preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old_mask),
-                )
-            except (OSError, LaneError) as error:
-                self.close()  # its pipe
-                raise EventsUnavailable(f"rex events: {error}") from None
-            CURRENT.append(self.proc)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
-        try:
-            # The reader owns the pipe it is given (a close() before it runs still leaves it the write end).
-            threading.Thread(target=self._read, args=(self._ready,), daemon=True).start()
-            self._reading = True
-            self.pending: list[str] = []
-            # The stream is live once it carries something: a client connecting (any rex call) shows on it.
-            # A first call that came before the stream connected shows nothing, so one more follows; a stream
-            # that still carries nothing is not trusted (the caller polls instead).
-            deadline = time.monotonic() + STREAM_READY_S
-            for wait in (STREAM_REPROBE_S, STREAM_READY_S):
-                with contextlib.suppress(LaneError):
-                    rex_run("whoami", "--json", timeout=10, binary=binary)
-                try:
-                    line = self.lines.get(timeout=max(0.0, min(deadline, time.monotonic() + wait) - time.monotonic()))
-                except queue.Empty:
-                    continue
-                if line is None:
-                    self.close()
-                    raise EventsUnavailable("rex events ended at once (no server?)")
-                self.pending.append(line)
-                break
-            if not self.pending:
-                self.close()
-                raise EventsUnavailable(f"rex events carried nothing within {STREAM_READY_S:g} s")
-        except BaseException:
-            self.close()
-            raise
-
-    def _read(self, ready: tuple[int, int] | None) -> None:
-        proc = cast(subprocess.Popen, self.proc)  # started before its reader thread
-        assert proc.stdout is not None
-        with contextlib.suppress(OSError, ValueError):  # ValueError: closed by close() meanwhile
-            for line in proc.stdout:
-                self.lines.put(line)
-                self._signal(ready)
-        self.lines.put(None)
-        self._signal(ready)
-        if ready:  # the only writer: no other fd can take this number while it may still write
-            with contextlib.suppress(OSError):
-                os.close(ready[1])
-
-    @staticmethod
-    def _signal(ready: tuple[int, int] | None) -> None:
-        if ready:
-            with contextlib.suppress(OSError):  # full (already signalled) or its reader closed
-                os.write(ready[1], b".")
-
-    def follow(self, blocks: list[str]) -> bool:
-        """Be about these blocks from now on (the lines still queued included): one stream for every round."""
-        self.blocks = set(blocks)
-        return True
-
-    def wake_on(self, waker: Waker) -> None:
-        """Let `waker` end a next() at once (with no event)."""
-        self.waker = waker
-
-    def __enter__(self) -> RexStream:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self.close()
-
-    def close(self) -> None:
-        if self.proc is None:  # it never started (no pipe for its reader)
-            ready, self._ready = self._ready, None
-            for fd in ready or ():
-                with contextlib.suppress(OSError):
-                    os.close(fd)
-            return
-        if self.proc.poll() is None:
-            self.proc.terminate()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                self.proc.wait(timeout=5)
-            if self.proc.poll() is None:
-                self.proc.kill()
-                self.proc.wait()
-        if self.proc.stdout is not None:
-            with contextlib.suppress(OSError):
-                self.proc.stdout.close()
-        with contextlib.suppress(ValueError):
-            CURRENT.remove(self.proc)
-        ready, self._ready = self._ready, None
-        if ready:
-            with contextlib.suppress(OSError):
-                os.close(ready[0])
-            if not self._reading:  # no reader thread to close its end
-                with contextlib.suppress(OSError):
-                    os.close(ready[1])
-
-    def next(self, timeout: float) -> Event | None:
-        """The next event about the blocks, or None at the timeout or when its waker is set; EventsUnavailable
-        when the stream ends."""
-        deadline = time.monotonic() + max(0.0, timeout)
-        while True:
-            if self.pending:
-                line = self.pending.pop(0)
-            elif self.waker is not None and self._ready is not None:
-                try:
-                    line = self.lines.get_nowait()
-                except queue.Empty:
-                    left = deadline - time.monotonic()
-                    if left <= 0:
-                        return None
-                    ready = select.select([self._ready[0], self.waker.fileno()], [], [], left)[0]
-                    if self.waker.fileno() in ready:
-                        self.waker.clear()
-                        return None  # woken: the follower looks at what woke it
-                    if not ready:
-                        return None
-                    with contextlib.suppress(OSError):
-                        os.read(self._ready[0], 65536)
-                    continue
-            else:
-                try:
-                    line = self.lines.get(timeout=max(0.0, deadline - time.monotonic()))
-                except queue.Empty:
-                    return None
-            if line is None:
-                raise EventsUnavailable("rex events ended (the server went away?)")
-            event = self.normalize(line)
-            if event is not None and not stale(event):
-                return event
-            if time.monotonic() >= deadline and not self.pending and self.lines.empty():
-                return None
-
-    def normalize(self, line: str) -> Event | None:
-        """One line of the stream as an event about the followed blocks, else None (module docstring).
-
-        A destroyed session is the close of every block in it (Rex sends no block_closed for a session kept
-        for undo): it names every followed block, each looked at again (`destroyed` names the session)."""
-        try:
-            message = json.loads(line)
-            if isinstance(message, dict) and message.get("type") == "session_destroyed":
-                session = (message.get("payload") or {}).get("session_id")
-                return Event("changed", set(self.blocks), destroyed=str(session or ""))
-            event = message["payload"]["event"]
-            kind, payload = event.get("type"), event.get("payload") or {}
-        except (ValueError, KeyError, TypeError, AttributeError):
-            return None
-        block = payload.get("block_id") if isinstance(payload, dict) else None
-        if not isinstance(block, str) or block not in self.blocks:
-            return None
-        if kind == "block_closed":
-            return Event("changed", {block}, closed=True)
-        if kind != "block_event":
-            return None
-        name, data = payload.get("name"), payload.get("payload")
-        data = data if isinstance(data, dict) else {}
-        if name == "program_status_changed":
-            record = data.get("record")
-            if data.get("id") or (isinstance(record, dict) and record.get("id")):
-                return None  # a child record: a background task or a wait, never the harness's state
-            if isinstance(record, dict):
-                state, note = mapped(record)
-                if state:
-                    return Event("state", {block}, state=state, note=note,
-                                 updated_at=parse_stamp(record.get("updated_at")))
-            return Event("changed", {block})
-        if name == "program_status_removed":
-            ids = data.get("ids")
-            if isinstance(ids, list) and ids and all(isinstance(item, str) and item for item in ids):
-                return None  # only child records went: the root record stands
-            return Event("changed", {block})  # the root (""), no ids or an unknown shape: look
-        if name in ("process_changed", "child_exited"):
-            return Event("changed", {block})
-        return None
+            rex = binary or rex_bin()
+        except LaneError as error:
+            raise provider_error(f"rex events: {error}", EVENTS_UNAVAILABLE) from None
+        super().__init__(blocks, rex, provider_error, route=tuple(host_route()), running=CURRENT,
+                         probe=lambda: rex_run("whoami", "--json", timeout=10, binary=binary))
 
 
-class RexBackend:
-    name = "rex"
-    label = "Rex"
+class LaneClient(client.Client):
+    """The Rex provider's client on the lane's transport (rex_run): the lane's route (`-S HOST` for a lane on a Rex
+    host), ctx.CURRENT, the lane's bound and its errors (RexError, with rex's status), for the provider primitives
+    RexBackend inherits from RexProvider."""
+
+    def run(self, *args: str, timeout: float = client.DEFAULT_TIMEOUT_S, keep_scope: bool = False,
+            route: Iterable[str] = ()) -> str:
+        return rex_run(*args, timeout=timeout, keep_scope=keep_scope, extra=tuple(route))
+
+
+class RexBackend(RexProvider):
+    """The lane engine's Rex provider (mux_provider.LaneProvider): RexProvider's primitives on the lane's transport
+    (LaneClient), and a lane's agent as this module's docstring describes it."""
+
     unresponsive = "rex_unresponsive"
     restores_identity = False  # the block ID is the identity: `send` needs no look before its own
-    capabilities = mux_shared.CAPABILITIES["rex"]  # docs/mux.md, Capability differences
+
+    def __init__(self) -> None:
+        super().__init__("lane", provider_error)
+        self.client = LaneClient(self.client.names, self.client.missing, self._raise)
+
+    def binary(self) -> str:
+        return rex_bin()
 
     # identity ---------------------------------------------------------------------------------------
 
@@ -568,14 +327,11 @@ class RexBackend:
         return {"pane_id": row.get("block_id") or block, "tab_id": row.get("window_id"),
                 "workspace_id": info.get("session_id"), "label": row.get("label")}
 
-    def own_pane_env(self) -> str | None:
-        return os.environ.get("REX_BLOCK") or None
-
-    def resolve_workspace(self, value: str) -> str:
+    def resolve_workspace(self, target: str) -> str:
         """`--workspace`: the ID of the Rex session with that ID or label (on the Rex host, if any): a label kept as
         the lane's workspace_id would fail every later call that needs a session ID."""
         rows = rex_json("ls", "--json").get("sessions") or []
-        return pick_workspace(rows, value, "session_id", "Rex session", "rex ls")
+        return pick_workspace(rows, target, "session_id", "Rex session", "rex ls")
 
     def panes(self, local: bool = False) -> list[dict]:
         """Every block of every session (a lane's block may be moved to another session); `local`: this
@@ -864,10 +620,11 @@ class RexBackend:
             text = "\n".join(text.splitlines()[-lines:]) + "\n"
         return text, None
 
-    def send_keys(self, target: str, *keys: str) -> None:
-        block, _ = self.block_of(target)
+    def send_keys(self, pane: str, *keys: str) -> None:
+        """Press `keys` in the lane's block (`pane`: a block ID, or the lane's name)."""
+        block, _ = self.block_of(pane)
         if not block:
-            raise LaneError(f"rex send-key failed (agent_not_found): no Rex block recorded for {target}")
+            raise LaneError(f"rex send-key failed (agent_not_found): no Rex block recorded for {pane}")
         for key in keys:  # one key per call: rex send-key takes a single key
             rex_run("send-key", "-b", block, key)
 
@@ -1045,7 +802,8 @@ class RexBackend:
             if stream is not None:
                 stream.close()
 
-    def close_pane(self, pane: str) -> None:
+    def close_lane(self, pane: str) -> None:
+        """Close the lane's block, verified gone; "(pane_not_found)" for one already gone."""
         try:
             rex_json("block", "inspect", pane, "--json")
         except RexError as error:
@@ -1061,7 +819,7 @@ class RexBackend:
             raise
         raise LaneError(f"rex block close {pane}: the block is still open")
 
-    def notify(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
+    def notice(self, title: str, body: str, *, sound: bool = True, timeout: float | None = None) -> str | None:
         """Rex has no notification call: the notice is an OSC 9 notification on the caller's terminal (its Rex
         block, mux_shared.terminal_notice), and a line on stderr. None when a terminal took it, else why not (the
         stderr line is all there is; the retired lane guard's spool is gone)."""
@@ -1080,8 +838,9 @@ class RexBackend:
 
     def check_events(self) -> None:
         if (reason := self.events_unavailable()) is not None:
-            raise EventsUnavailable(reason)
+            raise provider_error(reason, EVENTS_UNAVAILABLE)
 
-    def subscribe(self, panes: list[str]) -> RexStream:
+    def events(self, panes: list[str]) -> RexStream:
+        """The lane's `rex events` stream (RexStream: on its route, its failures EventsUnavailable)."""
         return RexStream(panes)
 

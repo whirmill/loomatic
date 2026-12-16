@@ -111,7 +111,7 @@ class FakeClockWatchWindowTests(unittest.TestCase):
             mock.patch.object(ctx, "REPLACED_MARKERS", []),
             mock.patch.object(backend_rex, "rex_json", side_effect=self.answer),
             mock.patch.object(backend_rex, "rex_run", return_value=""),
-            mock.patch.object(backend_rex.RexBackend, "subscribe", autospec=True, side_effect=self.subscribe),
+            mock.patch.object(backend_rex.RexBackend, "events", autospec=True, side_effect=self.subscribe),
             mock.patch.object(watching, "own_group", return_value=None),
             mock.patch.object(watching, "async_list", return_value=False),
         ]
