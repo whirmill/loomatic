@@ -1738,8 +1738,8 @@ class RetiredDependencyNameTests(unittest.TestCase):
             self.assertIn("'playwright-cli' is no longer a dependency: the package lists install it with the component "
                           "browser-debug", plan.selection.deprecations[3])
 
-    def test_the_owners_overlay_selection_still_loads(self) -> None:
-        # The selection the owner's overlay names today (#171): components and former dependency names, full among them.
+    def test_a_full_overlay_selection_with_retired_names_still_loads(self) -> None:
+        # A full overlay selection (#171): many components and former dependency names, full among them.
         manifest = load_manifest(INSTALLER / "manifest.toml")
         components = ["herdr-app", "colab-llm", "vast-llm", "azure-llm", "discord", "kubernetes-azure", "posting",
                       "lazydocker", "harlequin", "browser-debug", "semgrep", "nvim", "ssh"]
