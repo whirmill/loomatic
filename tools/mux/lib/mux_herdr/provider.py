@@ -19,11 +19,16 @@ import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
-                          pick_workspace)
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
+                          Wakeup, pick_workspace)
+
+try:
+    import herdr_events
+except Exception:  # a broken copy must not break its callers: no event stream (they poll)
+    herdr_events = None  # type: ignore[assignment]
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 NOTIFY_MAX = 400  # characters of a notification's body
@@ -63,36 +68,62 @@ def herdr_hosts_of(data: Any) -> list[Host] | None:
     return hosts
 
 
-class HerdrStreamAdapter:
-    """The lane engine's Herdr event bus stream (mux_lane.backend_herdr.HerdrStream, over the server's socket) as a
-    provider EventStream; the stream's failures are the provider's error."""
+EXITS = ("pane_exited", "pane_closed", "pane_moved")
 
-    def __init__(self, panes: list[str], error: ErrorFactory) -> None:
-        from mux_lane.backend_herdr import HerdrStream
-        from mux_lane.errors import LaneError
-        from mux_lane.events import EventsUnavailable
 
+class HerdrStream:
+    """Herdr's event bus (herdr_events, over the server's socket `socket`) about some panes, as Events; `wake_on` lets
+    a Wakeup end a next() at once. Its failures (no herdr_events module, no socket, a refused or dropped subscription)
+    are `error(message, EVENTS_UNAVAILABLE)`."""
+
+    waker: Wakeup | None = None
+    error: ErrorFactory = ProviderError
+    prefix = "herdr events: "  # what its failures' messages start with (the lane engine's stream says it its own way)
+
+    def __init__(self, panes: list[str], socket: Path | None, error: ErrorFactory = ProviderError) -> None:
         self.error = error
-        self._failures: tuple[type[BaseException], ...] = (EventsUnavailable, LaneError, OSError)
+        if herdr_events is None:
+            raise error(f"{self.prefix}herdr_events is not available", EVENTS_UNAVAILABLE)
+        if socket is None:
+            raise error(f"{self.prefix}no Herdr socket for this session", EVENTS_UNAVAILABLE)
+        subscriptions = [{"type": "pane.agent_status_changed", "pane_id": pane} for pane in panes]
+        subscriptions += [{"type": "pane.exited"}, {"type": "pane.closed"}, {"type": "pane.moved"}]
         try:
-            self._stream = HerdrStream(panes)
-        except self._failures as failure:
-            raise error(f"herdr events: {failure}", None) from None
+            self._events = herdr_events.Subscription(subscriptions, socket)
+        except (herdr_events.EventsUnavailable, OSError) as failure:
+            raise error(f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
 
-    def __enter__(self) -> HerdrStreamAdapter:
+    def __enter__(self) -> Self:
         return self
 
+    def wake_on(self, waker: Wakeup) -> None:
+        """Let `waker` end a next() at once (with no event); not with a herdr_events copy that predates it
+        (the follower then keeps its short tick: following.Held.wakes)."""
+        if hasattr(self._events, "wake_on"):
+            self._events.wake_on(waker)
+            self.waker = waker
+
     def __exit__(self, *_: object) -> None:
-        self._stream.__exit__()
+        self._events.close()
 
     def next(self, timeout: float) -> Event | None:
+        assert herdr_events is not None  # __init__ refused without it
         try:
-            event = self._stream.next(timeout)
-        except self._failures as failure:
-            raise self.error(f"herdr events: {failure}", None) from None
+            event = self._events.next(timeout)
+        except (herdr_events.EventsUnavailable, OSError) as failure:
+            raise self.error(f"{self.prefix}{failure}", EVENTS_UNAVAILABLE) from None
         if event is None:
             return None
-        return Event(event.kind, set(event.panes), event.state)
+        name = str(event.get("event")).replace(".", "_")
+        data = event.get("data") or {}
+        pane = herdr_events.pane_of(event)
+        if name in EXITS:
+            # A move's event names the pane by its new ID (data.pane.pane_id) and the old one as
+            # data.previous_pane_id; within a workspace the ID stays, across workspaces it changes
+            # (herdr 0.9.5, live). Re-resolve the panes it names.
+            return Event("changed", cast("set[str]", {pane, data.get("previous_pane_id")} - {None}),
+                         moved=name == "pane_moved")
+        return Event("state", cast("set[str]", {pane} - {None}), state=data.get("agent_status"))
 
 
 class HerdrProvider:
@@ -325,7 +356,8 @@ class HerdrProvider:
         return str(state) if state else None
 
     def events(self, panes: list[str]) -> EventStream:
-        return HerdrStreamAdapter(panes, self.error)
+        """Herdr's event bus on the socket of the session this process runs in (HerdrStream)."""
+        return HerdrStream(panes, herdr_events.socket_path() if herdr_events is not None else None, self.error)
 
     # outputs ----------------------------------------------------------------------------------------------
 

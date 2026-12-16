@@ -39,6 +39,7 @@ SESSION = "session:01-test"
 OTHER_SESSION = "session:02-other"
 REX_CALLER = "block:00"
 HERDR_CALLER = "w1:p1"
+EVENTS_UNAVAILABLE = "events_unavailable"  # mux_provider.EVENTS_UNAVAILABLE: an event stream's failure code
 OSC7501 = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
 # The pane's program, one line (Herdr types it): says hello with its MARK, reports itself working (OSC 7501, a root
 # record), then sleeps.
@@ -488,6 +489,77 @@ def test_events_run_on_the_providers_own_cli_and_fail_as_its_error(harness: Harn
                 stream.next(5)
     finally:
         server.close()
+
+
+def test_an_event_streams_failure_carries_the_events_unavailable_code(harness: Harness,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening a stream that cannot be used and a stream that ends mid-wait both raise the provider's error with code
+    EVENTS_UNAVAILABLE (the lane engine's factory makes that its EventsUnavailable, and polls)."""
+    if harness.name == "rex":
+        monkeypatch.setenv("FAKE_REX_EVENTS_DIE_AFTER", "0.5")  # `rex events` ends mid-wait
+        with harness.provider.events([harness.caller]) as stream:
+            with pytest.raises(mux_provider.ProviderError, match="rex events ended") as ended:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    stream.next(1)
+        assert mux_provider.code_of(ended.value) == EVENTS_UNAVAILABLE
+        monkeypatch.setenv("FAKE_REX_NO_EVENTS", "1")
+        with pytest.raises(mux_provider.ProviderError) as refused:
+            harness.provider.events([harness.caller])
+        assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+        return
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(harness.base / "no-server.sock"))
+    with pytest.raises(mux_provider.ProviderError) as refused:
+        harness.provider.events([HERDR_CALLER])
+    assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+    path = harness.base / "h.sock"
+    server = EventServer(path)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(path))
+    try:
+        with harness.provider.events([HERDR_CALLER]) as stream:
+            deadline = time.monotonic() + 10
+            while not server.clients and time.monotonic() < deadline:
+                time.sleep(0.02)
+            server.close()
+            with pytest.raises(mux_provider.ProviderError) as ended:
+                stream.next(5)
+        assert mux_provider.code_of(ended.value) == EVENTS_UNAVAILABLE
+    finally:
+        server.close()
+
+
+def test_herdr_events_without_the_event_module_are_the_providers_error(monkeypatch: pytest.MonkeyPatch,
+                                                                      tmp_path: Path) -> None:
+    """A Herdr provider whose herdr_events failed to import has no event stream: its error (EVENTS_UNAVAILABLE),
+    never an AttributeError on the missing module."""
+    import mux_herdr.provider as herdr_provider
+    import mux_lane.backend_herdr as lane_herdr
+
+    monkeypatch.setattr(herdr_provider, "herdr_events", None, raising=False)
+    monkeypatch.setattr(lane_herdr, "EVENTS", None)  # the lane engine's own view of the module: missing too
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "h.sock"))
+    with pytest.raises(mux_provider.ProviderError, match="herdr events: herdr_events is not available") as refused:
+        mux_provider.provider("herdr", "mux-job").events(["w1:p1"])
+    assert mux_provider.code_of(refused.value) == EVENTS_UNAVAILABLE
+
+
+def test_rex_agent_state_is_the_latest_root_record_whatever_its_stamps_form() -> None:
+    """Several root program status records: the latest by its time, whatever its fraction width or offset; an
+    unreadable stamp sorts below every readable one; a child record never counts."""
+    import mux_rex.provider as rex_provider
+
+    records = [
+        {"state": "idle", "updated_at": "2026-12-16T09:00:00.123456789Z"},  # nanoseconds, UTC
+        {"state": "working", "updated_at": "2026-12-16T10:00:00.5+01:00"},  # 09:00:00.5 UTC: the latest
+        {"state": "blocked", "updated_at": "2026-12-16T08:59:59.999Z"},
+        {"state": "done", "updated_at": "not a time"},
+        {"state": "error", "updated_at": "2026-12-16T09:30:00Z", "id": "child"},  # a child record
+    ]
+    assert rex_provider.root_status({"records": records}) == records[1]
+    assert rex_provider.root_status({"records": [records[3], records[2]]}) == records[2]
+    assert rex_provider.root_status({"records": [records[3]]}) == records[3]
+    assert rex_provider.root_status({"records": [records[4]]}) is None
+    assert sorted(records[:4], key=rex_provider.stamp_key) == [records[3], records[2], records[0], records[1]]
 
 
 # outputs ------------------------------------------------------------------------------------------------------

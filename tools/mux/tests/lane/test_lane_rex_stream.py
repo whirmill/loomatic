@@ -886,14 +886,15 @@ class WakerRexStreamTest(unittest.TestCase):
             def start(self) -> None:
                 deferred.append(self)
         proc = mock.Mock(poll=mock.Mock(return_value=0), stdout=io.StringIO(""))
-        with mock.patch.object(self.rex.os, "pipe", side_effect=pipe), \
-                mock.patch.object(self.rex.os, "close", side_effect=close), \
-                mock.patch.object(self.rex.threading, "Thread", Thread), \
-                mock.patch.object(self.rex.subprocess, "Popen", return_value=proc), \
+        stream = self.rex.rex_provider  # the stream itself is the Rex provider's (mux_rex.provider.RexStream)
+        with mock.patch.object(stream.os, "pipe", side_effect=pipe), \
+                mock.patch.object(stream.os, "close", side_effect=close), \
+                mock.patch.object(stream.threading, "Thread", Thread), \
+                mock.patch.object(stream.subprocess, "Popen", return_value=proc), \
                 mock.patch.object(self.rex, "rex_bin", return_value="/usr/bin/true"), \
                 mock.patch.object(self.rex, "rex_run", return_value=""), \
-                mock.patch.object(self.rex, "STREAM_READY_S", 0.05), \
-                mock.patch.object(self.rex, "STREAM_REPROBE_S", 0.01):
+                mock.patch.object(stream, "STREAM_READY_S", 0.05), \
+                mock.patch.object(stream, "STREAM_REPROBE_S", 0.01):
             with self.assertRaises(self.events.EventsUnavailable):
                 self.rex.RexStream(["block:01-lane"])
             self.assertEqual(len(pipes), 1)

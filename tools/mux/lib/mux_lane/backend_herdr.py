@@ -16,17 +16,17 @@ import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
-from typing import cast
 
 import herdr_shared
 import mux_shared
+from mux_herdr import provider as herdr_provider
 
 from . import ctx
-from .backend import Event, pick_workspace
+from .backend import pick_workspace
 from .config import CALL_S, LANE_NAME, START_READY_S, SUBMIT_MS
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError
-from .events import EVENTS, EventsUnavailable
+from .events import EVENTS, EventsUnavailable, provider_error
 from .state import lane_record, log, state_path
 
 # The lane marker and its allow list: a new tab's shell gets the first when it is created, the lane's export sets
@@ -34,7 +34,6 @@ from .state import lane_record, log, state_path
 LANE_MARK_KEYS = ("LOOMATIC_LANE",)
 
 _PINNED_ROUTE: ContextVar[tuple[str, str | None] | None] = ContextVar("pinned_herdr_route", default=None)
-EXITS = ("pane_exited", "pane_closed", "pane_moved")
 
 
 def herdr_session(value: object) -> str:
@@ -223,47 +222,15 @@ def until_args(until: tuple[str, ...] | None) -> list[str]:
     return [arg for state in until or () for arg in ("--until", state)]
 
 
-class HerdrStream:
-    """Herdr's event bus (herdr_events) for a follower, as normalized events; `wake_on` lets a Waker
-    (events.py) end a next() at once, as on RexStream."""
+class HerdrStream(herdr_provider.HerdrStream):
+    """The Herdr provider's event bus stream (mux_herdr.provider.HerdrStream) on the socket of the lane's Herdr
+    session (events_socket: the pinned session's, else this process's); its failures are EventsUnavailable."""
 
-    waker: object | None = None
+    error = staticmethod(provider_error)
+    prefix = ""  # the follower's log names the Herdr events already: "no Herdr events (<reason>)"
 
     def __init__(self, panes: list[str]) -> None:
-        subscriptions = [{"type": "pane.agent_status_changed", "pane_id": pane} for pane in panes]
-        subscriptions += [{"type": "pane.exited"}, {"type": "pane.closed"}, {"type": "pane.moved"}]
-        path = events_socket()
-        if path is None:
-            raise EVENTS.EventsUnavailable("no Herdr socket for this session")
-        self._events = EVENTS.Subscription(subscriptions, path)
-
-    def __enter__(self) -> HerdrStream:
-        return self
-
-    def wake_on(self, waker: object) -> None:
-        """Let `waker` end a next() at once (with no event); not with a herdr_events copy that predates it
-        (the follower then keeps its short tick: Held.wakes)."""
-        if hasattr(self._events, "wake_on"):
-            self._events.wake_on(waker)
-            self.waker = waker
-
-    def __exit__(self, *_: object) -> None:
-        self._events.close()
-
-    def next(self, timeout: float) -> Event | None:
-        event = self._events.next(timeout)
-        if event is None:
-            return None
-        name = str(event.get("event")).replace(".", "_")
-        data = event.get("data") or {}
-        pane = EVENTS.pane_of(event)
-        if name in EXITS:
-            # A move's event names the pane by its new ID (data.pane.pane_id) and the old one as
-            # data.previous_pane_id; within a workspace the ID stays, across workspaces it changes
-            # (herdr 0.9.5, live). Re-resolve the lanes it names.
-            return Event("changed", cast("set[str]", {pane, data.get("previous_pane_id")} - {None}),
-                         moved=name == "pane_moved")
-        return Event("state", cast("set[str]", {pane} - {None}), state=data.get("agent_status"))
+        super().__init__(panes, events_socket(), provider_error)
 
 
 class HerdrBackend:

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mux_provider import ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, pick_workspace
+from mux_provider import ErrorFactory, Event, Host, HostListing, Ids, Pane, ProviderError, Wakeup, pick_workspace
 from mux_shared import Capability
 
 
@@ -37,8 +37,19 @@ class FakePane:
 
 
 class FakeStream:
+    """The provider's `pending` events about its panes, in order; a set Wakeup (wake_on) ends a next() at once."""
+
+    waker: Wakeup | None = None
+
     def __init__(self, provider: FakeProvider, panes: list[str]) -> None:
         self.provider, self.panes = provider, set(panes)
+
+    def wake_on(self, waker: Wakeup) -> None:
+        self.waker = waker
+
+    def follow(self, panes: list[str]) -> bool:
+        self.panes = set(panes)
+        return True
 
     def __enter__(self) -> FakeStream:
         return self
@@ -194,7 +205,7 @@ class FakeProvider:
         self.prepared += 1
 
     # machines
-    def list_hosts(self, timeout: float = 30.0) -> HostListing:
+    def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
         return HostListing("fake", "fake hosts", "listed", None, tuple(self.hosts))
 
     # presentation

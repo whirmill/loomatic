@@ -11,7 +11,8 @@ chosen, `lane` has none (there is no built-in one): such a call exits 2 with no_
 with the machine route); None means the launcher's (`ctx.LAUNCHER_BACKEND`).
 
 LaneBackend is the one interface both backends implement (HerdrBackend in backend_herdr.py, RexBackend in
-backend_rex.py), and EventStream the one their `subscribe` returns: named() is typed with it, so
+backend_rex.py), and the provider interface's EventStream (mux_provider: its Event, the streams in the providers,
+RexStream and HerdrStream) the one their `subscribe` returns: named() is typed with it, so
 scripts/check_lane_types.py (basedpyright) fails when either backend drifts from it. A backend's `capabilities`
 are mux_shared.CAPABILITIES[name] (docs/mux.md, Capability differences). Everything the engine asks of a lane's
 multiplexer goes through these members; a backend's own extras (Rex's block_of, rex_host, host_session) are
@@ -22,19 +23,15 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import Iterator
-from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self
+from typing import Protocol
 
 import mux_shared
+from mux_provider import Event, EventStream  # noqa: F401  (the provider interface's, re-exported for the engine)
 from mux_shared import Capability
 
 from . import ctx
 from .errors import LaneError
-
-if TYPE_CHECKING:
-    from .events import Waker
 
 NAMES = mux_shared.BACKEND_NAMES
 # Each backend's `label`, readable without importing the backend's module (`lane --help` names it).
@@ -62,42 +59,6 @@ def pick_workspace(rows: list, value: str, key: str, what: str, listing: str) ->
         ids = ", ".join(row[key] for row in matches[:5])
         raise LaneError(f"--workspace {value}: {len(matches)} {what}s{where} have that label ({ids}): pass the ID")
     return matches[0][key]
-
-
-@dataclass
-class Event:
-    """One normalized event about lane panes.
-
-    kind "state": the agent in `panes` reports `state` (`note`: a harness error or dialog text);
-    kind "changed": the panes exited, closed or moved (`moved`: a Herdr pane move; `closed`: a Rex block
-    closed; `destroyed`: the Rex session destroyed, whose blocks may be among `panes` with no `block_closed`
-    of their own), so a follower asks again where and in what state each lane's agent is.
-    `updated_at`: when the harness made the report (Rex's record time, timezone-aware; None on Herdr).
-    """
-    kind: str
-    panes: set[str] = field(default_factory=set)
-    state: str | None = None
-    note: str | None = None
-    moved: bool = False
-    closed: bool = False
-    updated_at: datetime | None = None
-    destroyed: str | None = None
-
-
-class EventStream(Protocol):
-    """A backend's stream of normalized events about lane panes (HerdrStream, RexStream), a context manager.
-
-    next() waits up to `timeout` seconds for one Event (None: none came, or a Waker set by wake_on ended the wait).
-    A stream may also have `follow(panes) -> bool` (Rex: follow other panes on the same stream) and a `waker`
-    attribute once wake_on took effect; the follower (following.Held) reads both with getattr."""
-
-    def __enter__(self) -> Self: ...
-
-    def __exit__(self, *_: object) -> None: ...
-
-    def next(self, timeout: float) -> Event | None: ...
-
-    def wake_on(self, waker: Waker) -> None: ...
 
 
 class LaneBackend(Protocol):

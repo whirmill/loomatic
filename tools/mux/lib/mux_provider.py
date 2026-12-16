@@ -29,6 +29,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, Self
 
@@ -68,28 +69,55 @@ class Pane:
     workspace_id: str | None = None
 
 
+EVENTS_UNAVAILABLE = "events_unavailable"  # the code of an event stream's failure: it cannot be used, or it ended
+
+
 @dataclass
 class Event:
-    """One event about some panes: kind "state" (the agent in `panes` reports `state`) or "changed" (the panes
-    exited, closed or moved: ask again where they are)."""
+    """One event about some panes.
+
+    kind "state": the agent in `panes` reports `state` (`note`: a harness error or dialog text, where the provider
+    reports one: Rex); kind "changed": the panes exited, closed or moved (`moved`: a Herdr pane move; `closed`: a Rex
+    block closed; `destroyed`: the Rex session destroyed, whose blocks may be among `panes` with no `block_closed` of
+    their own), so the caller asks again where and in what state each pane's agent is. `updated_at`: when the
+    harness made the report (Rex's record time, timezone-aware; None on Herdr)."""
 
     kind: str
     panes: set[str] = field(default_factory=set)
     state: str | None = None
+    note: str | None = None
+    moved: bool = False
+    closed: bool = False
+    updated_at: datetime | None = None
+    destroyed: str | None = None
+
+
+class Wakeup(Protocol):
+    """What wakes a caller blocked on an event stream (mux_lane.events.Waker, a self-pipe): readable once set."""
+
+    def fileno(self) -> int: ...
+
+    def clear(self) -> None: ...
 
 
 class EventStream(Protocol):
-    """A provider's event stream about some panes, a context manager (leaving it ends the stream).
+    """A provider's event stream about some panes (RexStream, HerdrStream, the tests' FakeStream), a context manager
+    (leaving it ends the stream).
 
     next(timeout) waits up to `timeout` seconds for one event about the panes and returns it, None when none came in
-    time; it raises the provider's error when the stream ended or failed (the caller then asks again, or polls).
-    Opening the stream (Provider.events) raises the provider's error when it cannot be used here."""
+    time or a Wakeup given to wake_on was set; it raises the provider's error with code EVENTS_UNAVAILABLE when the
+    stream ended or failed (the caller then asks again, or polls). Opening the stream (Provider.events) raises the same
+    when it cannot be used here. wake_on(wakeup) lets `wakeup` end a next() at once; a stream that cannot (a Herdr
+    event module that predates it) leaves next() to its timeout, and has no `waker` attribute set. A stream may also
+    have `follow(panes) -> bool` (Rex: be about other panes on the same stream)."""
 
     def __enter__(self) -> Self: ...
 
     def __exit__(self, *_: object) -> None: ...
 
     def next(self, timeout: float) -> Event | None: ...
+
+    def wake_on(self, waker: Wakeup) -> None: ...
 
 
 class Provider(Protocol):
@@ -191,7 +219,8 @@ class Provider(Protocol):
         ...
 
     def events(self, panes: list[str]) -> EventStream:
-        """The event stream about `panes` (EventStream); the provider's error when it cannot be used here."""
+        """The event stream about `panes` (EventStream); the provider's error with code EVENTS_UNAVAILABLE when it
+        cannot be used here."""
         ...
 
     # outputs
