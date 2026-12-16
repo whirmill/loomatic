@@ -300,9 +300,18 @@ pay-per-use and refused. `start` takes the fallback only when the primary's logi
 "not logged in" answer (never a missing CLI, a timeout, a crash or a network error), when an unexpired quota
 marker names the primary, or when you pass `--fallback`; a fallback with its own unexpired marker is skipped
 too, and the start stops. Quota markers come only from the very error that failed a lane, matched against that
-harness's own quota texts (verified on a real sample each): Pi's structured error, which Rex receives as the
-program status, or the harness's error line at the bottom of its screen (`config.ERROR_LINE`: agy's `⚠`, Codex's
-`■`, Claude's usage-limit banner), never the lane's own words; or from `lane quota mark` by hand. A marker holds
+harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
+line at the bottom of its screen (`config.ERROR_LINE`), which must start with the harness's glyph (agy's `⚠`,
+Codex's `■`, Claude's `⎿`), so never the lane's prose or the indented lines of its tools' output; or from
+`lane quota mark` by hand. How each text was verified is written beside it in `quota.DETECTORS`: agy's banner,
+OpenRouter's 402 and Pi's Google AI Ultra allowance on a captured live sample, Pi's other texts from its installed
+source, Codex's and Claude's only from the strings in their installed binaries (no live screen of theirs was
+captured, so the glyph before them is the one `ERROR_LINE` already anchors their errors to). One known residual,
+which you accepted: Claude Code shows a tool result's first line after the same `⎿` as its banner, so a tool whose
+first output line is exactly Claude's usage-limit text, on the last lines of a settled screen, sets a marker. Its
+bound: that screen already makes the lane FAILED without any marker, and the marker only moves the next
+`lane start --role` on that route to the fallback you declared, with a `FALLBACK:` line naming it; the remedy is
+`lane quota clear claude`. A test names it as the known residual, so a change to it is a deliberate one. A marker holds
 until the reset time the message gives (at most 35 days), else for its class: a usage window 5 h, a monthly
 allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
 `lane quota` shows each marker's source and the exact line. (Until issue #221 markers never came from the screen;
@@ -349,8 +358,9 @@ rent GPUs. They are not default components and spend money only when you start t
   markers only from `lane wait` and `lane watch`, on a quota error of the failed lane's own harness
   (`quota.DETECTORS`: Pi's structured error on Rex, the screen error line that failed the lane).
   `tools/mux/tests/lane/test_lane_fallback.py` covers the table's refusals, the logged-out answers, the markers
-  and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its real sample,
-  the holds per class, `lane quota mark`'s flags, the skipped fallback and a FAILED lane's close without `--force`.
+  and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
+  Claude lane's prose and tool output setting none (and the known residual), the holds per class,
+  `lane quota mark`'s flags, the skipped fallback and a FAILED lane's wait and close on Herdr and Rex.
 - [Routing](orchestration-routing.md#provider-or-model-failure-stop-and-ask): the stop-and-ask procedure for
   every failure the declared fallback does not cover.
 - The bootstrap and the test gate never log in, buy usage or run paid prompts or model inference

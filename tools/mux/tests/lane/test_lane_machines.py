@@ -1625,7 +1625,7 @@ class MachineLaneTests(unittest.TestCase):
         self.assertIn("Herdr lane fix-x settled: idle.", out.stdout)
         watch = next(line for line in self.lines() if "lane remote watch" in line)
         self.assertNotIn("--file", watch)
-        self.assertIn("box2: herdr agent wait fix-x --timeout 30000", self.lines())  # no event bus in the fake
+        self.assertIn("box2: herdr agent wait fix-x --until idle --until done --until blocked --until unknown --timeout 30000", self.lines())  # no event bus in the fake
 
     def test_a_herdr_mirror_is_never_released_as_a_rex_one(self) -> None:
         # The peer also keeps Rex mirrors (tools/mux/tests/lane/test_lane_rex.py): its version says so, and a Rex route never

@@ -475,7 +475,7 @@ class LaneEventTests(Base):
         self.assertEqual(process.returncode, 4, err)
         self.assertIn("Herdr lane lane-e: CHECKPOINT night lanes may be released (still working); "
                       "re-arm: lane wait lane-e.", out)
-        self.assertFalse([line for line in self.lines() if line.startswith("herdr agent wait lane-e --timeout")])
+        self.assertFalse([line for line in self.lines() if line.startswith("herdr agent wait lane-e --until idle --until done --until blocked --until unknown")])
 
     def test_without_a_result_file_the_settle_still_ends_the_wait(self) -> None:
         process = self.plain()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Quota markers' correctness (issue #221): each harness's detector on its real sample, the reset parsing, the hold
-per class, `lane quota`'s flags and listing, a declared fallback skipped on its own marker, and a FAILED lane that
-closes without --force on Herdr and Rex. Fakes only (the Herdr and Rex fakes of the other lane tests); no live
+"""Quota markers' correctness (issue #221): each harness's detector on its sample, a Claude lane's prose and tool
+output setting none (and the known residual), the reset parsing, the hold per class, `lane quota`'s flags and
+listing, a declared fallback skipped on its own marker, and a FAILED lane's wait and close on Herdr and Rex. Fakes only (the Herdr and Rex fakes of the other lane tests); no live
 multiplexer, harness, provider or user state is touched.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -26,15 +26,16 @@ from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune  # noqa
 from test_lane_fallback import FAKE_PI, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
-# The real texts, as the harnesses printed them on 2026-12-16 (agy, Pi) or as their installed binaries hold them
-# (Codex 0.177.1, with its typographic apostrophe; Claude Code 2.1.341), on the harness's own error line.
+# The real texts: agy's, OpenRouter's and Google AI Ultra's as captured live on 2026-12-16; Codex 0.177.1's (with its
+# typographic apostrophe) and Claude Code 2.1.341's only from the strings in their installed binaries, placed after
+# the glyph of the harness's own error line (ERROR_LINE's; not observed live on these banners).
 AGY = ("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. "
        "Resets in 34h46m5s.")
 OPENROUTER = ('Error: 402: {"message":"This request requires more credits, or fewer max_tokens. You requested up '
               'to 887258 tokens, but can only afford 883150. ...')
 ULTRA = "Error: 429 You've reached your monthly Google AI Ultra allowance in third-party apps. ..."
 CODEX = "■ You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits"
-CLAUDE = ("You've hit your limit", "You've hit your usage limit", "⎿ Usage limit reached")
+CLAUDE = ("⎿ You've hit your limit", "⎿ You've hit your usage limit", "⎿ Usage limit reached")
 # A lane's own reply about quota (test_lane_start.py's agy reply): never an error line, never a marker.
 REPLY = ("I checked the quota handling: the individual quota reached its limit in the",
          "Individual quota reached is the banner agy shows.", "The usage limit docs say 5 requests per second",
@@ -187,6 +188,49 @@ class QuotaDetectorTests(unittest.TestCase):
         self.assertEqual(q.on_failure("rev-k", "API Error: 529 Overloaded", "wait"), ("", {}))
         self.assertEqual(q.markers(), [])
 
+    def screen_failure(self, lane: str, lines: list[str]) -> tuple[str, dict]:
+        """A Claude lane on Herdr settled on this screen (collapsed as screen_lines reads it): what a wait does
+        with it, its harness error line first (engine.harness_error), then its marker (quota.on_failure)."""
+        self.record(lane, kind="claude", backend="herdr")
+        detail = lane_module("engine").harness_error([" ".join(line.split()) for line in lines if line.strip()])
+        self.assertIsNotNone(detail, lines)
+        assert detail is not None
+        return self.quota.on_failure(lane, detail, "wait")
+
+    def test_a_claude_lanes_prose_or_tool_output_sets_no_marker(self) -> None:
+        # Claude's banner texts without its glyph: the lane's own prose, an indented line of its tool's output, a
+        # test's printed line. ERROR_LINE still calls such a lane FAILED (its Claude texts take the glyph as
+        # optional), but none of them is Claude's quota banner, so no marker.
+        input_box = ["────────", "> ", "────────", "  ? for shortcuts"]
+        screens = {"prose": ["● The banner Claude Code shows reads:", "  You've hit your usage limit", *input_box],
+                   "tool output": ["● Bash(pytest -q tests/test_quota.py)", "  ⎿  collected 3 items",
+                                   "     You've hit your limit · resets 3pm", *input_box],
+                   "test output": ["  ⎿  FAILED test_banner", "     Usage limit reached", "● Done.", *input_box[:3]]}
+        for name, screen in screens.items():
+            with self.subTest(screen=name):
+                self.assertEqual(self.screen_failure(f"lane-{name.replace(' ', '-')}", screen), ("", {}))
+        self.assertEqual(self.quota.markers(), [])
+
+    def test_known_residual_a_claude_tool_results_first_line_after_its_glyph_sets_a_marker(self) -> None:
+        # The known residual (docs/principles.md §7, quota.py): Claude Code shows a tool result's first line after
+        # the same ⎿ as its banner, so a tool whose first output line is exactly the banner text, on the last lines
+        # of a settled screen, sets a marker. Accepted by the owner: the lane is FAILED by ERROR_LINE anyway, and a
+        # marker only moves the next --role start to its declared fallback, which says so; `lane quota clear`
+        # lifts it. A change that closes it updates this test, the principle and the comment together.
+        text, fields = self.screen_failure("lane-tool", ["● Bash(cat notes.txt)", "  ⎿  You've hit your usage limit",
+                                                         "● Done.", "────────", "> ", "────────"])
+        self.assertIn("QUOTA: claude reports Claude usage limit; marker set until", text)
+        self.assertEqual(fields["quota"]["key"], "claude")
+        self.assertEqual((self.quota.active("claude", None) or {}).get("line"), "⎿ You've hit your usage limit")
+
+    def test_a_marker_until_that_is_not_finite_is_no_marker(self) -> None:
+        q = self.quota
+        q.quota_dir().mkdir(parents=True, exist_ok=True)
+        for key, until in (("codex", "NaN"), ("claude", "Infinity"), ("agy", "-Infinity")):
+            q.marker_path(key).write_text(f'{{"key": "{key}", "until": {until}}}')
+        self.assertEqual(q.markers(), [])
+        self.assertIsNone(q.active("codex", None))
+
 
 class QuotaCommandTests(LifecycleTestCase):
     """`lane quota mark --hours|--until|--until-cleared`, and the fallback skipped on its own marker."""
@@ -220,6 +264,8 @@ class QuotaCommandTests(LifecycleTestCase):
                             (("mark", "codex", "--until", soon, "--until-cleared"), "not --until and --until-cleared"),
                             (("mark", "codex", "--until", "tomorrow"), "is no ISO time"),
                             (("mark", "codex", "--until", "2020-01-01T00:00"), "between 5 min and 35 days from now"),
+                            (("mark", "codex", "--until", in_utc(240)), "between 5 min and 35 days from now"),
+                            (("mark", "codex", "--until", in_offset(240, 1)), "between 5 min and 35 days from now"),
                             (("mark", "codex", "--until", datetime.fromtimestamp(time.time() + 36 * 86_400).isoformat()),
                              "between 5 min and 35 days from now"),
                             (("list", "--until-cleared"), "takes no key and no --hours, --until or --until-cleared"),
@@ -230,17 +276,30 @@ class QuotaCommandTests(LifecycleTestCase):
                 self.assertIn(words, refused.stderr)
         self.assertIn("claude: quota marker cleared", self.quota("clear", "claude").stdout)
 
+    def test_mark_until_a_time_with_an_offset_or_z(self) -> None:
+        # The same moment written with Z, with +01:00 and with -05:30 is that moment, wherever the machine is.
+        for until, at in ((in_utc(3 * 3600 + 120), 3 * 3600 + 120), (in_offset(7200, 1), 7200),
+                          (in_offset(400, -5.5), 400)):
+            with self.subTest(until=until):
+                marked = self.quota("mark", "codex", "--until", until, TZ="Pacific/Auckland")
+                self.assertEqual(marked.returncode, 0, marked.stderr)
+                [row] = json.loads(self.quota("list", "--json").stdout)
+                self.assertAlmostEqual(row["until"], time.time() + at, delta=5)
+        self.assertIn("marked out of quota until cleared: lane start --role on that route takes its declared "
+                      "fallback until it is cleared (lane quota clear codex)",
+                      self.quota("mark", "codex", "--until-cleared").stdout)
+
     def test_a_declared_fallback_with_its_own_marker_is_skipped_too(self) -> None:
         self.assertEqual(self.quota("mark", "review", "--hours", "1").returncode, 0)
-        self.assertEqual(self.quota("mark", "agy/gemini-4-neon-high", "--until-cleared").returncode, 0)
+        self.assertEqual(self.quota("mark", "agy/gemini-4-neon-high", "--hours", "2").returncode, 0)
         start = ("start", "rev-q", "--role", "review", "--cwd", str(self.cwd))
         refused = self.run_tool(*start, **self.table)
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("role review: the primary pi / google-ai-ultra/gemini-4-neon / high was skipped (quota marker "
                       "pi/google-ai-ultra/gemini-4-neon until", refused.stderr)
-        self.assertIn("and the fallback agy / gemini-4-neon-high is skipped too: quota marker agy/gemini-4-neon-high "
-                      "until cleared (lane quota clear agy/gemini-4-neon-high lifts it); nothing was started",
-                      refused.stderr)
+        self.assertRegex(refused.stderr, r"and the fallback agy / gemini-4-neon-high is skipped too: quota marker "
+                         r"agy/gemini-4-neon-high until \S+ \S+ \(in [12]h \d+m\) \(lane quota clear "
+                         r"agy/gemini-4-neon-high lifts it\); nothing was started")
         self.assertNotIn("FALLBACK", refused.stdout)
         self.assertNotIn("agy models", self.calls.read_text() if self.calls.exists() else "")
         self.assertEqual(self.calls_of("tab create"), [])
@@ -248,7 +307,7 @@ class QuotaCommandTests(LifecycleTestCase):
         # --fallback forces it anyway, and says so.
         forced = self.run_tool(*start, "--fallback", **self.table)
         self.assertEqual(forced.returncode, 0, forced.stderr)
-        self.assertIn("warning: quota marker agy/gemini-4-neon-high until cleared", forced.stdout)
+        self.assertIn("warning: quota marker agy/gemini-4-neon-high until ", forced.stdout)
         self.assertIn("names the fallback; starting it anyway (--fallback)", forced.stdout)
         # Cleared: the marked primary's fallback again.
         self.assertEqual(self.quota("clear", "agy/gemini-4-neon-high").returncode, 0)
@@ -269,6 +328,36 @@ class FailedCloseHerdrTests(LifecycleTestCase):
         self.assertIn("lane-f: pane w1:p2 closed and released", closed.stdout)
         self.assertNotIn("forced", (self.base / "xdg/lane/lane-f.events").read_text().splitlines()[-1])
 
+    def test_a_working_lane_with_an_error_line_on_screen_still_refuses_close(self) -> None:
+        # Only a lane Herdr cannot read (`unknown`) is settled by its error line; one that reports working is not.
+        started = self.run_tool("start", "lane-w", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="working")
+        self.assertEqual(started.returncode, 0, started.stderr)
+        refused = self.run_tool("close", "lane-w", FAKE_SCREEN="error")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("lane-w: still working", refused.stdout)
+        self.assertEqual(self.calls_of("pane close"), [])
+
+    def test_a_wait_without_a_file_fails_a_silent_lane_on_its_banner_and_sets_its_marker(self) -> None:
+        # Herdr/Rex parity: a working lane goes `unknown` on its quota banner during a wait without --until-file
+        # (no event bus here, so herdr agent wait, which never ends on `unknown`): FAILED, with its marker.
+        self.run_tool("start", "lane-q", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="working")
+        waited = self.run_tool("wait", "lane-q", "--timeout-min", "2", FAKE_SETTLES_TO="unknown",
+                               FAKE_SCREEN="banner", FAKE_BANNER=CODEX)
+        self.assertIn("settled on a harness error", waited.stdout, waited.stderr)
+        self.assertIn("QUOTA: codex reports Codex usage limit; marker set until", waited.stdout)
+        [path] = (self.base / "xdg/lane/.quota").glob("*.json")
+        self.assertEqual(json.loads(path.read_text()).get("line"), CODEX)
+
+    def test_close_wait_takes_a_silent_lane_settled_on_its_error_as_settled(self) -> None:
+        # Herdr/Rex parity: close --wait on a working lane that goes `unknown` on its error line closes it at once,
+        # without --force (Rex's look reads it idle).
+        self.run_tool("start", "lane-z", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="working")
+        closed = self.run_tool("close", "lane-z", "--wait", "--timeout-min", "0.05", FAKE_SETTLES_TO="unknown",
+                               FAKE_SCREEN="error")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIn("lane-z: pane w1:p2 closed and released", closed.stdout)
+        self.assertNotIn("(--force)", closed.stdout)
+
 
 class FailedCloseRexTests(LaneRexTestCase):
     """A Rex lane whose harness reports nothing and whose screen ends on its quota banner: the wait judges it
@@ -288,6 +377,16 @@ class FailedCloseRexTests(LaneRexTestCase):
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertNotIn("(--force)", closed.stdout)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
+
+
+def in_utc(seconds: float) -> str:
+    """`seconds` from now as an ISO time in UTC, written with Z."""
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def in_offset(seconds: float, hours: float) -> str:
+    """`seconds` from now as an ISO time at a UTC offset of `hours` (+01:00, -05:30)."""
+    return (datetime.now(timezone(timedelta(hours=hours))) + timedelta(seconds=seconds)).isoformat(timespec="seconds")
 
 
 NO_AUTO_PRUNE = no_auto_prune()

@@ -900,6 +900,9 @@ elif (group, verb) == ("agent", "wait"):
     if "working" in args:  # the resume phase sees it working
         out({"agent": {"agent_status": "working"}})
     elif "idle" not in args:  # a result-file poll: it never blocks
+        if os.environ.get("FAKE_SETTLES_TO") == "unknown" and pane["status"] == "working":
+            pane["status"] = "unknown"  # a silent harness: it stops, and a wait without `unknown` never ends
+            json.dump(state, open(state_file, "w"))
         if os.environ.get("FAKE_RECORD_HOOK") == "file-wait:replace" and not Path(os.environ["FAKE_RESULT_PATH"]).exists():
             mutate_record("file-wait")
             Path(os.environ["FAKE_RESULT_PATH"]).write_text("RESULT: done\\n")
@@ -918,8 +921,8 @@ elif (group, verb) == ("agent", "wait"):
         mutate_record("wait")
         if os.environ.get("FAKE_SETTLE") == "move":
             pane["pane_id"] = "w2:p4"
-        if pane["status"] == "working":
-            pane["status"] = "idle"
+        if pane["status"] == "working":  # FAKE_SETTLES_TO: the state it settles in (a silent harness: unknown)
+            pane["status"] = os.environ.get("FAKE_SETTLES_TO", "idle")
         out({"agent": {"agent_status": pane["status"]}})
 elif (group, verb) == ("agent", "read") and any("dialog" in p for p in state["panes"]):
     pane = next(p for p in state["panes"] if "dialog" in p)
@@ -970,6 +973,9 @@ elif (group, verb) == ("agent", "send-keys"):
     out({"type": "ok"})
 elif (group, verb) == ("agent", "read") and os.environ.get("FAKE_SCREEN") == "error":
     print("● Working on it\\n■ stream error: unexpected status 401 Unauthorized\\n› Ask Codex to do anything")
+elif (group, verb) == ("agent", "read") and os.environ.get("FAKE_SCREEN") == "banner":
+    # FAKE_BANNER: the lines at the bottom of the screen, above the input line.
+    print("● Working on it\\n" + os.environ["FAKE_BANNER"] + "\\n› Ask Codex to do anything")
 elif (group, verb) == ("agent", "read"):
     print("0.0%/1.0M (auto)" + " " * 200 + "(zai) glm-5.3-flash • high" if os.environ.get("FAKE_SCREEN") == "pi"
           else "  Opus 5.5 · Claude Max")

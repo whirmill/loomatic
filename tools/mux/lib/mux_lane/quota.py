@@ -11,8 +11,11 @@ harness (DETECTORS, `classify`). Two sources, never anything else:
 - structured: Pi's own error message, which Rex receives as the program status `error` (OSC 7501
   `state=error`, engine.Look.failure), for a Pi lane on Rex;
 - screen: the harness error line (config.ERROR_LINE) on one of the last ERROR_TAIL lines of its screen that made
-  the lane FAILED (engine.harness_error), matched against that harness's own banner, anchored to its glyph (agy's
-  `⚠`, Codex's `■`, Claude's `⎿`). The lane's own words never match ERROR_LINE, so never a marker.
+  the lane FAILED (engine.harness_error), matched against that harness's own banner, which must start with its
+  glyph (agy's `⚠`, Codex's `■`, Claude's `⎿`): the lane's prose and the indented lines of its tools' output carry
+  none, so never a marker. A known limit: Claude Code shows a tool result's first line after the same `⎿`, so a
+  tool whose first output line is exactly Claude's banner text, on the last lines of a settled screen, would
+  match.
 
 `status` never writes one; `lane quota mark` sets one by hand (Herdr's Pi reports no structured error).
 
@@ -68,12 +71,16 @@ def _row(kind: str, source: str, cls: str, label: str, pattern: str, flags: int 
     return Detector(kind, source, cls, label, re.compile(pattern, flags))
 
 
-# Each harness's own quota texts, first match wins; every text was checked on a real sample (named beside it).
-# Add a row for a new provider text, with its sample in tools/mux/tests/lane/test_lane_quota.py.
+# Each harness's own quota texts, first match wins. How each text was verified is named beside it: agy's banner,
+# OpenRouter's 402 and Pi's Google AI Ultra monthly allowance on a captured live sample, Pi's other texts from its
+# installed source, Codex's and Claude's only from the strings in their installed binaries (no live screen of
+# theirs was captured: the glyph before each is the one ERROR_LINE anchors that harness's errors to, not observed
+# on these banners). Add a row for a new provider text, with its sample
+# and how it was verified, in tools/mux/tests/lane/test_lane_quota.py.
 DETECTORS: tuple[Detector, ...] = (
-    # Pi 1.9.1's structured errors (pi-ai utils/retry.ts NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN,
+    # Pi 1.9.1's structured errors, from its installed source (pi-ai utils/retry.ts NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN,
     # api/google-interactions-errors.ts, api/openai-codex-responses.ts), on Rex only.
-    # "Error: 429 You've reached your monthly Google AI Ultra allowance in third-party apps. ..."
+    # Captured live: "Error: 429 You've reached your monthly Google AI Ultra allowance in third-party apps. ..."
     _row("pi", STRUCTURED, MONTHLY, "Google AI Ultra allowance",
          r"reached your monthly .*?(?:allowance|limit)|Monthly Google AI Ultra allowance reached"),
     _row("pi", STRUCTURED, WINDOW, "Google AI Ultra allowance", r"reached today's .*?(?:allowance|limit)"),
@@ -82,21 +89,21 @@ DETECTORS: tuple[Detector, ...] = (
     _row("pi", STRUCTURED, MONTHLY, "OpenCode usage limit", r"Monthly usage limit reached"),
     _row("pi", STRUCTURED, WINDOW, "OpenCode usage limit", r"GoUsageLimitError|FreeUsageLimitError"),
     _row("pi", STRUCTURED, WINDOW, "Z.ai plan usage limit (1308)", r'"code"\s*:\s*"?1308(?![0-9])', 0),
-    # OpenRouter's 402: 'Error: 402: {"message":"This request requires more credits, or fewer max_tokens. ...',
+    # OpenRouter's 402, captured live: 'Error: 402: {"message":"This request requires more credits, or fewer max_tokens. ...',
     # and its "Insufficient credits" text.
     _row("pi", STRUCTURED, CREDIT, "out of credits (402)",
          r"requires more credits|insufficient credits|^(?:Error:?\s*)?402\b|\b402 Payment Required\b"),
     _row("pi", STRUCTURED, WINDOW, "insufficient_quota", r"insufficient_quota"),
     _row("pi", STRUCTURED, WINDOW, "quota exceeded", r"quota exceeded"),
     # Screen banners, on the error line that failed the lane (anchored to the harness's glyph, as ERROR_LINE).
-    # agy: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ..."
-    _row("agy", SCREEN, WINDOW, "Antigravity individual quota", r"^⚠️?\s*Individual quota reached\b"),
-    # Claude Code 2.1.341's texts (in its binary): "You've hit your limit", "You've hit your usage limit",
-    # "Usage limit reached".
+    # agy, captured live: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ..."
+    _row("agy", SCREEN, WINDOW, "Antigravity individual quota", r"^⚠\ufe0f?\s*Individual quota reached\b"),
+    # Claude Code 2.1.341's texts, from the strings in its binary only: "You've hit your limit", "You've hit your
+    # usage limit", "Usage limit reached"; only after its glyph (⎿), never the lane's own prose or output lines.
     _row("claude", SCREEN, WINDOW, "Claude usage limit",
-         r"^(?:⎿\s*)?(?:You've hit your (?:usage )?limit|Usage limit reached)\b"),
-    # Codex 0.177.1's (in its binary, a typographic apostrophe): "You’ve hit your usage limit. Upgrade to ...",
-    # on its error line (■).
+         r"^⎿\s*(?:You've hit your (?:usage )?limit|Usage limit reached)\b"),
+    # Codex 0.177.1's, from the strings in its binary only (a typographic apostrophe): "You’ve hit your usage
+    # limit. Upgrade to ...", on its error line (■).
     _row("codex", SCREEN, WINDOW, "Codex usage limit", r"^■\s*You[’']ve hit your usage limit\b"),
 )
 # A per-minute or per-second limit is a throttle that passes in seconds, never hours of fallback.
@@ -182,7 +189,7 @@ def marker_path(key: str) -> Path:
 def valid_until(data: dict) -> bool:
     """A marker's `until`: a time, or None (held until cleared)."""
     until = data.get("until", False)
-    return until is None or (isinstance(until, (int, float)) and not isinstance(until, bool))
+    return until is None or (isinstance(until, (int, float)) and not isinstance(until, bool) and math.isfinite(until))
 
 
 def expired(data: dict, now: float) -> bool:
@@ -422,8 +429,9 @@ def quota_main(args: argparse.Namespace) -> int:
         now = time.time()
         until, how = mark_until(args, now)
         data = write_marker(kind, model, until, source="mark", how=how)
+        then = "until it is cleared" if data["until"] is None else "until then"
         print(f"{data['key']}: marked out of quota until {until_text(data['until'], now)}: {ctx.TOOL} start --role "
-              f"on that route takes its declared fallback until then ({ctx.TOOL} quota clear {data['key']})")
+              f"on that route takes its declared fallback {then} ({ctx.TOOL} quota clear {data['key']})")
         return 0
     if timed:
         raise LaneError("quota clear takes no --hours, --until or --until-cleared")
