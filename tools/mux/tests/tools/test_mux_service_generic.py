@@ -395,14 +395,16 @@ def test_a_failed_open_puts_the_previous_record_back_and_never_over_a_newer_one(
 
 
 def test_a_closed_hook_for_the_old_pane_during_a_launch_leaves_the_new_record(made, home) -> None:
+    """The new record is written before its pane opens: the old pane's closed hook, arriving meanwhile, finds a record
+    of another pane and neither marks it gone nor tells (the old record is not yet marked gone either)."""
     svc, fake = service(made, HOOK)
-    gone = {"cwd": "/srv", "command": ["old"], "token": "old1", "workspace_id": "ws1", "pane_id": "ws1:p50",
-            "gone_at": time.time() - 9}
-    svc.store.write_record("web", gone)
+    old = {"cwd": "/srv", "command": ["old"], "token": "old1", "workspace_id": "ws1", "pane_id": "ws1:p50"}
+    svc.store.write_record("web", old)
     fake.on_open = lambda label: svc.closed("ws1:p50")
     assert start(svc, home, "web") == 0
     record = svc.store.read_record("web")
     assert record["token"] != "old1" and "gone_at" not in record and record["pane_id"] in fake.panes
+    assert fake.notices == [] and fake.sidebar == []
 
 
 def test_the_lane_a_service_runs_for(made, home, monkeypatch) -> None:
