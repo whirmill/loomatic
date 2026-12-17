@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -16,7 +15,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import engram_config
 import pi_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError, RunResult
@@ -586,7 +584,7 @@ class PiBootstrapTests(unittest.TestCase):
         self.assertEqual(json.dumps(current, sort_keys=True), before)
         self.assertEqual(merge_settings(result, BASELINE), result)
 
-    def test_local_packages_sync_only_owned_files_and_launcher_uses_local_cli(self) -> None:
+    def test_local_packages_sync_only_owned_thin_extension_files(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             repo, home = Path(raw).resolve() / "repo", Path(raw).resolve() / "home"
             shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
@@ -598,27 +596,15 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
             package = repo / "pi-packages/pi-engram-memory"
             for name in ("node_modules/fake/index.js", "cli/__pycache__/fake.pyc", ".npmrc", "repositories.json"):
-                # cli/ is assembled from tools/engram/lib (#174): its unlisted checkout content lives there.
-                path = (repo / "tools/engram/lib" / name.removeprefix("cli/")) if name.startswith("cli/") else package / name
+                path = package / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("not a managed source")
             self.install(self.app(home, repo=repo))
             target = home / ".pi/agent/packages/pi-engram-memory"
             self.assertEqual({str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()},
-                             {"package.json", "README.md", "cli/engram_memory.py", "extensions/engram.ts", "skills/engram-memory/SKILL.md",
-                              *(f"cli/engram_app/{name}" for name in engram_config.APP_MODULES)})
-            # A stale registry CLI must never be selected by the launcher.
-            stale = home / ".pi/agent/npm/node_modules/@whirmill/pi-engram-memory/cli/engram_memory.py"
-            stale.parent.mkdir(parents=True)
-            stale.write_text('raise RuntimeError("stale registry CLI selected")\n')
-            # HOME is the install's: the launcher runs on the interpreter that install recorded there.
-            env = {**os.environ, "HOME": str(home), "PI_CODING_AGENT_DIR": str(home / ".pi/agent"),
-                   "PI_ENGRAM_HOME": str(home / "memory-data")}
-            result = subprocess.run([str(home / ".local/bin/pi-memory"), "status"],
-                                    cwd=home, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(json.loads(result.stdout)["enabled"])
-            self.assertFalse((home / "memory-data").exists())
+                             {"package.json", "README.md", "extensions/engram.ts"})
+            self.assertFalse((target / "cli").exists(), "Pi must not assemble a second agent-memory CLI")
+            self.assertFalse((target / "skills").exists(), "the global Pi skill has one owner")
             # Source edits replace managed runtime files, with conflict backups;
             # private registry caches and memory/activation files are not managed.
             storage = home / ".local/share/pi-engram-memory"
@@ -627,15 +613,14 @@ class PiBootstrapTests(unittest.TestCase):
                 path = storage / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"opaque-user-state")
-            cli = target / "cli/engram_memory.py"
-            cli.write_text("local runtime edit")
+            extension = target / "extensions/engram.ts"
+            extension.write_text("local runtime edit")
             app = self.app(home, repo=repo)
             self.install(app)
-            self.assertEqual(cli.read_bytes(), (repo / "tools/engram/lib/engram_memory.py").read_bytes())
-            backups = list(app.backup_dir.glob(".pi/agent/packages/pi-engram-memory/cli/engram_memory.py*"))
+            self.assertEqual(extension.read_bytes(), (repo / "pi-packages/pi-engram-memory/extensions/engram.ts").read_bytes())
+            backups = list(app.backup_dir.glob(".pi/agent/packages/pi-engram-memory/extensions/engram.ts*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(), "local runtime edit")
-            self.assertIn("stale registry CLI selected", stale.read_text())
             for path in storage.rglob("*"):
                 if path.is_file():
                     self.assertEqual(path.read_bytes(), b"opaque-user-state")
@@ -707,12 +692,12 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw) / "home"
             outside = Path(raw) / "foreign-cli.py"
             outside.write_text("private local source")
-            cli = home / ".pi/agent/packages/pi-engram-memory/cli/engram_memory.py"
-            cli.parent.mkdir(parents=True)
-            cli.symlink_to(outside)
+            extension = home / ".pi/agent/packages/pi-engram-memory/extensions/engram.ts"
+            extension.parent.mkdir(parents=True)
+            extension.symlink_to(outside)
             with self.assertRaises(BootstrapError):
                 self.install(self.app(home))
-            self.assertTrue(cli.is_symlink())
+            self.assertTrue(extension.is_symlink())
             self.assertEqual(outside.read_text(), "private local source")
             self.assertFalse((home / ".pi/agent/settings.json").exists())
 
