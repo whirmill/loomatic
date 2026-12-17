@@ -26,7 +26,7 @@ every command on it goes there.
   makes it; add `--base origin/develop` where the repository's PRs target a develop branch); worktrees still share refs, databases and ports. A read-only review gets its own pinned worktree
   (`--wt-branch <branch> --base <sha>`: `--base` alone is ignored; a branch others wrote: at the default branch, read with `git diff`/`show`, never
   run). Never split, move or re-layout panes (`mux-layout` is the user's) or reuse a user's session.
-- `start` refuses a taken name or a machine over its measured CPU, rising load or lane budget (`--force`). Only a
+- `start` refuses a taken name, a taken `--wt-branch` worktree, and a machine at its lane cap (`--force` lifts only the cap). Only a
   `--role coordinator` lane starts lanes, on its own lanes, as deep as `LANE_MAX_DEPTH`
   allows (default 1: its lanes start none). `lane-heavy status` shows slots
   and load: keep to about cores/1.5 lanes while they install or typecheck. A Spotlight warning (`lane-heavy doctor`) is the user's.
