@@ -58,7 +58,7 @@ line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `-
 `mux-job`s are no reason to refuse: the close lists those this lane started, each with its `mux-job stop` command, and
 leaves them running.
 `--force` closes a working or `unknown` lane too: closing its pane stops its harness, the release is a normal close's,
-its history event says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
+its usage-log close row says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
 once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close leaves the lane's jobs to `mux-job` ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
@@ -419,13 +419,42 @@ the lane's machine) and the caller's cursor beside it (stage 13, #234):
 - The usage log, `events.jsonl` in this machine's lane state directory, is one JSON line per start, send, armed watch,
   delivered outcome and close of any lane here (time, machine, target, send ID, caller, the outcome, a result's digest,
   a checkpoint's kind, the delivery latency, `forced` for a start over the lane cap or `close --force`), never a
-  result body, a brief or a prompt. `lane history <lane>` prints the lane's rows since its last start (`--all`, `--json`,
-  `--lines N`), also inside a lane. A lane's rows are on its own machine, where its start, sends and waits run: a lane
-  forwarded here keeps them here, and for a lane on another machine `history` names that machine.
+  result body, a brief or a prompt. No lane command prints it ([the jq recipe](#reading-the-usage-log) below does). A
+  lane's rows are on its own machine, where its start, sends and waits run: a lane forwarded here keeps them here.
 - A watch's output ends with a block: `Summary (N events):` one line per event and `Re-arm:`, pruned of the lanes that
   settled with their result or are gone. Each lane's own event line goes to its `.meta/log`.
 - The files a lane engine before #234 wrote (`<lane>.sent`, `.events`, `.seen`, `.announced`) are neither written nor
-  read; `prune` still keeps what a leftover `.sent` or `.events` names until the prune evidence retires.
+  read.
+
+### Reading the usage log
+
+`jq` reads the log, its rotation first; a line that is not a JSON object is skipped. Run it on the lane's machine
+(`ssh <machine>` for a lane started with `--machine`); times are UTC.
+
+```sh
+usage_log() ( # this machine's usage log, its rotation first
+  dir="${XDG_STATE_HOME:-$HOME/.local/state}/lane"
+  cat "$dir/events.jsonl.1" "$dir/events.jsonl" 2>/dev/null
+)
+# A lane's timeline: its rows since its last start (every lane of that name: drop the line with rindex).
+lane_timeline() {
+  usage_log | jq -nRr --arg lane "$1" '
+    [inputs | fromjson? | objects | select(.target == $lane)]
+    | .[(map(.ev) | rindex("start")) // 0:]
+    | .[] | [.ts, .ev, (del(.v, .ts, .machine, .ev, .target) | to_entries | map("\(.key)=\(.value)") | join(" "))]
+    | @tsv'
+}
+# A day's starts (YYYY-MM-DD, today by default): time, lane, harness, backend, caller and `forced` (over the cap).
+lane_starts() {
+  usage_log | jq -nRr --arg day "${1:-$(date -u +%F)}" '
+    inputs | fromjson? | objects | select(.ev == "start" and (.ts | startswith($day)))
+    | [.ts, .target, .kind // "", .backend // "", .caller // "", if .forced then "forced" else "" end] | @tsv'
+}
+```
+
+`lane_timeline <lane>` prints one tab-separated line per row: time, event (`start`, `send`, `arm`, `outcome`,
+`deliver`, `announce`, `close`) and the row's other fields as `key=value`. `lane_starts 2026-12-17` prints that day's
+starts; `lane_starts | wc -l` counts today's.
 
 ## Lanes nobody waits on
 
