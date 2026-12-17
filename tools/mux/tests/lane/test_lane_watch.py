@@ -73,7 +73,7 @@ else:
                     "FAKE_STATE_DIR": str(self.fake_states),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
                     **constants({"mux_lane.config.WATCH_POLL_S": 0.1}), "LANE_IDLE_GRACE_S": "600",
-                    "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
+                    "HERDR_PANE_ID": "w1:p7"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)
 

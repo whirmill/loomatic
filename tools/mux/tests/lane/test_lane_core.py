@@ -904,10 +904,10 @@ def wait_for(path: Path, seconds: float = 15) -> bool:
 
 
 def no_auto_prune() -> Any:
-    """No background auto-prune in the tests that do not ask for it (AutoPruneTests and one close test do), and the
-    suite process for the fakes' guards. Each test_lane_*.py module starts its own in setUpModule and stops it
-    in tearDownModule, never at import: a worker shares os.environ across modules."""
-    return unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "0", **owner_env()})
+    """The suite process for the fakes' guards (owner_env; the name is from the daily auto-prune it also turned off,
+    retired with #234 D2: close's prune is synchronous and bounded). Each test_lane_*.py module starts its own in
+    setUpModule and stops it in tearDownModule, never at import: a worker shares os.environ across modules."""
+    return unittest.mock.patch.dict(os.environ, owner_env())
 
 
 class HerdrSubmitTests(unittest.TestCase):

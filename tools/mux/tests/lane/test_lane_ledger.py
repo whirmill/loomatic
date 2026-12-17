@@ -709,15 +709,14 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         self.assertEqual(len(rows), 2, rows)
         self.assertEqual({row["ev"] for row in rows}, {"result", "read"})
 
-    def test_payload_v_by_mode_0600_unknown_v_autoprune_and_gone_state_dir(self) -> None:
+    def test_payload_v_by_mode_0600_unknown_v_sweep_and_gone_state_dir(self) -> None:
         ledger = lane_module("ledger", XDG_STATE_HOME=str(self.state))
-        auto = lane_module("autoprune")
         claims = self.dir / ".claims"
         claims.mkdir(parents=True, exist_ok=True)
         t1 = 50.0
         (self.dir / "lane-p.sent").write_text(json.dumps({"v": 2, "time": t1, "send": 1}))
 
-        # 1) Unknown version v=99 refused and logged (by both run_flusher and autoprune), file NOT deleted
+        # 1) Unknown version v=99 refused and logged (by both run_flusher and the sweep), file NOT deleted
         unknown = claims / "flush-unknown.json"
         unknown.write_text(json.dumps({"v": 99, "by": "future-lane", "entries": [
             {"what": "event", "lane": "lane-p", "ev": "result", "fields": {}}
@@ -730,7 +729,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         self.assertEqual(lane_events(self.dir, "lane-p"), [])
         self.assertIn("unknown payload version 99", (claims / "flush.log").read_text())
 
-        # 2) Valid v=1 payload >1 day old replayed by autoprune; fresh (<1 day) left alone
+        # 2) Valid v=1 payload >1 day old replayed by the sweep; fresh (<1 day) left alone
         old_valid = claims / "flush-old-valid.json"
         old_valid.write_text(json.dumps({"v": 1, "by": "lane wait", "entries": [
             {"what": "told", "lane": "lane-p", "ev": "result", "send_time": t1,
@@ -742,14 +741,13 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
             {"what": "event", "lane": "lane-p", "ev": "ended", "fields": {"reason": "timeout"}}
         ]}))
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}):
-            summary_line = auto.prune_once(14.0)
+            counts, notes = ledger.sweep_flush_payloads()
         self.assertFalse(old_valid.exists(), "old valid flush payload should be replayed and removed")
         self.assertTrue(fresh_valid.exists(), "fresh flush payload (<1 day) should be left alone")
-        self.assertTrue(unknown.exists(), "unknown-version payload must remain after autoprune")
+        self.assertTrue(unknown.exists(), "unknown-version payload must remain after the sweep")
         self.assertTrue(self.sent("lane-p").get("delivered"))
-        self.assertIn("1 replayed", summary_line)
-        self.assertIn("1 refused", summary_line)
-        self.assertIn("unknown payload version 99", summary_line)
+        self.assertEqual((counts["replayed"], counts["refused"]), (1, 1))
+        self.assertIn("unknown payload version 99", "; ".join(notes))
 
         # 3) Flusher exits cleanly (0) when state_dir is gone and never recreates it
         gone_state = self.base / "gone-state"

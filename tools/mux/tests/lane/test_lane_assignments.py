@@ -20,7 +20,7 @@ import pytest
 
 from fake_provider import FakeProvider
 from loomatic_testkit.constants import constants
-from mux_lane import assignment, results, state
+from mux_lane import assignment, pruning, results
 from mux_lane.config import PUT_NAME
 from mux_lane.errors import LaneError
 
@@ -379,14 +379,17 @@ def test_an_unwritable_usage_log_is_no_error(state_home: Path) -> None:
     assert usage_log.rows() == []
 
 
-def test_the_state_prune_keeps_the_usage_log(state_home: Path) -> None:
-    """state.prune_state removes a released lane's old flat files, never the usage log, its rotation or the lock its
+def test_the_prune_keeps_the_usage_log(state_home: Path) -> None:
+    """The prune (lane prune, and close's) removes an old archive, never the usage log, its rotation or the lock its
     rotation takes (an empty file: its mtime never moves)."""
     state_home.mkdir(parents=True)
     old = time.time() - 400 * 86_400
-    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock", "gone.sent"):
+    (state_home / ".archive/gone-g1").mkdir(parents=True)
+    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock"):
         (state_home / name).write_text("{}\n")
+    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock", ".archive/gone-g1"):
         os.utime(state_home / name, (old, old))
-    state.prune_state(days=1)
-    assert sorted(path.name for path in state_home.iterdir()) == [".events.jsonl.lock", "events.jsonl",
+    done = pruning.prune(1)
+    assert [entry.name for entry in done.removed] == ["gone-g1"]
+    assert sorted(path.name for path in state_home.iterdir()) == [".archive", ".events.jsonl.lock", "events.jsonl",
                                                                    "events.jsonl.1"]

@@ -1,20 +1,18 @@
-"""`lane prune` (and `prune --dry-run`, the read-only listing): this machine's lane directories and their removal.
+"""The archive of closed lanes, and `lane prune` (with `--dry-run`): this machine's archived lane directories.
 
-A lane directory (<state dir>/<lane>/: put files, briefs, --new-result files) is never removed by `start`
-or `close`. `prune` removes one only with positive release evidence: <lane>.released, written under the
-records lock when a generation-stamped lane was released by `close` here (a lane another machine forwarded
-here is closed here too), naming this machine (machine null). Everything else is listed and
-kept: a live start record or pointer (an empty reservation too), a name reused since, a wait armed on the
-name, a path another record, marker or live wait names inside the directory, a file newer than --days or
-written after the release, a symlinked directory, legacy directories without evidence.
+`close` moves the lane's directory (<state dir>/<lane>/: the files `put` copied, its --new-result files and its .meta:
+the start record, log, checkpoints, assignment record and cursors) to the archive, ARCHIVE/<lane>-<generation>/, under
+the records lock and the lane's claim (which lives in .claims/, outside the directory). The archive keeps the lane's
+files for reading; a start of the same name gets a fresh directory. Its own mtime is the time it was archived.
 
-Collecting flat state (`survey()`, `holds()`, `judge()`), the recursive scan, and the delete run
-outside the records lock. Only `remove_all()` takes the records lock — once per run to recheck every
-prunable candidate against fresh state (using a `(st_dev, st_ino, st_mtime_ns, st_size)` stat cache
-plus fresh `alive()` checks) and rename surviving candidates to hidden quarantine names beside them;
-each quarantined directory is then rescanned outside the lock (a `put` that landed meanwhile moves it
-back under a brief lock) before any deletion runs. Symlinks are never followed: the walk uses lstat
-and removes a link, not its target.
+Then close removes, synchronously, at most PRUNE_AT_CLOSE archives older than LANE_PRUNE_DAYS, and starts no other one
+past PRUNE_BOUND_S. `lane prune [--days N]` removes every archive older than N days (default LANE_PRUNE_DAYS), with no
+count or time bound; --dry-run lists them. Nothing else in the state directory is ever removed: a lane's directory
+(live or not), the usage log (events.jsonl and its rotation) and the machine-wide dot entries stay.
+
+An archive being removed is first renamed to a hidden REMOVING name in the archive (an atomic claim: two prunes never
+remove one twice), so an interrupted removal is finished by the next prune whatever its age. Links are never followed:
+the walk removes a link, never its target.
 """
 from __future__ import annotations
 
@@ -23,522 +21,87 @@ import contextlib
 import json
 import math
 import os
+import re
 import secrets
-import shutil
 import stat
 import time
-from collections.abc import Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import mux_shared
 
-from . import ledger
-from .assignments import WAIT_PREFIX, WATCH_PREFIX
-from .config import LANE_NAME
-from .state import read_json, records_locked, state_dir, state_path
+from .config import PRUNE_AT_CLOSE, PRUNE_BOUND_S, PRUNE_DAYS
+from .state import lane_dir, state_dir
 
-META = mux_shared.LANE_META  # a lane's metadata directory: the engine's files, never the lane's own content
+ARCHIVE = ".archive"  # <state dir>/.archive: a dot name, so never a lane's name nor its directory
+REMOVING = ".removing-"  # <archive>/.removing-<archive name>-<token>: an archive being removed
 
-QUARANTINE = ".prune-"  # <state dir>/.prune-<lane>-<token>: a directory being removed
-PID_SUFFIXES = (".pid", ".watch", ".remote-pid")  # a wait (or one forwarded here) armed on the lane
-REF_SUFFIXES = (".lane", ".forward", ".sent")  # flat JSON records that may name paths inside a lane dir
-StatKey = tuple[int, int, int, int]  # (st_dev, st_ino, st_mtime_ns, st_size)
+
+def archive_dir() -> Path:
+    return state_dir() / ARCHIVE
+
+
+def token_of(generation: object) -> str:
+    """The archive name's suffix: the start's generation (made safe: no "-", so the lane's name is all before the
+    last one), else the time of the close."""
+    token = re.sub(r"[^A-Za-z0-9_]", "_", generation)[:64] if isinstance(generation, str) else ""
+    return token or time.strftime("%Y%m%d%H%M%S")
+
+
+def archive(lane: str, generation: object = None) -> Path | None:
+    """Move the lane's directory here to the archive (the caller holds the records lock): its new path, None when it
+    has no directory here (a symlink of its name is no directory: left alone). OSError when it cannot be moved."""
+    source = lane_dir(lane)
+    try:
+        if not stat.S_ISDIR(source.lstat().st_mode):
+            return None
+    except FileNotFoundError:
+        return None
+    folder = archive_dir()
+    folder.mkdir(mode=0o700, exist_ok=True)
+    base = f"{source.name}-{token_of(generation)}"
+    target, count = folder / base, 1
+    while os.path.lexists(target):
+        count += 1
+        target = folder / f"{base}.{count}"
+    os.rename(source, target)
+    with contextlib.suppress(OSError):
+        os.utime(target, follow_symlinks=False)  # archived now: prune's age
+    return target
 
 
 @dataclass
-class Entry:
-    """One top-level directory of the state directory, as prune judges it."""
+class Archive:
+    """One entry of the archive, as prune judges it."""
     name: str
     path: str
-    state: str  # active, released, legacy, symlink, other, quarantine
+    archived: float  # its mtime: the time close archived it
     prunable: bool = False
     reason: str = ""
-    size: int | None = None
-    newest: float | None = None
-    generation: str | None = None
-    released_at: float | None = None
 
 
-def evidence(name: str) -> tuple[dict | None, str]:
-    """The lane's release evidence here, or None and why it is not (still a regular file read, no link)."""
-    path = state_path(name, ".released")
+def lane_of(name: str) -> str:
+    """The lane an archive's name is of (all before its last "-")."""
+    return name.rsplit("-", 1)[0]
+
+
+def entries() -> list[Archive]:
+    """Every entry of the archive, oldest first (lstat: a link is an entry, never followed); [] without one."""
+    found = []
     try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None, "no release evidence (legacy): inventory only"
-    except OSError as error:
-        return None, f"release evidence unreadable ({error}): inventory only"
-    if not stat.S_ISREG(info.st_mode):
-        return None, "release evidence is not a regular file: inventory only"
-    data = read_json(path)
-    if (data is None or type(data.get("v")) is not int or data["v"] != 1 or data.get("lane") != name
-            or not isinstance(data.get("generation"), str) or not data["generation"]
-            or type(data.get("released_at")) not in (int, float) or not math.isfinite(data["released_at"])
-            or "machine" not in data):
-        return None, "release evidence unreadable or not this lane's: inventory only"
-    if data["released_at"] > time.time():
-        return None, "release evidence is dated in the future: inventory only"
-    if data["machine"] is not None:
-        return None, (f"release evidence is for the lane on {data['machine']}, whose directory is there: "
-                      "inventory only")
-    return data, ""
-
-
-def path_strings(value: object) -> Iterator[str]:
-    """Every absolute (or ~/) path string in a JSON value."""
-    if isinstance(value, str):
-        if value.startswith(("/", "~/")):
-            yield value
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from path_strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from path_strings(item)
-
-
-class PathResolver:
-    """Prefix-memoised realpath and state-directory containment check for one prune run.
-
-    Assumption: the prefix memo is reused across survey() and remove_all() within a single run, so
-    symlinks created mid-run are not seen. No lane code creates symlinks into the state directory.
-    """
-
-    _OTHER = 0
-    _MISSING = 1
-    _LINK = 2
-
-    def __init__(self, directory: Path) -> None:
-        raw_dir = os.fspath(directory)
-        self.base_norm = os.path.normpath(raw_dir)
-        try:
-            self.base_real = os.path.realpath(raw_dir)
-        except (OSError, ValueError):
-            self.base_real = self.base_norm
-        self._norm_prefix = self.base_norm.rstrip(os.sep) + os.sep
-        self._real_prefix = self.base_real.rstrip(os.sep) + os.sep
-        self._prefixes = ((self._norm_prefix,) if self._norm_prefix == self._real_prefix
-                          else (self._norm_prefix, self._real_prefix))
-        self._lstat_cache: dict[str, tuple[int, str | None]] = {}
-        self._link_cache: dict[str, tuple[str, int]] = {}
-        self._realpath_cache: dict[str, str] = {}
-
-    def _lstat(self, path: str) -> tuple[int, str | None]:
-        cached = self._lstat_cache.get(path)
-        if cached is not None:
-            return cached
-        try:
-            info = os.lstat(path)
-        except (OSError, ValueError):
-            result: tuple[int, str | None] = (self._MISSING, None)
-        else:
-            if stat.S_ISLNK(info.st_mode):
-                try:
-                    target = os.readlink(path)
-                except OSError:
-                    result = (self._OTHER, None)
-                else:
-                    result = (self._LINK, target)
-            else:
-                result = (self._OTHER, None)
-        self._lstat_cache[path] = result
-        return result
-
-    def _joinrealpath(
-        self,
-        base: str,
-        rest: str,
-        seen: dict[str, tuple[str, int] | None],
-        missing_depth: int = 0,
-    ) -> tuple[str, bool, int]:
-        if rest.startswith(os.sep):
-            base = os.sep
-            missing_depth = 0
-            rest = rest.lstrip(os.sep)
-        path = base
-        ok = True
-        for name in rest.split(os.sep):
-            if not name or name == ".":
-                continue
-            if name == "..":
-                if path != os.sep:
-                    path = os.path.dirname(path)
-                    if missing_depth > 0:
-                        missing_depth -= 1
-                continue
-            newpath = os.sep + name if path == os.sep else path + os.sep + name
-            if missing_depth > 0:
-                path = newpath
-                missing_depth += 1
-                continue
-            kind, target = self._lstat(newpath)
-            if kind == self._OTHER:
-                path = newpath
-                continue
-            if kind == self._MISSING:
-                path = newpath
-                missing_depth = 1
-                continue
-            assert target is not None
-            if (resolved_link := self._link_cache.get(newpath)) is not None:
-                path, missing_depth = resolved_link
-                continue
-            if newpath in seen:
-                entry = seen[newpath]
-                if entry is not None:
-                    path, missing_depth = entry
-                    continue
-                path = newpath
-                missing_depth = 1
-                ok = False
-                continue
-            seen[newpath] = None
-            target_path, target_ok, target_missing = self._joinrealpath(path, target, seen, 0)
-            if not target_ok:
-                ok = False
-                path = newpath
-                missing_depth = 1
-                continue
-            seen[newpath] = (target_path, target_missing)
-            self._link_cache[newpath] = (target_path, target_missing)
-            path = target_path
-            missing_depth = target_missing
-        return path, ok, missing_depth
-
-    def realpath(self, raw: str) -> str:
-        """Component-wise prefix-memoised realpath matching os.path.realpath(..., strict=False).
-        Each distinct prefix is lstat'ed at most once; ENOENT is cached and remaining components
-        are appended lexically. The final component is resolved so symlink refs still count."""
-        cached = self._realpath_cache.get(raw)
-        if cached is not None:
-            return cached
-        resolved, ok, _ = self._joinrealpath(os.sep, raw, {})
-        if ok:
-            self._realpath_cache[raw] = resolved
-        return resolved
-
-    @staticmethod
-    def _lane_under(path: str, prefix: str) -> str | None:
-        if not path.startswith(prefix):
-            return None
-        first = path[len(prefix):].partition(os.sep)[0]
-        return first if first and first not in (".", "..") else None
-
-    def lanes_for(self, reference: str) -> tuple[str, ...]:
-        """Target lane name(s) under state_dir that `reference` names (lexically or once resolved)."""
-        raw = os.path.expanduser(reference)
-        if not os.path.isabs(raw):
-            return ()
-        hits: list[str] = []
-        norm = os.path.normpath(raw)
-        for prefix in self._prefixes:
-            if (lane := self._lane_under(norm, prefix)) and lane not in hits:
-                hits.append(lane)
-        with contextlib.suppress(OSError, ValueError):
-            resolved = self.realpath(raw)
-            for prefix in self._prefixes:
-                if (lane := self._lane_under(resolved, prefix)) and lane not in hits:
-                    hits.append(lane)
-        return tuple(hits)
-
-    def inside(self, reference: str, directory: Path) -> bool:
-        """Whether `reference` names `directory` or something inside it, lexically or once resolved."""
-        raw = os.path.expanduser(reference)
-        if not os.path.isabs(raw):
-            return False
-        norm = os.path.normpath(raw)
-        dir_norm = os.path.normpath(os.fspath(directory))
-        if norm == dir_norm or norm.startswith(dir_norm.rstrip(os.sep) + os.sep):
-            return True
-        with contextlib.suppress(OSError, ValueError):
-            dir_real = self.realpath(os.path.abspath(os.fspath(directory)))
-            if norm == dir_real or norm.startswith(dir_real.rstrip(os.sep) + os.sep):
-                return True
-            resolved = self.realpath(raw)
-            return resolved == dir_real or resolved.startswith(dir_real.rstrip(os.sep) + os.sep)
-        return False
-
-
-def inside(reference: str, directory: Path, resolver: PathResolver | None = None) -> bool:
-    """Whether a path names the directory or something in it, lexically or once resolved."""
-    if resolver is not None:
-        return resolver.inside(reference, directory)
-    return PathResolver(directory.parent).inside(reference, directory)
-
-
-def alive(pid: object) -> bool:
-    """A process with this pid exists (a reused pid counts too: kept rather than deleted)."""
-    if type(pid) is not int or pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+        listing = list(os.scandir(archive_dir()))
     except OSError:
-        return True
-    return True
-
-
-@dataclass
-class Holds:
-    """What protects a directory beyond its own records: live waits and cross-lane path references."""
-    waited: dict[str, str] = field(default_factory=dict)  # lane -> its live pid file
-    by_lane: dict[str, tuple[str, str]] = field(default_factory=dict)  # target lane -> (source, ref)
-
-
-@dataclass
-class HoldsCache:
-    """Per-run stat cache for flat reference files (.lane, .forward, .sent).
-
-    Maps filename -> ((st_dev, st_ino, st_mtime_ns, st_size), [(target_lane, ref), ...]) for
-    cross-lane references only. Atomic writes (write_json -> mkstemp + os.replace) allocate a new
-    st_ino, so unchanged stat keys cannot miss a concurrent rewrite.
-    """
-    files: dict[str, tuple[StatKey, list[tuple[str, str]]]] = field(default_factory=dict)
-
-
-def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None) -> Holds:
-    """Read the records and markers only (no records lock; also called under records_locked in remove_all): each lane
-    directory's start record and pointer (.meta/lane.json, .meta/forward.json) and the pid files of live waits (its
-    .meta/pid, watch, remote-pid and the callers' wait-*.pid and watch-*.pid markers), and the flat delivery records
-    (.sent); an unreadable file names nothing. Indexes cross-lane references only (never self-references)."""
-    found = Holds()
-    directory = state_dir()
-    if resolver is None:
-        resolver = PathResolver(directory)
-    entries: list[tuple[str, str, str, Path]] = []  # (its name under the state directory, lane, kind, path)
-    with contextlib.suppress(OSError):
-        with os.scandir(directory) as listing:
-            for item in listing:
-                filename = item.name
-                if filename.startswith("."):
-                    continue
-                if LANE_NAME.fullmatch(filename):  # a lane directory: its records and markers in its .meta
-                    if not item.is_dir(follow_symlinks=False):  # a symlink (or a file) of a lane's name: never followed
-                        continue
-                    for suffix in (*REF_SUFFIXES, *PID_SUFFIXES):
-                        if suffix in mux_shared.LANE_FILES:
-                            path = state_path(filename, suffix)
-                            entries.append((f"{filename}/{META}/{path.name}", filename, suffix, path))
-                    with contextlib.suppress(OSError):
-                        for path in Path(item.path, META).glob("*.pid"):
-                            if path.name.startswith((WAIT_PREFIX, WATCH_PREFIX)):
-                                entries.append((f"{filename}/{META}/{path.name}", filename, ".pid", path))
-                    continue
-                name, dot, suffix = filename.partition(".")
-                if not dot:
-                    continue
-                suffix = dot + suffix
-                if (suffix in PID_SUFFIXES or suffix in REF_SUFFIXES) and not (
-                        suffix in mux_shared.LANE_FILES and LANE_NAME.fullmatch(name)):  # a lane's: in its directory
-                    entries.append((filename, name, suffix, Path(item.path)))
-    entries.sort(key=lambda row: row[0])
-    for filename, name, suffix, path in entries:
-        try:
-            meta = path.stat()
-        except OSError:
-            continue
-        if not stat.S_ISREG(meta.st_mode):
-            continue
-        if suffix in PID_SUFFIXES:
-            data = read_json(path)
-            with contextlib.suppress(OSError, ValueError):
-                data = data or {"pid": int(path.read_text().strip())}  # a bare pid, before records
-            if data and alive(data.get("pid")):
-                found.waited.setdefault(str(data.get("lane") or name), filename)
-                for ref in path_strings(data):
-                    for target_lane in resolver.lanes_for(ref):
-                        if target_lane != name:
-                            found.by_lane.setdefault(target_lane, (filename, ref))
-        else:
-            key: StatKey = (meta.st_dev, meta.st_ino, meta.st_mtime_ns, meta.st_size)
-            cached = cache.files.get(filename) if cache is not None else None
-            if cached is not None and cached[0] == key:
-                targets = cached[1]
-            else:
-                targets = []
-                if (data := read_json(path)) is not None:
-                    for ref in path_strings(data):
-                        for target_lane in resolver.lanes_for(ref):
-                            if target_lane != name:
-                                targets.append((target_lane, ref))
-                if cache is not None:
-                    cache.files[filename] = (key, targets)
-            for target_lane, ref in targets:
-                found.by_lane.setdefault(target_lane, (filename, ref))
-    return found
-
-
-def reused(name: str, proof: dict) -> str:
-    """Why the name was used again since its release, from its event log here ("" when it was not)."""
-    starts = [row for row in ledger.events(name) if row.get("ev") == "start"]
-    if not starts:
-        return ""
-    last = starts[-1]
-    generation, when = last.get("generation"), last.get("t")
-    # The generation decides when the start names one: its event time is rounded (ledger) and the clock may
-    # step. Only a start without a generation falls back to its time.
-    if isinstance(generation, str) and generation:
-        later = generation != proof["generation"]
-    else:
-        later = type(when) in (int, float) and when > proof["released_at"]
-    return f"name reused since its release (a later start, generation {last.get('generation') or '?'})" if later else ""
-
-
-def judge(name: str, path: Path, found: Holds) -> Entry:
-    """A directory's verdict from flat state only (no records lock); the scan comes later."""
-    entry = Entry(name=name, path=str(path), state="other")
-    try:
-        info = path.lstat()
-    except OSError as error:
-        entry.reason = f"cannot read it ({error})"
-        return entry
-    if stat.S_ISLNK(info.st_mode):
-        entry.state, entry.reason = "symlink", "a symlink: never followed or removed"
-        return entry
-    if not stat.S_ISDIR(info.st_mode):  # replaced by a file since the listing: nothing to prune
-        entry.reason = "not a directory"
-        return entry
-    if not LANE_NAME.fullmatch(name):
-        entry.reason = "not a lane name"
-        return entry
-    for suffix, what in ((".lane", "start record"), (".forward", "pointer to another machine")):
-        record = state_path(name, suffix)
-        if os.path.lexists(record):  # an empty O_EXCL reservation counts: existence, not JSON
-            entry.state = "active"
-            shown = os.path.relpath(record, state_dir())
-            entry.reason = (f"a {what} ({shown}): the lane is live" if read_json(record) is not None
-                            else f"an empty or unreadable {what} ({shown}): a start may be running")
-            return entry
-    proof, why = evidence(name)
-    if proof is None:
-        entry.state, entry.reason = "legacy", why
-        return entry
-    entry.state = "released"
-    entry.generation, entry.released_at = proof["generation"], float(proof["released_at"])
-    if name in found.waited:
-        entry.reason = f"a wait is armed on it ({found.waited[name]})"
-        return entry
-    if hit := found.by_lane.get(name):
-        source, ref = hit
-        entry.reason = f"{source} names {ref}"
-        return entry
-    if why := reused(name, proof):
-        entry.reason = why
-    return entry
-
-
-def survey(cache: HoldsCache | None = None, resolver: PathResolver | None = None) -> list[Entry]:
-    """Every top-level directory (and symlink) of the state directory, judged without holding
-    records_locked; no recursion. Quarantine leftovers of an interrupted prune are listed, never removed."""
-    directory = state_dir()
-    if not directory.is_dir():
         return []
-    if resolver is None:
-        resolver = PathResolver(directory)
-    found = holds(cache=cache, resolver=resolver)
-    rows: list[Entry] = []
-    with contextlib.suppress(OSError):
-        for path in sorted(directory.iterdir()):
-            if path.name.startswith(QUARANTINE):
-                rows.append(Entry(name=path.name, path=str(path), state="quarantine",
-                                  reason="left by an interrupted prune: check it, then remove it by hand"))
-            elif not path.name.startswith(".") and (path.is_symlink() or path.is_dir()):
-                rows.append(judge(path.name, path, found))
-    return rows
+    for item in listing:
+        with contextlib.suppress(OSError):
+            found.append(Archive(item.name, item.path, item.stat(follow_symlinks=False).st_mtime))
+    return sorted(found, key=lambda entry: (entry.archived, entry.name))
 
 
-@dataclass
-class Scan:
-    size: int = 0
-    newest: float = 0.0
-    fresh: str = ""  # why a file blocks removal: newer than the cutoff or written after the release
-    error: str = ""
-
-
-def scan(root: Path, cutoff: float, released_at: float, *, full: bool = False) -> Scan:
-    """Walk the directory without following symlinks (lstat only: no file is opened or changed).
-    `full` (kept for scripts/test_lane_prune.py: no command sizes a whole tree since #138): size the whole
-    tree; else stop at the first file that blocks removal. The lane's metadata directory (META: its record, log and
-    markers, which its close and later commands on the name still write) is sized, never judged fresh: a live wait
-    there holds the directory through holds()."""
-    result = Scan()
-    engine = str(root / META)
-    stack = [root]
-    while stack:
-        current = stack.pop()
-        try:
-            info = current.lstat()
-            if stat.S_ISDIR(info.st_mode):
-                with os.scandir(current) as listing:
-                    entries = list(listing)
-            else:
-                entries = []
-        except OSError as error:
-            result.error = result.error or f"cannot read {current.relative_to(root.parent)} ({error.strerror})"
-            if not full:
-                return result
-            continue
-        rows: list[tuple[str, os.stat_result]] = [(str(current), info)]  # the directory itself: stated once
-        for item in entries:
-            try:
-                meta = item.stat(follow_symlinks=False)
-            except OSError as error:
-                result.error = result.error or f"cannot read {os.path.relpath(item.path, root.parent)} ({error.strerror})"
-                if not full:
-                    return result
-                continue
-            if stat.S_ISDIR(meta.st_mode):
-                stack.append(Path(item.path))  # counted when its own turn comes
-            else:
-                rows.append((item.path, meta))
-        for raw, meta in rows:
-            result.size += getattr(meta, "st_blocks", 0) * 512 or meta.st_size
-            if raw == engine or raw.startswith(engine + os.sep):
-                continue  # sized, never fresh nor the newest of the lane's own files
-            result.newest = max(result.newest, meta.st_mtime)
-            if not result.fresh and (meta.st_mtime >= cutoff or meta.st_mtime > released_at):
-                where = os.path.relpath(raw, root.parent)
-                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(meta.st_mtime))
-                result.fresh = (f"{where} was written after its release ({when})" if meta.st_mtime > released_at
-                                else f"{where} is newer than the cutoff ({when})")
-                if not full:
-                    return result
-    return result
-
-
-def judge_scan(entry: Entry, cutoff: float, *, days: float) -> None:
-    """Size a candidate and complete its verdict with its scan, outside the lock: up to the first
-    file that blocks removal."""
-    path = Path(entry.path)
-    candidate = entry.state == "released" and not entry.reason
-    if not candidate or path.is_symlink() or not path.is_dir():
-        return
-    found = scan(path, cutoff, entry.released_at if entry.released_at is not None else float("inf"))
-    complete = not (found.fresh or found.error)
-    entry.size, entry.newest = (found.size, found.newest or None) if complete else (None, None)
-    if found.error:
-        entry.reason = found.error
-    elif found.fresh:
-        entry.reason = found.fresh
-    else:
-        entry.prunable = True
-        when = time.strftime("%Y-%m-%d", time.localtime(entry.released_at or 0))
-        entry.reason = f"released {when} (generation {entry.generation}), nothing newer than {days:g} days"
-
-
-def recheck(entry: Entry, found: Holds | None = None) -> str:
-    """Under records_locked, just before the rename: the same verdict from flat state ("" when still
-    prunable), the same evidence (generation and time) and still a real directory."""
-    current = judge(entry.name, Path(entry.path), found if found is not None else holds())
-    if current.state != "released":
-        return current.reason or f"now {current.state}"
-    if current.reason:
-        return current.reason
-    if (current.generation, current.released_at) != (entry.generation, entry.released_at):
-        return "its release evidence changed meanwhile"
-    return ""
+def archived(lane: str) -> list[Path]:
+    """The lane's archives here, newest first."""
+    return [Path(entry.path) for entry in reversed(entries())
+            if not entry.name.startswith(".") and lane_of(entry.name) == lane]
 
 
 def make_writable(root: Path) -> None:
@@ -556,157 +119,139 @@ def make_writable(root: Path) -> None:
                 stack += [Path(item.path) for item in listing if item.is_dir(follow_symlinks=False)]
 
 
-def quarantine(entry: Entry) -> Path:
-    """Rename the directory to a hidden name beside it (same parent: its mtime is unchanged)."""
-    target = Path(entry.path).parent / f"{QUARANTINE}{entry.name}-{secrets.token_hex(4)}"
-    os.rename(entry.path, target)
-    return target
+def remove_tree(root: Path, deadline: float | None) -> str:
+    """Remove `root` (links unlinked, never followed); what another prune removed meanwhile is no error. "" when it is
+    gone; "time bound" when the deadline passed first (the next prune finishes it); else the error."""
+    try:
+        if not stat.S_ISDIR(root.lstat().st_mode):
+            root.unlink()
+            return ""
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        return error.strerror or str(error)
+    make_writable(root)
+    for current, dirs, files in os.walk(root, topdown=False, followlinks=False):
+        if deadline is not None and time.monotonic() > deadline:
+            return "time bound"
+        for name in [*files, *dirs]:
+            path = os.path.join(current, name)
+            if why := remove_one(path, directory=name in dirs and not os.path.islink(path)):
+                return why
+    return remove_one(str(root), directory=True)
+
+
+def remove_one(path: str, *, directory: bool) -> str:
+    """Remove one entry (an empty directory, else a file or link): "" when it is gone, else the error."""
+    try:
+        if directory:
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        return f"{path}: {error.strerror or error}"
+    return ""
 
 
 @dataclass
-class RemoveStats:
-    """Outcome and records-lock hold timings of a batched remove_all() run."""
-    outcomes: dict[str, tuple[bool, str]] = field(default_factory=dict)  # lane -> (removed, message)
-    lock_ms: float = 0.0  # total milliseconds spent holding records_locked()
-    max_lock_ms: float = 0.0  # longest single records_locked() hold in milliseconds
+class Pruned:
+    """What one prune judged and did."""
+    entries: list[Archive]
+    removed: list[Archive]
+    failed: list[tuple[Archive, str]]
+    left: int = 0  # candidates a bound (count or time) left for a later prune
 
 
-def remove_all(
-    entries: list[Entry],
-    cutoff: float,
-    *,
-    cache: HoldsCache | None = None,
-    resolver: PathResolver | None = None,
-) -> RemoveStats:
-    """Remove every prunable directory in `entries`: one locked pass to recheck (with the stat cache
-    and fresh alive() checks) and rename to quarantine, then rescan and immediate restore before any
-    deletion runs, all outside the lock (brief lock only on a rare restore)."""
-    stats = RemoveStats()
-    candidates = [entry for entry in entries if entry.prunable]
-    if not candidates:
-        return stats
-    if resolver is None:
-        resolver = PathResolver(state_dir())
-    quarantined: list[tuple[Entry, Path]] = []
-    with records_locked():
-        t0 = time.monotonic()
-        try:
-            fresh = holds(cache=cache, resolver=resolver)
-            for entry in candidates:
-                if why := recheck(entry, fresh):
-                    stats.outcomes[entry.name] = (False, f"kept: {why}")
-                    continue
-                try:
-                    moved = quarantine(entry)
-                except OSError as error:
-                    stats.outcomes[entry.name] = (False, f"kept: cannot rename it ({error.strerror})")
-                    continue
-                quarantined.append((entry, moved))
-        finally:
-            held_ms = (time.monotonic() - t0) * 1000.0
-    stats.lock_ms += held_ms
-    stats.max_lock_ms = max(stats.max_lock_ms, held_ms)
-
-    ready_to_delete: list[tuple[Entry, Path]] = []
-    for entry, moved in quarantined:
-        found = scan(moved, cutoff, entry.released_at if entry.released_at is not None else float("inf"))
-        if found.fresh or found.error:
-            why = (found.fresh or found.error).replace(moved.name, entry.name, 1)
-            with records_locked():
-                t1 = time.monotonic()
-                try:
-                    if os.path.lexists(entry.path):
-                        outcome: tuple[bool, str] = (
-                            False,
-                            f"kept in {moved}: {why}, and {entry.name} was created again meanwhile",
-                        )
-                    else:
-                        try:
-                            os.rename(moved, entry.path)
-                        except OSError as error:
-                            outcome = (False, f"kept in {moved}: {why}; cannot move it back ({error.strerror})")
-                        else:
-                            outcome = (False, f"kept: {why}")
-                finally:
-                    restore_ms = (time.monotonic() - t1) * 1000.0
-            stats.lock_ms += restore_ms
-            stats.max_lock_ms = max(stats.max_lock_ms, restore_ms)
-            stats.outcomes[entry.name] = outcome
+def prune(days: float, *, limit: int | None = None, bound_s: float | None = None, dry_run: bool = False) -> Pruned:
+    """Remove the archives older than `days` (and any interrupted removal), oldest first: at most `limit`, none started
+    past `bound_s`; --dry-run only judges them."""
+    started = time.monotonic()
+    deadline = None if bound_s is None else started + bound_s
+    cutoff = time.time() - days * 86_400
+    found = entries()
+    for entry in found:
+        if entry.name.startswith(REMOVING):
+            entry.prunable, entry.reason = True, "an interrupted removal"
+        elif entry.archived < cutoff:
+            entry.prunable, entry.reason = True, f"archived {time.strftime('%Y-%m-%d', time.localtime(entry.archived))}"
         else:
-            ready_to_delete.append((entry, moved))
-
-    for entry, moved in ready_to_delete:
-        make_writable(moved)
-        try:
-            shutil.rmtree(moved)
-        except OSError as error:
-            stats.outcomes[entry.name] = (False, f"partly removed, the rest is in {moved} ({error})")
+            entry.reason = f"archived within {days:g} days"
+    result = Pruned(found, [], [])
+    candidates = [entry for entry in found if entry.prunable]
+    if dry_run:
+        return result
+    for done, entry in enumerate(candidates):
+        if (limit is not None and done >= limit) or (deadline is not None and time.monotonic() > deadline):
+            result.left = len(candidates) - done
+            break
+        path = Path(entry.path)
+        if not entry.name.startswith(REMOVING):
+            claimed = path.with_name(f"{REMOVING}{entry.name}-{secrets.token_hex(4)}")
+            try:
+                os.rename(path, claimed)
+            except FileNotFoundError:
+                continue  # another prune took it
+            except OSError as error:
+                result.failed.append((entry, f"cannot claim it ({error.strerror or error})"))
+                continue
+            path = claimed
+        if why := remove_tree(path, deadline):
+            if why == "time bound":
+                result.left = len(candidates) - done
+                break
+            result.failed.append((entry, f"partly removed, the rest is in {path} ({why})"))
         else:
-            stats.outcomes[entry.name] = (True, "removed")
-    return stats
+            result.removed.append(entry)
+    return result
 
 
-def remove(entry: Entry, cutoff: float) -> tuple[bool, str]:
-    """Remove one prunable directory: thin wrapper over remove_all()."""
-    was_prunable = entry.prunable
-    entry.prunable = True
+def after_close() -> str:
+    """Close's bounded prune: the close message's tail ("" when it removed nothing and nothing failed). Never raises;
+    with a LANE_PRUNE_DAYS that is not a finite number of at least one day it removes nothing (an archive is kept at
+    least a day for reading)."""
+    days = PRUNE_DAYS
+    if not math.isfinite(days) or days < 1:
+        return ""
     try:
-        stats = remove_all([entry], cutoff)
-    finally:
-        entry.prunable = was_prunable
-    return stats.outcomes[entry.name]
+        done = prune(days, limit=mux_shared.constant("mux_lane.config.PRUNE_AT_CLOSE", PRUNE_AT_CLOSE),
+                     bound_s=mux_shared.constant("mux_lane.config.PRUNE_BOUND_S", PRUNE_BOUND_S))
+    except OSError as error:
+        return f"; archives not pruned ({error.strerror or error})"
+    tail = ""
+    if done.removed:
+        tail += f"; pruned {len(done.removed)} archive{'s' if len(done.removed) != 1 else ''} older than {days:g} days"
+    if done.failed:
+        tail += "; not pruned: " + "; ".join(f"{entry.name}: {why}" for entry, why in done.failed)
+    return tail
 
 
-def human(size: int | None) -> str:
-    if size is None:
-        return "-"
-    value = float(size)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{value:.1f} GB"
-
-
-def report(entries: list[Entry], days: float, as_json: bool, verb: str) -> None:
-    """Every directory with its state and verdict; only a candidate is sized."""
-    prunable = [entry for entry in entries if entry.prunable]
+def report(done: Pruned, days: float, as_json: bool, dry_run: bool) -> None:
+    verb = "would remove" if dry_run else "removed"
+    removed = done.removed if not dry_run else [entry for entry in done.entries if entry.prunable]
+    gone = {entry.name for entry in removed}
+    failed = {entry.name: why for entry, why in done.failed}
     if as_json:
-        print(json.dumps({"state_dir": str(state_dir()), "days": days, "dirs": [asdict(entry) for entry in entries],
-                          "prunable": sum(entry.size or 0 for entry in prunable)}, indent=2))
+        rows = [{**asdict(entry), "removed": entry.name in gone and not dry_run,
+                 **({"failure": failed[entry.name]} if entry.name in failed else {})} for entry in done.entries]
+        print(json.dumps({"archive": str(archive_dir()), "days": days, "dry_run": dry_run, "archives": rows},
+                         indent=2))
         return
-    if not entries:
-        print(f"no lane directories in {state_dir()}")
+    if not done.entries:
+        print(f"no archived lane directories in {archive_dir()}")
         return
-    width = max(len(entry.name) for entry in entries)
-    for entry in entries:
-        verdict = f"{verb}: " if entry.prunable else "kept: "
-        print(f"{entry.name:<{width}}  {entry.state:<10} {human(entry.size):>9}  {verdict}{entry.reason}")
-    print(f"{len(entries)} director{'y' if len(entries) == 1 else 'ies'} in {state_dir()}"
-          + f"; {verb}: {len(prunable)}, {human(sum(entry.size or 0 for entry in prunable))}"
-          + f" (released with evidence, nothing newer than {days:g} days)")
+    width = max(len(entry.name) for entry in done.entries)
+    for entry in done.entries:
+        verdict = (f"not removed: {failed[entry.name]}" if entry.name in failed
+                   else f"{verb}: {entry.reason}" if entry.name in gone else f"kept: {entry.reason}")
+        print(f"{entry.name:<{width}}  {verdict}")
+    print(f"{len(done.entries)} archive{'s' if len(done.entries) != 1 else ''} in {archive_dir()}; {verb}: "
+          f"{len(removed)} (archived more than {days:g} days ago)")
 
 
 def prune_main(args: argparse.Namespace) -> int:
-    """`lane prune`: remove released lane directories; --dry-run lists what it would remove."""
-    cutoff = time.time() - args.days * 86_400
-    cache = HoldsCache()
-    resolver = PathResolver(state_dir())
-    entries = survey(cache=cache, resolver=resolver)
-    for entry in entries:
-        judge_scan(entry, cutoff, days=args.days)
-    if args.dry_run:
-        report(entries, args.days, args.json, "would remove")
-        return 0
-    stats = remove_all(entries, cutoff, cache=cache, resolver=resolver)
-    failed = 0
-    for entry in entries:
-        if entry.name not in stats.outcomes:
-            continue
-        removed, message = stats.outcomes[entry.name]
-        entry.prunable = removed
-        if not removed:
-            entry.reason = message.removeprefix("kept: ")
-        failed |= not removed and message.startswith(("partly", "kept in"))
-    report(entries, args.days, args.json, "removed")
-    return 1 if failed else 0
+    """`lane prune`: remove the archives older than --days; --dry-run lists them. Never creates a directory."""
+    done = prune(args.days, dry_run=args.dry_run)
+    report(done, args.days, args.json, args.dry_run)
+    return 1 if done.failed else 0

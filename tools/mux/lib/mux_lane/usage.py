@@ -12,7 +12,7 @@ Bounded with one rotation: once the log reaches MAX_BYTES, the next writer moves
 previous one) and starts a new log. Every row is one write on an O_APPEND descriptor, so concurrent writers never
 interleave inside a line; the rotation is taken under ROTATE_LOCK (bounded: past ROTATE_WAIT_S the row is appended
 without rotating). A log that cannot be written never stops a lane command (record returns False). `lane prune` and
-the state directory's prune never remove it (state.prune_state).
+close's prune remove only archived lane directories (pruning.py), never the log nor its rotation.
 """
 from __future__ import annotations
 

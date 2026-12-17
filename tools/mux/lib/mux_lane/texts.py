@@ -447,31 +447,19 @@ it, then the entry `start --role` would take now, or why it would stop (every en
 marked, or the first unmarked one refused by billing). Logins are not checked: a start
 still skips an entry whose login check answers "logged out". --json prints the same as
 JSON. Markers are this machine's: on a coordinator, they hold for its --machine starts.""",
-    "prune": """`prune` removes this machine's released lane directories: only with release
-evidence for a lane that ran here (<lane>.released, written when a confirmed,
-generation-stamped lane is released by `close` here; a lane another machine
-forwarded here is closed and released here too) and
-nothing newer than --days N (default LANE_PRUNE_DAYS, 14, finite) or
-written after that release. It keeps every
-directory that is active, reused, held by a wait or record, or fresh; legacy ones
-without evidence are only listed.
---dry-run (read-only, `--json` too; removed in #138: `inventory`) lists every
-directory with its state (active, released, legacy, symlink, quarantine), whether
-prune would remove it and why not (same rules, stops scanning a directory at its
-first fresh file). It collects under the records lock, scans
-without it, rechecks the evidence and records under the lock, renames the
-directory to a hidden .prune-<lane>-<token> beside it, scans that again (a `put`
-that landed meanwhile puts it back) and only then deletes it, outside the lock.
-Symlinks are removed, never followed; read-only files and directories are removed
-too. It sizes only what it removes (no total). Per machine: run it where the
-directories are. Refused inside a lane (--dry-run is not).
-
-It also runs by itself, at most once a day per machine: after `close` released
-a lane (a close-on-done too), a detached background run removes exactly what `prune`
-would (cutoff LANE_PRUNE_DAYS, at least 1 day, else skipped); start and
-close only read the opt-out and a stamp, never scan. It logs one line per run
-(removed, with sizes; kept, by state) to <state dir>/.auto-prune/log; legacy
-directories stay listed only. LANE_AUTO_PRUNE=0 turns it off.""",
+    "prune": """`close` moves the lane's directory (its files and .meta/, its start
+record included) to this machine's archive, <state dir>/.archive/<lane>-<generation>/,
+so a later start of that name gets a fresh directory; the archive keeps the files
+for reading (`result <lane>` of a closed lane names it). Then close removes, at
+once, at most 20 archives older than LANE_PRUNE_DAYS (default 14; not a finite
+number of at least 1 day: none), starting none after 2 s.
+`prune [--days N]` removes every archive older than N days (default
+LANE_PRUNE_DAYS) now; --dry-run (--json too) lists each archive and whether it
+would go. Nothing else is removed: no lane's own directory, the usage log
+(events.jsonl and its rotation) nor any other state file. An archive is renamed
+to a hidden .removing-<name> before it is deleted, so an interrupted removal is
+finished by the next prune. Links are removed, never followed. Per machine: run
+it where the archives are; it works from any lane.""",
     "remote": """`remote pause [REASON]` stops any new remote lane from being allocated from or to
 this machine while the machines are synced for a protocol change (a cutover): a
 marker in the lane state directory (.remote-pause/pause.json) with the reason, who
@@ -622,9 +610,8 @@ MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
 LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
 LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
 LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_DIR, LANE_HEAVY_MAX and
-LANE_HEAVY_LANE_BUDGET, and LANE_AUTO_PRUNE, LANE_WATCH_COALESCE_S and a few
-other transitional ones until their mechanisms retire; every other bound is
-fixed.
+LANE_HEAVY_LANE_BUDGET, and LANE_WATCH_COALESCE_S and a few other transitional
+ones until their mechanisms retire; every other bound is fixed.
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every forwarded command (a wait at
 its timeout plus 120 s, any other LANE_FORWARD_TIMEOUT_S, default 300 s). A wait stopped by a signal (SIGTERM from a replacement or
@@ -637,14 +624,12 @@ its put files and --new-result files, and in .meta/ its start record
 (lane.json), log, checkpoints, session (a Codex or agy lane's), pid markers
 (pid, watch, remote-pid, the callers' wait-<caller>.pid and watch-<caller>.pid),
 assignment record and cursors; forward.json there is the pointer of a lane this
-machine forwarded to another (`help machines`). `prune --dry-run` lists the
-directories, `prune` removes released ones, by itself at most once a day after a
-release unless LANE_AUTO_PRUNE=0 (`help prune`). A flat <lane>.lane or
+machine forwarded to another (`help machines`). `close` moves the directory to
+.archive/<lane>-<generation>/; archives older than LANE_PRUNE_DAYS go at a later
+close or with `prune` (`help prune`). A flat <lane>.lane or
 <lane>.forward of the previous layout is never read: `status` names it and
 `start` refuses its name; close that lane with the previous version, or remove
 the file.
-<lane>.released is release evidence (a generation-stamped lane released here),
-kept while its directory is.
 <lane>.sent is the lane's delivery record and <lane>.events its event log, both on
 the coordinator's machine (`help history`);
 the quota markers in .quota/ there too (`quota --help`);
@@ -654,8 +639,7 @@ digest of the last result a wait or watch delivered, which it never announces as
 and writes its `announced`, the last one it told the user about, which the next wait
 still returns). laneguard
 keeps .laneguard-idle-<pane> while it has notified about a coordinator pane idle with
-lanes nobody waits on (removed when that pane works again). Files of released lanes
-untouched for LANE_PRUNE_DAYS (default 14) are removed by start and close.""",
+lanes nobody waits on (removed when that pane works again).""",
     "history": """What a coordinator was told about a lane, and what is still owed, is kept in one
 place on the coordinator's machine:
 

@@ -78,12 +78,31 @@ def route_text(role: object, route: dict) -> str:
     return f"FALLBACK of role {role or '?'}: route {route.get('index', '?')}/{route.get('of', '?')}, {how}"
 
 
+def archived_note(lane: str, path: Path | None) -> str:
+    """Where a closed lane's files are (its newest archive here, pruning.archive), and its result file there when the
+    path it had is in its old directory; "" for a lane with no archive here."""
+    from .pruning import archived  # pruning imports state, as this module does
+    from .state import lane_dir
+
+    found = archived(lane)
+    if not found:
+        return ""
+    note = f"lane {lane} is closed: its files are archived in {found[0]}"
+    with contextlib.suppress(ValueError):
+        moved = found[0] / path.relative_to(lane_dir(lane)) if path is not None else None
+        if moved is not None and moved.is_file():
+            return f"{note}; its result file: {ctx.TOOL} result {lane} --file {moved}"
+    return f"{note} ({ctx.TOOL} result {lane} --file <a file there> reads one)"
+
+
 def show_result(lane: str, path: Path | None, lines: int) -> int:
     """`lane result`: the lane's result file read on its machine, with whether it is complete."""
     record = use_lane_record(lane)
     marker = sent_marker(lane)
     # The start record's file, else the one its last delivery named (an agent `start` did not record).
     path = path or known_result_file(lane, marker)
+    if not record and (path is None or not path.exists()) and (note := archived_note(lane, path)):
+        raise LaneError(note)
     if path is None:
         raise LaneError(f"lane {lane} has no recorded result file (send --until-file or --new-result records "
                         "it): pass --file PATH")

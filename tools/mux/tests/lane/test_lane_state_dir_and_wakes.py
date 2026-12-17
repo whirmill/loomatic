@@ -3,7 +3,7 @@
 
 Covers:
 - State dir writer: records, mirrors, ledger, `.session` (lane_session hook), checkpoints, lane dirs and
-  the release evidence all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
+  the archive of a closed lane all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
   2. git-ff-default busy-checkout detection (`tools/mux/bin/git-ff-default`)
@@ -88,8 +88,6 @@ def clean_env(home: Path, *bin_dirs: Path, **extra: str) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "LANE_AUTO_PRUNE": "0",
-        "HERDR_LANE_AUTO_PRUNE": "0",
         **extra,
     }
 
@@ -108,7 +106,7 @@ def load_module_from_path(name: str, path: Path):
 
 
 def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
-    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and the release evidence
+    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and a closed lane's archive
     appear under `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`. One directory per
     lane (#234, 13d): its start record, log, checkpoints and session are in its `.meta/`, never flat beside it."""
     with tempfile.TemporaryDirectory() as raw:
@@ -194,11 +192,12 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
         assert "own pane:" not in forwarded.stdout + forwarded.stderr  # a forwarded status names no pane there
         assert (new_dir / ".forwarded").is_dir() and not any((new_dir / ".forwarded").iterdir())
 
-        # 5. Close: its release evidence (.released). (Lane jobs are no longer archived there: #220, 12b.)
+        # 5. Close: the lane's directory archived under the state dir (#234, 13d D2), its log there.
         closed = subprocess.run([str(LANE), "close", "demo"], env=env, capture_output=True, text=True, timeout=30)
         assert closed.returncode == 0, closed.stdout + closed.stderr
-        assert (new_dir / "demo.released").is_file(), f"missing {new_dir / 'demo.released'}"
-        assert not (meta / "lane.json").exists() and "closed pane" in (meta / "log").read_text()
+        archived = [path for path in (new_dir / ".archive").iterdir() if path.name.startswith("demo-")]
+        assert len(archived) == 1, f"missing the archive of demo in {new_dir / '.archive'}"
+        assert not meta.exists() and "closed pane" in (archived[0] / ".meta/log").read_text()
         flat = sorted(path.name for path in new_dir.iterdir()
                       if path.suffix in (".lane", ".log", ".session", ".checkpoints", ".forward"))
         assert flat == [], f"flat files of the previous layout: {flat}"
