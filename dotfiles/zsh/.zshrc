@@ -63,31 +63,21 @@ nvimide() {
 }
 alias nvim-ide=nvimide
 
-if (( ZSH_HAS_TTY )) && [[ -r "$HOME/.antigen/antigen.zsh" ]]; then
-  source "$HOME/.antigen/antigen.zsh"
-elif (( ZSH_HAS_TTY )) && [[ -r /opt/homebrew/share/antigen/antigen.zsh ]]; then
-  source /opt/homebrew/share/antigen/antigen.zsh
-elif (( ZSH_HAS_TTY )) && [[ -r /home/linuxbrew/.linuxbrew/share/antigen/antigen.zsh ]]; then
-  source /home/linuxbrew/.linuxbrew/share/antigen/antigen.zsh
+# Plugins through antidote (docs/bootstrap.md, antidote), TTY shells only: ~/.zsh_plugins.txt lists them in load
+# order, and `antidote load` sources its static bundle ~/.zsh_plugins.zsh, rebuilt when the list is newer.
+if (( ZSH_HAS_TTY )) && [[ -r "$HOME/.antidote/antidote.zsh" && -r "$HOME/.zsh_plugins.txt" ]]; then
+  source "$HOME/.antidote/antidote.zsh"
 fi
-
-if (( ZSH_HAS_TTY )) && typeset -f antigen >/dev/null 2>&1; then
-  # Load the oh-my-zsh's library.
-  antigen use oh-my-zsh
-  # Bundles from the default repo (robbyrussell's oh-my-zsh).
-  antigen bundle git
-  antigen bundle pip
-  antigen bundle command-not-found
-  antigen bundle wd
-  # Syntax highlighting bundle.
-  antigen bundle zsh-users/zsh-syntax-highlighting
-  # Autocompletion
-  antigen bundle zsh-users/zsh-completions
-  # Load the theme.
-  antigen theme romkatv/powerlevel10k
-
-  # Tell antigen that you're done.
-  antigen apply
+if (( ZSH_HAS_TTY )) && (( ${+functions[antidote]} )); then
+  # The oh-my-zsh library and plugins read these (antigen's `use oh-my-zsh` set them the same way): the oh-my-zsh
+  # clone in antidote's home and its cache directory. `antidote home` runs in this shell and sets REPLY.
+  antidote home >/dev/null
+  ZSH="$REPLY/github.com/ohmyzsh/ohmyzsh"
+  ZSH_CACHE_DIR="$ZSH/cache/"
+  # Plugins call compdef before the one compinit below: queue each call, replayed after it.
+  typeset -ga _loomatic_compdefs=()
+  compdef() { _loomatic_compdefs+=("${(j: :)${(q)@}}"); }
+  antidote load "$HOME/.zsh_plugins.txt"
 fi
 
 # Plugins can mutate PATH; reapply only path priorities.
@@ -109,15 +99,20 @@ fi
 # [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
 # Initialize completions once, after plugins have had a chance to extend fpath,
-# with the normal audit (never -C). Antigen's cache defers its own compinit to
-# the first prompt (the `_antigen_compinit` precmd hook) and stubs `compdef`
-# until then: run that one now instead of a second, so the hook is dropped and
-# later compdef calls (Worktrunk below) register.
+# with the normal audit (never -C), then replay the compdef calls the plugins
+# queued while they loaded (later compdef calls, Worktrunk below, register directly).
 autoload -Uz compinit
-if (( ${+functions[_antigen_compinit]} )); then
-  _antigen_compinit
-else
-  compinit
+if (( ${+_loomatic_compdefs} )); then
+  unfunction compdef 2>/dev/null
+fi
+compinit
+if (( ${+_loomatic_compdefs} )); then
+  if (( ${+functions[compdef]} )); then
+    for _loomatic_compdef in "${_loomatic_compdefs[@]}"; do
+      eval "compdef $_loomatic_compdef"
+    done
+  fi
+  unset _loomatic_compdef _loomatic_compdefs
 fi
 
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.

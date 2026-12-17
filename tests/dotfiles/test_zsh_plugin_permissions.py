@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic tests for zsh/antigen directory permissions under umask 002 (issue #54)."""
+"""Hermetic tests for the zsh plugin directories' permissions under umask 002 (issue #54): antidote (#256)."""
 from __future__ import annotations
 
 import contextlib
@@ -20,6 +20,22 @@ from bootstrap import BootstrapApp, load_manifest
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(ROOT / "installer/manifest.toml")
 GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
+ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"  # v2.4.0 (docs/bootstrap.md, antidote)
+
+
+def bundle_home(home: Path) -> Path:
+    """Where antidote clones its bundles by default (antidote home), on this platform."""
+    return home / ("Library/Caches/antidote" if sys.platform == "darwin" else ".cache/antidote")
+
+
+def make_antidote(home: Path, mode: int) -> Path:
+    """~/.antidote checked out at its pin (antidote.zsh, functions/ and the detached HEAD) with mode on its directories."""
+    antidote = make_dir(home / ".antidote", mode)
+    (antidote / "antidote.zsh").write_text("# fixture\n", encoding="utf-8")
+    make_dir(antidote / "functions", mode)
+    make_dir(antidote / ".git", mode)
+    (antidote / ".git/HEAD").write_text(f"{ANTIDOTE_COMMIT}\n", encoding="utf-8")
+    return antidote
 
 
 @contextlib.contextmanager
@@ -54,8 +70,8 @@ def make_dir(path: Path, mode: int) -> Path:
 
 
 def run_zsh_sync(home: Path, *, dry_run: bool = False, explicit: bool = False) -> str:
-    """The zsh component's install: configuration only, or `explicit` (the zsh component brings no dependency: antigen
-    is a manual prerequisite, F5, #171)."""
+    """The zsh component's install: configuration only, or `explicit` (the zsh component brings no dependency:
+    antidote is a manual prerequisite, as antigen was, F5, #171, #256)."""
     app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=dry_run)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
@@ -93,7 +109,7 @@ def run_compaudit(directories: list[Path]) -> subprocess.CompletedProcess[str]:
     )
 
 
-class ZshAntigenPermissionsTests(unittest.TestCase):
+class ZshPluginPermissionsTests(unittest.TestCase):
     def assert_not_group_or_other_writable(self, path: Path) -> None:
         mode = mode_of(path)
         self.assertEqual(
@@ -108,50 +124,47 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
                 f"{path} lost owner rwx bits (mode {oct(mode)})",
             )
 
-    def test_existing_antigen_bundle_tree_removes_group_and_other_write_under_umask_002(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="zsh-antigen-tree-") as raw:
+    def test_existing_antidote_and_bundle_trees_remove_group_and_other_write_under_umask_002(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-tree-") as raw:
             home = make_dir(Path(raw).resolve() / "home", 0o755)
-            antigen = make_dir(home / ".antigen", 0o775)
-            (antigen / "antigen.zsh").write_text("# existing antigen\n", encoding="utf-8")
-            bundles = make_dir(antigen / "bundles", 0o775)
-            zsh_users = make_dir(bundles / "zsh-users", 0o775)
+            antidote = make_antidote(home, 0o775)
+            antidote_functions = antidote / "functions"
+            cache_parent = make_dir(bundle_home(home).parent, 0o775)
+            bundles = make_dir(bundle_home(home), 0o775)
+            github = make_dir(bundles / "github.com", 0o775)
+            zsh_users = make_dir(github / "zsh-users", 0o775)
             completions = make_dir(zsh_users / "zsh-completions", 0o775)
             completions_src = make_dir(completions / "src", 0o777)
             (completions_src / "_example").write_text("#compdef example\n", encoding="utf-8")
-            omz_git = make_dir(bundles / "robbyrussell/oh-my-zsh/plugins/git", 0o770)
-            for parent in (
-                bundles / "robbyrussell",
-                bundles / "robbyrussell/oh-my-zsh",
-                bundles / "robbyrussell/oh-my-zsh/plugins",
-            ):
+            omz_git = make_dir(github / "ohmyzsh/ohmyzsh/plugins/git", 0o770)
+            for parent in (github / "ohmyzsh", github / "ohmyzsh/ohmyzsh", github / "ohmyzsh/ohmyzsh/plugins"):
                 os.chmod(parent, 0o775)
-            private_cache = make_dir(antigen / "private-cache", 0o700)
+            private_cache = make_dir(bundles / "private-cache", 0o700)
             unrelated = make_dir(home / "unrelated-dir", 0o775)
 
-            # The installer never fetches antigen (a manual step, #171 8f; the download module retired with it): any
-            # URL opened during the sync fails the test.
+            # The installer never fetches antidote (a manual step, as antigen was, #171 8f): any URL opened during the
+            # sync fails the test.
             with process_umask(0o002), patch(
                 "urllib.request.urlopen",
                 side_effect=AssertionError("the zsh sync opened a URL"),
             ):
                 run_zsh_sync(home)
 
-            dirs = real_directories_under(antigen)
-            self.assertIn(antigen, dirs)
-            self.assertIn(completions_src, dirs)
-            self.assertIn(omz_git, dirs)
-            self.assertIn(private_cache, dirs)
+            dirs = real_directories_under(antidote) + real_directories_under(bundles)
+            for directory in (antidote, antidote_functions, bundles, completions_src, omz_git, private_cache):
+                self.assertIn(directory, dirs)
             for directory in dirs:
                 self.assert_not_group_or_other_writable(directory)
-            self.assertEqual((antigen / "antigen.zsh").read_text(encoding="utf-8"), "# existing antigen\n")
+            self.assertEqual((antidote / "antidote.zsh").read_text(encoding="utf-8"), "# fixture\n")
             self.assertEqual((completions_src / "_example").read_text(encoding="utf-8"), "#compdef example\n")
             self.assertEqual(mode_of(unrelated), 0o775, "unrelated directory in HOME was modified")
+            # antidote's home is no fpath entry: compaudit never checks its parent, so the sync leaves it.
+            self.assertEqual(mode_of(cache_parent), 0o775, "the bundle home's parent was modified")
 
     def test_managed_zsh_fpath_directories_under_home_are_hardened_and_absent_ones_not_created(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zsh-fpath-present-") as raw:
             home = make_dir(Path(raw).resolve() / "home", 0o755)
-            antigen = make_dir(home / ".antigen", 0o755)
-            (antigen / "antigen.zsh").write_text("# fixture\n", encoding="utf-8")
+            make_antidote(home, 0o755)
             make_dir(home / ".docker", 0o755)
             docker_completions = make_dir(home / ".docker/completions", 0o775)
             docker_nested = make_dir(docker_completions / "extra", 0o777)
@@ -166,81 +179,79 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="zsh-fpath-absent-") as raw:
             home = make_dir(Path(raw).resolve() / "home", 0o755)
-            antigen = make_dir(home / ".antigen", 0o755)
-            (antigen / "antigen.zsh").write_text("# fixture\n", encoding="utf-8")
+            make_antidote(home, 0o755)
 
             with process_umask(0o002):
                 run_zsh_sync(home)
 
             self.assertFalse((home / ".docker").exists(), "zsh sync created an absent ~/.docker directory")
+            self.assertFalse(bundle_home(home).exists(), "zsh sync created an absent antidote home")
 
     def test_dry_run_changes_nothing_before_real_sync_hardens_permissions(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="zsh-antigen-dryrun-") as raw:
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-dryrun-") as raw:
             root = Path(raw).resolve()
-            # Existing antigen and fpath tree: dry run leaves every mode untouched; real run hardens them.
+            # Existing antidote, bundles and fpath tree: dry run leaves every mode untouched; real run hardens them.
             home = make_dir(root / "home-existing", 0o755)
-            antigen = make_dir(home / ".antigen", 0o775)
-            (antigen / "antigen.zsh").write_text("# fixture\n", encoding="utf-8")
-            bundles = make_dir(antigen / "bundles", 0o775)
-            bundle_src = make_dir(bundles / "zsh-users/zsh-completions/src", 0o777)
+            antidote = make_antidote(home, 0o775)
+            bundles = make_dir(bundle_home(home), 0o775)
+            bundle_src = make_dir(bundles / "github.com/zsh-users/zsh-completions/src", 0o777)
             make_dir(home / ".docker", 0o755)
             docker_completions = make_dir(home / ".docker/completions", 0o775)
 
             with process_umask(0o002):
                 run_zsh_sync(home, dry_run=True)
 
-            self.assertEqual(mode_of(antigen), 0o775, "dry run modified ~/.antigen permissions")
-            self.assertEqual(mode_of(bundles), 0o775, "dry run modified ~/.antigen/bundles permissions")
+            self.assertEqual(mode_of(antidote), 0o775, "dry run modified ~/.antidote permissions")
+            self.assertEqual(mode_of(bundles), 0o775, "dry run modified the antidote home's permissions")
             self.assertEqual(mode_of(bundle_src), 0o777, "dry run modified nested bundle permissions")
             self.assertEqual(mode_of(docker_completions), 0o775, "dry run modified ~/.docker/completions permissions")
 
             with process_umask(0o002):
                 run_zsh_sync(home, dry_run=False)
 
-            for directory in (*real_directories_under(antigen), docker_completions):
+            for directory in (*real_directories_under(antidote), *real_directories_under(bundles), docker_completions):
                 self.assert_not_group_or_other_writable(directory)
 
-            # Fresh home without antigen: neither a dry run nor a real explicit one creates ~/.antigen (antigen is a
-            # manual prerequisite, F5, #171).
+            # Fresh home without antidote: neither a dry run nor a real explicit one creates ~/.antidote (antidote is a
+            # manual prerequisite, as antigen was, F5, #171).
             fresh_home = make_dir(root / "home-fresh", 0o755)
             for dry_run in (True, False):
                 with process_umask(0o002):
                     run_zsh_sync(fresh_home, dry_run=dry_run, explicit=True)
-                self.assertFalse((fresh_home / ".antigen").exists(), f"dry_run={dry_run} created ~/.antigen")
+                self.assertFalse((fresh_home / ".antidote").exists(), f"dry_run={dry_run} created ~/.antidote")
 
-    def test_every_sync_reports_a_missing_antigen_and_fetches_nothing(self) -> None:
-        # Antigen is a manual prerequisite (F5, #171): neither the configuration-only sync nor an explicit install
-        # fetches it; a missing one is named, once, with the documented command (bin/antigen.zsh at its pinned commit,
-        # checked against its sha256), and the zsh trees are still hardened.
+    def test_every_sync_reports_a_missing_antidote_and_fetches_nothing(self) -> None:
+        # antidote is a manual prerequisite (as antigen was, F5, #171): neither the configuration-only sync nor an
+        # explicit install fetches it; a missing one is named, once, with the documented command (v2.4.0 checked out at
+        # its pinned commit), and the zsh trees are still hardened.
         for explicit in (False, True):
-            with self.subTest(explicit=explicit), tempfile.TemporaryDirectory(prefix="zsh-antigen-manual-") as raw:
+            with self.subTest(explicit=explicit), tempfile.TemporaryDirectory(prefix="zsh-antidote-manual-") as raw:
                 home = make_dir(Path(raw).resolve() / "home", 0o755)
                 make_dir(home / ".docker", 0o755)
                 docker_completions = make_dir(home / ".docker/completions", 0o775)
                 with process_umask(0o002):
                     output = run_zsh_sync(home, explicit=explicit)
-                self.assertFalse((home / ".antigen").exists())
-                named = [line for line in output.splitlines() if "antigen (~/.antigen/antigen.zsh) is missing" in line]
+                self.assertFalse((home / ".antidote").exists())
+                named = [line for line in output.splitlines() if "antidote (~/.antidote) is missing" in line]
                 self.assertEqual(len(named), 1, output)
                 self.assertTrue(named[0].startswith("[bootstrap] Manual step: "), named[0])
-                self.assertIn("/235311dbd282bd18dce1e965b3e9ffb13af04da2/bin/antigen.zsh", named[0])
-                self.assertIn("0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e", named[0])
+                self.assertIn(f"https://github.com/mattmc3/antidote.git {ANTIDOTE_COMMIT} && ", named[0])
+                self.assertIn(f"checkout -q --detach {ANTIDOTE_COMMIT}", named[0])
                 self.assertNotIn("Downloading", output)
                 self.assert_not_group_or_other_writable(docker_completions)
 
     def test_sync_never_touches_directories_outside_home_including_symlinks(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="zsh-antigen-outside-") as raw:
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-outside-") as raw:
             root = Path(raw).resolve()
-            # Case 1: symlinks inside ~/.antigen and at ~/.docker/completions pointing outside HOME.
+            # Case 1: symlinks inside the antidote home and at ~/.docker/completions pointing outside HOME.
             outside_bundle = make_dir(root / "outside-bundle", 0o775)
             outside_nested = make_dir(outside_bundle / "nested", 0o777)
             outside_docker = make_dir(root / "outside-docker", 0o775)
             sibling = make_dir(root / "sibling-outside", 0o775)
 
             home = make_dir(root / "home", 0o755)
-            antigen = make_dir(home / ".antigen", 0o775)
-            (antigen / "antigen.zsh").write_text("# fixture\n", encoding="utf-8")
-            bundles = make_dir(antigen / "bundles", 0o775)
+            antidote = make_antidote(home, 0o775)
+            bundles = make_dir(bundle_home(home), 0o775)
             in_home_bundle = make_dir(bundles / "in-home-bundle", 0o775)
             bundle_link = bundles / "external-bundle"
             bundle_link.symlink_to(outside_bundle, target_is_directory=True)
@@ -253,25 +264,30 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
             with process_umask(0o002):
                 run_zsh_sync(home)
 
-            for directory in (antigen, bundles, in_home_bundle):
+            for directory in (antidote, bundles, in_home_bundle):
                 self.assert_not_group_or_other_writable(directory)
             self.assertTrue(bundle_link.is_symlink())
             self.assertTrue(broken_link.is_symlink())
             self.assertTrue(docker_link.is_symlink())
-            self.assertEqual(mode_of(outside_bundle), 0o775, "sync followed symlink inside ~/.antigen outside HOME")
+            self.assertEqual(mode_of(outside_bundle), 0o775, "sync followed symlink in the antidote home outside HOME")
             self.assertEqual(mode_of(outside_nested), 0o777, "sync walked symlinked directory outside HOME")
             self.assertEqual(mode_of(outside_docker), 0o775, "sync followed ~/.docker/completions symlink outside HOME")
             self.assertEqual(mode_of(sibling), 0o775, "sync touched unrelated directory outside HOME")
 
-            # Case 2: ~/.antigen itself is a symlink pointing outside HOME.
-            outside_antigen = make_dir(root / "outside-antigen", 0o775)
-            (outside_antigen / "antigen.zsh").write_text("# outside\n", encoding="utf-8")
-            outside_antigen_bundle = make_dir(outside_antigen / "bundles/pkg", 0o775)
-            os.chmod(outside_antigen / "bundles", 0o775)
+            # Case 2: ~/.antidote and the antidote home are symlinks pointing outside HOME.
+            outside_antidote = make_dir(root / "outside-antidote", 0o775)
+            (outside_antidote / "antidote.zsh").write_text("# outside\n", encoding="utf-8")
+            outside_antidote_functions = make_dir(outside_antidote / "functions", 0o775)
+            outside_bundles = make_dir(root / "outside-bundles", 0o775)
+            outside_antidote_bundle = make_dir(outside_bundles / "github.com/pkg", 0o775)
+            os.chmod(outside_bundles / "github.com", 0o775)
 
-            home_linked = make_dir(root / "home-linked-antigen", 0o755)
-            antigen_link = home_linked / ".antigen"
-            antigen_link.symlink_to(outside_antigen, target_is_directory=True)
+            home_linked = make_dir(root / "home-linked-antidote", 0o755)
+            antidote_link = home_linked / ".antidote"
+            antidote_link.symlink_to(outside_antidote, target_is_directory=True)
+            bundles_link = bundle_home(home_linked)
+            make_dir(bundles_link.parent, 0o755)
+            bundles_link.symlink_to(outside_bundles, target_is_directory=True)
             make_dir(home_linked / ".docker", 0o755)
             real_docker_completions = make_dir(home_linked / ".docker/completions", 0o775)
 
@@ -279,32 +295,33 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
                 run_zsh_sync(home_linked)
 
             self.assert_not_group_or_other_writable(real_docker_completions)
-            self.assertTrue(antigen_link.is_symlink())
-            self.assertEqual(mode_of(outside_antigen), 0o775, "sync followed ~/.antigen symlink outside HOME")
+            self.assertTrue(antidote_link.is_symlink())
+            self.assertTrue(bundles_link.is_symlink())
+            self.assertEqual(mode_of(outside_antidote), 0o775, "sync followed ~/.antidote symlink outside HOME")
+            self.assertEqual(mode_of(outside_antidote_functions), 0o775, "sync descended through ~/.antidote symlink")
+            self.assertEqual(mode_of(outside_bundles), 0o775, "sync followed the antidote home symlink outside HOME")
             self.assertEqual(
-                mode_of(outside_antigen_bundle),
+                mode_of(outside_antidote_bundle),
                 0o775,
-                "sync descended through ~/.antigen symlink outside HOME",
+                "sync descended through the antidote home symlink outside HOME",
             )
 
     def test_cli_install_under_umask_002_hardens_tree_and_satisfies_compaudit(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="zsh-antigen-cli-") as raw:
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-cli-") as raw:
             root = Path(raw).resolve()
             outside = make_dir(root / "outside", 0o775)
             home = make_dir(root / "home", 0o755)
-            antigen = make_dir(home / ".antigen", 0o775)
-            (antigen / "antigen.zsh").write_text("# fixture\n", encoding="utf-8")
-            bundles = make_dir(antigen / "bundles", 0o775)
-            completions_src = make_dir(bundles / "zsh-users/zsh-completions/src", 0o777)
-            for parent in (bundles / "zsh-users", bundles / "zsh-users/zsh-completions"):
+            antidote = make_antidote(home, 0o775)
+            antidote_functions = antidote / "functions"
+            (antidote_functions / "antidote").write_text("# fixture\n", encoding="utf-8")
+            bundles = make_dir(bundle_home(home), 0o775)
+            github = make_dir(bundles / "github.com", 0o775)
+            completions_src = make_dir(github / "zsh-users/zsh-completions/src", 0o777)
+            for parent in (github / "zsh-users", github / "zsh-users/zsh-completions"):
                 os.chmod(parent, 0o775)
             (completions_src / "_demo").write_text("#compdef demo\n", encoding="utf-8")
-            git_plugin = make_dir(bundles / "robbyrussell/oh-my-zsh/plugins/git", 0o775)
-            for parent in (
-                bundles / "robbyrussell",
-                bundles / "robbyrussell/oh-my-zsh",
-                bundles / "robbyrussell/oh-my-zsh/plugins",
-            ):
+            git_plugin = make_dir(github / "ohmyzsh/ohmyzsh/plugins/git", 0o775)
+            for parent in (github / "ohmyzsh", github / "ohmyzsh/ohmyzsh", github / "ohmyzsh/ohmyzsh/plugins"):
                 os.chmod(parent, 0o775)
             (git_plugin / "_gitdemo").write_text("#compdef gitdemo\n", encoding="utf-8")
             (bundles / "ext-link").symlink_to(outside, target_is_directory=True)
@@ -312,7 +329,7 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
             docker_completions = make_dir(home / ".docker/completions", 0o775)
             (docker_completions / "_docker").write_text("#compdef docker\n", encoding="utf-8")
 
-            fpath_dirs = [completions_src, git_plugin, docker_completions]
+            fpath_dirs = [antidote_functions, completions_src, git_plugin, docker_completions]
             if shutil.which("zsh"):
                 before = run_compaudit(fpath_dirs)
                 self.assertNotEqual(
@@ -344,7 +361,7 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
                 umask=0o002,
             )
             self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-            self.assertEqual(mode_of(antigen), 0o775, "CLI --dry-run modified ~/.antigen")
+            self.assertEqual(mode_of(antidote), 0o775, "CLI --dry-run modified ~/.antidote")
             self.assertEqual(mode_of(completions_src), 0o777, "CLI --dry-run modified bundle dir")
             self.assertEqual(mode_of(docker_completions), 0o775, "CLI --dry-run modified ~/.docker/completions")
 
@@ -359,7 +376,7 @@ class ZshAntigenPermissionsTests(unittest.TestCase):
             )
             self.assertEqual(real.returncode, 0, real.stdout + real.stderr)
 
-            for directory in (*real_directories_under(antigen), docker_completions):
+            for directory in (*real_directories_under(antidote), *real_directories_under(bundles), docker_completions):
                 self.assert_not_group_or_other_writable(directory)
             self.assertEqual(mode_of(outside), 0o775, "CLI install modified symlink target outside HOME")
 

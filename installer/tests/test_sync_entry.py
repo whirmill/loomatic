@@ -93,7 +93,7 @@ def fake_package_tools(directory: Path, calls: Path) -> str:
 
 
 def upgraded_home(home: Path, overlay: Path, head: str | None) -> dict[str, object]:
-    """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antigen, no Pi
+    """A home an earlier Loomatic installed, its package artifacts missing (no pinned CPython, no antidote, no Pi
     node_modules): a pinned selection (zsh, git, pi, the claude, codex and antigravity harnesses, herdr and rex, whose
     CLIs, Herdr TUI and Rex Linux server come from the package lists), a remembered overlay whose [selection] still
     names retired dependency names (the AKS toolchain's, the language servers', the editor toolchain's, full, the
@@ -153,13 +153,13 @@ class SyncEntryTests(unittest.TestCase):
         # -I -S: no site-packages (the workspace's editable loomatic-installer), no PYTHONPATH, no script directory.
         return run([sys.executable, "-I", "-S", str(SYNC), *args], self.home, self.path)
 
-    def assert_antigen_manual_step(self, stdout: str) -> None:
-        """One line names antigen as a manual step with the documented command: bin/antigen.zsh at the pinned commit,
-        checked against its sha256 (docs/bootstrap.md, antigen)."""
-        named = [line for line in stdout.splitlines() if line.startswith("[bootstrap] Manual step: antigen ")]
+    def assert_antidote_manual_step(self, stdout: str) -> None:
+        """One line names antidote as a manual step with the documented command: v2.4.0 checked out at its pinned
+        commit (docs/bootstrap.md, antidote)."""
+        named = [line for line in stdout.splitlines() if line.startswith("[bootstrap] Manual step: antidote ")]
         self.assertEqual(len(named), 1, stdout[-4000:])
-        self.assertIn("/235311dbd282bd18dce1e965b3e9ffb13af04da2/bin/antigen.zsh", named[0])
-        self.assertIn("0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e", named[0])
+        self.assertIn("https://github.com/mattmc3/antidote.git db7fc72fe4def06248893584f43857c0858a7a3e && ", named[0])
+        self.assertIn("checkout -q --detach db7fc72fe4def06248893584f43857c0858a7a3e", named[0])
 
     def test_sync_installs_on_the_standard_library_alone_without_uv(self) -> None:
         result = self.sync("install", "--yes", "--skip-dependency-install", "--components", "git",
@@ -244,9 +244,9 @@ class SyncEntryTests(unittest.TestCase):
                 backups = [item for item in (home / ".local/state/loomatic/backups").rglob(".gitconfig")
                            if item.is_file() and "Before The Sync" in item.read_text()]
                 self.assertEqual(len(backups), 1, output[-4000:])
-                # No package effect: no pinned CPython, no antigen, no Pi package dependencies.
+                # No package effect: no pinned CPython, no antidote, no Pi package dependencies.
                 self.assertFalse((home / PINNED_PYTHON_DIR).exists())
-                self.assertFalse((home / ".antigen/antigen.zsh").exists())
+                self.assertFalse((home / ".antidote").exists())
                 self.assertEqual(list((home / ".pi").rglob("node_modules")), [])
                 self.assertEqual(os.readlink(home / RECORDED), sys.executable)
                 # The record keeps the machine's selection.
@@ -320,8 +320,8 @@ class SyncEntryTests(unittest.TestCase):
                     self.assertEqual(len(named), 1, f"{effect}: {skipped}")
                     self.assertIn("installer/sync.py ", named[0])
                 self.assertEqual(len(skipped), 4, skipped)
-                # Antigen is a manual prerequisite (F5), named on every run with its documented command.
-                self.assert_antigen_manual_step(done.stdout)
+                # antidote is a manual prerequisite (as antigen was, F5), named on every run with its documented command.
+                self.assert_antidote_manual_step(done.stdout)
                 # The language servers' package-list entries are among the skipped ones.
                 lists = next(line for line in skipped if "package lists" in line)
                 for entry in ("npm:basedpyright", "github:tamasfe/taplo", "go:golang.org/x/tools/gopls", "marksman",
@@ -359,7 +359,7 @@ class SyncEntryTests(unittest.TestCase):
                 (home / RECORDED).symlink_to(sys.executable)
         # An explicit install on the same home still runs the package effects: the package lists' first (mise install
         # --locked with Worktrunk's key among them, which every harness selects; the fake mise links nothing, which
-        # stops the run there), and (its package step past) the pinned CPython through uv; antigen stays a manual step.
+        # stops the run there), and (its package step past) the pinned CPython through uv; antidote stays a manual step.
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace(" --skip-dependency-install", "")], home, path,
                        extra=NO_NETWORK)
@@ -378,10 +378,11 @@ class SyncEntryTests(unittest.TestCase):
         output = (explicit.stdout + explicit.stderr)[-4000:]
         self.assertIn(f"uv python install {pin} --install-dir {home / PINNED_PYTHON_DIR}",
                       calls.read_text() if calls.exists() else "", output)
-        # Antigen is a manual prerequisite (F5): an explicit install names its documented command and fetches nothing.
-        self.assert_antigen_manual_step(explicit.stdout)
-        self.assertNotIn("zsh-users/antigen", calls.read_text() if calls.exists() else "", output)
-        self.assertFalse((home / ".antigen/antigen.zsh").exists())
+        # antidote is a manual prerequisite (as antigen was, F5): an explicit install names its documented command and
+        # fetches nothing.
+        self.assert_antidote_manual_step(explicit.stdout)
+        self.assertNotIn("mattmc3/antidote", calls.read_text() if calls.exists() else "", output)
+        self.assertFalse((home / ".antidote").exists())
         # And the package lists' steps for a component that names their entries (mise install --locked here).
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",

@@ -10,8 +10,8 @@ default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory"
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). The dependency engine is retired (#239): a --dependencies or
 # overlay [selection] dependencies entry may name only these, with a deprecation line; any other name fails closed.
-# Every former default dependency comes from the package lists with a default component, and antigen is a manual
-# prerequisite the zsh component checks. One line per key, kept sorted.
+# Every former default dependency comes from the package lists with a default component; antigen is retired (#256):
+# antidote, a manual prerequisite the zsh component checks, replaced it. One line per key, kept sorted.
 # nvm maps to pi, the component that needed it most: no component is Node alone (mise's node comes with pi, nvim,
 # lsp-extra and browser-debug), so a selection naming nvm without pi (`--components zsh,git --dependencies nvm`) gets
 # the whole pi harness, which its deprecation line names; full and base bring Node through nvim instead.
@@ -115,9 +115,9 @@ group = "shell"
 description = "Shell profile, environment wiring, prompt config, and shared interactive defaults."
 # zsh itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command).
 packages = { brew = ["zsh"], distro = ["zsh"] }
-consequences = ["On an explicit install, zsh from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Antigen is a manual prerequisite (docs/bootstrap.md, antigen: its pinned bin/antigen.zsh checked against its sha256): every install, explicit or configuration-only, checks that ~/.antigen/antigen.zsh is the real antigen (it defines the antigen function, which the 84-byte loader of the repository root does not) and otherwise names that command; it never fetches antigen itself.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
-targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh"]
-backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
+consequences = ["On an explicit install, zsh from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "antidote is a manual prerequisite (docs/bootstrap.md, antidote: v2.4.0 checked out at its pinned commit into ~/.antidote): every install, explicit or configuration-only, checks that ~/.antidote holds antidote.zsh with its git HEAD detached at that commit and otherwise names that command; it never fetches antidote itself. antidote clones the plugins ~/.zsh_plugins.txt lists at the first interactive shell.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves antidote's static bundle (~/.zsh_plugins.zsh and .zwc) into the run's backup when the sync changes ~/.zsh_plugins.txt, so antidote rebuilds it from the new list at the next shell.", "Removes group and other write from the real directories under ~/.antidote, antidote's bundle home (~/Library/Caches/antidote on macOS, ~/.cache/antidote elsewhere) and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
+targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.zsh_plugins.txt", "~/.p10k.zsh", "~/.config/zsh"]
+backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.zsh_plugins.txt", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
 
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zprofile"
@@ -134,6 +134,12 @@ backup = true
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zshrc"
 target = "~/.zshrc"
+type = "file"
+backup = true
+
+[[components.zsh.sync_roots]]
+source = "dotfiles/zsh/.zsh_plugins.txt"
+target = "~/.zsh_plugins.txt"
 type = "file"
 backup = true
 
