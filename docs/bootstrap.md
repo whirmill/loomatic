@@ -1411,11 +1411,14 @@ files, so the key names the v2.4.0 tag's source archive from GitHub
 (`https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz`, the tag being commit
 `db7fc72fe4def06248893584f43857c0858a7a3e`, the access-only pin), one url and sha256 on every platform in `mise.toml`
 and `mise.lock` ([mise rules](#mise-rules)). The zsh component's explicit install runs `mise install --locked` with it
-and links `~/.local/share/antidote` to mise's install (`mise where http:antidote`): a link to another of mise's
-versions is replaced, anything else there moves into the run's backup. antidote has no executable, so nothing goes into
-`~/.local/bin`. Every install, explicit or configuration-only, checks that `~/.local/share/antidote` points to mise's
-install of that version and otherwise prints the explicit install (`installer/sync.py install --yes`), saying whether
-`~/.zshrc` falls back to the checkout meanwhile. To move the pin, change the key's version, url and sha256 in
+and links `~/.local/share/antidote` to mise's install (`mise where http:antidote`), only when that path is absolute,
+has no `..` and resolves to exactly `<installs>/<tool>/2.4.0` under mise's installs holding `antidote.zsh` as a regular
+file; otherwise the link is left as it is and the run says why. The new link is staged beside the old one and renamed
+over it, so a starting shell never finds it missing: a link to another of mise's versions is replaced, anything else
+there is backed up into the run's backup first. antidote has no executable, so nothing goes into `~/.local/bin`. Every install, explicit or configuration-only, checks that `~/.local/share/antidote` points to mise's
+install of that version (that directory, nothing shallower or deeper) and otherwise prints the explicit install
+(`installer/sync.py install --yes`), saying whether `~/.zshrc` falls back to the checkout meanwhile (and whether that
+checkout is off the pin). To move the pin, change the key's version, url and sha256 in
 `installer/mise.toml`, run `mise lock`, and move the access-only pin below with it (a test keeps them one release).
 
 **access-only.** antidote is a manual prerequisite (F5), checked out at its commit into `~/.antidote`. The same
@@ -1728,7 +1731,8 @@ its head commit, and runs it again on the default branch after each promotion.
   zsh component's sync, whether or not antidote is present, removes
   group and other write from every real directory under `~/.antidote`, under
   mise's antidote install that `~/.local/share/antidote` points to (the one
-  link it follows, and only into mise's installs inside the home), under
+  link it follows, only to that version's own directory under mise's installs inside the home, never the installs
+  or another tool's), under
   antidote's home (`~/Library/Caches/antidote` on macOS, `~/.cache/antidote`
   elsewhere), under the managed fpath entries in the home (`~/.docker/completions`)
   and from their parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
