@@ -163,6 +163,32 @@ class MemoryPackageTests(unittest.TestCase):
         self.invoke("search", "x", success=False)
         self.assertTrue(self.invoke("recall", cwd=self.b)["enabled"])  # opt-out is per repository
 
+    def test_recall_context_is_protocol_plus_digest_or_empty_fallback(self):
+        """The hooks inject recall's `context` verbatim: the protocol names agent-memory, then the digest."""
+        self.fake_install()
+        empty = self.invoke("recall")
+        self.assertIn("context", empty)
+        self.assertEqual(memory.PROTOCOL.splitlines()[0],
+                         "Engram project memory is active here (rules: skill `engram-memory`).")
+        self.assertIn('run `agent-memory search "<terms>"`', memory.PROTOCOL)
+        self.assertNotIn("pi-memory", memory.PROTOCOL)
+        self.assertEqual(empty["notes"], 0)
+        self.assertEqual(empty["text"], "")  # unchanged for Pi, which formats text itself
+        self.assertEqual(empty["context"], f"{memory.PROTOCOL}\n\nNo notes saved yet for this repository.")
+        self.assertEqual(memory.EMPTY_RECALL, "No notes saved yet for this repository.")
+        self.save("context fact", "context marker", topic="context/fact")
+        result = self.invoke("recall")
+        self.assertIn("context fact (project:1", result["text"])
+        self.assertEqual(result["context"], f"{memory.PROTOCOL}\n\n{result['text'].strip()}")
+
+    def test_errors_name_the_agent_memory_command(self):
+        self.assertIn("`agent-memory install`", self.invoke("search", "x", success=False)["error"])
+        self.fake_install()
+        self.invoke("disable", "--confirm")
+        error = self.invoke("search", "x", success=False)["error"]
+        self.assertIn("`agent-memory enable --confirm`", error)
+        self.assertNotIn("pi-memory", error)
+
     def test_checkpoint_condenses_redacts_and_upserts_per_branch(self):
         self.fake_install()
         self.invoke("enable", "--confirm")
