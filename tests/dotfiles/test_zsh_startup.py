@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from detached import run_detached
 from gate_python import system_path
 
 
@@ -74,7 +75,7 @@ def run_zsh(args: list[str], env: dict[str, str], *, tty: bool = False, cwd: Pat
     zsh = shutil.which("zsh")
     assert zsh, "zsh is required"
     if not tty:
-        result = subprocess.run([zsh, *args], env=env, cwd=cwd, text=True, capture_output=True, check=True, timeout=20)
+        result = run_detached([zsh, *args], env=env, cwd=cwd, text=True, capture_output=True, check=True, timeout=20)
         return result.stdout
     master, slave = pty.openpty()
     try:
