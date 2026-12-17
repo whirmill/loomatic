@@ -465,10 +465,10 @@ def test_server_id_names_the_server_and_refuses_when_it_cannot_tell(
         harness.provider.server_id()
 
 
-def test_the_herdr_server_is_the_default_or_pinned_session_without_the_event_module(
+def test_the_herdr_server_is_the_default_socket_without_the_event_module(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Without herdr_events the Herdr server is still HERDR_SOCKET_PATH, else the default socket under HOME; a lane
-    pinned to a session is that session's socket (`herdr session list`), and the error names what is missing."""
+    """Without herdr_events the Herdr server is still HERDR_SOCKET_PATH, else the default socket under HOME, for the
+    provider and the lane engine's backend alike; the error names both when there is neither."""
     import mux_herdr.provider as herdr_provider
     import mux_lane.backend_herdr as lane_herdr
     from mux_lane.errors import LaneError
@@ -477,22 +477,18 @@ def test_the_herdr_server_is_the_default_or_pinned_session_without_the_event_mod
     monkeypatch.setattr(lane_herdr, "EVENTS", None)
     monkeypatch.delenv("HERDR_SOCKET_PATH", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
-    provider = mux_provider.provider("herdr", "mux-job")
-    with pytest.raises(mux_provider.ProviderError, match=r"no ~/\.config/herdr/herdr\.sock"):
+    provider, backend = mux_provider.provider("herdr", "mux-job"), lane_herdr.HerdrBackend()
+    gap = r"HERDR_SOCKET_PATH is unset and there is no ~/\.config/herdr/herdr\.sock"
+    with pytest.raises(mux_provider.ProviderError, match=gap):
         provider.server_id()
+    with pytest.raises(LaneError, match=gap):
+        backend.server_id()
     default = tmp_path / ".config/herdr/herdr.sock"
     default.parent.mkdir(parents=True)
     default.touch()
-    assert provider.server_id() == str(default.resolve())
-    sockets = {"work": tmp_path / "work.sock"}
-    monkeypatch.setattr(lane_herdr, "_SESSION_SOCKETS", {})
-    monkeypatch.setattr(lane_herdr, "session_socket", sockets.get)
-    backend = lane_herdr.HerdrBackend()
-    with lane_herdr.pinned_herdr("work"):
-        assert backend.server_id() == str(sockets["work"].resolve())
-    with lane_herdr.pinned_herdr("gone"), pytest.raises(LaneError, match="pinned Herdr session 'gone' has no socket"):
-        backend.server_id()
-    assert backend.server_id() == str(default.resolve())
+    assert provider.server_id() == backend.server_id() == str(default.resolve())
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "named.sock"))
+    assert provider.server_id() == backend.server_id() == str((tmp_path / "named.sock").resolve())
 
 
 def test_a_pane_in_another_workspace_than_the_callers_is_alive_read_and_closed(every: Harness) -> None:

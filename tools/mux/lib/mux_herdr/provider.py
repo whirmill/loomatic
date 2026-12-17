@@ -253,15 +253,12 @@ class HerdrProvider:
         default = Path.home() / DEFAULT_SOCKET
         return default if default.exists() else None
 
-    def server_socket_gap(self) -> str:
-        """Why server_socket found none (the error's reason)."""
-        return f"HERDR_SOCKET_PATH is unset and there is no ~/{DEFAULT_SOCKET}"
-
     def server_id(self) -> str:
         """The session's socket path (its pane IDs are unique only within it)."""
         socket = self.server_socket()
         if socket is None:
-            raise self.error(f"cannot tell the Herdr server: no session socket ({self.server_socket_gap()})", None)
+            raise self.error("cannot tell the Herdr server: no session socket (HERDR_SOCKET_PATH is unset and there is"
+                             f" no ~/{DEFAULT_SOCKET})", None)
         return str(socket.expanduser().resolve())
 
     def pane_instance(self, pane: str) -> str | None:
