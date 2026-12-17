@@ -1430,9 +1430,25 @@ def test_the_log_rotates_at_its_cap_and_its_tail_reads_the_last_lines(runs: Runs
 
 def test_tails_reach_into_the_rotated_log(runs: Runs) -> None:
     # Rotated just before the end, the log holds the marker and two lines.
-    script = ("import os, time; os.write(1, b''.join(b'line %03d %030d\\n' % (i, 0) for i in range(100))); "
-              "time.sleep(0.5); os.write(1, b'tail %055d\\n' % 1 + b'tail %055d\\n' % 2)")
-    runs.run_job("rot", sys.executable, "-c", script, MUX_JOB_LOG_MAX_BYTES="8192")
+    script = """\
+import os
+import sys
+import time
+
+os.write(1, b''.join(b'line %03d %030d\\n' % (i, 0) for i in range(100)))
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    try:
+        if b'line 099 ' in open(sys.argv[1], 'rb').read():
+            break
+    except FileNotFoundError:
+        pass
+    time.sleep(0.01)
+else:
+    raise SystemExit(3)
+os.write(1, b'tail %055d\\n' % 1 + b'tail %055d\\n' % 2)
+"""
+    runs.run_job("rot", sys.executable, "-c", script, str(runs.files("rot", ".log")), MUX_JOB_LOG_MAX_BYTES="8192")
     runs.wait("rot")
     log = runs.files("rot", ".log").read_text().splitlines()
     assert len(log) == 3, log
