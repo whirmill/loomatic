@@ -721,19 +721,18 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
 
     def test_admission_counts_live_sub_with_children_once(self) -> None:
         """Non-blocking #4: `admission.count()` counts a live sub-coordinator with children once (as a lane),
-        not twice (lane + coordinator)."""
+        not twice; the count is lanes only (#234): the sub and its child, never their coordinators."""
         _, sub_env = self.start_sub("sub-a")
         self.start_child(sub_env, "child-1")
 
         counted = subprocess.run(
             [sys.executable, "-c",
              f"import json, sys; sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); "
-             "from mux_lane import admission; print(json.dumps(admission.count()[0].fields()))"],
+             "from mux_lane import admission; print(json.dumps(admission.report_fields()))"],
             env=self.env, capture_output=True, text=True, timeout=30, check=True,
         )
         fields = json.loads(counted.stdout)
-        self.assertEqual((fields["lanes"], fields["coordinators"], fields["total"]), (2, 1, 3),
-                         f"admission.count() double-counted live sub-coordinator: {fields!r}")
+        self.assertEqual(fields, {"lanes": 2}, f"admission.count() double-counted live sub-coordinator: {fields!r}")
 
 
 class RexSubTestCase(_SubCoordAssertionsMixin, LaneRexTestCase):

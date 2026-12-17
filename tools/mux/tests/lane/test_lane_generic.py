@@ -51,9 +51,9 @@ class Engine:
             for variable in variables.pane_env:
                 monkeypatch.delenv(variable, raising=False)
         for variable in ("REX_SESSION", "MUX_BACKEND", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
-                         "ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE", "MUX_GUARD_LANE_ADMISSION",
+                         "ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE",
                          "LANE_HEAVY_BIN", "LANE_HEAVY_DIR", "LANE_MAX_DEPTH"):
-            monkeypatch.delenv(variable, raising=False)  # the workstation's lane, guard and heavy settings
+            monkeypatch.delenv(variable, raising=False)  # the workstation's lane and heavy settings
         monkeypatch.setenv(PANE_ENV[name], self.fake.own)
         monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(base / "config"))  # never the user's mux/config.toml

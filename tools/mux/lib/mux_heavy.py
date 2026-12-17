@@ -52,9 +52,9 @@ project, cwd, command, time held), the commands waiting for one in queue order
 (with the same labels), the load average against the core count, the measured
 CPU use (below), the setup lane
 budget (about cores / 1.5 lanes while lanes install and typecheck) and the live
-count `lane start` holds against it (--json: "live"): this machine's live lanes
-(starts in flight included; a lane another machine started here counts as
-one) and their distinct live coordinators, on Rex and Herdr alike. It only
+count `lane start` holds against it, its one cap (--json: "live", {"lanes": N}):
+this machine's live lanes, starts in flight included, each once (a lane another
+machine forwarded here counts as one), on Rex and Herdr alike. It only
 observes: it takes no lock, removes nothing and does not run Spotlight checks
 (use `doctor` for Spotlight). A slot is busy while the heavy process its record
 names lives; a record or a waiting marker left by a process killed before its
@@ -67,24 +67,15 @@ this machine (set it in ~/.config/zsh/secrets.zsh: login shells, and so
 and an invalid value is ignored with a note. `status` says where the budget
 comes from (--json: lane_budget_source, the variable it was read from, or "default";
 lane_budget_note for an ignored value). `lane start` refuses a machine
-whose lanes reach it, and warns (its lane_admission guard) when the live count
-does.
+whose lanes reach it unless --force; nothing else (load, CPU) admits or refuses.
 
 `status` samples the CPU use over a short window (--json: cpu_busy_pct, null when
 not sampled, cpu_note says why; cpu_sample_s): two reads of /proc/stat on Linux
 (busy is the total minus idle and iowait), `iostat -n 0 -c 2 -w N` on macOS
 (100 - idle of the window's row; whole seconds). LANE_HEAVY_CPU_SAMPLE_S sets
-the window (default 1, at most 10; 0 turns sampling off). `lane start` admits
-on it: it refuses a machine whose measured CPU is at or above
-LANE_HEAVY_MAX_CPU_PCT (default 90; --json: cpu_max_pct), or whose 1-minute
-load is above the cores and rising, above the 5-minute load by more than
-LANE_HEAVY_LOAD_RISE_PCT percent (default 10; --json: load_rise_pct): work
-that is starting has not shown in the sample yet. A high load that is flat or
-falling with the CPU under the threshold is admitted. Without a sample it
-falls back to the load-average rule (the 1-minute load above the cores) and
-says so. These defaults are the author's; set the variables, like the lane
-budget, in that machine's shell environment. Busy slots stay the explicit
-signal of heavy work in flight.
+the window (default 1, at most 10; 0 turns sampling off). The sample and the
+load average are shown for the user only: `lane start` does not read them.
+Busy slots stay the explicit signal of heavy work in flight.
 
 Slots and waiters record their lane (LOOMATIC_LANE, else the lane whose record
 names the Herdr pane or Rex block) and their project, the name of the Git
@@ -232,16 +223,14 @@ def lane_budget() -> int:
     return lane_budget_info()[0]
 
 
-# Lane start admission on CPU use (the author's defaults; set LANE_HEAVY_<X> in the shell to change them).
+# status's CPU sample (the author's default; set LANE_HEAVY_CPU_SAMPLE_S in the shell to change it).
 CPU_SAMPLE_S = 1.0  # LANE_HEAVY_CPU_SAMPLE_S: the sampling window in seconds; 0 turns sampling off
 CPU_SAMPLE_MAX_S = 10.0
-MAX_CPU_PCT = 90.0  # LANE_HEAVY_MAX_CPU_PCT: lane start refuses at or above this measured busy percentage
-LOAD_RISE_PCT = 10.0  # LANE_HEAVY_LOAD_RISE_PCT: the 1-minute load "rises" above the 5-minute load by more than this
 
 
 def bounded_setting(suffix: str, default: float, low: float, high: float) -> tuple[float, str | None]:
     """LANE_HEAVY_<suffix> within [low, high], else default; an invalid value falls back with a note, never an
-    error, so `status` (and `lane start`, which reads it) keeps working."""
+    error, so `status` keeps working."""
     try:
         value = env_number(suffix, default, minimum=low)
     except HeavyError as error:
@@ -314,60 +303,18 @@ def cpu_sample(window: float) -> tuple[float | None, str | None]:
 
 
 def cpu_fields(sampler=None) -> dict:
-    """The report's CPU fields: cpu_busy_pct (None when not sampled, cpu_note says why), the window, and the
-    thresholds lane start applies with them (this machine's settings, as the lane budget is)."""
+    """The report's CPU fields: cpu_busy_pct (None when not sampled, cpu_note says why) and the window."""
     window, window_note = bounded_setting("CPU_SAMPLE_S", CPU_SAMPLE_S, 0.0, CPU_SAMPLE_MAX_S)
-    limit, limit_note = bounded_setting("MAX_CPU_PCT", MAX_CPU_PCT, 1.0, 100.0)
-    rise, rise_note = bounded_setting("LOAD_RISE_PCT", LOAD_RISE_PCT, 0.0, 1000.0)
     busy, why = (None, f"{ENV_PREFIX}CPU_SAMPLE_S=0: sampling off") if window == 0 else (sampler or cpu_sample)(window)
     if sys.platform == "darwin" and window:
         window = float(max(1, round(window)))
-    notes = [note for note in (why, window_note, limit_note, rise_note) if note]
+    notes = [note for note in (why, window_note) if note]
     return {"cpu_busy_pct": None if busy is None else round(busy, 1), "cpu_sample_s": window,
-            "cpu_max_pct": limit, "load_rise_pct": rise, **({"cpu_note": "; ".join(notes)} if notes else {})}
-
-
-def number(value: object) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+            **({"cpu_note": "; ".join(notes)} if notes else {})}
 
 
 def percent(value: float) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".")
-
-
-def load_verdict(report: dict) -> tuple[str, list[str], str | None]:
-    """lane start's load rule on a lane-heavy report (`load`, `cores` and the cpu_fields): (its text for the load
-    line, the signals that refuse, the note of a fallback to the load-average rule or None).
-
-    Measured: refused when cpu_busy_pct is at or above cpu_max_pct, or when the 1-minute load is above the cores and
-    rising, above the 5-minute load by more than load_rise_pct percent (work starting that the sample does not show
-    yet; without a 5-minute figure the load counts as rising). A high but flat or falling load with the CPU under the
-    threshold is admitted. Not sampled (a failed or disabled sampler, an older lane-heavy): the load-average rule,
-    refused when the 1-minute load is above the cores."""
-    cores = int(report["cores"])
-    loads = [float(value) for value in report["load"]]
-    load = loads[0]
-    busy = number(report.get("cpu_busy_pct"))
-    if busy is None:
-        why = report.get("cpu_note") or "its lane-heavy does not report it"
-        return (f"{load:.1f} on {cores} cores", [f"load {load:.1f} is above {cores} cores"] if load > cores else [],
-                f"CPU not sampled ({why}): the load-average rule")
-    limit = number(report.get("cpu_max_pct")) or MAX_CPU_PCT
-    rise = number(report.get("load_rise_pct"))
-    rise = LOAD_RISE_PCT if rise is None else rise
-    window = number(report.get("cpu_sample_s")) or CPU_SAMPLE_S
-    if len(loads) > 1:
-        rising = loads[0] > loads[1] * (1 + rise / 100)
-        trend = f"5-min {loads[1]:.1f}, {'rising' if rising else 'not rising'}"
-    else:
-        rising, trend = True, "no 5-min load: counted as rising"
-    over = []
-    if busy >= limit:
-        over.append(f"measured CPU {percent(busy)}% busy is at or above {percent(limit)}%")
-    if load > cores and rising:
-        over.append(f"load {load:.1f} is above {cores} cores and rising ({trend})")
-    return (f"CPU {percent(busy)}% busy ({window:g} s sample), load {load:.1f} on {cores} cores ({trend})", over,
-            None)
 
 
 alive = mux_shared.pid_alive  # a slot holder's or an older waiter's pid (one beyond the C int range is none)
@@ -804,8 +751,8 @@ def doctor(paths: list[str]) -> int:
 
 
 def live_count() -> dict | None:
-    """This machine's live lanes and their live coordinators (mux_lane.admission, what
-    `lane start` counts against the lane budget); None when the lane engine is not beside this file."""
+    """This machine's lanes, starts in flight included (mux_lane.admission, what `lane start` counts against the
+    lane budget, its cap); None when the lane engine is not beside this file."""
     try:
         from mux_lane.admission import report_fields
     except ImportError:
@@ -859,21 +806,16 @@ def status(as_json: bool) -> int:
     origin = f"from {budget_source}" if budget_source == LANE_BUDGET_SOURCE else "cores / 1.5"
     print(f"load: {load[0]:.1f} {load[1]:.1f} {load[2]:.1f} (1/5/15 min) on {report['cores']} cores; "
           f"setup budget about {report['lane_budget']} lanes ({origin})")
-    _, over, fallback = load_verdict(report)
     busy = report["cpu_busy_pct"]
-    rule = ("lane start uses the load-average rule (the 1-minute load above the cores)" if fallback else
-            f"lane start refuses at {percent(report['cpu_max_pct'])}% busy, or at a 1-minute load above the cores "
-            f"that rises over the 5-minute load by more than {percent(report['load_rise_pct'])}%")
     measured = (f"not sampled ({report.get('cpu_note')})" if busy is None
                 else f"{percent(busy)}% busy ({report['cpu_sample_s']:g} s sample)")
-    print(f"cpu: {measured}; {rule}" + (f"; open no new lane: {'; '.join(over)}" if over else ""))
+    print(f"cpu: {measured} (shown only: lane start does not read the load or the CPU)")
     if budget_note:
         print(f"lane budget: {budget_note}")
     counted = report.get("live")
     if isinstance(counted, dict):
-        total = counted["lanes"] + counted["coordinators"]
-        print(f"live: {counted['lanes']} lane(s) + {counted['coordinators']} coordinator(s) = {total} against the "
-              f"lane budget {report['lane_budget']} (what lane start counts)")
+        print(f"live: {counted['lanes']} lane(s), starts in flight included, against the lane budget "
+              f"{report['lane_budget']} (lane start's cap; --force lifts it)")
     else:
         print("live: not counted (the lane engine is unavailable here; a multiplexer that cannot be asked counts "
               "no live pane)")

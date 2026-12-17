@@ -23,9 +23,9 @@ below and prints the model line from its screen. Every root inside Herdr also na
   `mux-job` and `mux-service` key on it ([lane authority](orchestration.md#lane-authority)).
 - **No lane starts from a lane** but a coordinator lane's: see
   [Promoting a lane](orchestration.md#promoting-a-lane-to-coordinator).
-- **Load and budget.** Before creating anything, `start` prints the target machine's lane-heavy line and refuses when
-  the load or the lane budget forbids it, unless `--force` ([admission](orchestration.md#heavy-commands-and-machine-load)).
-  A refusal lists the idle or done lanes there.
+- **Lane cap.** Before creating anything, `start` prints the target machine's cap line (its lanes, starts in flight
+  included, against its lane budget) and refuses at the cap unless `--force`, which lifts only the cap
+  ([admission](orchestration.md#heavy-commands-and-machine-load)). A refusal lists the idle or done lanes there.
 - **Bounded calls.** Every herdr call is bounded (its own `--timeout` plus `LANE_CALL_S`, default 60 s, then
   `herdr_unresponsive`), and so is every forwarded command (a wait or watch at its timeout plus 120 s, any other
   `LANE_FORWARD_TIMEOUT_S`, 300 s): a wedged server ends a

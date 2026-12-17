@@ -1077,6 +1077,13 @@ def test_open_lane_labels_the_pane_after_the_lane_and_close_lane_refuses_a_gone_
     assert str(gone.value).endswith("(pane_not_found)"), str(gone.value)
 
 
+def test_panes_takes_one_bound_for_the_whole_listing(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """panes(timeout=...) (lane start's count, admission.Listing): within the bound, the same rows as panes()."""
+    lanes = lane_provider(every, monkeypatch)
+    assert {row.get("pane_id") for row in lanes.panes(timeout=30.0)} == {row.get("pane_id") for row in lanes.panes()}
+    assert every.caller in {row.get("pane_id") for row in lanes.panes(timeout=30.0)}
+
+
 def test_a_lane_with_no_agent_is_agent_not_found(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     lanes = lane_provider(every, monkeypatch)
     assert lanes.look("lane-none", restore=False) == (None, None, "agent_not_found", None)

@@ -59,7 +59,7 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
 - `lane start <name> --machine <label> --kind … --cwd <path there>`: the role is resolved on the coordinator (its
   route chain and the quota markers, never re-resolved there) and the resolved tuple and role label
   travel in the envelope. There `lane` checks the billing settings of that machine's routing table, the harness login,
-  the cwd, the load admission (that machine's lanes and coordinators, and its lane-heavy budget) and the same-origin
+  the cwd, the lane cap (that machine's lanes, its starts in flight included, against its lane budget) and the same-origin
   trust (answered with the coordinator's decision, sent in the envelope), then opens the lane without focus in the
   workspace (Herdr) or session (Rex) there labeled like the coordinator's own (created when missing). A login refused
   there moves the role to the next entry of its route chain here, which is forwarded in turn (reported as
