@@ -181,9 +181,9 @@ class ForwardTestCase(unittest.TestCase):
                     "FAKE_PEER_STATE": str(self.peer.parent), "FAKE_PEER_HOME": str(self.peer_home),
                     "FAKE_SSH_ARGV": str(self.base / "ssh-argv.log"), "FAKE_PANE_LABEL": "coordinator",
                     "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
-                    "LANE_HEAVY_BIN": str(heavy), **constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})}
-        for key in [key for key in self.env if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))
-                    or (key.startswith("LANE_HEAVY_") and key != "LANE_HEAVY_BIN")]:
+                    **constants({"mux_lane.forwarding.MACHINE_LABEL": "mac", "mux_lane.api.HEAVY_BIN": str(heavy)})}
+        for key in [key for key in self.env if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_",
+                                                               "LANE_HEAVY_"))]:
             del self.env[key]
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "REX_BLOCK", "HERDR_ENV"):
             self.env.pop(key, None)
@@ -343,7 +343,7 @@ class ForwardedStartTests(ForwardTestCase):
         heavy.write_text("import json, os\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [0.5] * 3, "
                          "'lane_budget': int(os.environ['FAKE_PEER_BUDGET']) if os.environ.get('FAKE_ON_PEER') "
                          "else 0}))\n")
-        there = {"LANE_HEAVY_BIN": str(heavy), "FAKE_PEER_ALSO": "w9:p1"}
+        there = {**constants({"mux_lane.api.HEAVY_BIN": str(heavy)}), "FAKE_PEER_ALSO": "w9:p1"}
         self.start("fix-a", FAKE_PEER_BUDGET="5", **there)
         self.assertEqual(self.peer_record("fix-a")["coordinator"], "w9:p1")
         refused = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
@@ -366,7 +366,7 @@ class ForwardedStartTests(ForwardTestCase):
         heavy.write_text("import json\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [99.0, 40.0, "
                          "20.0], 'cpu_busy_pct': 99.0, 'cpu_sample_s': 1.0, 'cpu_max_pct': 90.0, "
                          "'load_rise_pct': 10.0, 'lane_budget': 1}))\n")
-        loaded = {"LANE_HEAVY_BIN": str(heavy), "FAKE_CREATE_DELAY": "4"}
+        loaded = {**constants({"mux_lane.api.HEAVY_BIN": str(heavy)}), "FAKE_CREATE_DELAY": "4"}
         on_box2 = {"XDG_STATE_HOME": str(self.peer.parent), "HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
                    "HERDR_PANE_ID": ""}
         answers: dict[str, subprocess.CompletedProcess[str]] = {}

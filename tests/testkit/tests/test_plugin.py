@@ -16,8 +16,20 @@ def test_the_hermetic_environment() -> None:
     env = hermetic_env(source_environment({
         "PATH": "/bin", "XDG_CONFIG_HOME": "/home/x/.config", "LANE_HEAVY_DIR": "/shared", "LOOMATIC_LANE": "l"}))
     assert env == {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
-                   "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0", "MUX_NOTICE_TTY": "none",
-                   "LANE_HEAVY_DIR_REQUIRED": "1", "LANE_HEAVY_CPU_SAMPLE_S": "0"}
+                   "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0", "MUX_NOTICE_TTY": "none"}
+
+
+def test_the_run_points_lane_heavy_at_its_temporary_home() -> None:
+    # #234 (stage 13c): no test touches the machine's real heavy slots because the plugin gives the run its own slot
+    # directory inside its temporary HOME (no LANE_HEAVY_DIR_REQUIRED refusal), and no caller LANE_HEAVY_* reaches a
+    # test: an outer `lane-heavy uv run pytest` exports LANE_HEAVY_SLOT and LANE_HEAVY_THREADS, and a nested
+    # lane-heavy would believe it already holds a slot.
+    home = os.environ["LOOMATIC_TEST_HOME"]
+    assert os.environ.get("LANE_HEAVY_DIR") == str(Path(home) / "lane-heavy")
+    assert sorted(key for key in os.environ if key.startswith("LANE_HEAVY_")) == ["LANE_HEAVY_DIR"]
+    outer = {"PATH": "/bin", "LANE_HEAVY_SLOT": "1", "LANE_HEAVY_THREADS": "4", "LANE_HEAVY_MAX": "3",
+             "LANE_HEAVY_LANE_BUDGET": "9", "LANE_HEAVY_DIR_REQUIRED": "1"}
+    assert sorted(key for key in hermetic_env(outer) if key.startswith("LANE_HEAVY_")) == []
 
 
 def test_hermetic_env_drops_an_inherited_test_constants() -> None:

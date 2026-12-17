@@ -333,8 +333,8 @@ def test_mux_only_machine_runs_rex_lane_start_status_and_forwarded() -> None:
             LANE_REX=str(bin_dir / "rex"),
             SHELL=str(bin_dir / "ksh"),
             CLAUDE_CODE_SESSION_ID="coord-session",
-            **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05}),
-            LANE_HEAVY_BIN=str(heavy),
+            **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05,
+                         "mux_lane.api.HEAVY_BIN": str(heavy)}),
             HERDR_HEAVY_BIN=str(heavy),
             FAKE_AGENT_MODE="idle",
             **hygiene.env(),
@@ -410,7 +410,7 @@ def test_herdr_backend_without_herdr_lane_start_send_wait_close_and_help() -> No
             FAKE_LOG=str(root / "herdr.log"),
             CODEX_HOME=str(root / "codex-home"),
             CLAUDE_CODE_SESSION_ID="coord-session",
-            LANE_HEAVY_BIN=str(heavy),
+            **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}),
             HERDR_HEAVY_BIN=str(heavy),
         )
         assert shutil.which("herdr-lane", path=env["PATH"]) is None

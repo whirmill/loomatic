@@ -13,8 +13,8 @@ Covers:
 - Call timeout (`LANE_CALL_S` / `MUX_CALL_S`): neutral names take effect in `mux_shared.call_s_env`,
   and end-to-end `lane status`'s own pane on both Rex and Herdr; `HERDR_CALL_S`
   alone has no effect (default 60 s used). `lane help all` names no legacy env vars.
-- Launcher (`mux_dispatch`): passes the environment unchanged to `herdr-service`, `herdr-job`,
-  `herdr-layout`, and `lane` — no env-name mapping, no overwriting of `HERDR_*`, no "overrides" note
+- Launcher (`mux_dispatch`): passes the environment unchanged to `herdr-service`, `herdr-job`
+  and `lane` — no env-name mapping, no overwriting of `HERDR_*`, no "overrides" note
   printed on stderr, and mapping helpers removed from `mux_dispatch.core`.
 """
 from __future__ import annotations
@@ -37,7 +37,6 @@ HERDR_BIN = REPO / "tools/mux/bin"
 LANE = MUX_BIN / "lane"
 MUX_SERVICE = MUX_BIN / "mux-service"
 MUX_JOB = MUX_BIN / "mux-job"
-MUX_LAYOUT = MUX_BIN / "mux-layout"
 HERDR_SERVICE = HERDR_BIN / "herdr-service"
 HERDR_JOB = HERDR_BIN / "herdr-job"
 
@@ -982,19 +981,19 @@ def test_call_timeout_end_to_end_lane_status_own_pane_neutral_only() -> None:
 
 
 def test_launcher_passes_env_unchanged_without_mapping_or_override_notes() -> None:
-    """`mux_dispatch` passes env unchanged to `herdr-service`, `herdr-job`, `herdr-layout`, and `lane`:
+    """`mux_dispatch` passes env unchanged to `herdr-service`, `herdr-job` and `lane`:
     no env-name mapping, no overwriting `HERDR_*`, no 'overrides' note on stderr."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home, bin_dir = root / "home", root / "bin"
         home.mkdir()
-        for tool in ("herdr-service", "herdr-job", "herdr-layout"):
+        for tool in ("herdr-service", "herdr-job"):
             write_script(bin_dir / tool, FAKE_ENV_DUMP_TOOL)
         write_script(bin_dir / "rex", FAKE_REX_ENV_DUMP)
         base_env = clean_env(home, bin_dir)
         # The repository's launchers without the Herdr commands beside them: the fakes above are what they run (#174).
         launchers = mux_launchers(root / "launchers")
-        mux_service, mux_job, mux_layout = (launchers / name for name in ("mux-service", "mux-job", "mux-layout"))
+        mux_service, mux_job = (launchers / name for name in ("mux-service", "mux-job"))
 
         # 1. Neutral vars only: passed through unchanged; zero HERDR_SERVICE_*/HERDR_JOB_*/HERDR_CALL_S injected.
         neutral_vars = {
@@ -1008,7 +1007,6 @@ def test_launcher_passes_env_unchanged_without_mapping_or_override_notes() -> No
         for launcher, expected_tool in (
             (mux_service, "herdr-service"),
             (mux_job, "herdr-job"),
-            (mux_layout, "herdr-layout"),
         ):
             done = subprocess.run([str(launcher), "status"], env={**base_env, **neutral_vars},
                                   capture_output=True, text=True, timeout=30)
@@ -1030,7 +1028,7 @@ def test_launcher_passes_env_unchanged_without_mapping_or_override_notes() -> No
             "MUX_JOB_STOP_S": "3", "HERDR_JOB_STOP_S": "2",
             "MUX_CALL_S": "5", "HERDR_CALL_S": "9",
         }
-        for launcher in (mux_service, mux_job, mux_layout):
+        for launcher in (mux_service, mux_job):
             done = subprocess.run([str(launcher), "status"], env={**base_env, **conflicting},
                                   capture_output=True, text=True, timeout=30)
             assert done.returncode == 0, f"{launcher.name}: {done.stderr}"

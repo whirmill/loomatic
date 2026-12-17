@@ -125,6 +125,17 @@ class MuxHostsTest(unittest.TestCase):
             host("rex", "flat", "me@flat"), host("rex", "paused", "me@paused", enabled=False),
             host("rex", "gone", "me@gone", enabled=False)])
 
+    def test_rex_from_the_app_bundle(self) -> None:
+        # rex not on PATH: the one inside Rex.app under HOME (client.find_rex; moved from the retired mux-layout
+        # suite's test_rex_from_the_app_bundle, #251).
+        self.rex([{"label": "box", "endpoints": ["ssh://me@box"]}])
+        bundled = self.home / mux_shared.REX_APP_BIN
+        bundled.parent.mkdir(parents=True)
+        (self.bin / "rex").rename(bundled)
+        document = self.registry(MUX_BACKEND="rex")
+        self.assertEqual(document["listings"]["rex"]["status"], "listed")
+        self.assertEqual(document["hosts"], [host("rex", "box", "me@box")])
+
     def test_no_backend_chosen_still_lists_and_an_invalid_choice_is_none_with_a_warning(self) -> None:
         self.herdr([{"id": "m1", "label": "m1", "target": "me@m1"}])
         self.rex([])

@@ -110,7 +110,7 @@ def test_both_components_herdr_tools_use_mux_library() -> None:
         home = Path(raw).resolve()
         install_components(home, ("mux", "herdr"))
         env = clean_env(home)
-        for tool in ("herdr-service", "herdr-layout", "herdr-job"):
+        for tool in ("herdr-service", "herdr-job"):
             shown = subprocess.run([str(home / ".local/bin" / tool), "--help"], env=env, capture_output=True,
                                    text=True, timeout=30)
             assert shown.returncode == 0, f"{tool} --help failed: {shown.stderr}"

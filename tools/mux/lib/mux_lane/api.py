@@ -253,16 +253,18 @@ def project_workspace(label: str | None, cwd: str, lane: str) -> tuple[str, dict
     return workspace, {"tab": created["tab"], "root_pane": created["root_pane"]} if created else None
 
 
+HEAVY_BIN = ""  # a lane-heavy script whose `status --json` stands in for the in-process report (tests only)
+
+
 def heavy_report(*, live: bool = False) -> dict | None:
-    """Slot, load and lane-budget report: in-process via mux_heavy, or subprocess when LANE_HEAVY_BIN is set
-    (mux_heavy.heavy_env). `live`: with this machine's live count (`live`, mux_heavy.live_count), as
+    """Slot, load and lane-budget report: in-process via mux_heavy, or a subprocess when the HEAVY_BIN constant
+    names a script (mux_shared.constant). `live`: with this machine's live count (`live`, mux_heavy.live_count), as
     `lane-heavy status --json` always reports it.
 
-    Returns None when the report fails (for example, LANE_HEAVY_DIR_REQUIRED without LANE_HEAVY_DIR or a
-    failing LANE_HEAVY_BIN): in-process, any exception degrades to None, as a failing subprocess did.
+    Returns None when the report fails (for example, an unusable slot directory or a failing HEAVY_BIN): in-process,
+    any exception degrades to None, as a failing subprocess did.
     """
-    if (found := mux_heavy.heavy_env("BIN")) is not None:
-        override = found[1]
+    if override := mux_shared.constant("mux_lane.api.HEAVY_BIN", HEAVY_BIN):
         try:
             result = subprocess.run([sys.executable, override, "status", "--json"], capture_output=True, text=True,
                                     timeout=30)

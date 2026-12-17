@@ -10,7 +10,6 @@ Covers:
   4. laneguard live/armed detection (`tools/mux/herdr-plugins/laneguard/laneguard.py`)
   5. mux-job `lane_live` (`tools/mux/lib/mux_job/core.py`)
   6. mux_notify caller pane (`tools/mux/lib/mux_notify.py`)
-  7. layout presets (`tools/mux/lib/mux_layout_presets.py`)
   8. Rex lane runner (`tools/mux/lib/mux_rex/lane_runner.py`)
 - Wake paths:
   - Pi `lane_wait` runs `~/.local/bin/lane` (fallback `lane`, never `herdr-lane`) and wakes with
@@ -39,6 +38,7 @@ import pytest
 
 from fake_mux_fixtures import FAKE_CODEX, FAKE_HERDR_SERVER, write_fakes
 from gate_python import system_path
+from loomatic_testkit.constants import constants
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
@@ -142,7 +142,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
             FAKE_LOG=str(root / "herdr.log"),
             CODEX_HOME=str(root / "codex-home"),
             CLAUDE_CODE_SESSION_ID="coord-session",
-            LANE_HEAVY_BIN=str(heavy),
+            **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}),
             HERDR_HEAVY_BIN=str(heavy),
         )
 
@@ -316,29 +316,6 @@ def _check_reader_mux_notify(root: Path, folder: str) -> bool:
     return json.loads(proc.stdout) is True
 
 
-def _check_reader_layout_presets(root: Path, folder: str) -> bool:
-    home = root / "home"
-    home.mkdir()
-    state_home = root / "state"
-    lanes = state_home / folder
-    lanes.mkdir(parents=True)
-    bin_dir = root / "bin"
-    write_fakes(bin_dir, {"lazygit": "#!/bin/sh\nexit 0\n", "nvim": "#!/bin/sh\nexit 0\n"})
-    cwd = root / "repo"
-    cwd.mkdir()
-    subprocess.run(["git", "init", "-q", str(cwd)], check=True,
-                   env=clean_env(home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"))
-    env = clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home))
-    code = (
-        f"import sys, os; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
-        f"import mux_layout_presets as p; preset = p.review({str(cwd)!r}, dict(os.environ), None); "
-        "print(preset.column[0].line)"
-    )
-    proc = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=30)
-    assert proc.returncode == 0, proc.stderr
-    return str(lanes) in proc.stdout
-
-
 def _check_reader_rex_lane_runner(root: Path, folder: str) -> bool:
     state_home = root / "state"
     lanes = state_home / folder
@@ -359,7 +336,6 @@ STATE_DIR_READERS = (
     ("laneguard", _check_reader_laneguard),
     ("mux_job_lane_live", _check_reader_mux_job_lane_live),
     ("mux_notify", _check_reader_mux_notify),
-    ("layout_presets", _check_reader_layout_presets),
     ("rex_lane_runner", _check_reader_rex_lane_runner),
 )
 

@@ -68,7 +68,6 @@ jobs:
         tools/mux/tests/lane/test_lane_generic.py
         tools/mux/tests/lane/test_lane_guard.py
         tools/mux/tests/lane/test_lane_heavy.py
-        tools/mux/tests/lane/test_lane_heavy_fifo.py
         tools/mux/tests/lane/test_lane_heavy_only.py
         tools/mux/tests/lane/test_lane_ledger.py
         tools/mux/tests/lane/test_lane_only_engine.py

@@ -225,7 +225,7 @@ class Runner:
 
     def output(self, lines: int) -> str:
         """The service's last output lines (core.tail), from its pane where the provider finds it now (verified the
-        service's: a Herdr pane ID is reused, and a pane herdr-layout moved has a new one); empty when it cannot."""
+        service's: a Herdr pane ID is reused, and a moved pane has a new one); empty when it cannot."""
         try:
             found = self.core.where_now(self.name, self.store.read_record(self.name) or {})
         except ServiceError:
