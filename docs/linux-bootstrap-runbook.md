@@ -10,15 +10,15 @@ change made there.
 
 1. Runs no package manager and no sudo: it checks the distro packages of the selection, the defaults' `git` and `zsh`
    (the git and zsh components) and what the harnesses bring: the `agent-shell` component's toolbelt from the package
-   lists (the distro packages `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli coreutils`, checked, with
-   their `sudo pacman -S` named when missing; uv, yq, ast-grep and glab from `installer/mise.toml`, the Arch packages
-   lagging their floors; yamllint from `installer/uv-tools.toml`) and Worktrunk (`wt`, from `installer/mise.toml`).
+   lists (uv, yq, ast-grep, glab, shellcheck, shfmt, actionlint, ripgrep, fd, fzf, jq and gh from
+   `installer/mise.toml`, #249; the distro package `coreutils`, checked, with its `sudo pacman -S` named when
+   missing; yamllint from `installer/uv-tools.toml`) and Worktrunk (`wt`, from `installer/mise.toml`).
    The Herdr TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) come from
    `installer/mise.toml` too, with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
    lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
-   Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
-   tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
-   package lists) and `full` (every former default) are opt-in too.
+   Neovim 0.12.7 and the tree-sitter CLI 0.26.13 from `installer/mise.toml`, a C compiler (`base-devel`), `make`,
+   archive tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv
+   tree pv gitleaks lazygit`, from the package lists) and `full` (every former default) are opt-in too.
 2. Names antigen, a manual step ([antigen](bootstrap.md#antigen)), when `~/.antigen/antigen.zsh` is missing or
    is not antigen itself; it never fetches it. Node (24.24.0) comes from `installer/mise.toml` with the
    components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
@@ -37,17 +37,15 @@ change made there.
 
 Fallbacks when packages are missing or too old:
 
-- Neovim and the tree-sitter CLI have no fallback any more (F9): they are the distro packages `neovim` and
-  `tree-sitter-cli`; where a distribution lacks them or ships them too old, [apt and dnf
-  hosts](bootstrap.md#apt-and-dnf-hosts) names their mise equivalents. A `~/.local/bin/nvim` or
-  `~/.local/bin/tree-sitter` an earlier install linked from `~/.local/share/neovim` or `~/.local/share/tree-sitter`
-  still shadows the distro package: remove the link and that directory by hand.
+- Neovim and the tree-sitter CLI need no fallback (F9): they are `installer/mise.toml` keys since #249, linked into
+  `~/.local/bin` (an earlier install's archive link there moves to the run's backup; its `~/.local/share/neovim` or
+  `~/.local/share/tree-sitter` directory stays for you to remove).
 - herdr, Claude Code (glibc), Codex (musl `codex-package`), agy and Worktrunk are
   not fallbacks: they always come from their pinned official x86_64/ARM64
   artifacts, and Pi from its locked npm package on mise's Node, as on macOS
   ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
   covered.
-- `gh`: its pinned, SHA-256-verified release installed to `~/.local/bin/gh`.
+- `gh`: `aqua:cli/cli` from `installer/mise.toml` (#249), linked into `~/.local/bin/gh`.
 - `lazygit` with apt (Ubuntu 24.04 and Debian 12 have no package) or no supported
   package manager: the pinned lazygit 0.67.0 release, SHA-256 verified against its
   `checksums.txt`, under `~/.local/share/lazygit/0.67.0`, linked from
