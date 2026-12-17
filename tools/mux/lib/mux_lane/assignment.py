@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
+import os
 import re
 import subprocess
 import sys
@@ -11,6 +13,7 @@ from pathlib import Path
 
 from . import ctx
 from .api import screen_text
+from .assignments import reserved_dir
 from .config import LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
 from .state import (
@@ -36,12 +39,27 @@ def put_data(lane: str, name: str, data: bytes) -> tuple[str, bool]:
 
 
 def new_result_file(lane: str) -> Path:
-    """A result file name for a new task, in the lane's directory (here, where the lane runs)."""
+    """A new task's result file in the lane's directory (here, where the lane runs): result-<time>-<seq>.md, its name
+    reserved with O_EXCL under the lane's .meta/reserved (assignments.reserved_dir), so two allocated in the same
+    second (or by two processes) never share it; a name already reserved, or a file already there, is skipped. The
+    result file itself is not created: it stays missing until the lane writes it."""
     if not LANE_NAME.fullmatch(lane):
         raise LaneError("a new result file needs the lane's name, not a pane ID")
     directory = lane_dir(lane)
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"result-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    reserved = reserved_dir(lane)
+    reserved.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    for seq in itertools.count(1):
+        path = directory / f"result-{stamp}-{seq}.md"
+        if os.path.lexists(path):
+            continue
+        try:
+            os.close(os.open(reserved / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600))
+        except FileExistsError:
+            continue
+        if not os.path.lexists(path):  # nobody wrote it between the check and the reservation
+            return path
+    raise AssertionError("unreachable")
 
 
 def kickoff(record: dict) -> str:

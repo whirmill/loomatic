@@ -339,7 +339,7 @@ esac
  delete process.env.FAKE_CHECKPOINT;
  assert.equal(woken.length,beforeNew+1);
  const allocated=path.join(home,'.local/state/lane/lane-n/');
- assert.match(woken[beforeNew],new RegExp(`lane-n: CHECKPOINT halfway \\(still \\w+\\); re-arm: lane wait lane-n --until-file ${allocated.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}result-\\d{8}-\\d{6}\\.md`));
+ assert.match(woken[beforeNew],new RegExp(`lane-n: CHECKPOINT halfway \\(still \\w+\\); re-arm: lane wait lane-n --until-file ${allocated.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}result-\\d{8}-\\d{6}-\\d+\\.md`));
  assert(fs.readFileSync(herdrLog,'utf8').includes(`agent prompt lane-n new task\n\nWrite your whole result to ${allocated}result-`),'the prompt names the new result file');
  await hook('message_end',{type:'message_end',message:{role:'custom',customType:'lane',content:woken[beforeNew],details:sent[beforeNew].message.details}},busy);
  process.env.MUX_BACKEND='rex';

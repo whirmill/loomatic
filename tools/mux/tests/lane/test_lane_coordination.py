@@ -91,7 +91,8 @@ class CoordinationTests(unittest.TestCase):
         path = Path(record["result_file"])
         self.assertEqual(path.parent, self.xdg / "lane-r")
         self.assertTrue(path.parent.is_dir())
-        self.assertRegex(path.name, r"^result-\d{8}-\d{6}\.md$")
+        self.assertRegex(path.name, r"^result-\d{8}-\d{6}-\d+\.md$")
+        self.assertIn("missing (not written yet)", self.run_tool("result", "lane-r").stdout)  # reserved, not created
         prompt = self.calls.read_text()  # the prompt spans lines
         self.assertIn(f"Write your whole result to {path}, in English; its last line is `RESULT: done`", prompt)
         self.assertEqual(self.run_tool("send", "lane-r", "x", "--new-result", "--until-file", str(path)).returncode, 2)

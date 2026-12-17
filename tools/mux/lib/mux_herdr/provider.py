@@ -38,6 +38,7 @@ CALL_S = 30.0
 STATUS_S = 5.0  # sidebar_status's bound: display only
 HOSTS_COMMAND = "herdr machine list"
 HOSTS_ARGS = ("machine", "list", "--json")
+DEFAULT_SOCKET = ".config/herdr/herdr.sock"  # under $HOME: the default session's socket (herdr_events.socket_path)
 UNUSABLE_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")  # in an SSH target: whitespace or a control character
 
 
@@ -240,6 +241,45 @@ class HerdrProvider:
         rows = self.herdr("workspace", "list").get("workspaces") or []
         return {str(row["workspace_id"]): str(row.get("label") or "") for row in rows
                 if isinstance(row, dict) and row.get("workspace_id")}
+
+    def server_socket(self) -> Path | None:
+        """The socket of the Herdr session this provider's calls reach (HERDR_SOCKET_PATH, else the default one when
+        it exists), with or without herdr_events."""
+        if herdr_events is not None:
+            return herdr_events.socket_path()
+        named = os.environ.get("HERDR_SOCKET_PATH")
+        if named:
+            return Path(named)
+        default = Path.home() / DEFAULT_SOCKET
+        return default if default.exists() else None
+
+    def server_id(self) -> str:
+        """The session's socket path (its pane IDs are unique only within it)."""
+        socket = self.server_socket()
+        if socket is None:
+            raise self.error("cannot tell the Herdr server: no session socket (HERDR_SOCKET_PATH is unset and there is"
+                             f" no ~/{DEFAULT_SOCKET})", None)
+        return str(socket.expanduser().resolve())
+
+    def pane_instance(self, pane: str) -> str | None:
+        """`<shell PID>@<its start, epoch seconds>`: Herdr reuses pane IDs, but not a live shell's PID, and a PID used
+        again has another start time; a pane herdr-layout moves keeps its shell, so its instance."""
+        try:
+            info = self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}
+        except Exception as error:
+            if code_of(error) == "pane_not_found":
+                return None
+            raise
+        pid = info.get("shell_pid") if isinstance(info, dict) else None
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0):
+            raise self.error(f"cannot tell the instance of {pane}: Herdr names no shell PID for it", None)
+        alive, started = mux_shared.pid_identity(pid)
+        if not alive:
+            return None  # its shell is gone: so is the pane, whatever holds its ID next
+        epoch = mux_shared.parse_lstart(started)
+        if epoch is None:
+            raise self.error(f"cannot tell the instance of {pane}: no start time for its shell {pid} (ps)", None)
+        return f"{pid}@{epoch}"
 
     # panes ------------------------------------------------------------------------------------------------
 

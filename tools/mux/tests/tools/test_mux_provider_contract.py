@@ -407,6 +407,90 @@ def test_a_moved_herdr_pane_is_found_by_its_label_and_shell_and_a_reused_id_is_n
         assert herdr.provider.locate(ids, "job-probe") is None
 
 
+def test_a_reused_pane_id_is_a_new_instance(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(server_id, pane ID, pane_instance) names one pane for its whole life: the instance is the same on every ask
+    while the pane lives, another pane's differs, a gone pane has none, and a pane later given the same ID is a new
+    instance. Herdr reuses pane IDs: another shell under the old ID is another instance, while a pane herdr-layout
+    moves keeps its shell and so its instance. A Rex block's ID is never given out again: once the block closes,
+    nothing holds it. The fake gives an ID out again with reuse, and keeps the instance across move."""
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "herdr.sock"))
+    provider = every.provider
+    for member in ("server_id", "pane_instance"):
+        assert callable(getattr(provider, member, None)), f"the {every.name} provider has no {member}"
+    server = provider.server_id()
+    assert isinstance(server, str) and server and provider.server_id() == server
+    pane = every.pane_of(every.open())
+    first = provider.pane_instance(pane)
+    assert first is not None and provider.pane_instance(pane) == first
+    other = every.pane_of(every.open("job-other", mark="m2"))
+    second = provider.pane_instance(other)
+    assert second is not None and second != first
+    assert provider.pane_instance(every.gone) is None
+    if every.name == "rex":
+        provider.close_pane(pane)
+        assert provider.pane_instance(pane) is None
+        assert provider.pane_instance(other) == second
+        return
+    if every.name == "herdr":
+        every.edit(lambda state: state["panes"].__setitem__("w1:p9", state["panes"].pop(pane)))  # moved
+        assert provider.pane_instance("w1:p9") == first and provider.pane_instance(pane) is None
+        every.edit(lambda state: state["panes"].__setitem__(pane, state["panes"].pop(other)))  # its ID reused
+    else:
+        assert isinstance(provider, FakeProvider)
+        moved = provider.move(pane)
+        assert provider.pane_instance(moved) == first and provider.pane_instance(pane) is None
+        provider.reuse(pane, "job-probe", every.workspace)
+    assert provider.pane_instance(pane) not in (None, first)
+
+
+def test_server_id_names_the_server_and_refuses_when_it_cannot_tell(
+        harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rex: the server's host_id (`rex whoami --json`), its instance_id when it reports no host_id. Herdr: the
+    session's socket path (HERDR_SOCKET_PATH, resolved); the provider's error without one."""
+    assert callable(getattr(harness.provider, "server_id", None)), f"the {harness.name} provider has no server_id"
+    if harness.name == "rex":
+        assert harness.provider.server_id() == "host_id:fake-host-1"
+        harness.edit(lambda state: state.update(no_host_id=True, instance_id="run-2"))
+        assert harness.provider.server_id() == "instance_id:run-2"
+        harness.edit(lambda state: state.update(instance_id=""))
+        with pytest.raises(mux_provider.ProviderError, match="names no host_id or instance_id"):
+            harness.provider.server_id()
+        return
+    (harness.base / "link").symlink_to(harness.base, target_is_directory=True)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(harness.base / "link" / "herdr.sock"))
+    assert harness.provider.server_id() == str((harness.base / "herdr.sock").resolve())
+    monkeypatch.delenv("HERDR_SOCKET_PATH")
+    monkeypatch.setenv("HOME", str(harness.base))  # no default socket there
+    with pytest.raises(mux_provider.ProviderError, match="no session socket"):
+        harness.provider.server_id()
+
+
+def test_the_herdr_server_is_the_default_socket_without_the_event_module(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Without herdr_events the Herdr server is still HERDR_SOCKET_PATH, else the default socket under HOME, for the
+    provider and the lane engine's backend alike; the error names both when there is neither."""
+    import mux_herdr.provider as herdr_provider
+    import mux_lane.backend_herdr as lane_herdr
+    from mux_lane.errors import LaneError
+
+    monkeypatch.setattr(herdr_provider, "herdr_events", None, raising=False)
+    monkeypatch.setattr(lane_herdr, "EVENTS", None)
+    monkeypatch.delenv("HERDR_SOCKET_PATH", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    provider, backend = mux_provider.provider("herdr", "mux-job"), lane_herdr.HerdrBackend()
+    gap = r"HERDR_SOCKET_PATH is unset and there is no ~/\.config/herdr/herdr\.sock"
+    with pytest.raises(mux_provider.ProviderError, match=gap):
+        provider.server_id()
+    with pytest.raises(LaneError, match=gap):
+        backend.server_id()
+    default = tmp_path / ".config/herdr/herdr.sock"
+    default.parent.mkdir(parents=True)
+    default.touch()
+    assert provider.server_id() == backend.server_id() == str(default.resolve())
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "named.sock"))
+    assert provider.server_id() == backend.server_id() == str((tmp_path / "named.sock").resolve())
+
+
 def test_a_pane_in_another_workspace_than_the_callers_is_alive_read_and_closed(every: Harness) -> None:
     """On Rex the caller's REX_BLOCK scopes a call to its session: the provider names the other block explicitly."""
     pane = every.pane_of(every.open("job-there", mark="far", workspace=every.other_workspace))

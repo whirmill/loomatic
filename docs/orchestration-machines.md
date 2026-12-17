@@ -142,10 +142,13 @@ leftover `<lane>.mirror` there); its `<lane>.released` evidence on the coordinat
 ## Lane directories: prune
 
 A lane's directory, `<state dir>/<lane>/` (put files, briefs, `--new-result`
-files), outlives its lane, so released ones pile up (gigabytes and hundreds of
-directories on a busy coordinator). Cleanup is per machine: explicit with
+files, its assignment record `.meta/assignment.json` and its reserved result names `.meta/reserved/`), outlives its lane, so released ones pile up (gigabytes and
+hundreds of directories on a busy coordinator). Cleanup is per machine: explicit with
 `lane prune`, and automatic at most once a day (below);
-`start` and `close` never scan a directory themselves.
+`start` and `close` never scan a directory themselves. A bare pane's assignment record sits in
+`<state dir>/.pane/` and the machine's usage log in `<state dir>/events.jsonl` (bounded: one rotation to
+`events.jsonl.1`); prune never removes the usage log, its rotation or its rotation lock (stage 13, #234: the send
+and wait engine move onto the record in later steps).
 
 - `lane prune --dry-run [--days N] [--json]` lists every directory with its
   state: `active` (a `.lane` record or a `.forward` pointer exists, an empty
