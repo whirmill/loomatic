@@ -33,8 +33,7 @@ TRANSITIONAL = {
     "LANE_WATCH_COALESCE_S": "B5", "LANE_FLUSH_TIMEOUT_S": "B5", "LANE_FLUSHER_TIMEOUT_S": "B5",
     "LANE_CODEX_QUEUE_TIMEOUT_S": "B8", "LANE_AUTO_PRUNE": "D2",
     **dict.fromkeys(("LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_POLL_S", "LANE_HEAVY_NICE", "LANE_HEAVY_WAIT_MIN",
-                     "LANE_HEAVY_CPU_SAMPLE_S", "LANE_HEAVY_MAX_CPU_PCT", "LANE_HEAVY_LOAD_RISE_PCT",
-                     "LANE_HEAVY_BIN"), "P2"),
+                     "LANE_HEAVY_CPU_SAMPLE_S", "LANE_HEAVY_BIN"), "P2"),
 }
 # Not settings: what lane-heavy exports to the command it runs (mux_heavy.SLOT_ENV, THREADS_ENV), and the variables
 # that locate a multiplexer CLI (mux_shared.SEAMS), like MUX_JOB_REX and MUX_SERVICE_REX do for their tools.

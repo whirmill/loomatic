@@ -422,15 +422,17 @@ class LifecycleStartTests(LifecycleTestCase):
         # The real lane-heavy on the test's own slot directory (LANE_HEAVY_DIR, as LifecycleTestCase sets it).
         real = {"LANE_HEAVY_BIN": str(TOOL.with_name("lane-heavy")), "LANE_HEAVY_LANE_BUDGET": "1",
                 "LANE_HEAVY_DIR": self.env["LANE_HEAVY_DIR"]}
-        # --force: the real load of the machine running the test must not decide it.
+        # --force: past the cap of 1, the later starts still run.
         first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real)
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertIn("0 live lane(s) of this machine there (budget 1 from LANE_HEAVY_LANE_BUDGET)", first.stdout)
+        self.assertIn("lanes on this machine: 0 (starts in flight included) of its cap 1 (lane-heavy's lane budget "
+                      "from LANE_HEAVY_LANE_BUDGET)", first.stdout)
         second = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real)
-        self.assertIn("1 lanes reach the budget of 1", second.stdout)
+        self.assertIn("lanes on this machine: 1 (starts in flight included) of its cap 1 (lane-heavy's lane budget "
+                      "from LANE_HEAVY_LANE_BUDGET); at the cap, started with --force", second.stdout)
         third = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--force",
                               LANE_HEAVY_BIN=real["LANE_HEAVY_BIN"], LANE_HEAVY_LANE_BUDGET="")
-        self.assertRegex(third.stdout, r"\(budget \d+\); lane-heavy slots")
+        self.assertRegex(third.stdout, r"of its cap \d+ \(lane-heavy's lane budget\)")
 
     def test_start_backgrounded_with_amp_warns_that_it_arms_no_wait(self) -> None:
         command = " ".join([sys.executable, str(TOOL), "start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd)])
@@ -603,63 +605,43 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(closed.returncode, 0, closed.stderr)
         self.assertNotIn("lane-a", [p["label"] for p in self.panes()])
 
-    def test_start_refuses_a_machine_over_its_load_or_lane_budget_unless_forced(self) -> None:
-        busy = self.run_tool("start", "lane-l", "--kind", "claude", "--cwd", str(self.cwd), FAKE_LOAD="9.5")
-        self.assertEqual(busy.returncode, 1)
-        self.assertIn("this machine is busy: load 9.5 is above 8 cores", busy.stderr)
-        self.assertIn("start anyway with --force", busy.stderr)
-        self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/lane-l.lane").exists())
-        forced = self.run_tool("start", "lane-l", "--kind", "claude", "--cwd", str(self.cwd), "--force", FAKE_LOAD="9.5")
-        self.assertEqual(forced.returncode, 0, forced.stderr)
-        self.assertIn("over budget (load 9.5 is above 8 cores), started with --force", forced.stdout)
+    def test_start_refuses_a_machine_at_its_lane_cap_unless_forced(self) -> None:
+        first = self.run_tool("start", "lane-l", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("lanes on this machine: 0 (starts in flight included) of its cap 5 (lane-heavy's lane budget)",
+                      first.stdout)
         full = self.run_tool("start", "lane-m", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="1")
-        self.assertIn("1 lanes reach the budget of 1", full.stderr)
-        fine = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd))
-        self.assertIn("load on this machine: 0.5 on 8 cores, 1 live lane(s) of this machine there (budget 5)", fine.stdout)
-
-    def start_lane(self, name: str, *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), *extra, **env)
-
-    def test_start_refuses_a_measured_cpu_at_or_above_the_threshold_whatever_the_load(self) -> None:
-        for busy_pct in ("95", "90"):
-            busy = self.start_lane(f"lane-c{busy_pct}", FAKE_CPU=busy_pct, FAKE_LOAD="0.5")
-            self.assertEqual(busy.returncode, 1, busy.stdout)
-            self.assertIn(f"this machine is busy: measured CPU {busy_pct}% busy is at or above 90%", busy.stderr)
-            self.assertIn(f"load on this machine: CPU {busy_pct}% busy (1 s sample), load 0.5 on 8 cores", busy.stderr)
-        self.assertEqual(self.calls_of("tab create"), [])
-        forced = self.start_lane("lane-cf", "--force", FAKE_CPU="95", FAKE_LOAD="0.5")
+        self.assertEqual(full.returncode, 1)
+        self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", full.stderr)
+        self.assertIn("start anyway with --force", full.stderr)
+        self.assertEqual(len(self.calls_of("tab create")), 1)
+        self.assertFalse((self.base / "xdg/lane/lane-m.lane").exists())
+        forced = self.run_tool("start", "lane-m", "--kind", "claude", "--cwd", str(self.cwd), "--force",
+                               FAKE_BUDGET="1")
         self.assertEqual(forced.returncode, 0, forced.stderr)
-        self.assertIn("over budget (measured CPU 95% busy is at or above 90%), started with --force", forced.stdout)
+        self.assertIn("of its cap 1 (lane-heavy's lane budget); at the cap, started with --force", forced.stdout)
 
-    def test_start_refuses_a_load_above_the_cores_that_rises_over_the_five_minute_load(self) -> None:
-        rising = self.start_lane("lane-r", FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5="8")
-        self.assertEqual(rising.returncode, 1, rising.stdout)
-        self.assertIn("this machine is busy: load 12.0 is above 8 cores and rising (5-min 8.0, rising)", rising.stderr)
-        self.assertNotIn("measured CPU", rising.stderr)
-        # The margin is the machine's setting (load_rise_pct): a 50% rise under a 60% margin is not rising.
-        margin = self.start_lane("lane-s", FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5="8", FAKE_RISE="60")
-        self.assertEqual(margin.returncode, 0, margin.stderr)
-        self.assertIn("load 12.0 on 8 cores (5-min 8.0, not rising)", margin.stdout)
+    def test_start_reads_neither_the_load_nor_the_cpu(self) -> None:
+        # #234: the cap is the only admission rule: a load above the cores and rising, a CPU at 99%, are admitted.
+        busy = self.run_tool("start", "lane-c", "--kind", "claude", "--cwd", str(self.cwd), FAKE_CPU="99",
+                             FAKE_LOAD="12", FAKE_LOAD5="4", FAKE_BUDGET="2")
+        self.assertEqual(busy.returncode, 0, busy.stdout + busy.stderr)
+        self.assertIn("lanes on this machine: 0 (starts in flight included) of its cap 2", busy.stdout)
+        self.assertNotIn("busy", busy.stdout + busy.stderr)
+        self.assertNotIn("load", busy.stdout + busy.stderr)
 
-    def test_start_admits_a_high_flat_or_falling_load_with_the_measured_cpu_under_the_threshold(self) -> None:
-        for name, five in (("lane-f", "14"), ("lane-g", "12"), ("lane-h", "11.5")):  # falling, flat, within 10%
-            fine = self.start_lane(name, FAKE_CPU="40", FAKE_LOAD="12", FAKE_LOAD5=five)
-            self.assertEqual(fine.returncode, 0, fine.stderr)
-            self.assertIn(f"load on this machine: CPU 40% busy (1 s sample), load 12.0 on 8 cores "
-                          f"(5-min {float(five):.1f}, not rising), 0 live lane(s) of this machine there", fine.stdout)
-            self.assertNotIn("over budget", fine.stdout)
-            self.run_tool("close", name)
-
-    def test_start_falls_back_to_the_load_average_rule_when_the_cpu_was_not_sampled(self) -> None:
-        busy = self.start_lane("lane-u", FAKE_CPU_NOTE="sampling failed: boom", FAKE_LOAD="9.5", FAKE_LOAD5="20")
-        self.assertEqual(busy.returncode, 1, busy.stdout)
-        self.assertIn("this machine is busy: load 9.5 is above 8 cores (", busy.stderr)  # falling, refused anyway
-        self.assertIn("; CPU not sampled (sampling failed: boom): the load-average rule", busy.stderr)
-        fine = self.start_lane("lane-v", FAKE_CPU_NOTE="sampling failed: boom", FAKE_LOAD="0.5")
-        self.assertEqual(fine.returncode, 0, fine.stderr)
-        self.assertIn("load on this machine: 0.5 on 8 cores, 0 live lane(s)", fine.stdout)
-        self.assertIn("; CPU not sampled (sampling failed: boom): the load-average rule", fine.stdout)
+    def test_start_keeps_its_cap_when_lane_heavy_cannot_report(self) -> None:
+        # Without a lane-heavy report the cap is read here (LANE_HEAVY_LANE_BUDGET), never skipped.
+        broken = self.base / "broken-heavy.py"
+        broken.write_text("import sys\nsys.exit(3)\n")
+        first = self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd),
+                              LANE_HEAVY_BIN=str(broken), LANE_HEAVY_LANE_BUDGET="1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("of its cap 1 (lane-heavy's lane budget from LANE_HEAVY_LANE_BUDGET)", first.stdout)
+        refused = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                LANE_HEAVY_BIN=str(broken), LANE_HEAVY_LANE_BUDGET="1")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("1 lane(s) reach the cap of 1", refused.stderr)
 
     def test_fresh_main_is_skipped_while_a_lane_works_in_the_primary_checkout(self) -> None:
         primary = git_repo(self.base / "primary", None)

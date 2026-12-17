@@ -125,24 +125,22 @@ harness inherits it; harness hooks, mux-job and mux-service key on it. Only
 is a recorded lane, it is refused unless that lane's record names role
 coordinator, with nothing created.
 
-Before it creates anything, `start` reads the target machine's lane-heavy
-report (here, where the lane runs) and prints its load line; it
-refuses, unless --force, when that machine's measured CPU use (a 1 s sample)
-is at or above LANE_HEAVY_MAX_CPU_PCT (default 90), when its 1-minute load is
-above the cores and rising over the 5-minute load by more than
-LANE_HEAVY_LOAD_RISE_PCT (default 10%), or when its live lanes
-(starts in flight included) reach lane-heavy's lane budget (about cores/1.5).
-The load line names the signal that refused. Without a CPU sample (sampling
-failed or off, an older lane-heavy) it applies the load-average rule: the
-1-minute load above the cores. The check and the start's reservation hold one
-lock, so concurrent starts cannot all pass. A start with --machine is admitted
-there, by that machine's own `lane` (`help machines`). The live count (its
-lanes and their distinct live coordinators, shown in the load line and by
-lane-heavy status) reaching the budget
-is the lane_admission guard: warn by default (one line, recorded in the lane
-history), refused with "enforce", silent with "off": [guards] lane_admission
-in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml, MUX_GUARD_LANE_ADMISSION for
-one call. --force passes any of them and is recorded in the lane history.
+Before it creates anything, `start` counts the lanes of the machine the lane
+runs on (here, where the lane runs) and prints its cap line: its live lanes
+(each asked on its own multiplexer; a lane another machine forwarded here is
+one) plus the starts in flight there, each lane once. It refuses, unless
+--force, when that count reaches lane-heavy's lane budget (LANE_HEAVY_LANE_BUDGET,
+else about cores/1.5): the one admission rule (no load, CPU or coordinator
+count). A multiplexer the count cannot ask is named on that line ("not asked:
+rex (timed out, ...)"): a down one counts no live lane; one that timed out may
+still run its lanes, so the start is refused, unless --force, when they could
+reach the cap. The count and the start's reservation hold one lock, so
+concurrent starts cannot all pass, and a start that fails frees its place. A
+start with --machine is admitted there, by that machine's own `lane` (`help
+machines`).
+--force lifts only the cap, and is recorded in the lane history: a taken name,
+and a --wt-branch worktree another lane or mux-job works in, are refused with
+--force too.
 
 Before the root starts, `start` fast-forwards the lane machine's primary checkout
 of the --cwd repository with `git-ff-default <cwd>` there (fast-forward only, on
@@ -486,7 +484,7 @@ interface number: a machine with another refuses before anything and names the
 machine to sync), its words and its local files (--task, --file, put's source)
 in one JSON line on stdin. The role is resolved here (its route chain and the
 quota markers), never there; billing, login, --cwd (a path there), the
-load admission and the same-origin trust are checked there, against this
+lane cap and the same-origin trust are checked there, against this
 machine's trust decision and that machine's billing settings. The lane opens in
 the session or workspace there labeled like yours (created without focus when
 missing); its coordinator is your pane, recorded there with your machine.

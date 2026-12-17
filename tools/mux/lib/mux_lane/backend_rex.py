@@ -301,15 +301,27 @@ class RexBackend(RexProvider):
         rows = rex_json("ls", "--json").get("sessions") or []
         return pick_workspace(rows, target, "session_id", "Rex session", "rex ls")
 
-    def panes(self) -> list[dict]:
+    def panes(self, timeout: float | None = None) -> list[dict]:
         """Every block of every session (a lane's block may be moved to another session); `local`: this
-        machine's server, not the lane's host."""
+        machine's server, not the lane's host. `timeout` bounds `rex ls` and every `block ls` together: each call
+        gets what is left of it (CALL_S at most), and none is made once it is spent (rex_unresponsive)."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def bound(call: str) -> float | None:
+            if deadline is None:
+                return None
+            left = deadline - time.monotonic()
+            if left <= 0.05:
+                raise RexError(f"rex {call} failed (rex_unresponsive)", 1, "rex_unresponsive")
+            return min(CALL_S, left)
+
         rows: list[dict] = []
-        for session in rex_json("ls", "--json").get("sessions") or []:
+        for session in rex_json("ls", "--json", timeout=bound("ls")).get("sessions") or []:
             if not isinstance(session, dict) or not session.get("session_id"):
                 continue
             try:
-                found = rex_json("block", "ls", "-s", str(session["session_id"]), "--json", "--short=false")
+                found = rex_json("block", "ls", "-s", str(session["session_id"]), "--json", "--short=false",
+                                 timeout=bound("block ls"))
             except RexError as error:
                 if error.status == NOT_FOUND:
                     continue  # the session ended meanwhile

@@ -59,14 +59,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     # account database lookup via Path.home() when HOME is unset.
     home_default = None if _is_preview(argv) else Path.home()
 
-    install = subparsers.add_parser("install", help="Install dependencies and sync selected components.")
+    install = subparsers.add_parser("install", help="Install the selected components' packages and sync their files.")
     install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
     install.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
-    install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
+    install.add_argument("--dependencies", help="Retired dependency names only ([retired.dependencies]; the dependency engine is retired): each selects the components carrying it now, with a deprecation line; none selects nothing.")
     install.add_argument("--skip-dependency-install", action="store_true",
                          help="Configuration only: sync the files of the machine's selection (without --components, "
                               "the pinned selection or the defaults, every installed opt-in component and the "
-                              "remembered overlay's selection) and run no package effect (no dependency install, "
+                              "remembered overlay's selection) and run no package effect (no package list, "
                               "pinned CPython or npm ci); each skipped one is named with the "
                               "explicit command that runs it.")
     install.add_argument("--profile", metavar="NAME",
@@ -75,7 +75,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                               "every component, the platform defaults. access-only: a home-only host without root, "
                               "the zsh configuration started from ~/.bash_profile and nothing else (no package step, "
                               "fetch or root command); zsh, antigen, Rex and Herdr are manual steps (docs/bootstrap.md).")
-    install.add_argument("--deps-only", action="store_true", help="Install dependencies only.")
     install.add_argument("--dry-run", action="store_true",
                          help="Log planned actions; planning still reads local files and can run commands. "
                               "Use preview for a metadata-only view.")
@@ -83,8 +82,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install.add_argument("--overlay", metavar="PATH",
                          help="Install the machine-local files listed in PATH/loomatic-overlay.toml (a directory of your own, "
                               "outside this repository) over the managed baseline, add its [selection] of optional "
-                              "components and dependencies to the defaults (unless --components/--dependencies give "
-                              "the list), and remember PATH in the install record so later installs, configuration-only "
+                              "components (and those its retired dependency names carry) to the defaults (unless "
+                              "--components/--dependencies give the list), and remember PATH in the install record so later installs, configuration-only "
                               "ones included, reapply it; `none` forgets it. See docs/bootstrap.md, Overlay.")
     install.add_argument("--overlay-machine", metavar="LABEL",
                          help="Also apply the overlay's [machines.LABEL.files] and [machines.LABEL.selection] "
@@ -106,32 +105,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     doctor = subparsers.add_parser("doctor", help="Validate manifest and platform state.")
     doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
     doctor.add_argument("--components", help="Space or comma separated component names; use none to skip component checks.")
-    doctor.add_argument("--dependencies", help="Space or comma separated dependency names or aliases; use none to skip dependency checks.")
+    doctor.add_argument("--dependencies", help="Retired dependency names only: their deprecation line (doctor checks "
+                                               "no component for them); none is accepted.")
     doctor.add_argument("--format", choices=("text", "json"), default="text")
 
     preview = subparsers.add_parser("preview", help="Describe a selection from metadata without inspecting the target home.")
     preview.add_argument("--home", type=Path, default=os.environ.get("HOME") or None,
                          help="Target home for displaying paths (not inspected; defaults to $HOME).")
     preview.add_argument("--packages", "--components", dest="packages", help="Space or comma separated component names.")
-    preview.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
+    preview.add_argument("--dependencies", help="Retired dependency names only ([retired.dependencies]; the dependency engine is retired): each selects the components carrying it now, with a deprecation line; none selects nothing.")
     preview.add_argument("--format", choices=("text", "json"), default="text")
 
     list_parser = subparsers.add_parser("list", help="List manifest items.")
-    list_parser.add_argument("--kind", choices=("components", "dependencies", "all"), default="all")
+    list_parser.add_argument("--kind", choices=("components", "all"), default="all")
     list_parser.add_argument("--format", choices=("text", "json"), default="text")
-
-    deps = subparsers.add_parser("deps", help="Dependency helpers.")
-    deps_subparsers = deps.add_subparsers(dest="deps_command")
-    deps_install = deps_subparsers.add_parser("install", help="Install dependencies only.")
-    deps_install.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
-    deps_install.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
-    deps_install.add_argument("--dry-run", action="store_true", help="Print actions without mutating anything.")
-    deps_install.add_argument("--yes", action="store_true", help="Accept defaults without interactive TUI.")
-
-    deps_doctor = deps_subparsers.add_parser("doctor", help="Show dependency availability.")
-    deps_doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
-    deps_doctor.add_argument("--dependencies", help="Space or comma separated dependency names or aliases.")
-    deps_doctor.add_argument("--format", choices=("text", "json"), default="text")
 
     args = parser.parse_args(argv)
     if args.command == "preview" and args.home is None:
@@ -145,26 +132,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-def print_list(app: BootstrapApp, kind: str, output_format: str) -> None:
-    payload: dict[str, Any] = {}
-    if kind in {"components", "all"}:
-        payload["components"] = {
+def print_list(app: BootstrapApp, output_format: str) -> None:
+    payload: dict[str, Any] = {
+        "components": {
             name: {
                 "group": config.get("group"),
                 "kind": config.get("kind"),
                 "description": config.get("description"),
             }
             for name, config in app.components.items()
-        }
-    if kind in {"dependencies", "all"}:
-        payload["dependencies"] = {
-            name: {
-                "group": config.get("group"),
-                "description": config.get("description"),
-                "detect_commands": config.get("detect_commands", []),
-            }
-            for name, config in app.dependencies.items()
-        }
+        },
+    }
 
     if output_format == "json":
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -209,16 +187,12 @@ def select_overlay(app: BootstrapApp, args: argparse.Namespace) -> None:
         app.overlay_record = {}
         return
     if args.overlay:
-        if args.deps_only:
-            raise BootstrapError("--overlay installs files; --deps-only installs none")
         root, machine = Path(args.overlay).expanduser().resolve(), args.overlay_machine
     else:
         remembered = app.read_install_record().get("overlay")
         if not isinstance(remembered, dict) or not remembered.get("path"):
             if args.overlay_machine:
                 raise BootstrapError("--overlay-machine needs --overlay PATH (no overlay is remembered)")
-            return
-        if args.deps_only:
             return
         root = Path(str(remembered["path"]))
         machine = args.overlay_machine or remembered.get("machine")
@@ -237,16 +211,12 @@ def select_pinning(app: BootstrapApp, args: argparse.Namespace, packages_raw: st
     reading it, so a pin naming a removed component can still be dropped). Every refusal happens here, before
     anything is written."""
     if args.unpin_selection:
-        if args.deps_only:
-            raise BootstrapError("--unpin-selection selects components; --deps-only installs none")
         if pinned_components(app.read_install_record()) is not None:
             app.runner.log("Pinned selection: forgetting it; this install selects the platform defaults")
         app.pinned_record = []
         return
     if not args.pin_selection:
         return
-    if args.deps_only:
-        raise BootstrapError("--pin-selection pins components; --deps-only installs none")
     if not split_selector(packages_raw or ""):
         raise BootstrapError("--pin-selection needs --components LIST (the selection it pins)")
 
@@ -279,11 +249,11 @@ def select_profile(app: BootstrapApp, profile_arg: str | None, repo_root: Path, 
 
 def restricted_install(app: BootstrapApp, args: argparse.Namespace, profile: Profile) -> int:
     """An install under a profile that lists its components (access-only): exactly those, or the --components subset
-    of them; no dependency, overlay, pinned selection or mux backend (each refused before anything is written), and
+    of them; no retired dependency name, overlay, pinned selection or mux backend (each refused before anything is written), and
     no package step when the profile has none."""
     assert profile.components is not None
     refused = [flag for flag, given in (
-        ("--deps-only", args.deps_only), ("--dependencies", bool(split_selector(args.dependencies or knob_value("DEPENDENCIES") or ""))),
+        ("--dependencies", bool(split_selector(args.dependencies or knob_value("DEPENDENCIES") or ""))),
         ("--pin-selection", args.pin_selection), ("--unpin-selection", args.unpin_selection),
         ("--mux-backend", bool(args.mux_backend)), ("--overlay", bool(args.overlay) and args.overlay != "none"),
         ("--overlay-machine", bool(args.overlay_machine))) if given]
@@ -304,9 +274,8 @@ def restricted_install(app: BootstrapApp, args: argparse.Namespace, profile: Pro
                                  f"{', '.join(outside)}")
     if outside := [name for name in app.implied_components(components) if name not in profile.components]:
         raise BootstrapError(f"the {profile.name} profile's components imply {', '.join(outside)}, outside it")
-    app.apply_install(components=components, dependencies=[],
-                      skip_dependency_install=args.skip_dependency_install or not profile.package_steps,
-                      deps_only=False)
+    app.apply_install(components=components,
+                      skip_dependency_install=args.skip_dependency_install or not profile.package_steps)
     return install_exit(app)
 
 
@@ -328,52 +297,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "list":
         app = BootstrapApp(repo_root=repo_root, home=Path.home(), manifest=manifest, dry_run=False)
-        print_list(app, args.kind, args.format)
+        print_list(app, args.format)
         return 0
 
     if args.command == "doctor":
         app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
         components = None if args.components is None else app.resolve_components(args.components)
-        dependencies = None if args.dependencies is None else app.resolve_dependencies(
-            args.dependencies, no_components="doctor checks no component for a --dependencies name")
+        app.resolve_dependencies(args.dependencies, no_components="doctor checks no component for a --dependencies name")
         if args.format == "json":
             with contextlib.redirect_stdout(sys.stderr):
-                report = app.doctor(components=components, dependencies=dependencies)
+                report = app.doctor(components=components)
         else:
-            report = app.doctor(components=components, dependencies=dependencies)
+            report = app.doctor(components=components)
         print_doctor(report, args.format)
         return 0
-
-    if args.command == "deps" and args.deps_command == "doctor":
-        app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=False)
-        dependencies = None if args.dependencies is None else app.resolve_dependencies(
-            args.dependencies, no_components="deps doctor checks no component")
-        if args.format == "json":
-            with contextlib.redirect_stdout(sys.stderr):
-                report = app.doctor(components=[], dependencies=dependencies)
-        else:
-            report = app.doctor(components=[], dependencies=dependencies)
-        report["dependencies"] = {
-            name: report["dependencies"][name]
-            for name in sorted(report["dependencies"])
-        }
-        print_doctor(report, args.format)
-        return 0
-
-    if args.command == "deps" and args.deps_command == "install":
-        app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
-        if (profile := select_profile(app, None, repo_root, manifest)).restricted:
-            raise BootstrapError(f"the {profile.name} profile installs no dependency (docs/bootstrap.md, "
-                                 "\"access-only (a no-root Linux host)\")")
-        dependency_raw = args.dependencies or knob_value("DEPENDENCIES")
-        dependencies = app.resolve_dependencies(dependency_raw, no_components="deps install installs no component")
-        app.apply_install(
-            components=[],
-            dependencies=dependencies,
-            skip_dependency_install=False,
-            deps_only=True,
-        )
-        return install_exit(app)
 
     app = BootstrapApp(repo_root=repo_root, home=args.home, manifest=manifest, dry_run=args.dry_run)
     if select_profile(app, args.profile, repo_root, manifest).restricted:
@@ -384,8 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     select_pinning(app, args, packages_raw)
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     components = app.resolve_components(packages_raw)
-    dependencies = app.resolve_dependencies(
-        dependencies_raw, no_components="install --deps-only installs no component" if args.deps_only else None)
+    app.resolve_dependencies(dependencies_raw)
     if split_selector(dependencies_raw or ""):
         app.explicit_dependencies = ",".join(split_selector(dependencies_raw))  # a pending rerun keeps it
     if pinned is not None and not split_selector(packages_raw or ""):
@@ -397,36 +333,31 @@ def main(argv: list[str] | None = None) -> int:
         if kept := [name for name in app.kept_former_defaults() if name not in components]:
             app.runner.log(f"Former defaults this home has: also syncing {', '.join(kept)}")
             components = [*components, *kept]
-    if args.skip_dependency_install and not args.deps_only and not split_selector(packages_raw or ""):
+    if args.skip_dependency_install and not split_selector(packages_raw or ""):
         # Configuration only: the machine's recorded selection, every opt-in component it has included (those of
-        # the dependencies kind too, although their dependencies are skipped).
+        # the dependencies kind too, although their packages are skipped).
         if installed := [name for name in app.installed_opt_in_components() if name not in components]:
             app.runner.log(f"Installed opt-in components: also syncing {', '.join(installed)}")
             components = [*components, *installed]
-    # A retired dependency name in --dependencies selects the components that carry it now ([retired.dependencies]);
-    # --deps-only installs no component (its deprecation line names the install command instead).
-    if not args.deps_only and (carriers := [name for name in app.retired_dependency_components
-                                            if name not in components]):
+    # A retired dependency name in --dependencies selects the components that carry it now ([retired.dependencies]).
+    if carriers := [name for name in app.retired_dependency_components if name not in components]:
         app.runner.log(f"Retired dependency names: also installing {', '.join(carriers)}")
         components = [*components, *carriers]
     # The overlay's [selection] (and this machine's) adds to the platform defaults, unless a list is given.
-    components, dependencies = app.add_overlay_selection(
-        components, dependencies, components_given=bool(split_selector(packages_raw or "")),
+    components = app.add_overlay_selection(
+        components, components_given=bool(split_selector(packages_raw or "")),
         dependencies_given=bool(split_selector(dependencies_raw or "")))
 
     mux_backend = args.mux_backend
-    if mux_backend and args.deps_only:
-        raise BootstrapError("--mux-backend writes ~/.config/mux/config.toml; --deps-only writes no file")
     if should_launch_tui(args):
         tui = BootstrapTUI(
             items=app.build_selection_items(),
             component_defaults=components,
-            dependency_defaults=dependencies,
             context=app.platform_context(),
             # The choice is offered only while this machine has none; never forced (Enter applies without it).
             offer_mux_backend=mux_backend is None and configured_mux_backend(app.home) is None,
         )
-        components, dependencies = tui.run()
+        components = tui.run()
         if tui.mux_backend and "mux" in components:
             mux_backend = tui.mux_backend
     if args.pin_selection:
@@ -437,24 +368,18 @@ def main(argv: list[str] | None = None) -> int:
     if mux_backend:
         app.set_mux_backend(mux_backend)
 
-    if not args.deps_only:
-        dependents = app.overlay_dependents(components)
-        if dependents:
-            # Their files render from an overlay file this run changes (the profile, the Codex config.local.toml).
-            app.runner.log(f"Overlay changes files they render from: also syncing {', '.join(dependents)}")
-            components = [*components, *dependents]
-        dependents = app.skill_dependents(components, args.skip_dependency_install)
-        if dependents:
-            # A component this run installs carries a shared skill (skills/selection.toml) they do not have yet.
-            app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
-            components = [*components, *dependents]
+    dependents = app.overlay_dependents(components)
+    if dependents:
+        # Their files render from an overlay file this run changes (the profile, the Codex config.local.toml).
+        app.runner.log(f"Overlay changes files they render from: also syncing {', '.join(dependents)}")
+        components = [*components, *dependents]
+    dependents = app.skill_dependents(components, args.skip_dependency_install)
+    if dependents:
+        # A component this run installs carries a shared skill (skills/selection.toml) they do not have yet.
+        app.runner.log(f"A selected component carries an optional skill: also syncing {', '.join(dependents)}")
+        components = [*components, *dependents]
 
-    app.apply_install(
-        components=components,
-        dependencies=dependencies,
-        skip_dependency_install=args.skip_dependency_install,
-        deps_only=args.deps_only,
-    )
+    app.apply_install(components=components, skip_dependency_install=args.skip_dependency_install)
     # Distro packages left for the user: synced otherwise, but not complete (forge-task: pending).
     return install_exit(app)
 

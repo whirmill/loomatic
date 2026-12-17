@@ -618,8 +618,8 @@ IOSTAT_TEXT = """      cpu    load average
 
 
 class CpuSampleTests(unittest.TestCase):
-    """The measured CPU use lane start admits on: the parsers on fixture text and status_report with an injected
-    sampler (never this machine's real CPU or load)."""
+    """The measured CPU use status shows (lane start does not read it, #234): the parsers on fixture text and
+    status_report with an injected sampler (never this machine's real CPU or load)."""
 
     def setUp(self) -> None:
         self.module = load_tool()
@@ -647,16 +647,15 @@ class CpuSampleTests(unittest.TestCase):
         self.assertIsNone(self.module.iostat_busy("iostat: no such option\n"))
         self.assertIsNone(self.module.iostat_busy(IOSTAT_TEXT.replace(" 96  3  1 ", " 96  3  x ")))
 
-    def test_status_report_carries_the_injected_sample_and_the_thresholds(self) -> None:
+    def test_status_report_carries_the_injected_sample(self) -> None:
         windows: list[float] = []
         report = self.report(lambda window: (windows.append(window), (42.04, None))[1])
         self.assertEqual(windows, [1.0])
-        self.assertEqual((report["cpu_busy_pct"], report["cpu_max_pct"], report["load_rise_pct"]), (42.0, 90.0, 10.0))
+        self.assertEqual(report["cpu_busy_pct"], 42.0)
         self.assertNotIn("cpu_note", report)
         self.assertEqual(len(report["load"]), 3)  # the load average stays reported
-        tuned = self.report(lambda window: (windows.append(window), (5.0, None))[1], LANE_HEAVY_CPU_SAMPLE_S="2",
-                            LANE_HEAVY_MAX_CPU_PCT="75", LANE_HEAVY_LOAD_RISE_PCT="25")
-        self.assertEqual((windows[-1], tuned["cpu_max_pct"], tuned["load_rise_pct"]), (2.0, 75.0, 25.0))
+        tuned = self.report(lambda window: (windows.append(window), (5.0, None))[1], LANE_HEAVY_CPU_SAMPLE_S="2")
+        self.assertEqual((windows[-1], tuned["cpu_sample_s"]), (2.0, 2.0))
 
     def test_a_failed_disabled_or_misconfigured_sample_reports_none_with_a_note(self) -> None:
         failed = self.report(lambda window: (None, "sampling failed: boom"))
@@ -666,33 +665,19 @@ class CpuSampleTests(unittest.TestCase):
         off = self.report(lambda window: (called.append(window), (1.0, None))[1], LANE_HEAVY_CPU_SAMPLE_S="0")
         self.assertEqual((called, off["cpu_busy_pct"]), ([], None))
         self.assertIn("LANE_HEAVY_CPU_SAMPLE_S=0: sampling off", off["cpu_note"])
-        bad = self.report(lambda window: (3.0, None), LANE_HEAVY_MAX_CPU_PCT="lots", LANE_HEAVY_CPU_SAMPLE_S="99")
-        self.assertEqual((bad["cpu_busy_pct"], bad["cpu_max_pct"], bad["cpu_sample_s"]), (3.0, 90.0, 1.0))
-        self.assertIn("LANE_HEAVY_MAX_CPU_PCT='lots' is not a number; using 90", bad["cpu_note"])
+        bad = self.report(lambda window: (3.0, None), LANE_HEAVY_CPU_SAMPLE_S="99")
+        self.assertEqual((bad["cpu_busy_pct"], bad["cpu_sample_s"]), (3.0, 1.0))
         self.assertIn("LANE_HEAVY_CPU_SAMPLE_S=99 is above 10; using 1", bad["cpu_note"])
+        wrong = self.report(lambda window: (3.0, None), LANE_HEAVY_CPU_SAMPLE_S="lots")
+        self.assertEqual((wrong["cpu_busy_pct"], wrong["cpu_sample_s"]), (3.0, 1.0))
+        self.assertIn("LANE_HEAVY_CPU_SAMPLE_S='lots' is not a number; using 1", wrong["cpu_note"])
         for raw in ("nan", "inf", "-nan"):
             with self.subTest(raw=raw):
-                odd = self.report(lambda window: (3.0, None), LANE_HEAVY_MAX_CPU_PCT=raw,
-                                  LANE_HEAVY_LOAD_RISE_PCT=raw, LANE_HEAVY_CPU_SAMPLE_S=raw)
-                self.assertEqual((odd["cpu_max_pct"], odd["load_rise_pct"], odd["cpu_sample_s"]), (90.0, 10.0, 1.0))
-                self.assertIn(f"LANE_HEAVY_MAX_CPU_PCT={raw!r} is not a finite number; using 90", odd["cpu_note"])
+                odd = self.report(lambda window: (3.0, None), LANE_HEAVY_CPU_SAMPLE_S=raw)
+                self.assertEqual(odd["cpu_sample_s"], 1.0)
+                self.assertIn(f"LANE_HEAVY_CPU_SAMPLE_S={raw!r} is not a finite number; using 1", odd["cpu_note"])
 
-    def test_load_verdict_names_the_signal_that_refuses(self) -> None:
-        verdict = self.module.load_verdict
-        base = {"cores": 8, "cpu_sample_s": 1.0, "cpu_max_pct": 90.0, "load_rise_pct": 10.0}
-        self.assertEqual(verdict({**base, "load": [0.5, 0.5, 0.5], "cpu_busy_pct": 90.0})[1],
-                         ["measured CPU 90% busy is at or above 90%"])
-        self.assertEqual(verdict({**base, "load": [12.0, 8.0, 6.0], "cpu_busy_pct": 40.0})[1],
-                         ["load 12.0 is above 8 cores and rising (5-min 8.0, rising)"])
-        text, over, fallback = verdict({**base, "load": [12.0, 14.0, 9.0], "cpu_busy_pct": 40.0})
-        self.assertEqual((text, over, fallback),
-                         ("CPU 40% busy (1 s sample), load 12.0 on 8 cores (5-min 14.0, not rising)", [], None))
-        text, over, fallback = verdict({"cores": 8, "load": [9.5, 20.0, 20.0], "cpu_busy_pct": None,
-                                        "cpu_note": "sampling failed: boom"})
-        self.assertEqual((text, over), ("9.5 on 8 cores", ["load 9.5 is above 8 cores"]))
-        self.assertEqual(fallback, "CPU not sampled (sampling failed: boom): the load-average rule")
-
-    def test_status_text_and_json_report_the_cpu_and_the_rule(self) -> None:
+    def test_status_text_and_json_report_the_cpu_as_information_only(self) -> None:
         env = {**self.env, "LANE_HEAVY_CPU_SAMPLE_S": "0"}
         shown = subprocess.run([sys.executable, str(TOOL), "status", "--json"], env=env, capture_output=True,
                                text=True, timeout=30)
@@ -701,14 +686,15 @@ class CpuSampleTests(unittest.TestCase):
         self.assertIn("load", report)
         text = subprocess.run([sys.executable, str(TOOL), "status"], env=env, capture_output=True, text=True,
                               timeout=30).stdout
-        self.assertIn("cpu: not sampled (LANE_HEAVY_CPU_SAMPLE_S=0: sampling off); lane start uses the "
-                      "load-average rule", text)
+        self.assertIn("cpu: not sampled (LANE_HEAVY_CPU_SAMPLE_S=0: sampling off) (shown only: lane start does "
+                      "not read the load or the CPU)", text)
         with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(io.StringIO()) as out, \
                 mock.patch.object(self.module, "cpu_sample", lambda window: (95.0, None)), \
                 mock.patch.object(self.module, "live_count", lambda: None):
             self.module.status(False)
-        self.assertIn("cpu: 95% busy (1 s sample); lane start refuses at 90% busy", out.getvalue())
-        self.assertIn("open no new lane: measured CPU 95% busy is at or above 90%", out.getvalue())
+        self.assertIn("cpu: 95% busy (1 s sample) (shown only: lane start does not read the load or the CPU)",
+                      out.getvalue())
+        self.assertNotIn("open no new lane", out.getvalue())
 
 
 if __name__ == "__main__":

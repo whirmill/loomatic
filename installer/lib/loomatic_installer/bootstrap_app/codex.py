@@ -245,7 +245,7 @@ class CodexMixin:
         """A complete codex-package at the pin: the one ~/.local/bin/codex (else PATH's codex) runs from, the mise
         install an explicit install links there."""
         pinned = self.codex_pin()
-        resolved = self.resolved_dependency_command("codex")
+        resolved = self.resolved_command("codex")
         candidates = [Path(os.path.realpath(resolved)).parent.parent] if resolved else []
         for candidate in candidates:
             try:

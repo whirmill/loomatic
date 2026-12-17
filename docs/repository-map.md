@@ -9,10 +9,10 @@ rendered or left machine-local.
 
 | Path | Contents |
 |---|---|
-| `installer/manifest.toml` | components, dependencies, aliases and platform defaults |
+| `installer/manifest.toml` | components, platform defaults and the retired dependency names (`[retired.dependencies]`) |
 | `installer/profiles/` | the install profiles (`full`, `access-only`; `install --profile`, [Profiles](bootstrap.md#profiles)) |
 | `contracts/profile.example.toml` | the documented user profile (reply and lane language, each contract's account/model phrase); the real one is machine-local in `~/.config/loomatic/profile.toml` |
-| `installer/` | the installer (workspace member `loomatic-installer`, #174): `sync.py`, the entry point (install, preview, doctor, list, deps, `render-contracts`, `verify` (the runtime probes of `checks/`, `lib/loomatic_installer/verify.py`); standard library only, it finds its own `lib/`); `lib/loomatic_installer/`, the engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `dependencies.py`, `install.py`, `packages.py` (the package-list steps), `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py` and `bootstrap_preview.py` for the manifest and preview, `package_lists.py` the package lists and their consistency check, `runner.py` the error type and command runner, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `codex_source_inventory.py`, `render_contracts.py`, `setup_nvim.py`); `manifest.toml`; the package lists (#171, 8a: `Brewfile`, `Brewfile.optional`, `linux-packages.txt`, `mise.toml` with `mise.lock` and its npm sidecars in `.mise/locks/`, `uv-tools.toml`; [package sources](bootstrap.md#package-sources)); `checks/` (the runtime probes `check_*_runtime.py`, `check_agent_shell_tools.py` and the Pi SDK probes `check_*.mjs`); `tests/` (the installer suites) |
+| `installer/` | the installer (workspace member `loomatic-installer`, #174): `sync.py`, the entry point (install, preview, doctor, list, `render-contracts`, `verify` (the runtime probes of `checks/`, `lib/loomatic_installer/verify.py`); standard library only, it finds its own `lib/`); `lib/loomatic_installer/`, the engine (`bootstrap.py`, the command line over `bootstrap_app/`: `core.py` with the `CUSTOM_KINDS` registry of custom component kinds, `selection.py`, `components.py`, `install.py`, `packages.py` (the package-list steps), `local.py`, `overlay.py`, `probes.py` and the per-harness `codex.py`, `pi.py`, `npm.py`; `bootstrap_manifest.py` and `bootstrap_preview.py` for the manifest and preview, `package_lists.py` the package lists and their consistency check, `runner.py` the error type and command runner, `bootstrap_backups.py` per-run backup directory and retention, `loomatic_paths.py` the state paths, receipt and stamp names, managed shim header and `LOOMATIC_*` operator knobs, `bootstrap_tui.py` selector, `bootstrap_platforms/`, `bootstrap_sync.py`), per-harness config helpers (`pi_config.py`, `harness_config.py` shared by the harness installers, `billing_config.py` the harness billing overrides, `claude_config.py`, `antigravity_config.py`, `engram_config.py`, `worktrunk_config.py`, `orchestration_config.py`, `render_codex_config.py`), the agent-integration steps of the multiplexers (`rex_agents.py`, `herdr_agents.py`), `codex_source_inventory.py`, `render_contracts.py`, `setup_nvim.py`); `manifest.toml`; the package lists (#171, 8a: `Brewfile`, `Brewfile.optional`, `linux-packages.txt`, `mise.toml` with `mise.lock` and its npm sidecars in `.mise/locks/`, `uv-tools.toml`; [package sources](bootstrap.md#package-sources)); `checks/` (the runtime probes `check_*_runtime.py`, `check_agent_shell_tools.py` and the Pi SDK probes `check_*.mjs`); `tests/` (the installer suites) |
 | `dotfiles/zsh/`, `dotfiles/bash/`, `dotfiles/nvim/` | shell (with the access-only profile's `~/.bash_profile`) and editor sources |
 | `dotfiles/git/` | base `.gitconfig`, `.gitconfig.local.example` (the component also installs `git-ff-default` from `tools/mux/bin/` and `agent-aware-ssh-sign` from `tools/helpers/bin/`) |
 | `dotfiles/ssh/` | base `config` plus `config.local.example` |
@@ -44,7 +44,7 @@ rendered or left machine-local.
 | `AGENTS.md` | the repository guidelines agents read in this checkout |
 
 Some components sync no files and have no directory: `herdr-app`, `lazydocker` ([lazydocker-harlequin](lazydocker-harlequin.md))
-and `kubernetes-azure` only install packages (pinned dependencies or package-list entries); each is defined in
+and `kubernetes-azure` only install packages (package-list entries); each is defined in
 `installer/manifest.toml`.
 
 ## Bootstrap flow
@@ -52,7 +52,8 @@ and `kubernetes-azure` only install packages (pinned dependencies or package-lis
 1. `installer/sync.py` reads the manifest and detects the platform and package
    managers through `installer/lib/loomatic_installer/bootstrap_platforms/`.
 2. Selections come from platform defaults unless overridden by flags or
-   `LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES`. Harness components add their
+   `LOOMATIC_PACKAGES` (`--dependencies`/`LOOMATIC_DEPENDENCIES` take only the retired dependency names, which
+   select the components carrying them). Harness components add their
    required CLIs (Worktrunk, Claude Code, Codex, agy and Pi, with the Node it runs on, from
    the package lists, `installer/mise.toml`) and imply the `agent-shell` component, the agent toolbelt's package
    lists, which an explicit install runs.

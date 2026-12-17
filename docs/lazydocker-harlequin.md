@@ -13,11 +13,10 @@ running in Docker on 127.0.0.1:
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components lazydocker,harlequin --dependencies none
+python3 installer/sync.py install --yes --components lazydocker,harlequin
 ```
 
-Neither is a platform default or in a dependency alias; `--dependencies none`
-keeps the run from installing the default toolchain too. Both install from the
+Neither is a platform default. Both install from the
 package lists ([package sources](bootstrap.md#package-sources)) on an explicit
 install only: the configuration-only sync (`--skip-dependency-install`, the
 post-merge) installs neither tool (it still syncs Harlequin's config). Docker

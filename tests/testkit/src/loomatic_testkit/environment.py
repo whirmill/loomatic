@@ -44,8 +44,8 @@ def hermetic_env(env: dict[str, str]) -> dict[str, str]:
         env.pop(key, None)
 
     # No test touches the real heavy slots: a caller's LANE_HEAVY_DIR goes and LANE_HEAVY_DIR_REQUIRED=1 refuses the
-    # shared default; LANE_HEAVY_CPU_SAMPLE_S=0: no test samples the machine's real CPU (lane start's admission
-    # then applies the load-average rule; the CPU tests inject their sample). The caller's multiplexer pane and the
+    # shared default; LANE_HEAVY_CPU_SAMPLE_S=0: no test samples the machine's real CPU (lane-heavy status's
+    # sample; the CPU tests inject theirs). The caller's multiplexer pane and the
     # harness homes go too: a test must not reach the caller's Rex or Herdr session or real config. So does a
     # caller's LOOMATIC_TEST_CONSTANTS (constants.TEST_CONSTANTS): the plugin sets the marker that makes it live, so an
     # inherited one would change module constants across the whole run; a test sets its own.

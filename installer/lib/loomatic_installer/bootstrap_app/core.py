@@ -34,7 +34,7 @@ def version_at_least(current: str, minimum: str) -> bool:
 
 
 HERDR_PLUGINS = (".local/share/herdr/plugins/autoname", ".local/share/herdr/plugins/laneguard")
-# The machine's selection record: {format, time, repo, components, dependencies} with the remembered overlay and the
+# The machine's selection record: {format, time, repo, components} with the remembered overlay and the
 # pinned selection when set; its selection is what a configuration-only sync covers.
 INSTALL_RECORD = loomatic_paths.INSTALL_RECORD
 # A configuration-only run (install --skip-dependency-install) runs no package effect (#171, 8.1): it names each one it

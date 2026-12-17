@@ -133,7 +133,7 @@ def quiet() -> contextlib.AbstractContextManager[object]:
 
 
 class MuxBackendCommandLineTests(unittest.TestCase):
-    """The real command line: --yes with no flag writes nothing; the flag writes it; --deps-only refuses it."""
+    """The real command line: --yes with no flag writes nothing; the flag writes it."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -162,9 +162,6 @@ class MuxBackendCommandLineTests(unittest.TestCase):
         # A later --yes run without the flag keeps the choice.
         done = self.run_bootstrap("--components", "mux")
         self.assertEqual((done.returncode, config.read_text()), (0, 'backend = "herdr"\n'), done.stderr)
-        done = self.run_bootstrap("--deps-only", "--mux-backend", "rex")
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("--mux-backend writes ~/.config/mux/config.toml; --deps-only writes no file", done.stderr)
         done = self.run_bootstrap("--components", "mux", "--mux-backend", "tmux")
         self.assertEqual(done.returncode, 2)
         self.assertIn("invalid choice: 'tmux'", done.stderr)
@@ -176,7 +173,7 @@ class MuxBackendTUITests(unittest.TestCase):
              {"name": "zsh", "section": "component", "group": "shell"}]
 
     def tui(self, *, offer: bool, selected: list[str]) -> BootstrapTUI:
-        return BootstrapTUI(items=self.ITEMS, component_defaults=selected, dependency_defaults=[],
+        return BootstrapTUI(items=self.ITEMS, component_defaults=selected,
                             context={"os": "linux", "package_manager": "apt"}, offer_mux_backend=offer)
 
     def test_the_choice_cycles_from_unset_and_is_never_forced(self) -> None:

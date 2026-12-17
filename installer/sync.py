@@ -3,7 +3,7 @@
 
   sync.py install --yes [...]          install or refresh into $HOME (every flag of the engine's install: --components,
                                        --skip-dependency-install (configuration only), --home, --mux-backend, ...)
-  sync.py preview|doctor|list|deps ...   the engine's other commands, unchanged
+  sync.py preview|doctor|list ...      the engine's other commands, unchanged
   sync.py render-contracts [--write]   check (or regenerate) the rendered root contracts from contracts/
   sync.py verify [--changed [REF]]     the installed-runtime probes of installer/checks (lib/loomatic_installer/verify.py)
 

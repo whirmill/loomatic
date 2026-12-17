@@ -27,9 +27,9 @@ retired in stage 8a: run `installer/sync.py` (and `installer/sync.py render-cont
 `install --yes --skip-dependency-install` is the configuration-only sync (#171, stage 8.1), the one `forge-task finish`
 runs on every machine after a merge (`.agents/forge.toml` `[post_merge]`). Without `--components` it syncs the
 machine's recorded selection: the pinned selection or the platform defaults, every installed opt-in component (those
-of the dependencies kind too, which keep their skills although their dependencies are skipped) and the remembered
+of the dependencies kind too, which keep their skills although their packages are skipped) and the remembered
 overlay with its selection, as a full sync of their files with backups of what it replaces. It runs no package
-effect: no dependency install, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
+effect: no package list, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
 used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
 installer's own interpreter; never `uv python install`), no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
@@ -39,10 +39,12 @@ prerequisite on every run, explicit or not ([antigen](#antigen)): one `Manual st
 neither marked, recorded nor enabled by it.
 
 The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
-components and opt-ins, dependencies, pinned selection, remembered overlay and [profile](#profiles). A record an earlier Loomatic wrote is
-migrated in place by the first run: those fields are read as before and the commit it held is dropped. Every install
+components and opt-ins, pinned selection, remembered overlay and [profile](#profiles). A record an earlier Loomatic wrote is
+migrated in place by the first run: those fields are read as before, and the commit and the dependencies it held are
+dropped (the dependencies once read: a component adopting them, `adopts_dependencies`, is recorded by name, and the
+retired-tool notices name what to remove). Every install
 syncs its whole selection: the partial sync of `--changed-since` and its commit retired in stage 8b (#171), so the
-flag is no longer accepted. Package updates (a new pin, a new dependency) need an explicit install.
+flag is no longer accepted. Package updates (a new pin, a new package-list entry) need an explicit install.
 
 ### Profiles
 
@@ -54,22 +56,25 @@ later installs without `--profile`, the configuration-only sync among them, reap
 - `access-only`: a home-only host reached over SSH, without root ([access-only](#access-only-a-no-root-linux-host)).
   `install --yes --profile access-only` syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads
   `~/.profile`, then starts zsh, `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start
-  leaves bash) and nothing else: no package step, dependency install, fetch or `sudo`, no harness, lane, mux tool or
-  service, no write outside the home. `--components` may name only those two; `--dependencies`, `--deps-only`,
-  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written, and
-  so is `deps install` on such a home. Each missing manual step (zsh, antigen, the Herdr TUI, the Rex Linux server) is
+  leaves bash) and nothing else: no package step, fetch or `sudo`, no harness, lane, mux tool or
+  service, no write outside the home. `--components` may name only those two; `--dependencies`,
+  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written. Each
+  missing manual step (zsh, antigen, the Herdr TUI, the Rex Linux server) is
   one `Manual step:` line naming its documented step. `forge-task finish` skips a machine whose install record names
   `access-only`, with that reason (`.agents/forge.toml` `[post_merge.skip]`): no fast-forward, post-merge sync or
   package command reaches it; update it by hand (`git pull`, then the same install).
 
-Select components and dependencies explicitly with `--packages`/`--components`
-and `--dependencies` (comma or space separated, `none` to skip), or with the
-`LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES` environment variables (the other
+Select components explicitly with `--packages`/`--components` (comma or space
+separated, `none` to skip), or with the `LOOMATIC_PACKAGES` environment variable.
+`--dependencies` (`LOOMATIC_DEPENDENCIES`) takes only [retired dependency
+names](#retired-dependency-names) now: the dependency engine retired (#239), and
+each name selects the components carrying it with a deprecation line (the other
 knobs: `LOOMATIC_INSTALL_LOCK_TIMEOUT`, `LOOMATIC_PROBE_TIMEOUT`,
 `LOOMATIC_REX_AGENT_SETUP`, `LOOMATIC_HERDR_AGENT_SETUP`, and the shell's
 `LOOMATIC_FF_DEFAULT` and `LOOMATIC_ZSH_BASH_COMPAT`). Other
 commands: `preview` (selection and declared destinations), `doctor` (manifest
-and platform state), `list`, `deps install|doctor`. `install --home <dir>`
+and platform state) and `list` (the components); `deps install|doctor` and
+`install --deps-only` retired with the dependency engine (#239). `install --home <dir>`
 selects a different target home.
 
 `install --mux-backend rex|herdr` writes this machine's multiplexer choice,
@@ -81,7 +86,7 @@ runs never ask, and the interactive selector offers it (`m`) only while the
 mux component is selected and no backend is set. Both multiplexers stay
 installed. On Linux, Herdr is the local terminal UI and Rex a server you drive
 from the Rex app or CLI. The write is backed up like an overlay
-file; `--deps-only` and an overlay that installs the same file refuse it.
+file; an overlay that installs the same file refuses it.
 
 Every pin is a package list's (`installer/mise.toml`, `installer/uv-tools.toml`): `mise outdated` and uv report
 them; the `pins` command, which compared the manifest's own pins (Worktrunk's last) with upstream, retired with them
@@ -96,23 +101,22 @@ python3 installer/sync.py doctor --components claude
 
 ```sh
 python3 installer/sync.py preview
-python3 installer/sync.py preview --components pi,claude --dependencies none --home /path/to/home --format json
+python3 installer/sync.py preview --components pi,claude --home /path/to/home --format json
 ```
 
 `preview` uses the checkout's `installer/manifest.toml` and the current platform.
-It accepts the same component and dependency selectors and environment overrides
-as `install`. `--dependencies none` selects no dependencies directly; the
-report still includes component dependencies and prerequisites. `--home`
+It accepts the same component selectors, retired dependency names and environment
+overrides as `install`, and adds the components the selection implies. `--home`
 (default: `$HOME`; required if unset) only supplies the base for displaying
 `~/` paths. Neither that home nor its symlinks are inspected. Preview does not
 read installed settings, auth, secrets or install records, run shell or other
-commands, probe or download dependencies, render config, lock or write files.
+commands, probe or download packages, render config, lock or write files.
 These limits apply to the bootstrap code, not Python startup or user startup
 hooks. Use `preview` without a leading `--` for compatibility with older argument
 parsers (Python 3.11, early 3.12).
 
-Text is the default; `--format json` reports the selection, per-component
-metadata and dependency candidates. Sync components show the declared roots for
+Text is the default; `--format json` reports the selection and per-component
+metadata (with each component's package-list entries). Sync components show the declared roots for
 this platform, including any directory deletion policy; other components show
 only their manifest summaries and managed categories. Dynamic destinations stay
 as templates (`"path": null` in JSON). The report is not an exhaustive action list,
@@ -193,8 +197,8 @@ python3 installer/sync.py install --yes --components zsh,git,mux,nvim --pin-sele
 
 The run installs that list and records it as the machine's pinned selection
 (`pinned_components` in `~/.local/state/loomatic/installed.json`). A pin starts
-the record afresh: its components and dependencies become what this run
-installed (less the dependencies skipped or left pending, as for any install).
+the record afresh: its components become what this run installed (less those
+left pending, as for any install).
 Later runs follow the pin instead of the platform defaults:
 
 - `install --yes` (no `--components`) installs the pinned selection; a former
@@ -204,19 +208,16 @@ Later runs follow the pin instead of the platform defaults:
   synced.
 - `install --yes --skip-dependency-install` (the post-merge sync) syncs the pinned
   selection, the recorded opt-in components and the overlay's selection, never an
-  unselected default, and installs no dependency.
+  unselected default, and runs no package step.
 - `install --yes --components LIST` without `--pin-selection` is a partial
   install: it keeps the pin and the commit. Pinning again replaces the pin.
 - `install --yes --unpin-selection` forgets the pin and installs the platform
   defaults (it can be combined with `--components`).
 
-The platform's default dependencies (`[defaults.dependencies]`) are still
-installed on a pinned machine; `--dependencies` chooses others. A pinned name
-the manifest no longer has (removed, retired or unknown) stops every install
+A pinned name the manifest no longer has (removed, retired or unknown) stops every install
 before anything is written, as in `--components`, except one that pins a valid
-list again or passes `--unpin-selection`. `--pin-selection` needs `--components` and
-refuses `--deps-only`; it and `--unpin-selection` exclude
-each other.
+list again or passes `--unpin-selection`. `--pin-selection` needs `--components`;
+it and `--unpin-selection` exclude each other.
 
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
 runs, install lock). The files that record what the bootstrap owns are the
@@ -458,38 +459,37 @@ format = 1
 
 [selection]                                # every machine: opt-in items to install with the defaults
 components = ["posting", "discord", "kubernetes-azure", "toolkit"]   # toolkit: the people tools
-dependencies = ["full"]                   # dependency names or aliases
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
 components = ["lazydocker", "harlequin"]
 ```
 
-The optional `[selection]` names the opt-in components and dependencies you
+The optional `[selection]` names the opt-in components you
 want on your machines, so a new machine gets them from the overlay rather than
 from a `--components` list typed by hand:
 
 - **Adds, never removes.** An install without `--components`/`--packages` (or
   `LOOMATIC_PACKAGES`) installs the platform defaults plus `[selection]`
   `components` plus, with `--overlay-machine <label>`, that label's
-  `[machines.<label>.selection]` `components`; the same holds for
-  `dependencies` without `--dependencies` (or `LOOMATIC_DEPENDENCIES`). An
+  `[machines.<label>.selection]` `components`. An
   explicit list still wins, as without an overlay: `--components claude`
   installs claude only (`default` there means the platform defaults, without
   the selection). The interactive selector starts with the selection ticked.
-  A selected dependency limited to other platforms (`platforms` in the
-  manifest, such as `herdr-app`) is left out on this one, with a log line.
 - **Checked like the rest.** `[selection]` and every
   `[machines.<label>.selection]` (the other machines' too) may hold only
-  `components` and `dependencies`, lists of names; a name the manifest does not
+  `components` and `dependencies`, lists of names; a component name the manifest does not
   know stops the install before anything is written, listing the valid ones
   (`all`, `default` and `none` are not names here); a name Loomatic removed
   (such as `yazi`) stops it too, saying so and naming its "Retired" section
   above, so drop it from the selection. A component the manifest
   renamed (`renamed_from`) is accepted by its former name and installed under
-  its current one. A dependency name or alias that moved to the package lists
-  (`[retired.dependencies]` in `installer/manifest.toml`, such as `kubectl` or
-  the former `kubernetes-azure` alias) is accepted in `dependencies`, and in
-  `--dependencies`, with one `Deprecated:` line on stderr each: it selects the
+  its current one. `dependencies` may name only a former dependency name or
+  alias that moved to the package lists (`[retired.dependencies]` in
+  `installer/manifest.toml`, such as `kubectl` or the former `kubernetes-azure`
+  alias; the dependency engine retired, #239); any other name stops the install
+  like an unknown component, and so does one in `--dependencies` (`Unknown
+  selection item: NAME`). A retired name is accepted there and in
+  `--dependencies` with one `Deprecated:` line on stderr each: it selects the
   component that carries it now (`kubernetes-azure`), or nothing when it became
   a manual step (`az-log-analytics`), unless `--components` or `--dependencies`
   chooses the run's selection; name the component in `components`
@@ -498,8 +498,8 @@ from a `--components` list typed by hand:
 - **When a selection change lands.** The remembered overlay is reread on every
   install without `--components` and `--dependencies`: the configuration-only
   post-merge sync syncs a newly selected component's files (a dependencies-kind
-  one waits for its dependencies), and the next explicit install
-  (`python3 installer/sync.py install --yes`) installs the selected dependencies.
+  one waits for its packages), and the next explicit install
+  (`python3 installer/sync.py install --yes`) installs the selected components' packages.
   Once installed it is in the install record, and later configuration-only
   syncs keep it current. Removing a name from the selection uninstalls nothing.
 
@@ -554,8 +554,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   included, reapplies it (pull your overlay repository yourself first).
   `--overlay none` forgets it, leaving its installed files in place; a
   remembered overlay that moved stops the install until you pass the new path
-  or `none`. `--deps-only` and dry runs apply and record nothing (a
-  `--deps-only` run reads no overlay, so it installs no selected dependency).
+  or `none`. Dry runs apply and record nothing.
 
 Platform runbooks: [macOS](macos-bootstrap-runbook.md),
 [Linux](linux-bootstrap-runbook.md).
@@ -613,8 +612,8 @@ A component that now carries what used to be a plain dependency names it in
 `adopts_dependencies` (`browser-debug` adopts `playwright-cli`, `semgrep` adopts
 `semgrep`): a home whose install record lists every one of them has the
 component, so the configuration-only sync keeps it (and its skill) without a new
-install; the manifest check allows only the opt-in component's own dependencies
-there.
+install; the manifest check allows only former dependency names
+`[retired.dependencies]` maps to the opt-in component there.
 
 Tool instructions come with their tool. An opt-in component may carry a whole
 shared skill (`[optional.<skill>] component = "<name>"` in
@@ -627,15 +626,15 @@ goes to the bootstrap backup, an edited copy stays and is reported. Selecting
 such a component alone (`--components browser-debug`) also syncs the installed
 harnesses in the same run, so the skill arrives at once. A dependencies-kind
 component (`browser-debug`, `semgrep`, `lazydocker`, `toolkit`, `kubernetes-azure`) is only
-its dependencies: with `--skip-dependency-install` one the home does not have yet
+its packages: with `--skip-dependency-install` one the home does not have yet
 is neither marked, recorded nor enabled (one it has stays, with its skill). No contract and no always-installed skill says "if
 installed"; the contracts keep only tool-neutral rules (static analyzers with
 local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-There are no default dependencies (#171, 8d): the default `git` and `zsh` components bring git and zsh, the default
-`herdr` component the Herdr TUI and, on Linux, the default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
+There are no dependencies (#171, 8d; the dependency engine retired in #239): the default `git` and `zsh` components bring git and zsh, the default
+`herdr` component the Herdr TUI and, on Linux, the default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, all from the
 [package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
@@ -651,8 +650,8 @@ alone; everything else is opt-in, through the overlay's
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
-components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
-install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
+components, so `nvim` and `ssh` stay synced (its former dependencies are read once, for the components adopting
+them, and dropped); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh", "toolkit", "agent-shell", "browser-debug", "git", "herdr", "zsh"]` restores the former
 default set, which the retired `dependencies = ["full"]` still selects with a deprecation line).
 Harness components also pull their own CLIs (Worktrunk, Claude Code, Codex, agy and Pi, with the Node it runs on, from
@@ -823,9 +822,8 @@ naming the new spelling, for example:
 [bootstrap] Deprecated: overlay: [selection] dependencies: 'dive' is no longer a dependency: the package lists install it with the component dive (docs/bootstrap.md, "Package sources"), selected instead; name dive in [selection] components and drop 'dive'
 ```
 
-A name that is still an alias keeps its key only with carriers, and keeps its other members; its line says that part
-moved and to keep the alias (`... is still a dependency alias, but part of it is no longer a dependency ...`). No
-alias is left: `full` and `base` named only git and zsh at the end, which moved to the git and zsh components (#171,
+No alias is left (the dependency engine, its aliases and default dependencies retired in #239): `full` and `base`
+named only git and zsh at the end, which moved to the git and zsh components (#171,
 8d), so both are retired names and select the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components,
 `full` also `browser-debug`:
 
@@ -840,12 +838,13 @@ component (which a home that recorded it keeps) and `curl` the `nvim` component.
 `--components zsh,git --dependencies nvm`) gets the whole Pi harness, as its deprecation line says; drop `nvm` there,
 or name `nvim`, `lsp-extra` or `browser-debug` for Node without Pi. `full` and `base` bring Node through `nvim`.
 
-Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
-dependency, an alias nor a retired name still fails closed. `preview` shows the components a retired name selects.
-`deps install`, `install --deps-only`, `doctor` and `deps doctor` select no component: for a retired name they install
-or check nothing (only an alias's remaining members), and the line names the install command instead, for example
-`...; deps install installs no component, so nothing is selected for it; install it with installer/sync.py install
---yes --components kubernetes-azure`. The command line wins over an overlay as everywhere else: with `--components` or
+Move the names from `dependencies` to `components` in your overlay when convenient; any other name (the former
+selectors `all` and `default` included) still fails closed before anything is written: in an overlay with the valid
+retired names listed, in `--dependencies` with `bootstrap error: Unknown selection item: NAME` (a name Loomatic removed,
+such as `tmux`, names its "Retired" section instead), the error an unknown dependency always raised. `preview` shows
+the components a retired name selects. `doctor` selects no component: for a retired name it checks nothing, and the
+line names the install command instead, for example `...; doctor checks no component for a --dependencies name, so
+nothing is selected for it; install it with installer/sync.py install --yes --components kubernetes-azure`. The command line wins over an overlay as everywhere else: with `--components` or
 `--dependencies` (or their environment knobs) given, the components an overlay's retired names select are not added,
 and their lines say so (`...; --dependencies (or LOOMATIC_DEPENDENCIES) chooses this run's dependencies, so this run
 adds none of them for it; ...`). A name given twice is one name (one line), and `none` among `--dependencies` selects
@@ -904,7 +903,7 @@ former dependencies (`kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `
 former `kubernetes-azure` alias selects this component instead, with a deprecation line.
 
 ```sh
-python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
+python3 installer/sync.py install --yes --components kubernetes-azure
 ```
 
 ## AI harnesses
@@ -1034,8 +1033,8 @@ the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `instal
 
 A component names the package-list entries it needs in `installer/manifest.toml`, per list: `packages = { brew =
 [...], distro = [...], mise = [...], uv = [...] }` (lazydocker: `mise = ["aqua:jesseduffield/lazydocker"]`, with `brew
-= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, after the manifest's
-dependencies and before any configuration is written, runs for the selected components only, in this order:
+= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, before any configuration is written, runs for the selected components only,
+in this order:
 
 1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
    and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>). A cask line adopts an app
@@ -1385,7 +1384,10 @@ install from a fixture repository (`installer/tests/fixture_tree.py`, #228: the
 unit, the runtime code of the members it `uses` and the small stand-ins of
 `installer/tests/fixtures/tree`), never from the checkout's dotfiles, skills,
 contracts, tools or Pi packages, so a change to those runs pr-gate and not the
-installer's unit. What they assert about the real trees is pr-gate's: the checks
+installer's unit. Every executable it copies keeps an interpreter line and its
+mode (a stub of one is a `/bin/sh` script that exits 1; the rex shim's stand-in
+runs `$REX_BIN_DIR/rex`, else exits 127), checked by
+`installer/tests/test_fixture_tree.py` (#244). What they assert about the real trees is pr-gate's: the checks
 of the real sources (`tests/repo/test_installer_sources.py`,
 `tests/repo/test_python_hygiene.py`, `tests/repo/test_codex_rules_seed.py`) and
 the suites whose assertions name the real baselines, rerun on the checkout

@@ -366,6 +366,7 @@ class FakeProvider:
     # lanes (mux_provider.LaneProvider) -----------------------------------------------------------------------------
     unresponsive: str = "fake_unresponsive"
     restores_identity: bool = False
+    listing_s: float = 0.0  # how long panes() takes to list (a slow server: past a caller's timeout)
 
     def lane_pane(self, target: str, record: Mapping[str, Any] | None = None) -> FakePane | None:
         """The pane a lane name or pane ID stands for (the record's pane first), None once it is gone."""
@@ -386,8 +387,12 @@ class FakeProvider:
             raise self.error("cannot find your own fake pane: pass --workspace", None)
         return {"pane_id": pane.pane_id, "tab_id": None, "workspace_id": pane.workspace, "label": pane.label}
 
-    def panes(self, local: bool = False) -> list[dict]:
-        self._call("panes", local)
+    def panes(self, timeout: float | None = None, local: bool = False) -> list[dict]:
+        """Its panes; a listing that takes longer (`listing_s`) than `timeout` is the `unresponsive` error, as a real
+        provider's past its bound (no wait: the fake takes no time)."""
+        self._call("panes", local, timeout)
+        if timeout is not None and self.listing_s > timeout:
+            raise coded_error(self.error, f"fake pane list failed ({self.unresponsive})", self.unresponsive)
         return [{"pane_id": pane.pane_id, "label": pane.label} for pane in self.table.values()]
 
     def look(self, lane: str, *, restore: bool = True,

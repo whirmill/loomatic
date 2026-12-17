@@ -81,8 +81,9 @@ python3 installer/sync.py install --yes              # non-interactive, platform
 python3 installer/sync.py install --yes --skip-dependency-install   # files only, no packages
 ```
 
-Choose components with `--components` and dependencies with `--dependencies`
-(`none` skips them). Conflicting files are backed up under
+Choose components with `--components` (`none` skips them); `--dependencies`
+takes only retired dependency names, which select the components carrying them.
+Conflicting files are backed up under
 `~/.local/state/loomatic/backups/` before they are replaced (see [docs/cleanup.md](docs/cleanup.md)
 for what an old home may still hold). The bootstrap never
 logs in, buys usage or runs paid prompts: harness logins stay yours.
