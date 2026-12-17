@@ -112,6 +112,51 @@ class FocusedChecksTests(unittest.TestCase):
         self.assertNotIn("shfmt", self.run_tool("a.sh").stdout)
         self.assertIn("passed   shfmt", self.run_tool("--shfmt", "a.sh").stdout)
 
+    def test_dockerfiles_get_hadolint_and_lookalikes_do_not(self) -> None:
+        self.fake("hadolint")
+        self.write("Dockerfile", "FROM alpine:3\n")
+        self.write("Containerfile", "FROM alpine:3\n")
+        self.write("build/app.Dockerfile", "FROM alpine:3\n")
+        self.write("Dockerfile.dev", "# syntax=docker/dockerfile:1\n\nARG BASE=alpine:3\nFROM $BASE\n")
+        self.write("Dockerfile.md", "# Notes\n\nFROM here on, prose.\n")
+        self.write("dockerfile.py", "import os\n")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        calls = self.calls()
+        for path in ("Dockerfile", "Containerfile", "build/app.Dockerfile", "Dockerfile.dev"):
+            self.assertIn(f"hadolint --no-color -- {path}\n", calls)
+        self.assertEqual(calls.count("hadolint"), 4, calls)
+        self.assertIn("no generic check (use the project's own): Dockerfile.md, dockerfile.py", result.stdout)
+        self.write("bad.Dockerfile", "FROM alpine:3\n")
+        failed = self.run_tool("bad.Dockerfile")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed   hadolint   bad.Dockerfile\n    hadolint: defect", failed.stdout)
+        (self.bin / "hadolint").unlink()
+        self.assertIn("not run  hadolint   Dockerfile: hadolint is not installed", self.run_tool("Dockerfile").stdout)
+
+    def test_project_semgrep_rules_scan_the_changed_files_once(self) -> None:
+        self.fake("semgrep", "shellcheck")
+        self.write("a.py", "pass\n")
+        self.write("b.sh", "#!/bin/sh\n")
+        self.run_tool()
+        self.assertNotIn("semgrep", self.calls(), "the project ships no .semgrep/ rules")
+        self.write(".semgrep/rules.yml", "rules: []\n")
+        self.write(".semgrep/rules.py", "import os\n")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        calls = self.calls()
+        self.assertEqual(calls.count("semgrep scan"), 1, calls)
+        self.assertIn("semgrep scan --config .semgrep --error --metrics off --disable-version-check --quiet --emacs"
+                      " -- a.py b.sh\n", calls)
+        self.assertIn("passed   semgrep    .semgrep/ rules on 2 file(s)", result.stdout)
+        self.write("bad.py", "pass\n")
+        failed = self.run_tool("bad.py")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed   semgrep    .semgrep/ rules on 1 file(s)\n    semgrep: defect", failed.stdout)
+        (self.bin / "semgrep").unlink()
+        self.assertIn("not run  semgrep    .semgrep/ rules on 1 file(s): semgrep is not installed",
+                      self.run_tool("a.py").stdout)
+
     def test_paths_base_and_git_errors(self) -> None:
         self.fake("shellcheck")
         self.assertIn("0 file(s)", self.run_tool().stdout)
