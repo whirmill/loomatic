@@ -20,7 +20,7 @@ from gate_python import system_path
 from loomatic_testkit.constants import constants
 from test_lane_core import LifecycleTestCase, ROOT, TOOL, no_auto_prune, usage_rows  # noqa: E402
 
-RECIPE_DOC = ROOT / "docs/orchestration-coordination.md"
+RECIPE_DOC = ROOT / "docs/orchestration.md"
 
 
 def usage_recipe() -> str:
@@ -250,7 +250,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertEqual((row["situation"], row["owed"]), ("settled", []))
 
     def recipe(self, script: str, drop: str | None = None) -> subprocess.CompletedProcess[str]:
-        """`script` after docs/orchestration-coordination.md's usage-log jq recipe (its `sh` block; without its lines
+        """`script` after docs/orchestration.md's usage-log jq recipe (its `sh` block; without its lines
         holding `drop`), run by `sh` in this test's environment: its state directory, jq on PATH."""
         jq = shutil.which("jq")
         self.assertIsNotNone(jq, "the usage-log recipe needs jq on PATH")

@@ -1,4 +1,4 @@
-"""Constants: the documented LANE_* settings (docs/mux.md, "Lane settings") read from the environment, the rest module
+"""Constants: the documented LANE_* settings (docs/orchestration.md, "Lane settings") read from the environment, the rest module
 constants (mux_shared.constant: only the test kit changes one)."""
 from __future__ import annotations
 

@@ -9,7 +9,7 @@ happened to a send, never what was said: no body, prompt, brief or result text, 
   result), checkpoint_kind, armed (a wait was armed at send time), latency_s (from the result file's mtime to its
   delivery), forced (a start over the lane cap, a close with --force).
 
-Nothing in the lane tools reads it back: docs/orchestration-coordination.md's jq recipe prints a lane's timeline or
+Nothing in the lane tools reads it back: docs/orchestration.md's jq recipe prints a lane's timeline or
 a day's starts from it (the retired `lane history` and the per-lane event logs, <lane>.events, are gone: #234).
 
 Bounded with one rotation: once the log reaches MAX_BYTES, the next writer moves it to events.jsonl.1 (replacing the

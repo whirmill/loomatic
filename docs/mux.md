@@ -8,8 +8,8 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
-| `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
-| `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#heavy-commands-and-machine-load)) |
+| `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](orchestration.md#lane-on-rex) |
+| `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
 | `mux-service` | `herdr-service` | `mux_rex.service`: both thin entries over `mux_service.core` (the lifecycle) and `mux_service.runner` (the runner), on their provider |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
@@ -43,7 +43,7 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   change runs, Herdr's laneguard plugin) needs `pane-state-hook`: on Rex it exits 69 naming the gap.
 - **No backend is preferred.** Rex-first or Herdr-first wording, ordering or defaults are bugs. There is no
   built-in default backend (see [Backend choice](#backend-choice)).
-- **One backend per machine** (owner decision of 2026-12-16, #239). Each machine installs and runs only the backend it
+- **One backend per machine.** Each machine installs and runs only the backend it
   chose; the other is an opt-in component, kept where a machine already has it (the development machines keep Herdr
   installed and stopped beside Rex for live smokes). The install's default selection brings the chosen backend's
   component and none when nothing chose one ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine));
@@ -77,7 +77,7 @@ holds them to it. The capability query is `mux_provider.has` (and `require`, the
 logic of `mux-job` (`mux_job/core.py`), `mux-service` (`mux_service/core.py`: the lifecycle; `mux_service/runner.py`:
 the runner in the service's pane), `lane-heavy`'s
 queued status, the notifier's terminal names and the lane guard (`mux_lane/guard.py`, the handler Herdr's pane-state
-hook passes its events to: [Lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)) call only the
+hook passes its events to: [lanes nobody waits on](orchestration.md#lane-on-herdr)) call only the
 provider; the lane engine calls `mux_provider.LaneProvider`, the `Provider` primitives and a lane's agents (`look`,
 `submit`, `wait_state`, `open_lane`, `start_agent`, `close_lane`, ...): its backends are the providers themselves
 (`mux_lane/backend_rex.py`'s `RexBackend` is a `RexProvider`, `backend_herdr.py`'s `HerdrBackend` a `HerdrProvider`, on
@@ -109,9 +109,9 @@ emulation that costs more than it gives.
 
 | Capability | Flag | Rex | Herdr | Why, and what would close it |
 |---|---|---|---|---|
-| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](#herdr-upstream-request-program-status-for-non-agent-panes) |
-| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `mux-service list` shows a service closed by hand (its runner records it); `mux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; the `lane guard` supervisor that emulated it (and its timer checks: `LANE_STALL_S`, the root notifier's fallback, the notice spool) is retired and removed (#141) |
-| Timer-based checks: stalled lane (`LANE_STALL_S`), fallback notice for an unhooked prompt | `timer-checks` | no (they lived in the retired Rex supervisor) | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
+| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](backlog.md#herdr-upstream-request-program-status-for-non-agent-panes) |
+| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `mux-service list` shows a service closed by hand (its runner records it); `mux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; an emulating supervisor was retired |
+| Timer-based checks: a stalled-lane notice, a fallback notice for an unhooked prompt | `timer-checks` | no | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
 | Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
 | Apps | `native-apps` | yes: native macOS app and iOS app | no: terminal UI (the Herdr desktop and mobile apps belong to herdr-core, a separate program) | product scope |
 | agy's sign-in at `lane start` | `agent-blocked-kind` | yes: its status report says it is blocked on sign-in (kind `auth`): the start waits out agy's "Signing in..." and exits 3 with `login_required` when it stays signed out | no: agent status has no blocked kind: a signed-out agy ends the start as any startup dialog (exit 3, read it in full); whether `herdr agent start` waits out "Signing in..." is not verified on Herdr 0.9.5 | Herdr reporting why an agent is blocked; a screen-text emulation was rejected |
@@ -128,7 +128,7 @@ Not gaps; listed so nobody "fixes" them:
 - **A quota error at `lane start`:** Rex reads the harness's `error` report during the readiness wait (no
   readiness) and its error line on the screen it called ready; Herdr reads the first screen once after `herdr agent
   start`. On both, a quota or credit error of the harness rolls the start back and an auto walk goes on to the
-  role's next route ([orchestration-routing.md](orchestration-routing.md#route-chain-and-quota-markers)).
+  role's next route ([route chain](orchestration.md#route-chain-and-quota-markers)).
 - **Session ids for `lane start --resume`:** Herdr records `agent_session` for all four harnesses; on Rex, Claude and
   Pi report a resume record and Codex and agy are captured by `lane_session.py` hooks.
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand
@@ -141,21 +141,6 @@ Not gaps; listed so nobody "fixes" them:
   integration is missing or outdated (`LOOMATIC_HERDR_AGENT_SETUP=0` skips it).
 - **Internals:** event streams (`rex events` vs the Herdr socket), pane identity (Rex block ids are permanent;
   Herdr reuses short pane ids, so records also check label and shell PID).
-
-### Herdr upstream request: program status for non-agent panes
-
-Drafted for Herdr, not filed (filing is the user's):
-
-> **Program status for non-agent panes and child tasks.** Herdr shows lifecycle state only for panes it
-> knows as agents (`pane.report_agent` accepts only the integration agent IDs; an unknown `agent` is
-> ignored). Background jobs and services run in ordinary panes, so their state (running, done, failed)
-> appears nowhere in the sidebar, and an agent's own background work (a test run, a wait on another
-> agent) has no place either. Please consider (1) a `pane.report_status` method (or OSC sequence) any
-> program can call with `state` (`working`, `done`, `error`, `idle`, `blocked`), an `app` label and a
-> short message, shown in the sidebar and the tab like an agent's state, with notifications on
-> `done`/`error` following the agent rules; and (2) child records keyed by `id` (title, state) under a
-> pane, for an agent's background tasks. Today we approximate (1) with the tab label, a pane metadata
-> title and `notification show`, and (2) with one `$token` line in the agent row.
 
 ## Backend choice
 
@@ -199,7 +184,7 @@ lister, its provider's `list_hosts(timeout, env)` (`mux_rex/provider.py`, `mux_h
 parallel, each bounded at `--timeout` (default 30 s, at most a day) and at 4 MiB of output. It never connects to a
 machine and never starts a server, and it needs no [backend choice](#backend-choice): with none, `backend` is null and
 both backends are still listed.
-`forge-task finish` reads it for its [saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
+`forge-task finish` reads it for its [saved machines](#forge-task-and-the-saved-machines).
 
 `--json` prints one document, schema 1 (a change that removes or retypes a key raises `schema`):
 
@@ -240,54 +225,44 @@ missing or failed listing is one line on stderr, and `--json` prints the documen
 
 Tests: `tools/mux/tests/tools/test_mux_hosts.py`; its consumer, `tools/forge/tests/test_machine_list.py`.
 
+### forge-task and the saved machines
+
+`forge-task finish` reads the saved machines afresh on every run through one list,
+`tools/forge/lib/forge/machine_list.py` (installed with the skill, since forge-task is installed on its own), built from
+`mux hosts --json --timeout` with this machine's backend first (with none chosen, neither comes first):
+
+- Rex hosts, driven over SSH through their first `ssh://` endpoint (`rex hosts add LABEL ssh://user@host`); a host with
+  none is listed as skipped with its endpoints; the `home` entry is not listed. Herdr machines: the rows with a target.
+- One entry per SSH target, as `ssh -G` resolves it without connecting: this machine's backend's entry wins and records
+  the other source. Entries of the other backend name their source (`Machine  box2 (Rex host): …`); with no backend
+  chosen every entry does.
+- A missing CLI (or the rex shim's exit 127) lists nothing from that source; a failing or hung one (each bounded at
+  `MACHINE_LIST_TIMEOUT_S`, default 30 s, both in parallel) is one line and the other is still listed. No usable
+  registry (`mux` missing, failing or hung, an exit other than 0, 1 or 69, output that is not schema-1 JSON or over
+  16 MiB) is one `Machines skipped (...)` line. A host whose `ssh_target` is option-like, blank or has whitespace, or
+  whose `enabled` is not a boolean, is skipped with the reason; disabled entries stay disabled.
+- After its own fast-forward, finish asks each enabled machine in parallel over SSH (`ssh -o BatchMode=yes -o
+  ConnectTimeout=5 <target> zsh -lc …`, on its own connection) for its checkouts of the repository (by normalized
+  origin, under that machine's `$SOURCES_ROOT/*/*` and at the coordinator checkout's path; paths are never mapped),
+  runs `git-ff-default` on them (a checkout in use there is skipped) and prints one `Machine  <label>: …` line each,
+  skipped with the reason when the machine is disabled, unreachable, or has no checkout or `git-ff-default`. It never
+  fails the finish; no saved machine prints nothing. The `[post_merge]` command runs on the same machines.
+- `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine` and
+  `mux-service --machine` on Herdr, a Rex host on Rex.
+
 ## Herdr backend
 
 The launcher execs the Herdr tool next to it in `~/.local/bin` (otherwise the one on `PATH`), with
 arguments, stdin, stdout, environment and exit status unchanged: it maps no environment names. Each
 setting has one neutral name on both backends, which the Herdr tools read themselves: `MUX_SERVICE_*`
 (`herdr-service`, including `MUX_SERVICE_MACHINE`), `MUX_JOB_*` and `MUX_JOB_HERDR` (`herdr-job`), and
-`LANE_CALL_S`/`MUX_CALL_S` (the call bound below). Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`,
+`LANE_CALL_S`/`MUX_CALL_S` (the call bound, [lane settings](orchestration.md#lane-settings)). Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`,
 `HERDR_SOCKET_PATH`, `HERDR_PLUGIN_*`) keep their names.
 
 ### Lane settings
 
-A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read it themselves
-(`mux_shared.lane_env`), whichever launcher runs (`lane`, `mux-job` and `herdr-job`) and on either backend:
-`LANE_ASYNC_OK=1 mux-job wait` works the same on both backends. There are ten, each named where it acts:
-
-| Setting | Default | What it bounds |
-|---|---|---|
-| `LANE_MAX_DEPTH` | 1 | how deep coordinator lanes nest (below) |
-| `LANE_CALL_S` (then `MUX_CALL_S`) | 60 s | one multiplexer call (below) |
-| `LANE_IDLE_GRACE_S` | 300 s | an idle lane without its result line before a wait reports it quiet |
-| `LANE_FILE_BACKSTOP_S` | 60 s | a wait's re-read of the result file and the lane's state without an event |
-| `LANE_JOB_NOTICE_S` | 1200 s | an idle lane on its own background job before the job notice |
-| `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
-| `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
-| `LANE_PRUNE_DAYS` | 14 | the retention of closed lanes' archived directories (`lane prune`, `close`) |
-| `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
-| `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
-
-`lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
-([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
-The watch's batch window, the delivery ledger's flush bounds and the daily auto-prune's opt-out retired with
-their mechanisms (#234), and their settings with them.
-`LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
-`MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
-backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
-polling and checkpoint backstop, the state lock's timeout, the own-job thresholds, the Codex wake-up's `codex queue`
-bound) is a module constant.
-`lane help` names the settings on either backend.
-
-`LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
-are depth 1 and a coordinator lane's lanes one deeper; a coordinator lane at depth d starts lanes when
-d <= `LANE_MAX_DEPTH`, and a `--role coordinator` lane only when d + 1 <= `LANE_MAX_DEPTH` (a root is depth 0).
-The default is one level below the root: a root's coordinator lanes start plain lanes only. A deeper start, or a
-value that is not a whole number >= 0, is refused before anything is created.
-
-The bound of one multiplexer call (default 60 s for the lane engine) is one
-setting under two names, the first one set winning: `LANE_CALL_S`, then `MUX_CALL_S`: with
-`LANE_CALL_S=5`, a wedged `rex` or `herdr` call fails at 5 s.
+The `LANE_<X>` settings (one name on both backends, read by `lane`, `mux-job` and `herdr-job` themselves) and
+lane-heavy's three are in [orchestration.md](orchestration.md#lane-settings).
 
 ## Rex backend
 
@@ -298,13 +273,11 @@ as such. Only a missing module is "not available yet".
 
 ## Rex service
 
-With no backend chosen, `mux-service start` exits 2 with the `mux backend set` hint, while `list`, `stop`
-and `restart` follow the backend that holds the named records ([backend choice](#backend-choice)).
-
-`mux-service` on Rex (`mux_rex.service`) has the commands, options and record semantics of
-`herdr-service` ([Herdr](herdr.md)): `start`, `restart`, `stop` and `list`, with `--cwd`, `--ready`,
-`--timeout-s`, `--respawn` and `--workspace`. A Rex session is Herdr's workspace, a window its tab and
-a block its pane.
+`mux-service` on Rex (`mux_rex.service`) has the commands, options and record semantics of `herdr-service`
+([Herdr](herdr.md#persistent-services)): `start`, `restart`, `stop` and `list`, with `--cwd`, `--ready`, `--timeout-s`,
+`--respawn` and `--workspace`. A Rex session is Herdr's workspace, a window its tab, a block its pane. With no backend
+chosen, `start` exits 2 with the `mux backend set` hint; `list`, `stop` and `restart` follow the backend holding the
+named records ([backend choice](#backend-choice)).
 
 ```sh
 mux-service start web --cwd ~/code/app --ready 'Listening on' --respawn 5 -- npm run dev
@@ -313,127 +286,66 @@ mux-service restart web
 mux-service stop web
 ```
 
-- `start` defaults to the dedicated `"services"` session (created unfocused and unique under a
-  session lock, using `rex new services --window svc-<name> ...` for the first service so no idle
-  shell window is left behind; subsequent services open `rex window new svc-<name> -s <id>
-  --focus=false ...`; no `--keep-open`: the runner keeps the window by exec'ing your login shell, so
-  typing `exit` there closes it). A `"services"` session that was closed by hand is recreated
-  cleanly; a windowless `"services"` session (`session has no windows`) is reused via `window new`.
-  Because `"services"` is looked up via `rex ls`, `start` works outside a Rex terminal (plain SSH,
-  no `REX_BLOCK` / `REX_SESSION`). Pass `--workspace SESSION` (or `--session SESSION`) to place a
-  service in another session instead. `session_label` is recorded in the service JSON record.
-  (`mux-job` stays in the caller's session, not `"services"`.)
-  `herdr-service` matches this default: it targets the `"services"` workspace (created unfocused and
-  unique under a workspace lock, closing its initial idle shell pane once the service tab opens) and
-  keeps `--workspace` / `--session` as the override.
-- **From a lane.** A service started from a delegated lane records the lane, and the runner runs its
-  command (and the login shell it execs afterwards) with that lane's markers (`LOOMATIC_LANE`,
-  `LOOMATIC_LANE_SERVICE`), whatever the window's environment holds, and `restart` keeps the recorded lane (a
-  lane restarting a service gives it its own).
-- **Upgrade path.** A service already running in a caller's session (or workspace) stays listed and
-  stoppable and is never duplicated by `start`; `restart` stops it and moves it into `"services"`
-  unless it was pinned with `--workspace`/`--session` or an override is passed to `restart`. Legacy
-  records written with an explicit `--workspace` before this change lack `workspace_override` and
-  move to `"services"` on their first `restart` (pass `--workspace` again to pin them).
-  `--workspace services` / `--session services` is the unpinned default, not a pin: `restart
-  <name> --workspace services` unpins a service and creates `"services"` when it is missing.
-- A failed `start` (or `restart` of a service that is no longer running) keeps the previous `gone
-  (closed by hand ...)` or exited record and its restart spec until the new record replaces it.
-- The window runs the runner (`mux_rex/service.py run`) through your interactive login shell, so the
-  service sees the PATH of an interactive shell, as in a Herdr pane. A `--cwd` that is not a
-  directory is refused (Rex would silently start in your home directory). With `--ready` it waits for
-  the regex on the service's own output (the runner prints a marker before each run and matches only
-  what follows it, so there is no typed command line to match by mistake). A service that does not
-  get ready exits 1 with its last output and stays up; until a start over a recorded service
-  succeeds, `restart` and `stop` go back to the spec of the record it replaced (`retry_spec`, as
-  Herdr's did). One that exits or whose window closes during the wait is reported at once. It refuses a name whose block is open, and a window labeled
-  `svc-<name>` it has no record of, in any session.
-- The runner runs the command and, with `--respawn SECONDS`, runs it again after each exit: SECONDS
-  after a run that lasted `MUX_SERVICE_FAST_S` (60), else doubling up to `MUX_SERVICE_BACKOFF_MAX_S`
-  (300), never giving up. A Ctrl-C typed in the window stops it for good, also during the respawn
-  wait. When the service ends for good the runner execs your login shell, so the window stays open
-  with the output on screen ("exited, shell idle" in `list`).
-- Before each run the runner prints a header, so a silent service (`caffeinate -ims`) shows what runs
-  there: the start time, run number and cwd, the command, the restart policy and the stop command; after
-  each exit one line: the exit code (with the signal's name for 128 + N) and whether it runs again (in
-  how long) or not (why: no `--respawn`, interrupted by hand, stopped). Every one of these lines carries
-  the runner's token, so neither readiness nor a notice's "last output" takes them for the service's;
-  the header comes before the run's readiness marker. The command's own input and output stay its
-  terminal's. `herdr-service` prints the same lines (`mux_service.core.ServiceCore.header`,
-  `exit_text`).
-- Notices come from Rex itself: the runner reports the service's state with the program status
-  protocol (OSC 7501, `app=mux-service`) and Rex's Program Activity shows and notifies it. On
-  unexpected exit while the terminal is still alive (crash / non-zero exit, or a respawning service
-  going down), the runner also emits an OSC 9 terminal notification right beside OSC 7501 so notices
-  reach the user directly. A block closed by hand takes the runner's terminal with it (the SIGHUP
-  handler records `gone_at` and makes a best-effort write only) and is surfaced by
-  `mux-service list`. Reports come on transitions only:
+- **Placement.** `start` defaults to the dedicated `"services"` session (created unfocused and unique under a lock; the
+  first service opens it with `rex new services --window svc-<name>`, so no idle window is left; found with `rex ls`, so
+  it works outside a Rex terminal, over plain SSH). `--workspace SESSION` (or `--session`) pins a service elsewhere;
+  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `herdr-service`
+  matches this default with a `"services"` workspace. `mux-job` stays in the caller's session.
+- **From a lane.** A service started from a lane records it, and the runner runs its command (and the shell after it)
+  with the lane's markers (`LOOMATIC_LANE`, `LOOMATIC_LANE_SERVICE`); `restart` keeps the recorded lane.
+- **Start.** The window runs the runner (`mux_rex/service.py run`) through your interactive login shell (the PATH of an
+  interactive shell). A `--cwd` that is not a directory is refused (Rex would start in your home). `--ready` waits for
+  the regex on the service's own output after the run's marker; a service that does not get ready exits 1 with its last
+  output and stays up, and one that exits or whose window closes meanwhile is reported at once. A name whose block is
+  open, or a `svc-<name>` window without a record in any session, is refused. Until a new start succeeds, `restart` and
+  `stop` keep the previous record's spec (`retry_spec`).
+- **Respawn.** With `--respawn SECONDS` the runner runs the command again after each exit: SECONDS after a run that
+  lasted `MUX_SERVICE_FAST_S` (60), else doubling up to `MUX_SERVICE_BACKOFF_MAX_S` (300), never giving up. A Ctrl-C in
+  the window stops it for good; when it ends for good the runner execs your login shell, so the output stays on screen
+  ("exited, shell idle"). Before each run it prints a header (start time, run number, cwd, command, restart policy, stop
+  command) and after each exit one line (the code, with the signal's name for 128 + N, and whether it runs again), all
+  carrying the runner's token, so readiness never matches them (`ServiceCore.header`, `exit_text`; the same on Herdr).
+- **Notices** come from Rex: the runner reports the service's state with OSC 7501 (`app=mux-service`) on transitions
+  only, plus an OSC 9 notification on an unexpected exit:
 
   | Event | Report |
   |---|---|
   | starting, until ready (or `MUX_SERVICE_FAST_S` alive without `--ready`) | `working` |
   | up the first time | `idle` |
-  | down: the first exit after it was up (with the restart delay when it respawns) | `error` (+ OSC 9), `done` for a clean exit 0 without `--respawn` |
-  | back up: its `--ready` line on a new run, or `MUX_SERVICE_FAST_S` alive | `done` |
+  | down: the first exit after it was up | `error` (+ OSC 9), `done` for a clean exit 0 without `--respawn` |
+  | back up | `done` |
   | interrupted by hand (Ctrl-C) | `idle` |
-  | window closed by hand while running (SIGHUP, not `stopping`) | `gone_at` recorded (best-effort SIGHUP write only; terminal is already closing) — surfaced by `list` |
-  | `stop` | `clear`, otherwise quiet (no OSC 9) |
+  | window closed by hand while running | `gone_at` recorded (best effort), shown by `list` |
+  | `stop` | `clear`, otherwise quiet |
 
-  Whether a report shows on a tab or as a notification is Rex's Program Activity setting (Settings >
-  Notifications), which this tool never changes.
-- `stop` reads the record first (skipping Rex calls when closed by hand, and skipping Ctrl-C / idle
-  polling when already stopped or the runner already exited), marks a running service as stopping
-  (so its exit is quiet), sends Ctrl-C, waits up to `MUX_SERVICE_STOP_S` (15) via the record for the
-  runner to end, then closes the block and checks it is gone. It keeps a stopped record (the launch
-  specification), as on Herdr: `list` says `stopped` with the restart command, `restart` starts it
-  again, and a second `stop` says `already stopped` (exit 0, no Rex call). `start`, `stop` and
-  `restart` of one name run one at a time (a second one is refused, never queued), and every action
-  checks the name (lowercase kebab), as on Herdr.
-  `restart` stops it if its block is open and starts it again with the recorded cwd, command,
-  `--ready`, `--timeout-s` and `--respawn` in `"services"` (unless it was pinned with
-  `--workspace`/`--session` or `--workspace`/`--session` is passed to `restart`). `list`
-  checks each recorded block: running, down with the respawn countdown, exited (code, time, shell
-  idle, interrupted by hand), stopping, stopped, `gone (closed by hand at ...)` when `gone_at` was
-  recorded, `running, detached` when Rex no longer finds its block but its recorded runner (PID and
-  start time) still runs (the block left its session; `stop` keeps the record while that runner lives,
-  so the hint is to end it first), or `gone` when its block is missing without `stopped_at` or
-  `gone_at` and no runner of its own runs. Every `rex` call
-  runs with `--autostart=false`.
-- Records: `${XDG_STATE_HOME:-~/.local/state}/mux-service/rex/<name>.json`, apart from Herdr's
-  `herdr-service/`. Rex keeps a block's ID when it moves to another window or session, so the record
-  follows it without labels. The tuning variables are `MUX_SERVICE_*` (one name, as on Herdr);
-  `MUX_SERVICE_REX` names the `rex` CLI (default: `rex` on PATH, else the one in Rex.app), and `start`
-  passes the ones set to the window.
+  Whether a report shows on a tab or as a notification is Rex's Program Activity setting, never changed here.
+- **Stop** reads the record first (no Rex call for one already closed or stopped), marks the service stopping (its exit
+  stays quiet), sends Ctrl-C, waits up to `MUX_SERVICE_STOP_S` (15) for the runner, then closes the block. It keeps a
+  stopped record: `list` says `stopped` with the restart command, a second `stop` says `already stopped`. `start`,
+  `stop` and `restart` of one name run one at a time (a second is refused), and names are lowercase kebab.
+- **List** checks each block: running, down with the respawn countdown, exited (code, time, shell idle, interrupted),
+  stopping, stopped, `gone (closed by hand at ...)`, `running, detached` (its block left the session but its runner,
+  by PID and start time, still runs: end it first) or `gone`.
+- **Records:** `${XDG_STATE_HOME:-~/.local/state}/mux-service/rex/<name>.json` (Herdr's are in `herdr-service/`); a
+  block keeps its ID when it moves, so the record follows it. Knobs are `MUX_SERVICE_*`, one name on both backends,
+  passed to the window; `MUX_SERVICE_REX` names the `rex` CLI. Every `rex` call runs with `--autostart=false`.
+- **`--machine HOST`** (a Rex host with an `ssh://` endpoint) runs the whole command on that host's `mux-service` over
+  SSH (`MUX_BACKEND=rex`): window, records and runner live there and `--cwd` is a path there. `--machine` is dropped
+  from what is forwarded (no second hop); from a lane, the lane's name goes along. An unreachable host exits 255.
 
-- `--machine HOST` (same CLI as `herdr-service --machine`): HOST is a Rex host (`rex hosts`, as `lane
-  start --machine` on Rex takes) with an `ssh://` endpoint, and the whole command runs on that host's
-  `mux-service` over SSH (a login shell, `MUX_BACKEND=rex`), so the window, the records and the runner
-  live there and `--cwd` is a path there. Every `--machine` (by any prefix argparse accepts) is dropped
-  from what is forwarded (no second hop); from a lane, `start` and `restart` forward the lane as the hidden
-  `--lane-guard` (its name only). Hints printed there name `--machine HOST`. The output and exit code are
-  the remote command's; an unreachable host exits 255.
-
-Not on Rex, by design:
-
-- Closing a window by hand takes the runner's terminal with it: on SIGHUP the runner records `gone_at`
-  (any OSC 7501 / OSC 9 write is best-effort only and may not reach the user once the block closes),
-  and `list` flags the service as `gone (closed by hand at ...)`; Rex has no server hook to tell it
-  later (capability table).
-- The hidden `exited` and `shell` commands of `herdr-service` (its shell hook and a lane service's post-exit
-  shell) have no counterpart: the runner does their jobs. `mux-service closed` exists on both and exits 69 on
-  Rex, naming the missing pane-close hook (capability table).
+Not on Rex, by design: a window closed by hand is only recorded by its runner's SIGHUP handler (Rex has no server hook
+to tell it later), and `herdr-service`'s hidden `exited` and `shell` commands have no counterpart (the runner does their
+work); `mux-service closed` exits 69 on Rex, naming the missing pane-state hook.
 
 ## mux-job
 
-`mux-job` runs a one-shot background job (a build, a full test suite, a benchmark, a CI watch, a
-download: anything over about 30 s that you want to work beside) in its own Rex window or Herdr tab, and
-tells you when it ends. It is the sibling of [`mux-service`](#rex-service) for commands that end: a
-persistent server stays a service, a database stays in Docker, and a short command stays in the
-foreground. Both backends share one core (`mux_job/core.py`: the CLI, records, runner, waits, result
-file and stop rules); a backend (`mux_rex/job.py`, `mux_herdr/job.py`) says where the job runs and how
-it is shown. This section describes Rex; [on Herdr](#mux-job-on-herdr) lists what differs. With no
-backend chosen, `run` exits 2 with the `mux backend set` hint, while `wait`, `status`, `log`, `stop`,
-`clean` and `prune` follow the backend that holds the named records ([backend choice](#backend-choice)).
+`mux-job` runs a one-shot background job (a build, a full test suite, a benchmark, a CI watch, a download: anything
+over about 30 s to work beside) in its own Rex window or Herdr tab, and tells you when it ends. A persistent server
+stays a [service](#rex-service), a database stays in Docker, a short command stays in the foreground. Both backends share
+one core (`mux_job/core.py`: CLI, records, runner, waits, result file, stop rules); a backend (`mux_rex/job.py`,
+`mux_herdr/job.py`) says where the job runs and how it is shown. This section describes Rex; [on Herdr](#mux-job-on-herdr)
+lists what differs. With no backend chosen, `run` exits 2 with the `mux backend set` hint; the other commands follow the
+backend holding the named records.
 
 ```sh
 mux-job run tests --cwd ~/code/app -- lane-heavy pnpm test   # returns at once: log and result paths
@@ -445,158 +357,66 @@ mux-job clean [tests] [--keep-files]
 mux-job prune [--dry-run]
 ```
 
-- `run <name> [--cwd DIR] [--keep-open] [--notify] [--workspace SESSION] -- <command>...` opens window
-  `job-<name>` in your session without taking focus (the session of `$REX_BLOCK`; outside a Rex
-  terminal pass `--workspace`), runs the runner (`mux_rex/job.py runner <name> --token <t>`, which reads the
-  command from the job's record: no arguments in a process listing) through your interactive login shell and
-  returns at once with the log and result paths. The name is lowercase kebab, at most
-  28 characters; `--cwd` defaults to the current directory. A name whose job still runs is refused; a
-  finished one is replaced (its window, if still open, is closed and its files are overwritten), except
-  one owned by another lane that is still open (below): that is the lane's evidence, so `run` refuses,
-  names the lane and suggests a free name (`tests-2`). A window labeled `job-<name>` it has no record of,
-  in any session or workspace (the records are this machine's), is refused, as `mux-service` does.
-- Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
-  generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
-  `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
-  record (`<lane>/.meta/lane.json`: a lane started here, or forwarded here by another machine), by name: a lane started again under its name has a
-  new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
-  (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
-  written before owners were recorded) is never guarded.
-- A job with an owner lane runs, on Rex and Herdr alike, with that lane's markers (`LOOMATIC_LANE`,
-  `LOOMATIC_LANE_SERVICE`), as a service started from a lane does, whatever the fresh window or tab gave it, and
-  the `--keep-open` shell after it keeps them.
-- A lane's jobs are not tied to the lane (#220): the owner fields only say who started a job, and
-  `mux-job status` is where jobs are read.
-  - `lane close` lists the running jobs of the lane it closes (on its machine: their `owner_lane`, and their
-    `owner_generation` when both sides recorded one, so a job of an earlier lane of that name is not listed),
-    each with its stop command (`MUX_BACKEND=<backend> mux-job stop <name>`), and leaves them running; the
-    records stay mux-job's (its prune). A lane on another machine's close runs there and says the same.
-  - A running job (not `done`, `failed`, `stopped` or `gone`) whose resolved cwd is a worktree or lies inside it
-    keeps that worktree from another writer: `lane start --wt-branch` refuses it (without `--wt-branch` it
-    warns; `mux_lane/checkouts.py` `cwd_taken`, forwarded starts there alike), and `forge_task.py finish`
-    keeps the worktree instead of removing it (`tools/forge/lib/forge/finishing.py` `remove_worktree`, which
-    runs `mux-job status --json` per backend when mux-job is installed). Every owner's jobs count, whatever
-    lane or pane started them.
-  - Both fail closed when mux-job cannot tell. `lane start` asks a backend only when it has a job record;
-    a status that fails, cannot run or answers garbage refuses a `--wt-branch` start ("cannot tell whether a
-    mux-job works in ...") and makes any other start warn. `forge_task.py finish` goes on when mux-job is not on
-    the PATH, or a backend's tool is not installed (`mux-job` exit 127), since no job can run there; any other
-    failure, a timeout or an answer that is not a list of job objects stops it with the worktree kept: rerun
-    finish once `mux-job status` answers.
-  - A start's claim on its resolved worktree (`state.cwd_claim`) is held from its check until its record names
-    the worktree; from then on its record and live pane hold it: the check lists the panes anew rather than
-    reuse the admission count's listing, which predates a pane opened meanwhile.
-  - Tests: `LaneCloseJobsTests` in `tools/mux/tests/lane/test_lane_close.py` and `LaneRexJobsTest` in
-    `test_lane_rex_close.py` (close lists and leaves), `test_a_running_job_in_the_worktree_keeps_it_from_another_writer`,
-    `test_a_writer_checked_before_another_writers_pane_existed_is_refused_after_its_claim` (the hand-off from the
-    claim to the record), `test_a_mux_job_status_that_cannot_answer_keeps_the_worktree_from_a_writer` and
-    `test_job_rows_fails_closed_when_mux_job_cannot_answer` in `test_lane_coordination.py`, `ForwardedWriterTests`
-    in `test_lane_forwarding.py` (the forwarded start and the local-versus-forwarded race), and
-    `test_finish_keeps_a_worktree_a_running_mux_job_uses` and `JobHoldingTests` (absent, missing, failing and
-    garbage `mux-job status`) in `tools/forge/tests/test_forge_task.py`.
-- The runner gives the command the terminal in its own process group (a Ctrl-C typed in the window
-  reaches it), `/dev/null` as stdin (a job runs unattended: a command that checks for a terminal on stdin,
-  such as the bootstrap's sudo deferral or a prompt, gets none and an end of input instead of waiting on a
-  window nobody watches) and its stdout and stderr, merged, on a
-  pseudo-terminal of their own, so the command sees a terminal: it colors and line-buffers its output
-  as in a shell (Python, most CLIs block-buffer a pipe, which left the window empty until the end). That
-  terminal has the window's size (24x80 without one) and follows it when the window is resized (checked
-  every 0.2 s; the command gets SIGWINCH from the window itself). The runner copies the output to the
-  window unchanged (colors kept) and to `<name>.log` as plain lines (`mux_job.core.LogText`): escape
-  sequences and other control characters but tab removed, CRLF made LF, a carriage return starting its
-  line over (a progress bar keeps its last state); a line still unfinished after a second (a prompt, a
-  progress bar) is written as far as it is, and a carriage return after that starts a new line. There is
-  no raw log and no `log --color`: the window has the colors, and `mux-job log`, the result file, `wait`,
-  `job_wait`, the Pi `/jobs` view and the GPU kits read the same line-oriented text as before. The
-  runner sets no color variable: a `NO_COLOR` in the window's environment (your shell's) reaches the
-  command unchanged, and one set only by the caller of `mux-job run` does not (an agent harness that
-  exports it would take the colors from every job). It does set `PAGER=cat` and `GIT_PAGER=cat`: on a
-  terminal git, gh, systemctl and the like start a pager, which would hold an unattended job (a tool's own
-  variable, such as `GH_PAGER` or `AWS_PAGER`, still wins over `PAGER`). If no pseudo-terminal is left,
-  the output goes through a pipe as before.
-  When it ends it writes `<name>.result`: exit code, duration, start and end, cwd, the log path, the
-  last 20 output lines (from `<name>.log.1` too right after a rotation), and a last line `RESULT:
-  done` (exit 0, neither stopped nor hung up) or `RESULT: BLOCKED exit N` (a job stopped by `stop`
-  is `exit 143`, one whose window was closed by hand `exit 129`, a program not found `exit 127`; a
-  stopped or hung-up job that caught the signal and exited 0 is `RESULT: BLOCKED stopped (exit 0)`
-  or `gone (exit 0)`). Once the job's direct child exits, the runner drains the output for at most a
-  second more, however fast it still comes (a process it left behind may hold its terminal open and keep
-  writing, as `yes &` does); if one still does, its terminal
-  closes and the job's process group gets SIGHUP, as in a closed terminal (with a pipe, such a process
-  died of SIGPIPE on its next write). At the end the window closes by
-  itself after the report, a failed job's too (the `error` report and, with `--notify`, its OSC 9
-  first): `<name>.json`, the full log and `<name>.result` stay on disk (`mux-job log <name>`).
-  `--keep-open` keeps the window whatever the exit: the runner execs your login shell for an
-  interactive post-mortem, until `clean` closes it.
-- The record keeps the runner's PID with its start time (`runner_started`, `ps -o lstart=` in UTC): a
-  runner PID that is gone, or now another process (a reboot, a killed runner, the PID reused), makes the
-  job `gone`, so `stop` never signals its recorded process group, `run` may reuse the name and `prune`
-  expires it. A record from an older mux-job, without the start time, trusts the PID as before. `wait`
-  checks the PID only (it spawns no process, so no `ps`): on a reused PID it waits until its timeout.
-- Notices come from Rex: the runner reports with the program status protocol (OSC 7501,
-  `app=mux-job`), and Rex's Program Activity shows and notifies them: `working` while it runs, `done`
-  on exit 0, `error` on any other exit, `clear` on `stop` (the failure's log hint is in its notification, not its
-  status). With `--notify`, finish and failure also emit an OSC 9 terminal notification right beside OSC 7501, so
-  job notices arrive as OSC 9 on their own; a deliberate `stop` stays quiet (`clear` only). This is the provider's
-  `program-status` capability at work ([Providers](#providers)): without it a job's end always notifies.
-  Titles and messages name only the window (`job-<name>`) and the program plus at most one subcommand
-  from the allowlist Pi's Herdr activity uses (`activity.ts`; `pnpm test`, `cargo build`; `env`, `lane-heavy`, `nice`,
-  `timeout` and similar wrappers are looked through), never other arguments, which may hold secrets.
-- `wait <name>... [--timeout-min N] [--foreground | --thread ID]` ends at the first of the jobs to
-  finish, reporting any other that finishes within a second of it, or at the timeout (default 60
-  min). It prints each finished job's result file and, for the others, a `Still running: ...` line
-  with the command to wait on them. On Rex it watches its local state files directly (0 `rex events`
-  processes spawned) through the shared file watcher (`mux_shared.FileWatcher`): on macOS via `kqueue`
-  (`KQ_FILTER_VNODE`) on the parent state directory, so an atomic `os.replace` of `<name>.json` wakes it
-  immediately, and on each record (a write or an append), and on Linux (or with
-  `MUX_JOB_WAIT_STAT_POLL=1`) via a 0.25 s `stat()` poll on the watched state files, with a 5 s
-  backstop for a runner killed without updating its record. Its modes and exit codes are `lane wait`'s:
-  `--foreground` waits here and prints the outcome, implied in Claude Code (`CLAUDE_CODE_SESSION_ID`
-  set and no Codex thread); without it the wait detaches and wakes the Codex thread (`--thread`,
-  default `CODEX_THREAD_ID`) with `codex queue` (a failure is an OSC 9 notice on the remembered
-  terminal on Rex, a Herdr notification on Herdr, and a line in `wait.log` either way). A foreground wait run as `... &` inside a compound command is refused (exit 1): its
-  outcome would wake nobody. Exit 0 once an outcome is printed (finished, gone or timeout), 1 on a
-  refusal or an unknown job, 2 on a usage error. Waiting is read-only: two waits on one job do not
-  replace each other.
-- `status` lists every job (or the named ones): running, done, failed, stopped or gone (its runner
-  died, or its window was closed before it started), with the exit code, the duration and whether
-  its window is open, and its owner: the lane, else the owner pane, else `-` (a record from before
-  owners were recorded), tagged `(closed)` when that lane is no longer open here or `(pane gone)` when
-  its terminal no longer exists (one check per pane). `--json` adds the paths, block, window and
-  session, and `owner`, `owner_state` (`live`, `closed`, `pane gone` or null), `owner_lane`,
-  `owner_generation` and `owner_pane`. `log` prints the last
-  `--lines` (default 80; 0 prints everything, the rotated part first). `stop` checks the record first
-  (skipping Rex calls when the job is already finished, stopped or gone), marks a running job
-  stopping, sends SIGTERM to its process group, then SIGKILL after `MUX_JOB_STOP_S` (10) to any
-  member still alive (even when the direct child already ended), waits up to `MUX_JOB_KILL_S` (5) for the
-  group to go, and closes the window, then waits up to `MUX_JOB_STOP_RECORD_S` (3) for the runner to record
-  the end; the runner
-  records the stop (a job stopped while still starting never runs, and `stop` records it with exit
-  143). `clean` closes the windows of finished jobs and removes their files (`--keep-files`: only
-  the windows); a running job is left alone. Inside a lane (`LOOMATIC_LANE`) a bare `clean` touches
-  only that lane's jobs and says how many of other owners it left; named jobs are cleaned wherever
-  they belong, and the coordinator's bare `clean` still takes every finished job. Every `rex` call
-  runs with `--autostart=false`.
-- Expiry: `prune [--dry-run]` removes done jobs ended over 24 h ago (`MUX_JOB_PRUNE_DONE_H`) and failed,
-  stopped or gone ones over 7 days ago (`MUX_JOB_PRUNE_FAILED_D`), then, while the records exceed 100
-  (`MUX_JOB_PRUNE_MAX_JOBS`) or their files 1 GiB (`MUX_JOB_PRUNE_MAX_BYTES`), the oldest finished ones,
-  done jobs before the others. It never touches a running job, an open `--keep-open` window, or a job
-  whose window it cannot check; an expired job's window that is still open (not `--keep-open`) is
-  closed first. `--dry-run` lists what would go. `run` and `clean` prune by themselves at most once an
-  hour (the stamp is `.pruned` in the state directory; a line on stderr names what went), never
-  `status`, `log` or `wait`; `MUX_JOB_AUTO_PRUNE=0` turns that off.
-- State: `${XDG_STATE_HOME:-~/.local/state}/mux-job/rex/` (0700): `<name>.json`, `<name>.log` and
-  `<name>.result`, all 0600. The log is capped at `MUX_JOB_LOG_MAX_BYTES` (64 MiB) in two halves: past
-  half of it, the current log moves to `<name>.log.1` (replacing the older one) and a new log begins
-  with a line saying so. `MUX_JOB_REX` names the `rex` CLI (default: `rex` on PATH, else Rex.app's);
-  `run` passes `XDG_STATE_HOME` and the `MUX_JOB_*` knobs that are set to the window.
-- Inside a delegated lane (`LOOMATIC_LANE`) `mux-job` works as anywhere: a job is not a lane and takes no
-  lane budget.
-- A job that daemonizes out of its process group (`setsid`, a detached server) escapes `stop`, as in
-  `mux-service`: run servers as services.
+- **`run <name> [--cwd DIR] [--keep-open] [--notify] [--workspace SESSION] -- <command>...`** opens window `job-<name>`
+  in your session (`$REX_BLOCK`'s, else `--workspace`) without focus, runs the runner through your interactive login
+  shell (it reads the command from the job's record: no arguments in a process listing) and returns the log and result
+  paths. Names are lowercase kebab, at most 28 characters. A running name is refused; a finished one is replaced, except
+  one owned by another lane still open (its evidence: `run` names the lane and suggests `tests-2`). A `job-<name>` window
+  with no record is refused.
+- **Owners.** Each record keeps, from the environment, its owner lane (`LOOMATIC_LANE`), generation
+  (`LOOMATIC_LANE_GENERATION`) and pane (`REX_BLOCK`; on Herdr `HERDR_PANE_ID`). A lane is open while this machine holds
+  its start record. A job with an owner lane runs with that lane's markers (`LOOMATIC_LANE`, `LOOMATIC_LANE_SERVICE`),
+  also in the `--keep-open` shell. A job takes no lane budget.
+- **Jobs and lanes.** A lane's jobs are not tied to it: `lane close` lists its running jobs (by owner lane and
+  generation), each with `MUX_BACKEND=<backend> mux-job stop <name>`, and leaves them. A running job whose cwd is or lies
+  in a worktree keeps it from another writer (`lane start --wt-branch` refuses, without it warns; forwarded starts alike)
+  and from `forge_task.py finish`'s removal, whoever owns the job. Both fail closed: a `mux-job status` that fails or
+  answers garbage refuses a `--wt-branch` start and stops finish with the worktree kept (finish goes on when mux-job or a
+  backend's tool is not installed, exit 127).
+- **The runner** gives the command its own process group, `/dev/null` as stdin (unattended: a prompt gets end of input)
+  and a pseudo-terminal of its own for stdout and stderr (colors and line buffering as in a shell), sized and resized
+  like the window; without one it falls back to a pipe. It copies the output to the window unchanged and to `<name>.log`
+  as plain lines (escape sequences removed, CRLF made LF, a carriage return starting its line over; an unfinished line
+  written after a second). It sets `PAGER=cat` and `GIT_PAGER=cat` and no color variable (your shell's `NO_COLOR`
+  reaches the command; one set only by the caller does not).
+- **The result.** At the end it writes `<name>.result`: exit code, duration, start and end, cwd, log path, the last 20
+  output lines and a last line `RESULT: done` (exit 0) or `RESULT: BLOCKED exit N` (`stop` is `exit 143`, a window
+  closed by hand `exit 129`, a missing program `exit 127`; a stopped or hung-up job that exited 0 is `RESULT: BLOCKED
+  stopped (exit 0)` or `gone (exit 0)`). Once the direct child exits, the output is drained for at most a second, then
+  its terminal closes and the group gets SIGHUP. The window then closes by itself (a failed job's after its report);
+  `--keep-open` execs your login shell there until `clean`.
+- **Identity.** The record keeps the runner's PID with its start time (`runner_started`): a PID that is gone or reused
+  makes the job `gone`, so `stop` never signals a stranger's group.
+- **Notices** come from Rex: OSC 7501 (`app=mux-job`), `working`, then `done` on exit 0 or `error`, `clear` on `stop`;
+  with `--notify` finish and failure also send OSC 9. That is the provider's `program-status` capability: without it a
+  job's end always notifies. Titles name only the window and the program plus one allowlisted subcommand (wrappers such
+  as `env`, `lane-heavy`, `nice`, `timeout` looked through), never other arguments.
+- **`wait <name>... [--timeout-min N] [--foreground | --thread ID]`** ends at the first job to finish (others finishing
+  within a second are reported too) or at the timeout (default 60 min), printing each finished job's result and a
+  `Still running:` line. It watches the state files (`mux_shared.FileWatcher`: kqueue on macOS, else a 0.25 s stat poll,
+  `MUX_JOB_WAIT_STAT_POLL=1` forces it; a 5 s backstop) and spawns no process. Its modes are `lane wait`'s:
+  `--foreground` is implied in Claude Code; without it the wait detaches and wakes the Codex thread with `codex queue`
+  (a failure is a notice and a line in `wait.log`); `... &` in a compound command is refused. Exit 0 once an outcome is
+  printed, 1 on a refusal or an unknown job, 2 on usage. Two waits on one job do not replace each other.
+- **`status`** lists every job (or the named ones): running, done, failed, stopped or gone, exit code, duration, window,
+  and owner (the lane, else the pane, tagged `(closed)` or `(pane gone)`); `--json` adds paths, block, window, session
+  and the owner fields. `log` prints the last `--lines` (default 80; 0 all, rotated part first).
+- **`stop`** checks the record first, marks the job stopping, sends SIGTERM to its group, SIGKILL after `MUX_JOB_STOP_S`
+  (10) to any member left, waits up to `MUX_JOB_KILL_S` (5) for the group, closes the window and waits up to
+  `MUX_JOB_STOP_RECORD_S` (3) for the runner's record. A job that daemonizes out of its group (`setsid`) escapes it: run
+  servers as services. **`clean`** closes finished jobs' windows and removes their files (`--keep-files`: windows
+  only); inside a lane a bare `clean` touches only that lane's jobs.
+- **Expiry:** `prune [--dry-run]` removes done jobs ended over 24 h ago (`MUX_JOB_PRUNE_DONE_H`) and the others over 7
+  days (`MUX_JOB_PRUNE_FAILED_D`), then the oldest finished ones while the records exceed 100
+  (`MUX_JOB_PRUNE_MAX_JOBS`) or 1 GiB (`MUX_JOB_PRUNE_MAX_BYTES`); never a running job, an open `--keep-open` window or
+  one it cannot check. `run` and `clean` prune at most once an hour (`.pruned`; `MUX_JOB_AUTO_PRUNE=0` turns it off).
+- **State:** `${XDG_STATE_HOME:-~/.local/state}/mux-job/rex/` (0700): `<name>.json`, `<name>.log`, `<name>.result`
+  (0600). The log is capped at `MUX_JOB_LOG_MAX_BYTES` (64 MiB) in two halves (`<name>.log.1`). `MUX_JOB_REX` names the
+  `rex` CLI; `run` passes `XDG_STATE_HOME` and the `MUX_JOB_*` knobs set to the window. Every `rex` call runs with
+  `--autostart=false`.
 
-Per harness: start the job with a plain shell call, then wait so that the harness keeps working and
-wakes on the outcome.
+Per harness: start the job with a plain shell call, then wait so that the harness keeps working and wakes on the
+outcome.
 
 | Harness | Wait | How the outcome arrives |
 |---|---|---|
@@ -607,268 +427,34 @@ wakes on the outcome.
 | Antigravity | `run_command` `mux-job wait <name> --foreground` with `WaitMsBeforeAsync` 500 | agy moves it to the background and wakes the agent with its output |
 | A shell | `mux-job wait <name> --foreground`, or nothing | the output; Rex's Program Activity (Herdr: a notification) tells `done` or `error` either way |
 
-Native background features stay for what they are good at: Claude Code's `run_in_background` and
-agy's async `run_command` host these waits (and `lane wait --foreground`), and Ctrl+B rescues a
-foreground command that turned out slow. Plan long jobs as `mux-job` from the start.
-
-Tests: `tools/mux/tests/tools/test_mux_job_generic.py`, once for every provider: in process against the in-memory
-fake provider, and end to end over a fake provider whose panes really run the runner
-(`tools/mux/tests/fakes/fake_running_provider.py`): a wait that spawns no process and watches the records (kqueue on
-the parent directory or a stat poll; the shared watcher's own cases, a file created, appended to, atomically replaced,
-in several directories: `tools/mux/tests/tools/test_mux_shared_foundations.py`), record-first `stop`, `--notify` by the
-program-status capability, failed jobs closing their pane, owners, the lane-scoped `clean`, the overwrite guard and
-`prune`. Rex's own forms (`window new`, `--autostart=false` on every call, OSC 7501 and OSC 9) are the provider contract
-suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
+Tests: `tools/mux/tests/tools/test_mux_job_generic.py`, for every provider, in process against the in-memory fake and end
+to end over `tools/mux/tests/fakes/fake_running_provider.py`; the shared watcher's cases in
+`test_mux_shared_foundations.py`; Rex's and Herdr's own forms in the provider contract suite.
 
 ### mux-job on Herdr
 
 `mux-job` in a Herdr pane (or with `MUX_BACKEND=herdr`) runs `herdr-job` (herdr component), which runs
-`mux_herdr/job.py` from the mux library. The commands, options, result file, exit codes, stop rules and
-lane behaviour are the ones above; its messages and result file say `mux-job` too. What differs:
+`mux_herdr/job.py`. Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
+differs:
 
-- `run` opens tab `job-<name>` (its pane labeled the same) in your workspace without focus: the
-  workspace of `$HERDR_PANE_ID`, else `--workspace` (an ID, or a unique label as Rex takes a session's).
-  Herdr opens a tab only on a shell, so `run`
-  types one line there, `exec env <state and knobs> <python> -B mux_herdr/job.py runner <name> --token
-  <t>`: the runner replaces the shell (same PID) and reads the command from the job's record, so the
-  command is never typed (no line-length limit, no arguments in the shell's history). A Ctrl-C typed
-  before the shell has run that line is the shell's, not the job's. A pane labeled `job-<name>` with no
-  record is refused.
-- Notices: while the job runs, its pane's metadata title (source `loomatic:mux-job`) names it and the
-  program; when it ends, a Herdr notification says done (exit 0, sound `done`) or failed (sound
-  `request`), so it reaches SSH clients too; a stop shows nothing. `herdr-job run --notify` is
-  accepted and is a no-op because Herdr already notifies. Herdr shows no state for a pane that is not
-  an agent: [the gap](#parity-between-rex-and-herdr).
-- `wait` watches the job records as on Rex (`mux_job.core.StateFileWatcher`: kqueue, else the 0.25 s stat
-  poll; no Herdr connection), with the same 5 s backstop for a tab closed before its runner wrote.
-  A pane that was moved (a new pane ID) is found again by its label and shell PID, and the
-  record follows it; the runner finds its own moved pane the same way for its title and its auto-close.
-  (Herdr 0.9.5 still answers a moved pane's former ID with the pane as it is now; the record then takes
-  its current IDs.)
-  Herdr reuses pane IDs (`w1:p2` again after a restart), so no close, title or status trusts an ID alone:
-  the pane must carry the label `job-<name>` and the recorded shell PID (the runner's), else it is not the
-  job's and is left alone. A `codex queue` that fails is also a Herdr notification (first and last lines of
-  the outcome).
-- State: `${XDG_STATE_HOME:-~/.local/state}/mux-job/herdr/`. Knobs are `MUX_JOB_*`, one name as on Rex;
-  `MUX_JOB_HERDR` names the `herdr` CLI.
-- A failed job's tab closes after its failure notification, as on Rex. The owner pane is `$HERDR_PANE_ID`
-  (`pane get` tells whether it is gone). Lane start exports `LOOMATIC_LANE_GENERATION` on Herdr as on Rex,
-  so a Herdr lane's jobs record their generation too.
-- No `--machine`: run `mux-job` on that machine, as on Rex.
-
-Tests: `tools/mux/tests/tools/test_mux_job_generic.py` (the generic core, as on Rex); Herdr's own forms (`tab create`, the
-typed `exec env` line, a moved pane found by its label and shell, a reused pane ID never closed) are the provider
-contract suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
+- `run` opens tab `job-<name>` (its pane labeled the same) in your workspace without focus (`$HERDR_PANE_ID`'s, else
+  `--workspace`). Herdr opens a tab only on a shell, so `run` types one `exec env <state and knobs> <python> -B
+  mux_herdr/job.py runner <name> --token <t>` line: the runner replaces the shell and reads the command from the record,
+  so the command is never typed. A pane labeled `job-<name>` with no record is refused.
+- Notices: while the job runs its pane's metadata title (`loomatic:mux-job`) names it; at the end a Herdr notification
+  says done or failed (it reaches SSH clients); a stop shows nothing; `--notify` is a no-op. Herdr shows no state for a
+  non-agent pane ([the gap](#capability-differences)).
+- `wait` watches the records as on Rex, with no Herdr connection. A moved pane is found again by its label and shell
+  PID, and the record follows it. Herdr reuses pane IDs, so no close, title or status trusts an ID alone: the pane must
+  carry the label `job-<name>` and the runner's shell PID.
+- State: `${XDG_STATE_HOME:-~/.local/state}/mux-job/herdr/`; knobs are `MUX_JOB_*`; `MUX_JOB_HERDR` names the `herdr`
+  CLI. No `--machine`: run `mux-job` on that machine.
 
 ## lane on Rex
 
-`lane` on Rex is the lane engine with Rex as its process backend, as on Herdr: the same commands,
-options, records, briefs, waits, usage log and release (one package, the lane engine `mux_lane`, with a backend
-seam in `mux_lane/backend.py`: `mux_provider.LaneProvider`, which `backend_herdr.py`'s `HerdrBackend`, a Herdr provider, and
-`backend_rex.py`'s `RexBackend`, a Rex provider, implement). A Rex session is the workspace, a window the tab, a block the pane.
-What it prints names itself and its multiplexer: every hint says `lane <command>`, a lane's messages
-begin "Rex lane <lane>" (`mux_label()`, the lane's backend) and a watch's "Rex watch". Help, the
-brief's standing rules and the re-arm hints name `lane`, `lane-heavy` and the `LANE_<X>` settings
-(`mux_lane/texts.py`; `tool_words` only names the launcher's multiplexer). State lives in
-`${XDG_STATE_HOME:-~/.local/state}/lane/`, and a lane on another machine is reached by forwarding its commands to
-that machine's `lane` ([lanes on other machines](orchestration-machines.md#how-it-works)). `lane remote pause
-[REASON]` stops new remote starts from and to a machine for a cutover until `lane remote resume`, on both backends;
-lanes that exist and local starts are never refused ([cutover](orchestration-machines.md#cutover)).
-
-- **The record decides.** A lane's start record names its backend (`"backend": "rex"`; a record
-  without one is a Herdr lane). Every command on an existing lane goes through that backend, whichever
-  launcher runs it: `lane read` on Herdr works on a Rex lane, `lane status` on Rex lists Herdr lanes. A new lane
-  and a call that names no recorded lane use the launcher's backend. `--machine HOST` runs the lane on
-  a Rex host (below).
-- **Start.** `lane start` opens a window labeled after the lane in your session (the one holding
-  `$REX_BLOCK`; else `--workspace SESSION`, a session's ID or unique label, recorded as its ID; an unknown one
-  is refused before anything is created), without focus, labels its block the same, and passes the
-  lane's environment with `rex window new --env`: `LOOMATIC_LANE`,
-  `LOOMATIC_LANE_GENERATION` and the harness defaults (a lean Claude lane). The window runs
-  `mux_rex/lane_runner.py` through your interactive login shell. The runner waits for the lane's start
-  record with its generation (30 s; without it, it exits and the window closes),
-  runs the harness (the CLI the login check ran) as the terminal's foreground job, and when it exits
-  clears the block's program status and execs your login shell: the block stays, like a Herdr pane, and
-  a harness restarted there is still the lane (its marker stays).
-- **State.** The harnesses report it themselves (OSC 7501), read with the block's `program_status`
-  and followed on `rex events --all --json` (all sessions: a block keeps its ID when it moves):
-
-  | Harness (`app`) | Reports |
-  |---|---|
-  | Claude Code (`claude-code`) | `idle` at startup, `working`, `done`, `blocked` with `kind` and the dialog text (its workspace-trust dialog is `blocked`, `permission`, "trust this folder") |
-  | Codex (`codex`) | `idle` at startup, `working`, `done` (root records, like the others) |
-  | Pi (`pi`) | `idle` at startup, `working`, `error` with the provider's message |
-
-  `error` is a settled lane with a harness failure (`failed`, with the message). `blocked` wakes a
-  wait or watch at once with the dialog text, and a send to a blocked lane is refused with it. With no
-  report, the runner's shell in front (or no process left in a block Rex keeps open) means the harness
-  exited (`gone`), Claude's trust dialog or a Codex startup dialog on the screen (not the scrollback)
-  means `blocked`, else `unknown`. A harness that reports nothing at startup is ready once its screen is
-  still for 3 s; one that exits at startup fails the start at once. Each round
-  of the start (an event of the block, at least every half second) asks `program_status` and, while
-  nothing reports, one `process` and one `capture`.
-
-  Only the root record (no `id`) is the harness's state; child records (Claude's background tasks, Pi's
-  `lane_wait`/`job_wait`) never decide a lane. Stream rules: a root report on the stream is
-  judged as it comes, with no rex call; a child record, or a removal naming only child ids, costs nothing;
-  a removal naming the root (`""`), no ids or an unknown shape, a process change, an exit, a closed block or
-  a destroyed session (`session_destroyed`: Rex sends no `block_closed` for a session kept for undo) looks
-  again (`program_status`, then the processes and screen). A report strictly older than the block's last
-  look (its `updated_at`) is dropped, so a queued stale `idle` never ends a wait; an equal one is kept (Rex
-  writes nanoseconds, which Python's `datetime.fromisoformat` truncates to the microsecond). A wait that
-  hears nothing looks again every 60 s (`LANE_FILE_BACKSTOP_S`): a burst of 20 tool reports and the
-  final `idle` cost one look.
-- **Send.** One `program_status` before the paste (no look before it: Rex has no agent name to give back;
-  a harness with no report is looked at from that record on, with its processes and screen), the session
-  from the start record (no `block inspect`), the stream's readiness probe (`whoami`) kept.
-  A prompt is pasted (`block.event` paste, so a multi-line brief stays one input), then Enter
-  after 0.3 s (enough for Claude Code, Codex and Pi live), then the send waits
-  up to 60 s for the harness to report work, stop on a dialog or exit on the prompt:
-  on the stream that report decides with no rex call (a look every 5 s of silence; another root report
-  counts only when strictly newer than the one read before the paste). What it showed is the
-  send record's `submitted` (`working`, `blocked`, `exited`, else `unconfirmed`); a confirmed one lets a
-  later wait skip its 20 s resume phase (orchestration.md, as on Herdr).
-- **Waits.** Event-driven: the stream is queued, so a burst of reports is never lost. A watch that wakes
-  on one lane waits up to a second for the others' news and reads every lane again before it reports,
-  so lanes that finish together are reported together; a result delivered once to a caller is not news to it
-  again, and a later one is (delivery is per send and per caller, even with the same text: the assignment
-  record's cursors, orchestration-coordination.md). A report stamped (`updated_at`) before the send's snapshot, read
-  from the stream or by a look, is the idle before the prompt went in and never ends a wait. A stream that ends mid-wait is subscribed again (up to
-  3 times) and every lane read again; without the stream (no server, an old rex, a stream that carries nothing
-  within 3 s or keeps ending) the waits poll, as on Herdr without its event bus. A watch keeps one `rex events` across its rounds and the sends to its lanes,
-  judges a lane (its result file and checkpoints) only when what is seen of it changes, those files' stats
-  changed, or a backstop or grace falls due (a working lane reported working again costs no read), checks its lanes' records by
-  their stats every 10 s and at each event, and wakes at once on another
-  machine's news (a pipe its threads write to), not at the tick; polling, it opens no stream at all.
-  Every outcome ends it at once, the same way on Rex and Herdr, streamed or polled.
-- **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
-  `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
-  pane is judged on its own multiplexer by its ID (`block:…` is Rex): `status` marks a lane whose coordinator
-  is gone as orphaned, from either launcher; who started a lane never blocks another pane
-  ([orchestration](orchestration.md#who-drives-a-lane)). One writer per
-  worktree and the lane cap count the live lanes of both (lanes forwarded here included), listed through the provider
-  interface; the cap counts no coordinator ([lane start cap](orchestration.md#heavy-commands-and-machine-load)).
-- **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
-  role (its own record's, a plain role check), its depth and scope (its lanes' `coordinator` pinned
-  to its own pane), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (a forwarded start carries
-  the parent, its machine and depth; the child's record there names them); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
-- **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
-- **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
-  async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a
-  line on stderr. The caller's terminal is its Rex block's: the controlling terminal of the program
-  Rex started in `REX_BLOCK` (`rex block call process`), when that program is an ancestor of the lane
-  command, so Rex turns it into a desktop notification for that block and never a harness's own tool pty
-  sees it (agy, Codex's `unified_exec`). When Rex cannot say, it is the outermost terminal of the contiguous
-  run up the command's chain (past a shell tool's terminal-less commands, the tool pty, the harness and the
-  block's program, below the Rex server); when Rex names a program that is not an ancestor, none. It is
-  looked for only on a Rex terminal: `REX_BLOCK` set, no Herdr (`HERDR_ENV=1`, `HERDR_PANE_ID`), tmux,
-  screen or zellij in between and no other `TERM_PROGRAM` than Rex's; a Herdr pane, an SSH session Rex does
-  not vouch for or another terminal gets no OSC 9. A wait that detaches remembers the terminal first
-  (`MUX_NOTICE_TTY`, which also names a terminal explicitly, or `none` for no terminal notice: the hermetic
-  checks set it) with its anchor (`MUX_NOTICE_TTY_ANCHOR`: pid and start time of the block's own program);
-  the detached wait writes there only while that process still runs on that terminal, since a closed block's
-  device path is soon another terminal's. The write is the whole OSC 9 sequence (at most 400 bytes of text,
-  waiting up to a second for a busy terminal) to a character device this user owns. A notice no terminal
-  took (a remote command over SSH, a detached wait whose block closed) keeps only its stderr line (and a
-  detached wait's `wait.log`); nothing is spooled for later. Rex's own Program Activity still shows each
-  lane's `blocked`, `error` and `done`.
-- **No autoname.** Rex titles each tab after its program, and `lane start` labels a lane's window and
-  block, so Herdr's autoname plugin has no Rex counterpart.
-- **Hand-made tabs are not lanes.** A Rex tab you open yourself (`rex window new … -- claude`) carries
-  no `LOOMATIC_LANE`, so no lane command knows it.
-- **On a Rex host (`lane start --machine HOST`).** HOST is a Rex host (`rex hosts`; set
-  one up with `rex server install --label HOST ssh://USER@HOST`) with an `ssh://` endpoint. The command is forwarded to
-  the host's own `lane` over SSH ([lanes on other machines](orchestration-machines.md#how-it-works)), which runs it on
-  the host's Rex server as a local one: the window opens in the host's session named like yours (created, with the lane
-  as its first window, when missing; `--workspace` names one there), its record and the runner's checks are the host's,
-  and its waits follow the host's own `rex events`. This machine's Rex is never asked about the lane's block. SSH down
-  is `unreachable`, as for a Herdr machine, and releases nothing. The host's Rex is the Linux `rex` pin
-  (`installer/manifest.toml`).
-
-The Rex backend reads the lane settings ("Lane settings" above). `LANE_REX`, a locator rather than a setting, names the
-`rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
-with `--autostart=false`. Tests: `tools/mux/tests/lane/test_lane_rex*.py` (a fake rex with a host and a fake agent;
-the fakes are `tools/mux/tests/fakes/fake_mux_fixtures.py`'s) and `tools/mux/tests/lane/test_lane_forwarding.py` (lanes on
-another machine, Herdr and Rex, through `tools/mux/tests/fakes/fake_forwarding.py`'s ssh and zsh).
-
-### SSH to a lane's machine: ControlMaster
-
-Every SSH call of the lane tooling to a saved machine (a Herdr machine or a Rex host) goes through
-`mux_shared.ssh_argv`, which applies one multiplexing policy:
-
-- **Short calls share a master.** `ControlMaster=auto`, `ControlPath=<dir>/%C` and `ControlPersist=60`
-  (`SSH_CONTROL_PERSIST_S`): the first call's ssh backgrounds a master connection, the next ones to the same
-  machine open a session on it, and the master exits 60 s after its last session. Past sshd's `MaxSessions` (10 by
-  default) a call falls back to a connection of its own. Since forwarding (#220) no lane call is a short one: the
-  policy stays for `ssh_argv`'s other callers.
-- **Held streams have their own connection.** Every forwarded `lane` command (one SSH call each, a wait or watch
-  holding it for its whole run) and `herdr-service --machine` (the user's command, which may wait): `ControlMaster=no`
-  with `ControlPath=none`, so they never use a master, even one `~/.ssh/config` names. A master that ends (its persist
-  timeout, a dead link, `ssh -O exit`) never cuts one. Closing the local side ends a forwarded wait there at once
-  (its stdin's EOF).
-- **Socket directory.** `${XDG_STATE_HOME:-~/.local/state}/mux-ssh` (mode 0700), or `/tmp/mux-ssh-<uid>`
-  when a long HOME would push the socket past the Unix socket address limit (104 bytes on macOS, with the
-  `.<16 random>` suffix ssh binds first; `%C` is 40 hex digits). Either must be a real directory of this
-  user, mode 0700; with neither the calls run without multiplexing.
-- **Not multiplexed:** `forge-task finish` pins a connection of its own too (`ControlMaster=no`,
-  `ControlPath=none`: two short calls per machine, in parallel across machines, then the long post-merge
-  command). A master would save at most one handshake per machine per run.
-
-A master is an ordinary `ssh: <path> [mux]` process: `ssh -o ControlPath=<dir>/%C -O check <target>` shows
-it, `-O exit` ends it (sessions on it end too). To debug a call, add `-v -E <file>`: with `-v` alone the
-backgrounded master keeps logging to the caller's stderr, so a captured call waits for it to exit.
-
-### Lane guard on Rex
-
-Retired and removed (#141): Rex runs no hook on a block's state change, so the Rex supervisor that emulated Herdr's
-laneguard plugin (`lane guard`, with its `LANE_STALL_S` stall notice, the `notices.jsonl` spool and the root notifier's
-`fallback_s` fallback) is gone. On Rex: armed `lane wait`/`watch` tell a lane's coordinator, `mux-job` and `mux-service`
-runners notify on the caller's terminal (OSC 9), a service window closed by hand is recorded by its own runner and shown
-by `mux-service list`, and the harness hooks notify the user ([notify.md](notify.md)). The lane guard's handler
-(`mux_lane/guard.py`) calls only the provider interface, so a Rex server hook could pass it events (capability table). `lane guard` only says it is retired, names
-the stop command and exits 2; a `lane-guard` service left running from before is stopped with `mux-service stop
-lane-guard`.
-
-## Resuming a session by hand (`lane start --resume`)
-
-Removed in #138: `lane suspend` and `lane resume` (`lane start --resume` replaces them). Maintenance that
-needs zero running lanes: let the lanes settle and note the session ID of each lane to resume (below) BEFORE
-`lane close`, which drops it; close every lane (not only the accepted ones); afterwards start each one again with
-`lane start --resume`, the manual path, and continue it with `lane send`. The steps are also in
-[orchestration.md](orchestration.md#maintenance-and-session-resume-lane-start---resume). The per-kind resume arguments
-are in `mux_lane/sessions.py`.
-
-```bash
-lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on its own
-```
-
-- **`lane start --resume <session>`.** The harness resumes that session: `claude --resume`,
-  `pi --session`, `codex resume`, `agy --conversation` (never `--last`/`--continue`, which can pick
-  another session in the same cwd). Every other flag (access, model, effort) comes from the start, never
-  from a reported command. The start record keeps `resume`, `model` and `effort` (additive fields);
-  the log (`resumed its session`) and the output never show the session ID. These flags take a known
-  ID (`pi --session` also a session file); they list nothing.
-- **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
-  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>/.meta/session` for Codex and agy
-  (the lane session hook below; on the lane's machine for a lane on another machine), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
-  `pi --resume`). For Herdr maintenance alone, `herdr update --handoff` keeps the PTYs.
-- **The lane session hook** (`~/.local/lib/mux/lane_session.py`, mux component). Codex hands its
-  session to a SessionStart hook (`session_id`) and agy its conversation to a PreInvocation hook
-  (`conversationId`): the same fields Herdr's own integration reads. The orchestration component adds
-  the Codex hook to `~/.codex/hooks.json`, the antigravity component the `loomatic-lane-session` group
-  to `~/.gemini/config/hooks.json`. Inside a lane the harness runs it in the lane's environment, and
-  it writes `<state dir>/<lane>/.meta/session` (0600, atomic: harness, session, cwd, generation, pane) only
-  when the lane's start record here has this `LOOMATIC_LANE_GENERATION` and this
-  harness as its kind, the harness is the lane's own (a harness started from the lane's tool shell
-  inherits its parent's `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID`, which differs from its own:
-  Herdr's Codex hook makes the same test) and the ID is one safe argv word. A newer report replaces it
-  (Codex's `/clear` or `/new`; agy reports before every model call, so a lane that never ran a turn has
-  none). Outside a lane it returns at once without Python; it never refuses or fails the harness. The
-  harnesses' own stores (`~/.codex/state_5.sqlite`, agy's `conversation_summaries.db`) are never read:
-  by cwd and time they cannot tell two sessions in one worktree apart. A lane on another machine keeps its
-  file there (its start record is there).
-
-Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tests/lane/test_lane_rex_wait.py`.
+The lane engine runs on Rex as on Herdr, with the same commands; what differs for lanes on Rex (the window and its
+runner, harness state reports, notices, no lane guard, Rex hosts) is in
+[orchestration.md](orchestration.md#lane-on-rex).
 
 ## Files
 
@@ -886,7 +472,7 @@ Tests: `tools/mux/tests/lane/test_lane_start.py` (`--resume`) and `tools/mux/tes
 | `tools/mux/lib/lane_session.py` | `~/.local/lib/mux/lane_session.py` (the lane session hook: a lane's own Codex or agy session) |
 | `tools/mux/lib/mux_heavy.py` | `~/.local/lib/mux/mux_heavy.py` (the `lane-heavy` slot limiter, shared by both backends) |
 | `tools/mux/lib/mux_notify.py` | `~/.local/lib/mux/mux_notify.py` (the root notifier the harness hooks and `mux notify` call, [notify](notify.md)) |
-| `skills/orchestration/SKILL.md` | `~/.agents/skills/orchestration/`, `~/.claude/skills/orchestration/` (the `orchestration` component, not this one: [orchestration](orchestration.md)) and `~/.gemini/config/skills/orchestration/` (the `antigravity` component) |
+| `skills/orchestration/SKILL.md` | `~/.agents/skills/orchestration/` and `~/.claude/skills/orchestration/` (the `orchestration` component, not this one: [orchestration](orchestration.md)) |
 
 The launchers need the repository's Python (3.11+, for `tomllib`), as the Herdr tools do: started on an older
 one (macOS's `/usr/bin/python3` through their `#!/usr/bin/env python3` line), each runs again on the interpreter
@@ -912,13 +498,3 @@ holding them, failing on any diagnostic, and proves its reach with a probe that 
 without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
 `GITHUB_ACTIONS` set), where a skip would leave every pull request unchecked. The watch's message and summary (`watching.py`)
 still branch with `if` chains on the outcome.
-
-Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`, beside the guard and the Herdr
-library `~/.local/lib/herdr/herdr_shared.py` and
-`herdr_events.py` (no fallback import from there). A leftover copy of the former package, the library or the shim that
-later stood at the old guard path shadows nothing (no code imports it) and is removed by hand
-([cleanup.md](cleanup.md)). A lane on another machine is reached by forwarding (`lane forwarded --interface 2`, #220;
-`lane remote`, the former protocol 6, answers protocol 7 so an older coordinator stops and names the machine to
-sync), and lane state stays in `~/.local/state/lane/`. There is no migration: lanes are closed before the cutover, and
-the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine
-after its sync.

@@ -198,7 +198,7 @@ uninstalls one (the development machines keep Herdr installed and stopped beside
 
 **Why.** A root session is the harness as you use it yourself: it owns its login, tools, instructions,
 memory and permissions, it does not inherit the coordinator's conversation, it runs in a pane you can look at,
-and it writes in a worktree no other writer touches ([three owners](orchestration.md#three-distinct-owners),
+and it writes in a worktree no other writer touches ([three owners](orchestration.md#1-the-model),
 [principle 7](#7-one-writer-per-worktree-owned-processes-one-memory)). Any harness can take any lane, so a Claude
 Code coordinator can ask Codex for a review. Authority stays in one place: a lane's brief can only narrow what the
 user allowed, never widen it. One coordinator lane per project lets one person steer several projects without one
@@ -301,7 +301,7 @@ without anyone noticing: a review done by a weaker model is not the review you a
 **The one exception: a declared route chain.** A role in your machine-local routing table
 (`~/.config/mux/routing.toml`) may declare an ordered route chain, `[[roles.<role>.routes]]` (entry 1 its primary,
 the others its fallbacks, at most 6), and your table entry is the decision that lets `lane start --role` walk it
-for a *new* lane ([route chain](orchestration-routing.md#route-chain-and-quota-markers)); an ordered chain with
+for a *new* lane ([route chain](orchestration.md#route-chain-and-quota-markers)); an ordered chain with
 listed metered entries is your decision (#221), so routine quota walls need no table edit. A fallback entry on a
 pay-per-use (metered) route is allowed only when you listed it for that role in `[[billing.listed]]`: the listing is
 your consent to that route being taken by itself, an unlisted one refuses the whole table when it loads, and
@@ -370,7 +370,7 @@ rent GPUs. They are not default components and spend money only when you start t
   (`test_role_refusals_create_nothing`), `tools/mux/tests/lane/test_lane_billing.py`
   (`test_an_unlisted_metered_fallback_entry_refuses_the_table_in_every_mode`,
   `test_no_marker_state_reaches_an_unlisted_metered_route`).
-- Billing settings ([billing settings](orchestration-routing.md#billing-settings)): the routing table's
+- Billing settings ([billing settings](orchestration.md#billing-settings)): the routing table's
   `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
   `routing.check_billing`, the one validator every attempted route of `lane start` passes before its login
   check, so a metered route, an effort above the cap or an ambiguous Pi route never starts without the
@@ -390,7 +390,7 @@ rent GPUs. They are not default components and spend money only when you start t
   the logged-out answers, the markers and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
   Claude lane's prose and tool output setting none (and the known residual), the holds per class,
   `lane quota mark`'s flags, a marked fallback entry skipped and a FAILED lane's wait and close on Herdr and Rex.
-- [Routing](orchestration-routing.md#provider-or-model-failure-stop-and-ask): the stop-and-ask procedure for
+- [Routing](orchestration.md#accounts-quota-and-failures): the stop-and-ask procedure for
   every failure the declared route chain does not cover.
 - The bootstrap and the test gate never log in, buy usage or run paid prompts or model inference
   ([bootstrap](bootstrap.md)); this is a property of the code, not a separate check.
@@ -542,7 +542,7 @@ applies one mutation per behavior and records the mutation, the command and the 
 request; the reviewer or the coordinator audits that record. Implementers may write their own tests. No
 implementer weakens, skips or deletes a test to make a change pass; a dispute goes to the coordinator.
 Behavioral or risky changes get one read-only reviewer of another vendor
-([cross-vendor review](orchestration-routing.md#cross-vendor-review-rule)); pure feature deletions and
+([cross-vendor review](orchestration.md#tests-and-review)); pure feature deletions and
 mechanical moves are reviewed by the coordinator. A metered or paid route is never used for a review without the
 user's decision ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)).
 

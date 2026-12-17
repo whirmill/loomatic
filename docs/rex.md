@@ -226,7 +226,7 @@ Verified across the four pinned harnesses (2026-12-05, rex 1.0.1; Pi ProgramStat
 |---|---|---|
 | Claude Code (2.1.332) | Root `state` (`blocked` with `kind` + `msg`, `working` with live tool `msg`, `done`, `idle`), child records (`id` + `title`) for background tasks, auto-generated OSC 0/2 session title | Full tooltip details natively |
 | Pi (1.9.1) | Built-in `ProgramStatusReporter` emits root-only `state` (`working`, `blocked` with dialog title, `done`, `error` with first line, `idle`, and `"Compacting context"`), `msg` only when `/name` is set, no child records; static OSC 0 title (`π - <cwd>` or `π - <name> - <cwd>`) | Pi's native reporter owns the root record (no live tool `msg`). The local `loomatic-core` package's `rex-status.ts` (`pi-packages/pi-loomatic-core/`) writes no root record; it adds only background `lane_wait` and `job_wait` waits as child records (`id=lane-...`, `id=lane-job-<name>`, `title`) via the `mux:lane-wait` events of the same package's `index.ts`. |
-| Codex (0.175.0) | Emits `state`, `app=codex`, `kind`, and `id` only — no `msg` or `title` encoder in `codex-tui` (`terminal_program_status.rs`); updates OSC 0/2 title (`thread_title`). Its folder-trust dialog, which 0.174.0 shows even under the lane's bypass flags in a checkout it does not trust, is reported `blocked` with record id `startup/trust` ([orchestration](orchestration.md#coordination-procedure-and-limits)). | Upstream Codex limitation; cannot safely emit `msg` from hooks without racing Codex's TUI and root refreshes. |
+| Codex (0.175.0) | Emits `state`, `app=codex`, `kind`, and `id` only — no `msg` or `title` encoder in `codex-tui` (`terminal_program_status.rs`); updates OSC 0/2 title (`thread_title`). Its folder-trust dialog, which 0.174.0 shows even under the lane's bypass flags in a checkout it does not trust, is reported `blocked` with record id `startup/trust` ([orchestration](orchestration.md#workspace-trust)). | Upstream Codex limitation; cannot safely emit `msg` from hooks without racing Codex's TUI and root refreshes. |
 | Antigravity (`agy` 1.5.28) | Native OSC 7501 since 1.4.0 (`AGY_CLI_OSC7501`, `AGY_CLI_OSC7501_MESSAGES`; `state`, `kind`, `msg`, `progress`, background-task tracking) and OSC 2 titles (`/title`, `/rename`) | Supported natively; `rex skill setup` does not support Antigravity hooks (context injection only). |
 
 A live run on 2026-12-05 (lane on Rex, scratch session) confirmed each reports `idle` once ready
@@ -234,7 +234,7 @@ A live run on 2026-12-05 (lane on Rex, scratch session) confirmed each reports `
 (`permission`, "trust this folder"); Codex started with the lane's bypass flags in a checkout it trusts
 showed neither startup dialog (in one it does not trust, 0.174.0 still shows its folder-trust dialog, seen
 2026-12-07). A later check (2026-12-06) confirmed Codex 0.174.0 writes root records natively (idle,
-working, done). The Rex lane backend ([lane on Rex](mux.md#lane-on-rex)) waits on root-record events
+working, done). The Rex lane backend ([lane on Rex](orchestration.md#lane-on-rex)) waits on root-record events
 (child records and child-only removals are ignored, a report older than the last look is dropped) and
 reads the screen only while nothing reports (Claude's trust dialog, a Codex startup dialog).
 
@@ -256,6 +256,6 @@ Pi's root state in Rex's tab tooltip is Pi's own report; its running waits are c
 try them). `forge-task finish` reads
 them before the Herdr machines and drive a host over its `ssh://` endpoint
 (`rex hosts add LABEL ssh://user@host`). See
-[the saved machine list](orchestration.md#the-saved-machine-list-rex-hosts-and-herdr-machines).
+[the saved machine list](mux.md#forge-task-and-the-saved-machines).
 
 Closing Rex.app leaves the server and its sessions running.
