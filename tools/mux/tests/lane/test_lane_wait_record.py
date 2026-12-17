@@ -383,7 +383,8 @@ def wrote_then_exited(engine: Engine, pane: str, path: Path) -> None:
 
 def test_a_result_written_before_the_lane_exits_outranks_gone(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     """A lane writes its result, then exits: the wait gives the result, never "gone", wherever it learns of the exit
-    (a stream down meanwhile, the pre-wait for work, the polling round)."""
+    (a stream down meanwhile, the pre-wait for work, the polling round); a polling round that ends on a dialog after
+    the result was written gives the result too (result > blocked, as the event wait judges)."""
     fake = engine.fake
 
     def waited(*how: str, setup: Any) -> None:
@@ -425,6 +426,33 @@ def test_a_result_written_before_the_lane_exits_outranks_gone(engine: Engine, mo
             return real(target, until, timeout_ms)
         monkeypatch.setattr(fake, "wait_state", wait_state)
     waited("the polling round", setup=polling)
+
+    def polling_blocked(pane: str, path: Path) -> None:  # it writes its result, then stops on a dialog
+        fake.streams = False
+
+        def wait_state(target: str, until: tuple[str, ...] | None, timeout_ms: int) -> tuple[str | None, str | None]:
+            if until == ("blocked",) and not path.exists():
+                path.write_text(RESULT)
+                fake.table[pane].agent, fake.table[pane].note = "blocked", "allow this?"
+            return real(target, until, timeout_ms)
+        monkeypatch.setattr(fake, "wait_state", wait_state)
+    waited("the polling round, then a dialog", setup=polling_blocked)
+
+
+def test_a_checkpoint_recorded_before_the_lane_exits_is_given_before_gone(engine: Engine) -> None:
+    """A lane records a checkpoint, then exits while the stream is down: the reconnecting wait gives the checkpoint
+    (checkpoint > gone, as the engine judges), and only the next wait reports the lane gone."""
+    pane = plain_lane(engine, "lane-x")
+    assert engine.run("send", "lane-x", "task", "--no-wait")[0] == 0
+
+    def meanwhile() -> None:
+        checkpoint(engine, "lane-x", "the last step")
+        engine.fake.vanish(pane)
+    engine.fake.drops, engine.fake.on_drop = 1, meanwhile
+    code, out, err = engine.run("wait", "lane-x", "--foreground", "--timeout-min", "0.05")
+    assert code == 4 and "CHECKPOINT the last step" in out, (out, err)
+    code, out, err = engine.run("wait", "lane-x", "--foreground", "--timeout-min", "0.05")
+    assert "its pane exited or was closed" in out, (out, err)
 
 
 def test_an_unnamed_bare_pane_with_no_result_file_is_judged_by_the_engine(engine: Engine) -> None:
@@ -489,3 +517,19 @@ def test_a_watch_over_machines_rearms_in_one_line_only_when_every_reporting_grou
     text, code, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
     assert code == 1 and "lane watch on box2" in text, text
     assert not [line for line in text.splitlines() if line.startswith("Re-arm:")], text
+
+
+def test_a_delivery_row_names_its_backend_harness_and_checkpoint_kind(engine: Engine) -> None:
+    """The usage log's `deliver` row carries what the canary tally groups by: the backend, the lane's harness kind
+    and, for a checkpoint, its kind."""
+    plain_lane(engine, "lane-u")
+    assert engine.run("send", "lane-u", "task", "--no-wait")[0] == 0
+    checkpoint(engine, "lane-u", "half way")
+    code, out, err = engine.run("wait", "lane-u", "--foreground", "--timeout-min", "0.02")
+    assert code == 4, (out, err)
+    log = engine.modules["usage"].path()
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    delivered = [row for row in rows if row.get("ev") == "deliver"]
+    assert [(row.get("backend"), row.get("kind"), row.get("outcome"), row.get("checkpoint_kind"))
+            for row in delivered] == [(engine.name, engine.state.read_json(
+                engine.state.state_path("lane-u", ".lane"))["kind"], "checkpoint", "summary")], delivered

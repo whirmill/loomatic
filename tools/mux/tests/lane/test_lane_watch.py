@@ -228,7 +228,8 @@ else:
         self.assertTrue(self.wait_until(lambda: armed(2)))
         self.assertIsNone(first.poll(), "another caller's watch never replaces it")
         again = watch("alice", "0.05")
-        out, err = first.communicate(timeout=15)
+        self.assertTrue(self.wait_until(lambda: first.poll() is not None, 15), "its own covering watch never replaced it")
+        out, err = first.communicate(timeout=5)
         self.assertEqual(first.returncode, 5, out + err)  # REPLACED_EXIT: its own caller's covering watch
         out, err = again.communicate(timeout=30)
         self.assertEqual(again.returncode, 0, out + err)
