@@ -634,7 +634,7 @@ class ResultAckTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}):
             snapshot = state.start_record("lane-z")
             closing.finish_close("lane-z", snapshot, snapshot["pane_id"], closed=False, released=False,
-                                 verified=False, absent=True)
+                                 absent=True)
         self.assertEqual(self.sent("lane-z")["acked"]["via"], "close")
         self.assertEqual([row["ev"] for row in lane_events(self.dir, "lane-z")], ["ack", "close"])
 
@@ -725,7 +725,7 @@ class ResultAckTests(unittest.TestCase):
             for lane in ("lane-c", "lane-v"):
                 snapshot = state.start_record(lane)
                 closing.finish_close(lane, snapshot, snapshot["pane_id"], closed=False, released=False,
-                                     verified=False, absent=True)
+                                     absent=True)
                 self.assertIsNone(acks.refusal([lane], "wait", lambda _: "", started=False), lane)
             # Fails open: an agent reusing the closed name without `start` is not held to its delivery either;
             # a new start makes the lane count again.
@@ -752,8 +752,7 @@ class ResultAckTests(unittest.TestCase):
             ledger.tell("lane-d", "result", send_time, via="wait", pid=1, line="RESULT: done", sha256="x",
                         delivered={"line": "RESULT: done", "sha256": "x", "state": "idle", "file": str(rd)})
             snapshot = state.start_record("lane-d")
-            closing.finish_close("lane-d", snapshot, snapshot["pane_id"], closed=True, released=False,
-                                 verified=False)
+            closing.finish_close("lane-d", snapshot, snapshot["pane_id"], closed=True, released=False)
             ledger.flush(True)
         marker = self.sent("lane-d")
         self.assertEqual(marker["delivered"]["file"], str(rd))
