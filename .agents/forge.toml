@@ -221,7 +221,7 @@ merged = "Done"
 
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of
 # each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
-# no package effect: no dependency install, pinned CPython or npm ci, each named with the explicit install command
+# no package effect: no package list, pinned CPython or npm ci, each named with the explicit install command
 # that runs it; #171, 8.1; antigen is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
 # (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9).
 [post_merge]
@@ -233,7 +233,7 @@ timeout = 900
 # it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
 # packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
 # installer/manifest.toml stays: each component's `packages` names the list entries it installs (a change there changes
-# what an explicit install installs), and antigen's dependency table is there until stage 8f.
+# what an explicit install installs).
 [post_merge.packages]
 paths = [
     "installer/Brewfile",

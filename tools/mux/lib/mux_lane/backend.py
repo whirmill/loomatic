@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import mux_shared
@@ -80,6 +80,12 @@ def pane_backend(pane_id: object) -> str:
     return "rex" if isinstance(pane_id, str) and pane_id.startswith("block:") else "herdr"
 
 
+def pane_ids(rows: Iterable[object]) -> set[str]:
+    """The pane IDs of a provider's panes() rows: a malformed row (not a dict, no non-empty string `pane_id`) has
+    none, so it never matches a record without one."""
+    return {pane for row in rows if isinstance(row, dict) and isinstance(pane := row.get("pane_id"), str) and pane}
+
+
 class LocalPanes:
     """This machine's panes per multiplexer, each asked at most once: the live pane IDs and the caller's own
     pane there (None when that multiplexer cannot be asked, or the caller has no pane on it).
@@ -97,7 +103,7 @@ class LocalPanes:
     def live(self, name: str) -> set[str] | None:
         if name not in self._live:
             try:
-                self._live[name] = {item["pane_id"] for item in named(name).panes()}
+                self._live[name] = pane_ids(named(name).panes())
             except LaneError:
                 self._live[name] = None
         return self._live[name]

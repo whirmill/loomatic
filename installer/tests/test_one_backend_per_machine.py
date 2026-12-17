@@ -70,7 +70,6 @@ class Home(unittest.TestCase):
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, clean_env(self.home), clear=True))
-            stack.enter_context(patch.object(BootstrapApp, "install_dependency", autospec=True))
             stack.enter_context(patch.object(BootstrapApp, "sync_component", autospec=True,
                                              side_effect=lambda _self, name: synced.append(name)))
             stack.enter_context(patch("bootstrap_app.selection.detect_platform",
@@ -196,12 +195,12 @@ class InteractiveChoiceTests(Home):
         offers: list[dict[str, Any]] = []
 
         class Recorder(BootstrapTUI):
-            def run(self) -> tuple[list[str], list[str]]:
+            def run(self) -> list[str]:
                 offers.append({"offer": self.offer_mux_backend})
                 while self.offer_mux_backend and self.mux_backend != choice:
                     self.cycle_mux_backend()
-                return ([item["name"] for item in self.items
-                         if item["section"] == "component" and item["name"] in self.selected], [])
+                return [item["name"] for item in self.items
+                        if item["section"] == "component" and item["name"] in self.selected]
 
         return Recorder, offers
 
@@ -233,7 +232,7 @@ class InteractiveChoiceTests(Home):
         items = [{"name": name, "display_name": name, "section": "component", "group": "shell", "description": "",
                   "consequences": [], "targets": [], "backup_targets": [], "status": "", "strategy": "sync",
                   "meta": [], "managed_sections": []} for name in ("herdr", "mux", "rex")]
-        tui = BootstrapTUI(items=items, component_defaults=["mux"], dependency_defaults=[],
+        tui = BootstrapTUI(items=items, component_defaults=["mux"],
                            context={"os": "linux", "package_manager": "apt"}, offer_mux_backend=True)
         tui.index = index
         pending = [ord(key) for key in keys] + [10]
@@ -254,10 +253,10 @@ class InteractiveChoiceTests(Home):
         return tui
 
     def test_a_reset_key_that_drops_the_chosen_backend_drops_the_choice(self) -> None:
-        # m chose rex (selecting it); d/r, c, t or n then reset the selection without it: Enter must not write a
-        # backend the install does not bring.
+        # m chose rex (selecting it); d/r or n then reset the selection without it: Enter must not write a backend the
+        # install does not bring.
         self.assertEqual((self.press("m").mux_backend, sorted(self.press("m").selected)), ("rex", ["mux", "rex"]))
-        for key in "drctn":
+        for key in "drn":
             with self.subTest(key=key):
                 tui = self.press("m" + key)
                 self.assertNotIn("rex", tui.selected)

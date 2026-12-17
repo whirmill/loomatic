@@ -6,7 +6,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -18,7 +17,7 @@ import bootstrap_sync
 import codex_source_inventory
 import bootstrap
 import unittest
-from bootstrap import BootstrapApp, BootstrapError
+from bootstrap import BootstrapApp
 
 
 def argparse_accepts_separator_before_subcommand() -> bool:
@@ -164,8 +163,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             report = json.loads(result.stdout)
             ensure(report["target_state"] == "not_inspected" and report["home"] == str(linked_home),
                    "preview inspected or resolved HOME")
-            ensure(report["selection"] == {"components": "explicit", "dependencies": "explicit"},
-                   "flag or environment selection was lost")
+            ensure(report["selection"] == {"components": "explicit"}, "flag or environment selection was lost")
             components = report["components"]
             # kubernetes-azure: the component carrying the retired dependency name; agent-shell: the one the harnesses
             # imply.
@@ -181,10 +179,6 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure([item["path"] for item in components["harlequin"]["destinations"]] == [str(linked_home / harlequin)],
                    "preview did not filter sync roots for the platform")
             ensure(components["nvim"]["destinations"][0]["delete"], "preview omitted the declared deletion policy")
-            dependencies = report["dependencies"]
-            # No manifest dependency is left (#171: antigen, the last, became a manual step in 8f); a selected one and
-            # its prerequisites: test_preview_lists_prerequisites_apart, on a fixture.
-            ensure(dependencies == {}, f"preview listed dependencies the manifest no longer has: {dependencies}")
             # Claude Code's and Pi's CLIs and Worktrunk come from the package lists (#171): the preview names their
             # mise.toml keys (Pi's with the node it runs on).
             ensure(components["claude"]["packages"].get("mise") == ["aqua:anthropics/claude-code",
@@ -209,14 +203,11 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 report = json.loads(output.getvalue())
                 manifest = bootstrap.load_manifest(Path(bootstrap.__file__).resolve().parents[3] / "installer/manifest.toml")
                 defaults = manifest["defaults"]
-                ensure(report["selection"] == {"components": "platform_default", "dependencies": "platform_default"},
-                       "default selection not identified")
+                ensure(report["selection"] == {"components": "platform_default"}, "default selection not identified")
                 # The defaults, and the agent-shell component their harnesses imply.
                 ensure(report["home"] == str(home) and
                        set(report["components"]) == {*defaults["components"][report["platform"]], "agent-shell"},
                        "preview did not select manifest defaults")
-                ensure({name for name, config in report["dependencies"].items() if config["selected"]} ==
-                       set(defaults["dependencies"][report["platform"]]), "preview did not select platform dependencies")
                 output.seek(0)
                 output.truncate()
                 with patch.dict(os.environ, {}, clear=True), patch.object(
@@ -225,24 +216,8 @@ exec(code, {'__name__': '__main__', '__file__': script})
                     ensure(bootstrap.main(["preview", "--home", str(home), "--packages", "none", "--dependencies", "none"]) == 0,
                            "empty preview with explicit HOME failed")
             text = output.getvalue()
-            ensure(text.count("(none)") == 2 and "not a diff" in text, "text preview omitted empty selections or caveats")
+            ensure(text.count("(none)") == 1 and "not a diff" in text, "text preview omitted empty selections or caveats")
             ensure(not home.exists(), "preview created a missing HOME")
-
-    def test_preview_lists_prerequisites_apart(self) -> None:
-        # Moved from test_preview_cli_never_consults_the_target_or_executes_install_code onto a fixture when the
-        # manifest's last prerequisite (worktrunk's git) moved to the package lists (#171): a selected dependency and
-        # the prerequisite it requires, which preview lists without selecting it.
-        from bootstrap_preview import build_preview
-
-        manifest = {"components": {}, "dependencies": {"tool": {"requires": ["prerequisite"]}, "prerequisite": {},
-                                                       "unrelated": {}}}
-        with tempfile.TemporaryDirectory() as raw:
-            dependencies = build_preview(manifest, Path(raw) / "home", components_raw="none",
-                                         dependencies_raw="tool")["dependencies"]
-        ensure(dependencies["tool"]["selected"], "preview did not select the named dependency")
-        ensure(not dependencies["prerequisite"]["selected"] and dependencies["tool"]["requires"] == ["prerequisite"],
-               "preview did not distinguish selected dependencies from prerequisites")
-        ensure({"tool", "prerequisite"} == dependencies.keys(), "preview omitted a prerequisite or listed another")
 
     def test_preview_selects_the_components_carrying_retired_dependency_names(self) -> None:
         # [retired.dependencies]: a former dependency (kubectl) or alias (full, whose last members git and zsh moved
@@ -250,13 +225,13 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # The carriers and their kinds: full also named herdr, now the herdr component's, its editor toolchain and curl
         # moved to the nvim component, git and zsh to theirs, all sync ones, its agent toolbelt to the agent-shell
         # component and playwright-cli to browser-debug. A former npm CLI (pi-coding-agent) selects its harness component.
-        cases = {"kubectl": ({"kubernetes-azure": "dependencies"}, set()),
-                 "full": ({"agent-shell": "dependencies", "browser-debug": "dependencies", "git": "sync", "herdr": "sync",
-                           "nvim": "sync", "toolkit": "dependencies", "zsh": "sync"}, set()),
-                 "playwright-cli": ({"browser-debug": "dependencies"}, set())}
+        cases = {"kubectl": {"kubernetes-azure": "dependencies"},
+                 "full": {"agent-shell": "dependencies", "browser-debug": "dependencies", "git": "sync", "herdr": "sync",
+                          "nvim": "sync", "toolkit": "dependencies", "zsh": "sync"},
+                 "playwright-cli": {"browser-debug": "dependencies"}}
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
-            for name, (carriers, members) in cases.items():
+            for name, carriers in cases.items():
                 for output_format in ("json", "text"):
                     with self.subTest(name=name, format=output_format):
                         output, errors = io.StringIO(), io.StringIO()
@@ -272,14 +247,10 @@ exec(code, {'__name__': '__main__', '__file__': script})
                         if output_format == "json":
                             report = json.loads(output.getvalue())
                             self.assertEqual(list(report["components"]), list(carriers))
-                            self.assertEqual({dep for dep, config in report["dependencies"].items()
-                                              if config["selected"]}, members)
                         else:
                             text = output.getvalue()
                             for carrier, kind in carriers.items():
                                 self.assertIn(f"\n  {carrier} [{kind}]: ", text)
-                            for member in members:
-                                self.assertRegex(text, rf"\n  {re.escape(member)}( = [^ ]+| >= [^ ]+)? \(selected")
             self.assertFalse(home.exists(), "preview created a missing HOME")
 
     def test_directory_plan_inventories_each_root_once(self) -> None:
@@ -454,39 +425,6 @@ exec(code, {'__name__': '__main__', '__file__': script})
                 app.sync_file(source, target, backup=False)
             ensure(target.read_text(encoding="utf-8") == "managed\n", "single-file sync failed")
 
-    def test_dependency_probe_is_cached_until_an_installer_invalidates_it(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            app = BootstrapApp(repo_root=root / "repo", home=root / "home", manifest={}, dry_run=False)
-            checks = 0
-
-            # The presence probe resolves the command (the version check it also ran retired with the pinned
-            # dependencies, #171): counted here.
-            def checked(_command: str) -> str:
-                nonlocal checks
-                checks += 1
-                return "/test/tool"
-
-            app.resolved_dependency_command = checked  # type: ignore[method-assign]
-            with patch("shutil.which", return_value="/test/tool"):
-                config = {"detect_commands": ["tool"]}
-                ensure(app.is_dependency_present("tool", config), "dependency should be detected")
-                ensure(app.is_dependency_present("tool", config), "cached dependency should remain detected")
-                app.invalidate_dependency_probe("tool")
-                ensure(app.is_dependency_present("tool", config), "dependency should be re-probed after invalidation")
-            ensure(checks == 2, f"dependency verification ran {checks} times instead of once per cache epoch")
-
-    def test_dependency_cycle_is_rejected_before_any_installer_runs(self) -> None:
-        manifest = {"dependencies": {"one": {"requires": ["two"]}, "two": {"requires": ["one"]}}}
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=False)
-        app.is_dependency_present = lambda *_args: False  # type: ignore[method-assign]
-        try:
-            app.install_dependency("one")
-        except BootstrapError as error:
-            ensure("cycle" in str(error).lower(), "dependency cycle error was not explicit")
-        else:
-            raise AssertionError("dependency cycle was accepted")
-
     def test_codex_source_selection_is_cached_per_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -520,8 +458,8 @@ exec(code, {'__name__': '__main__', '__file__': script})
         # the change (the record still names it) prints the command that removes it, running nothing (Loomatic's
         # own ElixirLS release is removed by hand: docs/cleanup.md).
         repo = Path(__file__).resolve().parents[2]
+        # The manifest has no dependency table any more (validate_manifest refuses one, #239).
         manifest = bootstrap.load_manifest(repo / "installer/manifest.toml")
-        ensure(not {"elixir", "lsp-elixir"} & set(manifest["dependencies"]), "Elixir is still a dependency")
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             home, prefix = root / "home", root / "homebrew"
@@ -557,7 +495,7 @@ exec(code, {'__name__': '__main__', '__file__': script})
             ensure(notices(["yay", "pacman"]) == ["yay -Rs elixir-ls elixir", mason], f"yay: {notices(['yay'])}")
             # Once the record no longer names Elixir, nothing more is printed.
             with contextlib.redirect_stdout(io.StringIO()):
-                app.write_install_record(components=["nvim"], dependencies=["git"])
+                app.write_install_record(components=["nvim"])
             ensure("elixir" not in record.read_text(), "the install record kept Elixir")
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped Elixir")
 

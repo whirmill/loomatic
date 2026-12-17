@@ -178,10 +178,6 @@ The first match wins:
    only when asked, and its default selection installs that backend's component only
    ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.
 
-The same file holds the modes of gated guards, `[guards] <key> = "off" | "warn" | "enforce"` (default `warn`;
-`MUX_GUARD_<KEY>` overrides it for one call), for example `lane_admission`
-([orchestration](orchestration.md#who-drives-a-lane)).
-
 Nothing else: there is no built-in default backend, and
 a machine installs only the backend it chose (the other is opt-in). With no choice (outside a session, no `MUX_BACKEND`, no config):
 
@@ -876,16 +872,12 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   pane is judged on its own multiplexer by its ID (`block:…` is Rex): `status` marks a lane whose coordinator
   is gone as orphaned, from either launcher; who started a lane never blocks another pane
   ([orchestration](orchestration.md#who-drives-a-lane)). One writer per
-  worktree and the lane budget count the live lanes of both (lanes forwarded here included), and the budget their
-  live coordinators too ([lane start admission](orchestration.md#heavy-commands-and-machine-load)).
+  worktree and the lane cap count the live lanes of both (lanes forwarded here included), listed through the provider
+  interface; the cap counts no coordinator ([lane start cap](orchestration.md#heavy-commands-and-machine-load)).
 - **Sub-coordinators.** A coordinator lane (`lane start --role coordinator`, from a root) is engine-level: its
   role (its own record's, a plain role check), its depth and scope (its lanes' `coordinator` pinned
   to its own pane), the status tree and `close --cascade` work the same on Rex and Herdr, locally and with `--machine` (a forwarded start carries
   the parent, its machine and depth; the child's record there names them); [orchestration](orchestration.md#sub-coordinators-coordinator-lanes).
-- **Gated guards.** A new restriction is gated by `guards.guard_mode(key)` (`tools/mux/lib/mux_lane/guards.py`):
-  `MUX_GUARD_<KEY>` for one call, else `[guards] <key>` in this machine's `mux/config.toml`, else `warn`; an invalid
-  value reads as `warn`. The same on both backends; `lane_admission` uses it
-  ([orchestration](orchestration.md#who-drives-a-lane)).
 - **Close.** `rex block close`, checked gone; the record is released with its generation as on Herdr.
 - **Notices.** Rex has no notification call: what Herdr shows as a notification (a checkpoint, a refused
   async wait, a Codex thread a wait could not wake) is an OSC 9 notification on the caller's terminal, and a

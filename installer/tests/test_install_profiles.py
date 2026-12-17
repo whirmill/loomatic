@@ -122,7 +122,7 @@ class AccessOnlyProfileTests(InstallerHome):
         record = self.record()
         self.assertEqual(record["profile"], "access-only")
         self.assertEqual(record["components"], ["bash-login", "zsh"])
-        self.assertEqual(record["dependencies"], [])
+        self.assertNotIn("dependencies", record)  # the record keeps no dependencies (#239)
         self.assertIn("[bootstrap] Profile access-only: no package step runs", done.stdout)
         self.assertNotIn("chsh", done.stdout)
         self.assertIn("Log in again: ~/.bash_profile starts zsh for interactive login shells", done.stdout)
@@ -153,30 +153,34 @@ class AccessOnlyProfileTests(InstallerHome):
                                                      "zsh"]}))
         done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
-        # bash-login, recorded before, is one of the profile's: it stays recorded beside the zsh this run synced.
-        self.assertEqual((self.record()["profile"], self.record()["components"], self.record()["dependencies"]),
-                         ("access-only", ["bash-login", "zsh"], []))
+        # bash-login, recorded before, is one of the profile's: it stays recorded beside the zsh this run synced; the
+        # record keeps no dependencies (the dependency engine retired, #239).
+        self.assertEqual((self.record()["profile"], self.record()["components"], "dependencies" in self.record()),
+                         ("access-only", ["bash-login", "zsh"], False))
         again = self.install("--yes", "--skip-dependency-install")
         self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
         self.assertEqual(self.record()["components"], ["bash-login", "zsh"])
 
     def test_a_stale_access_only_record_is_rewritten_then_left_alone(self) -> None:
         # umbrel's state (#239): the record already names access-only and this checkout, with a former full
-        # install's components and dependencies beside it. The next install rewrites it to what the profile syncs;
-        # the one after leaves it byte-identical.
+        # install's components beside it (and its dependencies, from before the dependency engine retired, or none,
+        # once a sync migrated them away). The next install rewrites it to what the profile syncs; the one after
+        # leaves it byte-identical.
         record = self.home / RECORD
         record.parent.mkdir(parents=True)
-        record.write_text(json.dumps({"format": 1, "profile": "access-only", "repo": str(ROOT), "time": "earlier",
-                                      "dependencies": ["git"],
-                                      "components": ["agent-shell", "bash-login", "herdr", "mux", "pi", "rex",
-                                                     "zsh"]}))
-        done = self.install("--yes")
-        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
-        self.assertEqual((self.record()["components"], self.record()["dependencies"]), (["bash-login", "zsh"], []))
-        written = record.read_bytes()
-        again = self.install("--yes")
-        self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
-        self.assertEqual(record.read_bytes(), written)
+        stale = {"format": 1, "profile": "access-only", "repo": str(ROOT), "time": "earlier",
+                 "components": ["agent-shell", "bash-login", "herdr", "mux", "pi", "rex", "zsh"]}
+        for seeded in (stale, {**stale, "dependencies": ["git"]}):
+            with self.subTest(dependencies="dependencies" in seeded):
+                record.write_text(json.dumps(seeded))
+                done = self.install("--yes")
+                self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+                self.assertEqual((self.record()["components"], "dependencies" in self.record()),
+                                 (["bash-login", "zsh"], False))
+                written = record.read_bytes()
+                again = self.install("--yes")
+                self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
+                self.assertEqual(record.read_bytes(), written)
 
     def test_a_pre_existing_bash_profile_is_kept_in_the_run_backup_and_restores_from_it(self) -> None:
         # The machine's own ~/.bash_profile (its login lines) is never lost: the install replaces it with the managed
@@ -223,7 +227,6 @@ class AccessOnlyProfileTests(InstallerHome):
         overlay.mkdir()
         for args, message in ((("--components", "zsh,git"), "syncs only zsh, bash-login, not git"),
                               (("--dependencies", "git"), "--dependencies is not available"),
-                              (("--deps-only",), "--deps-only is not available"),
                               (("--mux-backend", "rex"), "--mux-backend is not available"),
                               (("--components", "zsh", "--pin-selection"), "--pin-selection is not available"),
                               (("--overlay", str(overlay)), "--overlay is not available")):
@@ -251,15 +254,6 @@ class AccessOnlyProfileTests(InstallerHome):
         self.assertTrue((self.home / ".zshrc").is_file())
         self.assertFalse((self.home / ".bash_profile").exists())
         self.assertEqual(self.record()["profile"], "access-only")
-
-    def test_dependency_install_is_refused_on_an_access_only_home(self) -> None:
-        self.assertEqual(self.install("--yes", "--profile", "access-only").returncode, 0)
-        env = {"HOME": str(self.home), "PATH": self.path, "PYTHONDONTWRITEBYTECODE": "1", **NO_NETWORK}
-        done = subprocess.run([sys.executable, str(SYNC), "deps", "install", "--yes", "--dependencies", "git"], cwd=ROOT,
-                              env=env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("the access-only profile installs no dependency", done.stderr)
-        self.assertEqual(self.package_calls(), "")
 
 
 class ProfileFileTests(unittest.TestCase):
@@ -380,7 +374,6 @@ class AntigenManualStepTests(InstallerHome):
                       antigen_command("linux"))
         self.assertIn(f'echo "{ANTIGEN_SHA256}  $HOME/.antigen/antigen.zsh.new" | sha256sum -c - && ',
                       antigen_command("linux"))
-        self.assertNotIn("antigen", MANIFEST["dependencies"])
         self.assertEqual(MANIFEST["retired"]["dependencies"]["antigen"], [])
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""What is installed: doctor, dependency detection and shims."""
+"""What is installed: doctor, command lookup and shims."""
 from __future__ import annotations
 
 import os
@@ -12,7 +12,7 @@ from bootstrap_manifest import validate_manifest
 from harness_config import hook_python_problem
 from render_codex_config import billing_notes as codex_billing_notes
 
-from .core import CUSTOM_KINDS, expand_user_path
+from .core import CUSTOM_KINDS
 
 
 class ProbesMixin:
@@ -20,18 +20,15 @@ class ProbesMixin:
         self,
         *,
         components: Iterable[str] | None = None,
-        dependencies: Iterable[str] | None = None,
         probe_installers: bool = True,
     ) -> dict[str, Any]:
         issues: list[str] = []
         selected_components = set(self.components if components is None else components)
-        selected_dependencies = set(self.dependencies if dependencies is None else dependencies)
         checks: dict[str, Any] = {
             "python": sys.version.split()[0],
             "platform": self.platform.key,
             "available_installers": self.platform.available_installers() if probe_installers else [],
             "components": {},
-            "dependencies": {},
             "supply_chain": {"ok": True, "issues": []},
         }
         manifest_issues = validate_manifest(self.manifest)
@@ -72,14 +69,6 @@ class ProbesMixin:
             if not component_checks["ok"]:
                 issues.extend(component_checks["missing"])
 
-        for name, config in self.dependencies.items():
-            if name not in selected_dependencies:
-                continue
-            checks["dependencies"][name] = {
-                "detected": self.is_dependency_present(name, config),
-                "installable": bool(config.get("installers")),
-            }
-
         checks["billing"] = self.billing_report(selected_components)
         checks["issues"] = issues
         checks["ok"] = not issues
@@ -102,22 +91,8 @@ class ProbesMixin:
                 continue
         return notes
 
-    def is_dependency_present(self, name: str, config: dict[str, Any]) -> bool:
-        cached = self._dependency_probe_cache.get(name)
-        if cached is not None:
-            return cached
-        present = any(self.resolved_dependency_command(command) for command in config.get("detect_commands", []))
-        if not present:
-            present = any(expand_user_path(path_str, self.home).exists() for path_str in config.get("detect_paths", []))
-        self._dependency_probe_cache[name] = present
-        return present
-
-    def invalidate_dependency_probe(self, name: str) -> None:
-        """Forget a presence probe after an installer may have changed it."""
-        self._dependency_probe_cache.pop(name, None)
-
-    def resolved_dependency_command(self, command: str) -> str | None:
-        """The executable the presence probe checks: ~/.local/bin first, as on PATH."""
+    def resolved_command(self, command: str) -> str | None:
+        """The executable command runs as: ~/.local/bin first, as on PATH."""
         local_command = self.home / ".local/bin" / command
         return str(local_command) if local_command.is_file() else shutil.which(command)
 

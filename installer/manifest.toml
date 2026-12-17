@@ -7,22 +7,11 @@ darwin = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory",
 linux = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "orchestration", "git"]
 default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "orchestration", "git"]
 
-# None: every former default dependency comes from the package lists with a default component (#171): git and zsh with
-# the git and zsh components, Worktrunk with the worktrunk component and every harness, the Herdr TUI and Rex (the
-# macOS cask, the Linux server) with the herdr and rex components (the machine's backend). Antigen comes with the zsh
-# component.
-[defaults.dependencies]
-darwin = []
-linux = []
-default = []
-
-# None left: base and full named only git and zsh at the end, now the git and zsh components'. The retired names below
-# map both to every component that carries what they named.
-[aliases.dependencies]
-
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
-# manual step, docs/bootstrap.md "Package sources"). A --dependencies or overlay [selection] dependencies entry naming
-# one still works, with a deprecation line; any other unknown name fails closed. One line per key, kept sorted.
+# manual step, docs/bootstrap.md "Package sources"). The dependency engine is retired (#239): a --dependencies or
+# overlay [selection] dependencies entry may name only these, with a deprecation line; any other name fails closed.
+# Every former default dependency comes from the package lists with a default component, and antigen is a manual
+# prerequisite the zsh component checks. One line per key, kept sorted.
 # nvm maps to pi, the component that needed it most: no component is Node alone (mise's node comes with pi, nvim,
 # lsp-extra and browser-debug), so a selection naming nvm without pi (`--components zsh,git --dependencies nvm`) gets
 # the whole pi harness, which its deprecation line names; full and base bring Node through nvim instead.
@@ -969,9 +958,3 @@ source = "dotfiles/ssh/.ssh/config"
 target = "~/.ssh/config"
 type = "file"
 backup = true
-
-
-# None left (#171): git, zsh, the rex-app cask and Worktrunk moved to the package lists with their components (8a/8d),
-# antigen became a manual step (8f). A dependency may only be detected (detect_commands, detect_paths), never installed:
-# validate_manifest refuses an installers table. Former names live in [retired.dependencies].
-[dependencies]

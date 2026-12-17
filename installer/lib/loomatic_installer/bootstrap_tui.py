@@ -39,14 +39,12 @@ class BootstrapTUI:
         *,
         items: list[dict[str, Any]],
         component_defaults: list[str],
-        dependency_defaults: list[str],
         context: dict[str, str],
         offer_mux_backend: bool = False,
     ) -> None:
         self.items = items
         self.component_defaults = set(component_defaults)
-        self.dependency_defaults = set(dependency_defaults)
-        self.selected = set(component_defaults) | set(dependency_defaults)
+        self.selected = set(component_defaults)
         self.context = context
         self.index = 0
         self.applied = False
@@ -56,16 +54,13 @@ class BootstrapTUI:
         self.mux_backend: str | None = None
         self._backend_selected_by_choice: str | None = None  # the backend component the choice put in the selection
 
-    def run(self) -> tuple[list[str], list[str]]:
+    def run(self) -> list[str]:
         curses.wrapper(self._run)
         if not self.applied:
             raise SelectionAborted("Bootstrap selection aborted")
-        return (
-            [item["name"] for item in self.items if item["section"] == "component" and item["name"] in self.selected],
-            [item["name"] for item in self.items if item["section"] == "dependency" and item["name"] in self.selected],
-        )
+        return [item["name"] for item in self.items if item["name"] in self.selected]
 
-    def _run(self, stdscr) -> tuple[list[str], list[str]]:
+    def _run(self, stdscr) -> None:
         curses.curs_set(0)
         stdscr.keypad(True)
         self._init_colors()
@@ -118,18 +113,14 @@ class BootstrapTUI:
         return fallback
 
     def select_key(self, key: int) -> None:
-        """The selection keys: a all, n none, d/r defaults, c components, t tools, m the mux backend, Space the current
-        item. A change that drops the chosen backend's component drops the choice too (reconcile_mux_backend)."""
+        """The selection keys: a all, n none, d/r defaults, m the mux backend, Space the current item. A change that
+        drops the chosen backend's component drops the choice too (reconcile_mux_backend)."""
         if key in (ord("a"), ord("A")):
             self.selected = {item["name"] for item in self.items}
         elif key in (ord("n"), ord("N")):
             self.selected.clear()
         elif key in (ord("d"), ord("D"), ord("r"), ord("R")):
-            self.selected = set(self.component_defaults) | set(self.dependency_defaults)
-        elif key in (ord("c"), ord("C")):
             self.selected = set(self.component_defaults)
-        elif key in (ord("t"), ord("T")):
-            self.selected = set(self.dependency_defaults)
         elif key in (ord("m"), ord("M")):
             self.cycle_mux_backend()
             return
@@ -183,11 +174,7 @@ class BootstrapTUI:
         banner = f" LOOMATIC CONTROL CENTER  [{self.context['os']} / {self.context['package_manager'] or 'manual'}] "
         stdscr.addnstr(0, 0, banner.ljust(width - 1), width - 1, self._attr(self.COLOR_BANNER, curses.A_REVERSE | curses.A_BOLD))
 
-        summary = (
-            f"components {self._count_selected('component')}/{self._count_total('component')}  "
-            f"tools {self._count_selected('dependency')}/{self._count_total('dependency')}  "
-            f"ready {self._count_ready_dependencies()}"
-        )
+        summary = f"components {self._count_selected('component')}/{self._count_total('component')}"
         if self.mux_backend_lines():
             summary += f"  mux backend {self.mux_backend or 'not set'} (m)"
         stdscr.addnstr(1, 0, summary.ljust(width - 1), width - 1, self._attr(self.COLOR_MUTED, curses.A_DIM))
@@ -202,7 +189,7 @@ class BootstrapTUI:
         self._draw_details(stdscr, 3, split + 1, detail_height - 2, width - split - 2)
         self._draw_plan(stdscr, 3 + detail_height, split + 1, height - 6 - detail_height, width - split - 2)
 
-        footer = "j/k move  PgUp/PgDn page  Space toggle  d/r defaults  c config-only  t tools-only  a all  n none  Enter apply  q cancel"
+        footer = "j/k move  PgUp/PgDn page  Space toggle  d/r defaults  a all  n none  Enter apply  q cancel"
         if self.offer_mux_backend:
             footer = footer.replace("  Enter apply", "  m mux backend  Enter apply")
         stdscr.addnstr(height - 1, 0, footer.ljust(width - 1), width - 1, self._attr(self.COLOR_BANNER, curses.A_REVERSE))
@@ -286,30 +273,23 @@ class BootstrapTUI:
     def _draw_plan(self, stdscr, y: int, x: int, height: int, width: int) -> None:
         current = self.items[self.index]
         component_names = [item["name"] for item in self.items if item["section"] == "component" and item["name"] in self.selected]
-        dependency_names = [item["name"] for item in self.items if item["section"] == "dependency" and item["name"] in self.selected]
         lines = [
             f"Current focus: {current['display_name']}",
             f"Selected components: {', '.join(component_names) if component_names else 'none'}",
-            f"Selected tools: {', '.join(dependency_names) if dependency_names else 'none'}",
             "",
             "Impact snapshot:",
             f"- managed Codex sections: {', '.join(sorted(self._selected_codex_sections())) or 'none'}",
-            f"- dependency installs queued: {self._count_missing_selected_dependencies()}",
-            f"- ready tools already detected: {self._count_ready_dependencies()}",
             f"- backup targets in scope: {self._count_backup_targets()}",
             "",
             "Operator note:",
             "- Enter applies exactly this plan.",
             "- d restores the recommended workstation profile.",
-            "- c or t isolate either configs or toolchain.",
         ]
         # Right after the selection: a short Plan panel (88x24) still shows the choice.
         extra = [part for text in self.mux_backend_lines()[1:] for part in textwrap.wrap(text, width=max(10, width - 1))]
-        lines[3:3] = extra
+        lines[2:2] = extra
         for offset, line in enumerate(lines[:height], start=0):
-            attr = curses.A_BOLD if offset in {0, 4 + len(extra), 8 + len(extra)} else curses.A_NORMAL
-            if "queued" in line:
-                attr |= self._attr(self.COLOR_WARNING)
+            attr = curses.A_BOLD if offset in {0, 3 + len(extra), 7 + len(extra)} else curses.A_NORMAL
             stdscr.addnstr(y + offset, x, line.ljust(width), width, attr)
 
     def _count_selected(self, section: str) -> int:
@@ -317,16 +297,6 @@ class BootstrapTUI:
 
     def _count_total(self, section: str) -> int:
         return sum(1 for item in self.items if item["section"] == section)
-
-    def _count_ready_dependencies(self) -> int:
-        return sum(1 for item in self.items if item["section"] == "dependency" and item["status"] == "ready")
-
-    def _count_missing_selected_dependencies(self) -> int:
-        return sum(
-            1
-            for item in self.items
-            if item["section"] == "dependency" and item["name"] in self.selected and item["status"] != "ready"
-        )
 
     def _count_backup_targets(self) -> int:
         return sum(

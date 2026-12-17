@@ -61,8 +61,7 @@ class SkillSelectionTests(unittest.TestCase):
                                                                     "mise": ["node", "npm:@playwright/cli"]}}[name])
             self.assertEqual(config["adopts_dependencies"], [name if name == "semgrep" else "playwright-cli"])
             self.assertEqual(MANIFEST["retired"]["dependencies"][config["adopts_dependencies"][0]], [name])
-        for platform, names in MANIFEST["defaults"]["dependencies"].items():
-            self.assertNotIn("playwright-cli", names, platform)
+        self.assertNotIn("dependencies", MANIFEST["defaults"])  # no default dependency is left (#239)
         self.assertIn("browser-debug", MANIFEST["retired"]["dependencies"]["full"])
 
     def test_no_shared_text_names_an_optional_tool_conditionally(self) -> None:
@@ -84,7 +83,6 @@ class SkillSelectionTests(unittest.TestCase):
                             adopts)
         manifest = json.loads(json.dumps(MANIFEST))
         manifest["components"]["zsh"]["adopts_dependencies"] = ["antigen"]  # a default component adopts nothing
-        manifest["components"]["zsh"]["dependencies"] = ["antigen"]
         self.assertTrue(any("zsh.adopts_dependencies" in issue for issue in validate_manifest(manifest)))
 
     def test_a_record_with_the_dependency_has_the_component_everywhere(self) -> None:
@@ -121,10 +119,9 @@ class SkillSelectionTests(unittest.TestCase):
             home = Path(raw) / "home"
             record(home, components=list(HARNESSES), dependencies=["playwright-cli", "semgrep"])
             self.assertTrue({"browser-debug", "semgrep"} <= set(self.app(home).installed_opt_in_components()))
-            # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed like the dependencies,
-            # and so are the package-list steps (the harness CLIs' mise install).
-            with patch.object(BootstrapApp, "install_dependency"), patch.object(BootstrapApp, "install_pi_extensions"), \
-                    patch.object(BootstrapApp, "install_package_lists"):
+            # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed, and so
+            # are the package-list steps (the harness CLIs' mise install).
+            with patch.object(BootstrapApp, "install_pi_extensions"), patch.object(BootstrapApp, "install_package_lists"):
                 self.install(home, [*HARNESSES, "browser-debug", "semgrep"], skip=False)
             for harness, directory in SKILL_DIRS.items():
                 for name in ("browser-debug", "semgrep"):

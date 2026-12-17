@@ -360,7 +360,9 @@ class LaneProvider(Provider, Protocol):
     code at the end of its message where it has one ("... failed (pane_not_found)").
 
     - identity: own_pane (the caller's pane: {pane_id, tab_id, workspace_id, label}, or the error saying to pass
-      --workspace), panes (the live panes as {pane_id, label} rows; `local`: this machine's server, not the lane's).
+      --workspace), panes (the live panes as {pane_id, label} rows; `local`: this machine's server, not the lane's;
+      `timeout`: one bound, in seconds, for every multiplexer call of the listing together, past which it is the
+      `unresponsive` error).
     - agents: look ((pane, state, error, note) of the lane's agent now: note is a harness error or a dialog's text
       where the provider knows it; error "agent_not_found" once it is gone), restore_identity (give a restarted
       harness its lane name back: `restores_identity` says whether the provider names agents at all), agent_name (the
@@ -385,7 +387,7 @@ class LaneProvider(Provider, Protocol):
     # identity
     def own_pane(self) -> dict: ...
 
-    def panes(self) -> list[dict]: ...
+    def panes(self, timeout: float | None = None) -> list[dict]: ...
 
     # agents
     def look(self, lane: str, *, restore: bool = True,
