@@ -262,8 +262,9 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 - Without a free slot it waits up to `--wait-min` minutes (default 30; 0 tries once, without a marker), trying the
   slots every 2 s, then names the holders and exits 75 without running the command. Waiters are not queued: a freed
   slot goes to the first live command that tries it, a waiter or a new one. A waiter records itself in
-  `waiting/<pid>.json` (for `status` and the queued notice) and removes it when it gets a slot or gives up; the next
-  command that waits removes the markers of dead ones.
+  `waiting/<pid>.json` (for `status` and the queued notice) and removes it when it gets a slot or gives up, or when
+  TERM, HUP or Ctrl-C end its wait (it then dies of that signal); the next `lane-heavy` run removes the markers of dead
+  ones (SIGKILL).
 - Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose record names the Herdr pane or Rex block)
   and project (the Git repository holding the current directory, the main repository for a worktree).
 - `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters, oldest

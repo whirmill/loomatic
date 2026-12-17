@@ -591,6 +591,61 @@ class HeavyTests(unittest.TestCase):
         self.assertFalse(stale_marker.exists())
         self.assertTrue(live_marker.exists())
 
+    def test_term_or_hup_while_waiting_removes_the_marker_and_dies_of_it(self) -> None:
+        # #234: a waiter stopped by TERM or HUP leaves no waiting marker behind (only SIGKILL does), and dies of
+        # the signal as before.
+        holder = self.hold()
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=signum.name):
+                waiter = subprocess.Popen([sys.executable, str(TOOL), "echo", "never"], env=self.env, cwd=self.base,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                self.holders.append(waiter)
+                marker = self.dir / "waiting" / f"{waiter.pid}.json"
+                deadline = time.monotonic() + 10
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists())
+                waiter.send_signal(signum)
+                out, _err = waiter.communicate(timeout=10)
+                self.assertEqual((waiter.returncode, out), (-signum, ""))
+                self.assertFalse(marker.exists())
+                self.assertEqual(self.status()["stale_waiting"], [])
+        self.assertIsNone(holder.poll())
+
+    def test_a_waiter_that_ignores_hup_keeps_waiting(self) -> None:
+        # Under nohup (HUP ignored) a hangup does not end the wait: the waiter runs its command once a slot frees.
+        self.hold()
+        waiter = subprocess.Popen(["sh", "-c", 'trap "" HUP; exec "$@"', "sh", sys.executable, str(TOOL), "echo",
+                                   "kept"], env=self.env, cwd=self.base, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
+        self.holders.append(waiter)
+        marker = self.dir / "waiting" / f"{waiter.pid}.json"
+        deadline = time.monotonic() + 10
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        waiter.send_signal(signal.SIGHUP)
+        time.sleep(0.3)
+        self.assertIsNone(waiter.poll())
+        self.assertTrue(marker.exists())
+        (self.base / "release").touch()
+        out, err = waiter.communicate(timeout=10)
+        self.assertEqual((waiter.returncode, out), (0, "kept\n"), err)
+        self.assertFalse(marker.exists())
+
+    def test_every_run_removes_the_markers_of_dead_waiters(self) -> None:
+        # #234: a run that takes a free slot at once also removes a SIGKILLed waiter's marker, so an idle machine's
+        # status shows no stale waiter; a live waiter's marker stays.
+        (self.dir / "waiting").mkdir(parents=True, mode=0o700)
+        gone = dead_pid()
+        dead = self.dir / "waiting" / f"{gone}.json"
+        dead.write_text(json.dumps({"pid": gone, "command": "killed", "started": time.time()}))
+        live = self.dir / "waiting" / f"{os.getpid()}.json"
+        live.write_text(json.dumps({"pid": os.getpid(), "command": "waits", "started": time.time()}))
+        self.assertEqual(self.run_tool("--wait-min", "0", "true").returncode, 0)
+        self.assertFalse(dead.exists())
+        self.assertTrue(live.exists())
+        self.assertEqual(self.status()["stale_waiting"], [])
+
     def test_a_held_lock_without_a_record_is_not_probed(self) -> None:
         # Status used to try each lock; now a lock taken a moment before its record is written reads as free,
         # and status does not get in the way of the process taking it.

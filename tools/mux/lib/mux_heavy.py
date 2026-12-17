@@ -13,9 +13,10 @@ makes lane-heavy exit 128 + signal, as a shell reports it, instead of dying
 the same way: a Python that crashes itself is a crash report, and on macOS a
 "Python quit unexpectedly" dialog, for every out-of-memory typecheck. TERM and
 HUP sent to lane-heavy are passed on to the command; Ctrl-C reaches it from
-the terminal directly. A command that calls lane-heavy again runs at once in the
-slot it already holds (LANE_HEAVY_SLOT). A command named `status` or
-`doctor` goes after `--`.
+the terminal directly. TERM or HUP while it waits for a slot ends the wait:
+lane-heavy removes its waiting marker and notice, then dies of that signal.
+A command that calls lane-heavy again runs at once in the slot it already
+holds (LANE_HEAVY_SLOT). A command named `status` or `doctor` goes after `--`.
 
 Slots are shared by every session and project of this user: one lock file per
 slot in /tmp/lane-heavy-<uid>, held with flock(2) by the lane-heavy process.
@@ -33,13 +34,13 @@ Without a free slot it waits, polling every 2 s, up to --wait-min minutes
 (default 30; 0 tries once). Waiters are not queued: a freed slot goes to the
 first live command that tries it, a waiter or a new one. A command that waits
 records itself in waiting/<pid>.json (for `status` and the notice below) and
-removes it when it gets a slot or gives up; the next command that waits removes
-the markers of dead ones. When the wait expires the command does not run:
-lane-heavy names the holders and exits 75 (EX_TEMPFAIL). While it waits, the
-Herdr pane it runs in (HERDR_PANE_ID) shows "heavy: queued" in the sidebar (`herdr pane report-metadata`), and a Rex
-block (REX_BLOCK) shows it as an OSC 7501 child record (lane-heavy-<pid>) on
-its terminal; display only, best effort, cleared when it gets a slot or gives
-up.
+removes it when it gets a slot or gives up (or on TERM, HUP or Ctrl-C); the
+next lane-heavy run removes the markers of dead ones (SIGKILL). When the wait
+expires the command does not run: lane-heavy names the holders and exits 75
+(EX_TEMPFAIL). While it waits, the Herdr pane it runs in (HERDR_PANE_ID) shows
+"heavy: queued" in the sidebar (`herdr pane report-metadata`), and a Rex block
+(REX_BLOCK) shows it as an OSC 7501 child record (lane-heavy-<pid>) on its
+terminal; display only, best effort, cleared when it gets a slot or gives up.
 
 `status` lists busy slots (slot, PID, its Herdr pane or Rex block, its lane and
 project, cwd, command, time held), the commands waiting for one, oldest first
@@ -54,7 +55,7 @@ observes: it takes no lock, removes nothing and does not run Spotlight checks
 names lives; a record or a waiting marker left by a process killed before its
 cleanup (SIGKILL) is reported as stale (--json: "stale": true on the slot,
 "stale_waiting"). The next holder of that slot replaces the record, and the next
-command that waits removes dead markers.
+lane-heavy run removes dead markers.
 LANE_HEAVY_LANE_BUDGET (a whole number, at least 1) overrides the lane budget on
 this machine (set it in ~/.config/zsh/secrets.zsh: login shells, and so
 `lane start --machine` there, read it); empty or unset means the default,
@@ -102,6 +103,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import mux_provider
 import mux_shared
@@ -118,6 +120,10 @@ SYSTEM_VOLUMES = ("/", "/System/Volumes/Data")
 
 class HeavyError(Exception):
     pass
+
+
+class WaitStopped(BaseException):
+    """TERM or HUP while waiting for a slot: unwinds through the wait's cleanup (run() then dies of the signal)."""
 
 
 ENV_PREFIX = "LANE_HEAVY_"  # every setting's one name: LANE_HEAVY_<X> (DIR, MAX, LANE_BUDGET)
@@ -397,7 +403,7 @@ def started_at(info: dict) -> float:
 
 def waiters(directory: Path) -> tuple[list[dict], list[dict]]:
     """(live waiters, stale markers), oldest first: read only (no lock, so liveness is the PID's); markers of dead
-    waiters are pruned by the next one (prune_waiting)."""
+    waiters are pruned by the next run (prune_waiting)."""
     live, stale = [], []
     infos = []
     for path in (directory / "waiting").glob("*.json") if (directory / "waiting").is_dir() else []:
@@ -410,8 +416,9 @@ def waiters(directory: Path) -> tuple[list[dict], list[dict]]:
 
 
 def prune_waiting(waiting: Path) -> None:
-    """Remove the markers of waiters that died without their cleanup (SIGKILL); the waiting path owns them. A marker
-    is live while its PID lives (a recycled PID keeps a dead waiter's marker until that process ends: display only)."""
+    """Remove the markers of waiters that died without their cleanup (SIGKILL); every run does, before it tries the
+    slots. A marker is live while its PID lives (a recycled PID keeps a dead waiter's marker until that process ends:
+    display only)."""
     for path in waiting.glob("*.json"):
         info = read_json(path)
         if info is None or info.get("pid") == os.getpid() or alive(info.get("pid")):
@@ -481,13 +488,27 @@ def run(argv: list[str]) -> int:
     directory = slot_dir(create=True)
     waiting = directory / "waiting"
     marker = waiting / f"{os.getpid()}.json"
+    if waiting.is_dir():
+        with contextlib.suppress(OSError):  # display only: a marker that stays is reported as stale
+            prune_waiting(waiting)
     held, busy = take_slot(directory, total)
+    stopped: list[int] = []
     if held is None and wait_min > 0:  # 0 tries once: no marker, no notice, no wait
         shown = False
-        try:  # from the marker's first write: a broken stderr or Ctrl-C below still leaves nothing behind
+
+        def stop(signum: int, _frame: object) -> None:
+            if not stopped:  # the first ends the wait; one more during the cleanup is not let in
+                stopped.append(signum)
+                raise WaitStopped(signum)
+
+        previous: dict[int, Any] = {}  # what signal.signal returned
+        try:  # from the marker's first write: a broken stderr, Ctrl-C, TERM or HUP below still leaves nothing behind
+            # TERM and HUP end the wait through the cleanup below (one ignored, as under nohup, stays ignored).
+            for signum in (signal.SIGTERM, signal.SIGHUP):
+                if signal.getsignal(signum) is not signal.SIG_IGN:
+                    previous[signum] = signal.signal(signum, stop)
             try:
                 waiting.mkdir(exist_ok=True, mode=0o700)
-                prune_waiting(waiting)
                 write_json(marker, describe(argv), fsync=False)
             except OSError as error:
                 raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
@@ -499,11 +520,20 @@ def run(argv: list[str]) -> int:
             while held is None and time.monotonic() < deadline:
                 time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
                 held = take_slot(directory, total)[0]
+        except WaitStopped:
+            pass
         finally:
             with contextlib.suppress(OSError):
                 marker.unlink()
             if shown:
                 show_queued(None)
+            if not stopped:
+                for signum, handler in previous.items():
+                    signal.signal(signum, handler)
+    if stopped:  # die of it, as before the wait handled it (a slot taken meanwhile goes with the process)
+        signal.signal(stopped[0], signal.SIG_DFL)
+        os.kill(os.getpid(), stopped[0])
+        return 128 + stopped[0]
     if held is None:
         rows = [row for row in slots(directory) if row["busy"]]
         holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in rows)
@@ -694,8 +724,8 @@ def status(as_json: bool) -> int:
         for row in queue:
             print(f"  {holder_line(row)}")
     if stale_queue:
-        print(f"stale: {len(stale_queue)} waiting marker(s) of exited processes (the next command that waits "
-              f"removes them)")
+        print(f"stale: {len(stale_queue)} waiting marker(s) of exited processes (the next lane-heavy run removes "
+              f"them)")
     origin = f"from {budget_source}" if budget_source == LANE_BUDGET_SOURCE else "cores / 1.5"
     print(f"load: {load[0]:.1f} {load[1]:.1f} {load[2]:.1f} (1/5/15 min) on {report['cores']} cores; "
           f"setup budget about {report['lane_budget']} lanes ({origin})")
