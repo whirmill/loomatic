@@ -14,6 +14,7 @@ from pi_config import (
     merge_settings as merge_pi_settings, merge_web_access as merge_pi_web_access, source_roots as
     pi_source_roots,
 )
+from harness.registry import CODEX, PI
 from render_contracts import PROFILE, home_profile
 import herdr_agents
 import rex_agents
@@ -249,7 +250,7 @@ class ComponentsMixin:
         if custom.style == "codex":
             required = [
                 self.repo_root / "skills",
-                self.repo_root / "dotfiles/codex/.codex/AGENTS.md",
+                self.repo_root / CODEX.contract,
                 self.repo_root / "skills/selection.toml",
                 self.repo_root / "dotfiles/codex/.codex/config.local.example.toml",
                 self.repo_root / "dotfiles/codex/.codex/rules/default.rules",
@@ -297,9 +298,9 @@ class ComponentsMixin:
             if not source.exists():
                 raise ValueError(f"Missing Pi source: {source}")
             self.validate_pi_target(target)
-        settings = self.home / ".pi/agent/settings.json"
+        settings = self.home / PI.settings
         self.validate_pi_target(settings)
-        merge_pi_settings(load_pi_settings(settings), load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json"))
+        merge_pi_settings(load_pi_settings(settings), load_pi_settings(self.repo_root / PI.settings_source))
         models = self.home / ".pi/agent/models.json"
         self.validate_pi_target(models)
         merge_pi_models(load_pi_settings(models), load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/models.json"))

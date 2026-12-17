@@ -505,7 +505,8 @@ Pi, Claude Code, Codex and Antigravity run as root sessions only, native subagen
 separate root CLI session through Rex or Herdr ([root-only orchestration](orchestration.md)). They share the method
 skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram-memory.md)), native memories are off.
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
-lifecycle](browser-tools-and-process-lifecycle.md).
+lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
+`installer/lib/loomatic_installer/harness/registry.py`.
 
 | Harness | Default model set in | Runbook |
 |---|---|---|

@@ -19,18 +19,14 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+from harness.registry import HARNESSES
 from harness_config import safe_target
 from loomatic_paths import knob_name
 
 # Herdr's integration target per default harness, and the directory that says the harness is set up here.
-TARGETS = {"claude": ".claude", "codex": ".codex", "pi": ".pi/agent", "antigravity-cli": ".gemini/config"}
+TARGETS = {harness.herdr_target: harness.herdr_home for harness in HARNESSES}
 # What `herdr integration install` writes for each target (its hook and the file that registers it).
-WRITES = {
-    "claude": (".claude/hooks/herdr-agent-state.sh", ".claude/settings.json"),
-    "codex": (".codex/herdr-agent-state.sh", ".codex/hooks.json", ".codex/config.toml"),
-    "pi": (".pi/agent/extensions/herdr-agent-state.ts",),
-    "antigravity-cli": (".gemini/config/hooks/herdr-agent-state.sh", ".gemini/config/hooks.json"),
-}
+WRITES = {harness.herdr_target: harness.herdr_writes for harness in HARNESSES}
 # Unset or 1 runs the step; any other value (empty too) skips it. The source gate and the tests that install the
 # default components into a temporary home set it to 0, so they never run the real Herdr CLI.
 SWITCH = knob_name("HERDR_AGENT_SETUP")

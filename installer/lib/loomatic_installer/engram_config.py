@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from harness.registry import CLAUDE, CODEX
 from harness_config import (Write, drop_hook_matching, hook_python_command, hook_python_missing, hook_python_notice,
                             json_write, managed_commands, merge_hooks, pending, read_json, read_settings, safe_target)
 
@@ -31,10 +32,10 @@ FILES = (
     ("tools/engram/hooks/agent-memory-hook", HOOK_TARGET, 0o755),
     ("tools/engram/bin/agent-memory", ".local/bin/agent-memory", 0o755),
     (SKILL_SOURCE, ".codex/skills/engram-memory/SKILL.md", 0o644),
-    (SKILL_SOURCE, ".claude/skills/engram-memory/SKILL.md", 0o644),
+    (SKILL_SOURCE, f"{CLAUDE.skills}/engram-memory/SKILL.md", 0o644),
 )
-CLAUDE_SETTINGS = ".claude/settings.json"
-CODEX_HOOKS = ".codex/hooks.json"
+CLAUDE_SETTINGS = CLAUDE.hooks
+CODEX_HOOKS = CODEX.hooks
 
 
 def hook_command(home: Path, harness: str) -> str:

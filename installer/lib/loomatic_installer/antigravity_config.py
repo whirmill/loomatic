@@ -25,23 +25,24 @@ from pathlib import Path
 from typing import Any
 
 import billing_config
+from harness.registry import ANTIGRAVITY
 from engram_config import SKILL_SOURCE, hook_command
 import rex_agents
 from render_contracts import installed_contract
 import skill_selection
 from harness_config import Write, json_write, lane_session_command, notify_command, pending, read_json, safe_target
 
-CONTRACT = ("dotfiles/antigravity/.gemini/GEMINI.md", ".gemini/GEMINI.md")
-SKILLS_TARGET = ".gemini/config/skills"
+CONTRACT = (ANTIGRAVITY.contract, ANTIGRAVITY.installed_contract)
+SKILLS_TARGET = ANTIGRAVITY.skills
 # Skills whose canonical source lives with their own component. Not orchestration: agy reads ~/.agents/skills natively
 # (1.5.28), where the orchestration component installs it, so a copy here was a second skill of the same name
 # (system review carbon-a #3; a former copy is left for manual removal, docs/cleanup.md).
 EXTRA_SKILLS = (
     (SKILL_SOURCE, "engram-memory"),
 )
-SETTINGS_SOURCE = "dotfiles/antigravity/.gemini/antigravity-cli/settings.json"
-SETTINGS = ".gemini/antigravity-cli/settings.json"
-HOOKS = ".gemini/config/hooks.json"
+SETTINGS_SOURCE = ANTIGRAVITY.settings_source
+SETTINGS = ANTIGRAVITY.settings
+HOOKS = ANTIGRAVITY.hooks
 ENGRAM_GROUP = "loomatic-engram"
 ROOT_ONLY_GROUP = "loomatic-root-only"
 NOTIFY_GROUP = "loomatic-root-notify"

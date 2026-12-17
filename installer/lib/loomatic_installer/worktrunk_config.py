@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from harness.registry import CLAUDE, CODEX
 from harness_config import (Write, installed_launcher, json_write, merge_hooks, pending, read_json, read_settings,
                             safe_target)
 
@@ -19,8 +20,8 @@ CONFIG_SOURCE = "dotfiles/worktrunk/.config/worktrunk/config.toml"
 CONFIG_TARGET = ".config/worktrunk/config.toml"
 HYDRATE_SOURCE = "tools/helpers/bin/wt-hydrate"
 HYDRATE_TARGET = ".local/bin/wt-hydrate"
-CLAUDE_SETTINGS = ".claude/settings.json"
-CODEX_HOOKS = ".codex/hooks.json"
+CLAUDE_SETTINGS = CLAUDE.hooks
+CODEX_HOOKS = CODEX.hooks
 
 # `wt config plugins claude hook` dispatches on the payload's event: worktree
 # lifecycle, activity markers, and approval of entering a Worktrunk worktree.

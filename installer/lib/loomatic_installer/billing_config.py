@@ -24,6 +24,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from harness.registry import BY_KEY, HARNESSES as REGISTRY
+
 BILLING_LOCAL = ".config/loomatic/billing.local.toml"
 SHOWN = "~/" + BILLING_LOCAL
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -61,7 +63,9 @@ CLAUDE_LEAVES = {
     "fallbackModel": _models,  # [] : no native fallback model
 }
 ANTIGRAVITY_LEAVES = {"useG1Credits": _boolean}  # AI credits
-HARNESSES = {"claude": CLAUDE_LEAVES, "antigravity": ANTIGRAVITY_LEAVES}
+# The harnesses with a billing table (the registry's billing flag), each with its leaves.
+_LEAVES = {"claude": CLAUDE_LEAVES, "antigravity": ANTIGRAVITY_LEAVES}
+HARNESSES = {harness.key: _LEAVES[harness.key] for harness in REGISTRY if harness.billing}
 # Codex's billing leaves in dotfiles/codex/.codex/config.toml (and the provider and service tier it leaves to Codex's default):
 # a config.local.toml that sets one is reported as an overridden billing default.
 CODEX_LEAVES = ("forced_login_method", "model_provider", "service_tier", "model_reasoning_effort",
@@ -175,7 +179,7 @@ def codex_notes(baseline: Mapping[str, Any], overlay: Mapping[str, Any] | None) 
 def harness_notes(home: Path, harness: str, baseline: Mapping[str, Any]) -> list[str]:
     """The billing defaults of harness ("claude", "antigravity") that BILLING_LOCAL overrides."""
     notes = []
-    label = {"claude": "Claude", "antigravity": "Antigravity"}[harness]
+    label = BY_KEY[harness].label
     for key, value in load_overrides(home).get(harness, {}).items():
         if key == "env":
             for name, blank in value.items():

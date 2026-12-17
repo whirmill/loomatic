@@ -9,15 +9,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from harness.registry import CLAUDE, CODEX
 from harness_config import (LANE_SESSION, Write, drop_hook_matching, json_write,
                             lane_session_hooks, managed_commands, merge_hooks, pending, read_json, safe_target)
 
 SKILL = "skills/orchestration/SKILL.md"
 FILES = (
     (SKILL, ".agents/skills/orchestration/SKILL.md", 0o644),
-    (SKILL, ".claude/skills/orchestration/SKILL.md", 0o644),
+    (SKILL, f"{CLAUDE.skills}/orchestration/SKILL.md", 0o644),
 )
-CODEX_HOOKS = ".codex/hooks.json"
+CODEX_HOOKS = CODEX.hooks
 
 
 def paths(home: Path) -> list[Path]:

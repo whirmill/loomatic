@@ -10,6 +10,7 @@ from pathlib import Path
 import tomllib
 
 import billing_config
+from harness.registry import CODEX
 from bootstrap_sync import atomic_write_bytes
 
 MANAGED_MARKER = "# Managed by loomatic bootstrap. Edit ~/.codex/config.local.toml for local overrides."
@@ -278,9 +279,9 @@ def render_codex_config(
     repo_root = repo_root.resolve()
     home = home.resolve()
 
-    baseline_path = repo_root / "dotfiles/codex/.codex/config.toml"
+    baseline_path = repo_root / CODEX.settings_source
     overlay_path = home / ".codex/config.local.toml"
-    output_path = home / ".codex/config.toml"
+    output_path = home / CODEX.settings
 
     # Snapshot current app state before sanitizing the overlay. Do not recover
     # an absent bridge from the overlay: absence can be an intentional removal.
@@ -363,7 +364,7 @@ def billing_notes(repo_root: Path, home: Path) -> list[str]:
     (billing_config.codex_notes): the install log and doctor report them."""
     overlay_path = home / ".codex/config.local.toml"
     overlay = load_toml(overlay_path) if overlay_path.exists() else None
-    return billing_config.codex_notes(load_toml(repo_root / "dotfiles/codex/.codex/config.toml"), overlay)
+    return billing_config.codex_notes(load_toml(repo_root / CODEX.settings_source), overlay)
 
 
 def main() -> int:
