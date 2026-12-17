@@ -7,7 +7,8 @@ pane-state hook) calls only these members; mux-layout through Provider.layout, a
 Its primitives:
 
 - identity: own_ids (this process's terminal, from its environment), own_workspace, resolve_workspace, workspaces
-  (every workspace's ID and label);
+  (every workspace's ID and label), server_id (the server whose pane IDs these are), pane_instance (the pane that
+  holds an ID now, which a later pane given the same ID never shares);
 - panes: open_pane (a pane, in Rex terms a window, in a session or workspace, running a command), open_workspace (a new
   workspace whose one pane runs a command), locate (a recorded pane, wherever it moved; None once it is gone),
   pane_alive, pane_busy (a program, not the pane's shell, holds its foreground), list_panes, close_pane, describe (its
@@ -167,12 +168,14 @@ class Provider(Protocol):
     - Timeouts: every multiplexer call is bounded; a bound that passes is the provider's error with code None. The
       bounds are the provider's own: 30 s a call by default, DESCRIBE_S (3 s) for describe, 5 s for Herdr's
       sidebar_status; list_hosts and EventStream.next take theirs as an argument.
-    - A gone pane: locate None, pane_alive False, close_pane nothing, describe ('', ''), agent_state None;
-      send_text, send_keys and capture raise the provider's error.
+    - A gone pane: locate None, pane_alive False, pane_instance None, close_pane nothing, describe ('', ''),
+      agent_state None; send_text, send_keys and capture raise the provider's error.
     - "Alive" is the pane's ID only: pane_alive says whether the multiplexer still has a pane with that ID, not
       whether its program still runs (a Rex block may stay open after its program exits) nor whether it is still
       the one recorded (Herdr reuses pane IDs). Only locate proves a recorded pane is still the program's; close
       what locate found, never a pane by a recorded ID alone.
+    - Instances: (server_id, pane ID, pane_instance) names one pane for its whole life. pane_instance differs for a
+      pane that is later given the same ID (Herdr after a restart), so a record keyed by it goes stale with the pane.
     """
 
     name: str  # "rex" | "herdr": the key of NAMES, LABELS and mux_shared.CAPABILITIES
@@ -204,6 +207,19 @@ class Provider(Protocol):
     def workspaces(self) -> dict[str, str]:
         """Every workspace (a Rex session, a Herdr workspace): its ID and its label ('' without one), in the
         multiplexer's order. The provider's error when it cannot list them."""
+        ...
+
+    def server_id(self) -> str:
+        """The multiplexer server this provider talks to, as a stable string: the namespace its pane IDs are unique in
+        (Rex: the server's host_id, the same across its restarts, else its instance_id; Herdr: its session's socket
+        path). No secret in it; the provider's error when it cannot tell."""
+        ...
+
+    def pane_instance(self, pane: str) -> str | None:
+        """The identity of the pane that holds the ID `pane` now, never shared by a pane later given the same ID (Rex:
+        the block ID itself, since Rex does not hand a block's ID to another; Herdr: its shell's PID and that
+        process's start time, which follow a pane herdr-layout moves to a new ID); None once the pane is gone. The
+        provider's error when the multiplexer cannot tell."""
         ...
 
     # panes

@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, WORKSPACE_GONE, ErrorFactory, coded_error, Event, EventStream, Host,
-                          HostListing, Ids, Pane, ProviderError, host_listing_json, Wakeup, pick_workspace)
+from mux_provider import (EVENTS_UNAVAILABLE, WORKSPACE_GONE, ErrorFactory, code_of, coded_error, Event, EventStream,
+                          Host, HostListing, Ids, Pane, ProviderError, host_listing_json, Wakeup, pick_workspace)
 from mux_rex import client
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -476,6 +476,24 @@ class RexProvider:
         rows = self.rex_json("ls", "--json", "--short=false").get("sessions") or []
         return {str(row["session_id"]): str(row.get("label") or "") for row in rows
                 if isinstance(row, dict) and row.get("session_id")}
+
+    def server_id(self) -> str:
+        """The server's host_id (`rex whoami --json`: the machine and account it runs as, the same across its
+        restarts), else its instance_id (this run of the server) when it keeps no state directory."""
+        try:
+            info = self.rex_json("whoami", "--json", keep_scope=True)
+        except Exception as error:  # the tool's own error, from the client
+            raise coded_error(self.error, f"cannot tell the Rex server ({error})", code_of(error)) from None
+        for key in ("host_id", "instance_id"):
+            if isinstance(info.get(key), str) and info[key]:
+                return f"{key}:{info[key]}"
+        raise self.error("cannot tell the Rex server: rex whoami names no host_id or instance_id", None)
+
+    def pane_instance(self, pane: str) -> str | None:
+        """The block ID while the block is open, None once it is gone: Rex gives each new block a fresh time-ordered
+        UUID (v7), so a later block never takes a closed one's ID (Rex's documentation does not state it; the format
+        does)."""
+        return pane if self.client.block_open(pane) else None
 
     # panes ------------------------------------------------------------------------------------------------
 

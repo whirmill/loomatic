@@ -5,7 +5,8 @@ a generic suite (mux-job's core, lane-heavy's sidebar status, the notifier) asse
 without a subprocess fake. Its capabilities are given (default: none, as a provider with no native extra), so one
 scenario runs with and without a capability. open_pane starts nothing: the suite drives the runner itself, and
 `opened` keeps the argv and env it was given. A pane can be moved to a new ID (move), as herdr-layout moves a Herdr
-pane, or closed behind the provider's back (vanish). The provider contract suite
+pane, closed behind the provider's back (vanish), or its ID given to a new pane (reuse), as Herdr reuses pane IDs: the
+new pane is another instance (pane_instance), from the same counter as the IDs. The provider contract suite
 (tests/tools/test_mux_provider_contract.py) checks the real providers against their subprocess fakes; this one only
 stands in for them, and keeps the same contract (mux_provider.Provider's docstring; the contract suite runs its
 agreement cases over it too): a gone pane raises the provider's error where a real one would, never a KeyError.
@@ -48,6 +49,7 @@ class FakePane:
     prompts: list[str] = field(default_factory=list)  # what submit gave it
     pid: int = 4242  # its harness's PID (shell_pid)
     busy: bool = False  # a program, not the pane's shell, holds its foreground
+    instance: int = 0  # which pane holds the ID (pane_instance): a new one for an ID given out again (reuse)
 
 
 class FakeStream:
@@ -195,6 +197,7 @@ class FakeProvider:
         self.serial = itertools.count(1)
         self.tabs = FakeLayout(self)  # the layout of its tabs (layout())
         self.streams = True  # whether its event stream can be used here
+        self.server = "fake:server-1"  # server_id
 
     def _call(self, *call: Any) -> None:
         self.calls.append(call)
@@ -209,8 +212,15 @@ class FakeProvider:
     pane_format = "{workspace}:p{serial}"  # its pane IDs (Herdr's form; "block:{serial:02d}" stands in for Rex's)
 
     def add_pane(self, label: str, workspace: str = "ws1", **fields: Any) -> str:
-        pane = self.pane_format.format(workspace=workspace, serial=next(self.serial))
-        self.table[pane] = FakePane(pane, label, workspace, **fields)
+        serial = next(self.serial)
+        pane = self.pane_format.format(workspace=workspace, serial=serial)
+        self.table[pane] = FakePane(pane, label, workspace, **{"instance": serial, **fields})
+        return pane
+
+    def reuse(self, pane: str, label: str, workspace: str = "ws1", **fields: Any) -> str:
+        """Give the ID `pane` (its pane gone, or replaced) to a new pane, as Herdr does after a restart: another
+        instance."""
+        self.table[pane] = FakePane(pane, label, workspace, **{"instance": next(self.serial), **fields})
         return pane
 
     def move(self, pane: str) -> str:
@@ -242,6 +252,15 @@ class FakeProvider:
     def workspaces(self) -> dict[str, str]:
         self._call("workspaces")
         return dict(self.workspaces_by_id)
+
+    def server_id(self) -> str:
+        self._call("server_id")
+        return self.server
+
+    def pane_instance(self, pane: str) -> str | None:
+        self._call("pane_instance", pane)
+        found = self.table.get(pane)
+        return f"fake-{found.instance}" if found is not None else None
 
     # panes
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:

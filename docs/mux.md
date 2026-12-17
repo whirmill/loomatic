@@ -58,7 +58,7 @@ builds one for a tool's seam. Its primitives:
 
 | Group | Primitives |
 |---|---|
-| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID), `workspaces` (every workspace's ID and label) |
+| identity | `own_ids` (this process's terminal), `own_workspace`, `resolve_workspace` (an ID or a unique label: its ID), `workspaces` (every workspace's ID and label), `server_id` (the server whose pane IDs these are: Rex's `host_id`, Herdr's session socket), `pane_instance` (the pane holding an ID now, never shared by a later pane given the same ID: the Rex block ID, a Herdr pane's shell PID and start time; none once gone) |
 | panes | `open_pane` (a pane, on Rex a window, labeled, unfocused, running a command; a gone workspace is the `WORKSPACE_GONE` error), `open_workspace` (a new workspace, unfocused, whose one pane runs a command: `rex new`, or Herdr's workspace with its idle shell pane closed), `pane_busy` (a program, not the pane's shell, holds its foreground), `locate` (a recorded pane where it is now, a moved Herdr pane followed by its label and shell PID; none once gone), `pane_alive` (the ID only: never proof the pane is still the program's), `list_panes` (one workspace, or every one), `close_pane`, `describe` (its workspace's and its own label) |
 | input and screen | `send_text`, `send_keys`, `capture` |
 | agents | `agent_state`, `named_agent_state` (the agent called so, wherever its pane moved: Herdr; none on Rex, which names no agents), `events` (the event stream about some panes) |

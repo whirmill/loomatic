@@ -229,7 +229,9 @@ def run(argv):
     if code is not None:
         return code
     if argv[:2] == ["whoami", "--json"]:
-        print(json.dumps({"session_id": state["session"], "endpoint": "unix:///fake/rex/server.sock"}))
+        print(json.dumps({"session_id": state["session"], "endpoint": "unix:///fake/rex/server.sock",
+                          **({} if state.get("no_host_id") else {"host_id": "fake-host-1"}),
+                          "instance_id": state.get("instance_id", "fake-instance-1")}))
         return 0
     if argv[:2] == ["window", "new"] or argv[:1] == ["new"]:
         split = argv.index("--")

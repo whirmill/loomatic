@@ -223,6 +223,10 @@ class HerdrBackend(herdr_provider.HerdrProvider):
 
     # identity ---------------------------------------------------------------------------------------
 
+    def server_socket(self) -> Path | None:
+        """The socket of the session the lane's calls reach: the pinned one (events_socket), else this process's."""
+        return events_socket() if _PINNED_ROUTE.get() is not None else super().server_socket()
+
     def workspace_label(self, workspace: str | None) -> str | None:
         """The label of this machine's Herdr workspace `workspace` (a forwarded start opens its lane in the workspace
         labeled so on the target), None when it has none or is not listed."""
