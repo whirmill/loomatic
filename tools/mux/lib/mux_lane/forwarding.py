@@ -8,11 +8,13 @@
 - `start --machine M` resolves the role here (routing.plan, the quota markers, the route chain) and forwards
   the route it took with its label; the target checks billing and login there (its own settings), never resolves a
   role, and records the coordinator from the envelope (this machine and its pane), never from a pane variable. A
-  started lane leaves a pointer here (`<lane>.forward`: its machine and its block's identity); every later command
+  started lane leaves a pointer here (`<lane>/.meta/forward.json`: its machine and its block's identity); every later command
   on that name is forwarded with the instance it expects, and the target refuses another one (the name reused).
-- The delivery records stay here: each forwarded command carries this machine's cursors (`.sent` and the event
-  log's tail), the target runs against a scratch copy, and the trailer's records are applied here only once the
-  outcome was delivered (forwarded waits never advance the target's `.sent` or `.seen`).
+- Interface 2 (stage 13 B7): the lane's assignment record lives on its machine, the caller's cursor here. A forwarded
+  wait or watch carries the caller's name (`--as`) and its cursor of each lane (kept here, beside the pointer:
+  <lane>/.meta/cursor-<caller>); the target judges by its own record and that cursor, writes the record's `delivered`
+  and `failure` once it handed the outcome over, and sends the new cursor back, written here only once the outcome
+  was delivered here (delivery.keep_cursors). A connection lost in between costs a duplicate, never a loss.
 - One interface integer (config.FORWARD_INTERFACE) travels with every command: a target with another number
   refuses before doing anything, and the message names the machine to sync.
 """
@@ -39,22 +41,20 @@ from queue import Queue
 import mux_provider
 import mux_shared
 
-from . import ctx
+from . import ctx, delivery
 from .config import CHECKPOINT_EXIT, FORWARD_INTERFACE, LANE_NAME, PUT_MAX
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
-from .forwarded import FILE_MARK, SEEN_DIGEST, TRAILER
-from .ledger import coordinator_pane, last_seq
-from .processes import running_wait
+from .forwarded import FILE_MARK, TRAILER, coordinator_pane
+from .processes import any_wait
 from .quota import marker_path
-from .state import records_locked, state_dir, state_path
+from .state import state_path
 
-POINTER = ".forward"  # <lane>.forward: the lane's machine and the identity of its block there
+POINTER = ".forward"  # the pointer's kind (state_path: <lane>/.meta/forward.json): the lane's machine and its block
 HOSTS_TIMEOUT_S = 30.0  # one `mux hosts` listing per backend
 # A forwarded command other than a wait: start (a worktree, the login checks) included (LANE_FORWARD_TIMEOUT_S).
 SHORT_S = mux_shared.lane_env_float("FORWARD_TIMEOUT_S", 300.0)
 WAIT_SLACK_S = 120.0  # a forwarded wait ends at its own --timeout-min; this covers SSH and the delivery
-EVENTS_TAIL = 64  # the event log lines a cursor carries (the last seq, the last start or close)
 TEXT_MAX = 2_000_000  # bytes of a file argument other than put's source
 # Module constants only the test kit sets (mux_shared.constant), read at each call: this machine's label ("" for its
 # short hostname) and the words that run the lane engine on a target ("" for its `lane`; a checkout under test).
@@ -131,7 +131,7 @@ def resolve(machine: str) -> Target:
 
 
 def pointer_path(lane: str) -> Path:
-    return state_dir() / f"{lane}{POINTER}"
+    return state_path(lane, POINTER)
 
 
 def pointer(lane: str) -> dict | None:
@@ -144,13 +144,7 @@ def pointer(lane: str) -> dict | None:
 
 def pointers() -> list[tuple[str, dict]]:
     """Every pointer here, by lane name."""
-    rows = []
-    with contextlib.suppress(OSError):
-        for path in sorted(state_dir().glob(f"*{POINTER}")):
-            lane = path.name[: -len(POINTER)]
-            if (data := pointer(lane)) is not None:
-                rows.append((lane, data))
-    return rows
+    return [(lane, data) for lane, _path in mux_shared.lane_records(POINTER) if (data := pointer(lane)) is not None]
 
 
 def target_of(record: dict) -> Target:
@@ -165,94 +159,42 @@ def expected(record: dict) -> dict:
 def write_pointer(lane: str, target: Target, identity: dict, coordinator: str | None) -> None:
     data = {**identity, "machine": target.label, "backend": target.backend, "target": target.ssh_target,
             "coordinator": coordinator, "forwarded": round(time.time(), 3)}
-    mux_shared.write_json(pointer_path(lane), data)
+    path = pointer_path(lane)
+    path.parent.mkdir(parents=True, exist_ok=True)  # the first state this machine keeps may be this pointer
+    mux_shared.write_json(path, data)
 
 
 def drop_pointer(lane: str, record: dict | None = None) -> bool:
-    """Remove the lane's pointer (only the instance `record` names, when given)."""
+    """Remove the lane's pointer (only the instance `record` names, when given) and the callers' cursors of it kept
+    here."""
     current = pointer(lane)
     if current is None or (record is not None and expected(current) != expected(record)):
         return False
     with contextlib.suppress(FileNotFoundError):
         pointer_path(lane).unlink()
+    delivery.drop_kept_cursors(lane)
     return True
 
 
 # Cursors -------------------------------------------------------------------------------------------------
 
 
-def cursor(lane: str) -> dict:
-    """This machine's delivery record of `lane` and its event log's tail, as a forwarded command carries them."""
-    sent = mux_shared.read_json(state_dir() / f"{lane}.sent")
-    lines = mux_shared.tail_lines(state_dir() / f"{lane}.events", EVENTS_TAIL)
-    return {"sent": sent, "events": [line for line in lines if line.strip()]}
-
-
-SEQ_KEYS = (("send",), ("delivered", "event"), ("last", "event"), ("acked", "event"), ("acked", "seq"))
-
-
-def renumbered(value: object, mapping: dict[int, int], keys=SEQ_KEYS) -> object:
-    """A copy of a record with each event number it names mapped (an event seq the target numbered)."""
-    if not isinstance(value, dict) or not mapping:
-        return value
-    data = json.loads(json.dumps(value))
-    for path in keys:
-        holder = data
-        for key in path[:-1]:
-            holder = holder.get(key) if isinstance(holder, dict) else None
-        if isinstance(holder, dict) and isinstance(holder.get(path[-1]), int):
-            holder[path[-1]] = mapping.get(holder[path[-1]], holder[path[-1]])
+def cursor(lane: str, who: str = delivery.assignments.DEFAULT_CALLER) -> dict:
+    """`who`'s cursor of `lane` kept here (its assignment record is the lane's machine's), as a forwarded command
+    carries it: none for the shared "default" caller."""
+    data: dict = {"who": who}
+    if who != delivery.assignments.DEFAULT_CALLER:
+        with contextlib.suppress(LaneError, OSError):
+            kept = mux_shared.read_json(delivery.assignments.cursor_path(delivery.assignments.lane_meta(lane), who))
+            if isinstance(kept, dict):
+                data["cursor"] = kept
     return data
 
 
-def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, ...] = ()) -> None:
-    """Take a delivered command's records here: each lane's new events (numbered after this machine's last), its
-    delivery record (unless a newer one was written here meanwhile by something other than this command), and the
-    quota markers it set. Only for an outcome the coordinator has (or a command that is its own delivery)."""
-    trailer = answer.trailer or {}
-    cursors = trailer.get("cursors") if isinstance(trailer.get("cursors"), dict) else {}
-    with records_locked():
-        for lane, data in cursors.items():
-            if not LANE_NAME.fullmatch(lane) or not isinstance(data, dict):
-                continue
-            events_file = state_dir() / f"{lane}.events"
-            floor = last_seq(events_file)
-            mapping: dict[int, int] = {}
-            rows = [row for row in data.get("events") or [] if isinstance(row, dict) and isinstance(row.get("seq"), int)]
-            next_seq = floor
-            lines = []
-            rows = [row for row in rows if row.get("ev") not in skip_events]  # skipped before numbering: no gap
-            for row in rows:
-                next_seq += 1
-                mapping[row["seq"]] = next_seq
-            for row in rows:
-                fixed = renumbered(row, mapping, (("seq",), ("send",), ("of",)))
-                lines.append(json.dumps(fixed, ensure_ascii=False))
-            if lines:
-                events_file.parent.mkdir(parents=True, exist_ok=True)
-                with events_file.open("a", encoding="utf-8") as handle:
-                    handle.write("".join(line + "\n" for line in lines))
-            before = (shipped.get(lane) or {}).get("sent")
-            now = mux_shared.read_json(state_dir() / f"{lane}.sent")
-            after = renumbered(data.get("sent"), mapping)
-            newer_send = isinstance(after, dict) and (after.get("send") != (before or {}).get("send")
-                                                      or after.get("time") != (before or {}).get("time"))
-            if now != before and not newer_send:
-                continue  # changed here meanwhile (another command on this lane): this machine's records win
-            seen = data.get("seen")
-            if (isinstance(seen, str) and SEEN_DIGEST.fullmatch(seen) and pointer(lane) is None
-                    and (state_dir() / f"{lane}.lane").exists()):
-                # A lane of this machine (a watch's local group): its delivered result is seen here, where laneguard
-                # looks (state.mark_seen); after the guard above, so an older delivery never overwrites a newer
-                # one's. A forwarded lane's stays with its machine's laneguard rules (guard.py).
-                with contextlib.suppress(OSError):
-                    mux_shared.replace_file(state_dir() / f"{lane}.seen", seen)
-            path = state_dir() / f"{lane}.sent"
-            if after is None:
-                path.unlink(missing_ok=True)
-            elif after != now:
-                mux_shared.write_json(path, after)
-    apply_quota(trailer)
+def apply(answer: Answer) -> None:
+    """Take a command's records here: the quota markers it set there. Only for an outcome the coordinator has (or a
+    command that is its own delivery)."""
+    apply_quota(answer.trailer or {})
 
 
 def apply_quota(trailer: dict) -> None:
@@ -282,6 +224,7 @@ class Command:
     start: dict = field(default_factory=dict)
     held: bool = False
     caller: dict = field(default_factory=dict)  # beyond caller(): a start's session label
+    who: str = delivery.assignments.DEFAULT_CALLER  # who reads its outcomes: the cursor it carries (forwarded --as)
 
     def file(self, item: dict) -> str:
         self.files.append(item)
@@ -325,7 +268,7 @@ def envelope(command: Command, target: Target, nonce: str) -> dict:
     return {"interface": FORWARD_INTERFACE, "nonce": nonce, "argv": command.argv, "backend": target.backend,
             "caller": {**caller(), "target": target.label, **command.caller},
             "files": command.files, "cursors": command.cursors, "expect": command.expect, "start": command.start,
-            "held": command.held}
+            "held": command.held, **({"local": True} if target.local else {})}
 
 
 def launcher() -> list[str]:
@@ -363,7 +306,7 @@ def call(target: Target, command: Command, *, timeout: float, relay: bool,
     outcome); stderr always relayed. Bounded by `timeout`; LaneError (Unreachable for SSH's own failure) when the
     target never ran it: unreachable, no zsh, no lane there, a lane that predates forwarding, another interface."""
     for lane in command.lanes:
-        command.cursors.setdefault(lane, cursor(lane))
+        command.cursors.setdefault(lane, cursor(lane, command.who))
     nonce = secrets.token_hex(16)  # the trailer that echoes it is the target's own (forwarded.trailer)
     line = json.dumps(envelope(command, target, nonce), ensure_ascii=False) + "\n"
     argv = forward_argv(target)
@@ -477,7 +420,7 @@ def lane_command(lane: str, record: dict, argv: list[str], *, files: list[dict] 
     if answer.refused:  # nothing was done there: nothing to take here
         return 1 if answer.refused == "stale" else answer.code or 1
     if answer.code == 0 or answer.trailer:
-        apply(answer, command.cursors)
+        apply(answer)
     if answer.code == 0 and argv[:1] == ["brief"]:  # the pointer keeps the brief there (`lane reroute` resends it)
         there = ((answer.trailer or {}).get("records") or {}).get(lane)
         if isinstance(there, dict) and there.get("pane_id") == record.get("pane_id"):
@@ -485,18 +428,21 @@ def lane_command(lane: str, record: dict, argv: list[str], *, files: list[dict] 
     return answer.code
 
 
-BRIEF_KEYS = ("brief", "brief_result", "brief_writer")
+BRIEF_KEYS = ("brief", "brief_result", "brief_writer", "brief_note")
 
 
 def brief_fields(value: object) -> dict:
     """The brief fields (BRIEF_KEYS) a restart carries on (`lane reroute`), well formed: the brief and its result
-    file (non-empty strings) and whether it writes (a bool, optional); {} for anything else."""
+    file (non-empty strings), whether it writes (a bool, optional) and the note its kickoff adds (a string, optional:
+    the restart's, assignment.kickoff); {} for anything else."""
     if not isinstance(value, dict):
         return {}
     brief, result, writes = value.get("brief"), value.get("brief_result"), value.get("brief_writer")
+    note = value.get("brief_note")
     if not (isinstance(brief, str) and brief and isinstance(result, str) and result):
         return {}
-    return {"brief": brief, "brief_result": result, **({"brief_writer": writes} if isinstance(writes, bool) else {})}
+    return {"brief": brief, "brief_result": result, **({"brief_writer": writes} if isinstance(writes, bool) else {}),
+            **({"brief_note": note} if isinstance(note, str) and note else {})}
 
 
 def keep_brief(lane: str, fields: dict) -> None:
@@ -554,7 +500,7 @@ def close(name: str, record: dict, args: argparse.Namespace) -> tuple[bool, str 
                        "another lane's there): dropped, nothing was closed there")
     if answer.refused:  # nothing was done there (its reason relayed on stderr): nothing to take here
         return False, None
-    apply(answer, command.cursors)
+    apply(answer)
     records = (answer.trailer or {}).get("records") or {}
     if answer.code == 0 and records.get(name) is None:
         drop_pointer(name, record)
@@ -589,12 +535,12 @@ def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
                 row = {"lane": lane, "pane_id": record.get("pane_id"), "kind": record.get("kind"),
                        "state": "unknown: not listed there (closed, or the name is another lane's: lane close drops "
                                 "the pointer)" if not failed else f"unknown: {label} not answering",
-                       "marks": [], "warnings": [], "result": None, "result_file": None, "owed": [], "told": None,
+                       "marks": [], "warnings": [], "result": None, "result_file": None, "owed": [],
                        "jobs": None, "heavy": [], "depth": record.get("depth") or 1, "parent": record.get("parent"),
                        "role": record.get("role"), "route": None, "branch": record.get("branch"),
                        "coordinator": record.get("coordinator"), "orphaned": False, "own_job": None,
                        "situation": None, "last_event": ""}
-            armed = running_wait(state_path(lane, ".pid"), lane) or running_wait(state_path(lane, ".watch"), lane)
+            armed = any_wait(lane)
             rows.append({**row, "machine": label, "wait_armed": bool(armed or row.get("wait_armed"))})
     return rows, warnings
 
@@ -604,7 +550,7 @@ def checked_lane(lane: str) -> dict | None:
     its start record here is a lane mirrored to another machine before forwarding (#220: its route is retired, and
     its pane ID is that machine's, never one to drive here)."""
     record = pointer(lane)
-    local = state_dir() / f"{lane}.lane"
+    local = state_path(lane, ".lane")
     if record is not None and local.exists():
         raise LaneError(f"{lane}: both a lane here and a pointer to {record['machine']}: close one of them")
     if record is None and LANE_NAME.fullmatch(lane or "") and isinstance(
@@ -632,14 +578,12 @@ def send(args: argparse.Namespace, record: dict) -> Answer:
         command.argv.append("--brief")
     else:
         command.argv += ["--file", command.file({"name": "prompt.txt", "text": args.text})]
-    if args.until_file:
-        command.argv += ["--until-file", str(args.until_file)]
     if args.new_result:
         command.argv.append("--new-result")
     command.argv.append("--no-wait")
     answer = call(target_of(record), command, timeout=SHORT_S, relay=False)
     if answer.code == 0:
-        apply(answer, command.cursors)
+        apply(answer)
     return answer
 
 
@@ -648,16 +592,29 @@ class Pending:
     """A delivered outcome's records, taken here once the coordinator has it (apply)."""
 
     answer: Answer
-    shipped: dict
     lanes: list[str]
     record: dict | None = None
+    local: bool = False  # a watch's group of this machine's own lanes (its child's `deliveries` are taken too)
+    who: str = delivery.assignments.DEFAULT_CALLER  # the caller whose cursors the target sent back
 
     def take(self) -> None:
-        apply(self.answer, self.shipped, skip_events=("armed",))
+        apply(self.answer)
+        deliveries = (self.answer.trailer or {}).get("deliveries")
+        if self.local:  # this machine's own lanes, judged in a child: their records and cursors, written here now
+            delivery.apply(deliveries)
+        else:  # lanes of another machine: their records are written there, this caller's cursors here
+            delivery.keep_cursors(deliveries, self.who, self.lanes)
         records = (self.answer.trailer or {}).get("records") or {}
         for lane in self.lanes:
             if lane in records and records[lane] is None and self.record is not None:
                 drop_pointer(lane, self.record)  # closed there (close-on-done)
+
+    def announce(self) -> None:
+        """The outcome was not delivered: this process's Codex wake fell back to a notification. A watch's local
+        child's results are kept `announced` here (delivery.apply), still unread; another machine's lanes keep theirs
+        there, and this caller's cursors stay where they were."""
+        if self.local:
+            delivery.apply((self.answer.trailer or {}).get("deliveries"), announced=True)
 
 
 def forward_wait(args: argparse.Namespace, record: dict) -> tuple[str, int, Pending | None]:
@@ -665,12 +622,12 @@ def forward_wait(args: argparse.Namespace, record: dict) -> tuple[str, int, Pend
     machine's cursor and never advancing the target's; (its outcome message, its exit code, the records to take once
     delivered)."""
     target = target_of(record)
+    who = delivery.caller(getattr(args, "as_name", None))
     argv = ["wait", args.lane, "--foreground", "--no-detach", "--timeout-min", f"{args.timeout_min:g}"]
-    if args.until_file:
-        argv += ["--until-file", str(args.until_file)]
     if args.close_on_done:
         argv.append("--close-on-done")
-    command = Command(argv, lanes=[args.lane], expect={args.lane: expected(record)}, held=True)
+    argv += as_caller(who)
+    command = Command(argv, lanes=[args.lane], expect={args.lane: expected(record)}, held=True, who=who)
     try:
         answer = call(target, command, timeout=args.timeout_min * 60 + WAIT_SLACK_S, relay=False)
     except LaneError as error:
@@ -679,14 +636,19 @@ def forward_wait(args: argparse.Namespace, record: dict) -> tuple[str, int, Pend
     if answer.refused:
         return f"{ctx.TOOL} wait {args.lane}: {last_error(answer)}", 1, None
     ctx.CHECKPOINTED = answer.code == CHECKPOINT_EXIT
-    return answer.stdout.rstrip("\n"), answer.code, Pending(answer, command.cursors, [args.lane], record)
+    return answer.stdout.rstrip("\n"), answer.code, Pending(answer, [args.lane], record, who=who)
+
+
+def as_caller(who: str) -> list[str]:
+    """The words that name the caller there (no pane variable crosses SSH): its cursor, judged and sent back."""
+    return [] if who == delivery.assignments.DEFAULT_CALLER else ["--as", who]
 
 
 def any_forwarded(lanes: list[str]) -> bool:
     return ctx.FORWARDED is None and any(pointer(lane) is not None for lane in lanes)
 
 
-def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str, int, list[Pending]]:
+def fan_out_watch(lanes: list[str], minutes: float) -> tuple[str, int, list[Pending]]:
     """A watch over lanes on several machines (D16): one `watch --foreground` per machine, each against this
     machine's cursors and none advancing its target's, this machine's own lanes in a local child the same way. The
     first outcome ends the others (their stdin closes: each stops where it runs); every group that finished with an
@@ -714,8 +676,10 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
             proc.terminate()
 
     def one(label: str, target: Target, group: list[str], expect: dict) -> None:
-        argv = ["watch", *group, "--foreground", "--timeout-min", f"{minutes:g}", *coalesce.split()]
-        command = Command(argv, lanes=group, expect=expect, held=True)
+        # Neither the child here nor the target there has a pane variable: each judges by this caller's cursors.
+        argv = ["watch", *group, "--foreground", "--timeout-min", f"{minutes:g}",
+                *as_caller(ctx.CALLER)]
+        command = Command(argv, lanes=group, expect=expect, held=True, who=ctx.CALLER)
 
         def started(proc: subprocess.Popen) -> None:
             with lock:
@@ -743,7 +707,9 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         with contextlib.suppress(Exception):
             finished.append(done.get(timeout=max(0.1, deadline - time.monotonic())))
     messages, pending, code = [], [], None
-    for label, group, answer, error, command in finished:
+    rearm: set[str] = set(lanes)  # every name without an outcome that ends its work: one re-arm line for them all
+    reporting: list[tuple[int, object]] = []  # (its message's index, its `rearm`) per group that told an outcome
+    for label, group, answer, error, _command in finished:
         where = label or "this machine"
         if error is not None:
             if answer is None and (label, group) == finished[0][:2]:
@@ -751,13 +717,30 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
                 code = 1 if code is None else code
             continue
         if answer is None or answer.trailer is None or answer.refused:
-            if answer is not None and answer.refused and (label, group) == finished[0][:2]:
-                messages.append(f"{ctx.TOOL} watch on {where}: {last_error(answer)}")
-                code = 1 if code is None else code
+            if answer is not None and answer.refused:
+                rearm -= set(group)  # refused there (a stale pointer): never re-armed as it is
+                if (label, group) == finished[0][:2]:
+                    messages.append(f"{ctx.TOOL} watch on {where}: {last_error(answer)}")
+                    code = 1 if code is None else code
             continue
         if answer.code not in (0, 4) and (label, group) != finished[0][:2]:
-            continue  # stopped by the first outcome: nothing of it was told
+            continue  # stopped by the first outcome: nothing of it was told, every lane of it re-armed
+        kept = answer.trailer.get("rearm")
+        if isinstance(kept, list):
+            rearm -= set(group) - {str(lane) for lane in kept}
+        reporting.append((len(messages), kept))
         messages.append(answer.stdout.rstrip("\n"))
-        pending.append(Pending(answer, command.cursors, group))
+        pending.append(Pending(answer, group, local=not label, who=ctx.CALLER))
         code = answer.code if code is None or code == 0 else code
+    # One re-arm line for every group, once each group that told an outcome named its lanes (`rearm`; an older lane
+    # there names none: then each group's own line stays as it printed it); none when no group told one.
+    if reporting and all(isinstance(kept, list) for _, kept in reporting):
+        for index, _ in reporting:
+            messages[index] = "\n".join(line for line in messages[index].splitlines() if not line.startswith("Re-arm:"))
+        names = [lane for lane in lanes if lane in rearm]
+        if names:
+            messages.append(f"Re-arm: {ctx.TOOL} watch {' '.join(names)} --timeout-min {minutes:g}")
+        else:
+            messages.append(f"Re-arm: nothing left to watch (every lane settled or is gone): read the results, then "
+                            f"close the accepted lanes ({ctx.TOOL} close <lane>).")
     return "\n".join(message for message in messages if message), code or 0, pending

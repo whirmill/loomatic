@@ -24,7 +24,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import LifecycleTestCase, lane_events, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_sub_coordinator_tree import COORDINATOR_ROUTES, clean_lane_env  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase  # noqa: E402
 
@@ -64,7 +64,7 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
             self.assertNotEqual(refused.returncode, 0, f"{role}: {refused.stdout + refused.stderr}")
             self.assertIn(f"has no [roles.{role}]", refused.stderr)
             self.assertEqual(self.calls_of("tab create"), [], role)
-            self.assertFalse((self.base / f"xdg/lane/{name}.lane").exists(), role)
+            self.assertFalse((self.base / f"xdg/lane/{name}/.meta/lane.json").exists(), role)
 
         # Coordinator without [roles.coordinator] starts with explicit --kind/--model/--effort and keeps the grant.
         cases = (
@@ -86,10 +86,10 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
             start_call = self.calls_of("agent start")[-1]
             self.assertIn(f"--kind {kind}", start_call)
             self.assertTrue(start_call.endswith(expected_tail), start_call)
-            start_events = [ev for ev in lane_events(self.base / "xdg/lane", name) if ev.get("ev") == "start"]
+            # Its start row in the usage log (#234 B5: was the lane's .events); role and model are the record's.
+            start_events = [ev for ev in usage_rows(self.base / "xdg/lane", name) if ev.get("ev") == "start"]
             self.assertTrue(start_events, name)
-            self.assertEqual((start_events[-1].get("role"), start_events[-1].get("kind"),
-                              start_events[-1].get("model")), ("coordinator", kind, model))
+            self.assertEqual(start_events[-1].get("kind"), kind)
 
     def test_coordinator_with_route_unchanged_and_mismatched_kind_only_allowed_without_route(self) -> None:
         with_route = self.routing(COORDINATOR_ROUTES)
@@ -126,7 +126,7 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
         self.assertNotEqual(mismatch.returncode, 0, mismatch.stdout + mismatch.stderr)
         self.assertIn("--kind codex differs from role coordinator's kind claude", mismatch.stderr)
         self.assertEqual(len(self.calls_of("tab create")), tabs_before)
-        self.assertFalse((self.base / "xdg/lane/sub-codex.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/sub-codex/.meta/lane.json").exists())
 
         # Remove [roles.coordinator]: the exact same command now starts a coordinator lane on codex.
         without_route = self.routing(self.ROUTES)
@@ -146,7 +146,7 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
         refused = self.run_tool("start", "sub-none", "--role", "coordinator", "--cwd", str(self.cwd), **env)
         self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/sub-none.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/sub-none/.meta/lane.json").exists())
         assert_missing_coordinator_route_error(self, refused.stderr)
 
     def test_coordinator_empty_or_whitespace_explicit_flags_refused_without_mutation(self) -> None:
@@ -177,7 +177,7 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
                     for flag in expected_flags:
                         self.assertIn(flag, refused.stderr, (env_label, case_label, refused.stderr))
                     self.assertEqual(self.calls_of("tab create"), [], (env_label, case_label))
-                    self.assertFalse((self.base / f"xdg/lane/{name}.lane").exists(), (env_label, case_label))
+                    self.assertFalse((self.base / f"xdg/lane/{name}/.meta/lane.json").exists(), (env_label, case_label))
 
 
 class ExplicitPlanWhitespaceTests(unittest.TestCase):
@@ -239,7 +239,7 @@ class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
         )
         self.assertNotEqual(refused_writer.returncode, 0, refused_writer.stdout + refused_writer.stderr)
         self.assertIn("has no [roles.writer]", refused_writer.stderr)
-        self.assertFalse((self.lanes / "writer-rex.lane").exists())
+        self.assertFalse((self.lanes / "writer-rex/.meta/lane.json").exists())
 
         # Coordinator without [roles.coordinator] starts with explicit --kind/--model/--effort on Rex.
         started = self.lane(
@@ -260,7 +260,7 @@ class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
             "start", "sub-none", "--role", "coordinator", "--cwd", str(self.cwd), XDG_CONFIG_HOME=str(config),
         )
         self.assertNotEqual(refused_none.returncode, 0, refused_none.stdout + refused_none.stderr)
-        self.assertFalse((self.lanes / "sub-none.lane").exists())
+        self.assertFalse((self.lanes / "sub-none/.meta/lane.json").exists())
         assert_missing_coordinator_route_error(self, refused_none.stderr)
 
     def test_rex_coordinator_empty_or_whitespace_explicit_flags_refused_without_mutation(self) -> None:
@@ -282,7 +282,7 @@ class RexCoordinatorExplicitRouteTests(LaneRexTestCase):
                 self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
                 for flag in expected_flags:
                     self.assertIn(flag, refused.stderr, (label, refused.stderr))
-                self.assertFalse((self.lanes / f"{name}.lane").exists(), label)
+                self.assertFalse((self.lanes / f"{name}/.meta/lane.json").exists(), label)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

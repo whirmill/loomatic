@@ -2,8 +2,8 @@
 """Black-box tests for PR 3 of #74: `$XDG_STATE_HOME/lane/` state directory, wake paths and repository guard.
 
 Covers:
-- State dir writer: records, mirrors, ledger, `.session` (lane_session hook), checkpoints, lane dirs and
-  the release evidence all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
+- State dir writer: records, mirrors, the usage log, `.session` (lane_session hook), checkpoints, lane dirs and
+  the archive of a closed lane all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
   2. git-ff-default busy-checkout detection (`tools/mux/bin/git-ff-default`)
@@ -88,8 +88,6 @@ def clean_env(home: Path, *bin_dirs: Path, **extra: str) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "LANE_AUTO_PRUNE": "0",
-        "HERDR_LANE_AUTO_PRUNE": "0",
         **extra,
     }
 
@@ -108,8 +106,9 @@ def load_module_from_path(name: str, path: Path):
 
 
 def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
-    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and the release evidence
-    appear under `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`."""
+    """Records, the usage log, `.session`, checkpoints, lane dirs, a forwarded command's scratch and a closed lane's archive
+    appear under `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`. One directory per
+    lane (#234, 13d): its start record, log, checkpoints and session are in its `.meta/`, never flat beside it."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -146,13 +145,17 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
             HERDR_HEAVY_BIN=str(heavy),
         )
 
-        # 1. Start record (.lane) and ledger (.events).
+        # 1. Start record (.meta/lane.json), its log (.meta/log) and the usage log (events.jsonl; #234 B5: was the
+        # lane's .events).
+        meta = new_dir / "demo/.meta"
         started = subprocess.run([str(LANE), "start", "demo", "--kind", "codex", "--cwd", str(cwd)],
                                  env=env, capture_output=True, text=True, timeout=30)
         assert started.returncode == 0, started.stdout + started.stderr
-        assert (new_dir / "demo.lane").is_file(), f"missing {new_dir / 'demo.lane'}"
-        assert (new_dir / "demo.events").is_file(), f"missing {new_dir / 'demo.events'}"
-        record = json.loads((new_dir / "demo.lane").read_text())
+        assert (meta / "lane.json").is_file(), f"missing {meta / 'lane.json'}"
+        assert (meta / "log").is_file(), f"missing {meta / 'log'}"
+        assert (new_dir / "events.jsonl").is_file(), f"missing {new_dir / 'events.jsonl'}"
+        assert not (new_dir / "demo.events").exists()
+        record = json.loads((meta / "lane.json").read_text())
         generation = record["generation"]
 
         # 2. Checkpoint (.checkpoints).
@@ -162,7 +165,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
             capture_output=True, text=True, timeout=30,
         )
         assert cp.returncode == 0, cp.stdout + cp.stderr
-        assert (new_dir / "demo.checkpoints").is_file(), f"missing {new_dir / 'demo.checkpoints'}"
+        assert (meta / "checkpoints").is_file(), f"missing {meta / 'checkpoints'}"
 
         # 3. Session hook (.session).
         hook_env = {**env, "LOOMATIC_LANE": "demo", "LOOMATIC_LANE_GENERATION": generation}
@@ -172,7 +175,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
             env=hook_env, capture_output=True, text=True, timeout=30,
         )
         assert hook.returncode == 0, hook.stderr
-        assert (new_dir / "demo.session").is_file(), f"missing {new_dir / 'demo.session'}"
+        assert (meta / "session").is_file(), f"missing {meta / 'session'}"
 
         # 4. A lane dir (`put`) and a forwarded command's scratch (lane/.forwarded/, removed after it).
         brief = root / "brief.md"
@@ -183,7 +186,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
         assert (new_dir / "demo/brief.md").is_file()
         envelope = {"argv": ["status"], "backend": "herdr", "caller": {"machine": "mac", "pane": "w9:p1"},
                     "nonce": "0" * 32}
-        forwarded = subprocess.run([str(LANE), "forwarded", "--interface", "1"], input=json.dumps(envelope) + "\n",
+        forwarded = subprocess.run([str(LANE), "forwarded", "--interface", "2"], input=json.dumps(envelope) + "\n",
                                    env=clean_env(home, bin_dir, XDG_STATE_HOME=str(state_home),
                                                  FAKE_STATE=str(state_file), FAKE_LOG=str(root / "herdr.log")),
                                    capture_output=True, text=True, timeout=30)
@@ -191,10 +194,15 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
         assert "own pane:" not in forwarded.stdout + forwarded.stderr  # a forwarded status names no pane there
         assert (new_dir / ".forwarded").is_dir() and not any((new_dir / ".forwarded").iterdir())
 
-        # 5. Close: its release evidence (.released). (Lane jobs are no longer archived there: #220, 12b.)
+        # 5. Close: the lane's directory archived under the state dir (#234, 13d D2), its log there.
         closed = subprocess.run([str(LANE), "close", "demo"], env=env, capture_output=True, text=True, timeout=30)
         assert closed.returncode == 0, closed.stdout + closed.stderr
-        assert (new_dir / "demo.released").is_file(), f"missing {new_dir / 'demo.released'}"
+        archived = [path for path in (new_dir / ".archive").iterdir() if path.name.startswith("demo-")]
+        assert len(archived) == 1, f"missing the archive of demo in {new_dir / '.archive'}"
+        assert not meta.exists() and "closed pane" in (archived[0] / ".meta/log").read_text()
+        flat = sorted(path.name for path in new_dir.iterdir()
+                      if path.suffix in (".lane", ".log", ".session", ".checkpoints", ".forward"))
+        assert flat == [], f"flat files of the previous layout: {flat}"
 
         assert not old_dir.exists(), f"legacy state dir should never be created: {old_dir}"
 
@@ -207,7 +215,15 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
 
 
 
-def _check_reader_git_ff_default(root: Path, folder: str) -> bool:
+def _write_record(lanes: Path, data: dict, flat: bool) -> None:
+    """Lane demo's start record: in its lane directory (<lanes>/demo/.meta/lane.json, #234 13d), or, `flat`, where the
+    previous layout kept it (<lanes>/demo.lane), which no reader reads any more."""
+    path = lanes / "demo.lane" if flat else lanes / "demo/.meta/lane.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def _check_reader_git_ff_default(root: Path, folder: str, flat: bool = False) -> bool:
     home = root / "home"
     home.mkdir()
     state_home = root / "state"
@@ -244,7 +260,7 @@ def _check_reader_git_ff_default(root: Path, folder: str) -> bool:
     git("commit", "-qm", "v2", cwd=upstream)
     git("push", "-q", "origin", "main", cwd=upstream)
 
-    (lanes / "demo.lane").write_text(json.dumps({"pane_id": "w1:p9", "cwd": str(clone)}))
+    _write_record(lanes, {"pane_id": "w1:p9", "cwd": str(clone)}, flat)
     proc = subprocess.run([sys.executable, str(GIT_FF_DEFAULT), str(clone)],
                           env=git_env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -254,13 +270,13 @@ def _check_reader_git_ff_default(root: Path, folder: str) -> bool:
 
 
 
-def _check_reader_laneguard(root: Path, folder: str) -> bool:
+def _check_reader_laneguard(root: Path, folder: str, flat: bool = False) -> bool:
     home = root / "home"
     home.mkdir()
     state_home = root / "state"
     lanes = state_home / folder
     lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text(json.dumps({"pane_id": "w1:p4", "kind": "codex"}))
+    _write_record(lanes, {"pane_id": "w1:p4", "kind": "codex"}, flat)
     agents = root / "agents"
     agents.mkdir()
     log = root / "calls.log"
@@ -286,11 +302,11 @@ def _check_reader_laneguard(root: Path, folder: str) -> bool:
     return any("Lane demo is blocked" in line for line in log.read_text().splitlines())
 
 
-def _check_reader_mux_job_lane_live(root: Path, folder: str) -> bool:
+def _check_reader_mux_job_lane_live(root: Path, folder: str, flat: bool = False) -> bool:
     state_home = root / "state"
     lanes = state_home / folder
     lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text(json.dumps({"pane_id": "block:9"}))
+    _write_record(lanes, {"pane_id": "block:9"}, flat)
     env = clean_env(root / "home", XDG_STATE_HOME=str(state_home))
     code = (
         f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
@@ -301,11 +317,11 @@ def _check_reader_mux_job_lane_live(root: Path, folder: str) -> bool:
     return json.loads(proc.stdout) is True
 
 
-def _check_reader_mux_notify(root: Path, folder: str) -> bool:
+def _check_reader_mux_notify(root: Path, folder: str, flat: bool = False) -> bool:
     state_home = root / "state"
     lanes = state_home / folder
     lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text(json.dumps({"pane_id": "block:99"}))
+    _write_record(lanes, {"pane_id": "block:99"}, flat)
     env = clean_env(root / "home", XDG_STATE_HOME=str(state_home), REX_BLOCK="block:99")
     code = (
         f"import sys, json, os; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
@@ -316,11 +332,11 @@ def _check_reader_mux_notify(root: Path, folder: str) -> bool:
     return json.loads(proc.stdout) is True
 
 
-def _check_reader_rex_lane_runner(root: Path, folder: str) -> bool:
+def _check_reader_rex_lane_runner(root: Path, folder: str, flat: bool = False) -> bool:
     state_home = root / "state"
     lanes = state_home / folder
     lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text(json.dumps({"generation": "gen1", "pane_id": "block:9"}))
+    _write_record(lanes, {"generation": "gen1", "pane_id": "block:9"}, flat)
     env = clean_env(root / "home", XDG_STATE_HOME=str(state_home))
     code = (
         f"import sys, json; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
@@ -342,14 +358,18 @@ STATE_DIR_READERS = (
 
 @pytest.mark.parametrize(("name", "probe"), STATE_DIR_READERS, ids=[item[0] for item in STATE_DIR_READERS])
 def test_state_dir_reader_sees_lane_and_ignores_herdr_lane(name: str, probe) -> None:
-    """Every reader sees a record only under `lane/` and does NOT see one only under `herdr-lane/`."""
+    """Every reader sees a record only in its lane directory under `lane/` (<lane>/.meta/lane.json), and does NOT see
+    one only under `herdr-lane/`, nor a flat <lane>.lane of the previous layout (#234, 13d)."""
     with tempfile.TemporaryDirectory() as raw_new:
         seen_new = probe(Path(raw_new).resolve(), "lane")
     with tempfile.TemporaryDirectory() as raw_old:
         seen_old = probe(Path(raw_old).resolve(), "herdr-lane")
+    with tempfile.TemporaryDirectory() as raw_flat:
+        seen_flat = probe(Path(raw_flat).resolve(), "lane", flat=True)
 
-    assert seen_new is True, f"{name}: did not see record at $XDG_STATE_HOME/lane/"
+    assert seen_new is True, f"{name}: did not see record at $XDG_STATE_HOME/lane/demo/.meta/lane.json"
     assert seen_old is False, f"{name}: unexpectedly saw record only at legacy $XDG_STATE_HOME/herdr-lane/"
+    assert seen_flat is False, f"{name}: unexpectedly read the flat record $XDG_STATE_HOME/lane/demo.lane"
 
 
 # ---------------------------------------------------------------------------
@@ -493,7 +513,8 @@ def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> No
             state_home = root / "state"
             lanes = state_home / "lane"
             lanes.mkdir(parents=True)
-            (lanes / "demo.lane").write_text(json.dumps({"pane_id": "w1:p4", "kind": "codex"}))
+            (lanes / "demo/.meta").mkdir(parents=True, exist_ok=True)
+            (lanes / "demo/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p4", "kind": "codex"}))
             agents = root / "agents"
             agents.mkdir()
             log = root / "calls.log"
@@ -526,12 +547,13 @@ def test_process_scan_and_laneguard_arm_lane_wait_watch_and_remote_lanes() -> No
                 (".watch", ("lane", "watch", "alpha", "demo", "--foreground")),
                 (".remote-pid", ("lane", "forwarded", "--interface", "1")),
             )
+            markers = {".pid": "pid", ".watch": "watch", ".remote-pid": "remote-pid"}  # in demo/.meta (#234, 13d)
             for suffix, argv in armed_cases:
                 for old_suffix in (".pid", ".watch", ".remote-pid"):
-                    (lanes / f"demo{old_suffix}").unlink(missing_ok=True)
+                    (lanes / "demo/.meta" / markers[old_suffix]).unlink(missing_ok=True)
                 sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv])
                 sleepers.append(sleeper)
-                (lanes / f"demo{suffix}").write_text(json.dumps({"pid": sleeper.pid, "lane": "demo"}))
+                (lanes / "demo/.meta" / markers[suffix]).write_text(json.dumps({"pid": sleeper.pid, "lane": "demo"}))
                 log.write_text("")
                 run = subprocess.run([sys.executable, str(LANEGUARD)], env=env,
                                      capture_output=True, text=True, timeout=30)
@@ -553,7 +575,8 @@ def test_laneguard_hints_name_lane_watch_and_wait() -> None:
         state_home = root / "state"
         lanes = state_home / "lane"
         lanes.mkdir(parents=True)
-        (lanes / "demo.lane").write_text(json.dumps({"pane_id": "w1:p4", "coordinator": "w1:p1", "kind": "codex"}))
+        (lanes / "demo/.meta").mkdir(parents=True, exist_ok=True)
+        (lanes / "demo/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p4", "coordinator": "w1:p1", "kind": "codex"}))
         agents = root / "agents"
         agents.mkdir()
         (agents / "demo").write_text("working")

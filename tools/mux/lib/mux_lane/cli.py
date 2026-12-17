@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
                        + "; --cwd is a path on that machine")
     begin.add_argument("--force", action="store_true",
                        help="start even when the target machine's lanes reach its lane cap (lane-heavy's lane budget; "
-                            "recorded in the lane history); never lifts a taken name or worktree")
+                            "recorded in the usage log); never lifts a taken name or worktree")
     begin.add_argument("--wt-branch", metavar="BRANCH",
                        help="--cwd is the repository: start in BRANCH's Worktrunk worktree there, created when "
                             "missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "
@@ -123,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "then close it")
     end.add_argument("--force", action="store_true",
                      help="close a working or unknown lane too, stopping its harness (with --cascade, its "
-                          "lanes too; with --wait, once the wait times out); history records it as forced")
+                          "lanes too; with --wait, once the wait times out); the usage log records it as forced")
     end.add_argument("--timeout-min", type=float, default=CLOSE_WAIT_MIN,
                      help=f"bound for --wait (default {CLOSE_WAIT_MIN})")
     end.add_argument("--cascade", action="store_true",
@@ -148,11 +148,6 @@ def build_parser() -> argparse.ArgumentParser:
     shown.add_argument("--file", type=Path, metavar="PATH", help="another file there (default: the recorded one)")
     shown.add_argument("--lines", type=int, default=RESULT_LINES, metavar="N",
                        help=f"last N lines (default {RESULT_LINES})")
-    past = commands.add_parser("history", help="print what you were told about a lane: its event log")
-    past.add_argument("lane")
-    past.add_argument("--all", action="store_true", help="every lane of that name, not only since its last start")
-    past.add_argument("--json", action="store_true", help="print the raw events")
-    past.add_argument("--lines", type=int, default=50, metavar="N", help="last N events (default 50)")
     copier = commands.add_parser("put", help="copy a local file into the lane's directory on its machine")
     copier.add_argument("lane")
     copier.add_argument("source", type=Path, help="a file on this machine")
@@ -173,14 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--forge", metavar="TEXT", help="the Git and forge authority it carries")
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
-    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them")
+    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them, at once")
     watcher.add_argument("lanes", nargs="+")
     watcher.add_argument("--timeout-min", type=float, default=60, help="bound (default 60)")
-    watcher.add_argument("--coalesce-s", type=float, metavar="N",
-                         help="batch window: summary checkpoints are held up to N s (a finite number >= 0) and "
-                              "reported together in one wake; any other event wakes at once "
-                              "(default LANE_WATCH_COALESCE_S, else 30 over two or more lanes, 1 over one; "
-                              "0 disables)")
+    watcher.add_argument("--as", dest="as_name", metavar="NAME",
+                         help="who reads the outcomes, outside a pane (default: your pane, else \"default\")")
     watch_mode = watcher.add_mutually_exclusive_group()
     watch_mode.add_argument("--foreground", action="store_true", help="wait here (implied in Claude Code)")
     watch_mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
@@ -190,10 +182,10 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
                       help="summary (default: news a watch may batch), question (the coordinator must decide; you go on) or "
                            "alert (something broke or is at risk): a question or an alert wakes every watch at once")
-    pruner = commands.add_parser("prune", help="remove this machine's released lane directories")
+    pruner = commands.add_parser("prune", help="remove this machine's archives of closed lanes older than N days")
     pruner.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
-                        help=f"keep a directory with a file newer than N days (default {PRUNE_DAYS:g})")
-    pruner.add_argument("--dry-run", action="store_true", help="only list what it would remove and why")
+                        help=f"remove the archives closed more than N days ago (default {PRUNE_DAYS:g})")
+    pruner.add_argument("--dry-run", action="store_true", help="only list each archive and whether it would go")
     pruner.add_argument("--json", action="store_true", help="print the rows as JSON")
     routes = commands.add_parser("route", help="show each role's route chain and the entry a start takes now")
     routes.add_argument("role", nargs="?", choices=ROLES, help="one role (default: every role in the table)")
@@ -232,18 +224,19 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="submit only: arm no wait and leave an armed wait running")
             command.add_argument("--new-result", action="store_true",
                                  help="allocate a new result file in the lane's directory on its machine, name it "
-                                      "in the prompt and wait on it (excludes --until-file)")
+                                      "in the prompt and wait on it")
         command.add_argument("--timeout-min", type=float, default=60, help="bound for the wait (default 60)")
-        command.add_argument("--until-file", type=Path, metavar="PATH",
-                             help="absolute path: end only at a final RESULT: line in PATH, at blocked or at the timeout"
-                                  + (" (default: the --until-file of the wait this send replaces)" if name == "send" else ""))
         command.add_argument("--close-on-done", action="store_true",
-                             help="with --until-file: close the lane after RESULT: done once it is idle, never after BLOCKED")
+                             help="with a result file (its assignment's): close the lane after RESULT: done once it "
+                                  "is idle, never after BLOCKED")
         mode = command.add_mutually_exclusive_group()
         mode.add_argument("--foreground", action="store_true",
                           help="wait here and print the outcome (Pi; implied in Claude Code)")
         mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
         command.add_argument("--no-detach", action="store_true", help=argparse.SUPPRESS)
+        command.add_argument("--as", dest="as_name", metavar="NAME",
+                             help="who reads the outcome, outside a pane (default: your pane, else \"default\"): "
+                                  "each caller gets each outcome once")
     return parser
 
 
@@ -305,11 +298,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "put":
             from .assignment import put
             return put(args.lane, args.source, args.name)
-        if args.command == "history":
-            if args.lines <= 0:
-                parser.error("--lines must be positive")
-            from .reporting import history
-            return history(args.lane, args.all, args.json, args.lines)
         if args.command == "brief":
             if args.result and not args.result.is_absolute():
                 parser.error("--result must be an absolute path on the lane's machine")
@@ -395,7 +383,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     """send and wait (sending.py): a refusal before anything is armed (a forwarded lane's machine unreachable, its
     `lane` missing or of another interface, a name both here and forwarded, no backend chosen) is told and exits 1,
     as a forwarded wait that fails does, never a traceback. Never the error's own code: a wait's exit codes have
-    meanings of their own (2: not armed over an unacknowledged result, 4: a checkpoint)."""
+    meanings of their own (4: a checkpoint, 5: replaced by a newer send or wait)."""
     from .sending import send_or_wait as run
     try:
         return run(args, parser)

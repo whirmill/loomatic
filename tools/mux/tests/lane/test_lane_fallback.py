@@ -4,7 +4,7 @@
 The routing table's chain, [[roles.<role>.routes]] (and the deprecated [roles.<role>.fallback], read as a chain of
 two), its refusals, the route plan and its flags (--route N, --no-fallback, the retired --fallback), the walk that
 skips an entry on a failed login check (here and on --machine) or an unexpired quota marker and stops on anything
-else, its visibility (one FALLBACK: line, the start record's `route`, history, status, result), `lane route`, the
+else, its visibility (one FALLBACK: line, the start record's `route`, status, result), `lane route`, the
 quota markers a wait or watch sets from Pi's structured error on Rex, the recovery they name, and `lane quota`.
 Fakes only: the Herdr and Rex fakes of the other lane tests, fake harness CLIs; no live multiplexer, harness,
 provider or user state is touched.
@@ -26,7 +26,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, assignment, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
 # The review chain: a Pi subscription route first, Antigravity on its own subscription second.
@@ -411,7 +411,7 @@ class QuotaRulesTests(unittest.TestCase):
                 self.assertIsNone(quota.classify("pi", quota.SCREEN, line))
 
     def record(self, lane: str, **fields: object) -> None:
-        path = Path(self.tmp.name) / "lane" / f"{lane}.lane"
+        path = Path(self.tmp.name) / "lane" / f"{lane}/.meta/lane.json"
         fields = {"model": "google-ai-ultra/gemini-4-neon", **fields}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"pane_id": "block:01", "kind": "pi", "backend": "rex", **fields}))
@@ -511,7 +511,7 @@ class QuotaRulesTests(unittest.TestCase):
         (coordinator started on explicit flags, with or without routing.toml), and names what to do instead."""
         quota = self.quota
         self.record("sub-exp", role="coordinator", orchestrate=True, depth=1, effort="high", cwd="/w/tree")
-        rec = json.loads((Path(self.tmp.name) / "lane/sub-exp.lane").read_text())
+        rec = json.loads((Path(self.tmp.name) / "lane/sub-exp/.meta/lane.json").read_text())
 
         # 1. No routing.toml at all (default setUp config dir has none).
         for label, out in (
@@ -592,10 +592,11 @@ class ChainStartTests(LifecycleTestCase):
         return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}/.meta/lane.json").read_text())
 
     def events(self, name: str) -> list[dict]:
-        return [json.loads(line) for line in (self.base / f"xdg/lane/{name}.events").read_text().splitlines()]
+        """The lane's rows in the usage log (#234 B5: were its .events)."""
+        return usage_rows(self.base / "xdg/lane", name)
 
     def mark(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return self.run_tool("quota", *args, **{**self.table, **env})
@@ -631,11 +632,12 @@ class ChainStartTests(LifecycleTestCase):
         [skip] = record["route"]["skipped"]
         self.assertEqual(skip["route"], {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon", "effort": "high"})
         self.assertIn("login check failed", skip["reason"])
+        # The usage log's start row names the harness that started; the route stays in the start record (above) and
+        # status (#234 B5: the per-lane history row that repeated it is gone with .events).
         [started] = [row for row in self.events("rev-a") if row["ev"] == "start"]
-        self.assertEqual((started["role"], started["route"]["skipped"][0]["route"]["kind"]), ("review", "pi"))
+        self.assertEqual(started["kind"], "agy")
         shown = ("FALLBACK of role review: route 2/2, skipped pi / google-ai-ultra/gemini-4-neon / high (login check "
                  "failed")
-        self.assertIn(shown, self.run_tool("history", "rev-a").stdout)
         status = self.run_tool("status", "--all")
         self.assertIn(f"  route: {shown}", status.stdout, status.stderr)
         rows = json.loads(self.run_tool("status", "--all", "--json").stdout)
@@ -644,12 +646,12 @@ class ChainStartTests(LifecycleTestCase):
         shown_result = self.run_tool("result", "rev-a", "--file", str(result_file))
         self.assertIn(f"route: {shown}", shown_result.stdout, shown_result.stderr)
         self.assertIn("on route 2/2 of role review, skipped pi/google-ai-ultra/gemini-4-neon/high",
-                      (self.base / "xdg/lane/rev-a.log").read_text())
+                      (self.base / "xdg/lane/rev-a/.meta/log").read_text())
 
     def test_a_record_from_before_the_chains_still_shows_its_fallback(self) -> None:
         # A lane started by the former single fallback keeps `fallback` in its record: status reads it as entry 2.
         self.assertEqual(self.start("rev-o", FAKE_PI_LOGIN="not_ready").returncode, 0)
-        path = self.base / "xdg/lane/rev-o.lane"
+        path = self.base / "xdg/lane/rev-o/.meta/lane.json"
         record = json.loads(path.read_text())
         del record["route"]
         record["fallback"] = {"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "old"}
@@ -681,7 +683,7 @@ class ChainStartTests(LifecycleTestCase):
                 self.assertNotIn("FALLBACK", result.stdout + result.stderr)
                 self.assertNotIn("agy models", self.calls.read_text())
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+                self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
 
     def test_an_error_after_a_skip_stops_the_walk_naming_both(self) -> None:
         # Entry 1 (agy) is logged out: skipped; entry 2 (pi) fails its check for another reason: the start stops
@@ -697,7 +699,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertNotIn("role review", result.stdout)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
 
     def test_every_entry_skipped_stops_naming_each_reason(self) -> None:
         result = self.start("rev-z", FAKE_PI_LOGIN="not_ready", FAKE_LOGIN="false")
@@ -710,7 +712,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertNotIn("role review", result.stdout)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
 
     def test_a_three_route_chain_skips_every_marked_entry_on_one_fallback_line(self) -> None:
         table = self.routing(REVIEW + CODEX)
@@ -733,7 +735,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("every route of its chain is skipped", refused.stderr)
         self.assertEqual(refused.stderr.count("quota marker"), 3, refused.stderr)
-        self.assertFalse((self.base / "xdg/lane/rev-d.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-d/.meta/lane.json").exists())
 
     def test_route_n_takes_that_entry_as_it_is_without_checking_the_others(self) -> None:
         result = self.start("rev-f", "--route", "2")
@@ -766,7 +768,7 @@ class ChainStartTests(LifecycleTestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(words, result.stderr)
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+                self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
         alone = self.run_tool("start", "rev-z", "--kind", "pi", "--model", "a/b", "--route", "2", "--cwd",
                               str(self.cwd))
         self.assertIn("need --role", alone.stderr)
@@ -856,7 +858,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertIn("pi is not logged in", result.stderr)
         self.assertNotIn("FALLBACK", result.stdout + result.stderr)
         self.assertNotIn("agy models", self.calls.read_text())
-        self.assertFalse((self.base / "xdg/lane/rev-r.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-r/.meta/lane.json").exists())
 
     def test_quota_command_rules(self) -> None:
         self.assertEqual(self.mark("mark", "codex", "--hours", "2").returncode, 0)
@@ -908,7 +910,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
         done = self.lane("start", name, "--kind", "pi", "--model", "google-ai-ultra/gemini-4-neon", "--cwd",
                          str(self.cwd), "--share-cwd", FAKE_AGENT_MODE="idle")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
-        path = self.lanes / f"{name}.lane"
+        path = self.lanes / f"{name}/.meta/lane.json"
         record = json.loads(path.read_text())
         record.update(role="review", brief=str(self.tmp / "brief.md"), brief_result=str(self.tmp / "result.md"))
         path.write_text(json.dumps(record))
@@ -922,7 +924,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
         -> `quota clear` with the printed key lifts it."""
         record = self.quota_lane("rev-p")
         self.assertEqual((record["backend"], record["model"]), ("rex", "google-ai-ultra/gemini-4-neon"))
-        done = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
+        self.name_result("rev-p", self.tmp / "result.md")
+        done = self.lane("send", "rev-p", f"error:{ALLOWANCE}",
                          "--timeout-min", "1")
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until", done.stdout)
@@ -933,10 +936,11 @@ class QuotaWaitRexTests(LaneRexTestCase):
         [marker] = self.markers()
         self.assertEqual((marker["key"], marker["source"], marker["lane"]), (self.KEY, "wait", "rev-p"))
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=120)
-        events = [json.loads(line) for line in (self.lanes / "rev-p.events").read_text().splitlines()]
-        [failed] = [row for row in events if row["ev"] == "failed"]
-        self.assertEqual(failed["quota"]["key"], self.KEY)
-        self.assertIn(f"QUOTA marker {self.KEY}", self.lane("history", "rev-p").stdout)
+        # The failure in the lane's assignment record, which reroute reads (#234 B5: was a .events row).
+        failure = assignment(self.lanes, "rev-p")["failure"]
+        self.assertEqual(failure["quota"]["key"], self.KEY)
+        self.assertEqual([row["outcome"] for row in usage_rows(self.lanes, "rev-p") if row["ev"] == "deliver"],
+                         ["failed"])
         # The next start of the role skips to entry 2, without checking the marked primary.
         nxt = self.lane("start", "rev-q", "--role", "review", "--cwd", str(self.cwd), "--share-cwd",
                         FAKE_AGENT_MODE="idle")
@@ -970,8 +974,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
     def test_a_quota_error_line_on_the_screen_sets_no_marker(self) -> None:
         """Pane text never sets a marker, even a harness error line about quota on a Pi lane on Rex."""
         self.quota_lane("rev-t")
-        done = self.lane("send", "rev-t", "say:API Error: 429 quota exceeded", "--until-file",
-                         str(self.tmp / "result.md"), "--timeout-min", "1")
+        self.name_result("rev-t", self.tmp / "result.md")
+        done = self.lane("send", "rev-t", "say:API Error: 429 quota exceeded", "--timeout-min", "1")
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn("API Error: 429 quota exceeded", done.stdout)
         self.assertNotIn("QUOTA", done.stdout)
@@ -981,16 +985,17 @@ class QuotaWaitRexTests(LaneRexTestCase):
         # No --model, no route key. A pi start without one is refused since #160, so this is a lane recorded
         # without one (an older start): its record loses the model it started with.
         self.start("rev-m", kind="pi", model="google-ai-ultra/gemini-4-neon")
-        path = self.lanes / "rev-m.lane"
+        path = self.lanes / "rev-m/.meta/lane.json"
         record = json.loads(path.read_text())
         del record["model"]
         path.write_text(json.dumps(record))
-        done = self.lane("send", "rev-m", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
+        self.name_result("rev-m", self.tmp / "result.md")
+        done = self.lane("send", "rev-m", f"error:{ALLOWANCE}",
                          "--timeout-min", "1")
         self.assertIn("QUOTA: pi reports Google AI Ultra allowance; no marker set", done.stdout, done.stderr)
         self.assertNotIn("quota clear pi ", done.stdout)
         self.assertEqual(self.markers(), [])
-        self.assertIn("QUOTA, no marker (no model recorded)", self.lane("history", "rev-m").stdout)
+        self.assertEqual(assignment(self.lanes, "rev-m")["failure"]["quota"], {"key": None, "error": "no model recorded"})
 
     def test_a_watch_on_a_quota_error_sets_the_marker_and_another_error_none(self) -> None:
         self.quota_lane("rev-w")
@@ -1019,8 +1024,9 @@ class QuotaWaitRexTests(LaneRexTestCase):
             "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
         )
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr + self.start_evidence("sub-exp"))
+        self.name_result("sub-exp", self.tmp / "sub-result.md")
         done = self.lane(
-            "send", "sub-exp", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "sub-result.md"),
+            "send", "sub-exp", f"error:{ALLOWANCE}",
             "--timeout-min", "1", XDG_CONFIG_HOME=str(empty_cfg),
         )
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until",

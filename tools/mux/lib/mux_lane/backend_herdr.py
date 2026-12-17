@@ -230,6 +230,10 @@ class HerdrBackend(herdr_provider.HerdrProvider):
                 return pane, "idle", None, failure
         return pane, state, None, None
 
+    def look_time(self, pane: str) -> float | None:
+        """Herdr keeps no time with an agent's state: None."""
+        return None
+
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         """Give the lane's name back to the agent in its pane: Herdr clears an agent's name when it
         exits, so a harness restarted in the lane's pane is otherwise no longer the lane.

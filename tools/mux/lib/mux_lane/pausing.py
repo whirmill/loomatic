@@ -163,7 +163,7 @@ def remote_main(argv: list[str]) -> int:
               else "remote starts were not paused on this machine")
         return 0
     from .forwarding import this_machine
-    from .ledger import coordinator_pane
+    from .forwarded import coordinator_pane
     marker = {"reason": " ".join(args.reason).strip() or None, "machine": this_machine(), "pane": coordinator_pane(),
               "lane": sub.name if sub is not None else None,
               "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}

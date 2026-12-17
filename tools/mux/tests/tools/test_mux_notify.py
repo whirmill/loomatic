@@ -213,7 +213,8 @@ class NotifyTest(unittest.TestCase):
         # only REX_BLOCK matching a local .lane record and a fake rex answering whoami).
         lanes_dir = self.state / "lane"
         lanes_dir.mkdir(parents=True, exist_ok=True)
-        (lanes_dir / "lane-x.lane").write_text(json.dumps({"pane_id": "block:lane-x", "backend": "rex", "allow": []}))
+        (lanes_dir / "lane-x/.meta").mkdir(parents=True, exist_ok=True)
+        (lanes_dir / "lane-x/.meta/lane.json").write_text(json.dumps({"pane_id": "block:lane-x", "backend": "rex", "allow": []}))
         (self.bin / "rex").write_text(
             "#!/bin/sh\n"
             "for a; do case $a in whoami) "

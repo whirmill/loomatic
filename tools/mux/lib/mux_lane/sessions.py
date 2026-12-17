@@ -3,7 +3,7 @@ arguments.
 
 The core of `lane start --resume`. A lane's other flags (model, effort, access) come from its
 start record (starting.agent_args), so a resume never widens what the lane may do. The session ID is no secret,
-but it is kept out of logs, the ledger and printed plans: only the start record holds it.
+but it is kept out of logs, the usage log and printed plans: only the start record holds it.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def valid_session(session: object) -> bool:
 
 
 def hook_session_of(data: object, record: dict) -> str | None:
-    """The session in a lane session hook's <lane>.session (mux/lib/lane_session.py, read by the caller) when it
+    """The session in a lane session hook's <lane>/.meta/session (mux/lib/lane_session.py, read by the caller) when it
     is of this lane's start (`record`: its generation and kind) and a safe argv word; None otherwise."""
     if not isinstance(data, dict) or data.get("generation") != record.get("generation") or \
             data.get("harness") != record.get("kind") or not valid_session(data.get("session")):

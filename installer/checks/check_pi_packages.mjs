@@ -46,7 +46,9 @@ try {
  fs.writeFileSync(path.join(fakeBin,'herdr'),`#!/bin/sh
 echo "$*" >> "${herdrLog}"
 case "$1 $2 $4 $5" in
-  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/lane/$3.checkpoints"
+  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && mkdir -p "$HOME/.local/state/lane/$3/.meta" && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/lane/$3/.meta/checkpoints"
+    # The lane writes its result to the file its prompt names (send --new-result's last paragraph).
+    [ -n "$FAKE_RESULT" ] && printf '%s\n' "$4" | sed -n 's/^Write your whole result to \\(.*\\), in English;.*/\\1/p' | while read -r file; do printf 'findings\nRESULT: done\n' > "$file"; done
     echo '{"result":{"agent":{"agent_status":"working"}}}' ;;
   "agent wait --until working") case "$FAKE_RESUME" in
     timeout) echo '{"error":{"code":"timeout"}}' >&2; exit 1 ;;
@@ -55,6 +57,10 @@ case "$1 $2 $4 $5" in
     hang) echo $$ > "${herdrLog}.pid"; exec sleep 30 ;;
     *) echo '{"result":{"agent":{"agent_status":"done"}}}' ;; esac ;;
   "pane list"*) echo '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","label":null,"agent_session":{"value":"pi-session"}}]}}' ;;
+  # A bare agent's pane and that pane's shell (this check's own process): a send keys its assignment record to them
+  # (refused when Herdr cannot tell, #234).
+  "agent get"*) echo '{"result":{"agent":{"name":"'"$3"'","pane_id":"w1:p-'"$3"'","agent_status":"idle"}}}' ;;
+  "pane process-info"*) echo '{"result":{"process_info":{"pane_id":"'"$4"'","shell_pid":${process.pid}}}}' ;;
   "tab list"*) echo '{"result":{"tabs":[{"tab_id":"w1:t2","label":"2"}]}}' ;;
 esac
 `,{mode:0o755});
@@ -211,24 +217,24 @@ esac
  process.kill(hang,'SIGTERM');
  await settle(4);
  assert.equal(woken.length,4);assert.match(woken[3],/lane-c: the wait failed/);
- // result_file replaces an armed plain wait with one that ends at the file's RESULT: line.
- await laneWait.execute('t5',{lane:'lane-r',timeout_minutes:1});
- for(let i=0;i<100&&!lastWaits().some(l=>l==='agent wait lane-r --timeout 60000');i++)await new Promise(r=>setTimeout(r,50));
- const resultFile=path.join(base,'result.md');fs.writeFileSync(resultFile,'findings\nRESULT: done\n');
+ // A new task (new_result) replaces an armed plain wait with one that ends at its result file's RESULT: line.
+ await laneWait.execute('t5',{lane:'lane-s',timeout_minutes:1});
+ for(let i=0;i<100&&!lastWaits().some(l=>l==='agent wait lane-s --timeout 60000');i++)await new Promise(r=>setTimeout(r,50));
  // After the RESULT: line the wait lets the lane finish its turn, which this one has.
  delete process.env.FAKE_SETTLE;
- const switched=await laneWait.execute('t6',{lane:'lane-r',result_file:resultFile,timeout_minutes:1});
+ process.env.FAKE_RESULT='1';
+ const switched=await laneWait.execute('t6',{lane:'lane-s',prompt:'write it',new_result:true,timeout_minutes:1});
  assert.equal(switched.terminate,true);assert.doesNotMatch(switched.content[0].text,/Already armed/);
  await settle(5);
- assert.equal(woken.length,5,'only the result_file wait wakes');
- assert.match(woken[4],/result\.md ends with 'RESULT: done'\. The lane is done\./);
+ delete process.env.FAKE_RESULT;
+ assert.equal(woken.length,5,'only the result file wait wakes');
+ assert.match(woken[4],/lane-s\/result-\d{8}-\d{6}-\d+\.md ends with 'RESULT: done'\. The lane is done\./);
  // A checkpoint the lane records after the send wakes the coordinator too, with the re-arm command.
  process.env.FAKE_CHECKPOINT='night lanes may be released';
- const progress=path.join(base,'missing-result.md');
- await laneWait.execute('t7',{lane:'lane-k',prompt:'go',result_file:progress,timeout_minutes:1});await settle(6);
+ await laneWait.execute('t7',{lane:'lane-k',prompt:'go',new_result:true,timeout_minutes:1});await settle(6);
  delete process.env.FAKE_CHECKPOINT;
  assert.equal(woken.length,6);
- assert.match(woken[5],/Herdr lane lane-k: CHECKPOINT night lanes may be released \(still \w+\); re-arm: lane wait lane-k --until-file /);
+ assert.match(woken[5],/Herdr lane lane-k: CHECKPOINT night lanes may be released \(still \w+\); re-arm: lane wait lane-k\. /);
  // lane_wait wakes as a follow-up (its turn ended), each with a wake token for the lost-wake guard.
  assert(sent.every(({message,options})=>message.customType==='lane'&&options.deliverAs==='followUp'&&options.triggerTurn===true&&typeof message.details?.wake==='string'));
  const hook=async(name,event,ctx)=>{for(const handler of waker.handlers.get(name))await handler(event,ctx)};
@@ -284,11 +290,19 @@ case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id"
  assert.match(woken[10],/lane-g settled: done/);
  await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
  assert.equal(woken.length,12);assert.equal(woken[11],woken[10]);assert.equal(sent[11].options.deliverAs,'followUp');
- // A result an earlier wait printed and nobody acknowledged (lane-r's): a re-arm without `prompt` is
- // not armed (lane exits 2 at once) and that refusal wakes the coordinator like any outcome.
- await laneWait.execute('t10',{lane:'lane-r',timeout_minutes:1},undefined,undefined,idle);await settle(13);
+ // A re-arm without `prompt` after a result an earlier wait printed (lane-s's) arms a wait like any other (#234
+ // retired the refusal over an unread result) and its outcome wakes the coordinator: from no terminal (the shared
+ // "default" caller, whatever terminal runs this check) it is given again, marked so.
+ const terminals={REX_BLOCK:process.env.REX_BLOCK,HERDR_PANE_ID:process.env.HERDR_PANE_ID};
+ delete process.env.REX_BLOCK;delete process.env.HERDR_PANE_ID;
+ try {
+  await laneWait.execute('t10',{lane:'lane-s',timeout_minutes:1},undefined,undefined,idle);await settle(13);
+ } finally {
+  for(const [key,value] of Object.entries(terminals))if(value!==undefined)process.env[key]=value;
+ }
  assert.equal(woken.length,13);
- assert.match(woken[12],/^lane wait: not armed \(not a lane result\)[\s\S]*lane-r: 'RESULT: done' told [\s\S]*read it with lane result lane-r/);
+ assert.match(woken[12],/lane-s\/result-\d{8}-\d{6}-\d+\.md ends with 'RESULT: done' \(already delivered before: given again\)/);
+ assert.doesNotMatch(woken[12],/not armed/);
  // lane_wait on Rex: the same tool runs the same `lane`, which follows MUX_BACKEND to the Rex backend; the lane's
  // start record names its block, whose root status record goes from working (the resume) to done (settled).
  process.env.MUX_BACKEND='rex';
@@ -303,7 +317,8 @@ case "$*" in
   *) exit 1 ;;
 esac
 `,{mode:0o755});
- fs.writeFileSync(path.join(home,'.local/state/lane/lane-x.lane'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
+ fs.mkdirSync(path.join(home,'.local/state/lane/lane-x/.meta'),{recursive:true});
+ fs.writeFileSync(path.join(home,'.local/state/lane/lane-x/.meta/lane.json'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
  waitEvents.length=0;
  const rexArmed=await laneWait.execute('t11',{lane:'lane-x',timeout_minutes:1},undefined,undefined,idle);
  assert.equal(rexArmed.terminate,true,'lane_wait on Rex ends the turn too');
@@ -339,7 +354,7 @@ esac
  delete process.env.FAKE_CHECKPOINT;
  assert.equal(woken.length,beforeNew+1);
  const allocated=path.join(home,'.local/state/lane/lane-n/');
- assert.match(woken[beforeNew],new RegExp(`lane-n: CHECKPOINT halfway \\(still \\w+\\); re-arm: lane wait lane-n --until-file ${allocated.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}result-\\d{8}-\\d{6}-\\d+\\.md`));
+ assert.match(woken[beforeNew],/lane-n: CHECKPOINT halfway \(still \w+\); re-arm: lane wait lane-n\. /);
  assert(fs.readFileSync(herdrLog,'utf8').includes(`agent prompt lane-n new task\n\nWrite your whole result to ${allocated}result-`),'the prompt names the new result file');
  await hook('message_end',{type:'message_end',message:{role:'custom',customType:'lane',content:woken[beforeNew],details:sent[beforeNew].message.details}},busy);
  process.env.MUX_BACKEND='rex';

@@ -59,6 +59,7 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from fake_mux_fixtures import FAKE_AGENT, FAKE_HERDR_JSON, FAKE_REX, FAKE_SHELL, write_fakes  # noqa: E402
 from loomatic_testkit.constants import constants, merged  # noqa: E402
+from test_lane_core import assign  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -119,7 +120,9 @@ class LaneRexTestCase(unittest.TestCase):
                "SHELL": str(self.bin / "ksh"), "CLAUDE_CODE_SESSION_ID": "coordinator-session",
                **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05,
                             "mux_lane.api.HEAVY_BIN": str(self.heavy)}),
-               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", **hygiene.env()}
+               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", **hygiene.env(),
+               # A Herdr pane's shell beside Rex (conftest's stand-in): a send keys its record to its start time.
+               **({"FAKE_SHELL_PID": os.environ["FAKE_SHELL_PID"]} if os.environ.get("FAKE_SHELL_PID") else {})}
         return merged(env, extra)
 
     def lane(self, *args: str, tool: Path = LANE, timeout: float = 90, **env: str) -> subprocess.CompletedProcess[str]:
@@ -170,7 +173,8 @@ class LaneRexTestCase(unittest.TestCase):
         record = {"pane_id": pane, "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": str(self.cwd),
                   "coordinator": coordinator, "coordinator_workspace": "w1", "allow": [], "started": time.time(),
                   "generation": f"gen-{name}"}
-        (self.lanes / f"{name}.lane").write_text(json.dumps(record))
+        (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(record))
         return record
 
     def add_block(self, block: str, label: str = "other") -> None:
@@ -183,7 +187,16 @@ class LaneRexTestCase(unittest.TestCase):
                 for line in self.log.read_text().splitlines()]
 
     def record(self, name: str) -> dict:
-        return json.loads((self.lanes / f"{name}.lane").read_text())
+        return json.loads((self.lanes / f"{name}/.meta/lane.json").read_text())
+
+    def name_result(self, name: str, path: Path) -> Path:
+        """Lane `name`'s assignment record naming `path` as its result file, as a `send --new-result` or `--brief`
+        before leaves it (#234 B9: no command names a path, and this fake harness takes one-line prompts, not
+        --new-result's): a new assignment, every caller's cursor dropped; the lane's next plain send keeps it. `path`."""
+        for cursor in (self.lanes / name / ".meta").glob("cursor-*"):
+            cursor.unlink()
+        assign(self.lanes, name, sent=time.time(), result_file=path, send_id=f"send-{name}-{time.monotonic_ns()}")
+        return path
 
     def start(self, name: str, kind: str = "claude", mode: str = "idle", model: str | None = None, **env: str) -> dict:
         done = self.lane("start", name, "--kind", kind, *(["--model", model] if model else []), "--cwd", str(self.cwd),
@@ -196,7 +209,7 @@ class LaneRexTestCase(unittest.TestCase):
         with the harness's own output and the runner's exit line, and the lane log."""
         serial = self.rex_state()["serial"]
         screen = self.tmp / f"block:{serial:02d}.out"
-        log = self.lanes / f"{name}.log"
+        log = self.lanes / f"{name}/.meta/log"
         parts = [f"\n--- block:{serial:02d} screen ---\n" + (screen.read_text(errors="replace") if screen.exists()
                                                                else "(none)")]
         parts.append("\n--- lane log ---\n" + (log.read_text() if log.exists() else "(none)"))
@@ -307,14 +320,16 @@ class LaneRexTest(LaneRexTestCase):
         self.assertFalse(marker.exists())
         # Another generation of that name (a replaced lane) is not this one either.
         self.lanes.mkdir(parents=True)
-        (self.lanes / "lane-z.lane").write_text(json.dumps({"generation": "other", "pane_id": "block:99"}))
+        (self.lanes / "lane-z/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "lane-z/.meta/lane.json").write_text(json.dumps({"generation": "other", "pane_id": "block:99"}))
         done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
                                str(marker)], env=self.env(**constants({"mux_rex.lane_runner.START_READY_S": 0.3}), REX_BLOCK="block:99"),
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 1)
         self.assertFalse(marker.exists())
         # This generation, recorded for another block: a runner in the wrong block starts nothing either.
-        (self.lanes / "lane-z.lane").write_text(json.dumps({"generation": "abc", "pane_id": "block:99"}))
+        (self.lanes / "lane-z/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "lane-z/.meta/lane.json").write_text(json.dumps({"generation": "abc", "pane_id": "block:99"}))
         done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
                                str(marker)], env=self.env(**constants({"mux_rex.lane_runner.START_READY_S": 0.3}), REX_BLOCK="block:98"),
                               capture_output=True, text=True, timeout=30)
@@ -329,7 +344,7 @@ class LaneRexTest(LaneRexTestCase):
         plain_calls = self.calls()[before:]
         self.assertIsNone(plain["branch"])
         self.assertNotIn("  branch:", self.lane("status").stdout)
-        record = self.lanes / "lane-b.lane"
+        record = self.lanes / "lane-b/.meta/lane.json"
         record.write_text(json.dumps({**self.record("lane-b"), "branch": "feat/b"}))
         before = len(self.calls())
         [row] = json.loads(self.lane("status", "--json").stdout)
@@ -381,7 +396,7 @@ class LaneRexTest(LaneRexTestCase):
         closes = [call for call in self.calls() if call[:2] == ["block", "close"]]
         self.assertEqual(len(closes), 1, self.calls())
         self.assertEqual(set(self.rex_state()["blocks"]), {CALLER})
-        self.assertFalse((self.lanes / "lane-n.lane").exists())
+        self.assertFalse((self.lanes / "lane-n/.meta/lane.json").exists())
 
     def test_a_failed_screen_read_is_unreadable(self) -> None:
         # As on Herdr (test_lane_start): a failed capture is no screen, never searched for the model.
@@ -424,7 +439,7 @@ class LaneRexTest(LaneRexTestCase):
         second = self.lane("start", "lane-t2", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **wt)
         self.assertNotEqual(second.returncode, 0)
         self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", second.stderr)
-        self.assertFalse((self.lanes / "lane-t2.lane").exists())
+        self.assertFalse((self.lanes / "lane-t2/.meta/lane.json").exists())
 
     def test_option_help_names_each_launchers_own_multiplexer(self) -> None:
         # `lane` on Rex never describes --machine as a Herdr machine, nor a lane as a Herdr agent.

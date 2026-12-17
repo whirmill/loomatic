@@ -23,11 +23,11 @@ class LaneRexStatusTest(LaneRexTestCase):
 
     def test_the_coordinator_pane_is_found_from_either_launcher(self) -> None:
         # A Rex coordinator running lane (or a Herdr one running lane on Rex): its own pane, by the other
-        # multiplexer's variable, so a watch replacement and the unacked results keep to its own lanes.
+        # multiplexer's variable, so a watch replacement keeps to its own lanes.
         from unittest import mock
         from test_lane_core import lane_module
-        ledger = lane_module("ledger")
-        ctx = sys.modules["mux_lane.ctx"]
+        lane_module("cli")
+        forwarded, ctx = sys.modules["mux_lane.forwarded"], sys.modules["mux_lane.ctx"]  # moved from the ledger (#234 B5)
         for default, env, expected in (
                 ("herdr", {"REX_BLOCK": CALLER}, CALLER),
                 ("rex", {"HERDR_PANE_ID": HERDR_COORDINATOR}, HERDR_COORDINATOR),
@@ -37,22 +37,7 @@ class LaneRexStatusTest(LaneRexTestCase):
             clean = {key: value for key, value in os.environ.items() if key not in ("REX_BLOCK", "HERDR_PANE_ID")}
             with mock.patch.dict(os.environ, {**clean, **env}, clear=True), \
                     mock.patch.object(ctx, "LAUNCHER_BACKEND", default):
-                self.assertEqual(ledger.coordinator_pane(), expected, (default, env))
-
-    def test_lane_from_a_rex_coordinator_lists_only_its_own_unacked_results(self) -> None:
-        from unittest import mock
-        from test_lane_core import lane_module
-        acks = lane_module("acks")
-        ctx = sys.modules["mux_lane.ctx"]
-        records = [("mine", {"coordinator": CALLER}), ("theirs", {"coordinator": "block:99-other"})]
-        with mock.patch.dict(os.environ, {"REX_BLOCK": CALLER}), mock.patch.dict(os.environ, {}, clear=False) as env, \
-                mock.patch.object(ctx, "LAUNCHER_BACKEND", "herdr"), \
-                mock.patch.object(acks, "lane_records", return_value=records), \
-                mock.patch.object(acks, "sent_marker", return_value={}), \
-                mock.patch.object(acks.ledger, "unacked", return_value={"line": "RESULT: done"}), \
-                mock.patch.object(acks, "owed_line", side_effect=lambda lane, *_: lane):
-            env.pop("HERDR_PANE_ID", None)
-            self.assertEqual(acks.pending(set()), ["mine"])
+                self.assertEqual(forwarded.coordinator_pane(), expected, (default, env))
 
     def test_one_watch_follows_a_rex_lane_and_a_herdr_backend_lane_by_polling(self) -> None:
         # Lanes on both multiplexers in one watch: no single event stream covers them, so the watch polls each on
@@ -82,7 +67,7 @@ class LaneRexStatusTest(LaneRexTestCase):
                           CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertEqual(noted.returncode, 0, noted.stderr)
         self.assertIn("checkpoint recorded for lane lane-r", noted.stdout)
-        self.assertIn("need a decision", (self.lanes / "lane-r.checkpoints").read_text())
+        self.assertIn("need a decision", (self.lanes / "lane-r/.meta/checkpoints").read_text())
         self.assertIn("notice: Lane lane-r: checkpoint: need a decision", noted.stderr)
         self.assertFalse((self.lanes / "notices.jsonl").exists())  # the retired lane guard's spool is gone
         nested = self.lane("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), REX_BLOCK=block,
@@ -169,7 +154,8 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("RESULT: done", done.stdout)
         # send and its wait: through Rex, the record's backend (the outcome names it).
         sent = self.tmp / "sent.md"
-        done = self.lane("send", "lane-r", f"work:0.3:{sent}:RESULT: done", "--until-file", str(sent),
+        self.name_result("lane-r", sent)
+        done = self.lane("send", "lane-r", f"work:0.3:{sent}:RESULT: done",
                          "--timeout-min", "1", **none)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("Rex lane lane-r", done.stdout)
@@ -189,7 +175,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertTrue(listed.stdout.startswith("own pane: unknown (no backend chosen"), listed.stdout)
         self.assertIn("run `mux backend set rex|herdr`", listed.stdout.splitlines()[0])
-        self.assertFalse((self.lanes / "lane-new.lane").exists())
+        self.assertFalse((self.lanes / "lane-new/.meta/lane.json").exists())
         # A lane name with no record has no backend either.
         refused = self.lane("read", "lane-none", **none)
         self.assertEqual(refused.returncode, 2, refused.stderr)
@@ -199,7 +185,7 @@ class LaneRexStatusTest(LaneRexTestCase):
             done = self.lane("close", name, **none)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
-        self.assertFalse((self.lanes / "herdr-x.lane").exists())
+        self.assertFalse((self.lanes / "herdr-x/.meta/lane.json").exists())
 
     def test_close_from_rex_closes_a_live_herdr_coordinators_lane(self) -> None:
         """#159: a live Herdr coordinator never blocks a close from a Rex pane."""
@@ -241,7 +227,7 @@ class LaneRexStatusTest(LaneRexTestCase):
                            HERDR_PANE_ID="w1:p2", MUX_BACKEND="rex", CLAUDE_CODE_SESSION_ID="lane-session", **herdr)
         self.assertNotEqual(nested.returncode, 0)
         self.assertIn("refused inside lane herdr-x", nested.stderr)
-        self.assertFalse((self.lanes / "nested-1.lane").exists() or (self.lanes / "nested-2.lane").exists())
+        self.assertFalse((self.lanes / "nested-1/.meta/lane.json").exists() or (self.lanes / "nested-2/.meta/lane.json").exists())
 
     def test_a_rex_start_counts_live_herdr_backend_lanes(self) -> None:
         self.herdr_backend_lane_record("herdr-w", "w1:p2")
@@ -281,7 +267,8 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("fake agent ready", self.lane("read", "lane-other", REX_SESSION=SESSION).stdout)
         # send from SESSION to lane in session:02-other:
         result = self.tmp / "cross-result.md"
-        sent = self.lane("send", "lane-other", f"work:0.2:{result}:RESULT: done", "--until-file", str(result),
+        self.name_result("lane-other", result)
+        sent = self.lane("send", "lane-other", f"work:0.2:{result}:RESULT: done",
                          "--timeout-min", "1", REX_SESSION=SESSION)
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("RESULT: done", sent.stdout)
@@ -289,7 +276,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         closed = self.lane("close", "lane-other", REX_SESSION=SESSION)
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertNotIn(block, self.rex_state()["blocks"])
-        self.assertFalse((self.lanes / "lane-other.lane").exists())
+        self.assertFalse((self.lanes / "lane-other/.meta/lane.json").exists())
 
     def test_moved_block_event_not_found_inspects_and_retries(self) -> None:
         other = "session:02-other"
@@ -305,7 +292,8 @@ class LaneRexStatusTest(LaneRexTestCase):
                     window["session"] = other
         before_calls = len(self.calls())
         result = self.tmp / "moved-result.md"
-        sent = self.lane("send", "lane-moved", f"work:0.2:{result}:RESULT: done", "--until-file", str(result),
+        self.name_result("lane-moved", result)
+        sent = self.lane("send", "lane-moved", f"work:0.2:{result}:RESULT: done",
                          "--timeout-min", "1", REX_SESSION=SESSION)
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("RESULT: done", sent.stdout)

@@ -30,6 +30,16 @@ if plugin.STARTED_IN_A_TEST:
     os.environ["FAKE_REX_RUN"] = f"{os.getpid()}{secrets.token_hex(3)}"
 os.environ.setdefault("FAKE_REX_RUN", f"{os.getpid()}{secrets.token_hex(3)}")
 
+# The shell PID a fake Herdr's `pane process-info` names (FAKE_SHELL_PID, the pane's identity: a send keeps its
+# assignment record keyed to it, and one the provider cannot tell is refused, #234 B5): one live process with no
+# children for the whole run, so no lane engine finds a background job below it. It reads its stdin until the run that
+# started it ends (the pipe closes with it, whatever way it ends). A test that sets FAKE_SHELL_PID itself (a fake ps
+# listing's shell; "" for a Herdr that names none) keeps its own.
+if not os.environ.get("FAKE_SHELL_PID"):
+    SHELL_STAND_IN = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.environ["FAKE_SHELL_PID"] = str(SHELL_STAND_IN.pid)
+
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """On the controller (or a run without xdist): no fake-rex process of this run may be left."""
