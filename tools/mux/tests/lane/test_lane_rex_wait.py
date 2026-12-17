@@ -12,7 +12,7 @@ import unittest
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import lane_module, watch_marker  # noqa: E402
+from test_lane_core import assignment, lane_module, usage_rows, watch_marker  # noqa: E402
 from test_lane_rex import CALLER, LANE, LaneRexTestCase, ROOT  # noqa: E402
 
 
@@ -75,10 +75,10 @@ class LaneRexWaitTest(LaneRexTestCase):
             if path.is_file() and path.name != "lane.json":  # every file but the start records
                 self.assertFalse(any(f"s-{kind}" in path.read_text(errors="replace") for kind in expected), path)
         self.assertFalse(any(f"s-{kind}" in text for text in outputs for kind in expected))
-        events = [json.loads(line) for line in (self.lanes / "lane-claude.events").read_text().splitlines()]
-        starts = [event for event in events if event.get("ev") == "start"]
+        # One start in the usage log (#234 B5: was the lane's .events), its lane log naming the resume.
+        starts = [row for row in usage_rows(self.lanes, "lane-claude") if row["ev"] == "start"]
         self.assertEqual(len(starts), 1)
-        self.assertIs(starts[0].get("resumed"), True)
+        self.assertIn("resumed its session", (self.lanes / "lane-claude/.meta/log").read_text())
 
     def test_start_resume_rejects_bad_sessions_before_creating_a_lane(self) -> None:
         for bad in ("--last", "a b"):
@@ -324,26 +324,9 @@ class LaneRexWaitTest(LaneRexTestCase):
         for name in ("lane-x", "lane-y"):
             self.assertEqual(sum(row.startswith(f"  {name}: result 'RESULT: done' (lane ") for row in rows), 1,
                              done.stdout)
-        self.assertIn("Pending unacked: none\n", done.stdout)
         self.assertIn("watch: Rex lane lane-x:", (self.lanes / "lane-x/.meta/log").read_text())
         self.assertNotIn("watch: Rex lane lane-x:", (self.lanes / "lane-y/.meta/log").read_text())
         self.assertEqual(self.lane("result", "lane-x").returncode, 0)
-        self.start("lane-w")  # a working lane beside it
-        sent = self.lane("send", "lane-w", f"work:60:{self.tmp / 'lane-w.md'}:RESULT: done", "--until-file",
-                         str(self.tmp / "lane-w.md"), "--no-wait")
-        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
-        before = len(self.calls())
-        refused = self.lane("watch", "lane-y", "lane-w", "--timeout-min", "1", "--foreground")
-        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn("not armed (not a lane result)", refused.stdout)
-        self.assertIn("lane-y: 'RESULT: done' told", refused.stdout)
-        self.assertNotIn("lane-x:", refused.stdout)
-        self.assertRegex(refused.stdout, r"Then re-arm: lane watch (lane-y )?lane-w --timeout-min 1\n")
-        self.assertEqual(self.calls()[before:], [], "the preflight asks Rex nothing (#167: no in-lane check either)")
-        self.assertFalse(watch_marker(self.lanes, "lane-w").exists())
-        rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json").stdout)}
-        self.assertIn("RESULT UNACKED", rows["lane-y"]["marks"])
-        self.assertNotIn("RESULT UNACKED", rows["lane-x"]["marks"])
 
     def test_a_result_after_the_watch_ended_is_reported_by_the_next_one(self) -> None:
         # Each lane's delivery is its own (the per-lane cursor): a later result is news for the next watch.
@@ -360,16 +343,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         first = self.lane("watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground")
         self.assertIn("Rex lane lane-x", first.stdout)
         self.assertNotIn("Rex lane lane-y", first.stdout)
-        # Not acknowledged yet: the re-arm exits 2 at once, naming it, with no Rex call.
-        before = len(self.calls())
-        refused = self.lane("watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground")
-        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn("lane watch: not armed (not a lane result)", refused.stdout)
-        self.assertIn("read it with lane result lane-x", refused.stdout)
-        self.assertRegex(refused.stdout, r"Then re-arm: lane watch (lane-x )?lane-y --timeout-min 1\n")
-        # No Rex call: the preflight makes none, and only `start` asks for the caller's lane (#167).
-        self.assertEqual(self.calls()[before:], [])
-        self.assertEqual(self.lane("result", "lane-x").returncode, 0)  # read: acknowledged
+        # Read or not, lane-x's result was given: the next watch is ended by lane-y's alone (#234 B5: no refusal).
         gate.touch()
         second = self.lane("watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground")
         self.assertIn("Rex lane lane-y", second.stdout, second.stderr)
@@ -415,12 +389,10 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
             time.sleep(0.05)
         return predicate()
 
-    def sent(self, lane: str) -> dict:
-        return json.loads((self.lanes / f"{lane}.sent").read_text())
-
-    def events(self, lane: str) -> list[dict]:
-        path = self.lanes / f"{lane}.events"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    def cursor(self, lane: str) -> dict:
+        """This caller's cursor of the lane (#234 B5: was its send marker's delivery fields)."""
+        path = self.lanes / lane / ".meta" / f"cursor-{CALLER}"
+        return json.loads(path.read_text()) if path.exists() else {}
 
     def test_rex_live_gap_replay_and_rearm_matrix(self) -> None:
         # 1) Result told while working -> re-armed watch -> lane settles -> exactly one "settled"
@@ -432,9 +404,9 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         first = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         self.assertIn("ends with 'RESULT: done' (lane working)", first.stdout)
-        self.assertEqual(self.sent("lane-gap")["delivered"]["state"], "working")
-        self.assertTrue((self.lanes / "lane-gap.seen").exists())
-        self.assertEqual(self.lane("result", "lane-gap").returncode, 0)  # read: the watch arms again
+        self.assertEqual(self.cursor("lane-gap")["state"], "working")
+        self.assertEqual(assignment(self.lanes, "lane-gap")["delivered"], hashlib.sha256(r1.read_bytes()).hexdigest())
+        self.assertEqual(self.lane("result", "lane-gap").returncode, 0)
         # Re-arm watch while still working, then release gate -> exactly one "settled"
         second = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-gap", "--foreground", "--timeout-min", "0.5"],
                                   env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -446,25 +418,25 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         out2, err2 = second.communicate(timeout=30)
         self.assertEqual(second.returncode, 0, out2 + err2)
         self.assertIn("Rex lane lane-gap settled:", out2)
-        self.assertIn("settled", self.sent("lane-gap").get("reported", []))
-        # 2) Re-arm after "settled" was told, its result acknowledged: nothing can end it, exit 2
+        self.assertIn("settled", self.cursor("lane-gap").get("reported", []))
+        # 2) Re-arm after "settled" was told: the result and the settle given already are no news (silent)
         third = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.02")
-        self.assertEqual(third.returncode, 2, third.stdout + third.stderr)
-        self.assertIn("lane-gap settled with a result you acknowledged", third.stdout)
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        self.assertIn("no event from lane-gap", third.stdout)
         # 3) New result SHA -> reported normally
         r1.write_text("updated\nRESULT: done v2\n")
         fourth = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.2")
         self.assertEqual(fourth.returncode, 0, fourth.stdout + fourth.stderr)
         self.assertIn("ends with 'RESULT: done v2' (lane idle)", fourth.stdout)
-        self.assertEqual(self.sent("lane-gap")["delivered"]["state"], "idle")
-        # 4) Result told while idle -> re-arm -> refused until acknowledged, then nothing left
+        self.assertEqual(self.cursor("lane-gap")["state"], "idle")
+        # 4) Result told while idle -> re-arm -> silent (given already), whether read or not
         fifth = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.02")
-        self.assertEqual(fifth.returncode, 2, fifth.stdout + fifth.stderr)
-        self.assertIn("lane-gap: 'RESULT: done v2' told", fifth.stdout)
+        self.assertEqual(fifth.returncode, 0, fifth.stdout + fifth.stderr)
+        self.assertIn("no event from lane-gap", fifth.stdout)
         self.assertEqual(self.lane("result", "lane-gap").returncode, 0)
         sixth = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.02")
-        self.assertEqual(sixth.returncode, 2, sixth.stdout + sixth.stderr)
-        self.assertIn("settled with a result you acknowledged", sixth.stdout)
+        self.assertEqual(sixth.returncode, 0, sixth.stdout + sixth.stderr)
+        self.assertIn("no event from lane-gap", sixth.stdout)
         # 5) Result told while working, lane already settled BEFORE re-arm -> "settled" at once
         self.start("lane-now")
         gate2 = self.tmp / "gate-2"
@@ -487,22 +459,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.assertEqual(at_once.returncode, 0, at_once.stdout + at_once.stderr)
         self.assertLess(time.monotonic() - began, 5.0)
         self.assertIn("Rex lane lane-now settled:", at_once.stdout)
-        # 6) Legacy .sent (no delivered.state) -> re-arm -> silent
-        self.start("lane-leg")
-        r3 = self.tmp / "leg.md"
-        r3.write_text("RESULT: done\n")
-        sha3 = hashlib.sha256(r3.read_bytes()).hexdigest()
-        rec3 = self.record("lane-leg")
-        rec3["result_file"] = str(r3)
-        (self.lanes / "lane-leg/.meta").mkdir(parents=True, exist_ok=True)
-        (self.lanes / "lane-leg/.meta/lane.json").write_text(json.dumps(rec3))
-        (self.lanes / "lane-leg.sent").write_text(json.dumps({
-            "v": 2, "time": time.time() - 5.0, "send": 1, "file": str(r3),
-            "delivered": {"event": 2, "via": "watch", "line": "RESULT: done", "sha256": sha3},
-        }))
-        (self.lanes / "lane-leg.seen").write_text(sha3)
-        legacy = self.lane("watch", "lane-leg", "--foreground", "--timeout-min", "0.02")
-        self.assertIn("no event from lane-leg", legacy.stdout)
+
 
     def test_rex_watch_replacement_superset_one_stream_partial_overlap_foreign_and_staged_result(self) -> None:
         self.start("lane-a")
@@ -584,10 +541,9 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.assertNotIn("ends with 'RESULT: done'", old_out)
         self.assertEqual(new_watch.returncode, 0, new_watch.stdout + new_watch.stderr)
         self.assertEqual(new_watch.stdout.count("ends with 'RESULT: done'"), 1, new_watch.stdout)
-        evs = self.events("lane-s")
-        self.assertTrue(any(row["ev"] == "ended" and row.get("reason") == "not_delivered"
-                            and row.get("kind") == "result" for row in evs), evs)
-        self.assertEqual(len([row for row in evs if row["ev"] == "result"]), 1, evs)
+        # The replaced watch wrote nothing it never printed: one delivery, the new watch's.
+        delivered = [row for row in usage_rows(self.lanes, "lane-s") if row["ev"] == "deliver"]
+        self.assertEqual([(row["outcome"], row["caller"]) for row in delivered], [("result", CALLER)])
 
 
 def setUpModule() -> None:

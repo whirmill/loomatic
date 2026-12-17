@@ -12,12 +12,10 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from mux_shared import lane_env
-
-from . import acks, ctx, delivery, ledger, quota
-from .checkpoints import checkpoint_text, urgent_kinds
+from . import ctx, delivery, quota, usage
+from .checkpoints import checkpoint_text
 from .config import (
-    ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
+    ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, REPLACED_EXIT, WATCH_POLL_S,
     WATCH_TICK_S,
 )
 from .ctx import CURRENT
@@ -26,19 +24,15 @@ from .backend import lane_backend, launcher_label, named
 from . import backend_herdr, backend_rex  # noqa: F401
 from .errors import LaneError
 from .events import EventsUnavailable, Waker
-from .following import COALESCE_S, MULTI_LANE_COALESCE_S, Held, follow_events, reconcile
+from .following import Held, follow_events, reconcile
+from .forwarded import coordinator_pane
 from .forwarding import any_forwarded, checked_lane, fan_out_watch, pointer
-from .engine import (
-    ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
-)
+from .engine import SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of
 from .processes import (
     NOTIFIED, QUEUED, async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
 )
 from .results import result_step
-from .state import (
-    digest, lane_record, log, mark_seen, notify, recorded_result_file, save_checkpoints, sent_marker,
-    state_path, try_locked, write_json,
-)
+from .state import digest, lane_record, log, notify, recorded_result_file, state_path, write_json
 from .texts import DIALOG_RULE
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
@@ -52,8 +46,8 @@ def watch_name() -> str:
 
 def watch_spec(lane: str, view: delivery.View | None = None) -> dict:
     """What a watch judges a lane by: its assignment record as this caller sees it (`view`: its current result path,
-    the send's time and the caller's cursor), else its send marker and start record."""
-    marker = view.marker() if view is not None else sent_marker(lane)
+    the send's time and the caller's cursor), else its start record (no send)."""
+    marker = view.marker() if view is not None else {"time": 0.0}
     spec = marker.get("checkpoints") if isinstance(marker.get("checkpoints"), dict) else None
     file = (view.result_path() if view is not None else None) or recorded_result_file(lane)
     delivered = marker.get("delivered") if isinstance(marker.get("delivered"), dict) else None
@@ -74,7 +68,7 @@ def spec_tracker(spec: dict) -> Tracker:
     unsettled = (bool(spec["result_unsettled"]) if "result_unsettled" in spec
                  else result_unsettled_of(marker))
     tracker = Tracker(spec["lane"], Path(spec["file"]).expanduser() if spec.get("file") else None, marker,
-                      owed=bool((spec.get("marker") or {}).get("time")), once_seen=True,
+                      owed=bool((spec.get("marker") or {}).get("time")),
                       quiet_s=spec.get("quiet_s") if isinstance(spec.get("quiet_s"), (int, float)) else None,
                       idle_s=spec.get("idle_s") if isinstance(spec.get("idle_s"), (int, float)) else None,
                       notice=bool(spec.get("notice")), result_unsettled=unsettled)
@@ -93,13 +87,12 @@ def epoch(value: object) -> float | None:
 
 def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bool] | None = None,
                 stop: Callable[[], bool] | None = None, tick: float | None = None,
-                bus: bool = True, held: Held | None = None,
-                linger: float = COALESCE_S) -> tuple[list[tuple[Tracker, Verdict]], str | None, str | None]:
+                bus: bool = True, held: Held | None = None) -> tuple[list[tuple[Tracker, Verdict]], str | None, str | None]:
     """This machine's lanes followed until one ends: on the event bus (following.follow_events, on the `held`
     subscription when given), else (no module, socket or method; or `bus` False) by polling them every
     WATCH_POLL_S, with no stream (the held one is dropped). Between polls `stop` is asked every `tick` s, at
     once when the held waker is set (without one, every held unwoken_tick s at most). A poll that finds a lane
-    ended waits `linger` s (COALESCE_S) for the others, as a wake on the bus does (following.reconcile).
+    ended judges the others once more, as a wake on the bus does (following.reconcile).
     Returns (the lanes that ended, why it stopped otherwise, why the event bus was not used)."""
     unavailable = None
     names = {tracker.backend for tracker in trackers}
@@ -107,7 +100,7 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
               else "lanes on more than one multiplexer (Herdr and Rex)")
     if bus and reason is None:
         try:
-            found, error = follow_events(trackers, deadline, alive, stop=stop, tick=tick, held=held, linger=linger)
+            found, error = follow_events(trackers, deadline, alive, stop=stop, tick=tick, held=held)
             return found, error, None
         except EventsUnavailable as error:
             unavailable = str(error)
@@ -124,7 +117,7 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
             tracker.refresh()
         found = [(tracker, verdict) for tracker in trackers if (verdict := tracker.judge(now)).ends]
         if found:  # the others' news of the same second too, as on the event bus
-            return reconcile(None, trackers, found, min(linger, max(0.0, deadline - now))), None, unavailable
+            return reconcile(trackers, found, now), None, unavailable
         left = deadline - time.monotonic()
         if left <= 0:
             return [], "timeout", unavailable
@@ -142,32 +135,17 @@ def follow_here(trackers: list[Tracker], deadline: float, alive: Callable[[], bo
 
 
 class Watch:
-    """`lane watch`: the lanes, where each runs, and what the coordinator is told about them.
+    """`lane watch`: the lanes, where each runs, and what the caller is told about them. It ends at the first wake
+    that finds an outcome, whatever its kind (a checkpoint, a result, a blocked, failed or gone lane, a job notice,
+    settled or quiet): that wake's outcomes (every other lane judged once more with it: following.reconcile), with a
+    summary and one re-arm line. Nothing is held or batched."""
 
-    `coalesce_s` is its batch window (`--coalesce-s`, LANE_WATCH_COALESCE_S, else default_window: 30 s over
-    two or more lanes, COALESCE_S over one): a wake waits at most COALESCE_S for the other lanes' news
-    (following.reconcile); when everything it found is summary checkpoints the watch holds them (`pending`)
-    for the rest of the window, counted from that wake, and goes on following every lane, reporting them
-    together at its end (or the watch's deadline). Any other event (a question or alert checkpoint, a result,
-    a blocked, failed or gone lane, a job notice, settled or quiet) ends the hold at once, with everything
-    held. Each checkpoint event a hold delayed gets `held_s` in the ledger: how long the hold lasted."""
-
-    def __init__(self, lanes: list[str], minutes: float, coalesce_s: float = COALESCE_S, rearm: str = "",
-                 who: str = "default") -> None:
+    def __init__(self, lanes: list[str], minutes: float, who: str = "default") -> None:
         self.lanes = list(dict.fromkeys(lanes))
         self.who = who  # the caller: each lane's cursor it judges by and advances (delivery.py)
         self.views: dict[str, delivery.View] = {}  # this machine's lanes' assignment records, as this caller sees them
         self.minutes = minutes
         self.deadline = time.monotonic() + minutes * 60
-        self.linger = min(COALESCE_S, coalesce_s)  # a wake's wait for the others' news
-        self.batch_s = max(0.0, coalesce_s - self.linger)  # the hold of summary checkpoints after it
-        self.rearm = rearm  # the re-arm command's extra options (an explicit --coalesce-s)
-        self.pending: list[tuple[str, str]] = []  # the events held (summary checkpoints), in order
-        self.hold_until: float | None = None  # when the hold ends (None: nothing held)
-        self.hold_start: float | None = None  # when the hold began (the first wake's events taken)
-        self.staged: list[dict] = []  # the ledger fields of the events told since the last hold
-        self.delayed: list[dict] = []  # ...and of those a hold delayed (`held_s` once it ends)
-        self.urgent = False  # an event that ends the hold at once was taken
         self.notes: list[str] = []
         self.dropped: set[str] = set()
         self.trackers: dict[str, Tracker] = {}  # lanes of this machine
@@ -207,14 +185,11 @@ class Watch:
         if tracker is None or tracker.since != self.sent(lane):
             # A lane whose start recorded its pane's identity (no provider call per round): its record.
             view = self.views[lane] = delivery.view(lane, self.who, ask=False)
-            spec = watch_spec(lane, view)
-            tracker = self.trackers[lane] = spec_tracker(spec)
-            if spec["baseline"] and not view.assigned:  # no baseline from a send: this watch sets it
-                save_checkpoints(lane, tracker.spec)
+            tracker = self.trackers[lane] = spec_tracker(watch_spec(lane, view))
         return tracker
 
     def sent(self, lane: str) -> float:
-        """When the lane was last sent to: its assignment record's time, else its send marker's."""
+        """When the lane was last sent to: its assignment record's time (0 without one)."""
         return delivery.sent_time(lane)
 
     def local_events(self, found: list[tuple[Tracker, Verdict]]) -> list[tuple[str, str]]:
@@ -225,13 +200,6 @@ class Watch:
             counts = None
             if verdict.kind in ("checkpoint", "result") and tracker.spec:
                 counts = {**tracker.spec, "log": int(news.get("log") or 0), "lines": int(news.get("lines") or 0)}
-                tracker.spec = dict(counts)  # a held checkpoint is no news again
-                # ...but it may have shadowed the lane's state (a checkpoint outranks blocked, gone, failed...):
-                # judged again at the next round's start, so a hold never delays or hides it.
-                tracker.fresh = True
-            # The outcome reported once is saved with its event, once the coordinator has it.
-            if not tracker.assigned:
-                save_reported(tracker.lane, tracker.since, tracker.reported - ({verdict.kind} & ONCE))
             job = (str(verdict.job), verdict.job.age_s, tracker.idle_s(time.monotonic())) if verdict.job else None
             events.append(self.event(tracker.lane, "", str(tracker.path) if tracker.path else None, tracker.marker,
                                      verdict, tracker.state, list(news.get("texts") or []), job,
@@ -243,11 +211,8 @@ class Watch:
               texts: list, job: tuple | None = None, reported: set[str] | None = None,
               checkpoints: dict | None = None, kinds: object = None,
               checkpoint_t: object = None) -> tuple[str, str]:
-        """What the coordinator reads about one lane's outcome, staged for the lane's event log (ledger). Any
-        but a checkpoint of summaries only (`kinds`; none from an older lane engine) ends a hold at once."""
+        """What the caller reads about one lane's outcome, staged for its record and cursor (delivery)."""
         kind, message = self.message(lane, label, file, marker, verdict, state, texts, job)
-        if kind != "checkpoint" or urgent_kinds(kinds):
-            self.urgent = True
         spent: dict = {}
         if kind == "failed":  # a quota error: its marker here (the coordinator's), its recovery
             more, spent = quota.on_failure(lane, verdict.detail, "watch")
@@ -260,9 +225,7 @@ class Watch:
             fields.update(kinds=given or None, checkpoint_t=epoch(checkpoint_t))
         if kind == "result":
             sha = None if label or not file else digest(Path(file))
-            fields.update(line=verdict.detail, sha256=sha, file=file, texts=texts or None,
-                          copy=str(state_path(lane, ".result.md")) if label else None,
-                          delivered={"line": verdict.detail, "sha256": sha, "state": state, "file": file})
+            fields.update(line=verdict.detail, sha256=sha, file=file)
         elif kind == "checkpoint":
             fields.update(texts=texts)
         elif kind in ("failed", "quiet"):
@@ -272,10 +235,6 @@ class Watch:
             fields.update(job=text, age_s=age, idle_s=idle)
         if not label and (view := self.views.get(lane)) is not None:  # this machine's lane: its record and cursor
             delivery.stage(view, "job" if kind == "idle-on-job" else kind, via="watch", **fields)
-        staged = ledger.tell(lane, "job" if kind == "idle-on-job" else kind, float(marker.get("time") or 0),
-                             via="watch", pid=os.getpid(), **fields)
-        if staged is not None and kind == "checkpoint":
-            self.staged.append(staged)
         return kind, message
 
     def message(self, lane: str, label: str, file: str | None, marker: dict, verdict: Verdict, state: str | None,
@@ -291,7 +250,6 @@ class Watch:
                        f"{state or 'unknown'}). {result_step(lane, verdict.detail)}")
             if texts:
                 message += f" Checkpoints since the send: {checkpoint_text(texts)}."
-            ctx.SEEN.append((lane, path, None))
             return kind, message
         if kind == "checkpoint":
             return kind, f"{mux} lane {lane}{where}: CHECKPOINT {checkpoint_text(texts)} (still {state or 'unknown'})."
@@ -330,10 +288,9 @@ class Watch:
 
     def signature(self, local: list[str]) -> tuple:
         """What changes when a lane is started, closed or sent to: its records' stats (nothing is read): the start
-        record, the send marker and the assignment record."""
+        record and the assignment record."""
         rows: list[tuple | None] = []
-        paths = ([state_path(lane, ".lane") for lane in self.lanes] + [state_path(lane, ".sent") for lane in local]
-                 + [delivery.record_file(lane) for lane in local])
+        paths = [state_path(lane, ".lane") for lane in self.lanes] + [delivery.record_file(lane) for lane in local]
         for path in paths:
             try:
                 info = path.stat() if path is not None else None
@@ -358,15 +315,11 @@ class Watch:
     def rounds(self) -> tuple[str, int]:
         bus = True
         while True:
-            if self.pending and self.hold_until is not None and time.monotonic() >= self.hold_until:
-                return self.ended(self.pending)
             groups = self.groups()
             if not groups:
-                if self.pending:
-                    return self.ended(self.pending)
                 return (f"{watch_name()}: no recorded lane left to watch. " + "; ".join(self.notes)), 0
-            if time.monotonic() >= self.until():
-                return self.ended(self.pending) if self.pending else self.timed_out()
+            if time.monotonic() >= self.deadline:
+                return self.timed_out()
             local = groups[""]
             trackers = [self.tracker(lane) for lane in local]
             sends = {tracker.lane: tracker.since for tracker in trackers}
@@ -380,8 +333,8 @@ class Watch:
                 return (self.groups().get("") != local
                         or any(self.sent(lane) != since for lane, since in sends.items()))
 
-            found, error, unavailable = follow_here(trackers, self.until(), stop=changed, tick=WATCH_TICK_S,
-                                                    bus=bus, held=self.held, linger=self.linger)
+            found, error, unavailable = follow_here(trackers, self.deadline, stop=changed, tick=WATCH_TICK_S,
+                                                    bus=bus, held=self.held)
             if unavailable and bus:
                 bus = False
                 for lane in local:
@@ -390,38 +343,13 @@ class Watch:
             if error == "the lane pane kept moving":
                 bus = False
                 self.notes.append(f"{', '.join(local)}: {error}; polled from then on")
-            ending = {id(tracker) for tracker, _ in found}  # local_events saves theirs with their events
             for tracker in trackers:
-                if id(tracker) not in ending and not tracker.assigned:
-                    save_reported(tracker.lane, tracker.since, tracker.reported)
                 if tracker.error and tracker.error != "agent_not_found" and not found:
                     self.notes.append(f"{tracker.lane}: {tracker.error}")
             if found:
-                events = self.local_events(found)
-                if (ending := self.batch(events)) is not None:
-                    return ending
-                continue
-            if error == "timeout" and not self.pending:
+                return self.ended(self.local_events(found))
+            if error == "timeout":
                 return self.timed_out()
-
-    def until(self) -> float:
-        """Where this round's follow ends: the watch's deadline, or the end of a hold before it."""
-        return self.deadline if self.hold_until is None else min(self.deadline, self.hold_until)
-
-    def batch(self, events: list[tuple[str, str]]) -> tuple[str, int] | None:
-        """Take a round's events: the watch's end (every event held so far and these) when one of them is urgent,
-        the window is shorter than a wake's linger or the hold is over; else None, holding them (held checkpoints
-        are no news again)."""
-        self.pending += events
-        now = time.monotonic()
-        if self.hold_until is None:
-            self.hold_until = now + self.batch_s
-            self.hold_start = now
-        if self.urgent or now >= self.until():
-            return self.ended(self.pending)
-        self.delayed += self.staged  # held: these wait for the hold's end
-        self.staged = []
-        return None
 
     @staticmethod
     def summary_line(lane: str, label: str, kind: str, verdict: Verdict, state: str | None) -> str:
@@ -442,19 +370,12 @@ class Watch:
         return f"{lane}{where}: settled ({state or 'unknown'})"
 
     def ended(self, events: list[tuple[str, str]]) -> tuple[str, int]:
-        """Every event, then the closing block: the summary, the results still unacknowledged on
-        the coordinator's other lanes (delivery records only) and the re-arm of every lane without an outcome that
-        ends its work here (all but those that settled with their result, settled or are gone): one with no event in
-        this watch is still working, or holds a result nobody has read, and is never dropped from it (#234). A watch
-        another machine forwarded here names them in its trailer too (`rearm`), for the caller's one re-arm line."""
-        if self.delayed and self.hold_start is not None:  # what a hold delayed: how long it lasted
-            held_s = round(max(0.0, time.monotonic() - self.hold_start), 3)
-            for fields in self.delayed:
-                fields["held_s"] = held_s
-            self.delayed = []
+        """Every event, then the closing block: the summary and the re-arm of every lane without an outcome that ends
+        its work here (all but those that settled with their result, settled or are gone): one with no event in this
+        watch is still working, or holds a result nobody has read, and is never dropped from it (#234). A watch another
+        machine forwarded here names them in its trailer too (`rearm`), for the caller's one re-arm line."""
         tail = f" ({'; '.join(self.notes)})" if self.notes else ""
         text = "\n".join(message for _, message in events) + tail
-        told = {lane for lane, *_ in self.told}
         settled = {lane for lane, kind, state, _ in self.told
                    if kind in ("settled", "gone") or (kind == "result" and state in SETTLED_STATES)}
         others = [lane for lane in self.lanes if lane not in self.dropped and lane not in settled]
@@ -462,75 +383,32 @@ class Watch:
             ctx.FORWARD_RESULT["rearm"] = others
         text += f"\nSummary ({len(self.told)} event{'s' if len(self.told) != 1 else ''}):"
         text += "".join(f"\n  {line}" for *_, line in self.told)
-        waiting = acks.pending(told)
-        text += "\nPending unacked:" + (" none" if not waiting else "".join(f"\n  {line}" for line in waiting))
         if others:
-            text += f"\nRe-arm: {ctx.TOOL} watch {' '.join(others)} --timeout-min {self.minutes:g}{self.rearm}"
+            text += f"\nRe-arm: {ctx.TOOL} watch {' '.join(others)} --timeout-min {self.minutes:g}"
         else:
             text += (f"\nRe-arm: nothing left to watch (every lane settled or is gone): read the results, then close "
                      f"the accepted lanes ({ctx.TOOL} close <lane>).")
         return text, CHECKPOINT_EXIT if all(kind in ("checkpoint", "idle-on-job") for kind, _ in events) else 0
 
     def timed_out(self) -> tuple[str, int]:
-        for lane in self.lanes:
-            if lane not in self.dropped:
-                ledger.note(lane, "ended", reason="timeout", via="watch", pid=os.getpid())
         tail = f" ({'; '.join(self.notes)})" if self.notes else ""
         return (f"{watch_name()}: no event from {', '.join(lane for lane in self.lanes if lane not in self.dropped)} in "
                 f"{self.minutes:g} min{tail}. Inspect them ({ctx.TOOL} status), then re-arm or report."), 0
 
 
-def default_window(lanes: list[str]) -> float:
-    """A watch's batch window without --coalesce-s or LANE_WATCH_COALESCE_S: MULTI_LANE_COALESCE_S (30 s) over
-    two or more lanes, COALESCE_S (1 s) over one."""
-    return MULTI_LANE_COALESCE_S if len(set(lanes)) > 1 else COALESCE_S
-
-
-def watch_window(lanes: list[str]) -> float:
-    """This watch's batch window: ctx.WATCH_COALESCE_S when given, else default_window."""
-    return default_window(lanes) if ctx.WATCH_COALESCE_S is None else ctx.WATCH_COALESCE_S
-
-
 def watch(lanes: list[str], minutes: float) -> tuple[str, int]:
-    """`lane watch`: until the first event of any lane, summary checkpoints batched up to watch_window:
-    (message, exit); each lane's own event message in ctx.WATCH_LINES (for its .log); judged by ctx.CALLER's
-    cursors."""
-    running = Watch(lanes, minutes, watch_window(lanes), ctx.WATCH_REARM, ctx.CALLER)
+    """`lane watch`: until the first wake with an outcome of any lane, each outcome at once: (message, exit); each
+    lane's own event message in ctx.WATCH_LINES (for its .log); judged by ctx.CALLER's cursors."""
+    running = Watch(lanes, minutes, ctx.CALLER)
     ctx.WATCH_LINES = running.lines
     return running.run()
-
-
-def coalesce_window(given: float | None, parser: argparse.ArgumentParser) -> tuple[float | None, str]:
-    """The watch's batch window: --coalesce-s, else LANE_WATCH_COALESCE_S, else None (default_window, by the
-    lanes); a finite number of seconds >= 0 (else exit 2). With the re-arm command's extra options: an
-    explicit --coalesce-s is kept."""
-    if given is not None:
-        source, value = "--coalesce-s", given
-    else:
-        raw = (lane_env("WATCH_COALESCE_S") or "").strip()
-        if not raw:
-            return None, ""
-        source = "LANE_WATCH_COALESCE_S"
-        try:
-            value = float(raw)
-        except ValueError:
-            parser.error(f"{source} must be a number of seconds, not {raw!r}")
-    if not math.isfinite(value) or value < 0:
-        parser.error(f"{source} must be a finite number of seconds >= 0, not {value:g}")
-    return value, (f" --coalesce-s {value:g}" if given is not None else "")
-
-
-def watch_refusal(lanes: list[str], minutes: float) -> str | None:
-    """Why this watch must not arm (acks.refusal): its pruned re-arm keeps the --timeout-min."""
-    return acks.refusal(lanes, "watch", lambda active: (f"{ctx.TOOL} watch {' '.join(active)} --timeout-min {minutes:g}"
-                                                         f"{ctx.WATCH_REARM}"))
 
 
 def watch_owner(thread: str | None = None) -> str | None:
     """Coordinator identity for watch replacement: its pane (HERDR_PANE_ID / REX_BLOCK), else its --as NAME (the
     caller, ctx.CALLER), else Codex thread. The shared "default" caller owns no watch."""
     named = ctx.CALLER if ctx.CALLER != delivery.assignments.DEFAULT_CALLER else None
-    return ledger.coordinator_pane() or named or (f"thread:{thread}" if thread else None)
+    return coordinator_pane() or named or (f"thread:{thread}" if thread else None)
 
 
 def watch_marker(lane: str) -> Path:
@@ -553,7 +431,6 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         ctx.CALLER = delivery.assignments.caller(delivery.caller_env(), as_name=args.as_name)
     except LaneError as error:
         parser.error(str(error))
-    ctx.WATCH_COALESCE_S, ctx.WATCH_REARM = coalesce_window(args.coalesce_s, parser)
     bad = [lane for lane in args.lanes if not LANE_NAME.fullmatch(lane)]
     if bad:
         parser.error(f"watch takes lane names, not {', '.join(bad)}")
@@ -573,12 +450,6 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         notify(f"{ctx.TOOL} watch refused", "It ran as `... &` inside a compound shell command: run it as its own "
                "command.")
         return 1
-    # Before anything replaces the running watch: results printed and not acknowledged.
-    if (refused := watch_refusal(lanes, args.timeout_min)) is not None:
-        print(refused, flush=True)
-        for lane in lanes:
-            log(state_path(lane, ".log"), f"watch not armed: {refused.splitlines()[0][:300]}")
-        return NOT_ARMED_EXIT
     owner = watch_owner(args.thread)
     same_watches: dict[int, list[str]] = {}
     foreign_lanes: set[str] = set()
@@ -636,13 +507,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                 call.terminate()
         replaced_by = watch_replaced_by(lanes, replaced_markers)
         release()
-        if ctx.TOLD is None:
-            ledger.stage()
-        for lane in lanes:
-            ledger.note(lane, "ended", reason="replaced" if replaced_by else "stopped",
-                        replaced_by=replaced_by, signal=signal.Signals(signum).name, via="watch",
-                        pid=os.getpid(), by=ledger.coordinator_pane())
-        ledger.flush(False, timeout=STOPPED_FLUSH_TIMEOUT_S, by=f"{ctx.TOOL} watch stopped")
+        ctx.DELIVERY = []  # nothing it staged reached its caller
         if args.foreground:
             with contextlib.suppress(OSError, ValueError):
                 if replaced_by:
@@ -663,19 +528,14 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                                   **({"by": owner} if owner else {})})
             log(state_path(lane, ".log"), f"watch armed lanes={','.join(lanes)} timeout={args.timeout_min:g}min "
                                           f"pid={os.getpid()}")
-    with contextlib.suppress(OSError), try_locked() as locked:
-        if locked:
-            by = ledger.coordinator_pane()
-            for lane in lanes:
-                ledger.append(lane, "armed", via="watch", pid=os.getpid(), timeout_min=args.timeout_min,
-                              lanes=lanes if len(lanes) > 1 else None, coalesce_s=float(watch_window(lanes)),
-                              by=by)
-    ledger.stage()  # what this watch tells is written once its coordinator has it
+    for lane in lanes:
+        if not pointer(lane):  # a lane of another machine: its watch there writes its row
+            usage.record("arm", target=lane, caller=ctx.CALLER, kind=lane_record(lane).get("kind"))
     ctx.WATCH_LINES = {}
     pending = []
     try:
         if any_forwarded(lanes):  # lanes on other machines: one watch per machine, the first outcome ends them all
-            message, code, pending = fan_out_watch(lanes, args.timeout_min, ctx.WATCH_REARM)
+            message, code, pending = fan_out_watch(lanes, args.timeout_min)
         else:
             message, code = watch(lanes, args.timeout_min)
     finally:
@@ -685,8 +545,6 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         line = own_lines.get(lane) or (f"ended by {', '.join(own_lines)} (no event of its own)" if own_lines
                                        else message.splitlines()[0])
         log(state_path(lane, ".log"), f"watch: {line[:300]}")
-    seen_pending, ctx.SEEN = list(ctx.SEEN), []
-    flush_by = f"{ctx.TOOL} watch"
     ctx.DELIVERING = True
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
@@ -703,12 +561,8 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
             woken = wake(",".join(lanes)[:60], args.thread, message, log_path, ": watch event")
             delivered, announced = woken == QUEUED, woken == NOTIFIED
             exit_code = 0
-        if delivered:
-            for seen_lane, seen_path, _ in seen_pending:
-                mark_seen(seen_lane, seen_path)
         # Each lane's record and this caller's cursor, now that it has the outcomes (only `announced`: a notice).
         delivery.commit(delivered, announced=announced)
-        ledger.flush(delivered, by=flush_by)
         if delivered:  # the forwarded groups' records of the delivered outcomes, here
             for taken in pending:
                 taken.take()

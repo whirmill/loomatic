@@ -16,7 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
-from test_lane_core import LifecycleTestCase, ROOT, lane_events, lane_module, no_auto_prune, wait_for  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune, usage_rows, wait_for  # noqa: E402
 
 
 class LifecycleCloseTests(LifecycleTestCase):
@@ -59,28 +59,27 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertTrue((self.base / "xdg/lane/lane-l/.meta/lane.json").exists())
 
     def test_start_begins_a_lanes_history_and_close_ends_it(self) -> None:
+        """Re-pinned from the per-lane event log to the usage log (#234 B5): a start writes a `start` row, a close a
+        `close` row (released), each naming the lane, its harness and backend; the old log is left as it was."""
         directory = self.base / "xdg/lane"
         directory.mkdir(parents=True)
-        # An earlier lane of that name, closed: its send marker is stale, its events an earlier incarnation.
-        (directory / "lane-h.sent").write_text(json.dumps({"time": 1.0, "send": 1}))
+        # An earlier lane of that name, closed: its legacy event log is no longer written.
         (directory / "lane-h.events").write_text(json.dumps({"seq": 1, "t": 1.0, "ev": "send"}) + "\n")
         result = self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((directory / "lane-h.sent").exists())
-        rows = [json.loads(line) for line in (directory / "lane-h.events").read_text().splitlines()]
-        self.assertEqual([(row["seq"], row["ev"]) for row in rows], [(1, "send"), (2, "start")])
-        self.assertEqual((rows[1]["pane"], rows[1]["coordinator"], rows[1]["kind"], rows[1]["cwd"], rows[1]["by"]),
-                         ("w1:p2", "w1:p1", "claude", str(self.cwd.resolve()), "w1:p1"))
-        generation = self.record("lane-h")["generation"]
+        self.assertEqual(len((directory / "lane-h.events").read_text().splitlines()), 1)
+        [start] = usage_rows(directory, "lane-h")
+        self.assertEqual((start["ev"], start["kind"], start["backend"]), ("start", "claude", "herdr"))
+        self.assertNotIn("forced", start)
+        generation, started = self.record("lane-h")["generation"], self.record("lane-h")["started"]
         self.assertRegex(generation, r"^[0-9a-f]{16}$")
-        self.assertEqual(rows[1]["generation"], generation)
         self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)
-        last = json.loads((directory / "lane-h.events").read_text().splitlines()[-1])
-        self.assertEqual((last["ev"], last["pane"], last["released"], last["generation"]),
-                         ("close", "w1:p2", True, generation))
+        last = usage_rows(directory, "lane-h")[-1]
+        self.assertEqual((last["ev"], last["outcome"], last["kind"]), ("close", "released", "claude"))
+        self.assertEqual([row["ev"] for row in usage_rows(directory, "lane-h")], ["start", "close"])
         marker_file = directory / "lane-h.released"
         marker = json.loads(marker_file.read_text())
-        self.assertGreaterEqual(marker.pop("released_at"), rows[1]["started"])
+        self.assertGreaterEqual(marker.pop("released_at"), started)
         self.assertEqual(marker, {"v": 1, "lane": "lane-h", "pane_id": "w1:p2", "machine": None,
                                   "generation": generation})
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
@@ -144,13 +143,13 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
         self.assertFalse((self.base / "xdg/lane/lane-w/.meta/lane.json").exists())
         self.assertTrue((self.base / "xdg/lane/lane-w.released").exists())  # released as a normal close
-        last = lane_events(self.base / "xdg/lane", "lane-w")[-1]
-        self.assertEqual((last["ev"], last["released"], last.get("forced")), ("close", True, True))
+        last = usage_rows(self.base / "xdg/lane", "lane-w")[-1]
+        self.assertEqual((last["ev"], last["outcome"], last.get("forced")), ("close", "released", True))
         self.assertIn("forced (--force)", self.run_tool("history", "lane-w").stdout)
         # A normal close records no `forced`.
         self.run_tool("start", "lane-i", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(self.run_tool("close", "lane-i").returncode, 0)
-        self.assertNotIn("forced", lane_events(self.base / "xdg/lane", "lane-i")[-1])
+        self.assertNotIn("forced", usage_rows(self.base / "xdg/lane", "lane-i")[-1])
 
     def test_an_unknown_lane_is_refused_without_force_and_wait_needs_a_known_state(self) -> None:
         # #159: a live harness whose state is unknown (no report, nothing read off its screen) may still work.
@@ -171,7 +170,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         settled = self.run_tool("close", "lane-u", "--wait", FAKE_UNKNOWN_SETTLES="idle")
         self.assertEqual(settled.returncode, 0, settled.stdout + settled.stderr)
         self.assertIn("lane-u: pane w1:p2 closed and released", settled.stdout)
-        self.assertNotIn("forced", lane_events(self.base / "xdg/lane", "lane-u")[-1])
+        self.assertNotIn("forced", usage_rows(self.base / "xdg/lane", "lane-u")[-1])
         self.run_tool("start", "lane-v", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="unknown")
         forced = self.run_tool("close", "lane-v", "--force")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
@@ -219,7 +218,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("w2:p4", {row["pane_id"] for row in self.panes()})
         self.assertEqual(path.read_text(), "checkpoints\n")
         self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
-        self.assertEqual([row["ev"] for row in lane_events(self.base / "xdg/lane", "lane-r")], ["start"])
+        self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-r")], ["start"])  # no close row
 
     def test_close_finalization_with_removed_record_continues_other_names(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -289,7 +288,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("start record changed", result.stdout)
         self.assertEqual(self.calls_of("pane close"), [])
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
-        self.assertEqual(lane_events(self.base / "xdg/lane", "lane-r")[-1]["ev"], "result")
+        self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-r")],
+                         ["start", "arm"])  # its wait armed; no close row: the replacement is not closed
 
     def test_another_live_coordinators_lane_is_driven_and_closed_and_status_shows_its_coordinator(self) -> None:
         """#159: the pane that started a lane (its record's `coordinator`) is shown, never a refusal: another pane
@@ -306,7 +306,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         sent = self.run_tool("send", "lane-o", "hello", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertNotIn("warning", sent.stderr)
-        self.assertNotIn("guard", [row["ev"] for row in lane_events(self.base / "xdg/lane", "lane-o")])
+        self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-o")], ["start", "send"])
         self.assertEqual(self.record("lane-o")["coordinator"], "w1:p9")  # sending never moves it
         checkpoints = self.base / "xdg/lane/lane-o/.meta/checkpoints"
         checkpoints.write_text('{"text": "x"}\n')

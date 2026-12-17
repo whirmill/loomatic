@@ -33,7 +33,6 @@ from pathlib import Path
 
 import mux_shared
 
-from . import ledger
 from .assignments import WAIT_PREFIX, WATCH_PREFIX
 from .config import LANE_NAME
 from .state import read_json, records_locked, state_dir, state_path
@@ -42,7 +41,9 @@ META = mux_shared.LANE_META  # a lane's metadata directory: the engine's files, 
 
 QUARANTINE = ".prune-"  # <state dir>/.prune-<lane>-<token>: a directory being removed
 PID_SUFFIXES = (".pid", ".watch", ".remote-pid")  # a wait (or one forwarded here) armed on the lane
-REF_SUFFIXES = (".lane", ".forward", ".sent")  # flat JSON records that may name paths inside a lane dir
+# Records that may name paths inside a lane dir; a flat .sent is a send marker a lane engine before #234 B5 left: never
+# written now, still a hold (prune keeps what it names) until the prune evidence retires (D2).
+REF_SUFFIXES = (".lane", ".forward", ".sent")
 StatKey = tuple[int, int, int, int]  # (st_dev, st_ino, st_mtime_ns, st_size)
 
 
@@ -301,8 +302,9 @@ class HoldsCache:
 def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None) -> Holds:
     """Read the records and markers only (no records lock; also called under records_locked in remove_all): each lane
     directory's start record and pointer (.meta/lane.json, .meta/forward.json) and the pid files of live waits (its
-    .meta/pid, watch, remote-pid and the callers' wait-*.pid and watch-*.pid markers), and the flat delivery records
-    (.sent); an unreadable file names nothing. Indexes cross-lane references only (never self-references)."""
+    .meta/pid, watch, remote-pid and the callers' wait-*.pid and watch-*.pid markers), and the flat send markers a
+    lane engine before #234 B5 left (.sent); an unreadable file names nothing. Indexes cross-lane references only
+    (never self-references)."""
     found = Holds()
     directory = state_dir()
     if resolver is None:
@@ -370,14 +372,27 @@ def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None)
     return found
 
 
+def legacy_starts(name: str) -> list[dict]:
+    """The `start` rows of the lane's flat event log here (<lane>.events), which a lane engine before #234 B5 wrote:
+    read, never written (a hold until the prune evidence retires, D2)."""
+    rows = []
+    with contextlib.suppress(OSError):
+        for line in state_path(name, ".events").read_text(encoding="utf-8", errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                if isinstance(row := json.loads(line), dict) and row.get("ev") == "start":
+                    rows.append(row)
+    return rows
+
+
 def reused(name: str, proof: dict) -> str:
-    """Why the name was used again since its release, from its event log here ("" when it was not)."""
-    starts = [row for row in ledger.events(name) if row.get("ev") == "start"]
+    """Why the name was used again since its release, from its legacy event log here ("" when it was not; a later
+    start keeps a start record, and a later close writes new release evidence)."""
+    starts = legacy_starts(name)
     if not starts:
         return ""
     last = starts[-1]
     generation, when = last.get("generation"), last.get("t")
-    # The generation decides when the start names one: its event time is rounded (ledger) and the clock may
+    # The generation decides when the start names one: its event time is rounded and the clock may
     # step. Only a start without a generation falls back to its time.
     if isinstance(generation, str) and generation:
         later = generation != proof["generation"]

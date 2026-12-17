@@ -4,8 +4,8 @@
 lane across observations (events, backstops or polls) and keeps what an observation alone does
 not know: how long the lane has been idle, whether its own background job was seen, and which
 once-per-send outcomes it has already reported. The result file with the target's assignment record
-(delivery.View.marker: the send's time and the caller's cursor; a target without a record, the legacy
-send marker) is the truth; the agent state is a hint (idle or done is no proof of success), and a lane
+(delivery.View.marker: the send's time and the caller's cursor; a target without a record, no send) is the
+truth; the agent state is a hint (idle or done is no proof of success), and a lane
 is never touched here.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_T
 from .jobs import Job, own_job, own_mux_job
 from .kinds import Outcome
 from .results import result_line
-from .state import digest, log, sent_marker, state_path, try_locked, write_json
+from .state import digest, log, state_path
 
 SETTLED_STATES = ("idle", "done")
 # Every outcome, most important first. The first seven end a wait or a watch (when not reported yet,
@@ -107,8 +107,8 @@ def judge(look: Look) -> Verdict:
 
 
 def result_unsettled_of(marker: dict) -> bool:
-    """Whether this send's delivered result was told while the lane was still unsettled (e.g. working).
-    A legacy `.sent` without `delivered.state` counts as already settled."""
+    """Whether this send's delivered result was told while the lane was still unsettled (e.g. working). A delivery
+    without its `state` counts as already settled."""
     delivered = marker.get("delivered")
     if not isinstance(delivered, dict):
         return False
@@ -122,25 +122,6 @@ def reported_of(marker: dict) -> set[str]:
     return kinds | ({"settled", "quiet"} if marker.get("idle_reported") else set())
 
 
-def save_reported(lane: str, sent: float, kinds: set[str]) -> None:
-    """Keep the reported outcomes in the send marker (best-effort via try_locked; a newer send keeps its own).
-
-    Fast-checks the marker before locking so an unchanged set acquires no lock at all."""
-    with contextlib.suppress(OSError):
-        current = sent_marker(lane)
-        if float(current.get("time") or 0) != sent or (reported_of(current) == kinds and "idle_reported" not in current):
-            return
-        with try_locked() as locked:
-            if not locked:
-                return
-            marker = sent_marker(lane)
-            if float(marker.get("time") or 0) != sent or (reported_of(marker) == kinds and "idle_reported" not in marker):
-                return
-            marker.pop("idle_reported", None)
-            marker["reported"] = sorted(kinds)
-            write_json(state_path(lane, ".sent"), marker)
-
-
 class Tracker:
     """One lane followed by a wait or a watch, on the machine where the lane runs.
 
@@ -152,12 +133,12 @@ class Tracker:
     `fresh` says what is seen of it changed since it was last judged; a sighting (an event about it) with
     nothing new judges it only when its files' stats changed since (the result file, the checkpoint log and
     file): a follower reads no file for a working lane reported working again.
-    A marker from the assignment record (`assigned`) judges a result by the caller's cursor alone (the result
-    it was given, `delivered`), never by another caller's `.seen`; a settled state its multiplexer stamped
-    before the send (see `at`) is the idle before the submission, never this send's.
+    A result is judged by the caller's cursor alone (the result it was given, the marker's `delivered`); a
+    settled state its multiplexer stamped before the send (see `at`) is the idle before the submission, never
+    this send's.
     """
 
-    def __init__(self, lane: str, path: Path | None, marker: dict, *, owed: bool = True, once_seen: bool = False,
+    def __init__(self, lane: str, path: Path | None, marker: dict, *, owed: bool = True,
                  quiet_s: float | None = None, idle_s: float | None = None, notice: bool = False,
                  result_unsettled: bool | None = None) -> None:
         self.lane, self.path, self.marker = lane, path, marker
@@ -167,8 +148,6 @@ class Tracker:
         self.spec = spec if isinstance(spec, dict) and (spec.get("lane") or spec.get("file")) else None
         self.since = float(marker.get("time") or 0)
         self.owed = owed
-        self.once_seen = once_seen  # a result a wait or watch delivered already is no news (watch)
-        self.assigned = bool(marker.get("assigned"))  # judged by the assignment record and this caller's cursor
         self.result_unsettled = result_unsettled_of(marker) if result_unsettled is None else bool(result_unsettled)
         self.reported = reported_of(marker)
         self.pane: str | None = None
@@ -305,23 +284,11 @@ class Tracker:
         result, delivered = None, False
         if self.path:
             result = result_line(self.path, self.marker)
-            if result and self.assigned:
+            if result:
                 # This caller's cursor: the result it was given (every caller gets each result once).
                 prior = self.marker.get("delivered")
                 delivered = (isinstance(prior, dict) and bool(prior.get("sha256"))
                              and digest(self.path) == prior.get("sha256"))
-            elif result and self.once_seen:
-                current_sha = digest(self.path)
-                with contextlib.suppress(OSError):
-                    seen = state_path(self.lane, ".seen")
-                    # Delivered: this content, marked after the last send (an earlier send's identical
-                    # result, such as a bare "RESULT: done", is not this one).
-                    delivered = (current_sha is not None and seen.read_text() == current_sha
-                                 and seen.stat().st_mtime >= self.since)
-                if not delivered and current_sha is not None:
-                    prior = self.marker.get("delivered")
-                    if isinstance(prior, dict) and prior.get("sha256") and current_sha == prior.get("sha256"):
-                        delivered = True
         self.news = checkpoint_news(self.spec) if self.spec else None
         verdict = judge(Look(self.state, self.error, bool(self.path), result, delivered,
                              list((self.news or {}).get("texts") or []), self.owed, self.quiet_s(now),

@@ -84,12 +84,6 @@ def checkpoint_news(spec: dict) -> dict:
             "checkpoint_t": min(times) if times else None}
 
 
-def urgent_kinds(kinds: object) -> bool:
-    """Whether these checkpoint kinds (a news's `kinds`; absent from an older lane engine's row) hold a
-    question or an alert, which no watch batches."""
-    return isinstance(kinds, list) and any(checkpoint_kind(kind) != SUMMARY for kind in kinds)
-
-
 def checkpoint_text(texts: list) -> str:
     return " | ".join(" ".join(str(text).split())[:500] for text in texts)[:1500] or "(empty)"
 

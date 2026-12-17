@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_fallback import FAKE_PI, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -327,7 +327,7 @@ class FailedCloseHerdrTests(LifecycleTestCase):
         closed = self.run_tool("close", "lane-f", FAKE_SCREEN="error")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("lane-f: pane w1:p2 closed and released", closed.stdout)
-        self.assertNotIn("forced", (self.base / "xdg/lane/lane-f.events").read_text().splitlines()[-1])
+        self.assertNotIn("forced", usage_rows(self.base / "xdg/lane", "lane-f")[-1])  # the usage log (#234 B5)
 
     def test_a_working_lane_with_an_error_line_on_screen_still_refuses_close(self) -> None:
         # Only a lane Herdr cannot read (`unknown`) is settled by its error line; one that reports working is not.

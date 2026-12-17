@@ -9,8 +9,8 @@ Pins:
 - A missing `lane` there, an unreachable host and a hung target are told apart and bounded; another interface is
   refused there before anything is done, naming the machine to sync.
 - The pointer binds the name to the block there: a reused name is refused, and `close` drops the stale pointer.
-- A forwarded wait runs in the foreground there against this machine's cursor and never advances the target's
-  `.sent` or `.seen`; the cursor here advances only for a delivered outcome. A watch over several machines ends the
+- A forwarded wait runs in the foreground there against this machine's cursor and never advances a cursor of the
+  target's; the cursor here advances only for a delivered outcome. A watch over several machines ends the
   others on the first outcome; a Codex thread is woken here.
 - Interface 2 (#234 B7): a lane's assignment record stays on its machine, which writes `delivered` once it handed the
   outcome over; the caller's cursor of it is kept here, beside the pointer, only once the outcome was delivered here
@@ -50,7 +50,7 @@ from fake_forwarding import FAKE_HERDR, FORWARD_SSH, FORWARD_ZSH  # noqa: E402
 from loomatic_testkit.constants import constants, merged  # noqa: E402
 from test_lane_sub_coordinator_tree import RemoteRexTestCase, wrap_executable  # noqa: E402
 from test_lane_coordination import FAKE_WT, kill_group  # noqa: E402
-from test_lane_core import TOOL, git_repo, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, assign, assignment, git_repo, no_auto_prune, usage_rows  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 LIB = ROOT / "tools/mux/lib"
@@ -254,10 +254,9 @@ class ForwardedStartTests(ForwardTestCase):
         pointer = self.pointer()
         self.assertEqual((pointer["machine"], pointer["target"], pointer["pane_id"], pointer["generation"]),
                          ("box2", "me@box", record["pane_id"], record["generation"]))
-        # The local event log keeps the start the target recorded.
-        events = [json.loads(line) for line in (self.lanes / "fix-x.events").read_text().splitlines()]
-        self.assertEqual([row["ev"] for row in events], ["start"])
-        self.assertFalse((self.peer / "fix-x.events").exists())
+        # The start is a row of the usage log of the machine it ran on (#234 B5: was this machine's .events).
+        self.assertEqual([row["ev"] for row in usage_rows(self.peer, "fix-x")], ["start"])
+        self.assertEqual(usage_rows(self.lanes, "fix-x"), [])
 
     def test_the_label_is_not_the_host_name_and_one_fixed_command_crosses_ssh(self) -> None:
         self.start(FAKE_SAVED_TARGET="me@box.example")
@@ -353,7 +352,7 @@ class ForwardedStartTests(ForwardTestCase):
         sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         result.write_text("findings\nRESULT: done\n")
-        before = (self.lanes / "fix-x.sent").read_text()
+        before = assignment(self.peer, "fix-x")  # the lane's record, there (#234 B5: was the send marker here)
         wait = ("wait", "fix-x", "--foreground", "--timeout-min", "0.2", "--until-file", str(result))
         there = self.run_tool(*wait, FAKE_INTERFACE="1", **constants({"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}))
         here = subprocess.run([str(self.bin / "other-lane"), *wait], env=merged(self.env, {"FAKE_INTERFACE": "1"}),
@@ -365,7 +364,8 @@ class ForwardedStartTests(ForwardTestCase):
             self.assertIn(f"lane wait fix-x on box2: box2 speaks forwarding {numbers}: sync the mux component on "
                           f"{machine}", shown)
             self.assertNotIn("RESULT: done", out.stdout)
-        self.assertEqual((self.lanes / "fix-x.sent").read_text(), before)
+        self.assertEqual(assignment(self.peer, "fix-x"), before)
+        self.assertIsNone(before["delivered"])
         self.assertEqual(list((self.lanes / "fix-x/.meta").glob("cursor-*")), [])  # no cursor kept here
         self.assertFalse((self.peer / "fix-x/.meta/remote-pid").exists())
 
@@ -1069,6 +1069,20 @@ class ForwardedSendFailureTests(ForwardTestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("not the lane your pointer binds", refused.stdout + refused.stderr)
 
+    def test_a_send_refused_there_for_its_assignment_record_exits_1_also_with_foreground(self) -> None:
+        # #234 B5 review: Herdr there cannot tell the pane's instance (no shell PID), so the send there is refused
+        # before anything is typed; here it exits 1 as a local refusal does, --foreground included (a failed
+        # submission keeps exit 0 with --foreground), and arms no wait.
+        unkeyed = {"FAKE_SHELL_PID": ""}
+        self.start(**unkeyed)
+        for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.1")):
+            refused = self.run_tool("send", "fix-x", "go", *mode, **unkeyed)
+            self.assertEqual(refused.returncode, 1, (mode, refused.stdout + refused.stderr))
+            told = refused.stdout + refused.stderr
+            self.assertEqual(told.count("lane fix-x: refused: its assignment record cannot be kept"), 1, (mode, told))
+            self.assertEqual([line for line in self.peer_calls() if "agent prompt fix-x" in line], [], mode)
+        self.assertFalse((self.peer / "fix-x/.meta/assignment.json").exists())
+
 
 class ForwardedWaitTests(ForwardTestCase):
 
@@ -1091,9 +1105,10 @@ class ForwardedWaitTests(ForwardTestCase):
 
     def wait_for_result(self, result: Path, *args: str, delay: float = 1.0, **env: str) -> subprocess.CompletedProcess:
         def write() -> None:
-            # After the send's marker is here (the result a send judges is one written after it), then `delay`.
+            # After the send's assignment record is there (the result a send judges is one written after it; #234 B5:
+            # was the send marker here), then `delay`.
             deadline = time.monotonic() + 30
-            while not (self.lanes / "fix-x.sent").exists() and time.monotonic() < deadline:
+            while not (self.peer / "fix-x" / ".meta" / "assignment.json").exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             time.sleep(delay)
             result.write_text("findings\nRESULT: done\n")
@@ -1111,25 +1126,46 @@ class ForwardedWaitTests(ForwardTestCase):
                                    "--until-file", str(result))
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn(f"{result} ends with 'RESULT: done'", out.stdout)
-        for suffix in (".sent", ".seen", ".events", ".pid"):
-            self.assertFalse((self.peer / f"fix-x{suffix}").exists(), suffix)
-        marker = json.loads((self.lanes / "fix-x.sent").read_text())
-        self.assertEqual((marker["delivered"]["line"], marker["delivered"]["ack"]), ("RESULT: done", True))
-        rows = [json.loads(line) for line in (self.lanes / "fix-x.events").read_text().splitlines()]
-        self.assertEqual([row["ev"] for row in rows], ["start", "send", "armed", "result"])
-        # The target's own `armed` is not taken (this machine's is): the numbers stay contiguous.
-        self.assertEqual([row["seq"] for row in rows], [1, 2, 3, 4])
-        # Delivered and unacknowledged here: the next wait refuses to arm, as for a local lane.
-        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05")
-        self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
-        self.assertIn("not acknowledged yet", again.stdout + again.stderr)
+        # No wait is left armed there (its .meta/pid, a caller's wait-*.pid), and no flat file of the retired ledger
+        # (.sent, .seen, .events, .announced) is written on either machine.
+        meta = self.peer / "fix-x/.meta"
+        self.assertFalse((meta / "pid").exists())
+        self.assertEqual(sorted(meta.glob("wait-*.pid")), [])
+        for root in (self.peer, self.lanes):
+            for suffix in (".sent", ".seen", ".events", ".announced"):
+                self.assertFalse((root / f"fix-x{suffix}").exists(), (root, suffix))
+        # #234 B5 (was the send marker and .events here): the record there holds the delivered result, the caller's
+        # cursor here the result it was given; the usage log there has the lane's start, send and delivery.
+        sha = hashlib.sha256(result.read_bytes()).hexdigest()
+        self.assertEqual(assignment(self.peer, "fix-x")["delivered"], sha)
+        self.assertEqual(json.loads((self.lanes / "fix-x" / ".meta" / "cursor-w9:p1").read_text())["result"], sha)
+        self.assertFalse((self.peer / "fix-x" / ".meta" / "cursor-w9:p1").exists())  # never the target's cursor
+        rows = usage_rows(self.peer, "fix-x")
+        self.assertEqual([row["ev"] for row in rows if row["ev"] != "arm"], ["start", "send", "deliver"])
+        self.assertEqual(rows[-1]["caller"], "w9:p1")
+        # Delivered here: the next wait of this caller gives it no more (#234 B5: no refusal to arm).
+        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05", "--until-file", str(result))
+        self.assertNotIn("RESULT: done", again.stdout, again.stdout + again.stderr)
+
+    def test_a_forwarded_send_drops_every_callers_cursor_kept_here(self) -> None:
+        # #234 B5 review: a send there makes every caller's cursor kept here stale (a cursor is current only for the
+        # record's last send), not only the sender's: laneguard here (delivered_here) never counts an earlier send's
+        # result as delivered for this one. The pointer beside them stays.
+        self.start()
+        meta = self.lanes / "fix-x/.meta"
+        for who in ("w9:p1", "default", "block:zz"):
+            (meta / f"cursor-{who}").write_text(json.dumps({"send_id": "s-old", "result": "a" * 64, "sent": 1.0}))
+        sent = self.run_tool("send", "fix-x", "next", "--no-wait", "--as", "other-caller")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.assertEqual(sorted(path.name for path in meta.glob("cursor-*")), [])
+        self.assertTrue((meta / "forward.json").is_file())
 
     def test_an_outcome_that_was_not_delivered_leaves_the_cursor_here(self) -> None:
         self.start()
         result = self.base / "result.md"
         sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
-        before = json.loads((self.lanes / "fix-x.sent").read_text())
+        before = assignment(self.peer, "fix-x")  # the record there (#234 B5: was the send marker here)
         result.write_text("findings\nRESULT: done\n")
         wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "0.3",
                                  "--until-file", str(result)], env=self.env, stdout=subprocess.PIPE,
@@ -1137,10 +1173,11 @@ class ForwardedWaitTests(ForwardTestCase):
         assert wait.stdout is not None
         wait.stdout.close()  # nobody reads the outcome: it cannot be delivered
         wait.wait(timeout=60)
-        after = json.loads((self.lanes / "fix-x.sent").read_text())
-        self.assertNotIn("delivered", after)
-        self.assertEqual(after["send"], before["send"])
-        self.assertFalse((self.peer / "fix-x.sent").exists())
+        after = assignment(self.peer, "fix-x")
+        self.assertEqual(after["send_id"], before["send_id"])
+        self.assertFalse((self.lanes / "fix-x" / ".meta" / "cursor-w9:p1").exists())  # never given to this caller
+        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.3", "--until-file", str(result))
+        self.assertIn("RESULT: done", again.stdout, again.stdout + again.stderr)  # so its next wait gives it
 
     def test_a_watch_over_machines_rearms_every_name_without_an_outcome(self) -> None:
         """The coordinator's misses (#234 B4): a watch over a lane forwarded there and lanes here ended when the forwarded
@@ -1155,12 +1192,12 @@ class ForwardedWaitTests(ForwardTestCase):
         sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         out = self.wait_for_result(result, "watch", "fix-x", "here-x", "here-y", "--foreground", "--timeout-min",
-                                   "0.5", "--coalesce-s", "0", FAKE_STATE="idle", delay=2.0)
+                                   "0.5", FAKE_STATE="idle", delay=2.0)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("ends with 'RESULT: done' (lane idle)", out.stdout)
         self.assertNotIn("nothing left to watch", out.stdout)
         self.assertEqual([line for line in out.stdout.splitlines() if line.startswith("Re-arm:")],
-                         ["Re-arm: lane watch here-x here-y --timeout-min 0.5 --coalesce-s 0"])
+                         ["Re-arm: lane watch here-x here-y --timeout-min 0.5"])
 
     def test_a_watch_over_two_machines_ends_the_other_on_the_first_outcome(self) -> None:
         self.start()
@@ -1170,7 +1207,7 @@ class ForwardedWaitTests(ForwardTestCase):
         sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         out = self.wait_for_result(result, "watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5",
-                                   "--coalesce-s", "0", FAKE_STATE="working", delay=2.0)
+                                   FAKE_STATE="working", delay=2.0)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("fix-x", out.stdout)
         self.assertIn("RESULT: done", out.stdout)
@@ -1178,19 +1215,19 @@ class ForwardedWaitTests(ForwardTestCase):
         # it beside fix-x (told while working): every name without an outcome that ends its work (#234 B4).
         events, rearm = out.stdout.rstrip("\n").rsplit("\n", 1)
         self.assertNotIn("here-x", events)
-        self.assertEqual(rearm, "Re-arm: lane watch fix-x here-x --timeout-min 0.5 --coalesce-s 0")
+        self.assertEqual(rearm, "Re-arm: lane watch fix-x here-x --timeout-min 0.5")
         deadline = time.monotonic() + 15  # the other group (here-x, in a local child) ended with the watch
         while self.forwarded_children() and time.monotonic() < deadline:
             time.sleep(0.2)
         self.assertEqual(self.forwarded_children(), [])
-        marker = json.loads((self.lanes / "fix-x.sent").read_text())
-        self.assertEqual(marker["delivered"]["line"], "RESULT: done")
-        self.assertNotIn("delivered", json.loads((self.lanes / "here-x.sent").read_text())
-                         if (self.lanes / "here-x.sent").exists() else {})
+        # The records (#234 B5: were the send markers here): fix-x's there delivered, here-x's never sent to.
+        self.assertEqual(assignment(self.peer, "fix-x")["delivered"], hashlib.sha256(result.read_bytes()).hexdigest())
+        self.assertIsNone(assignment(self.lanes, "here-x").get("delivered"))
 
     def test_a_local_lanes_result_delivered_by_a_watch_over_two_machines_is_seen_here(self) -> None:
-        # The local group runs in a `lane forwarded` child here (its .seen in a scratch directory): laneguard here
-        # reads <lane>.seen in this machine's state, so the delivered result must be marked there.
+        # The local group runs in a `lane forwarded` child here (its wait markers in a scratch directory): laneguard
+        # here reads the lane's assignment record in this machine's state, so the delivered result must be kept there
+        # (#234 B5: was <lane>.seen).
         self.start()
         local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
         self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
@@ -1199,15 +1236,13 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         time.sleep(1.1)  # the result is one written after the send
         result.write_text("findings\nRESULT: done\n")
-        out = self.run_tool("watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0",
-                            FAKE_STATE="working")
+        out = self.run_tool("watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5", FAKE_STATE="working")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("here-x", out.stdout)
         self.assertIn("RESULT: done", out.stdout)
-        seen = self.lanes / "here-x.seen"
-        self.assertTrue(seen.is_file(), "the delivered local result is not marked seen here")
-        self.assertEqual(seen.read_text().strip(), hashlib.sha256(result.read_bytes()).hexdigest())
-        self.assertFalse((self.lanes / "fix-x.seen").exists())  # a forwarded lane's is never kept here
+        self.assertEqual(assignment(self.lanes, "here-x")["delivered"], hashlib.sha256(result.read_bytes()).hexdigest(),
+                         "the delivered local result is not kept in its record here")
+        self.assertFalse((self.lanes / "fix-x" / ".meta" / "assignment.json").exists())  # a forwarded lane's is there
 
     def test_a_codex_thread_is_woken_here_never_there(self) -> None:
         self.start()
@@ -1340,7 +1375,7 @@ class FanOutWatchTests(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}), \
                 patch.object(forwarding, "forward_argv", forward_argv), \
                 patch.object(forwarding.subprocess, "Popen", popen):
-            message, code, _ = forwarding.fan_out_watch(["fix-x", "here-x"], 1.0, "--coalesce-s 0")
+            message, code, _ = forwarding.fan_out_watch(["fix-x", "here-x"], 1.0)
         self.assertLess(time.monotonic() - began, 5, "the late group ran on until the drain deadline")
         self.assertEqual((code, message), (0, "lane watch: here-x: RESULT: done"))
         self.assertEqual(len(spawned), 1)
@@ -1354,6 +1389,15 @@ class ForwardedRouteTests(ForwardTestCase):
         for root, text in ((self.base / "config", here), (self.base / "peer-config", there)):
             (root / "mux").mkdir(parents=True, exist_ok=True)
             (root / "mux/routing.toml").write_text(text)
+
+    def failed_there(self, key: str, line: str) -> None:
+        """The failed outcome a forwarded wait delivered, as it keeps it: the `failure` of the lane's assignment record
+        on its machine (written there for the current start, its pane identity added when it has none)."""
+        record = assignment(self.peer, "fix-x")
+        if not record or record.get("instance") != self.peer_record().get("instance"):
+            record = assign(self.peer, "fix-x", sent=time.time() - 30)
+        record["failure"] = {"line": line, "quota": {"key": key, "class": "window"}, "via": "wait", "at": time.time()}
+        (self.peer / "fix-x" / ".meta" / "assignment.json").write_text(json.dumps(record))
 
     def role_start(self) -> subprocess.CompletedProcess[str]:
         return self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine", "box2",
@@ -1472,12 +1516,9 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
         there = self.peer_record()
         self.assertEqual((self.pointer().get("brief"), self.pointer().get("brief_writer")), (there["brief"], True))
-        # The failed outcome a forwarded wait brings back here (forwarding.apply): its event, with the quota it set.
-        events = self.lanes / "fix-x.events"
-        seq = max(json.loads(line)["seq"] for line in events.read_text().splitlines())
-        with events.open("a") as handle:
-            handle.write(json.dumps({"seq": seq + 1, "t": time.time(), "ev": "failed", "line": "⎿ Usage limit reached",
-                                     "quota": {"key": "claude/claude-a", "class": "window"}}) + "\n")
+        # The failed outcome a forwarded wait delivered: kept in the lane's record there, with the quota it set (#234
+        # B5: was an event here), which reroute reads through a `status` there.
+        self.failed_there("claude/claude-a", "⎿ Usage limit reached")
         done = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("FALLBACK: role review: claude / claude-a -> route 2/2 pi / openai-codex/gpt-x: skipped claude / "
@@ -1506,13 +1547,7 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
         there = self.peer_record()
 
-        def fail(key: str, line: str) -> None:  # the failed outcome a forwarded wait brings back here
-            events = self.lanes / "fix-x.events"
-            seq = max(json.loads(row)["seq"] for row in events.read_text().splitlines())
-            with events.open("a") as handle:
-                handle.write(json.dumps({"seq": seq + 1, "t": time.time(), "ev": "failed", "line": line,
-                                         "quota": {"key": key, "class": "window"}}) + "\n")
-
+        fail = self.failed_there
         fail("claude/claude-a", "⎿ Usage limit reached")
         done = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -1520,12 +1555,15 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual((record["kind"], record["model"], record["route"]["index"]), ("pi", "openai-codex/gpt-x", 2))
         self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
                          (there["brief"], there["brief_result"], True))
-        # `send --brief` runs there, on that record. (box2 here cannot tell its pane, no FAKE_SHELL_PID: no assignment
-        # record is kept there, so this --brief after the reroute's kickoff is not judged as a second one.)
-        resent = self.run_tool("send", "fix-x", "--brief", "--no-wait")
-        self.assertEqual(resent.returncode, 0, resent.stdout + resent.stderr)
+        # The reroute's kickoff sent the brief there; `send --brief` runs there, on that record: the brief was sent
+        # already, so a second one is refused there (#234 B5: box2 keys its records, as a send it cannot key is
+        # refused; this send used to run with no record there).
         prompts = [line for line in self.peer_calls() if "agent prompt fix-x" in line]
         self.assertIn(f"Read and follow {there['brief']}.", prompts[-1])
+        resent = self.run_tool("send", "fix-x", "--brief", "--no-wait")
+        self.assertEqual(resent.returncode, 2, resent.stdout + resent.stderr)
+        self.assertIn("--brief: the brief was sent already", resent.stderr)
+        self.assertEqual([line for line in self.peer_calls() if "agent prompt fix-x" in line], prompts)
         # A second reroute walks on to route 3, each earlier entry skipped for its own reason, and keeps the brief.
         fail("pi/openai-codex/gpt-x", "credits exhausted")
         again = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
@@ -1763,31 +1801,6 @@ class TrailerTests(unittest.TestCase):
                 path = Path(forwarded.materialize(envelope, Path(tmp))[0])
                 self.assertEqual((path.name, path.read_text()), ("file0", "x"), name)
 
-
-class ApplyTests(unittest.TestCase):
-    """apply in process: a delivery's records are taken here unless a newer one was written here meanwhile."""
-
-    def test_an_older_delivery_never_overwrites_a_newer_seen_mark(self) -> None:
-        from unittest.mock import patch
-
-        from mux_lane import forwarding
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
-            lanes = Path(tmp) / "lane"
-            lanes.mkdir()
-            (lanes / "here-x/.meta").mkdir(parents=True, exist_ok=True)
-            (lanes / "here-x/.meta/lane.json").write_text("{}")
-            shipped = {"here-x": {"sent": {"send": 1, "time": "t1"}}}
-            trailer = {"cursors": {"here-x": {"seen": "a" * 64, "sent": {"send": 1, "time": "t1"}}}}
-            # A newer send and its delivery here meanwhile: this older watch delivery takes neither record.
-            (lanes / "here-x.sent").write_text(json.dumps({"send": 2, "time": "t2"}))
-            (lanes / "here-x.seen").write_text("b" * 64)
-            forwarding.apply(forwarding.Answer(0, "", trailer), shipped)
-            self.assertEqual((lanes / "here-x.seen").read_text().strip(), "b" * 64)
-            self.assertEqual(json.loads((lanes / "here-x.sent").read_text()), {"send": 2, "time": "t2"})
-            # Nothing written here meanwhile: the delivery is marked seen here.
-            (lanes / "here-x.sent").write_text(json.dumps({"send": 1, "time": "t1"}))
-            forwarding.apply(forwarding.Answer(0, "", trailer), shipped)
-            self.assertEqual((lanes / "here-x.seen").read_text().strip(), "a" * 64)
 
 
 class KeptCursorTests(unittest.TestCase):
@@ -2039,16 +2052,17 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("go with spaces", self.peer_log.read_text())
         lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
-        self.assertTrue((lanes / "fwd-r.sent").is_file())
-        self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
+        # The record there, none here (#234 B5: was the send marker here).
+        self.assertTrue((self.peer_lanes / "fwd-r/.meta/assignment.json").is_file())
+        self.assertFalse((lanes / "fwd-r/.meta/assignment.json").exists())
         time.sleep(1.1)  # a result counts once written after the send
         result.write_text("findings\nRESULT: done\n")
         waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result))
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
         self.assertIn("RESULT: done", waited.stdout)
-        self.assertEqual(json.loads((lanes / "fwd-r.sent").read_text()).get("delivered", {}).get("line"),
-                         "RESULT: done")
-        self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
+        sha = hashlib.sha256(result.read_bytes()).hexdigest()
+        self.assertEqual(json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text())["delivered"], sha)
+        self.assertEqual(self.kept_cursor(lanes / "fwd-r/.meta")["result"], sha)
 
     def test_a_watch_over_machines_delivers_a_lane_here_by_its_assignment_record(self) -> None:
         # #234 B4 review: a watch over a lane there and one here runs this machine's lane in a local child; what it
@@ -2063,7 +2077,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         result = self.tmp / "here.md"
         sent = self.lane("send", "here-q", f"work:1:{result}:RESULT: done", "--no-wait", "--until-file", str(result))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
-        watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0")
+        watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(watched.returncode, 0, watched.stdout + watched.stderr)
         self.assertIn("ends with 'RESULT: done'", watched.stdout)
         record = json.loads((meta / "assignment.json").read_text())
@@ -2075,7 +2089,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertNotIn("result unread", json.dumps(rows["here-q"]), rows["here-q"])
         failed = self.lane("send", "here-q", "error:the model is overloaded", "--no-wait")
         self.assertEqual(failed.returncode, 0, failed.stdout + failed.stderr)
-        watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0")
+        watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5")
         self.assertIn("here-q", watched.stdout, watched.stderr)
         record = json.loads((meta / "assignment.json").read_text())
         self.assertEqual((record.get("failure") or {}).get("line"), "the model is overloaded", watched.stdout)
@@ -2092,7 +2106,6 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual(record["result_path"], str(first))
         used.write_text("old\nRESULT: done\n")
         lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
-        marker = (lanes / "fwd-r.sent").read_text()
         for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.2"), ("--thread", "thread-1")):
             refused = self.lane("send", "fwd-r", "task two", *mode, "--until-file", str(used))
             self.assertEqual(refused.returncode, 2, (mode, refused.stdout + refused.stderr))
@@ -2100,7 +2113,7 @@ class ForwardedRexTests(RemoteRexTestCase):
             self.assertIn("send --new-result", refused.stderr, mode)
             self.assertNotIn("already used", refused.stdout, mode)
             self.assertNotIn("task two", self.peer_log.read_text(), mode)
-            self.assertEqual((lanes / "fwd-r.sent").read_text(), marker, mode)
+            self.assertFalse((lanes / "fwd-r/.meta/assignment.json").exists(), mode)  # no record here
             self.assertEqual(json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text()), record, mode)
 
     def kept_cursor(self, here: Path) -> dict:
@@ -2173,7 +2186,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         # #234 B7: a watch forwarded there (its own group) judges by the record there and this caller's cursor, as a
         # wait does: `delivered` there, the cursor here.
         result = self.sent_result()
-        watched = self.lane("watch", "fwd-r", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0")
+        watched = self.lane("watch", "fwd-r", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(watched.returncode, 0, watched.stdout + watched.stderr)
         self.assertIn("RESULT: done", watched.stdout)
         digest = hashlib.sha256(result.read_bytes()).hexdigest()
@@ -2238,11 +2251,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         cursor = self.kept_cursor(here)
         self.assertEqual((cursor["send_id"], cursor["result"]), (record["send_id"], digest))
         # Exactly once: the next wait of this caller carries the cursor that re-arm kept here and is silent on the
-        # result. The legacy marker's delivery is set aside first (its acknowledgement gate refuses that wait here,
-        # before anything is forwarded, until the ledger retires), so the target judges it by the cursor alone.
-        marker_path = Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.sent"
-        marker = json.loads(marker_path.read_text())
-        marker_path.write_text(json.dumps({key: value for key, value in marker.items() if key != "delivered"}))
+        # result (the target judges it by the cursor alone).
         third = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.05", "--until-file", str(result),
                           FAKE_AGENT_MODE="working")
         self.assertNotIn("RESULT: done", third.stdout, third.stdout + third.stderr)

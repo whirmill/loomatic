@@ -5,8 +5,11 @@ happened to a send, never what was said: no body, prompt, brief or result text, 
 
 - ts (UTC, ISO 8601), machine, ev (one of EVENTS), v;
 - backend, kind (the harness), target (a lane name or a pane instance key), send_id, caller;
-- outcome (the Outcome value), result_sha256 (for a result), checkpoint_kind, armed (a wait was armed at send time),
-  latency_s (from the result file's mtime to its delivery).
+- outcome (the Outcome value; a send's submission, `read` for `lane result`, a close's release), result_sha256 (for a
+  result), checkpoint_kind, armed (a wait was armed at send time), latency_s (from the result file's mtime to its
+  delivery), forced (a start over the lane cap, a close with --force).
+
+`lane history` prints a lane's rows (reporting.history); the per-lane event logs (<lane>.events) are no longer written.
 
 Bounded with one rotation: once the log reaches MAX_BYTES, the next writer moves it to events.jsonl.1 (replacing the
 previous one) and starts a new log. Every row is one write on an O_APPEND descriptor, so concurrent writers never
@@ -35,7 +38,7 @@ MAX_BYTES = 8 * 1024 * 1024  # the log's size bound: past it the next row rotate
 ROTATE_WAIT_S = 2.0  # how long a writer waits for another's rotation before appending without one
 EVENTS = frozenset({"send", "arm", "outcome", "deliver", "announce", "close", "start"})
 FIELDS = frozenset({"backend", "kind", "target", "send_id", "caller", "outcome", "result_sha256", "checkpoint_kind",
-                    "armed", "latency_s"})
+                    "armed", "latency_s", "forced"})
 
 
 def path() -> Path:

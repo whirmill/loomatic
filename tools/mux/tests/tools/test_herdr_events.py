@@ -8,6 +8,7 @@ rest. No live Herdr is touched.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -29,6 +30,7 @@ events = importlib.util.module_from_spec(spec)
 sys.modules["herdr_events"] = events  # dataclasses and typing resolve it there
 spec.loader.exec_module(events)
 from fake_mux_fixtures import FAKE_HERDR_EVENTS, temporary_directory  # noqa: E402
+from test_lane_core import assign, assignment  # noqa: E402
 
 
 def watch_marker(lanes: Path, lane: str) -> Path:
@@ -220,13 +222,13 @@ class LaneEventTests(Base):
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "FAKE_WAIT": "done"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S", "LANE_IDLE_GRACE_S",
-                    "LOOMATIC_LANE"):
+                    "LOOMATIC_LANE", "REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
 
     def start(self, *extra: str, **env: str) -> subprocess.Popen[str]:
         return subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5",
-                                 "--until-file", str(self.result), *extra], env={**self.env, **env},
+                                 "--until-file", str(self.result), "--as", "coord", *extra], env={**self.env, **env},
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def finish(self, process: subprocess.Popen[str]) -> str:
@@ -348,10 +350,18 @@ class LaneEventTests(Base):
         time.sleep(delay + 0.3)  # the job shell runs
         return tree
 
-    def sent_now(self) -> None:
-        sent = self.base / "state/lane/lane-e.sent"
-        sent.parent.mkdir(parents=True, exist_ok=True)
-        sent.write_text(json.dumps({"time": time.time() - 1}))
+    def sent_now(self, sent: float | None = None, *, result: bool = True) -> None:
+        """lane-e given a task a second ago (or at `sent`): its start record and assignment record (#234 B5: was its
+        send marker), naming the result file unless `result` is False."""
+        lanes = self.base / "state/lane"
+        (lanes / "lane-e/.meta").mkdir(parents=True, exist_ok=True)
+        start = {"pane_id": "w1:p1", **({"result_file": str(self.result)} if result else {})}
+        (lanes / "lane-e/.meta/lane.json").write_text(json.dumps(start))
+        assign(lanes, "lane-e", sent=time.time() - 1 if sent is None else sent, result_file=self.result if result else None)
+
+    def cursor(self) -> dict:
+        """The cursor of this suite's caller (`--as coord`) of lane-e's send."""
+        return json.loads((self.base / "state/lane/lane-e/.meta/cursor-coord").read_text())
 
     def test_a_lane_idle_on_its_own_background_job_keeps_the_wait(self) -> None:
         (self.base / "screen").write_text("⏺ gh pr checks --watch running in the background\n> \n")
@@ -387,8 +397,7 @@ class LaneEventTests(Base):
         self.assertRegex(out, r"Herdr lane lane-e: JOB NOTICE: idle for 0 min on its own background job pid \d+ "
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
         self.assertIn(f"re-arm with lane wait lane-e --until-file {self.result}", out)
-        sent = json.loads((self.base / "state/lane/lane-e.sent").read_text())
-        self.assertEqual(sent["reported"], ["idle-on-job"])
+        self.assertEqual(self.cursor()["reported"], ["idle-on-job"])
         process = self.start(**env, FAKE_RESUME="timeout")  # re-armed on the still idle lane: no second notice
         time.sleep(2.5)
         self.assertIsNone(process.poll())
@@ -399,9 +408,10 @@ class LaneEventTests(Base):
     def test_a_plain_wait_keeps_waiting_while_the_idle_lane_runs_its_own_job(self) -> None:
         """Without --until-file an idle lane on its own job is not settled: no `settled: idle`
         at each idle; it settles once the job ends and the grace runs out."""
-        self.sent_now()
+        self.sent_now(result=False)
         tree = self.pane_tree()
-        process = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5"],
+        process = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5",
+                                    "--as", "coord"],
                                    env={**self.env, "FAKE_AGENT_STATUS": "idle", "LANE_IDLE_GRACE_S": "0.5",
                                         **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1})},
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -432,8 +442,7 @@ class LaneEventTests(Base):
         """A lane starts its watch, the coordinator sends an addendum; the watch is still its job."""
         tree = self.pane_tree()
         time.sleep(1.1)
-        (self.base / "state/lane").mkdir(parents=True, exist_ok=True)
-        (self.base / "state/lane/lane-e.sent").write_text(json.dumps({"time": time.time()}))  # after the job
+        self.sent_now(time.time())  # after the job
         process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5",
                              **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1}))
         time.sleep(2)
@@ -531,21 +540,22 @@ class WatchEventTests(Base):
         self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "LANE_IDLE_GRACE_S": "600"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S",                     "LOOMATIC_LANE"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S", "LOOMATIC_LANE", "REX_BLOCK",
+                    "HERDR_PANE_ID", "HERDR_ENV"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
         for lane, pane in (("lane-a", "w1:p1"), ("lane-b", "w1:p2")):
             (self.base / f"pane-{lane}").write_text(pane)
             (self.states / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
             (self.states / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": pane, "result_file": str(self.file(lane))}))
-            (self.states / f"{lane}.sent").write_text(json.dumps({"time": time.time() - 5}))
+            assign(self.states, lane, sent=time.time() - 5, result_file=self.file(lane))  # #234 B5: its record
 
     def file(self, lane: str) -> Path:
         return self.base / f"result-{lane}.md"
 
     def watch(self, **env: str) -> subprocess.Popen[str]:
         return subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                 "--timeout-min", "0.5"], env={**self.env, **env}, stdout=subprocess.PIPE,
+                                 "--timeout-min", "0.5", "--as", "coord"], env={**self.env, **env}, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
 
     def finish(self, process: subprocess.Popen[str], code: int = 0) -> str:
@@ -578,14 +588,14 @@ class WatchEventTests(Base):
         self.assertFalse(any("ps -A" in line for line in self.lines()))
 
     def test_two_lanes_that_finish_in_the_same_second_are_reported_together(self) -> None:
-        """The wake on one lane drains the next second's events and reads every lane again."""
+        """The wake on one lane reads every other lane again at once (#234 B5: no coalescing second to wait for later
+        news), so a lane whose result is written by then is in the same output."""
         process = self.watch()
         self.server.wait_subscribers(1)
         time.sleep(0.5)  # the states read once more after subscribing
+        self.file("lane-b").write_text("RESULT: done, too\n")  # written, its event not yet seen
         self.file("lane-a").write_text("RESULT: done\n")
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="idle")
-        time.sleep(0.3)  # the other lane, a moment later: within the same second
-        self.file("lane-b").write_text("RESULT: done, too\n")
         self.server.emit("pane_agent_status_changed", pane_id="w1:p2", workspace_id="w1", agent_status="idle")
         out = self.finish(process)
         self.assertIn(f"Herdr lane lane-a: {self.file('lane-a')} ends with 'RESULT: done'", out)
@@ -593,19 +603,14 @@ class WatchEventTests(Base):
         self.assertEqual(out.count("\nRe-arm: "), 1)
         self.assertIn("Summary (2 events):", out)
         self.assertEqual(len(self.server.requests), 1)
-        for lane in ("lane-a", "lane-b"):  # both delivered, neither acknowledged
-            self.assertEqual(json.loads((self.states / f"{lane}.sent").read_text())["delivered"]["via"], "watch")
+        for lane in ("lane-a", "lane-b"):  # both delivered: each record's `delivered` (#234 B5: was its send marker)
+            self.assertEqual(assignment(self.states, lane)["delivered"],
+                             hashlib.sha256(self.file(lane).read_bytes()).hexdigest())
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                    "--timeout-min", "0.02"], env=self.env, stdout=subprocess.PIPE,
+                                    "--timeout-min", "0.02", "--as", "coord"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
-        self.assertIn("not armed (not a lane result): 2 result(s)", self.finish(process, 2))
-        for lane in ("lane-a", "lane-b"):
-            subprocess.run([sys.executable, str(LANE), "result", lane], env=self.env, check=True,
-                           capture_output=True, timeout=30)
-        process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                    "--timeout-min", "0.02"], env=self.env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True)
-        # Acknowledged: it arms again (lane-b's result came while it still looked working: its settle is due).
+        # Given already, read or not: the re-armed watch arms and gives neither again (lane-b's result came while it
+        # still looked working: its settle is due).
         self.assertIn("Herdr watch: no event from lane-a, lane-b", self.finish(process))
 
     def test_a_result_written_between_a_watch_and_its_rearm_is_reported_by_the_next_one(self) -> None:
@@ -636,16 +641,17 @@ class WatchEventTests(Base):
         subprocess.run([sys.executable, str(LANE), "result", "lane-a"], env=self.env, check=True,
                        capture_output=True, timeout=30)  # the coordinator read lane-a's result
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                    "--timeout-min", "0.1"], env=self.env, stdout=subprocess.PIPE,
+                                    "--timeout-min", "0.1", "--as", "coord"], env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         out = self.finish(process)
         self.assertIn(f"Herdr lane lane-b: {self.file('lane-b')} ends with 'RESULT: done'", out)
         self.assertNotIn("lane-a:", out)  # delivered by the first watch
-        self.assertEqual(json.loads((self.states / "lane-b.sent").read_text())["delivered"]["via"], "watch")
+        self.assertEqual(assignment(self.states, "lane-b")["delivered"],
+                         hashlib.sha256(self.file("lane-b").read_bytes()).hexdigest())
 
     def test_the_backstop_finds_a_result_and_a_checkpoint_without_an_event(self) -> None:
         # No batch window: two lanes hold a summary checkpoint 30 s by default (#131), which this test does not pin.
-        process = self.watch(LANE_WATCH_COALESCE_S="0", **constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.3}))
+        process = self.watch(**constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.3}))
         self.server.wait_subscribers(1)
         (self.states / "lane-a/.meta").mkdir(parents=True, exist_ok=True)
         with (self.states / "lane-a/.meta/checkpoints").open("a") as handle:
@@ -679,10 +685,11 @@ class WatchEventTests(Base):
     def test_quiet_and_settled_after_the_grace_once_per_send(self) -> None:
         (self.states / "lane-b/.meta").mkdir(parents=True, exist_ok=True)
         (self.states / "lane-b/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2"}))  # no result file
+        assign(self.states, "lane-b", sent=time.time() - 5)  # its task names none either
         (self.base / "screen").write_text("● Waiting for review\n> \n")
         (self.base / "status-lane-a").write_text("idle")
         (self.base / "status-lane-b").write_text("idle")
-        # A grace longer than the second a wake waits for the other lanes' news (COALESCE_S).
+        # A grace long enough that lane-a is still within it when lane-b settles.
         out = self.finish(self.watch(LANE_IDLE_GRACE_S="2"))
         self.assertIn("Herdr lane lane-b settled: idle, with no background job of its own", out)
         self.assertNotIn("lane-a", out.split("Re-arm")[0])  # still within its grace when lane-b settled
@@ -691,7 +698,7 @@ class WatchEventTests(Base):
                       f"{self.file('lane-a')} and without a background job of its own; its screen ends with '>'", out)
         self.assertNotIn("lane-b settled", out)  # reported once per send
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                    "--timeout-min", "0.03"], env={**self.env, "LANE_IDLE_GRACE_S": "2"},
+                                    "--timeout-min", "0.03", "--as", "coord"], env={**self.env, "LANE_IDLE_GRACE_S": "2"},
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.assertIn("Herdr watch: no event from lane-a, lane-b in 0.03 min", self.finish(process))
 
@@ -707,7 +714,7 @@ class WatchEventTests(Base):
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
         self.assertIn("idle on its own background job pid ", (self.states / "lane-a/.meta/log").read_text())
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
-                                    "--timeout-min", "0.04"], env={**self.env, **env}, stdout=subprocess.PIPE,
+                                    "--timeout-min", "0.04", "--as", "coord"], env={**self.env, **env}, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         self.assertIn("Herdr watch: no event from lane-a, lane-b", self.finish(process))  # once per send
 

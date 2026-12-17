@@ -7,9 +7,10 @@ closed (`pane.exited`, `pane.closed`). The handler decides what is news and says
 
 - a lane with no armed wait (its `.meta/pid` or `.meta/watch` here, or a forwarded wait's `.meta/remote-pid`, names a live lane wait on
   that lane) that turns `blocked` (an approval or question dialog): the lane and the commands to read and re-arm it;
-  or (a lane started here) that settles (`idle`, `done`) with a fresh final RESULT: line in its current result file
+  or that settles (`idle`, `done`) with a fresh final RESULT: line in its current result file
   (the assignment record's result path, else the start record's; written after the last send; a lane forwarded here
-  is the coordinator's to judge: its delivery record is there): "a result nobody is waiting for", once per result
+  too, its assignment record being here, the notice naming its coordinator's machine): "a result nobody is waiting
+  for", once per result
   (the record's `announced` keeps its digest, never `delivered`, which says a wait or watch delivered it to the
   coordinator: a notification reaches the user, not the coordinator, so the next wait still returns it). Both only
   after a settle re-check (LANE_GUARD_SETTLE_S, default 3 s, at most 5): a quick lane may settle before its send armed
@@ -19,7 +20,7 @@ closed (`pane.exited`, `pane.closed`). The handler decides what is news and says
   wait that is `working` or `blocked`, or settled with a fresh RESULT: line no wait or watch delivered (the record's
   `delivered` is not its digest: announced only, it is still unread); a lane on another machine is asked nothing (its
   state lives there) and is named as "state not known here" unless a wait delivered its result since the last send
-  (its delivery record here). After the settle, silent when the coordinator works again; then once per idle spell
+  (its cursor kept here). After the settle, silent when the coordinator works again; then once per idle spell
   (`.laneguard-idle-<pane>` records it, removed when the pane works again or a check finds nothing to tell);
 - a coordinator pane that is gone with open lanes: their names, once (`.coordinator-gone-<pane>`: both events fire
   for one pane).
@@ -34,8 +35,8 @@ its coordinator, `coordinator_machine`, is there and never judged here), by the 
 pane's label. The lane-state reads follow the current engine (mux_lane.state, assignments, results, processes): start
 records and pointers, the lane's assignment record (assignments.py: keyed to the pane instance its start recorded, else
 the one the provider names now; the result path, the send's time, `announced` and `delivered`), the armed waits' pid
-files. A lane with no record (the provider cannot tell its pane instance; a send from before records) is judged by its
-legacy markers until they retire: `.sent` (the send's time), `.seen` (delivered) and `.announced`.
+files. A lane with no record (no send since records, or the provider cannot tell its pane instance) has no unread
+result.
 
 The multiplexer calls go through the provider only: agent_state and named_agent_state (an agent's state, by its name
 first: a moved pane keeps it), describe (a pane's label), agent_read_hint (the read command in hints) and notify. A
@@ -153,7 +154,7 @@ class Assigned:
 def assigned(provider: Provider, lane: str, start: dict) -> Assigned | None:
     """`lane`'s current assignment record: keyed to the pane instance its start recorded (no multiplexer call), else
     to the one the provider names for its recorded pane now (a start from before identities). None when it has none,
-    a stale one (another pane instance's) or the provider cannot tell: then its legacy markers judge it (LEGACY)."""
+    a stale one (another pane instance's) or the provider cannot tell: then it has no unread result."""
     pane = start.get("pane_id")
     if not isinstance(pane, str) or not pane:
         return None
@@ -173,10 +174,8 @@ def assigned(provider: Provider, lane: str, start: dict) -> Assigned | None:
     return Assigned(directory, where, record) if record is not None else None
 
 
-# The told digests a fresh result is judged against: the record's field, and the legacy marker beside a lane with no
-# record (until the legacy markers retire, stage 13 B5).
+# The told digests a fresh result is judged against: the record's fields.
 DELIVERED, ANNOUNCED = "delivered", "announced"
-LEGACY = {DELIVERED: ".seen", ANNOUNCED: ".announced"}
 
 
 def fresh_result(lane: str, start: dict, found: Assigned | None,
@@ -184,36 +183,32 @@ def fresh_result(lane: str, start: dict, found: Assigned | None,
     """(RESULT: line, file digest, result file) when the lane's current result file ends with a fresh RESULT: line
     (written after the last send) whose digest none of `told` holds: `delivered`, a wait or watch delivered it;
     `announced`, this handler told the user. By the lane's assignment record (`found`): its result path (else the
-    start record's) and send time, its digests; without one, by the legacy markers (LEGACY, `.sent`)."""
+    start record's) and send time, its digests; None without one (no send since records)."""
     current = found.record if found is not None else None
-    named = (current or {}).get("result_path")
+    if current is None:
+        return None
+    named = current.get("result_path")
     result_file = named if isinstance(named, str) and named else start.get("result_file")
     if not result_file:
         return None
     path = Path(result_file).expanduser()
-    if current is not None:
-        marker: dict = {"time": float(current.get("sent") or 0)}
-    else:
-        legacy = state.sent_marker(lane)
-        marker = legacy if isinstance(legacy, dict) else {"time": 0.0}
-    line = results.result_line(path, marker)
+    line = results.result_line(path, {"time": float(current.get("sent") or 0)})
     if not line:
         return None
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if current is not None:
-        # The record's digests are this assignment's: a new one (rotate) clears both, so an earlier assignment's
-        # identical result (a bare "RESULT: done") is not this one.
-        return None if digest in {current.get(field) for field in told} else (line, digest, path)
-    # Legacy: `.seen`, the digest of the last result a wait or watch delivered (the lane engine writes it, so a wait
-    # that ended a moment before this handler looked is no "unread" result); `.announced`, this handler's own. Both
-    # count only when marked after the last send.
-    sent = float(marker.get("time") or 0)
-    for field in told:
-        with contextlib.suppress(OSError):
-            held = state.state_dir() / f"{lane}{LEGACY[field]}"
-            if held.read_text().strip() == digest and held.stat().st_mtime >= sent:
-                return None
-    return line, digest, path
+    # The record's digests are this assignment's: a new one (rotate) clears both, so an earlier assignment's identical
+    # result (a bare "RESULT: done") is not this one.
+    return None if digest in {current.get(field) for field in told} else (line, digest, path)
+
+
+def delivered_here(lane: str, pane_id: str) -> bool:
+    """Whether a wait or watch delivered the current result of a lane on another machine to this coordinator pane: its
+    cursor kept here (delivery.keep_cursors) holds a result. A send there drops it (sending.py), so it is about the
+    last send."""
+    with contextlib.suppress(Exception):
+        kept = mux_shared.read_json(assignments.cursor_path(assignments.lane_meta(lane), pane_id))
+        return isinstance(kept, dict) and isinstance(kept.get("result"), str)
+    return False
 
 
 def claim_spell(pane_id: str, lanes: list[str]) -> bool:
@@ -290,9 +285,7 @@ class Guard:
         if not found:
             return
         line, digest, result_file = found
-        if held is None:
-            mux_shared.replace_file(state.state_dir() / f"{lane}{LEGACY[ANNOUNCED]}", digest)
-        elif assignments.announce(held.directory, held.where, str(held.record.get("send_id")), digest,
+        if held is None or assignments.announce(held.directory, held.where, str(held.record.get("send_id")), digest,
                                   sent=held.record.get("sent")) is None:
             # the record moved on since it was read: a later send (or another pane instance) holds it, a wait
             # delivered this result, or another run of this handler announced it; no news, or told once
@@ -319,8 +312,8 @@ class Guard:
         if now is not None and (now != "blocked" if status == "blocked" else now not in SETTLED):
             return
         if status != "blocked":
-            if not mirror:  # forwarded here: its delivery record (and so what is unread) is its coordinator's
-                self.unread_result(lane, record, mirror)
+            # A lane forwarded here too: its assignment record is here, and a wait forwarded here writes it (#234 B7).
+            self.unread_result(lane, record, mirror)
             return
         where, read = self.commands(lane, record, mirror)
         tool = ctx.TOOL
@@ -336,8 +329,8 @@ class Guard:
                     or not LANE_NAME.fullmatch(lane) or wait_armed(lane)):
                 continue
             if record.get("machine"):  # a pointer: its agent and result file live on that machine
-                if isinstance(state.sent_marker(lane).get("delivered"), dict):
-                    continue  # a wait delivered its result since the last send
+                if delivered_here(lane, pane_id):
+                    continue  # a wait delivered its result to this coordinator since its last send
                 found.append((lane, f"on {record['machine']}, state not known here"))
                 continue
             now = self.lane_status(lane, record)

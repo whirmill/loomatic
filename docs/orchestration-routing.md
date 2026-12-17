@@ -266,8 +266,7 @@ effort = "high"
   entry's lane runs (an entry rolled back on its startup quota error prints none of these lines), then the
   `billing:` line of a metered entry and the route line (on `--machine` the target's `billing:` line is relayed
   as it prints it, so it comes before the other two), and records `route`
-  (`index`, `of`, every skip with its reason) in the start record, the start event (`lane history`),
-  `lane status` and `lane result`.
+  (`index`, `of`, every skip with its reason) in the start record, `lane status` and `lane result`.
 - **A quota error at startup:** a harness that shows its quota or credit error before any prompt is sent (Rex: its
   program status `error` during `start`'s readiness wait, or its error line on the screen `start` called ready;
   Herdr: its first screen, read once after `herdr agent start`), matched as a marker is (`quota.DETECTORS`), rolls
@@ -317,7 +316,8 @@ effort = "high"
   to 840, 35 days) and `lane quota clear [<role|key>]` lifts it.
 - **Recovery, never automatic:** the failed wait or watch names one command, `lane reroute <name>`, which the
   coordinator runs. It needs the lane's last outcome since its start to be a recorded quota or credit failure
-  (the `failed` event with its `quota`; `lane history` shows QUOTA), else `--reason TEXT`, and a lane started with
+  (the assignment record's `failure` with its `quota`, which a wait or watch wrote once it delivered it; a lane on
+  another machine's is read there), else `--reason TEXT`, and a lane started with
   `--role`; it is refused before anything is closed when its role's chain has no entry after the failed one or
   every entry after it has an unexpired quota marker, and it never moves a running lane (a working one is refused, as is one `lane close` refuses). It closes the lane (a
   FAILED lane is settled: no `--force`), starts the same name with the same `--role`, `--cwd`, `--wt-branch` and

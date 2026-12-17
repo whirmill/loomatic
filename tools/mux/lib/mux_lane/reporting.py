@@ -6,11 +6,9 @@ import contextlib
 import json
 import math
 import sys
-import time
 from pathlib import Path
 
-from . import ctx, ledger
-from .acks import age, owed_line
+from . import ctx, usage
 from .backend import LocalPanes, current_name, no_choice, pane_backend
 from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, mux_label, server_status_command
 from .checkpoints import checkpoint_news
@@ -18,14 +16,11 @@ from .config import SCREEN_TAIL
 from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
 from .errors import LaneError
 from .jobs import Job, ProcessListing, own_job, own_mux_job
-from .assignments import DEFAULT_CALLER
-from .delivery import view as assignment_view
+from .delivery import caller as delivery_caller, view as assignment_view
 from .processes import any_wait
 from .results import lane_result, route_of, route_text
 from .scope import is_child
-from .state import (
-    digest, flat_record_note, lane_records, last_line, read_json, sent_marker, state_path, use_record,
-)
+from .state import digest, flat_record_note, lane_records, last_line, state_path, use_record
 from .texts import engine
 
 
@@ -76,6 +71,7 @@ def status(args: argparse.Namespace) -> int:
                   for name, record, _ in descendants(tops, unshown)]
     shown = tree_order(shown)
     listing = ProcessListing()  # one `ps` for every lane here
+    who = delivery_caller()  # whose cursors say what was told: the caller's ("default" keeps none)
     rows = []
     for name, record, _, coordinator, orphaned in shown:
         use_record(record)
@@ -96,22 +92,21 @@ def status(args: argparse.Namespace) -> int:
             if not state:
                 state = "no agent" if pane in panes[key] else "gone (close it to release the record)"
         # Its assignment record (delivery.py): the current result path and the send's time; else the start record's
-        # result file and the send marker.
-        assigned = assignment_view(name, DEFAULT_CALLER, record, ask=False)
+        # result file (no record: never sent to). With this caller's cursor: the once-per-send outcomes it was told.
+        assigned = assignment_view(name, who, record, ask=False)
         current_path = assigned.result_path()
         result_file = str(current_path) if current_path else record.get("result_file")
         result = None
         fresh = False
         if result_file:
             try:
-                marker = assigned.marker() if assigned.assigned else sent_marker(name)
-                seen = lane_result(Path(result_file), marker or {"time": 0.0})
+                seen = lane_result(Path(result_file), assigned.marker())
                 fresh = bool(seen["line"])
                 result = (seen["line"] if seen["line"] else f"{seen['final']} (from before the last send)"
                           if seen["final"] else "no final RESULT: line" if seen["exists"] else "missing")
             except LaneError:
                 result = "unknown (machine not reachable)"
-        marker = sent_marker(name) or {"time": 0.0}
+        marker = assigned.marker()
         situation = None
         if panes[key] is not None:
             situation = lane_situation(name, pane, agent_state, agent_error, bool(result_file), fresh and result,
@@ -120,22 +115,14 @@ def status(args: argparse.Namespace) -> int:
         # A wait here by any caller, or one another machine forwarded here (held there: its `.remote-pid`).
         armed = any_wait(name)
         job = situation.job if situation else None
-        told_result, owed = delivery(marker, fresh, result_file, situation)
-        if assigned.assigned and fresh and result_file:  # unread: its digest is not the one a wait delivered
-            told_result = digest(Path(result_file)) == (assigned.record or {}).get("delivered")
-            owed = [item for item in owed if item != "result"] + ([] if told_result else ["result"])
+        told_result, owed = delivery((assigned.record or {}).get("delivered"), fresh, result_file, situation, marker)
         marks = []
         if orphaned:
             marks.append(f"orphaned (coordinator pane {coordinator} gone)")
         if fresh and not armed and not told_result:
             marks.append("result unread (no wait armed)")
-        flags, warnings = lane_flags(name, state, bool(armed), fresh, result_file,
-                                     float(sent_marker(name).get("time") or 0))
+        flags, warnings = lane_flags(name, state, bool(armed), fresh, result_file, assigned.sent())
         marks += flags
-        if (unacked := ledger.unacked(marker)) is not None:
-            marks.append("RESULT UNACKED")
-            warnings.append(f"{owed_line(name, unacked)}: until then {ctx.TOOL} watch "
-                            "and wait on it refuse to arm")
         if mine and (sub is None or name == mine):
             warnings = []  # a lane never re-arms, nor waits on itself: the marks are enough for it
         busy = [slot for slot in (heavy[label] or {}).get("slots") or [] if slot.get("busy")]
@@ -151,7 +138,7 @@ def status(args: argparse.Namespace) -> int:
                      "wait_armed": bool(armed), "result_file": result_file, "result": result,
                      # the last failed outcome its assignment record keeps (`lane reroute` reads it)
                      "failure": (assigned.record or {}).get("failure"),
-                     "owed": owed, "told": told_summary(marker),
+                     "owed": owed,
                      "last_event": last_line(state_path(name, ".log"))[:200],
                      "heavy": [{key: slot.get(key) for key in ("slot", "pid", "command", "elapsed_s")}
                                for slot in busy if pane and slot.get("pane") == pane]})
@@ -211,11 +198,6 @@ def status(args: argparse.Namespace) -> int:
             print(f"  route: {route_text(row['role'], row['route'])}")
         if row["result_file"]:
             print(f"  result: {row['result_file']}: {row['result']}")
-        if row["told"]:
-            told = row["told"]
-            print(f"  told: {told['kind']} {age(told.get('t'))} via {told.get('via')}"
-                  + (f" pid {told['pid']}" if told.get("pid") else "") + f" (event #{told.get('event')}, "
-                  f"{ctx.TOOL} history {row['lane']})")
         if row["owed"]:
             print(f"  not told yet: {', '.join(row['owed'])}" + ("" if row["wait_armed"] else " (no wait armed)"))
         print(f"  last: {row['last_event'] or '(no log)'}")
@@ -285,31 +267,20 @@ def tree_order(shown: list[tuple]) -> list[tuple]:
     return ordered + [row for row in shown if row[0] not in placed]
 
 
-def delivery(marker: dict, fresh: bool, result_file: str | None, situation: Verdict | None) -> tuple[bool, list[str]]:
-    """(whether this send's fresh result was told to the coordinator, what it was not told yet), from the
-    delivery record (ledger) and the situation now. A told result rewritten since (another digest here) is
-    news again; a remote one is judged by the record alone (its file stays there)."""
-    told = marker.get("delivered")
-    told_result = bool(told)
-    if told and told.get("sha256") and result_file:
-        told_result = digest(Path(result_file)) == told["sha256"]
+def delivery(delivered: object, fresh: bool, result_file: str | None, situation: Verdict | None,
+             marker: dict) -> tuple[bool, list[str]]:
+    """(whether this send's fresh result was given to a caller, what was not given yet), from the assignment record
+    (its `delivered` digest: a result rewritten since is news again) and the situation now: a checkpoint past the
+    send's baseline, a once-per-send outcome the caller's cursor (`marker`) has not reported."""
+    told_result = bool(fresh and result_file and isinstance(delivered, str)
+                       and digest(Path(result_file)) == delivered)
     owed = ["result"] if fresh and not told_result else []
     kind = situation.kind if situation else None
-    if kind == "checkpoint":  # past the cursor: recorded after the last one told
+    if kind == "checkpoint":  # past the send's checkpoint baseline
         owed.append("checkpoint")
     elif kind in ("failed", "settled", "quiet") and kind not in reported_of(marker):
         owed.append(kind)
     return told_result, owed
-
-
-def told_summary(marker: dict) -> dict | None:
-    """The last outcome told about this send (the record's `last`), with the told result's wait or watch pid."""
-    last = marker.get("last")
-    if not isinstance(last, dict) or not last.get("kind"):
-        return None
-    pid = (marker.get("delivered") or {}).get("pid") if (marker.get("delivered") or {}).get("event") == last.get("event") \
-        else None
-    return {**last, **({"pid": pid} if pid else {})}
 
 
 def lane_flags(lane: str, state: str | None, armed: bool, fresh: bool, result_file: str | None,
@@ -376,100 +347,54 @@ def lane_situation(lane: str, pane: str | None, state: str | None, error: str | 
 
 
 def event_line(row: dict) -> str:
-    """One event as `history` prints it: time, seq, kind, who and what (never a body)."""
-    moment = row.get("t")
-    when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(moment)) if isinstance(moment, (int, float)) else "?"
+    """One usage-log row as `history` prints it: time, event and what it says (never a body)."""
     ev = str(row.get("ev") or "?")
-    who = f"via {row['via']}" + (f" {row['pid']}" if row.get("pid") else "") if row.get("via") else ""
     parts: list[str] = []
     if ev == "start":
-        parts.append(f"pane {row.get('pane')} {row.get('kind') or ''} in {row.get('cwd')}".replace("  ", " "))
-        if row.get("machine"):
-            parts.append(f"on {row['machine']}")
-        if (route := route_of(row)) is not None:
-            parts.append(route_text(row.get("role"), route))
-    elif ev == "failed" and isinstance(row.get("quota"), dict):
-        parts.append(repr(row.get("line") or ""))
-        spent = row["quota"]
-        parts.append(f"QUOTA marker {spent.get('key')}" if "until" in spent
-                     else f"QUOTA{' ' + spent['key'] if spent.get('key') else ''}, no marker ({spent.get('error')})")
+        parts.append(" ".join(str(row[key]) for key in ("kind", "backend") if row.get(key)))
+        if row.get("forced"):
+            parts.append("started with --force (over the lane cap)")
     elif ev == "send":
-        parts += [f"result file {row['file']}" if row.get("file") else "no result file",
-                  *(["(it already ended with a RESULT: line)"] if row.get("stale") else []),
-                  *(["--new-result"] if row.get("new_result") else []), *(["--no-wait"] if row.get("no_wait") else [])]
-    elif ev == "armed":
-        parts += [f"{row.get('timeout_min')} min"] + ([f"until {row['until_file']}"] if row.get("until_file") else []) \
-            + ([f"lanes {','.join(row['lanes'])}"] if row.get("lanes") else [])
-    elif ev in ("result", "read"):
-        parts.append(repr(row.get("line") or "RESULT:"))
-        if row.get("texts"):
-            parts.append(f"checkpoints {' | '.join(row['texts'])}")
-        if row.get("copy"):
-            parts.append(f"copy {row['copy']}")
-    elif ev == "ack":
-        parts.append(repr(row.get("line") or "RESULT:") + (f" (told in event #{row['of']})" if row.get("of") else ""))
-    elif ev == "checkpoint":
-        parts.append(" | ".join(row.get("texts") or []) or "(empty)")
-    elif ev in ("failed", "quiet"):
-        parts.append(repr(row.get("line") or ""))
-    elif ev == "job":
-        parts.append(f"{row.get('job')}, running {float(row.get('age_s') or 0) / 60:.0f} min")
-    elif ev == "ended":
-        parts.append(str(row.get("reason")) + (f" ({row['kind']} not delivered: still owed)" if row.get("kind") else ""))
-        parts += [f"by {row['replaced_by']}"] if row.get("replaced_by") else []
-        parts += [str(row["signal"])] if row.get("signal") else []
-        parts += [str(row["detail"])] if row.get("detail") else []
-    elif ev == "guard":
-        where = f" on {row.get('owner_host') or 'another machine'}" if row.get("mirror") else ""
-        parts.append(f"{row.get('guard')} {row.get('mode')}: {row.get('command')} on coordinator {row.get('owner')}"
-                     f"{where}'s lane")
-    elif ev == "take-over":  # written before #159 retired taking a lane over; still read in older histories
-        parts.append(f"{row.get('command')} took it over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
-    elif ev == "send-failed":
-        parts.append(str(row.get("failure") or ""))
-    elif ev == "admission":  # the cap passed with --force (an older history: a lane_admission warning too)
-        if row.get("guard"):
-            parts.append(f"{row['guard']} {row.get('mode')}")
-        parts.append("; ".join(str(reason) for reason in row.get("over") or []) or "within budget")
-        if isinstance(row.get("live"), dict) and "total" in row["live"]:  # an event before the one cap (#234)
-            live = row["live"]
-            mirrored = f" + {live['mirrors']} mirrored" if "mirrors" in live else ""  # an event before #220
-            parts.append(f"(live {live.get('lanes')} lane(s) + {live.get('coordinators')} coordinator(s)"
-                         f"{mirrored} = {live['total']}, budget {row.get('budget')})")
-        if row.get("forced"):
-            parts.append(f"started with {row['forced']}")
-    elif ev == "close":
-        parts.append(f"pane {row.get('pane')}" + (f" on {row['machine']}" if row.get("machine") else "")
-                     + ("" if row.get("released") else f": {row.get('failure') or 'not released there'}"))
-        if row.get("forced"):
-            parts.append("forced (--force)")
-    if row.get("state") and ev in ("checkpoint", "blocked", "settled", "result", "job"):
-        parts.append(f"(lane {row['state']})")
-    if row.get("machine") and ev not in ("start", "close"):
-        parts.append(f"on {row['machine']}")
-    about = [f"send #{row['send']}" if row.get("send") else "", "stale send" if row.get("stale") and ev != "send" else "",
-             f"by {row['by']}" if row.get("by") else ""]
+        parts.append({"failed": "not sent (the submission failed)"}.get(str(row.get("outcome")), str(row.get("outcome")
+                                                                                                    or "submitted")))
+        parts.append("wait armed" if row.get("armed") else "--no-wait")
+    elif row.get("outcome"):
+        parts.append(str(row["outcome"]) + (f" ({row['checkpoint_kind']})" if row.get("checkpoint_kind") else ""))
+    if ev == "close" and row.get("forced"):
+        parts.append("forced (--force)")
+    if row.get("result_sha256"):
+        parts.append(f"result {str(row['result_sha256'])[:12]}")
+    if isinstance(row.get("latency_s"), (int, float)):
+        parts.append(f"{row['latency_s']:g} s after it was written")
+    about = [f"send {row['send_id']}" if row.get("send_id") else "",
+             f"caller {row['caller']}" if row.get("caller") else ""]
     tail = ", ".join(item for item in about if item)
-    return "  ".join(item for item in (when, f"#{row.get('seq')}", ev, who, " ".join(parts),
+    return "  ".join(item for item in (str(row.get("ts") or "?"), ev, " ".join(part for part in parts if part),
                                          f"({tail})" if tail else "") if item)
 
 
 def history(lane: str, every: bool, as_json: bool, lines: int) -> int:
-    """`lane history`: the lane's event log on this machine (the coordinator's)."""
-    rows = ledger.events(lane)
+    """`lane history`: the usage log's rows about the lane on this machine (usage.py: its start, sends, waits armed,
+    outcomes delivered, close), from its last start on (`every`: all of them). A lane on another machine (its pointer
+    here): there, where its start, sends and waits write them; a lane forwarded here from another machine: here."""
+    from .forwarding import pointer
+    rows = [row for row in usage.rows() if row.get("target") == lane]
     if not every:
-        rows = ledger.since_start(rows)
+        starts = [index for index, row in enumerate(rows) if row.get("ev") == "start"]
+        rows = rows[starts[-1]:] if starts else rows
+    if (far := pointer(lane)) is not None and not every:
+        # Its rows are on its machine: an earlier lane of that name that ran here is --all's.
+        hint = f"{lane}: it runs on {far['machine']}: its history is there: run {ctx.TOOL} history {lane} on {far['machine']}"
+        print("[]" if as_json else hint)
+        if as_json:
+            print(hint, file=sys.stderr)
+        return 0
     if not rows:
-        record = read_json(state_path(lane, ".lane")) or {}
-        if record.get("coordinator_machine"):  # forwarded here: its coordinator keeps the history
-            print(f"{lane}: its history is on its coordinator's machine ({record['coordinator_machine']}): "
-                  f"run {ctx.TOOL} history {lane} there")
-            return 0
         if as_json:
             print("[]")
             return 0
-        print(f"{lane}: no events recorded here (lanes before {engine()} kept only their log: "
-              f"{state_path(lane, '.log')})")
+        print(f"{lane}: no events in this machine's usage log ({usage.path()}); lanes before {engine()} kept only their "
+              f"log: {state_path(lane, '.log')}")
         return 0
     shown = rows[-lines:]
     if as_json:

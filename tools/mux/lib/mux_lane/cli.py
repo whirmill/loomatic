@@ -148,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     shown.add_argument("--file", type=Path, metavar="PATH", help="another file there (default: the recorded one)")
     shown.add_argument("--lines", type=int, default=RESULT_LINES, metavar="N",
                        help=f"last N lines (default {RESULT_LINES})")
-    past = commands.add_parser("history", help="print what you were told about a lane: its event log")
+    past = commands.add_parser("history", help="print a lane's rows of this machine's usage log")
     past.add_argument("lane")
     past.add_argument("--all", action="store_true", help="every lane of that name, not only since its last start")
     past.add_argument("--json", action="store_true", help="print the raw events")
@@ -173,14 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--forge", metavar="TEXT", help="the Git and forge authority it carries")
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
-    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them")
+    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them, at once")
     watcher.add_argument("lanes", nargs="+")
     watcher.add_argument("--timeout-min", type=float, default=60, help="bound (default 60)")
-    watcher.add_argument("--coalesce-s", type=float, metavar="N",
-                         help="batch window: summary checkpoints are held up to N s (a finite number >= 0) and "
-                              "reported together in one wake; any other event wakes at once "
-                              "(default LANE_WATCH_COALESCE_S, else 30 over two or more lanes, 1 over one; "
-                              "0 disables)")
     watcher.add_argument("--as", dest="as_name", metavar="NAME",
                          help="who reads the outcomes, outside a pane (default: your pane, else \"default\")")
     watch_mode = watcher.add_mutually_exclusive_group()
@@ -400,7 +395,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     """send and wait (sending.py): a refusal before anything is armed (a forwarded lane's machine unreachable, its
     `lane` missing or of another interface, a name both here and forwarded, no backend chosen) is told and exits 1,
     as a forwarded wait that fails does, never a traceback. Never the error's own code: a wait's exit codes have
-    meanings of their own (2: not armed over an unacknowledged result, 4: a checkpoint)."""
+    meanings of their own (4: a checkpoint, 5: replaced by a newer send or wait)."""
     from .sending import send_or_wait as run
     try:
         return run(args, parser)

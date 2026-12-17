@@ -2,7 +2,7 @@
 """Black-box tests for PR 3 of #74: `$XDG_STATE_HOME/lane/` state directory, wake paths and repository guard.
 
 Covers:
-- State dir writer: records, mirrors, ledger, `.session` (lane_session hook), checkpoints, lane dirs and
+- State dir writer: records, mirrors, the usage log, `.session` (lane_session hook), checkpoints, lane dirs and
   the release evidence all land under `$XDG_STATE_HOME/lane/`, and nothing lands under `herdr-lane/`.
 - State dir readers (parametrized over every reader in the design): each sees a record only at `lane/` and
   does NOT see a record only at `herdr-lane/` (kills any read-both):
@@ -108,7 +108,7 @@ def load_module_from_path(name: str, path: Path):
 
 
 def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
-    """Records, ledger, `.session`, checkpoints, lane dirs, a forwarded command's scratch and the release evidence
+    """Records, the usage log, `.session`, checkpoints, lane dirs, a forwarded command's scratch and the release evidence
     appear under `$XDG_STATE_HOME/lane/`, and nothing appears under `$XDG_STATE_HOME/herdr-lane/`. One directory per
     lane (#234, 13d): its start record, log, checkpoints and session are in its `.meta/`, never flat beside it."""
     with tempfile.TemporaryDirectory() as raw:
@@ -147,14 +147,16 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
             HERDR_HEAVY_BIN=str(heavy),
         )
 
-        # 1. Start record (.meta/lane.json), its log (.meta/log) and ledger (.events).
+        # 1. Start record (.meta/lane.json), its log (.meta/log) and the usage log (events.jsonl; #234 B5: was the
+        # lane's .events).
         meta = new_dir / "demo/.meta"
         started = subprocess.run([str(LANE), "start", "demo", "--kind", "codex", "--cwd", str(cwd)],
                                  env=env, capture_output=True, text=True, timeout=30)
         assert started.returncode == 0, started.stdout + started.stderr
         assert (meta / "lane.json").is_file(), f"missing {meta / 'lane.json'}"
         assert (meta / "log").is_file(), f"missing {meta / 'log'}"
-        assert (new_dir / "demo.events").is_file(), f"missing {new_dir / 'demo.events'}"
+        assert (new_dir / "events.jsonl").is_file(), f"missing {new_dir / 'events.jsonl'}"
+        assert not (new_dir / "demo.events").exists()
         record = json.loads((meta / "lane.json").read_text())
         generation = record["generation"]
 

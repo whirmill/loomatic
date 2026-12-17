@@ -14,7 +14,8 @@ another send, it is empty.
 
 The record (RECORD_V): target, provider, server, pane, instance; send_id and result_path (the current assignment);
 sent (when the last send's snapshot was written, before its submission) and submitted (what that submission showed:
-kinds.Submitted, None until it returned); checkpoints (the checkpoint baseline that send counted); announced and
+kinds.Submitted, None until it returned); checkpoints (the checkpoint baseline that send counted); prior_result (the
+result file that send named and its digest then: the same content written again after it is no result of it); announced and
 delivered (the result digests a notice announced and a wait delivered); failure (the last failed outcome's detail, for
 `lane reroute`; every send clears it, as does any later outcome); updated. A new assignment (rotate) clears both digests
 and the failure and drops every cursor.
@@ -61,7 +62,7 @@ SERVER_HASH_LEN = 12  # hex digits of the server's hash in a bare pane's directo
 WAIT_PREFIX = "wait-"  # a caller's armed wait: wait-<caller>.pid
 WATCH_PREFIX = "watch-"  # a caller's armed watch: watch-<caller>.pid
 FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "sent",
-                    "submitted", "checkpoints", "announced", "delivered", "failure", "updated"})
+                    "submitted", "checkpoints", "prior_result", "announced", "delivered", "failure", "updated"})
 
 
 class Identifies(Protocol):
@@ -192,10 +193,11 @@ def rotate(directory: Path, where: Instance, target: str, result_path: str | Non
 
 def begin(directory: Path, where: Instance, target: str, *, rotating: bool,
           result_path: str | None, checkpoints: Mapping[str, Any] | None = None,
-          sent: float | None = None) -> tuple[dict | None, dict]:
+          sent: float | None = None, prior_result: Mapping[str, Any] | None = None) -> tuple[dict | None, dict]:
     """A send's snapshot, written before its submission (one read-modify-write under the lock): a new assignment when
     `rotating` or when `where` has none yet (a new send_id and `result_path`, both digests cleared), else the current
-    one kept as it is; either way `sent` is now (or the send's own time, `sent`), `submitted` None, `checkpoints` this send's baseline and the failure
+    one kept as it is; either way `sent` is now (or the send's own time, `sent`), `submitted` None, `checkpoints` this
+    send's baseline, `prior_result` the result file it names and that file's digest then, and the failure
     cleared (a send is a new outcome to wait for). The cursors are left: a new send's are dropped once its prompt went
     in (submitted), so a prompt that was never sent (restore) keeps them. (the current record before it, or None; the
     snapshot written)."""
@@ -206,7 +208,8 @@ def begin(directory: Path, where: Instance, target: str, *, rotating: bool,
         else:
             record = {**prior, **keyed(where)}
         record.update(sent=time.time() if sent is None else sent, submitted=None, failure=None,
-                      checkpoints=dict(checkpoints) if checkpoints else None)
+                      checkpoints=dict(checkpoints) if checkpoints else None,
+                      prior_result=dict(prior_result) if prior_result else None)
         return prior, write(directory, record)
 
 

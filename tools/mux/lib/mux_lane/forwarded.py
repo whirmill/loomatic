@@ -2,20 +2,19 @@
 
 The caller runs `lane forwarded --interface N` here over SSH (or as a child of its own `watch`) and writes one JSON
 line on stdin, the envelope: the command's words, this machine's backend for it, who forwards it (its machine, its
-coordinator pane and session label, the lane it runs in), the contents of its local files, its cursors (each named
-lane's delivery record and the tail of its event log, and the caller's name and its cursor of the lane's assignment
-record), the instance each named lane must be and, for a start, the route it resolved and its trust decision. A target speaking another interface refuses before reading anything.
+coordinator pane and session label, the lane it runs in), the contents of its local files, its cursors (the caller's
+name and its cursor of each named lane's assignment record), the instance each named lane must be and, for a start,
+the route it resolved and its trust decision. A target speaking another interface refuses before reading anything.
 
 The command then runs here as typed here, with four differences: the coordinator is the envelope's (never a pane
-variable: an SSH session has none), the named lanes must be the instances the caller's pointers bind, the legacy
-delivery records (state.OVERLAY_SUFFIXES) and quota markers live in a scratch directory seeded with the caller's
-cursors, so a forwarded wait never advances this machine's `.sent` or `.seen`, and (interface 2) a wait or watch on a
-lane with an assignment record here judges by that record and the caller's cursor from the envelope (its `--as`
-name): it writes the record's `delivered` and `failure` here once it printed the outcome, never a cursor
-(delivery.commit). The last line of stdout is the trailer (TRAILER + JSON): the scratch records and the new events and
-the caller's new cursors (`deliveries`), which the caller applies only once it delivered the outcome, and the identity
-of each named lane's record here; it echoes the envelope's nonce, so the caller never takes a trailer-like line the
-command printed (a pane's text, a file's). A held command (a wait, a watch, a send that waits) stops when its stdin
+variable: an SSH session has none), the named lanes must be the instances the caller's pointers bind, its wait
+markers (state.OVERLAY_SUFFIXES) and quota markers live in a scratch directory, and a wait or watch on a lane judges
+by the lane's assignment record here and the caller's cursor from the envelope (its `--as` name): it writes the
+record's `delivered` and `failure` here once it printed the outcome, never a cursor (delivery.commit). The last line
+of stdout is the trailer (TRAILER + JSON): the caller's new cursors (`deliveries`), which the caller writes only once
+it delivered the outcome, the identity of each named lane's record here, the result path its assignment record names
+and the quota markers the command set; it echoes the envelope's nonce, so the caller never takes a trailer-like line
+the command printed (a pane's text, a file's). A held command (a wait, a watch, a send that waits) stops when its stdin
 closes: the caller went away.
 """
 from __future__ import annotations
@@ -40,7 +39,6 @@ from mux_shared import read_json
 
 from . import ctx
 from .config import FORWARD_INTERFACE, LANE_NAME
-from .ledger import events, last_seq
 from .routing import table_path
 from .state import same_identity, start_record, state_dir, state_path
 
@@ -51,7 +49,6 @@ ENVELOPE_MAX = 8 << 20  # bytes of one envelope line: a brief, a prompt file or 
 COMMANDS = frozenset({"start", "brief", "send", "wait", "watch", "read", "result", "close", "status", "put",
                       "history"})
 NONCE = re.compile(r"[0-9a-f]{32}")  # an envelope's per-call token (forwarding.call: secrets.token_hex(16))
-SEEN_DIGEST = re.compile(r"[0-9a-f]{64}")  # a `.seen` marker: the delivered result file's sha256
 REFUSED_EXIT = 2  # an envelope refused before the command ran (interface, stale instance, invalid envelope)
 
 
@@ -84,6 +81,17 @@ class Envelope:
 def forwarded() -> Envelope | None:
     """This process's envelope: it runs a command another machine forwarded here."""
     return ctx.FORWARDED if isinstance(ctx.FORWARDED, Envelope) else None
+
+
+def coordinator_pane() -> str | None:
+    """The pane this lane process runs for (the coordinator's, inherited by its waits): the launcher's own
+    multiplexer's pane variable first, else the other one's (a Rex coordinator running `lane` on Herdr, or a Herdr
+    coordinator running `lane` on Rex), as a lane's coordinator may sit on either multiplexer. A command forwarded
+    here: the coordinator its envelope names."""
+    if (envelope := forwarded()) is not None:
+        return envelope.coordinator
+    names = ("HERDR_PANE_ID", "REX_BLOCK") if ctx.LAUNCHER_BACKEND == "herdr" else ("REX_BLOCK", "HERDR_PANE_ID")
+    return next((os.environ[name] for name in names if os.environ.get(name)), None)
 
 
 def trailer(data: dict) -> None:
@@ -174,22 +182,6 @@ def materialize(envelope: Envelope, scratch: Path) -> list[str]:
     return words
 
 
-def seed(envelope: Envelope) -> dict[str, int]:
-    """The caller's cursors in the scratch directory: each lane's `.sent` and its event log's tail. The last seq
-    seeded per lane: the events above it are the ones this command adds."""
-    seeded = {}
-    for lane, cursor in envelope.cursors.items():
-        if not isinstance(cursor, dict):
-            continue
-        if isinstance(cursor.get("sent"), dict):
-            state_path(lane, ".sent").write_text(json.dumps(cursor["sent"]))
-        events = [line for line in cursor.get("events") or [] if isinstance(line, str) and "\n" not in line]
-        if events:
-            state_path(lane, ".events").write_text("".join(line + "\n" for line in events))
-        seeded[lane] = last_seq(state_path(lane, ".events"))
-    return seeded
-
-
 def stale(envelope: Envelope) -> list[str]:
     """The named lanes whose record here is not the instance the caller's pointer binds."""
     found = []
@@ -214,27 +206,23 @@ def identity(lane: str) -> dict | None:
     return {key: record[key] for key in keys if key in record}
 
 
-def collect(envelope: Envelope, seeded: dict[str, int], lanes: list[str]) -> dict:
-    """The trailer's cursors (each lane's scratch `.sent`, None when the command removed it, and its new events), the
-    named lanes' records and the quota markers the command set."""
-    cursors = {}
-    for lane in dict.fromkeys([*envelope.cursors, *lanes]):
-        if not LANE_NAME.fullmatch(lane):
-            continue
-        floor = seeded.get(lane, 0)
-        cursors[lane] = {"sent": read_json(state_path(lane, ".sent")),
-                         "events": [row for row in events(lane) if isinstance(row.get("seq"), int)
-                                    and row["seq"] > floor]}
-        with contextlib.suppress(OSError):  # the result the command delivered (a watch's local group: forwarding.apply)
-            if SEEN_DIGEST.fullmatch(seen := state_path(lane, ".seen").read_text().strip()):
-                cursors[lane]["seen"] = seen
+def collect(lanes: list[str]) -> dict:
+    """The trailer's records: the named lanes' start records (identity), the result path each one's assignment record
+    names now (a send there that named none takes it: sending.py) and the quota markers the command set."""
+    from .delivery import assignments, view  # delivery imports this module
+
+    paths = {}
+    for lane in lanes:
+        with contextlib.suppress(OSError, ValueError):
+            if (named := view(lane, assignments.DEFAULT_CALLER, ask=False).result_path()) is not None:
+                paths[lane] = str(named)
     quota = []
     directory = (ctx.OVERLAY or Path("/nonexistent")) / ".quota"
     with contextlib.suppress(OSError):
         for path in sorted(directory.glob("*.json")):
             if isinstance(marker := read_json(path), dict):
                 quota.append(marker)
-    return {"cursors": cursors, "records": {lane: identity(lane) for lane in lanes}, "quota": quota}
+    return {"records": {lane: identity(lane) for lane in lanes}, "result_paths": paths, "quota": quota}
 
 
 def named_lanes(envelope: Envelope) -> list[str]:
@@ -285,7 +273,6 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
         except (ValueError, OSError) as error:
             return refuse("envelope", f"invalid envelope: {error}; nothing was done here")
         ctx.OVERLAY = overlay
-        seeded = seed(envelope)
         lanes = named_lanes(envelope)
         if envelope.held:
             ctx.AT_STOP.append(lambda: cleanup(scratch, lanes))  # a stopped wait exits without the finally below
@@ -304,7 +291,7 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
             code = run(argv)
         finally:
             trailer({"interface": FORWARD_INTERFACE, "code": code, **ctx.FORWARD_RESULT,
-                     **collect(envelope, seeded, lanes)})
+                     **collect(lanes)})
         return code
     finally:
         ctx.OVERLAY = None

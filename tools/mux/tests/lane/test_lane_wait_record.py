@@ -134,6 +134,27 @@ def test_a_result_read_once_is_silent_on_a_late_idle(engine: Engine) -> None:
     assert "RESULT: done" not in out and "settled" not in out, out
 
 
+def test_a_result_told_while_the_lane_still_works_leaves_its_settle_to_the_next_wait(engine: Engine) -> None:
+    """A wait whose result is there while the lane still works past the settle bound (wait_state's timeout) tells it
+    with the lane's state `working` in the caller's cursor, so a re-armed wait of the same caller reports the lane's
+    later settle instead of staying silent on a result it took as settled (#234 B5 review)."""
+    pane = engine.fake.add_pane("editor", agent="idle")
+    path = engine.base / "task.md"
+    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    path.write_text(RESULT)
+    engine.fake.table[pane].agent = "working"  # no step left: every wait_state for a settled state times out
+    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
+    assert "ends with 'RESULT: done'" in out and "still working" in out, (out, err)
+    record, directory = record_of(engine, pane)
+    assert record is not None and record["delivered"] == digest(path)
+    cursor = engine.modules["assignments"].read_cursor(directory, engine.fake.own, record["send_id"])
+    assert (cursor["result"], cursor["state"]) == (digest(path), "working"), cursor
+    engine.fake.table[pane].agent = "idle"
+    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
+    assert code == 0 and "settled" in out, (out, err)
+    assert "RESULT: done" not in out, out
+
+
 def test_an_announced_result_is_returned_by_the_next_wait(engine: Engine) -> None:
     """A result only announced (a notice told the user; no wait printed it) is unread: the next wait returns it at
     once and only then writes it delivered."""
@@ -539,7 +560,7 @@ def test_a_watch_over_machines_rearms_in_one_line_only_when_every_reporting_grou
                 time.sleep(0.3)  # the local group answers first
             return answers[command.lanes[0]]
         monkeypatch.setattr(forwarding, "call", call)
-        text, _, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
+        text, _, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0)
         return [line for line in text.splitlines() if line.startswith("Re-arm:")]
     answer = forwarding.Answer
     told = answer(4, "CHECKPOINT here-a\nRe-arm: lane watch here-a --timeout-min 1\n", {"rearm": ["here-a"]})
@@ -556,7 +577,7 @@ def test_a_watch_over_machines_rearms_in_one_line_only_when_every_reporting_grou
             time.sleep(0.3)
         return {"here-a": local, "far-b": refused}[command.lanes[0]]
     monkeypatch.setattr(forwarding, "call", call_refused_first)
-    text, code, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
+    text, code, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0)
     assert code == 1 and "lane watch on box2" in text, text
     assert not [line for line in text.splitlines() if line.startswith("Re-arm:")], text
 
@@ -584,7 +605,7 @@ def test_a_watch_on_a_lane_of_another_machine_is_told_its_replacement_apart_from
     watching, state = engine.modules["watching"], engine.state
     seen: list[list[Path]] = []
 
-    def fan_out(lanes: list[str], minutes: float, coalesce: str) -> tuple[str, int, list]:
+    def fan_out(lanes: list[str], minutes: float) -> tuple[str, int, list]:
         seen.append(list(engine.modules["ctx"].REPLACED_MARKERS))
         return "lane watch: no event", 0, []
     monkeypatch.setattr(watching, "pointer", lambda lane: {"machine": "box2"})

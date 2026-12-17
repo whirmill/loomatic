@@ -17,7 +17,7 @@ from pathlib import Path
 import mux_heavy
 import mux_shared
 
-from . import admission, ctx, ledger, quota
+from . import admission, ctx, quota, usage
 from .assignment import pane_identity
 from .api import close_pane_id, heavy_report, lane_agent, lane_screen, named_agent, own_pane, project_workspace
 from .backend import current, record_backend, using
@@ -25,14 +25,15 @@ from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from . import forwarding
 from .errors import LaneError, LoginFailed, StartupError, StartupQuota
-from .forwarded import forwarded, parent_fields
-from .ledger import coordinator_pane
+from .assignments import DEFAULT_CALLER
+from .delivery import view
+from .forwarded import coordinator_pane, forwarded, parent_fields
 from .results import lane_result
 from .routing import Route, check_billing, take
 from .sessions import resume_argv
 from .state import (
-    cwd_claim, flat_record_note, identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
-    same_identity, sent_marker, start_record, state_dir, state_path, update_record, write_json,
+    cwd_claim, flat_record_note, lane_claim, log, prune_state, recorded_result_file, records_locked,
+    same_identity, start_record, state_dir, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE
 from .trust import (
@@ -365,8 +366,9 @@ def refusal(verdict: Admission) -> LaneError:
         if state in ("idle", "done"):
             result = ""
             with contextlib.suppress(LaneError):
-                file = recorded_result_file(lane)
-                found = lane_result(file, sent_marker(lane))["line"] if file else None
+                found_view = view(lane, DEFAULT_CALLER, record, ask=False)  # its assignment record, no provider call
+                file = found_view.result_path() or recorded_result_file(lane)
+                found = lane_result(file, found_view.marker())["line"] if file else None
                 result = f", {found[:60]!r}" if found else ", no fresh RESULT: line"
             closable.append(f"{lane} ({state}{result})")
     hint = (f" Idle or done lanes there: {'; '.join(closable)}; close the accepted ones with "
@@ -587,7 +589,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 **pane_identity(mux, pane),
                 **({"branch": args.wt_branch} if args.wt_branch else {}),
                 # The model and effort of the start, and the session it resumed (the only place that ID is kept:
-                # never in the log, the ledger or the output).
+                # never in the log, the usage log or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
                 **({"autocompact": window} if window else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
@@ -615,16 +617,11 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 raise LaneError(f"{args.name}: start reservation changed; stopped without replacing it")
             write_json(record, {**data, "starting": True})
         claims.close()  # the record names its cwd now: cwd_taken sees it
-        with records_locked():  # a new lane: no send yet (a send marker of an earlier lane of that name is stale)
+        with records_locked():  # a new lane
             if not same_identity(start_record(args.name), data):
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
-            state_path(args.name, ".sent").unlink(missing_ok=True)
-            ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
-                          model=args.model, by=coordinator,
-                          role=getattr(args, "role", None), route=getattr(args, "route_taken", None),
-                          **({"resumed": True} if resume else {}), **identity_fields(data))
-            if event := getattr(args, "admission_event", None):  # the cap passed with --force
-                ledger.append(args.name, "admission", by=coordinator, **event)
+            usage.record("start", target=args.name, kind=args.kind, backend=mux.name, caller=coordinator,
+                         forced=True if getattr(args, "admission_event", None) else None)  # the cap passed with --force
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" for {envelope.machine}" if envelope is not None else "")
                                            + (" resumed its session" if resume else "")
@@ -769,18 +766,18 @@ def forward_start(args: argparse.Namespace) -> int:
         if answer.code != 0:
             raise LaneError(f"start on {target.label} failed (exit {answer.code}): {forwarding.last_error(answer)}",
                             answer.code if answer.code in (1, 2, 3) else 1)
-        started["answer"], started["command"] = answer, command
+        started["answer"] = answer
         return {"login": "", "cwd": args.cwd}
 
     routed_check(args, check=attempt)
-    answer, command = started["answer"], started["command"]
+    answer = started["answer"]
     identity = ((answer.trailer or {}).get("records") or {}).get(args.name)
-    forwarding.apply(answer, command.cursors)
+    forwarding.apply(answer)
     if not isinstance(identity, dict) or not identity.get("pane_id"):
         raise LaneError(f"{args.name}: {target.label} reported no record of the lane it started: read it there")
     forwarding.write_pointer(args.name, target, identity, identity.get("coordinator") or coordinator_pane())
     print(f"forwarded to {target.label} ({mux_shared.BACKEND_LABELS.get(target.backend or '', '?')}): {ctx.TOOL} "
-          f"commands on {args.name} run there; this machine keeps its pointer and delivery record")
+          f"commands on {args.name} run there; this machine keeps its pointer and your cursors")
     return 0
 
 

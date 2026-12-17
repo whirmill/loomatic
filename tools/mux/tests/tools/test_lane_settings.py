@@ -30,7 +30,6 @@ DOCUMENTED = frozenset({
 HEAVY = frozenset({"LANE_HEAVY_DIR", "LANE_HEAVY_MAX", "LANE_HEAVY_LANE_BUDGET"})
 # Still read until the #234 entry named retires its mechanism; that entry removes the name here.
 TRANSITIONAL = {
-    "LANE_WATCH_COALESCE_S": "B5", "LANE_FLUSH_TIMEOUT_S": "B5", "LANE_FLUSHER_TIMEOUT_S": "B5",
     "LANE_AUTO_PRUNE": "D2",
 }
 # Not settings: what lane-heavy exports to the command it runs (mux_heavy.SLOT_ENV, THREADS_ENV), and the variables

@@ -82,13 +82,14 @@ class Assigning:
     snapshot: dict | None = None
     before: dict | None = None
 
-    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None) -> dict:
+    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None,
+              prior_result: dict | None = None) -> dict:
         """The snapshot, before the submission: a new assignment for `result_path` when rotating (or when the target
-        has none yet), else the current one with this send's time (`sent`: the send marker's, so both name one
-        send); `checkpoints`, this send's checkpoint baseline."""
+        has none yet), else the current one with this send's time (`sent`); `checkpoints`, this send's checkpoint
+        baseline; `prior_result`, the result file it names and its digest now."""
         self.before, self.snapshot = assignments.begin(self.directory, self.where, self.target, rotating=self.rotating,
                                                        result_path=str(result_path) if result_path else None,
-                                                       checkpoints=checkpoints, sent=sent)
+                                                       checkpoints=checkpoints, sent=sent, prior_result=prior_result)
         return self.snapshot
 
     def submitted(self, failure: str | None, shown: str | None) -> str:
@@ -119,10 +120,11 @@ def pane_identity(provider: assignments.Identifies, pane: str) -> dict[str, str]
 def send_target(target: str, record: Mapping[str, Any] | None) -> tuple[Path, Instance] | None:
     """Where `target`'s assignment record lives, and the pane instance it is keyed to: a lane's (a start record here)
     in its lane directory, keyed to its recorded pane with the server and instance its start recorded (no multiplexer
-    call; a record without them, from an older start: asked as a bare pane's); a bare pane's (a pane ID, or an agent
-    name, with no start record: a hand-opened pane) under the state directory's .pane, its identity asked on each
-    send. None when the pane is gone or no agent has the name; the provider's error (LaneError) when it cannot tell
-    its server or the pane's instance."""
+    call; a record without them, from an older start: asked as a bare pane's, and when the provider no longer knows its
+    recorded pane, the pane its agent name finds now: a Herdr pane moved to a new ID); a bare pane's (a pane ID, or an
+    agent name, with no start record: a hand-opened pane) under the state directory's .pane, its identity asked on
+    each send. None when the pane is gone or no agent has the name (a send is then refused); the provider's error
+    (LaneError) when it cannot tell its server or the pane's instance."""
     provider = current()
     pane = (record or {}).get("pane_id")
     if not record:
@@ -133,6 +135,10 @@ def send_target(target: str, record: Mapping[str, Any] | None) -> tuple[Path, In
     if isinstance(server, str) and server and isinstance(instance, str) and instance:
         return assignments.lane_meta(target), Instance(provider.name, server, pane, instance)
     where = assignments.instance_of(provider, pane)
+    if where is None and record and LANE_NAME.fullmatch(target):
+        moved = provider.named_agent(target)  # the submission follows the lane's agent name: so does its record
+        if isinstance(moved, str) and moved and moved != pane:
+            where = assignments.instance_of(provider, moved)
     if where is None:
         return None
     return (assignments.lane_meta(target) if record else assignments.pane_meta(where)), where

@@ -26,7 +26,6 @@ from pathlib import Path
 
 import mux_shared
 
-from . import ledger
 from .config import PRUNE_DAYS
 from .pruning import Entry, HoldsCache, PathResolver, human, judge_scan, remove_all, survey
 from .state import state_dir
@@ -128,14 +127,7 @@ def prune_once(days: float) -> str:
             removed.append(entry)
         elif message.startswith(("partly", "kept in")):  # a plain "kept:" is a recheck that said no
             failed.append((entry, message))
-    line = summary(entries, removed, failed, time.monotonic() - started, stats.lock_ms)
-    flush_counts, flush_notes = ledger.sweep_flush_payloads()
-    parts = [f"{count} {kind}" for kind, count in flush_counts.items() if count]
-    if parts:
-        line += "; flush payloads: " + ", ".join(parts)
-    if flush_notes:
-        line += " (" + "; ".join(flush_notes) + ")"
-    return line
+    return summary(entries, removed, failed, time.monotonic() - started, stats.lock_ms)
 
 
 def run(days: float = PRUNE_DAYS) -> int:
