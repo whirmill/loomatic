@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import TOOL, lane_module, no_auto_prune, wait_for  # noqa: E402
 
 
@@ -498,16 +499,17 @@ class PruneTests(PruneFixture):
         fd = os.open(self.dir, os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}):
+            traced = constants({"mux_lane.state.LOCK_TRACE": str(trace)})
+            with unittest.mock.patch.dict(os.environ, traced):
                 found = pruning.holds()
                 self.assertIn("wait-j", found.waited)
                 self.assertIn("writer-h", found.by_lane)
                 entries = pruning.survey()
                 self.assertTrue(entries)
                 self.assertEqual(pruning.judge("done-a", self.dir / "done-a", found).state, "released")
-                inv = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
+                inv = self.run_tool("prune", "--dry-run", "--json", **traced)
                 self.assertEqual(inv.returncode, 0, inv.stderr)
-                dry = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
+                dry = self.run_tool("prune", "--dry-run", "--json", **traced)
                 self.assertEqual(dry.returncode, 0, dry.stderr)
         finally:
             os.close(fd)

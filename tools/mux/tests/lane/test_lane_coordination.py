@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
 )
@@ -297,7 +298,7 @@ class CoordinationTests(unittest.TestCase):
         file = self.base / "result-w.md"
         self.run_tool("send", "lane-w", "go", "--no-wait", "--until-file", str(file))
         self.run_tool("send", "lane-c", "go", "--no-wait")
-        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600"}
+        env = {**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}), "LANE_IDLE_GRACE_S": "600"}
         # lane-c is idle after its send with no result file: settled, reported once per send.
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-gone",
                                 "--timeout-min", "0.1"], env=env, capture_output=True, text=True, timeout=30)
@@ -357,7 +358,8 @@ class CoordinationTests(unittest.TestCase):
         file.write_text("RESULT: done\n")
         self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: marked seen
         quiet = subprocess.run([sys.executable, str(TOOL), "watch", "lane-d", "--timeout-min", "0.05"],
-                               env={**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "0.3"},
+                               env={**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}),
+                                    "LANE_IDLE_GRACE_S": "0.3"},
                                capture_output=True, text=True, timeout=30)
         self.assertIn("no event from lane-d", quiet.stdout)
         self.assertNotIn("without a RESULT: line", quiet.stdout)
@@ -375,7 +377,7 @@ class CoordinationTests(unittest.TestCase):
         self.started("lane-f")
         file = self.base / "result-f.md"
         self.run_tool("send", "lane-f", "go", "--no-wait", "--until-file", str(file))
-        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
+        env = {**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}), "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.05"], env=env,
                                capture_output=True, text=True, timeout=30)
         self.assertEqual(first.returncode, 0, first.stderr)

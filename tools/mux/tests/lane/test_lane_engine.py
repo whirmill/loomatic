@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import GIT_ENV, ROOT, git_repo, lane_module, no_auto_prune  # noqa: E402
 
 
@@ -160,7 +161,7 @@ class JobTests(unittest.TestCase):
     """own_job's decision (jobs.job_in) on synthetic `ps -o pid=,ppid=,etime=,comm=` listings."""
 
     def setUp(self) -> None:
-        self.jobs = lane_module("jobs", LANE_JOB_MIN_S="30", LANE_HARNESS_GRACE_S="60")
+        self.jobs = lane_module("jobs", **constants({"mux_lane.config.JOB_MIN_S": 30, "mux_lane.config.HARNESS_GRACE_S": 60}))
 
     def test_a_long_lived_stray_shell_is_the_lanes_job_and_harness_helpers_are_not(self) -> None:
         listing = "\n".join([
@@ -340,7 +341,8 @@ class LazyImportTests(unittest.TestCase):
 
 
 class NeutralEnvNameTests(unittest.TestCase):
-    """Every lane setting is LANE_<X>; the call bound is one setting under two names. The Herdr engine side
+    """Every lane setting is LANE_<X>; the call bound is one setting under two names; a module constant that was a
+    setting ignores its former LANE_<X> and follows only the test kit's seam. The Herdr engine side
     (tools/mux/tests/lane/test_lane_rex.py has Rex's)."""
 
     CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
@@ -360,12 +362,19 @@ class NeutralEnvNameTests(unittest.TestCase):
 
     def test_config_constants_read_the_neutral_name_first(self) -> None:
         for attribute, suffix in (("IDLE_GRACE_S", "IDLE_GRACE_S"), ("PRUNE_DAYS", "PRUNE_DAYS"),
-                                  ("WATCH_POLL_S", "WATCH_POLL_S"), ("LOCK_TIMEOUT_S", "LOCK_TIMEOUT_S"),
                                   ("CODEX_QUEUE_TIMEOUT_S", "CODEX_QUEUE_TIMEOUT_S")):
             for env, value in self.cases(suffix):
                 with self.subTest(attribute=attribute, env=env), unittest.mock.patch.dict(os.environ):
                     os.environ.pop(f"LANE_{suffix}", None)
                     self.assertEqual(getattr(lane_module("config", **env), attribute), float(value))
+
+    def test_config_constants_ignore_their_former_setting_and_follow_the_test_seam(self) -> None:
+        for attribute, default in (("WATCH_POLL_S", 5.0), ("LOCK_TIMEOUT_S", 10.0)):
+            with self.subTest(attribute=attribute), unittest.mock.patch.dict(os.environ):
+                os.environ.pop("LOOMATIC_TEST_CONSTANTS", None)
+                self.assertEqual(getattr(lane_module("config", **{f"LANE_{attribute}": "7"}), attribute), default)
+                seam = constants({f"mux_lane.config.{attribute}": 7})
+                self.assertEqual(getattr(lane_module("config", **seam), attribute), 7.0)
 
     def test_the_call_bound_is_one_setting_under_two_names(self) -> None:
         for name in self.CALL_NAMES:
@@ -383,12 +392,17 @@ class NeutralEnvNameTests(unittest.TestCase):
     def test_runtime_readers_take_the_neutral_name_first(self) -> None:
         processes, autoprune, state, ledger = (lane_module("processes"), lane_module("autoprune"),
                                                lane_module("state"), lane_module("ledger"))
-        readers = (("CODEX_QUEUE_TIMEOUT_S", processes.codex_queue_timeout), ("LOCK_TIMEOUT_S", state.lock_timeout),
+        readers = (("CODEX_QUEUE_TIMEOUT_S", processes.codex_queue_timeout),
                    ("FLUSH_TIMEOUT_S", ledger.flush_timeout), ("FLUSHER_TIMEOUT_S", ledger.flusher_timeout))
+        # The state lock's bound is a module constant: its former LANE_LOCK_TIMEOUT_S is ignored, the seam is read.
+        self.only({"LANE_LOCK_TIMEOUT_S": "7"}, "LOOMATIC_TEST_CONSTANTS")
+        self.assertEqual(state.lock_timeout(), 10.0)
+        self.only(constants({"mux_lane.config.LOCK_TIMEOUT_S": 7}), "LOOMATIC_TEST_CONSTANTS")
+        self.assertEqual(state.lock_timeout(), 7.0)
         for suffix, reader in readers:
             for env, value in self.cases(suffix):
                 with self.subTest(suffix=suffix, env=env):
-                    self.only(env, f"LANE_{suffix}", "LANE_LOCK_TIMEOUT_S")
+                    self.only(env, f"LANE_{suffix}", "LOOMATIC_TEST_CONSTANTS")
                     self.assertEqual(reader(), float(value))
         for env, enabled in (({"LANE_AUTO_PRUNE": "0"}, False), ({"LANE_AUTO_PRUNE": "1"}, True), ({}, True)):
             with self.subTest(env=env):

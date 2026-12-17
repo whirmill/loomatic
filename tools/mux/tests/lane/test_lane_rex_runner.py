@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Rex lane runner's process group, and the neutral LANE_* setting names on Rex."""
+"""The Rex lane runner's process group, the neutral LANE_* setting names on Rex, and its module constants."""
 from __future__ import annotations
 
 import json
@@ -13,6 +13,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
+from loomatic_testkit.constants import TEST_CONSTANTS, constants  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase, ROOT, RUNNER  # noqa: E402
 
 
@@ -100,8 +101,8 @@ class LaneRunnerGroupTest(unittest.TestCase):
 
 
 class NeutralEnvNamesRexTest(LaneRexTestCase):
-    """On Rex: backend_rex's settings and rex_bin read LANE_<X>; the call bound (LANE_CALL_S, MUX_CALL_S)
-    reaches `lane`."""
+    """On Rex: rex_bin reads LANE_REX; backend_rex's tuning is module constants that ignore their former LANE_<X> and
+    follow only the test kit's seam; the call bound (LANE_CALL_S, MUX_CALL_S) reaches `lane`."""
 
     PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True\n"
              "from mux_lane import backend_rex, config\n"
@@ -110,12 +111,15 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
              " 'REX': backend_rex.rex_bin(), 'REX_RUNNER': str(backend_rex.runner_path()),"
              " 'CALL_S': config.CALL_S}))\n")
     NAMES = ("REX_PASTE_SETTLE_S", "REX_QUIET_READY_S", "REX_SUBMIT_S", "REX", "REX_RUNNER")
+    # The probe's keys that are backend_rex's module constants, with each constant's name.
+    CONSTANTS = {"REX_PASTE_SETTLE_S": "PASTE_SETTLE_S", "REX_QUIET_READY_S": "QUIET_READY_S",
+                 "REX_SUBMIT_S": "SUBMIT_S", "REX_RUNNER": "RUNNER"}
     CALL_NAMES = ("LANE_CALL_S", "MUX_CALL_S")
 
     def bare_env(self, **extra: str) -> dict[str, str]:
-        """self.env() without any of the names under test, plus `extra`."""
+        """self.env() without any of the names under test (nor the test kit's constants), plus `extra`."""
         names = {*self.CALL_NAMES, *(f"{prefix}{suffix}" for suffix in self.NAMES
-                                      for prefix in ("LANE_",)), "MUX_SERVICE_REX"}
+                                      for prefix in ("LANE_",)), "MUX_SERVICE_REX", TEST_CONSTANTS}
         return {**{key: value for key, value in self.env().items() if key not in names}, **extra}
 
     def probe(self, **env: str) -> dict:
@@ -125,14 +129,20 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
         return json.loads(done.stdout)
 
     def test_backend_rex_reads_the_neutral_name_first(self) -> None:
-        for suffix in self.NAMES:
-            number = suffix != "REX" and suffix != "REX_RUNNER"
-            neutral = "7" if number else str(self.tmp / "neutral")
-            for env, value in (({f"LANE_{suffix}": neutral}, neutral),):
-                with self.subTest(suffix=suffix, env=env):
-                    self.assertEqual(self.probe(**env)[suffix], float(value) if number else value)
         # rex_bin: LANE_REX, then MUX_SERVICE_REX.
+        neutral = str(self.tmp / "neutral")
+        self.assertEqual(self.probe(LANE_REX=neutral)["REX"], neutral)
         self.assertEqual(self.probe(MUX_SERVICE_REX="/x/service-rex")["REX"], "/x/service-rex")
+
+    def test_backend_rex_tuning_is_module_constants_only_the_test_seam_changes(self) -> None:
+        defaults = self.probe()
+        for suffix, constant in self.CONSTANTS.items():
+            number = suffix != "REX_RUNNER"
+            value: float | str = 7.0 if number else str(self.tmp / "runner.py")
+            with self.subTest(suffix=suffix):
+                self.assertNotEqual(defaults[suffix], value)
+                self.assertEqual(self.probe(**{f"LANE_{suffix}": str(value)})[suffix], defaults[suffix])
+                self.assertEqual(self.probe(**constants({f"mux_lane.backend_rex.{constant}": value}))[suffix], value)
 
     def test_the_call_bound_reaches_lane_under_each_name(self) -> None:
         for name in self.CALL_NAMES:
@@ -155,13 +165,15 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
                 self.assertIn("rex_unresponsive", done.stderr)
                 self.assertLess(time.monotonic() - started, 15)
 
-    def test_the_runner_gets_the_start_wait_under_the_neutral_name(self) -> None:
-        for env, value in (({"LANE_START_READY_S": "40"}, "40"),):
-            with self.subTest(env=env):
-                name = f"lane-s{value}"
-                self.start(name, **env)
-                new = next(call for call in self.calls() if call[:1] in (["new"], ["window"]) and name in call)
-                self.assertEqual([word for word in new if "START_READY_S=" in word], [f"LANE_START_READY_S={value}"])
+    def test_the_runner_gets_the_test_kits_constants_for_its_start_wait(self) -> None:
+        # The runner's START_READY_S is a module constant: Rex starts its window with the test kit's seam only (a
+        # former LANE_START_READY_S is passed on no more).
+        self.start("lane-s40", LANE_START_READY_S="40", **constants({"mux_rex.lane_runner.START_READY_S": 40}))
+        new = next(call for call in self.calls() if call[:1] in (["new"], ["window"]) and "lane-s40" in call)
+        self.assertEqual([word for word in new if "START_READY_S=" in word], [])
+        [passed] = [word.removeprefix(f"{TEST_CONSTANTS}=") for word in new if word.startswith(f"{TEST_CONSTANTS}=")]
+        self.assertEqual(json.loads(passed)["mux_rex.lane_runner.START_READY_S"], 40)
+        self.assertTrue([word for word in new if word.startswith("LOOMATIC_TEST_HOME=")], new)
 
 
 def setUpModule() -> None:
