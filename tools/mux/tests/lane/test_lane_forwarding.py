@@ -1175,6 +1175,28 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual(sorted(path.name for path in meta.glob("cursor-*")), [])
         self.assertTrue((meta / "forward.json").is_file())
 
+    def test_a_forwarded_addendum_keeps_the_result_this_caller_was_given(self) -> None:
+        """#234 B9: an addendum there (the same assignment) keeps, of each caller's cursor kept here, the result it was
+        given (`answered`, no send time: no delivery of the addendum), so its next wait there does not take that
+        result for the addendum's: with no file time compared, only the cursor tells it apart."""
+        self.start()
+        result = self.name_result("fix-x", self.base / "result.md")
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        result.write_text("findings\nRESULT: done\n")
+        told = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.3")
+        self.assertIn("ends with 'RESULT: done'", told.stdout, told.stdout + told.stderr)
+        again = self.run_tool("send", "fix-x", "also this", "--no-wait")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        kept = self.lanes / "fix-x" / ".meta" / "cursor-w9:p1"
+        self.assertTrue(kept.is_file(), "the addendum dropped the result this caller was given")
+        cursor = json.loads(kept.read_text())
+        self.assertEqual(cursor.get("answered"), hashlib.sha256(result.read_bytes()).hexdigest(), cursor)
+        self.assertNotIn("sent", cursor)
+        waited = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05", FAKE_STATE="working")
+        self.assertNotIn("RESULT: done", waited.stdout, waited.stdout + waited.stderr)
+        self.assertIn("timed out", waited.stdout)
+
     def test_an_outcome_that_was_not_delivered_leaves_the_cursor_here(self) -> None:
         self.start()
         result = self.base / "result.md"

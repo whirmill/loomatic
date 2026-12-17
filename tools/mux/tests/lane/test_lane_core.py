@@ -441,9 +441,10 @@ class LaneTests(unittest.TestCase):
         """#234 B9: no command names a result path (the assignment record keeps it): --until-file is refused as an
         unknown option on send and on wait (exit 2), before any multiplexer call."""
         path = str(Path(self.tmp.name) / "result.md")
-        for argv in (("send", "lane-y", "go", "--until-file", path), ("wait", "lane-y", "--until-file", path)):
+        for argv in (("send", "lane-y", "go", "--until-file", path, "--no-wait"),
+                     ("wait", "lane-y", "--until-file", path, "--foreground", "--timeout-min", "0.01")):
             with self.subTest(argv=argv):
-                result = self.run_tool(*argv, "--foreground")
+                result = self.run_tool(*argv)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("unrecognized arguments: --until-file", result.stderr)
         self.assertEqual(self.lines(), [])

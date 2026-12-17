@@ -358,7 +358,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         start.write_text(json.dumps({**json.loads(start.read_text()), "result_file": str(older)}))
         result = self.result_file("RESULT: BLOCKED which port?\n")
         self.name_result("lane-s", result)
-        told = self.run_tool("wait", "lane-s")
+        told = self.run_tool("wait", "lane-s", "--timeout-min", "0.05")
         self.assertIn(f"{result} ends with 'RESULT: BLOCKED which port?'", told.stdout, told.stdout + told.stderr)
         sent = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
