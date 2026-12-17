@@ -199,7 +199,7 @@ def test_a_result_told_only_to_the_user_is_still_unread_for_its_coordinator(hook
         (hook.agents / name).write_text(state)
     result.write_text("RESULT: done\n")
     assert len(hook.fire("w1:p8", "done")) == 1
-    assert told(record)[0] == hashlib.sha256(result.read_bytes()).hexdigest()  # announced only
+    assert told(record) == (hashlib.sha256(result.read_bytes()).hexdigest(), None)  # announced only
     [shown] = hook.fire("w1:p1", "idle")
     assert "--body Lanes: fix-new (done, result unread)." in shown
     hook.fire("w1:p1", "working")
