@@ -112,8 +112,8 @@ PACKAGES = {
     # Rows 20 and 21: git and zsh, unpinned, from the Brewfile and the distro with the default git and zsh components.
     "git": {"brew": ["git"], "distro": ["git"]},
     "zsh": {"brew": ["zsh"], "distro": ["zsh"]},
-    # The Rex and Herdr binaries: row 40 (the Herdr TUI, the default herdr component), row 42 (the Rex Linux server, the
-    # default rex component; its http:rex key is Linux-only) and row 2 (the Herdr app cask); row 3 (herdr-core on
+    # The Rex and Herdr binaries: row 40 (the Herdr TUI, the herdr backend component), row 42 (the Rex Linux server, the
+    # rex backend component; its http:rex key is Linux-only) and row 2 (the Herdr app cask); row 3 (herdr-core on
     # Linux) is a manual step (F3, docs/bootstrap.md "Bootstrap order"); row 41, the Rex.app cask rex-app, from the
     # Brewfile with the same rex component (macOS).
     "herdr": {"mise": ["github:herdrdev/herdr"], **MISE_ENTRY},
@@ -434,12 +434,13 @@ UV = {
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7); agent-shell is no default either:
 # the harnesses imply it (IMPLIES).
+# herdr and rex: the multiplexer backends, opt-in since one backend per machine (#239): the machine's choice selects one.
 OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp-extra", "toolkit", "dive", "tfswitch",
           "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli", "herdr-app", "semgrep",
-          "agent-shell")
-# The default components whose packages moved to the lists: every platform's (rex: the macOS and Linux defaults).
-DEFAULT_PACKAGE_COMPONENTS = {**{name: ("darwin", "linux", "default") for name in (
-    "herdr", "git", "zsh", "worktrunk", "codex", "pi", "claude", "antigravity")}, "rex": ("darwin", "linux")}
+          "agent-shell", "herdr", "rex")
+# The default components whose packages moved to the lists: every platform's.
+DEFAULT_PACKAGE_COMPONENTS = {name: ("darwin", "linux", "default") for name in (
+    "git", "zsh", "worktrunk", "codex", "pi", "claude", "antigravity")}
 # Former manifest dependencies whose install code left with their move (az-log-analytics and lsp-rust: to manual steps).
 MOVED = ("posting", "lazydocker", "harlequin", *(name for name in RETIRED if name not in RETIRED_ALIASES), "lsp-extra")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
@@ -561,8 +562,8 @@ class PackageListTableTests(unittest.TestCase):
         for name in OPT_IN:
             for platform, names in manifest["defaults"]["components"].items():
                 self.assertNotIn(name, names, f"{name} is a {platform} default")
-        # The default components that moved theirs (the Herdr TUI, the Rex Linux server) stay defaults, and no former
-        # name of theirs is a default dependency.
+        # The default components that moved theirs stay defaults (the Herdr TUI and the Rex Linux server are the opt-in
+        # backends' now), and no former name of theirs is a default dependency.
         for name, platforms in DEFAULT_PACKAGE_COMPONENTS.items():
             for platform in platforms:
                 self.assertIn(name, manifest["defaults"]["components"][platform], f"{name} is no {platform} default")
@@ -580,14 +581,13 @@ class PackageListTableTests(unittest.TestCase):
 
     def test_the_rex_server_and_the_rex_shim_never_share_a_platform(self) -> None:
         # The two writers of ~/.local/bin/rex never meet: the shim syncs on darwin only, the server binary installs on
-        # Linux only (its mise key's os); on Linux the rex component, a default there, syncs no file and so is only its
+        # Linux only (its mise key's os); on Linux the rex component, a machine's backend there, syncs no file and so is only its
         # package step and rex skill setup. Rex.app's cask is macOS's only (the Brewfile serves no other platform).
         manifest = load_manifest(INSTALLER / "manifest.toml")
         roots = manifest["components"]["rex"]["sync_roots"]
         shim = [root for root in roots if root["target"] == "~/.local/bin/rex"]
         self.assertEqual([root.get("platform") for root in shim], ["darwin"])
         self.assertTrue(all(root.get("platform") == "darwin" for root in roots), "a rex sync root installs on Linux")
-        self.assertIn("rex", manifest["defaults"]["components"]["linux"])
         self.assertEqual(read_toml("installer/mise.toml")["tools"].get("http:rex", {}).get("os"), ["linux"])
         lists = package_lists()
         loaded = lists.load(ROOT)

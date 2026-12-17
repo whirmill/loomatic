@@ -24,7 +24,7 @@ import loomatic_paths
 from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, sync_order
 from .profiles import missing_manual_steps
 from .npm import RETIRED_NODE_COMMANDS, RETIRED_NODE_PATHS
-from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
+from .overlay import MUX_BACKEND_CHOICE, MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
 
 # One install per home at a time: post-merge syncs (local, and over SSH that can outlive their
 # call) and manual installs would otherwise interleave their writes.
@@ -303,9 +303,9 @@ class InstallMixin:
             steps.append("azure-llm files only: pin the subscription in ~/.config/azure-llm/config.toml, then `az login` and "
                          "`azure-llm init-key` (docs/azure-llm.md); nothing was rented")
         if "mux" in selected_components and not self.runner.dry_run and configured_mux_backend(self.home) is None:
-            steps.append(f"Choose {MUX_BACKEND_MEANING}: mux backend set rex|herdr (or install --mux-backend; "
-                         f"{MUX_BACKEND_LINUX}). There is no built-in one: until then, outside a session, lane start, "
-                         "mux-job run, mux-service start and mux-layout stop with this hint")
+            steps.append(f"Choose {MUX_BACKEND_MEANING}: {MUX_BACKEND_CHOICE}; {MUX_BACKEND_LINUX}. There is no "
+                         "built-in one: until then, outside a session, lane start, mux-job run, mux-service start and "
+                         "mux-layout stop with this hint")
         if "bash-login" in selected_components:
             steps.append("Log in again: ~/.bash_profile starts zsh for interactive login shells")
         elif "zsh" in selected_components:

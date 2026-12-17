@@ -180,7 +180,8 @@ class MuxBackendTUITests(unittest.TestCase):
         tui = self.tui(offer=True, selected=["mux", "zsh"])
         self.assertIsNone(tui.mux_backend)
         lines = tui.mux_backend_lines()
-        self.assertIn("Mux backend outside sessions: not set (m to choose; nothing is written)", lines)
+        self.assertIn("Mux backend outside sessions: not set (m to choose; nothing is written, no backend installed)",
+                      lines)
         self.assertTrue(any("On Linux, Herdr is the local terminal UI and Rex a server" in line for line in lines))
         seen = []
         for _ in range(3):

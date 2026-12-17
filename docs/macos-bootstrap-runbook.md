@@ -6,21 +6,26 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 
 ## What the script does
 
-1. Selects the Darwin defaults: `zsh`, `rex`, `git`,
-   `herdr`, `mux`, the AI harnesses (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces
-   (`orchestration`, `engram-memory`, `worktrunk`). Rex is the terminal; the
+1. Selects the Darwin defaults: `zsh`, `git`, `mux`, the AI harnesses (`codex`, `pi`, `claude`, `antigravity`)
+   and their shared pieces (`orchestration`, `engram-memory`, `worktrunk`), with the machine's one multiplexer
+   backend, `rex` or `herdr`, from its choice (`--mux-backend`; none when nothing chose one:
+   [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). The
    former Ghostty config and tmux profile are retired
    ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
    `nvim` and `ssh` are opt-in (a home that already has them keeps them); the overlay's
    [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
    `--components` adds them.
 2. Installs through Homebrew (`brew bundle` with `installer/Brewfile`): `git` and `zsh` (the default git
-   and zsh components) and Rex.app's cask (the rex component; an existing app is adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `coreutils` with `brew bundle`, every other tool from
-   `installer/mise.toml` (#249), and `yamllint`, an exact pin in `installer/uv-tools.toml`, never Homebrew). The Herdr TUI is no dependency: an explicit
-   install puts it in from `installer/mise.toml` with the default `herdr` component. The `nvim` component adds, from the package lists (`installer/mise.toml`, and `brew bundle` with
-   `installer/Brewfile.optional` for `make`, archive tools and `curl`), Neovim 0.12.7, the tree-sitter CLI 0.26.13,
-   `make`, archive tools, `curl`, the language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat
-   glances watch direnv tree pv gitleaks lazygit` from the package lists) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
+   and zsh components) and, on a machine that chose Rex, Rex.app's cask (the rex component; an existing app is
+   adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `coreutils` with `brew bundle`,
+   every other tool from `installer/mise.toml` (#249), and `yamllint`, an exact pin in `installer/uv-tools.toml`, never
+   Homebrew). The Herdr TUI is no dependency: an explicit
+   install puts it in from `installer/mise.toml` with the `herdr` component, on a machine that chose Herdr (one backend
+   per machine: [bootstrap](bootstrap.md#one-multiplexer-backend-per-machine)). The `nvim` component adds, from the
+   package lists (`installer/mise.toml`, and `brew bundle` with `installer/Brewfile.optional` for `make`, archive tools
+   and `curl`), Neovim 0.12.7, the tree-sitter CLI 0.26.13, `make`, archive tools, `curl`, the language servers,
+   `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv tree pv gitleaks lazygit` from
+   the package lists) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; Pi and the Playwright CLI from `installer/mise.toml` (`npm:` keys on mise's
    Node 24.24.0, run by managed `~/.local/bin` shims), so nothing is written into brew-owned paths such as a
    `pi-coding-agent` formula's `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command

@@ -51,16 +51,19 @@ flag is no longer accepted. Package updates (a new pin, a new package-list entry
 An install runs under a profile, `installer/profiles/<name>.toml` (stage 8f, #171), which the install record keeps:
 later installs without `--profile`, the configuration-only sync among them, reapply it, and `--profile NAME` changes it.
 
-- `full` (the default): every component; without `--components` the platform defaults below, with the pinned
-  selection, the installed opt-ins and an overlay's selection; an explicit install runs the package steps.
+- `full` (the default): every component; without `--components` the platform defaults below, with the machine's
+  multiplexer backend ([one backend per machine](#one-multiplexer-backend-per-machine)), the pinned selection, the
+  installed opt-ins and an overlay's selection; an explicit install runs the package steps.
 - `access-only`: a home-only host reached over SSH, without root ([access-only](#access-only-a-no-root-linux-host)).
   `install --yes --profile access-only` syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads
   `~/.profile`, then starts zsh, `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start
   leaves bash) and nothing else: no package step, fetch or `sudo`, no harness, lane, mux tool or
   service, no write outside the home. `--components` may name only those two; `--dependencies`,
-  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written. Each
-  missing manual step (zsh, antigen, the Herdr TUI, the Rex Linux server) is
-  one `Manual step:` line naming its documented step. `forge-task finish` skips a machine whose install record names
+  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written. Its
+  multiplexer backend is Rex only (`mux_backend = "rex"` in the profile: the owner's selection, not a built-in
+  default; no Herdr TUI, no herdr-core). Each missing manual step (zsh, antigen, the Rex Linux server) is one `Manual
+  step:` line naming its documented step. The install record lists what the profile syncs (`zsh`, `bash-login`): the
+  components and dependencies of a former full install leave it. `forge-task finish` skips a machine whose install record names
   `access-only`, with that reason (`.agents/forge.toml` `[post_merge.skip]`): no fast-forward, post-merge sync or
   package command reaches it; update it by hand (`git pull`, then the same install).
 
@@ -80,13 +83,36 @@ selects a different target home.
 `install --mux-backend rex|herdr` writes this machine's multiplexer choice,
 `backend` in `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml` (the one `mux
 backend set` writes: inside a Rex or Herdr session the session decides, so it
-applies outside one; [backend choice](mux.md#backend-choice)). It is optional
-and explicit: without it nothing is written, `--yes`, CI and configuration-only
-runs never ask, and the interactive selector offers it (`m`) only while the
-mux component is selected and no backend is set. Both multiplexers stay
-installed. On Linux, Herdr is the local terminal UI and Rex a server you drive
+applies outside one; [backend choice](mux.md#backend-choice)), and selects that
+backend's component ([one backend per machine](#one-multiplexer-backend-per-machine)).
+It is explicit: without it nothing is written, `--yes`, CI and configuration-only
+runs never ask, and the interactive selector asks (`m`) only while the
+mux component is selected and nothing tells the machine its backend. On Linux,
+Herdr is the local terminal UI and Rex a server you drive
 from the Rex app or CLI. The write is backed up like an overlay
 file; an overlay that installs the same file refuses it.
+
+### One multiplexer backend per machine
+
+Owner decision of 2026-12-16 (#239; [principle 8](principles.md#8-rex-and-herdr-are-peers)): each machine installs and
+runs one multiplexer backend, the `rex` or the `herdr` component; the other is an opt-in component. The defaults name
+neither: there is no built-in backend. An install without `--components` (and without a pinned selection, which is
+what the machine has) adds the backend the machine is told, the first of:
+
+1. `--mux-backend rex|herdr`;
+2. the remembered overlay's `~/.config/mux/config.toml`;
+3. `backend` in `~/.config/mux/config.toml` (`mux backend set`);
+4. the install profile's `mux_backend` (`access-only`: `rex`), the owner's selection for its machines.
+
+Told nothing, the interactive selector asks (`m` cycles not set, rex, herdr; a choice selects its component and
+writes the choice), and `install --yes` installs no backend: the rest of the install goes on, and one line says how
+to choose (`install --yes --mux-backend rex|herdr`). A backend the home already has (its marker
+`~/.local/state/loomatic/<rex|herdr>.installed` or the install record) stays selected on every install without
+`--components` (a pinned selection excepted: the pin says what the machine has), so a sync uninstalls nothing: the
+development machines keep Herdr installed (and stopped) beside Rex for live smokes. `installer/sync.py verify` probes
+only the backends the home has (the record's components, or its profile's `mux_backend`; with no record, the command
+on `PATH`) and skips the other, never failing for it; a backend's probe skips its `~/.local/lib/mux` checks where the
+record lists no `mux` component (`access-only`'s manual Rex).
 
 Every pin is a package list's (`installer/mise.toml`, `installer/uv-tools.toml`): `mise outdated` and uv report
 them; the `pins` command, which compared the manifest's own pins (Worktrunk's last) with upstream, retired with them
@@ -561,8 +587,9 @@ Platform runbooks: [macOS](macos-bootstrap-runbook.md),
 
 ## Components
 
-`installer/manifest.toml` is the source of truth. Default on macOS and Linux (on Linux `rex` syncs no files: it
-installs the pinned `rex` server binary and runs `rex skill setup`):
+`installer/manifest.toml` is the source of truth. Default on macOS and Linux, with the machine's backend, `rex` or
+`herdr`, from its choice ([one backend per machine](#one-multiplexer-backend-per-machine); on Linux `rex` syncs no
+files: it installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
@@ -633,9 +660,9 @@ local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-There are no dependencies (#171, 8d; the dependency engine retired in #239): the default `git` and `zsh` components bring git and zsh, the default
-`herdr` component the Herdr TUI and, on Linux, the default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, all from the
-[package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
+There are no dependencies (#171, 8d; the dependency engine retired in #239): the default `git` and `zsh` components
+bring git and zsh, the machine's backend component the Herdr TUI (`herdr`) or, on Linux, the pinned Rex server and CLI
+binary (`rex`), so a Linux machine can be a Rex host, all from the [package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
 - the `nvim` component brings, from the package lists, the editor's toolchain, `lazygit`, the default language
@@ -1029,7 +1056,8 @@ Each row has exactly one source per platform:
    an item with no verified source is a **documented manual prerequisite** (F3, F5, F8): the installer runs no
    tool's installer and downloads nothing itself.
 5. **access-only** (a no-root Linux host without mise, the 8f profile) covers only zsh, antigen, the zsh
-   configuration, the Rex Linux server and the Herdr TUI; each binary there is a manual step, applied where absent.
+   configuration and the Rex Linux server (its one backend, #239); each binary there is a manual step, applied where
+   absent.
 
 Legend: `BF` = `installer/Brewfile`, `BFO` = `installer/Brewfile.optional`, `mise` = an `installer/mise.toml` key at
 the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `installer/linux-packages.txt` (manual
@@ -1186,9 +1214,9 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
 | 38 | antigen | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit and sha256 |
 | 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.107.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
-| 40 | herdr | default | mise `github:herdrdev/herdr` 0.9.5 | same | manual | GitHub attestations at lock |
-| 41 | rex-app | default (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
-| 42 | rex | default (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
+| 40 | herdr | backend (herdr) | mise `github:herdrdev/herdr` 0.9.5 | same | — | GitHub attestations at lock; access-only is Rex only (#239) |
+| 41 | rex-app | backend (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
+| 42 | rex | backend (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
 | 43 | lazygit | opt-in (toolkit, nvim) | mise `aqua:jesseduffield/lazygit` 0.68.0 | same | — | Lock sha256 (#249) |
 | 44 | btop → glances | opt-in (toolkit) | uv `glances==5.0.0` | same | — | PyPI, cutoff 2026-12-06; btop retired (#249), a standalone monitor nothing runs |
 | 45 | tree | opt-in (toolkit) | BFO `tree` | distro `tree` | — | |
@@ -1246,9 +1274,9 @@ Rows by source (counted from the table):
 | mise | 54 | 55 | — |
 | `uv-tools.toml` | 8 | 8 | — |
 | distro (`linux-packages.txt`) | — | 13 | — |
-| manual | 4 | 4 | 5 |
+| manual | 4 | 4 | 4 |
 | n/a | 2 | 3 | 3 |
-| outside the profile (`—`) | — | — | 75 |
+| outside the profile (`—`) | — | — | 76 |
 | **Total** | **83** | **83** | **83** |
 
 ### Decisions
@@ -1330,12 +1358,11 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
    zsh-bin ships zsh 5.8, which predates the fix for CVE-2021-45444 (prompt expansion under `PROMPT_SUBST`), and it
    cannot load dynamic modules. `~/.bash_profile` starts zsh for interactive shells only when it is present.
 2. A Python 3.11 or later able to run `installer/sync.py` (the host's `python3`).
-3. Where absent, the Herdr TUI (row 40) and the Rex Linux server (row 42), into `~/.local/bin` (x86_64 shown; on
-   aarch64 use `herdr-linux-aarch64` with sha256 `17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c`
-   and `rex-linux-arm64.tar.gz` with sha256 `8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea`):
+3. Where absent, the Rex Linux server (row 42), its one backend (no Herdr TUI, no herdr-core: #239), into
+   `~/.local/bin` (x86_64 shown; on aarch64 use `rex-linux-arm64.tar.gz` with sha256
+   `8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea`):
 
    ```sh
-   mkdir -p ~/.local/bin && curl -fsSL -o ~/.local/bin/herdr.new https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64 && echo "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  $HOME/.local/bin/herdr.new" | sha256sum -c - && chmod 755 ~/.local/bin/herdr.new && mv ~/.local/bin/herdr.new ~/.local/bin/herdr
    d=$(mktemp -d) && curl -fsSL -o "$d/rex.tar.gz" https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz && echo "5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac  $d/rex.tar.gz" | sha256sum -c - && tar -xzf "$d/rex.tar.gz" -C "$d" rex && mkdir -p ~/.local/bin && install -m 755 "$d/rex" ~/.local/bin/rex
    ```
 
