@@ -155,8 +155,8 @@ export default function (pi: ExtensionAPI) {
 			child.on("error", (error) => (failure = error.message));
 			// A wait of a shut-down session stays silent, and so does one a newer send or wait replaced (exit 5, the
 			// lane engine's REPLACED_EXIT); any other end of any live wait, an older one's included, a signal, a
-			// checkpoint (exit 4, its outcome on stdout) or a wait not armed over an unacknowledged result (exit 2,
-			// on stdout) too, wakes the coordinator. The lane stays armed until its last live wait closes.
+			// checkpoint (exit 4, its outcome on stdout) or a refusal (exit 1 or 2) too, wakes the coordinator. The lane
+			// stays armed until its last live wait closes.
 			child.on("close", (code, signal) => {
 				const children = waits.get(lane);
 				if (session !== own || !children?.delete(child)) return;

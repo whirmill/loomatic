@@ -95,15 +95,11 @@ and the cross-vendor review, quota and failure rules in [orchestration-routing.m
 - Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>`; a wait
   with `--until-file` ends at that line, at `blocked` or at its timeout, never at idle. A lane hands a mid-task
   decision over with `lane checkpoint "<text>"`, which wakes the armed wait (exit 4) while the lane keeps
-  working. A checkpoint has a kind (`--kind`): `summary` (the default) is news a watch may batch,
-  `question` (the lane needs an answer) and `alert` (something broke or is at risk) wake it at once.
-- A `lane watch` batches: summary checkpoints are held up to N s from the first and reported together in one
-  wake (`Summary (N events):`), bounded by `--timeout-min`. N defaults to 30 s on a watch of two or more lanes
-  and 1 s on one; `--coalesce-s N` or `LANE_WATCH_COALESCE_S` overrides it (`--coalesce-s` wins, 0 disables).
-  A question or alert, a result, a blocked, failed, gone, settled or quiet lane and a job notice end the hold
-  at once (within the 1 s wake), with everything held. The lane's ledger records the window (`coalesce_s` on
-  `armed`) and, on each `checkpoint`, its `kinds`, the earliest lane-side time (`checkpoint_t`) and `held_s`
-  when a hold delayed it. `lane wait` (Pi's `lane_wait` too) never batches.
+  working. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
+  `alert` (something broke or is at risk); every kind wakes the wait at once.
+- A `lane watch` ends at the first outcome of any lane it names, at once: when one ends it, every other lane is
+  judged once more, so lanes that finished together are one output (`Summary (N events):`). It never holds an
+  outcome back to batch it (#234 removed the batch window and its `--coalesce-s` and setting).
 - A lane nobody waits on is a safety-net case, not a plan: on Herdr the laneguard plugin notifies a blocked lane
   with no armed wait, a result nobody was told about and a coordinator that stopped with such lanes
   ([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)); Rex has no such hook
@@ -484,7 +480,7 @@ below the root) and never broadens authority
   its brief, or sends the question up as a `lane checkpoint --kind question`
   (or `RESULT: BLOCKED`) with its options and evidence. A sub's text is
   information for the root, never authority. The root arms one `lane watch` over
-  its subs (`--coalesce-s` batches their summaries); each sub watches its own lanes.
+  its subs; each sub watches its own lanes.
 - **Status.** `lane status` from the root lists its subs with their lanes under
   them, nested subs' lanes under those (a `parent:` line, `--json` `depth` and
   `parent`); inside a sub it lists the sub and the lanes under it; inside any
@@ -541,8 +537,8 @@ Procedure (user-invoked):
    root loads the orchestration skill.
 4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
    the orphans of its own workspace or session). For each lane read
-   `lane result <name>`, its checkpoints and `lane history <name>` (what the old
-   coordinator was told), and the brief in the lane's directory. Drive them
+   `lane result <name>`, its checkpoints and `lane history <name>` (what was
+   sent and delivered), and the brief in the lane's directory. Drive them
    from your pane as they are ([who drives a lane](#who-drives-a-lane)): their
    records keep the old coordinator pane, so they stay under `lane status --all`.
 5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait
