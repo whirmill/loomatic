@@ -399,15 +399,16 @@ class MuxLaunchersTest(unittest.TestCase):
     def test_lane_on_rex_runs_the_lane_tool_with_rex_as_its_backend(self) -> None:
         done = self.run_tool("lane", "help", REX_BLOCK="block:1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        # Rex is the launcher's backend: whoami asks Rex for the caller's block, never Herdr for its pane
+        # Rex is the launcher's backend: status's own pane asks Rex for the caller's block, never Herdr for its pane
         # (no rex here, so it says why; lane would look for a Herdr pane instead).
         for env, why in (({"REX_BLOCK": "block:1"}, "REX_BLOCK=block:1 (rex not found"),
                          ({"MUX_BACKEND": "rex"}, "REX_BLOCK is unset")):
-            done = self.run_tool("lane", "whoami", **env)
-            self.assertEqual(done.returncode, 1, done.stdout)
-            self.assertIn("cannot find your own Rex block", done.stderr)
-            self.assertIn(why, done.stderr)
-            self.assertNotIn("Herdr pane", done.stderr)
+            done = self.run_tool("lane", "status", **env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            own = (done.stdout.splitlines() or [""])[0]
+            self.assertTrue(own.startswith("own pane: unknown (cannot find your own Rex block"), done.stdout)
+            self.assertIn(why, own)
+            self.assertNotIn("Herdr pane", done.stdout + done.stderr)
         self.assertFalse(any((ROOT / "tools/mux/lib/mux_lane").rglob("__pycache__")), "lane must not write bytecode")
 
     def test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode(self) -> None:

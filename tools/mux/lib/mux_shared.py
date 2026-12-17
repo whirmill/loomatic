@@ -34,7 +34,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 
 # The state library ------------------------------------------------------------------------------------------
@@ -386,6 +386,27 @@ def lane_env(suffix: str, default: str | None = None, env: Mapping[str, str] | N
 def lane_env_float(suffix: str, default: float) -> float:
     """lane_env as a number (a value that is not one raises ValueError, as float() does)."""
     return float(lane_env(suffix) or default)
+
+
+# A tuning value that is not a setting is a module constant. Only the test kit may change one, through its own seam:
+# TEST_CONSTANTS holds a JSON object of "<module>.<CONSTANT>" overrides, read only while the test kit's marker
+# (TEST_MARKER, the run's temporary HOME its pytest plugin sets) is set too.
+TEST_CONSTANTS = "LOOMATIC_TEST_CONSTANTS"
+TEST_MARKER = "LOOMATIC_TEST_HOME"
+Constant = TypeVar("Constant", bool, int, float, str)
+
+
+def constant(name: str, default: Constant, env: Mapping[str, str] | None = None) -> Constant:
+    """The module constant `name` ("<module>.<CONSTANT>"): `default`, or the test kit's override (TEST_CONSTANTS,
+    only with TEST_MARKER set) converted to the default's type."""
+    source = os.environ if env is None else env
+    raw = source.get(TEST_CONSTANTS)
+    if not raw or not source.get(TEST_MARKER):
+        return default
+    overrides = json.loads(raw)
+    if name not in overrides:
+        return default
+    return type(default)(overrides[name])
 
 
 # ---------------------------------------------------------------- a service started from a lane

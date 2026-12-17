@@ -98,6 +98,7 @@ class LocalPanes:
     def __init__(self, seed: dict[str, set[str] | None] | None = None) -> None:
         self._live: dict[str, set[str] | None] = dict(seed or {})
         self._own: dict[str, dict | None] = {}
+        self._own_error: dict[str, str] = {}
 
     def live(self, name: str) -> set[str] | None:
         if name not in self._live:
@@ -111,9 +112,14 @@ class LocalPanes:
         if name not in self._own:
             try:
                 self._own[name] = named(name).own_pane()
-            except LaneError:
+            except LaneError as error:
                 self._own[name] = None
+                self._own_error[name] = str(error)
         return self._own[name]
+
+    def own_error(self, name: str) -> str | None:
+        """Why own(name) found no pane: that multiplexer's error (None before own(name), or when it found one)."""
+        return self._own_error.get(name)
 
     def alive(self, pane_id: object) -> bool | None:
         """Whether a pane of this machine lives, on its own multiplexer; None when that cannot be asked."""

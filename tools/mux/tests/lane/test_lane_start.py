@@ -14,6 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune,
 )
@@ -459,7 +460,8 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("fresh main: git-ff-default exit 1: fetch failed", failed.stdout)
         self.fake_ff("sleep 30")
         started = time.monotonic()
-        slow = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), LANE_FRESH_MAIN_S="1")
+        slow = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd),
+                             **constants({"mux_lane.config.FRESH_MAIN_S": 1}))
         self.assertEqual(slow.returncode, 0, slow.stderr)
         self.assertIn("fresh main: git-ff-default timed out after 1 s", slow.stdout)
         self.assertLess(time.monotonic() - started, 15)
@@ -583,7 +585,7 @@ class LifecycleStartTests(LifecycleTestCase):
         refused = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), DOTFILES_LANE="lane-s")
         self.assertEqual(refused.returncode, 1)
         self.assertIn("refused inside lane (unnamed)", refused.stderr)
-        self.assertEqual(self.run_tool("whoami", LOOMATIC_LANE="lane-a").returncode, 0)
+        self.assertEqual(self.run_tool("status", LOOMATIC_LANE="lane-a").returncode, 0)
         rows = json.loads(self.run_tool("status", "--json", LOOMATIC_LANE="lane-a").stdout)
         self.assertEqual([row["lane"] for row in rows], ["lane-a"])
         # Without the variable (a lane started before it existed): its own pane is a recorded lane.

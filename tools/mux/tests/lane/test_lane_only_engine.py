@@ -2,8 +2,8 @@
 """Black-box tests for PR 3 of #74: `lane` is the only lane engine name.
 
 Covers:
-- Forwarding wire (#220): `lane forwarded --interface 1` over SSH, the backend in the envelope, LANE_REMOTE_TOOL
-  override, HERDR_LANE_REMOTE_TOOL ignored.
+- Forwarding wire (#220): `lane forwarded --interface 1` over SSH, the backend in the envelope, the REMOTE_TOOL
+  constant's override, HERDR_LANE_REMOTE_TOOL ignored.
 - Target side: an unchosen machine runs a forwarded command with the envelope's backend, a lane's start record
   naming the other backend wins; a retired `lane remote` call is answered with protocol 7 (sync).
 - Mux-only machine: only the `mux` component synced (no ~/.local/lib/herdr, no herdr-* in bin) runs
@@ -35,6 +35,7 @@ import fake_rex_hygiene as hygiene
 from bootstrap import BootstrapApp, load_manifest
 from fake_mux_fixtures import FAKE_AGENT, FAKE_CODEX, FAKE_HERDR_SERVER, FAKE_REX, FAKE_SHELL, write_fakes
 from gate_python import system_path
+from loomatic_testkit.constants import constants
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
@@ -175,7 +176,7 @@ def parse_single_json_line(proc: subprocess.CompletedProcess[str]) -> dict:
 @pytest.mark.parametrize("backend", ("rex", "herdr"))
 def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backend: str) -> None:
     """A --machine command runs `lane forwarded --interface 1` there, the launcher's backend in its envelope;
-    LANE_REMOTE_TOOL overrides the words that run `lane` there and HERDR_LANE_REMOTE_TOOL is ignored."""
+    forwarding.REMOTE_TOOL overrides the words that run `lane` there and HERDR_LANE_REMOTE_TOOL is ignored."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -206,8 +207,8 @@ def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backe
         words, envelope = forwarded()
         assert words == ["lane", "forwarded", "--interface", "1"], words
         assert envelope["backend"] == backend and envelope["argv"][:2] == ["start", "demo"], envelope
-        # 2. LANE_REMOTE_TOOL overrides the words that run lane there.
-        words, _ = forwarded(LANE_REMOTE_TOOL="/custom/bin/lane-wrapper --flag")
+        # 2. forwarding.REMOTE_TOOL overrides the words that run lane there.
+        words, _ = forwarded(**constants({"mux_lane.forwarding.REMOTE_TOOL": "/custom/bin/lane-wrapper --flag"}))
         assert words == ["/custom/bin/lane-wrapper", "--flag", "forwarded", "--interface", "1"], words
         # 3. HERDR_LANE_REMOTE_TOOL alone is ignored (hard cutover, no alias).
         words, _ = forwarded(HERDR_LANE_REMOTE_TOOL="/stale/herdr-lane")
@@ -332,8 +333,7 @@ def test_mux_only_machine_runs_rex_lane_start_status_and_forwarded() -> None:
             LANE_REX=str(bin_dir / "rex"),
             SHELL=str(bin_dir / "ksh"),
             CLAUDE_CODE_SESSION_ID="coord-session",
-            LANE_REX_QUIET_READY_S="0.5",
-            LANE_REX_PASTE_SETTLE_S="0.05",
+            **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05}),
             LANE_HEAVY_BIN=str(heavy),
             HERDR_HEAVY_BIN=str(heavy),
             FAKE_AGENT_MODE="idle",
@@ -494,16 +494,18 @@ def test_lane_env_neutral_works_and_herdr_lane_aliases_ignored() -> None:
         assert values["rex_neutral"] == "/custom/rex"
         assert values["rex_legacy"] is None, f"HERDR_LANE_REX was not ignored: {values}"
 
-        # 3. HERDR_LANE_REX alone is ignored by `lane whoami` on Rex.
+        # 3. HERDR_LANE_REX alone is ignored by `lane status`'s own pane on Rex (`lane whoami` until #234).
         bin_dir = root / "bin"
         write_fakes(bin_dir, {"rex": FAKE_WIRE_REX})
-        whoami = subprocess.run(
-            [str(LANE), "whoami"],
+        listed = subprocess.run(
+            [str(LANE), "status"],
             env=clean_env(home, bin_dir, MUX_BACKEND="rex", REX_BLOCK="block:00",
                           HERDR_LANE_REX="/nonexistent/stale-rex"),
             capture_output=True, text=True, timeout=30,
         )
-        assert whoami.returncode == 0, f"HERDR_LANE_REX affected lane whoami: {whoami.stderr!r}"
+        assert listed.returncode == 0, listed.stderr
+        own = listed.stdout.splitlines()[:1]
+        assert own and own[0].startswith("own pane: block:00"), f"HERDR_LANE_REX affected the own pane: {listed!r}"
 
 
 def test_laneguard_settle_uses_lane_guard_settle_s_only() -> None:

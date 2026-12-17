@@ -22,6 +22,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
 from test_lane_fallback import FAKE_PI, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
@@ -367,7 +368,7 @@ class FailedCloseRexTests(LaneRexTestCase):
         record = self.start("lane-c", kind="codex", mode="silent")
         result = self.tmp / "result.md"
         done = self.lane("send", "lane-c", f"banner:{CODEX}", "--until-file", str(result), "--timeout-min", "1",
-                         LANE_REX_SUBMIT_S="1")
+                         **constants({"mux_lane.backend_rex.SUBMIT_S": 1}))
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn("QUOTA: codex reports Codex usage limit; marker set until", done.stdout)
         [path] = (self.lanes / ".quota").glob("*.json")

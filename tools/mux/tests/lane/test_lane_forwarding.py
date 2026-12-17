@@ -43,6 +43,7 @@ sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_forwarding import FAKE_HERDR, FORWARD_SSH, FORWARD_ZSH  # noqa: E402
+from loomatic_testkit.constants import constants, merged  # noqa: E402
 from test_lane_sub_coordinator_tree import RemoteRexTestCase  # noqa: E402
 from test_lane_coordination import FAKE_WT, kill_group  # noqa: E402
 from test_lane_core import TOOL, git_repo, no_auto_prune  # noqa: E402
@@ -180,7 +181,7 @@ class ForwardTestCase(unittest.TestCase):
                     "FAKE_PEER_STATE": str(self.peer.parent), "FAKE_PEER_HOME": str(self.peer_home),
                     "FAKE_SSH_ARGV": str(self.base / "ssh-argv.log"), "FAKE_PANE_LABEL": "coordinator",
                     "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
-                    "LANE_HEAVY_BIN": str(heavy), "LANE_MACHINE_LABEL": "mac"}
+                    "LANE_HEAVY_BIN": str(heavy), **constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})}
         for key in [key for key in self.env if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))
                     or (key.startswith("LANE_HEAVY_") and key != "LANE_HEAVY_BIN")]:
             del self.env[key]
@@ -188,7 +189,7 @@ class ForwardTestCase(unittest.TestCase):
             self.env.pop(key, None)
 
     def run_tool(self, *args: str, timeout: float = 60, **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, **env}, capture_output=True,
+        return subprocess.run([sys.executable, str(TOOL), *args], env=merged(self.env, env), capture_output=True,
                               text=True, timeout=timeout)
 
     def lines(self) -> list[str]:
@@ -316,14 +317,15 @@ class ForwardedStartTests(ForwardTestCase):
     def test_another_interface_there_refuses_before_anything_and_names_the_machine_to_sync(self) -> None:
         for theirs, machine in (("99", "this machine"), ("0", "box2")):
             refused = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
-                                    "box2", LANE_REMOTE_TOOL="other-lane", FAKE_INTERFACE=theirs)
+                                    "box2", FAKE_INTERFACE=theirs,
+                                    **constants({"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}))
             self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
             self.assertIn(f"box2 speaks forwarding interface {theirs}, this machine 1: sync the mux component on "
                           f"{machine}", refused.stderr)
         self.assertEqual(self.peer_calls(), [])
         self.assertFalse(self.peer.exists() and any(self.peer.glob("fix-x*")))
         old = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                            LANE_REMOTE_TOOL="old-lane")
+                            **constants({"mux_lane.forwarding.REMOTE_TOOL": "old-lane"}))
         self.assertIn("the lane on box2 predates forwarding: sync the mux component there", old.stderr)
 
     def test_a_refused_start_there_leaves_no_pointer_here(self) -> None:
@@ -457,7 +459,7 @@ class RemotePauseTests(ForwardTestCase):
 
     def pause(self, *reason: str, peer: bool = False, **env: str) -> subprocess.CompletedProcess[str]:
         if peer:  # box2's own state: the fake ssh runs box2's lane on FAKE_PEER_STATE
-            env = {"XDG_STATE_HOME": str(self.peer.parent), "LANE_MACHINE_LABEL": "box2", **env}
+            env = merged({"XDG_STATE_HOME": str(self.peer.parent), **constants({"mux_lane.forwarding.MACHINE_LABEL": "box2"})}, env)
         paused = self.run_tool("remote", "pause", *reason, **env)
         self.assertEqual(paused.returncode, 0, paused.stdout + paused.stderr)
         self.assertTrue(((self.peer if peer else self.lanes) / ".remote-pause/pause.json").is_file(),
@@ -1513,8 +1515,9 @@ class CraftedEnvelopeTests(ForwardTestCase):
         envelope = {"interface": 1, "nonce": "ab" * 16, "argv": argv, "backend": "herdr",
                     "caller": caller or {"machine": "mac", "pane": "w9:p1", "target": "box2"}, "files": [],
                     "cursors": {}, "expect": {}, "start": start, "held": False}
-        peer_env = {**self.env, "XDG_STATE_HOME": str(self.peer.parent), "XDG_CONFIG_HOME": str(self.base / "peer-config"),
-                    "HOME": str(self.peer_home), "FAKE_ON_PEER": "1", "LANE_MACHINE_LABEL": "box2", **env}
+        peer_env = merged(merged(self.env, {
+            "XDG_STATE_HOME": str(self.peer.parent), "XDG_CONFIG_HOME": str(self.base / "peer-config"),
+            "HOME": str(self.peer_home), "FAKE_ON_PEER": "1", **constants({"mux_lane.forwarding.MACHINE_LABEL": "box2"})}), env)
         for name in ("HERDR_PANE_ID", "HERDR_SOCKET_PATH"):
             peer_env.pop(name, None)
         return subprocess.run([sys.executable, str(TOOL), "forwarded", "--interface", "1"],
@@ -1748,7 +1751,7 @@ class RemotePauseParentageTests(ParentageTestCase):
         self.assertEqual(self.ssh_argvs(), [])
         self.assertEqual(self.run_tool("remote", "resume", **self.sub_env).returncode, 0)
         there = self.run_tool("remote", "pause", "syncing box2", XDG_STATE_HOME=str(self.peer.parent),
-                              LANE_MACHINE_LABEL="box2")
+                              **constants({"mux_lane.forwarding.MACHINE_LABEL": "box2"}))
         self.assertEqual(there.returncode, 0, there.stdout + there.stderr)
         refused = self.child()
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
@@ -1851,7 +1854,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
 
     def env(self, **extra: str) -> dict[str, str]:
-        return {**super().env(**extra), "LANE_MACHINE_LABEL": "mac", **extra}
+        return merged(super().env(**constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})), extra)
 
 
 if __name__ == "__main__":

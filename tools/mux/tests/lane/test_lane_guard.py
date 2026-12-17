@@ -40,7 +40,7 @@ class Scene:
         self.service_bin.write_text(
             'import os, sys\nopen(os.environ["FAKE_LOG"], "a").write(" ".join(sys.argv[1:]) + " MUX_BACKEND="'
             ' + os.environ.get("MUX_BACKEND", "") + " PATH=" + os.environ["PATH"].split(os.pathsep)[0] + "\\n")\n')
-        monkeypatch.setenv("LANE_GUARD_SERVICE_BIN", str(self.service_bin))
+        monkeypatch.setattr(guard, "SERVICE_BIN", str(self.service_bin))
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         self.provider = FakeProvider()
         self.pane("w1:p4", "fix-auth")
@@ -431,7 +431,7 @@ def test_a_deliberately_stopped_or_gone_service_and_other_panes_are_not_passed_o
     for status in ("blocked", "idle", "done", "working"):
         scene.fire("w1:p6", status)
     assert scene.services_called() == []
-    monkeypatch.setenv("LANE_GUARD_SERVICE_BIN", "/nonexistent")
+    monkeypatch.setattr(guard, "SERVICE_BIN", "/nonexistent")
     monkeypatch.setenv("HOME", str(scene.base))
     monkeypatch.setenv("PATH", "/nonexistent")
     scene.fire("w1:p6", kind="pane.closed")  # no mux-service: nothing to pass it to

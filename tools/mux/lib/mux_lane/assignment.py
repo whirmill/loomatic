@@ -96,7 +96,7 @@ def brief(args: argparse.Namespace) -> int:
     where = f" on {record['machine_label']}" if remote and record.get("machine_label") else ""
     print(f"brief: {path}{where}\nresult: {result}{where}\nprompt: {kickoff(record)}\n"
           f"next: {ctx.TOOL} send {args.lane} --brief --timeout-min <n> (Claude Code: its own run_in_background "
-          "command; Pi: lane_wait with that prompt and result_file)")
+          "command; Pi: lane_wait with brief)")
     return 0
 
 
