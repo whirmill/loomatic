@@ -186,3 +186,43 @@ def test_only_a_queue_that_exits_0_delivers_and_an_unshown_notice_records_nothin
     code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.005")
     assert code == 0 and "wait timed out" in out and "RESULT: done" not in out, (out, err)
 
+
+def test_a_watch_over_machines_whose_codex_wake_falls_back_announces_its_local_results(
+        engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A watch over lanes here and on another machine judges this machine's lanes in a child (fan_out_watch) that
+    hands its deliveries back. When the Codex wake falls back to a notification, a local lane's result is recorded
+    `announced` here, never `delivered`, and the caller's cursor stays put: its next wait returns the result."""
+    calls = fake_codex(engine, "exit 1")
+    watching, forwarding, delivery = (engine.modules[name] for name in ("watching", "forwarding", "delivery"))
+    monkeypatch.setattr(watching, "detach", lambda: True)  # this process is the detached watch
+    pane = engine.lane("lane-m")
+    store = engine.modules["assignments"]
+    where = store.instance_of(engine.fake, pane)
+    assert where is not None
+    engine.state.update_record(engine.state.state_path("lane-m", ".lane"),
+                               lambda data: data.update(server=where.server, instance=where.instance))
+    assert engine.run("send", "lane-m", "task", "--no-wait", "--new-result")[0] == 0
+    record = store.current(store.lane_meta("lane-m"), where)
+    assert record is not None
+    path = Path(record["result_path"])
+    engine.fake.table[pane].agent = "idle"
+    path.write_text(RESULT)
+
+    def fan_out(lanes: list[str], minutes: float, rearm: str) -> tuple[str, int, list]:
+        """The local group's child: it judged lane-m's result and printed it to this process (delivery.exported)."""
+        found = delivery.view("lane-m", engine.fake.own)
+        row = delivery.exported(delivery.Staged(found, "result", {"sha256": digest(path), "line": "RESULT: done",
+                                                                  "state": "idle", "file": str(path)}))
+        answer = forwarding.Answer(0, f"Lane lane-m: {path} ends with 'RESULT: done'.\n", {"deliveries": [row]})
+        return answer.stdout, 0, [forwarding.Pending(answer, {}, ["lane-m"], local=True, who=engine.fake.own)]
+    monkeypatch.setattr(watching, "any_forwarded", lambda lanes: True)
+    monkeypatch.setattr(watching, "fan_out_watch", fan_out)
+    code, out, err = engine.run("watch", "lane-m", "far-b", "--thread", "t-4", "--timeout-min", "0.05")
+    assert code == 0, (out, err)
+    assert len(queue_calls(calls)) == 1, calls.read_text()
+    assert [title for title, *_ in engine.fake.notices] == ["Lane lane-m,far-b: watch event"]
+    after = store.current(store.lane_meta("lane-m"), where)
+    assert after is not None and (after["announced"], after["delivered"]) == (digest(path), None)
+    assert "result" not in store.read_cursor(store.lane_meta("lane-m"), engine.fake.own, after["send_id"])
+    code, out, err = engine.run("wait", "lane-m", "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and f"{path} ends with 'RESULT: done'" in out, (out, err)

@@ -712,6 +712,9 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         if delivered:  # the forwarded groups' records of the delivered outcomes, here
             for taken in pending:
                 taken.take()
+        elif announced:  # a notification told the user instead: the local group's results stay unread, announced
+            for taken in pending:
+                taken.announce()
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         signal.sigpending()

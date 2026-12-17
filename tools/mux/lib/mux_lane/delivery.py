@@ -268,10 +268,11 @@ def exported(item: Staged) -> dict:
             "kind": item.kind, "fields": fields}
 
 
-def apply(rows: object) -> None:
+def apply(rows: object, *, announced: bool = False) -> None:
     """Write the outcomes a watch's local child delivered (exported), once this process printed them: each target's
     directory is found here again from its name or pane instance (never taken from the child), and write() checks the
-    record still holds that instance, send and time."""
+    record still holds that instance, send and time. `announced`: this process's Codex wake fell back to a
+    notification instead, so only a result's `announced` is kept (announce)."""
     for row in rows if isinstance(rows, list) else []:
         with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError, TypeError, KeyError):
             where = Instance(**row["where"])
@@ -280,8 +281,12 @@ def apply(rows: object) -> None:
             directory = assignments.lane_meta(target) if lane else assignments.pane_meta(where)
             record = {"send_id": str(row["send_id"]), "sent": row["sent"]}
             fields = row["fields"] if isinstance(row["fields"], dict) else {}
-            write(Staged(View(target, assignments.caller({}, who), directory, where, record), str(row["kind"]),
-                         {key: fields[key] for key in WRITTEN if key in fields}))
+            item = Staged(View(target, assignments.caller({}, who), directory, where, record), str(row["kind"]),
+                          {key: fields[key] for key in WRITTEN if key in fields})
+            if announced:
+                announce(item)
+            else:
+                write(item)
 
 
 def write(item: Staged) -> None:
