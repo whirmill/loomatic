@@ -51,9 +51,11 @@ class Engine:
             for variable in variables.pane_env:
                 monkeypatch.delenv(variable, raising=False)
         for variable in ("REX_SESSION", "MUX_BACKEND", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
-                         "ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE",
-                         "LANE_HEAVY_BIN", "LANE_HEAVY_DIR", "LANE_MAX_DEPTH"):
-            monkeypatch.delenv(variable, raising=False)  # the workstation's lane and heavy settings
+                         "ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE", "LANE_MAX_DEPTH"):
+            monkeypatch.delenv(variable, raising=False)  # the workstation's lane settings
+        # start's load check and status read lane-heavy's report in process: the slots of this test's home, never
+        # the machine's /tmp/lane-heavy-<uid> (heavy_guard fails a test that reads it).
+        monkeypatch.setenv("LANE_HEAVY_DIR", str(base / "home" / "lane-heavy"))
         monkeypatch.setenv(PANE_ENV[name], self.fake.own)
         monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(base / "config"))  # never the user's mux/config.toml

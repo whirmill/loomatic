@@ -606,9 +606,10 @@ waits for, and "Coordinator pane <pane> stopped with N lane(s) nobody waits on".
 MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
 LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
 LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
-LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_*, and LANE_AUTO_PRUNE,
-LANE_WATCH_COALESCE_S and a few other transitional ones until their mechanisms
-retire; every other bound is fixed.
+LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_DIR, LANE_HEAVY_MAX and
+LANE_HEAVY_LANE_BUDGET, and LANE_AUTO_PRUNE, LANE_WATCH_COALESCE_S and a few
+other transitional ones until their mechanisms retire; every other bound is
+fixed.
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every forwarded command (a wait at
 its timeout plus 120 s, any other LANE_FORWARD_TIMEOUT_S, default 300 s). A wait stopped by a signal (SIGTERM from a replacement or

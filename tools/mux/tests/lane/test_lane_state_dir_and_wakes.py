@@ -38,6 +38,7 @@ import pytest
 
 from fake_mux_fixtures import FAKE_CODEX, FAKE_HERDR_SERVER, write_fakes
 from gate_python import system_path
+from loomatic_testkit.constants import constants
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
@@ -141,7 +142,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
             FAKE_LOG=str(root / "herdr.log"),
             CODEX_HOME=str(root / "codex-home"),
             CLAUDE_CODE_SESSION_ID="coord-session",
-            LANE_HEAVY_BIN=str(heavy),
+            **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}),
             HERDR_HEAVY_BIN=str(heavy),
         )
 

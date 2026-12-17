@@ -9,7 +9,7 @@ Herdr. Rex and Herdr are peers: inside a session that session decides, outside o
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`mux_lane`) in-process | the lane engine in-process too: [lane on Rex](#lane-on-rex) |
-| `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots and one first-come, first-served queue for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#heavy-commands-and-machine-load)) |
+| `lane-heavy` | `mux_heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `mux_heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#heavy-commands-and-machine-load)) |
 | `mux-service` | `herdr-service` | `mux_rex.service`: both thin entries over `mux_service.core` (the lifecycle) and `mux_service.runner` (the runner), on their provider |
 | `mux-job` | `herdr-job` (`mux_herdr.job`) | `mux_rex.job`: both over `mux_job.core`, [mux-job](#mux-job) |
 | `mux backend [--json]` | which backend, and why (its source) | |
@@ -268,8 +268,9 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 | `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
 | `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
 
-`lane-heavy` reads its own `LANE_HEAVY_*` (`LANE_HEAVY_DIR`, `LANE_HEAVY_MAX`, `LANE_HEAVY_LANE_BUDGET` and,
-until #234 reduces them, its other tuning). `LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
+`lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
+([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
+`LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
 mechanisms retire (#234), and so do three transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
 `LANE_FLUSHER_TIMEOUT_S` and the Codex wake-up's `LANE_CODEX_QUEUE_TIMEOUT_S`.
 `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like

@@ -14,6 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
 
 
@@ -100,7 +101,7 @@ class LifecycleStatusTests(LifecycleTestCase):
             deadline = time.monotonic() + 10
             while not list(Path(self.env["LANE_HEAVY_DIR"]).glob("slot-*.json")) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            real = {"LANE_HEAVY_MAX": "2", "LANE_HEAVY_BIN": str(heavy)}
+            real = {"LANE_HEAVY_MAX": "2", **constants({"mux_lane.api.HEAVY_BIN": str(heavy), "mux_heavy.CPU_SAMPLE_S": 0})}
             rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **real).stdout)}
             self.assertEqual([(slot["slot"], slot["pid"]) for slot in rows["lane-h"]["heavy"]], [(1, holder.pid)])
             text = self.run_tool("status", **real).stdout
