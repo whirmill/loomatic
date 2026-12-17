@@ -9,7 +9,11 @@ step, its timeout, a cancellation), has steps and a runner.
 The run's failed jobs are rerun with `gh run rerun <id> --failed` only on its first attempt and only when every failed
 job is one no runner acquired: never more than once per run, and never for a test failure (`--failed` would rerun it
 too, so a run with any started failed job is left as it is). The caller runs after the run completed: GitHub reruns
-only a completed run. Standard library only, on the runner's python3; `gh` reads GH_TOKEN.
+only a completed run. The run's current attempt is read first: a rerun of this workflow's own first-attempt run
+(its event still says attempt 1) acts on nothing once the nightly run has a later attempt. A requested rerun is
+logged as a notice annotation naming the jobs, so its attempt 2 shows whether GitHub reran them (whether
+`--failed` reruns `cancelled` jobs is undocumented). Standard library only, on the runner's python3; `gh` reads
+GH_TOKEN.
 """
 from __future__ import annotations
 
@@ -66,6 +70,11 @@ def run_gh(args: list[str]) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
+def current_attempt(gh: Gh, repo: str, run_id: int) -> int:
+    """The run's latest attempt (GitHub's `run_attempt`), which a rerun since the event advanced."""
+    return int(json.loads(gh(["api", f"repos/{repo}/actions/runs/{run_id}"]))["run_attempt"])
+
+
 def attempt_jobs(gh: Gh, repo: str, run_id: int, attempt: int) -> list[dict]:
     jobs: list[dict] = []
     page = 1
@@ -95,7 +104,11 @@ def main(argv: list[str] | None = None, gh: Gh = run_gh) -> int:
     if not args.repo:
         parser.error("--repo (or GITHUB_REPOSITORY) is required")
     try:
-        if args.attempt == 1:
+        latest = current_attempt(gh, args.repo, args.run_id) if args.attempt == 1 else args.attempt
+        if latest != args.attempt:
+            decision = Decision(False, f"the run is at attempt {latest} already: a run's failed jobs are rerun at most "
+                                       "once, after its first attempt")
+        elif args.attempt == 1:
             jobs = attempt_jobs(gh, args.repo, args.run_id, args.attempt)
             decision = decide(args.attempt, jobs, job_annotations(gh, args.repo, jobs))
         else:
@@ -105,7 +118,9 @@ def main(argv: list[str] | None = None, gh: Gh = run_gh) -> int:
             print(f"  {name}")
         if decision.rerun and not args.dry_run:
             gh(["run", "rerun", str(args.run_id), "--failed", "--repo", args.repo])
-            print(f"rerun requested: gh run rerun {args.run_id} --failed")
+            print(f"::notice title=nightly-rerun::rerun requested (gh run rerun {args.run_id} --failed) for "
+                  f"{len(decision.jobs)} job(s) no runner acquired: {', '.join(decision.jobs)}; run {args.run_id} "
+                  f"attempt {args.attempt + 1} shows whether GitHub reran them")
     except subprocess.CalledProcessError as error:
         print(f"nightly_rerun: gh {' '.join(error.cmd[1:])} failed: {(error.stderr or '').strip()}", file=sys.stderr)
         return 1
@@ -114,6 +129,8 @@ def main(argv: list[str] | None = None, gh: Gh = run_gh) -> int:
         with open(summary, "a", encoding="utf-8") as handle:
             rerun = "rerun requested" if decision.rerun and not args.dry_run else "no rerun"
             handle.write(f"run {args.run_id} attempt {args.attempt}: {rerun}; {decision.reason}\n")
+            for name in decision.jobs:
+                handle.write(f"- {name}\n")
     return 0
 
 

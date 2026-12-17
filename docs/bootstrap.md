@@ -1479,17 +1479,20 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   per unit with its own configuration; every unit runs, and the job fails if
   any did) and the Node packages in one job; a grouped job's timeout is the
   sum of its parts'.
-- `nightly-rerun.yml` (after each nightly run completes; `actions: write`):
-  when the run failed only because hosted runners never acquired some jobs
-  (each ended without steps or a runner, with GitHub's "was not acquired by
-  Runner" annotation), `.github/scripts/nightly_rerun.py` reruns its failed
-  jobs once (`gh run rerun <id> --failed`); never a second time for the same
-  run, and never when a failed job had started (a test failure).
+- `nightly-rerun.yml` (after each scheduled or dispatched nightly run of this
+  repository completes; `actions: write`, `checks: read`): when the run failed
+  only because hosted runners never acquired some jobs (each ended without
+  steps or a runner, with GitHub's "was not acquired by Runner" annotation),
+  `.github/scripts/nightly_rerun.py` reruns its failed jobs once (`gh run
+  rerun <id> --failed`) and logs the request as a notice naming the jobs;
+  never a second time for the same run (it reads the run's current attempt
+  first), and never when a failed job had started (a test failure).
 
 With workers, pytest-xdist distributes with `--dist=worksteal`. The workflows
-have read-only repository permissions, run no secrets and no
-`pull_request_target`, and pin every action by commit SHA. They install only
-what the suites need:
+have read-only repository permissions (`nightly-rerun.yml` alone adds
+`actions: write` to rerun and `checks: read` for the annotations), run no
+secrets and no `pull_request_target`, and pin every action by commit SHA. They
+install only what the suites need:
 
 | Dependency | Why | How |
 |---|---|---|
@@ -1500,7 +1503,7 @@ what the suites need:
 | Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
 | zsh | the shell startup tests and the zsh-driven fakes (dotfiles, mux, installer, forge, gpu) | apt, with the `compaudit` permission fix; macOS: system zsh |
 | bash 4+, coreutils `timeout` | the kits' flows on macOS (nightly) | Homebrew |
-| gh | the tool-versions step reports it; the tests use fakes | preinstalled on both runner images |
+| gh | the tool-versions step reports it; the tests use fakes; `nightly-rerun.yml` reads the run and reruns it | preinstalled on both runner images |
 
 `installer/sync.py verify` runs the installed-runtime probes of
 `installer/checks` (Pi, Claude Code, Worktrunk, Antigravity, Herdr, Rex;

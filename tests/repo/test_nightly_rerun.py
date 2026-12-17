@@ -80,13 +80,16 @@ def test_no_rerun_for_a_started_job_a_second_attempt_or_a_green_run(attempt: int
 
 
 class FakeGh:
-    """`gh api` over a run's jobs (paged) and annotations, and `gh run rerun`, recording every call."""
+    """`gh api` over a run (its current attempt), its jobs (paged) and annotations, and `gh run rerun`, recording every
+    call."""
 
-    def __init__(self, jobs: list[dict], annotations: dict[int, list[dict]]) -> None:
-        self.jobs, self.annotations, self.calls = jobs, annotations, []
+    def __init__(self, jobs: list[dict], annotations: dict[int, list[dict]], current: int = 1) -> None:
+        self.jobs, self.annotations, self.current, self.calls = jobs, annotations, current, []
 
     def __call__(self, args: list[str]) -> str:
         self.calls.append(args)
+        if args == ["api", f"repos/{REPO}/actions/runs/{RUN}"]:
+            return json.dumps({"id": RUN, "run_attempt": self.current, "status": "completed"})
         if args[:2] == ["api", f"repos/{REPO}/actions/runs/{RUN}/attempts/1/jobs?per_page=100&page=1"]:
             return json.dumps({"total_count": len(self.jobs), "jobs": self.jobs[:100]})
         if args[:2] == ["api", f"repos/{REPO}/actions/runs/{RUN}/attempts/1/jobs?per_page=100&page=2"]:
@@ -102,7 +105,8 @@ def reruns(gh: FakeGh) -> list[list[str]]:
     return [call for call in gh.calls if call[:2] == ["run", "rerun"]]
 
 
-def test_main_reruns_the_failed_jobs_once_through_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_reruns_the_failed_jobs_once_through_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                     capsys: pytest.CaptureFixture[str]) -> None:
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     # Two pages of jobs: the unacquired ones on the second.
@@ -113,11 +117,19 @@ def test_main_reruns_the_failed_jobs_once_through_gh(tmp_path: Path, monkeypatch
     # Only the failed jobs that never started are asked for their annotations.
     assert sorted(call[1] for call in gh.calls if "/check-runs/" in call[1]) == [
         f"repos/{REPO}/check-runs/{number}/annotations?per_page=100" for number in (10, 11)]
-    assert "rerun requested" in summary.read_text(encoding="utf-8")
+    # The request is logged as a notice naming the jobs: attempt 2 shows whether GitHub reran them (whether
+    # --failed reruns cancelled jobs is undocumented).
+    notice = (f"::notice title=nightly-rerun::rerun requested (gh run rerun {RUN} --failed) for 2 job(s) no runner "
+              f"acquired: verify (macos-latest), python-units (macos-latest) / pytest; run {RUN} attempt 2 shows "
+              "whether GitHub reran them")
+    assert notice in capsys.readouterr().out.splitlines()
+    text = summary.read_text(encoding="utf-8")
+    assert "rerun requested" in text
+    assert "- verify (macos-latest)\n- python-units (macos-latest) / pytest\n" in text
 
 
 @pytest.mark.parametrize("attempt, jobs, calls", [
-    ("1", [*PASSED, *UNACQUIRED, TEST_FAILURE], 3),  # the jobs page and two annotations, no rerun
+    ("1", [*PASSED, *UNACQUIRED, TEST_FAILURE], 4),  # the run, the jobs page and two annotations, no rerun
     ("2", [*PASSED, *UNACQUIRED], 0),  # no API call at all
 ])
 def test_main_requests_no_rerun_for_a_test_failure_or_a_second_attempt(attempt: str, jobs: list[dict],
@@ -128,6 +140,16 @@ def test_main_requests_no_rerun_for_a_test_failure_or_a_second_attempt(attempt: 
     assert len(gh.calls) == calls, gh.calls
 
 
+def test_main_reads_the_runs_current_attempt_and_acts_on_nothing_after_a_rerun(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    # A rerun of nightly-rerun's own first run: its event still says attempt 1, the nightly run is at attempt 2.
+    gh = FakeGh([*PASSED, *UNACQUIRED], {10: NOT_ACQUIRED, 11: NOT_ACQUIRED}, current=2)
+    assert script().main(["--repo", REPO, "--run-id", str(RUN), "--attempt", "1"], gh=gh) == 0
+    assert reruns(gh) == []
+    assert gh.calls == [["api", f"repos/{REPO}/actions/runs/{RUN}"]]
+    assert "the run is at attempt 2 already" in capsys.readouterr().out
+
+
 def test_the_script_runs_gh_from_path_and_fails_when_gh_fails(tmp_path: Path) -> None:
     # The command line the workflow runs, against a fake gh executable: a failing gh fails the step.
     log = tmp_path / "gh.log"
@@ -135,6 +157,7 @@ def test_the_script_runs_gh_from_path_and_fails_when_gh_fails(tmp_path: Path) ->
     fake.parent.mkdir()
     fake.write_text("#!/bin/sh\necho \"$*\" >> \"$GH_LOG\"\n"
                     "case \"$*\" in\n"
+                    f"  'api repos/{REPO}/actions/runs/{RUN}') printf '%s' '{json.dumps({'run_attempt': 1})}' ;;\n"
                     f"  *attempts/1/jobs*) printf '%s' '{json.dumps({'total_count': 1, 'jobs': UNACQUIRED[:1]})}' ;;\n"
                     f"  *check-runs/10/*) printf '%s' '{json.dumps(NOT_ACQUIRED)}' ;;\n"
                     "  'run rerun'*) if [ -n \"$GH_FAIL\" ]; then echo 'HTTP 403' >&2; exit 1; fi ;;\n"
@@ -156,12 +179,18 @@ def test_the_workflow_runs_after_the_nightly_with_the_minimal_token() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     lines = text.splitlines()
     assert "\non:\n  workflow_run:\n    workflows: [nightly]\n    types: [completed]\n\n" in text
-    # The workflow's token: rerun (actions: write) and the script's checkout (contents: read), nothing else.
-    assert "\npermissions:\n  actions: write\n  contents: read\n\njobs:\n" in text
+    # The workflow's token: rerun (actions: write), the jobs' annotations (checks: read: GET check-runs/<id>/annotations)
+    # and the script's checkout (contents: read), nothing else.
+    assert "\npermissions:\n  actions: write\n  checks: read\n  contents: read\n\njobs:\n" in text
     assert text.count("permissions:") == 1
-    guard = ("    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1"
-             " }}")
-    assert guard in lines
+    # A failed first attempt of the nightly's own scheduled or dispatched run of this repository: `workflows:` matches
+    # a name, which a fork's pull request workflow could take (a fork's head branch may be named main too).
+    start = lines.index("    if: >-") + 1
+    end = next(index for index in range(start, len(lines)) if not lines[index].startswith("      "))
+    assert " ".join(" ".join(lines[start:end]).split()) == (
+        "${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1"
+        " && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')"
+        " && github.event.workflow_run.head_repository.full_name == github.repository }}")
     assert "GH_TOKEN: ${{ github.token }}" in text and "secrets." not in text
     assert ('run: python3 .github/scripts/nightly_rerun.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" '
             '--attempt "$RUN_ATTEMPT"') in text
