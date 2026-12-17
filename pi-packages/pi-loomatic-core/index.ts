@@ -108,10 +108,12 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool(defineTool({
 		name: "lane_wait",
 		label: "Lane wait",
-		description: "Send to a delegated lane (Herdr or Rex) and/or wait for it, in the background, and return at once. With `prompt` it submits that text first (use it for every prompt or relayed reply); without, it re-arms the wait (after answering a dialog with send-keys, or after an inspected timeout). The lane gets up to 20 s to resume, so a stale dialog state does not end the wait; when it settles (idle, done or blocked), times out or fails, a follow-up message wakes you; with `result_file` it ends at the file's final RESULT: line, at blocked or at the timeout instead. A checkpoint the lane records (`lane checkpoint`) also wakes you with a CHECKPOINT outcome while the lane keeps working: act on it, then call again without `prompt` to re-arm. Your turn ends after this call; calling it again without `prompt` or `result_file` for an armed lane changes nothing.",
+		description: "Send to a delegated lane (Herdr or Rex) and/or wait for it, in the background, and return at once. With `prompt` it submits that text first (use it for every prompt or relayed reply); with `brief` it submits the kickoff prompt of the lane's brief (`lane brief` wrote it) and waits on the brief's result file; `new_result` with `prompt` gives the task a new result file, named in the prompt, and waits on it; with none of them it re-arms the wait (after answering a dialog with send-keys, or after an inspected timeout). The lane gets up to 20 s to resume, so a stale dialog state does not end the wait; when it settles (idle, done or blocked), times out or fails, a follow-up message wakes you; with `result_file` it ends at the file's final RESULT: line, at blocked or at the timeout instead. A checkpoint the lane records (`lane checkpoint`) also wakes you with a CHECKPOINT outcome while the lane keeps working: act on it, then call again without `prompt` to re-arm. Your turn ends after this call; calling it again without `prompt`, `brief` or `result_file` for an armed lane changes nothing.",
 		parameters: Type.Object({
 			lane: Type.String({ description: "The lane's name (its agent name) or pane ID" }),
 			prompt: Type.Optional(Type.String({ description: "Text to submit to the lane before waiting" })),
+			brief: Type.Optional(Type.Boolean({ description: "Submit the kickoff prompt of the lane's brief (written by `lane brief`) and wait on its result file; excludes prompt, new_result and result_file" })),
+			new_result: Type.Optional(Type.Boolean({ description: "With prompt, a new task: allocate a new result file in the lane's directory, name it in the prompt and wait on it; excludes result_file" })),
 			result_file: Type.Optional(Type.String({ description: "Absolute path of the lane's result file, for a lane that went idle while its own background job still runs: the wait ends when the file ends with a RESULT: line or the lane is blocked, not when it goes idle or done; it replaces an armed wait" })),
 			timeout_minutes: Type.Optional(Type.Number({ description: "Bound for the wait, sized to the task (default 60)" })),
 		}),
@@ -120,11 +122,19 @@ export default function (pi: ExtensionAPI) {
 			const minutes = params.timeout_minutes ?? 60;
 			if (!(minutes > 0)) throw new Error("timeout_minutes must be positive");
 			const lane = params.lane;
+			const brief = params.brief === true;
+			const newResult = params.new_result === true;
+			// The lane engine refuses these too; refused here, the call fails at once instead of waking Pi later.
+			if (brief && (params.prompt !== undefined || newResult || params.result_file !== undefined)) {
+				throw new Error("brief submits the brief's kickoff prompt and waits on its result file: it excludes prompt, new_result and result_file");
+			}
+			if (newResult && params.prompt === undefined) throw new Error("new_result names the new result file in the prompt: it needs prompt");
+			if (newResult && params.result_file !== undefined) throw new Error("new_result allocates the result file: it excludes result_file");
 			const own = session;
 			const waits = own.waits;
 			// `terminate` ends the turn after this tool batch: the wake arrives as a follow-up
 			// only once the turn is over, and some models keep calling instead of stopping.
-			if (params.prompt === undefined && params.result_file === undefined && waits.has(lane)) {
+			if (params.prompt === undefined && !brief && params.result_file === undefined && waits.has(lane)) {
 				return {
 					content: [{ type: "text", text: `Already armed for ${lane}; the turn ends now and a message wakes you.` }],
 					details: undefined,
@@ -132,7 +142,8 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 			// A prior wait on the lane is never killed here: the lane engine replaces it (exit 5) or it delivers.
-			const args = [...(params.prompt === undefined ? ["wait", lane] : ["send", lane, params.prompt]),
+			const args = [...(brief ? ["send", lane, "--brief"] : params.prompt === undefined ? ["wait", lane] : ["send", lane, params.prompt]),
+				...(newResult ? ["--new-result"] : []),
 				...(params.result_file === undefined ? [] : ["--until-file", params.result_file])];
 			const command = laneCommand();
 			const child = spawn(command,
@@ -161,7 +172,7 @@ export default function (pi: ExtensionAPI) {
 			pi.events.emit(WAIT_EVENT, {
 				active: true,
 				lane,
-				label: params.result_file
+				label: params.result_file || brief || newResult
 					? `Waiting for ${lane} (result)`
 					: params.prompt !== undefined
 						? `Waiting for ${lane} (sent)`
