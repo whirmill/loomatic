@@ -144,9 +144,9 @@ dependencies, log in or run model inference. How pull requests and CI gate a cha
 | [cleanup.md](docs/cleanup.md) | what an earlier sync or a retired component may have left in a home, and its removal |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
-| [orchestration.md](docs/orchestration.md), [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md), [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr |
+| [orchestration.md](docs/orchestration.md) | root-only delegation on Rex or Herdr, in one document |
 | [herdr.md](docs/herdr.md) | Herdr preferences, plugins, services and the optional desktop app |
-| [mux.md](docs/mux.md) | `lane`, `lane-heavy`, `mux-service`, `mux-job` on either backend: backend choice, parity |
+| [mux.md](docs/mux.md) | multiplexer tools reference: Rex/Herdr parity, backend choice, `mux-service`, `mux-job` |
 | [notify.md](docs/notify.md) | forward a root session's questions to ntfy (`mux notify`) |
 | [rex.md](docs/rex.md) | Rex terminal: app, managed config, CLI shim, agent status |
 | [pi-engram-memory.md](docs/pi-engram-memory.md) | shared Engram memory |

@@ -503,7 +503,7 @@ def test_forge_task_reads_the_table_and_matches_each_tracked_file_as_the_closure
 def test_a_docs_only_change_runs_no_unit_workflow_unless_a_unit_reads_the_doc() -> None:
     for path in ("docs/bootstrap.md", "docs/rex.md", "README.md", "AGENTS.md", "CONTRIBUTING.md"):
         assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == [], path
-    for path in ("docs/mux.md", "docs/orchestration.md", "docs/orchestration-coordination.md"):
+    for path in ("docs/mux.md", "docs/orchestration.md"):
         assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == ["mux"], path
 
 
@@ -518,7 +518,7 @@ def test_the_docs_a_unit_reads_are_in_its_closure(name: str) -> None:
 
 
 def test_the_doc_read_finder_sees_the_mux_suites_reads() -> None:
-    assert doc_reads(UNITS["mux"]) >= {"docs/mux.md", "docs/orchestration.md", "docs/orchestration-coordination.md"}
+    assert doc_reads(UNITS["mux"]) >= {"docs/mux.md", "docs/orchestration.md"}
     assert {name for name, unit in UNITS.items() if doc_reads(unit)} == {"mux"}
 
 

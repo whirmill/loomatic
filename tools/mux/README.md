@@ -1,8 +1,8 @@
 # tools/mux
 
 The orchestration tools on Rex and Herdr (workspace member `loomatic-mux`, standard library only). How they behave:
-[mux](../../docs/mux.md), [orchestration](../../docs/orchestration.md), [lane commands](../../docs/orchestration-coordination.md),
-[routing](../../docs/orchestration-routing.md), [notify](../../docs/notify.md).
+[orchestration](../../docs/orchestration.md) (lanes, routing, settings), [mux](../../docs/mux.md) (the multiplexer tools),
+[notify](../../docs/notify.md).
 
 | Command | Source | Installed as (component) |
 |---|---|---|

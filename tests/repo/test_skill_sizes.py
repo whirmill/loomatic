@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # each skill's marker tests; past the limit, move mechanics into a script's
 # help or a references/ file before raising it.
 LIMIT = 10 * 1024
+# The orchestration skill's own, tighter bound: the procedure only, the rules in docs/orchestration.md.
+ORCHESTRATION_LIMIT = 8 * 1024
 SKILLS = ("skills/*/SKILL.md", ".agents/skills/*/SKILL.md")
 # Every session of a harness loads the frontmatter description of each skill it
 # installs. Budgets are UTF-8 bytes of the description values, 15%
@@ -98,6 +100,10 @@ class SkillSizeTests(unittest.TestCase):
         for skill in skills:
             with self.subTest(skill=str(skill.relative_to(ROOT))):
                 self.assertLess(len(skill.read_bytes()), LIMIT)
+
+    def test_the_orchestration_skill_stays_under_8_kib(self) -> None:
+        # Every coordinator loads it whole; the mechanics live in docs/orchestration.md and `lane help` (#139).
+        self.assertLess(len((ROOT / "skills/orchestration/SKILL.md").read_bytes()), ORCHESTRATION_LIMIT)
 
     def test_each_harness_description_sum_is_under_its_budget(self) -> None:
         skills = installed_skills(ROOT, Path("/nonexistent-home"))
