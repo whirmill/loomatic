@@ -995,7 +995,8 @@ class HeavyLabelTests(unittest.TestCase):
         REX_BLOCK) and repository project, show them in `lane-heavy status`, and preserve Rex OSC 7501 queued notices."""
         _, wt_holder = self.make_repo_and_worktree("merlin-repo", "wt-r1")
         _, wt_waiter = self.make_repo_and_worktree("kestrel-repo", "wt-r2")
-        (self.state_home / "lane" / "rex-waiter.lane").write_text(
+        (self.state_home / "lane" / "rex-waiter/.meta").mkdir(parents=True)
+        (self.state_home / "lane" / "rex-waiter/.meta/lane.json").write_text(
             json.dumps({"lane": "rex-waiter", "backend": "rex", "pane_id": "block:01-waiter"})
         )
 

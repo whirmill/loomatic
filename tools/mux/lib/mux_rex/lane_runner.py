@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import signal
 import sys
 import time
@@ -42,6 +41,12 @@ def state_dir() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "lane"
 
 
+def lane_file(name: str, file: str) -> Path:
+    """The lane's file in its lane directory's metadata directory, as mux_shared.lane_file places it (LANE_FILES:
+    "lane.json" the start record, "log" the lane log)."""
+    return state_dir() / name / ".meta" / file
+
+
 def start_ready_s() -> float:
     """START_READY_S, or the test kit's override: the seam of mux_shared.constant ("mux_rex.lane_runner.START_READY_S"
     in LOOMATIC_TEST_CONSTANTS while its marker, LOOMATIC_TEST_HOME, is set), read by hand like state_dir."""
@@ -52,7 +57,7 @@ def start_ready_s() -> float:
 
 
 def record_path(name: str) -> Path:
-    return state_dir() / (re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ".lane")
+    return lane_file(name, "lane.json")
 
 
 def own_record(name: str, generation: str, block: str | None) -> bool:
@@ -70,7 +75,8 @@ def own_record(name: str, generation: str, block: str | None) -> bool:
 
 def log(name: str, message: str) -> None:
     try:
-        path = state_dir() / (re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ".log")
+        path = lane_file(name, "log")
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
             handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
     except OSError:

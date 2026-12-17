@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""lane status (with the caller's own pane), history, read and checkpoint."""
+"""lane status (with the caller's own pane), the usage log's jq recipe, read and checkpoint."""
 from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -14,12 +16,23 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from gate_python import system_path
 from loomatic_testkit.constants import constants
-from test_lane_core import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, TOOL, no_auto_prune, usage_rows  # noqa: E402
+
+RECIPE_DOC = ROOT / "docs/orchestration-coordination.md"
+
+
+def usage_recipe() -> str:
+    """The usage-log jq recipe (#234 C1): RECIPE_DOC's one `sh` block defining lane_timeline and lane_starts."""
+    blocks = re.findall(r"^```sh\n(.*?)^```$", RECIPE_DOC.read_text(encoding="utf-8"), re.M | re.S)
+    found = [block for block in blocks if "lane_timeline() {" in block and "lane_starts() {" in block]
+    assert len(found) == 1, f"{len(found)} sh blocks of {RECIPE_DOC.name} define lane_timeline and lane_starts"
+    return found[0]
 
 
 class LifecycleStatusTests(LifecycleTestCase):
-    """status, history, read, checkpoint."""
+    """status, the usage log's jq recipe, read, checkpoint."""
 
     def test_status_names_your_own_pane_by_session_not_the_inherited_pane_id(self) -> None:
         """#234: `status` names the caller's own pane (the retired `whoami`'s): its agent session's pane, never the
@@ -40,6 +53,46 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertEqual(lost.returncode, 0, lost.stderr)
         self.assertTrue(lost.stdout.startswith("own pane: unknown (cannot find your own Herdr pane"), lost.stdout)
         self.assertIn("Pass --workspace", lost.stdout.splitlines()[0])
+
+    def test_a_flat_record_from_the_previous_layout_is_named_not_read(self) -> None:
+        """#234 (13d): a lane's start record is in its lane directory (<lane>/.meta/lane.json); a flat <lane>.lane or
+        <lane>.forward the previous layout left is never read as a lane: `status` lists no row for it and names the
+        file with what to do, and `start` refuses its name (the lane it names may still run) before opening a tab."""
+        lanes = self.base / "xdg/lane"
+        lanes.mkdir(parents=True)
+        (lanes / "lane-old.lane").write_text(json.dumps({
+            "pane_id": "w1:p5", "coordinator": "w1:p1", "kind": "claude", "cwd": str(self.cwd), "backend": "herdr",
+            "generation": "0" * 16, "started": 1.0}))
+        (lanes / "lane-far.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p6", "target": "box2"}))
+        as_json = self.run_tool("status", "--all", "--json")
+        self.assertEqual(as_json.returncode, 0, as_json.stderr)
+        self.assertEqual(json.loads(as_json.stdout), [])
+        self.assertIn("warning: lane-far.forward, lane-old.lane in ", as_json.stderr)
+        self.assertIn("never read by this version: close that lane with the previous version, or remove the file",
+                      as_json.stderr)
+        shown = self.run_tool("status", "--all")
+        self.assertIn("lane-old.lane", shown.stdout)
+        self.assertNotIn("lane-old  w1:p5", shown.stdout)
+        refused = self.run_tool("start", "lane-old", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("lane-old: lane-old.lane in ", refused.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        # Refused first, before its workspace, cwd, billing or login is checked: no other error names it.
+        for name, flat in (("lane-old", "lane-old.lane"), ("lane-far", "lane-far.forward")):
+            with self.subTest(name=name):
+                early = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.base / "absent"),
+                                      "--workspace", "no-such-workspace")
+                self.assertEqual(early.returncode, 1, early.stdout + early.stderr)
+                self.assertEqual(early.stderr.strip().splitlines()[-1:], [
+                    f"lane start: {name}: {flat} in {lanes}: a lane record of the previous layout (before one directory "
+                    "per lane), never read by this version: close that lane with the previous version, or remove "
+                    "the file"], early.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        started = self.run_tool("start", "lane-new", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertTrue((lanes / "lane-new/.meta/lane.json").is_file())
+        self.assertFalse((lanes / "lane-new.lane").exists())
+        self.assertEqual(json.loads((lanes / "lane-old.lane").read_text())["pane_id"], "w1:p5")  # never touched
 
     def test_an_unknown_own_pane_explains_the_recovery(self) -> None:
         result = self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd),
@@ -69,7 +122,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.run_tool("start", "lane-o", "--kind", "codex", "--cwd", str(self.cwd), "--workspace", "w2",
                       CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
         self.run_tool("start", "lane-g", "--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--cwd", str(self.cwd))
-        self.run_tool("wait", "lane-s", "--until-file", str(self.result_file("RESULT: done\n")))
+        self.name_result("lane-s", self.result_file("RESULT: done\n"))
+        self.run_tool("wait", "lane-s")
         state = json.loads(self.state.read_text())
         state["panes"] = [p for p in state["panes"] if p.get("agent") != "lane-g"]
         self.state.write_text(json.dumps(state))
@@ -83,10 +137,11 @@ class LifecycleStatusTests(LifecycleTestCase):
         everything = self.run_tool("status", "--all").stdout
         self.assertIn("lane-o  w1:p3  codex  idle  wait none", everything)
         self.assertIn(f"result: {self.cwd / 'result.md'}: RESULT: done", everything)
-        # A new send makes the old line stale for the next task.
-        self.run_tool("send", "lane-s", "task 2", "--timeout-min", "0.01")
+        # The next task's own result file (#234 B9: no longer the old file's line marked as from before the send).
+        self.run_tool("send", "lane-s", "task 2", "--new-result", "--timeout-min", "0.01")
         rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
-        self.assertEqual(rows["lane-s"]["result"], "RESULT: done (from before the last send)")
+        self.assertEqual(rows["lane-s"]["result"], "missing")
+        self.assertNotEqual(rows["lane-s"]["result_file"], str(self.cwd / "result.md"))
 
     def test_status_shows_the_lane_heavy_slot_a_lane_holds(self) -> None:
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
@@ -116,14 +171,15 @@ class LifecycleStatusTests(LifecycleTestCase):
             self.assertEqual(self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.cwd), "--force")
                              .returncode, 0)
         result = self.result_file("findings\n")
-        self.run_tool("send", "lane-i", "go", "--until-file", str(result), "--timeout-min", "0.01")
+        self.name_result("lane-i", result)
+        self.run_tool("send", "lane-i", "go", "--timeout-min", "0.01")
         self.set_status("lane-b", "blocked")
         self.set_status("lane-w", "working")
         self.set_status("lane-a", "working")
         # lane-a has an armed wait: a live process that is a lane wait on it.
         armed = subprocess.Popen(["sh", "-c", "sleep 30; :", "lane", "wait", "lane-a"])
         try:
-            pid = self.base / "xdg/lane/lane-a.pid"
+            pid = self.base / "xdg/lane/lane-a/.meta/pid"
             pid.write_text(json.dumps({"pid": armed.pid, "lane": "lane-a"}))
             rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
             self.assertEqual(rows["lane-b"]["marks"], ["WAITING FOR INPUT", "NO WAIT ARMED"])
@@ -131,7 +187,8 @@ class LifecycleStatusTests(LifecycleTestCase):
             self.assertEqual(rows["lane-w"]["marks"], ["NO WAIT ARMED"])
             self.assertIn("never `... &`", rows["lane-w"]["warnings"][0])
             self.assertEqual(rows["lane-i"]["marks"], ["IDLE, NO RESULT"])
-            self.assertIn(f"re-arm with lane wait lane-i --until-file {result}", rows["lane-i"]["warnings"][0])
+            self.assertIn("re-arm with lane wait lane-i", rows["lane-i"]["warnings"][0])
+            self.assertNotIn("--until-file", rows["lane-i"]["warnings"][0])
             self.assertEqual((rows["lane-a"]["marks"], rows["lane-a"]["warnings"], rows["lane-a"]["wait_armed"]),
                              ([], [], True))
             self.assertEqual(rows["lane-q"]["marks"], [])  # idle and never sent to: nothing to flag
@@ -149,80 +206,127 @@ class LifecycleStatusTests(LifecycleTestCase):
             armed.wait()
 
     def test_status_flags_only_what_the_coordinator_was_not_told(self) -> None:
-        """A result a wait delivered is no "result unread" once that wait is gone."""
+        """A result a wait delivered is no "result unread" once that wait is gone (#234 B5: delivered is read, no
+        RESULT UNACKED or told line; the record's `delivered` and the caller's cursor say it)."""
         self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(self.cwd), "--force")
-        result = self.result_file("RESULT: done\n")
-        told = self.run_tool("wait", "lane-t", "--until-file", str(result))
+        result = self.result_file("")
+        # Given a task first: its assignment record keeps what was delivered (a lane never sent to has none).
+        self.name_result("lane-t", result)
+        self.assertEqual(self.run_tool("send", "lane-t", "go", "--no-wait").returncode, 0)
+        time.sleep(0.01)
+        result.write_text("RESULT: done\n")
+        told = self.run_tool("wait", "lane-t")
         self.assertIn("ends with 'RESULT: done'", told.stdout)
         [row] = json.loads(self.run_tool("status", "--json").stdout)
-        # Told, not yet acknowledged: flagged until `result` acknowledges it.
-        self.assertEqual((row["marks"], row["owed"], row["told"]["kind"], row["told"]["via"]),
-                         (["RESULT UNACKED"], [], "result", "wait"))
-        self.assertIsInstance(row["told"]["pid"], int)
+        self.assertEqual((row["marks"], row["owed"]), ([], []))
+        self.assertNotIn("told", row)
         text = self.run_tool("status").stdout
-        self.assertIn("  [RESULT UNACKED]", text)
-        self.assertRegex(text, r"  told: result \d+ s ago via wait pid \d+ \(event #\d+, lane history lane-t\)")
+        self.assertNotIn("UNACKED", text)
         self.assertNotIn("not told yet", text)
         self.assertEqual(self.run_tool("result", "lane-t").returncode, 0)
         [row] = json.loads(self.run_tool("status", "--json").stdout)
-        self.assertEqual((row["marks"], row["owed"], row["told"]["kind"], row["told"]["via"]), ([], [], "read", "result"))
+        self.assertEqual((row["marks"], row["owed"]), ([], []))
         # Rewritten since it was told: news again.
         result.write_text("more\nRESULT: done\n")
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertEqual((row["marks"], row["owed"]), (["result unread (no wait armed)"], ["result"]))
         self.assertIn("  not told yet: result (no wait armed)", self.run_tool("status").stdout)
-        # A once-per-send outcome already told is not owed again; one never told is.
-        sent = self.base / "xdg/lane/lane-t.sent"
-        result.unlink()
-        self.run_tool("send", "lane-t", "go", "--no-wait")
-        record = self.record("lane-t")
-        record.pop("result_file")
-        (self.base / "xdg/lane/lane-t.lane").write_text(json.dumps(record))
+        # A once-per-send outcome already told is not owed again; one never told is. A lane given a task with no
+        # result file (its assignment names none: an addendum to lane-t would keep lane-t's).
+        self.run_tool("close", "lane-t")
+        self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        record = self.record("lane-u")
+        record.pop("result_file", None)
+        (self.base / "xdg/lane/lane-u/.meta/lane.json").write_text(json.dumps(record))
+        self.run_tool("send", "lane-u", "go", "--no-wait")
         [row] = json.loads(self.run_tool("status", "--json").stdout)
-        self.assertEqual((row["situation"], row["owed"], row["told"]), ("settled", ["settled"], None))
-        sent.write_text(json.dumps({**json.loads(sent.read_text()), "reported": ["settled"]}))
+        self.assertEqual((row["situation"], row["owed"]), ("settled", ["settled"]))
+        # Told to this caller (w9:p9): its cursor of the send holds it (#234 B5: was the send marker's `reported`).
+        meta = self.base / "xdg/lane/lane-u/.meta"
+        held = json.loads((meta / "assignment.json").read_text())
+        (meta / "cursor-w9:p9").write_text(json.dumps({"caller": "w9:p9", "send_id": held["send_id"],
+                                                       "sent": held["sent"], "reported": ["settled"]}))
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertEqual((row["situation"], row["owed"]), ("settled", []))
 
-    def test_history_prints_what_the_coordinator_was_told(self) -> None:
+    def recipe(self, script: str, drop: str | None = None) -> subprocess.CompletedProcess[str]:
+        """`script` after docs/orchestration-coordination.md's usage-log jq recipe (its `sh` block; without its lines
+        holding `drop`), run by `sh` in this test's environment: its state directory, jq on PATH."""
+        jq = shutil.which("jq")
+        self.assertIsNotNone(jq, "the usage-log recipe needs jq on PATH")
+        recipe = "\n".join(line for line in usage_recipe().splitlines() if drop is None or drop not in line)
+        env = {**self.env, "PATH": system_path(Path(jq).parent), "LC_ALL": "C"}
+        return subprocess.run(["sh", "-c", f"{recipe}\n{script}"], env=env, capture_output=True, text=True,
+                              check=False, timeout=60)
+
+    def test_the_documented_jq_recipe_shows_a_lanes_timeline_and_a_days_starts(self) -> None:
+        """#234 C1: `lane history` retired; the usage log's rows about a lane (start, send, wait armed, delivered
+        outcome, close: never a body) are read by the documented jq recipe, here on the log these commands wrote:
+        a lane's timeline since its last start (every lane of that name without the rindex line), the rotation
+        first and a line that is not JSON skipped, and a day's starts (today by default; `forced` for a start over the
+        cap; a start row without a string time skipped). The log alone, before its first rotation, is no error."""
+        lanes = self.base / "xdg/lane"
         self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
-        result = self.result_file("secret body line\nRESULT: done\n")
-        self.run_tool("send", "lane-y", "the prompt body", "--no-wait", "--until-file", str(result))
+        sent = self.run_tool("send", "lane-y", "the prompt body", "--no-wait", "--new-result")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        result = Path(json.loads((lanes / "lane-y/.meta/assignment.json").read_text())["result_path"])
         time.sleep(0.01)
-        result.write_text("secret body, rewritten\nRESULT: done\n")  # the lane's new result
-        self.run_tool("wait", "lane-y", "--until-file", str(result), "--timeout-min", "0.5")
-        shown = self.run_tool("history", "lane-y")
-        self.assertEqual(shown.returncode, 0, shown.stderr)
-        rows = shown.stdout.splitlines()
-        self.assertEqual([row.split("  ")[2] for row in rows], ["start", "send", "armed", "result"])
-        self.assertRegex(rows[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  #1  start  pane w1:p2 claude in ")
-        self.assertRegex(rows[3], r"  #4  result  via wait \d+  'RESULT: done' \(lane idle\)  \(send #2, by w9:p9\)$")
-        self.assertIn("(it already ended with a RESULT: line)", rows[1])
+        result.write_text("secret body line\nRESULT: done\n")  # the lane's result
+        waited = self.run_tool("wait", "lane-y", "--timeout-min", "0.5")
+        self.assertIn("RESULT: done", waited.stdout, waited.stdout + waited.stderr)
+        sha = hashlib.sha256(result.read_bytes()).hexdigest()
+        rows = usage_rows(lanes, "lane-y")
+        self.assertEqual([row["ev"] for row in rows], ["start", "send", "arm", "deliver"])  # arm: the wait
+        self.assertEqual((rows[0]["kind"], rows[0]["backend"], rows[0]["caller"]), ("claude", "herdr", "w1:p1"))
+        self.assertEqual((rows[1]["caller"], rows[1]["armed"]), ("w9:p9", False))
+        self.assertEqual((rows[3]["outcome"], rows[3].get("result_sha256"), rows[3]["caller"]), ("result", sha, "w9:p9"))
         for text in ("secret body", "the prompt body"):
-            self.assertNotIn(text, shown.stdout)
-            self.assertNotIn(text, (self.base / "xdg/lane/lane-y.events").read_text())
-        raw = json.loads(self.run_tool("history", "lane-y", "--json", "--lines", "1").stdout)
-        self.assertEqual([(row["ev"], row["seq"]) for row in raw], [("result", 4)])
-        self.assertEqual(raw[0]["sha256"], hashlib.sha256(result.read_bytes()).hexdigest())
-        self.assertIn("[... 3 earlier events; --lines N shows more]", self.run_tool("history", "lane-y", "--lines", "1").stdout)
-        # A second lane of that name: its own history, the first one's with --all.
+            self.assertNotIn(text, (lanes / "events.jsonl").read_text())
+        timeline = self.recipe("lane_timeline lane-y")
+        self.assertEqual(timeline.returncode, 0, timeline.stderr)
+        shown = [line.split("\t") for line in timeline.stdout.splitlines()]
+        self.assertEqual([(when, ev) for when, ev, _ in shown], [(row["ts"], row["ev"]) for row in rows])
+        self.assertLessEqual({"kind=claude", "backend=herdr", "caller=w1:p1"}, set(shown[0][2].split(" ")))
+        self.assertLessEqual({"outcome=result", f"result_sha256={sha}", "caller=w9:p9"}, set(shown[3][2].split(" ")))
+        self.assertNotIn("machine=", timeline.stdout)
+        # No rotation yet (no events.jsonl.1): the recipe's reader still succeeds.
+        self.assertFalse((lanes / "events.jsonl.1").exists())
+        self.assertEqual(self.recipe("usage_log > /dev/null && echo read").stdout, "read\n")
+        # The log rotated (events.jsonl.1), a line that is not JSON, start rows without a string time, a second lane
+        # of that name and another lane, started over the cap (lane-y live, a budget of 1) with --force.
         self.run_tool("close", "lane-y")
+        (lanes / "events.jsonl").rename(lanes / "events.jsonl.1")
+        with (lanes / "events.jsonl.1").open("a") as log:
+            log.write('not json\n{"ev": "start"}\n{"ev": "start", "ts": 5, "target": {"x": 1}}\n')
         self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
-        self.assertEqual([row.split("  ")[2] for row in self.run_tool("history", "lane-y").stdout.splitlines()], ["start"])
-        earlier = self.run_tool("history", "lane-y", "--all").stdout.splitlines()
-        self.assertEqual([row.split("  ")[2] for row in earlier],
-                         ["start", "send", "armed", "result", "ack", "close", "start"])  # close acknowledged it
-        self.assertRegex(earlier[4], r"  #5  ack  via close \d+  'RESULT: done' \(told in event #4\)  \(send #2, by w9:p9\)$")
-        self.assertEqual(self.run_tool("history", "lane-y", "--lines", "0").returncode, 2)
-        none = self.run_tool("history", "lane-none")
-        self.assertIn("lane-none: no events recorded here", none.stdout)
-        self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
-        # Inside a lane started from another machine (forwarded here), the history is on its coordinator's machine.
-        (self.base / "xdg/lane/lane-m.lane").write_text(json.dumps({"pane_id": "w1:p1",
-                                                                          "coordinator_machine": "box3"}))
-        inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
-        self.assertEqual(inside.returncode, 0, inside.stderr)
-        self.assertIn("lane-m: its history is on its coordinator's machine (box3)", inside.stdout)
+        over = self.run_tool("start", "lane-z", "--kind", "codex", "--cwd", str(self.cwd), "--share-cwd", "--force",
+                             FAKE_BUDGET="1")
+        self.assertIn("at the cap, started with --force", over.stdout, over.stdout + over.stderr)
+        rows = usage_rows(lanes, "lane-y")
+        self.assertEqual([row["ev"] for row in rows], ["start"])  # the earlier ones are in events.jsonl.1 now
+        timeline = self.recipe("lane_timeline lane-y")
+        self.assertEqual([line.split("\t")[:2] for line in timeline.stdout.splitlines()], [[rows[0]["ts"], "start"]])
+        whole = self.recipe("lane_timeline lane-y", drop="rindex")
+        self.assertEqual([line.split("\t")[1] for line in whole.stdout.splitlines()],
+                         ["start", "send", "arm", "deliver", "close", "start"], whole.stderr)
+        # A day's starts: the three, with harness, backend, caller and `forced` as their rows say (each day they fall
+        # on, should the test cross a UTC midnight); none on another day.
+        rotated = [json.loads(line) for line in (lanes / "events.jsonl.1").read_text().splitlines()[:-3]]
+        starts = [row for row in [*rotated, *usage_rows(lanes)] if row["ev"] == "start"]
+        self.assertEqual([(row["target"], bool(row.get("forced"))) for row in starts],
+                         [("lane-y", False), ("lane-y", False), ("lane-z", True)])
+        listed: list[str] = []
+        for day in sorted({row["ts"][:10] for row in starts}):
+            done = self.recipe(f"lane_starts {day}")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            listed += done.stdout.splitlines()
+        self.assertEqual(listed, ["\t".join((row["ts"], row["target"], row["kind"], row["backend"], row["caller"],
+                                             "forced" if row.get("forced") else "")) for row in starts])
+        self.assertEqual([line.split("\t")[-1] for line in listed], ["", "", "forced"])
+        none = self.recipe("lane_starts 1999-01-01")
+        self.assertEqual((none.returncode, none.stdout), (0, ""), none.stderr)
+        self.assertEqual(self.recipe('[ "$(lane_starts)" = "$(lane_starts "$(date -u +%F)")" ] && echo same').stdout,
+                         "same\n")
 
     def test_read_prints_the_lanes_recent_screen(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), "--force")
@@ -239,7 +343,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         lane_env = {"CLAUDE_CODE_SESSION_ID": "lane-session", "HERDR_PANE_ID": pane}
         result = self.run_tool("checkpoint", "night lanes may be released", **lane_env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        log = self.base / "xdg/lane/lane-c.checkpoints"
+        log = self.base / "xdg/lane/lane-c/.meta/checkpoints"
         self.assertIn(f"checkpoint recorded for lane lane-c in {log}", result.stdout)
         self.assertIn("Keep working.", result.stdout)
         entry = json.loads(log.read_text().splitlines()[-1])
@@ -247,7 +351,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIn("herdr notification show Lane lane-c: checkpoint --body night lanes may be released",
                       self.calls_of("notification"))
         # On a lane's machine the start record lives with the coordinator: the agent name suffices.
-        (self.base / "xdg/lane/lane-c.lane").unlink()
+        (self.base / "xdg/lane/lane-c/.meta/lane.json").unlink()
         text = self.base / "decision.md"
         text.write_text("pick a db:\npostgres or sqlite\n")
         remote = self.run_tool("checkpoint", "--file", str(text), **lane_env)
@@ -262,7 +366,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         pane = state["panes"][-1]["pane_id"]
         result = self.run_tool("checkpoint", "x", CLAUDE_CODE_SESSION_ID="lane-session", HERDR_PANE_ID=pane)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.base / "xdg/lane/lane-r.checkpoints").exists())
+        self.assertTrue((self.base / "xdg/lane/lane-r/.meta/checkpoints").exists())
 
     def test_checkpoint_outside_a_lane_explains_and_fails(self) -> None:
         coordinator = self.run_tool("checkpoint", "x")  # the coordinator's own pane: no agent name, no record
@@ -276,18 +380,53 @@ class LifecycleStatusTests(LifecycleTestCase):
         for args in ((), ("x", "--file", "y"), ("  ",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool("checkpoint", *args).returncode, 2)
-        self.assertFalse((self.base / "xdg/lane").exists() and
-                         list((self.base / "xdg/lane").glob("*.checkpoints")))
+        # No checkpoints file anywhere: a lane's (<lane>/.meta/checkpoints, #234) nor a flat one.
+        self.assertEqual(list((self.base / "xdg/lane").rglob("*checkpoints*")), [])
         self.assertEqual(self.calls_of("notification"), [])
 
-    def test_send_without_until_file_waits_on_the_recorded_result_file(self) -> None:
+    def test_status_after_an_addendum_judges_the_lane_not_the_result_before_it(self) -> None:
+        """#234 B9 review (blocking 1): after an addendum over a delivered `RESULT: BLOCKED`, the file unchanged, `lane
+        status` takes that line for no result of the addendum (the record's `at_send`): an idle lane is "IDLE, NO
+        RESULT", a blocked one is blocked, nothing is owed as a result; the lane's rewrite is news again."""
+        self.run_tool("start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        result = self.name_result("lane-z", self.result_file("RESULT: BLOCKED which port?\n"))
+        told = self.run_tool("wait", "lane-z", "--timeout-min", "0.05")
+        self.assertIn("ends with 'RESULT: BLOCKED which port?'", told.stdout, told.stdout + told.stderr)
+        self.assertEqual(self.run_tool("send", "lane-z", "use 8080", "--no-wait").returncode, 0)
+        self.set_status("lane-z", "idle")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertNotEqual(row["situation"], "result", row)
+        self.assertIn("IDLE, NO RESULT", row["marks"], row)
+        self.assertNotIn("result", row["owed"], row)
+        self.assertEqual(row["result"], "RESULT: BLOCKED which port? (from before the last send)", row)
+        self.set_status("lane-z", "blocked")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["marks"][:1]), ("blocked", ["WAITING FOR INPUT"]), row)
+        self.set_status("lane-z", "idle")
+        result.write_text("port 8080 set\nRESULT: done\n")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["owed"], row["result"]), ("result", ["result"], "RESULT: done"), row)
+
+    def test_send_waits_on_the_current_assignment_path(self) -> None:
+        """Re-pinned from the recorded --until-file default (#234 B9): a plain send (an addendum) waits on the result
+        file its lane's assignment record names, never on a start record's `result_file` an older engine kept; the
+        line a wait gave this caller before does not count again, and idle alone does not end it."""
         self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd))
+        older = self.base / "older-result.md"
+        older.write_text("RESULT: done\n")
+        start = self.base / "xdg/lane/lane-s/.meta/lane.json"
+        start.write_text(json.dumps({**json.loads(start.read_text()), "result_file": str(older)}))
         result = self.result_file("RESULT: BLOCKED which port?\n")
-        self.run_tool("wait", "lane-s", "--until-file", str(result))
-        out = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02").stdout
-        self.assertIn(f"Waits on the recorded result file {result} (--until-file default).", out)
-        self.assertIn("timed out", out)  # the old BLOCKED line does not count, and idle alone does not end it
-        self.assertIn(f"re-arm with lane wait lane-s --until-file {result}", out)
+        self.name_result("lane-s", result)
+        told = self.run_tool("wait", "lane-s", "--timeout-min", "0.05")
+        self.assertIn(f"{result} ends with 'RESULT: BLOCKED which port?'", told.stdout, told.stdout + told.stderr)
+        sent = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.assertIn("timed out", sent.stdout)  # the old BLOCKED line does not count, and idle alone does not end it
+        self.assertIn("re-arm with lane wait lane-s or report", sent.stdout)
+        self.assertNotIn(str(older), sent.stdout + sent.stderr)
+        record = json.loads((self.base / "xdg/lane/lane-s/.meta/assignment.json").read_text())
+        self.assertEqual(record["result_path"], str(result))
 
 
 NO_AUTO_PRUNE = no_auto_prune()

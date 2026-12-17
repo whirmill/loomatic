@@ -160,7 +160,7 @@ hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
 removed by hand: [cleanup.md](cleanup.md); [lane authority](orchestration.md#lane-authority)). It adds a
 SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
-Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the
+Herdr's integration reads too) to `<state dir>/<lane>/.meta/session` (0600), the
 lane's session, which Codex writes to no Rex resume record; outside
 a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root
@@ -258,7 +258,7 @@ anything. Cleanup is an explicit operator action after review and backup.
 
 Codex runs tool commands in zsh with bash-like word splitting and no `nomatch`
 errors, and its `setopt` snapshot keeps them for tool calls. How and where this
-applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-terminal-notes).
+applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-shell).
 
 ## Verification
 

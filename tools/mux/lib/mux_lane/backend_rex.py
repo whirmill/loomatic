@@ -85,6 +85,10 @@ SUBMIT_S = mux_shared.constant("mux_lane.backend_rex.SUBMIT_S", SUBMIT_MS / 1000
 READY_S = TRUST_READY_MS / 1000  # readiness, like `herdr agent start --timeout 90000`
 # A submission check that hears nothing on the stream looks this often (the harness may report nothing new).
 SUBMIT_BACKSTOP_S = 5.0
+# The report time of each block's last look (look_time): set only when that look answered from the block's status
+# report, dropped when it answered otherwise (its screen, a dialog, a harness error line, unknown, an error), so a
+# state read off the screen never borrows an older report's time. LOOKED (the stream's dedup) never moves back.
+LOOK_TIMES: dict[str, float] = {}
 # A state wait that hears nothing on the stream looks this often (a transition the stream never carried).
 LOOK_BACKSTOP_S = FILE_BACKSTOP_S
 # A state wait without an event stream (rex events unavailable) looks this often.
@@ -386,12 +390,16 @@ class RexBackend(RexProvider):
         block, record = self.block_of(lane, record)
         if not block:
             return None, None, "agent_not_found", None
+        LOOK_TIMES.pop(block, None)  # until this look answers from a report
         try:
             if found is UNREAD:
                 found = self.status(block)
             if found:
                 state, note = mapped(cast(dict, found))
                 if state:
+                    stamp = parse_stamp(cast(dict, found).get("updated_at"))
+                    if stamp is not None:
+                        LOOK_TIMES[block] = stamp.timestamp()
                     return block, state, None, note
             if self.harness_gone(block):
                 return None, None, "agent_not_found", None
@@ -406,6 +414,11 @@ class RexBackend(RexProvider):
             # report reads (mapped), so a wait judges it FAILED and a close takes it as settled (#221).
             return block, "idle", None, failure
         return block, "unknown", None, None
+
+    def look_time(self, pane: str) -> float | None:
+        """The `updated_at` of the root report the block's last look answered from, as a Unix epoch; None when that
+        look answered otherwise (a harness error line on its screen is now, never a report from before the send)."""
+        return LOOK_TIMES.get(pane)
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         return False  # the block ID is the identity: nothing to give back

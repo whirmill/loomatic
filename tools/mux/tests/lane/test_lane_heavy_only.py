@@ -63,7 +63,6 @@ def clean_env(home: Path, *bin_dirs: Path, **extra: str) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "LANE_AUTO_PRUNE": "0",
         **extra,
     }
 

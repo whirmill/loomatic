@@ -62,7 +62,8 @@ class Hook:
         self.log = base / "calls.log"
         self.lanes = base / "state/lane"
         self.lanes.mkdir(parents=True)
-        (self.lanes / "fix-auth.lane").write_text(json.dumps({"pane_id": "w1:p4", "kind": "codex"}))
+        (self.lanes / "fix-auth/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "fix-auth/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p4", "kind": "codex"}))
         self.agents = base / "agents"
         self.agents.mkdir()
         self.services = base / "state/herdr-service"
@@ -88,6 +89,33 @@ class Hook:
 @pytest.fixture
 def hook(tmp_path: Path) -> Hook:
     return Hook(tmp_path)
+
+
+SERVER, INSTANCE = "/run/herdr/fake.sock", "4242@1700000000"  # the pane identity a lane start recorded
+
+
+def assign(hook: Hook, lane: str, result: Path, **start: object) -> Path:
+    """A started lane in pane `start["pane_id"]` with its pane identity recorded (as `lane start` does), and the
+    assignment record `lane send` wrote for it (mux_lane.assignments' layout: <state>/lane/<lane>/.meta/
+    assignment.json, keyed to that identity), sent a minute ago with `result` its result path. The record's path."""
+    (hook.lanes / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+    (hook.lanes / f"{lane}/.meta/lane.json").write_text(json.dumps({**start, "server": SERVER, "instance": INSTANCE}))
+    sent = time.time() - 60
+    record = hook.lanes / lane / ".meta/assignment.json"
+    record.write_text(json.dumps({
+        "v": 1, "target": lane, "provider": "herdr", "server": SERVER, "pane": start["pane_id"], "instance": INSTANCE,
+        "send_id": "20261217T120000-0123456789ab", "result_path": str(result), "sent": sent, "submitted": "shown",
+        "checkpoints": None, "announced": None, "delivered": None, "failure": None, "updated": sent}))
+    return record
+
+
+def told(record: Path, delivered: Path | None = None) -> tuple[str | None, str | None]:
+    """The record's (announced, delivered) digests; `delivered`: first a wait delivers the result in that file."""
+    data = json.loads(record.read_text())
+    if delivered is not None:
+        data["delivered"] = hashlib.sha256(delivered.read_bytes()).hexdigest()
+        record.write_text(json.dumps(data))
+    return data["announced"], data["delivered"]
 
 
 def test_the_plugin_keeps_its_id_events_launcher_and_one_installed_root() -> None:
@@ -131,8 +159,7 @@ def test_a_long_notice_reaches_herdr_uncut(hook: Hook) -> None:
     """Herdr shortens a notification body to 400 characters unless asked for the whole (HerdrProvider.notify); the
     lane guard's notices end with the command to type, so they reach Herdr whole, as the plugin's always did."""
     result = hook.base / f"{'long-result-file-name-' * 6}result.md"
-    (hook.lanes / "fix-auth.lane").write_text(json.dumps({"pane_id": "w1:p4", "result_file": str(result)}))
-    (hook.lanes / "fix-auth.sent").write_text(json.dumps({"time": time.time() - 60}))
+    assign(hook, "fix-auth", result, pane_id="w1:p4", result_file=str(result))  # sent a minute ago (#234 B5: its record)
     result.write_text(f"findings\nRESULT: BLOCKED {'a reason that goes on ' * 10}\n")
     [shown] = hook.fire("w1:p4", "idle")
     body = shown.split(" --body ", 1)[1].removesuffix(" --sound request")
@@ -142,25 +169,25 @@ def test_a_long_notice_reaches_herdr_uncut(hook: Hook) -> None:
 
 
 def test_a_gone_coordinator_pane_is_told_once_for_both_events(hook: Hook) -> None:
-    (hook.lanes / "fix-auth.lane").write_text(json.dumps({"pane_id": "w1:p4", "coordinator": "w1:p1"}))
+    (hook.lanes / "fix-auth/.meta").mkdir(parents=True, exist_ok=True)
+    (hook.lanes / "fix-auth/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p4", "coordinator": "w1:p1"}))
     [shown] = hook.fire("w1:p1", kind="pane_exited")
     assert "Coordinator pane w1:p1 is gone with 1 open lane(s) --body Lanes it started: fix-auth." in shown
     assert hook.fire("w1:p1", kind="pane_closed") == []
 
 
 def test_a_result_a_wait_delivered_keeps_a_late_idle_event_silent(hook: Hook) -> None:
-    """Announced versus delivered (1), end to end: the user notice is `.announced`; `.seen` (a wait delivered it)
-    keeps a late idle event silent."""
+    """Announced versus delivered (1), end to end: the user notice is the assignment record's `announced`; its
+    `delivered` (a wait delivered it) keeps a late idle event silent."""
     result = hook.base / "result.md"
-    (hook.lanes / "fix-auth.lane").write_text(json.dumps({"pane_id": "w1:p4", "result_file": str(result)}))
-    (hook.lanes / "fix-auth.sent").write_text(json.dumps({"time": time.time() - 60}))
+    record = assign(hook, "fix-auth", result, pane_id="w1:p4", result_file=str(hook.base / "start-result.md"))
     result.write_text("findings\nRESULT: done\n")
     [shown] = hook.fire("w1:p4", "idle")
-    assert "Lane fix-auth has a result nobody is waiting for" in shown
-    assert (hook.lanes / "fix-auth.announced").read_text() == hashlib.sha256(result.read_bytes()).hexdigest()
-    assert not (hook.lanes / "fix-auth.seen").exists()
+    assert "Lane fix-auth has a result nobody is waiting for" in shown and f"--body {result} ends with" in shown
+    assert told(record) == (hashlib.sha256(result.read_bytes()).hexdigest(), None)
+    assert not [path for suffix in (".announced", ".seen") if (path := hook.lanes / f"fix-auth{suffix}").exists()]
     result.write_text("findings\nRESULT: done, delivered\n")
-    (hook.lanes / "fix-auth.seen").write_text(hashlib.sha256(result.read_bytes()).hexdigest())
+    told(record, delivered=result)
     assert hook.fire("w1:p4", "idle") == []
 
 
@@ -168,17 +195,16 @@ def test_a_result_told_only_to_the_user_is_still_unread_for_its_coordinator(hook
     """Announced versus delivered (2), end to end: after only the user notice, the coordinator's idle notice lists the
     result as unread until a wait delivers it."""
     result = hook.base / "result.md"
-    (hook.lanes / "fix-new.lane").write_text(json.dumps({"pane_id": "w1:p8", "coordinator": "w1:p1",
-                                                         "result_file": str(result)}))
-    (hook.lanes / "fix-new.sent").write_text(json.dumps({"time": time.time() - 60}))
+    record = assign(hook, "fix-new", result, pane_id="w1:p8", coordinator="w1:p1", result_file=str(result))
     for name, state in (("fix-new", "done"), ("w1:p1", "idle")):
         (hook.agents / name).write_text(state)
     result.write_text("RESULT: done\n")
     assert len(hook.fire("w1:p8", "done")) == 1
+    assert told(record) == (hashlib.sha256(result.read_bytes()).hexdigest(), None)  # announced only
     [shown] = hook.fire("w1:p1", "idle")
     assert "--body Lanes: fix-new (done, result unread)." in shown
     hook.fire("w1:p1", "working")
-    (hook.lanes / "fix-new.seen").write_text(hashlib.sha256(result.read_bytes()).hexdigest())
+    told(record, delivered=result)
     assert hook.fire("w1:p1", "idle") == []
 
 

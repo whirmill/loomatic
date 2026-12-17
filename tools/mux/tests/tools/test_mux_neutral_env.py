@@ -292,7 +292,6 @@ def clean_env(home: Path, *bin_dirs: Path, **extra: str) -> dict[str, str]:
         "PYTHONDONTWRITEBYTECODE": "1",
         "MUX_NOTICE_TTY": "none",
         "HERDR_SOCKET_PATH": str(home / "no-herdr.sock"),
-        "LANE_AUTO_PRUNE": "0",
         **extra,
     }
 

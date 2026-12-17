@@ -17,7 +17,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
 - **Unique names.** `start` refuses a name with a start record on the coordinator's machine (pick another, or `close`
   a finished lane) or a live agent of that name on the target server, and creates the record exclusively
   (`O_EXCL`); a failed start removes only what it created. A remote lane's name is unique on the coordinator's
-  machine too (its pointer, `<lane>.forward`, holds it) and on its own machine.
+  machine too (its pointer, `<lane>/.meta/forward.json`, holds it) and on its own machine.
 - **Lane marker.** Before the root starts, `start` types `export LOOMATIC_LANE=<name> LOOMATIC_LANE_GENERATION=<id>`
   into the lane's shell, on local and remote lanes (a Rex lane's runner gets them with its window); the hooks,
   `mux-job` and `mux-service` key on it ([lane authority](orchestration.md#lane-authority)).
@@ -35,8 +35,8 @@ below and prints the model line from its screen. Every root inside Herdr also na
   A wait follows a moved pane on `pane.moved`, `pane.exited` or `pane.closed` (the payload names the new ID as
   `data.pane.pane_id` and the old one as `data.previous_pane_id`).
 - **Pid files and state.** A wait stopped by a signal logs it and removes its pid file; a pid file counts only while
-  it names a lane wait on that lane. A normal close logs and removes the lane's checkpoints; `start` and `close`
-  remove files of released lanes untouched for `LANE_PRUNE_DAYS` (default 14), never a lane directory
+  it names a lane wait on that lane. A normal close logs and moves the lane's directory (its checkpoints too) to the
+  archive, then removes a bounded number of archives older than `LANE_PRUNE_DAYS` (default 14)
   ([lane directories](orchestration-machines.md#lane-directories-prune)).
 - **Full access.** Delegated roots start in full access, directly in their task worktree, so they never stop for a
   person: Claude `--permission-mode bypassPermissions` (bypass warning pre-accepted by the managed settings) plus
@@ -51,14 +51,14 @@ below and prints the model line from its screen. Every root inside Herdr also na
   no paid smoke prompts, login automation or fallback route beyond a role's declared chain
   ([routing](orchestration-routing.md)), and no trust automation beyond the rule below.
 
-`lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
+`lane close` closes only panes `start` recorded (`<lane>/.meta/lane.json`), never the tab; it refuses a working lane (`--wait`
 waits up to 10 min for it to stop), one whose state is `unknown` (no report and nothing read off its screen: it may still
 work; `--wait` waits for idle, done or blocked; a harness that reports nothing and whose screen ends on its own error
 line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `--force`, on Rex and Herdr). Its running
 `mux-job`s are no reason to refuse: the close lists those this lane started, each with its `mux-job stop` command, and
 leaves them running.
 `--force` closes a working or `unknown` lane too: closing its pane stops its harness, the release is a normal close's,
-its history event says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
+its usage-log close row says `forced`; with `--cascade` it applies to the lanes closed first, and with `--wait` it closes
 once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close leaves the lane's jobs to `mux-job` ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
@@ -67,8 +67,9 @@ agent session, else `HERDR_PANE_ID`; on Rex from `REX_BLOCK`; `own pane: unknown
 `--json` on stderr, stdout the rows' JSON alone; `lane whoami` until #234). It lists the caller's lanes (those whose
 recorded coordinator is the caller's pane) plus the orphans of its
 workspace, marked `orphaned (coordinator pane gone)` (`--all` lists every record, `--json`): pane, task branch
-(`branch:`), Herdr state, armed wait, the last line of the result file the last `--until-file` named, the last
-outcome told (`told:`) and what was not told yet (`not told yet:`) and the last logged event. It marks the lanes that
+(`branch:`), Herdr state, armed wait, the last line of its assignment's result file, the last
+what was not told to the caller yet (`not told yet:`, from the assignment record and the caller's cursor) and the last
+logged event. It marks the lanes that
 need the coordinator, local and remote alike, with a `warning:` line under each and a count at the end (`--json`:
 `marks`, `warnings`):
 
@@ -77,7 +78,6 @@ need the coordinator, local and remote alike, with a `warning:` line under each 
 | `[WAITING FOR INPUT]` | a `blocked` lane (a dialog or question) |
 | `[NO WAIT ARMED]` | a `working` or `blocked` lane with no `lane wait` on it: nothing wakes the coordinator when it ends or asks |
 | `[IDLE, NO RESULT]` | idle or done since its last `send`, with no fresh `RESULT:` line and no wait |
-| `[RESULT UNACKED]` | a delivered result nobody acknowledged ([below](#delivered-is-not-handled-results-need-an-acknowledgement)) |
 
 Inside a lane the marks stay and the warnings do not. `status` also shows the situation (JSON `situation`: `idle
 (quiet)`, `idle, own job …`). The laneguard plugin covers what `status` cannot while the coordinator works
@@ -160,15 +160,20 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   never through a remote shell). Pi's `lane_wait` passes `prompt` as an argument. A stalled submission is reported
   ("may still have been delivered") and still waited on; a lane already at a dialog gets nothing and no wait.
   `send --no-wait` submits only and leaves the armed wait running.
-- A new wait on the same lane replaces the running one (`<lane>.pid`); the replaced wait exits 5 with one line naming
-  its replacement: not an event, no re-arm (Pi's `lane_wait` stays silent on exit 5).
+- A new wait (or a send that waits) of the same caller on the same target replaces the running one; the replaced wait
+  exits 5 with one line naming its replacement: not an event, no re-arm (Pi's `lane_wait` stays silent on exit 5).
+  The caller is the terminal the wait runs in (`REX_BLOCK`, or `HERDR_PANE_ID` in a Herdr pane), else `--as NAME`,
+  else `default`; each caller's wait keeps its pid beside the target's assignment record (`.meta/wait-<caller>.pid`;
+  without a record, and for a lane on another machine, `.meta/pid` here), so another caller's wait never replaces it.
 - Two phases: `herdr agent wait` matches the current state at once, so the wait first allows up to 20 s for the lane to
   resume (`--until working`), then the bounded settled wait; without the first phase a wait armed right after
   answering a dialog would end at once on the stale `blocked`. The first phase is skipped when the send's submission was
   confirmed (the send record's `submitted`: `working`, `blocked` or `exited`) and no dialog is known since; an
   `unconfirmed` submission or an older record keeps it.
-- Files in `~/.local/state/lane/<lane>.{log,pid,sent,events,lane,checkpoints}`. Every record there except the
-  append-only logs and checkpoints is replaced atomically (temporary file, then `os.replace`), so
+- Files in the lane's directory `~/.local/state/lane/<lane>/.meta/` (its start record `lane.json`, `log`, `pid`,
+  `checkpoints`, its assignment record, each caller's cursor and wait marker) and, flat until they move there,
+  `~/.local/state/lane/<lane>.{sent,events}`. Every record except the append-only logs and checkpoints is replaced
+  atomically (temporary file, then `os.replace`), so
   laneguard, `forge-task` and `git-ff-default` read the old record or the new, never part of one; updates and
   `close`'s removal take a lock on that directory.
 - A missing result after the wait means reading the pane; a timeout is inspected and re-armed or reported.
@@ -178,7 +183,9 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
     `CLAUDE_CODE_SESSION_ID` is set and no Codex thread is (`--thread`, `CODEX_THREAD_ID`). It prints the outcome and
     the harness re-invokes the session when it exits.
   - Codex: `lane send|wait …` as is. It detaches in a new session, then wakes the thread in `CODEX_THREAD_ID` with
-    `codex queue` (on failure it logs it and shows a Herdr notification). `codex queue` writes only through the shared
+    `codex queue` (bounded at 30 s; on a failure it logs it and shows a multiplexer notification instead: Herdr's, or
+    Rex's terminal notice, which records a result `announced`, not `delivered`: still unread, the next wait returns
+    it). `codex queue` writes only through the shared
     app-server, so a coordinator started in embedded mode (`-c`, `--profile`, `--dangerously-bypass-hook-trust`) is not reached.
   - Pi: the `lane_wait` tool of the local `loomatic-core` package (`prompt` to send, `brief` for `send --brief`,
     `new_result` with `prompt` for `send --new-result`) runs `lane … --foreground` and wakes
@@ -196,27 +203,52 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
 
 A Claude lane that waits on its own background job (a shell or Monitor) reads idle or done to Herdr, so the settled wait
 alone would end while the lane has not finished. Every result therefore goes to a task-owned file whose last line is
-`RESULT: done` or `RESULT: BLOCKED <reason>`, and such a lane gets one `lane wait <lane> --until-file <absolute
-path>` (Pi: `lane_wait` with `result_file`, which also replaces an armed plain wait): after the resume phase it ends at
-that line, at `blocked` or at the timeout, never at idle or done.
+`RESULT: done` or `RESULT: BLOCKED <reason>`: `send --new-result` allocates one (Pi: `lane_wait` with `prompt` and
+`new_result`) and `send --brief` uses the brief's (Pi: `lane_wait` with `brief`). The lane's assignment record keeps
+it, so every wait on the lane, a re-armed `lane wait <lane>` and an addendum's included, waits on it: after the resume
+phase it ends at that line, at `blocked` or at the timeout, never at idle or done. No command names a path but
+`lane result --file PATH`, which reads any file.
 
-- The line counts only when the file changed after the lane's last `send` (recorded in `<lane>.sent`) and its content
-  differs from the content at that `send` (a digest), so an answered `RESULT: BLOCKED` or a reused lane's previous
-  result never ends the next wait. A closing code fence and Markdown emphasis, heading or quote marks around it are tolerated.
-- `send` takes `--until-file` too; without it, it keeps the one of the wait it replaces (a correction keeps it), else
-  waits on the lane's recorded result file and says so, so a relayed answer never falls back to the plain settled wait.
+- The line is the assignment's: its file is new (a name `--new-result` never gave out before, a brief's refused once
+  it is there), and no file time is compared. Each send records the file as it found it (the record's `at_send`
+  digest, under the records lock before the prompt goes in): a `RESULT:` line whose file still has that digest is no
+  result of that send, for every caller (one mid-flight, one taking over from another pane, the shared `default`), so
+  an addendum's wait, `lane status` and the lane guard judge the lane by its state until the file changes. What a
+  caller was given is no news to it either: the result its wait, watch or `lane result` gave it (its cursor), and after
+  an addendum the one it was given before (the cursor's `answered`). A wait reports, delivers and closes on one read
+  of the file, taken once the lane settled. A reused lane's new task gets a new file, so it never meets the previous
+  task's line. A closing code fence and Markdown emphasis, heading or quote marks around the line are tolerated.
 - Each `send` writes its target's assignment record on the target's machine (a lane's `.meta/assignment.json`, or a
   bare pane's under `.pane/`; keyed to the pane instance, so a pane ID given out again starts blank) before the prompt
-  goes in: its send ID, result path and time. `--new-result`, `--brief` or an `--until-file` other than the current
-  one starts a new assignment (both result digests and every caller's cursor cleared) and, once the target has a
-  record (`--brief`: always), is refused (exit 2) when that file is already there (used before); `--brief` goes once
-  per assignment; plain contact and an addendum (no path, or the current one) keep it. A forwarded send is judged
+  goes in: its send ID, result path and time. `--new-result` or `--brief` starts a new assignment (both result digests
+  and every caller's cursor cleared); `--brief` goes once per assignment and is refused (exit 2) when its file is
+  already there (used before); plain contact and an addendum keep the assignment and its result file (a target with
+  none yet, such as a bare pane, which takes no `--new-result` by pane ID, gets one without a file: its waits end when
+  it settles). A forwarded send is judged
   there and its refusal exits 2 here too. A prompt that was not sent puts the previous record back; a submission that
   failed once the prompt may have gone in, and an unconfirmed one, keep the new one, marked `unconfirmed`, and are
   never resent. `lane start` asks the pane's server and instance once and keeps
   them in the start record (`server`, `instance`), so a lane's send asks the multiplexer nothing for its key; a bare
-  pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send goes
-  on without a record (its log says so). The wait does not read the record yet (stage 13, #234).
+  pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send is
+  refused before anything is typed (exit 1, naming the reason and the fix; its log says so): a wait with no record
+  could take an old result file that already ends with `RESULT:` as this send's.
+- A wait judges by that record (stage 13, #234): it waits on the current assignment's result path (a re-armed
+  `lane wait <lane>` keeps it and never allocates one), and each caller has its own cursor beside the record
+  (`cursor-<caller>`: the result digest, checkpoint counts and once-per-send outcomes it was given, for the record's
+  last send; an addendum makes them stale but for the result it was given, kept as `answered`; a forwarded send keeps
+  that much of the cursors kept here too), so two callers each get every outcome once. The shared `default` caller (no terminal, no `--as`: anyone may be it) keeps no cursor:
+  each of its waits replays the send's result and checkpoints rather than one `default` waiter taking them from
+  another. A result is news to a caller until its cursor holds its digest: a result only announced (laneguard's
+  notice, or the notice of a Codex wake that failed) is returned by the next wait, and one delivered before to another
+  caller or to `default` (and not the file as the last send found it) is given again, marked "already delivered
+  before": a duplicate at worst, never a loss. A cursor is written only while the record still holds the pane instance, send and send time the wait
+  judged, so an older wait ending late never overwrites a newer send's.
+  A re-armed wait of the same caller stays silent on a late idle or done of a result it was given. Only once the
+  outcome was printed (Codex: `codex queue` exited 0) does the wait write the record's `delivered` digest, its `failure` (a failed
+  outcome's line and quota detail, which `lane reroute` reads; every send and any later outcome clear it) and the
+  caller's cursor. A wait or watch forwarded from another machine judges by the record here and its caller's cursor
+  from that machine: it writes `delivered` and `failure` here, the cursor on the caller's machine
+  ([machines](orchestration-machines.md#how-it-works)).
 - A lane writes its `RESULT:` line before its turn ends, so once the line is there the wait gives the lane up to 5 min
   to reach idle, done or blocked and reports that state (still working after that: stop it or `close --wait`).
   `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED
@@ -232,23 +264,24 @@ that line, at `blocked` or at the timeout, never at idle or done.
 A wait that ends only on settle, timeout or a final `RESULT:` line cannot hand a decision over mid-task. A lane runs
 `lane checkpoint "<text>"` (or `--file PATH`) in its own pane at each decision point; it finds its lane from its pane
 (the agent name `start` gave it, else its start record on the machine it runs on) and refuses with exit 1
-in a pane that is no lane. It appends a timestamped JSON line to `<lane>.checkpoints` in the state directory of the
+in a pane that is no lane. It appends a timestamped JSON line to `<lane>/.meta/checkpoints` in the state directory of the
 machine it runs on and shows the Herdr notification `Lane <lane>: checkpoint` there; on a lane machine the
 coordinator's forwarded wait or watch reads that log there, so a remote lane's checkpoint wakes a `wait` or `watch`
 like a local one.
 
 - An armed `send` or `wait` ends on a checkpoint recorded after the last send (a count taken before the prompt goes
-  in, kept in `<lane>.sent`, so a re-armed wait never reports the same one twice) and prints `Herdr lane <lane>:
+  in, kept in the assignment record, and each caller's count in its cursor, so a re-armed wait never reports the same
+  one twice) and prints `Herdr lane <lane>:
   CHECKPOINT <text> (still <state>); re-arm: lane wait <lane> [...]` (on Rex `Rex lane <lane>: …`: every message
   names the lane's multiplexer) with exit 4, used for nothing else. The lane keeps working; the coordinator acts and
   re-arms with the printed command.
-- Kinds (`--kind`): `summary` (default) is news a watch may batch; `question` (the lane needs an answer) and `alert`
-  (something broke or is at risk) wake the coordinator at once ([batching](orchestration.md#coordination-procedure-and-limits)).
+- Kinds (`--kind`): `summary` (default), `question` (the lane needs an answer) or `alert` (something broke or is at
+  risk); every kind wakes the coordinator at once.
 - Removed in #138: `--checkpoint-file`, `--checkpoint-pattern` and `--no-checkpoints` (a lane records a checkpoint
   with `lane checkpoint`).
 - A final `RESULT:` line wins over a checkpoint (its outcome lists the checkpoints recorded since the send).
 - Checkpoints are read with the result file, on each lane state change and at the backstop, at most 15 s while they are
-  watched; a wait without `--until-file` uses the same event-bus watch.
+  watched; a wait with no result file uses the same event-bus watch.
 
 ## Herdr's event bus
 
@@ -258,7 +291,7 @@ Herdr streams events on its API socket (`events.subscribe`; `tools/mux/lib/herdr
 subscribes, checks the current state once, then acts on events only. Without the module or the socket (an older
 server, a shell outside Herdr) the helpers fall back to polling and say so in the lane log.
 
-- `lane --until-file` re-reads the file when the lane's state changes (a lane ends its turn after writing its result),
+- A lane wait re-reads its result file when the lane's state changes (a lane ends its turn after writing its result),
   ends at once on `blocked` or when the lane's pane exits or closes, and follows a moved pane through its agent
   name. A 60 s `stat` of the file (`LANE_FILE_BACKSTOP_S`) covers a transition screen detection misses.
 - Idle or done without the line does not end the wait (a lane may wait on its own background job), with two
@@ -312,7 +345,13 @@ All of these work the same for local and remote lanes.
   masked reads where data holds secrets, since a transcript keeps whatever a lane prints.
 - `watch <a> <b> …` is one wait across lanes, ending at the first fresh unseen result, checkpoint, blocked lane, gone
   agent or settled/quiet lane (once per send); closed lanes are dropped. It never replaces a lane's wait and counts as
-  armed for `status` and laneguard while it runs (`<lane>.watch`).
+  armed for `status` and laneguard while it runs (each caller's `.meta/watch-<caller>.pid` beside the lane's record,
+  the caller as for `wait`, `--as NAME` included; a watch over a lane on another machine, `.meta/watch` here). Its own
+  caller's covering watch replaces it (exit 5); another caller's keeps running beside it. A watch over lanes here and on
+  other machines runs this machine's lanes in a local child, whose deliveries the watch writes to their records and
+  this caller's cursors once printed; its one `Re-arm:` line names every lane without an ending outcome once every
+  group that reported names its lanes (each group's own line stays when an older lane there names none), and none
+  follows a refused or failed watch.
 - Language: coordinator-lane traffic (assignment, prompts, addenda, questions, result files and summaries) is in the
   profile's lane language, and a coordinator or root the user talks to alone answers in the profile's user language;
   the user's language appears in lane output only as quoted copy. Both come from `~/.config/loomatic/profile.toml`
@@ -325,81 +364,105 @@ All of these work the same for local and remote lanes.
 `poll` and `lanes` ops and `status`: `judge` maps one observation to exactly one outcome by precedence result >
 checkpoint > blocked > gone > failed (harness error) > idle-on-job > settled (no result file) > quiet (idle past the
 grace, no own job) > idle, plus working and error (unseen); a `Tracker` follows one lane across events, backstops or
-polls and keeps its idle clock, the last sighting of its own job and the outcomes it reported. The result file with its
-marker stays the truth, the agent state a hint; nothing touches the lane.
+polls and keeps its idle clock, the last sighting of its own job and the outcomes it reported. The result file with the
+target's assignment record and the caller's cursor ([result files](#result-files)) stays the truth, the agent state a
+hint; nothing touches the lane.
+
+- A follower subscribes, then reads every lane again (a change before the subscription is never lost); a stream that
+  drops mid-wait is subscribed again (up to 3 times, then polled) and every lane is read again the same way. A settled
+  state its multiplexer stamped before the send's snapshot (Rex's `updated_at`, of a stream report or of the report a
+  look read; Herdr keeps no time) is the idle before the prompt went in and never ends the wait. A lane that wrote its
+  result, then exited, is given its result, never `gone`, wherever the wait learns of the exit (a reconnect, the
+  resume phase, a polling round). A bare pane's wait runs the engine with or without a result file.
+- Its own job is a background shell below the lane's harness, or a running mux-job it owns (`mux-job status`: its
+  owner lane and, when both recorded one, the lane's start generation; a bare pane's: its owner pane): an idle lane on
+  either is not settled.
 
 - `watch` follows this machine's lanes with one event-bus subscription for all their panes (moves and exits followed as
   `wait` does), file and checkpoint backstops of at most 15 s and state backstops of 60 s, and without the bus a 5 s poll,
   logged once. Each other machine gets one forwarded `watch` of its lanes there (held: it runs as long as the watch,
-  with this machine's cursors); the first outcome on any machine ends the others. It writes `<lane>.remote-pid` there,
-  which laneguard there counts as waited on ([forwarding](orchestration-machines.md#how-it-works)).
+  with this machine's cursors); the first outcome on any machine ends the others. It writes the lane's `.meta/remote-pid` there,
+  which laneguard there counts as waited on ([forwarding](orchestration-machines.md#how-it-works)). Its one `Re-arm:`
+  line names every lane without an outcome that ends its work, on every machine: those stopped by the first outcome
+  elsewhere (still working, or holding a result nobody read) included, so it never says "nothing left to watch" while one
+  is left.
 - Failed (harness error), settled, quiet and the job notice are reported once per send in `wait` and `watch` alike (the
-  send marker's `reported`) and forgotten when the lane is seen working, so a re-armed wait on the same idle lane waits
+  caller's cursor) and forgotten when the lane is seen working, so a re-armed wait on the same idle lane waits
   for its next change instead of repeating the outcome. Both count the idle grace from their own first idle sighting.
   `watch` lists a result's checkpoints in the result line.
-- **Batching.** Lanes that finish together: a wake that ends a watch of several lanes takes the events of the next
-  second (`COALESCE_S`) and every one already queued, then reads every other lane again, so two lanes that write their
-  `RESULT:` in the same second are reported together; a lane whose result arrives later is reported by the re-armed
-  watch at once. Checkpoint batching and its window: [orchestration.md](orchestration.md#coordination-procedure-and-limits).
+- **Lanes that finish together.** An outcome that ends a watch of several lanes ends it at once: every other lane is
+  judged once more first (no wait), so lanes whose `RESULT:` is there by then are reported in the same output; a lane
+  whose result arrives later is reported by the re-armed watch at once. Nothing is held back to batch it (#234 removed
+  the batch window).
 - **Job notice.** An idle lane whose own background job still runs and that has no `RESULT:` line is reported after
   `LANE_JOB_NOTICE_S` (1200 s) once per send, naming the job (pid, shell and command names) and its age, as a
   non-settling event: exit 4 like a checkpoint (Codex wake ": job notice"), the lane left as it is; the coordinator
   reads the pane and re-arms, or answers. A lane machine's engine gives it only when the coordinator asks (`notice` in
   the marker or spec).
-- With Rex lanes the watch keeps one `rex events` stream across its rounds and checks records and send markers by their
+- With Rex lanes the watch keeps one `rex events` stream across its rounds and checks the assignment records by their
   stats every 10 s; another machine's rows wake it at once through an `os.pipe()`. With Herdr lanes
   the pipe cannot wake the stream, so the watch keeps a 1-2 s tick for another machine's news.
 
-## Delivery records and an event log per lane
+## What a caller was told: the record, its cursors and the usage log
 
-What a coordinator was told about a lane, and what is still owed, lives on the coordinator's machine:
+What a coordinator was told about a lane's send, and what is still owed, is judged by the lane's assignment record (on
+the lane's machine) and the caller's cursor beside it (stage 13, #234):
 
-- `<lane>.sent` is the delivery record. Besides the send marker the lane's machine judges by (`time`, `file`, `sha256`),
-  the checkpoint cursor (`checkpoints`) and the once-per-send outcomes told (`reported`), each `send` writes `v: 2`,
-  `send` (its event) and `by` (its pane), then `submitted` once the prompt went in (`working`, `blocked`, `exited` or
-  `unconfirmed`); a wait, watch or `result` that tells the coordinator something adds `delivered` (the result told for
-  this send: event, `via`, pid, `RESULT:` line, digest) and `last` (the last outcome told). A new send replaces it all.
-- `<lane>.events` is the append-only history, one JSON line per event, numbered (`seq`) under the state directory's
-  lock. Events: `start`, `send`, `send-failed`, `armed`, the outcomes told (`result`, `checkpoint`, `blocked`, `gone`,
-  `failed`, `settled`, `quiet`, `job`, with the wait or watch and its pid), `read` (`result` showed it), `ack`, `ended`
-  (timeout, replaced, stopped, coordinator_gone, unreachable, herdr_unresponsive, error, not_delivered) and `close`.
-  It is per lane, not per coordinator: the lane is the unit of start,
-  close and prune. Lines keep `RESULT:` lines, capped checkpoint texts, states, digests, pids, panes and times, never a
-  result body, a brief or a prompt. `start` begins a lane's history; `lane history <lane>` prints it (`--all`, `--json`,
-  `--lines N`), also inside a lane.
-- A wait or watch stages what it tells and writes it once the coordinator has it: after printing (foreground), or once
-  `codex queue` took it; a failed wake logs `ended not_delivered` and leaves the outcome owed, so the next wait tells it
-  again. The reported outcome and the checkpoint cursor move with the event, in one lock.
-- `status` derives `result unread` only when no wait, watch or `result` told this send's result, plus the `told:` and
-  `not told yet:` lines (`--json` `told`, `owed`).
-- The lane's machine writes none of it: a forwarded command runs there on a scratch copy of these records (the
-  caller's cursors) and sends its changes back. Unchanged: `.seen` (on the result file's machine, written by laneguard
-  too), checkpoint counts, pid files and `.replaced`, `.checkpoints`, the `.log` prose, the start records.
+- The record's `delivered` is the digest of the last result a wait, watch or `lane result` gave a caller (laneguard
+  never announces it as unread; `status` no longer calls it unread), `announced` the last one laneguard told the user
+  about, and `failure` the harness error a wait or watch delivered (`reroute` reads it). Each caller's cursor
+  (`.meta/cursor-<caller>`; a lane on another machine's is kept here, beside its pointer) holds what that caller was
+  given of the record's send: the result digest, its line and the lane's state then, the checkpoint counts and the
+  once-per-send outcomes reported. The shared caller `default` (no terminal, no `--as`) keeps none: every wait of it
+  gives the outcome again.
+- A wait or watch stages what it tells and writes it once the caller has it: after printing (foreground), or once
+  `codex queue` took it. An outcome that was not delivered writes nothing (a Codex wake's fallback notice records it
+  `announced`), so the caller's next wait gives it again. A stop signal once the outcome is printed waits for the write.
+- `lane result <lane>` of a complete result writes the record's `delivered` and the caller's cursor, so that caller's
+  next wait or watch never gives it again. Nothing refuses to arm: there is no acknowledgement step (#234 retired it
+  with its exit 2, `[RESULT UNACKED]` and `Pending unacked:`); a result rewritten since (another digest) is news.
+- `status` derives `result unread` only when no wait, watch or `result` gave this send's result to a caller, plus the
+  `not told yet:` line (`--json` `owed`) from the caller's cursor.
+- The usage log, `events.jsonl` in this machine's lane state directory, is one JSON line per start, send, armed watch,
+  delivered outcome and close of any lane here (time, machine, target, send ID, caller, the outcome, a result's digest,
+  a checkpoint's kind, the delivery latency, `forced` for a start over the lane cap or `close --force`), never a
+  result body, a brief or a prompt. No lane command prints it ([the jq recipe](#reading-the-usage-log) below does). A
+  lane's rows are on its own machine, where its start, sends and waits run: a lane forwarded here keeps them here.
+- A watch's output ends with a block: `Summary (N events):` one line per event and `Re-arm:`, pruned of the lanes that
+  settled with their result or are gone. Each lane's own event line goes to its `.meta/log`.
+- The files a lane engine before #234 wrote (`<lane>.sent`, `.events`, `.seen`, `.announced`) are neither written nor
+  read.
 
-### Delivered is not handled: results need an acknowledgement
+### Reading the usage log
 
-Printing a result is not handling it: two lanes that end within the coalescing second print in one watch, and a
-coordinator can read only one event line. So `<lane>.sent` separates `delivered` (a wait or watch printed it) from
-`acked` (acknowledged, `via` `result`, `close` or `send`, with an `ack` event in `.events`).
+`jq` reads the log, its rotation first; a line that is not a JSON object is skipped. Run it on the lane's machine
+(`ssh <machine>` for a lane started with `--machine`); times are UTC.
 
-- `lane result <lane>` acknowledges what it shows; `close` and a new `send` acknowledge too; `--close-on-done`
-  acknowledges the result it closes on (removed in #138: `lane ack`, use `lane result`).
-- Before arming, and before replacing the coordinator's running watch, `watch` and `wait` (not `send`) read the delivery
-  records: a lane named holding a delivered, unacknowledged result makes them exit 2 at once, not armed ("not a lane
-  result"), printing each result line with its `lane result` command and the pruned `lane watch` (or `lane wait`)
-  command; the running watch is left untouched. When every lane named settled with an acknowledged result (nothing can
-  end the watch), they exit 2 at once too, naming them. A local result file rewritten since (a new digest) is news; a
-  lane on another machine never counts as settled here (its file is not read: no SSH). The exit wakes every harness,
-  foreground runners included (Pi's `lane_wait` wakes on every exit but 5).
-- Only what is proven blocks: a lane counts as settled with its result only while its result file still holds a
-  delivered or acknowledged digest (a file deleted, unreadable or never digested arms the wait). `wait --until-file`
-  judges the file it names; a delivery records its file, so `lane result` works for an agent `start` never recorded
-  (Pi's `lane_wait` without `start`); a `wait` ignores the delivery record a closed lane left behind; `lane result` of a
-  rewritten result acknowledges the new digest. A `delivered` without `ack` (an older record) reads as acknowledged.
-- A watch's output ends with a block: `Summary (N events):` one line per event, `Pending unacked:` (the coordinator's
-  other open lanes holding an unacknowledged result) and `Re-arm:`, pruned of the lanes that settled with their result or
-  are gone. Each lane's own event line goes to its own `.log`.
-- Every check reads local records only: no multiplexer call, no SSH, no remote op or protocol change.
+```sh
+usage_log() ( # this machine's usage log, its rotation first
+  dir="${XDG_STATE_HOME:-$HOME/.local/state}/lane"
+  cat "$dir/events.jsonl.1" "$dir/events.jsonl" 2>/dev/null || true # no rotation yet: no error
+)
+# A lane's timeline: its rows since its last start (every lane of that name: drop the line with rindex).
+lane_timeline() {
+  usage_log | jq -nRr --arg lane "$1" '
+    [inputs | fromjson? | objects | select(.target == $lane)]
+    | .[(map(.ev) | rindex("start")) // 0:]
+    | .[] | [(.ts, .ev | tostring), (del(.v, .ts, .machine, .ev, .target) | to_entries
+      | map("\(.key)=\(.value)") | join(" "))]
+    | @tsv'
+}
+# A day's starts (YYYY-MM-DD, today by default): time, lane, harness, backend, caller and `forced` (over the cap).
+lane_starts() {
+  usage_log | jq -nRr --arg day "${1:-$(date -u +%F)}" '
+    inputs | fromjson? | objects | select(.ev == "start" and (.ts | strings // "" | startswith($day)))
+    | [(.ts, .target, .kind, .backend, .caller | . // "" | tostring), if .forced then "forced" else "" end] | @tsv'
+}
+```
+
+`lane_timeline <lane>` prints one tab-separated line per row: time, event (`start`, `send`, `arm`, `outcome`,
+`deliver`, `announce`, `close`) and the row's other fields as `key=value`. `lane_starts 2026-12-17` prints that day's
+starts; `lane_starts | wc -l` counts today's.
 
 ## Lanes nobody waits on
 
@@ -410,20 +473,27 @@ Herdr hook that passes each event to the lane guard, the lane engine's generic h
 Herdr provider; without the installed lane library it does nothing), which notifies through the provider's `notify`. On
 each `pane.agent_status_changed` it looks for a lane recorded on its machine: by the pane in a start record (lanes started
 here, or [forwarded here from another machine](orchestration-machines.md#how-it-works)), else by the pane's label.
-When no wait is armed on it (its `<lane>.pid`, or a forwarded wait's `<lane>.remote-pid`, names a live lane wait on that
+When no wait is armed on it (its `.meta/pid`, or a forwarded wait's `.meta/remote-pid`, names a live lane wait on that
 lane) it notifies:
 
 - `blocked`: the lane, the command to read the dialog (`herdr --machine <label>` for a lane started elsewhere) and the
   re-arm command;
-- `idle` or `done` with a fresh final `RESULT:` line in the lane's recorded result file (written after the last send):
-  "a result nobody is waiting for", once per result and never for one a wait delivered (the wait records its digest in
-  `<lane>.seen`; a lane forwarded here from another machine is left to its coordinator, whose delivery record is there). Delivery is per send: a `.seen` older than the last send does not hide that send's
-  result. Its own record is `<lane>.announced`: the notification reaches the user, not the coordinator, so the next
-  watch still reports it.
+- `idle` or `done` with a final `RESULT:` line in the lane's current result file (its assignment record's result
+  path): "a result nobody is waiting for", once per result and
+  never for one a wait delivered (the record's `delivered` digest; a lane forwarded here from another machine is
+  judged here too, its record being here, and the notice names its coordinator's machine). Both digests are the current assignment's: a new one (`--brief`,
+  `--new-result`) clears them, so its result is news even with the same text. The notice records
+  its digest as the record's `announced`, never `delivered`: the notification reaches the user, not the coordinator,
+  so the next wait still returns it. It decides and writes under the record's lock in one step, so two overlapping
+  events (`idle` then `done`) tell the user once and a wait that delivers the result meanwhile keeps it silent. A lane
+  with no assignment record (never sent to since records exist) has no send to judge a result by: it is never
+  announced.
 
 When the pane that turns `idle` or `done` is the recorded coordinator of lanes, it checks them, since a coordinator wakes
-only when its own wait or watch exits: a lane with no armed wait (`.pid`, `.watch`, `.remote-pid`) that is `working` or
-`blocked`, or settled with a fresh `RESULT:` line nobody was told about, needs a wait nothing will arm. A lane started from
+only when its own wait or watch exits: a lane with no armed wait (its `.meta/pid`, `.meta/watch`, `.meta/remote-pid`,
+a caller's `.meta/wait-<caller>.pid` or `.meta/watch-<caller>.pid`) that is `working` or
+`blocked`, or settled with a fresh `RESULT:` line no wait delivered (listed as "result unread": one only announced to
+the user is unread too), needs a wait nothing will arm. A lane started from
 this coordinator on another machine is asked nothing, its state lives there: unless a wait delivered its result since the
 last send it is named as "state not known here". Mirror records are skipped. Because a Claude Code coordinator arms its
 watch right before its turn ends, laneguard re-checks after a short settle (`LANE_GUARD_SETTLE_S`, default 3 s, at most 5)

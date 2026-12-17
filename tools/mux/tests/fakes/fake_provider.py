@@ -15,7 +15,8 @@ It is a mux_provider.LaneProvider too, so the generic lane suites (tests/lane/te
 in process against it: a pane's agent has a state (`agent`, "unknown" until one is set), a note (a dialog's text or a
 harness error), a lane name (start_agent), and the states it moves through next (`steps`: submit takes the first, else
 "working"; wait_state follows them until one ends the wait). `streams=False` stands for a provider without an event
-stream here.
+stream here; `drops` > 0 makes a stream's next() drop the connection that many times (each first runs `on_drop`, the
+change made while it is down).
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ class FakePane:
     pid: int = 4242  # its harness's PID (shell_pid)
     busy: bool = False  # a program, not the pane's shell, holds its foreground
     instance: int = 0  # which pane holds the ID (pane_instance): a new one for an ID given out again (reuse)
+    stamp: float | None = None  # when its agent made the report a look reads (look_time); None: no time kept
 
 
 class FakeStream:
@@ -75,6 +77,11 @@ class FakeStream:
         pass
 
     def next(self, timeout: float) -> Event | None:
+        if self.provider.drops > 0:
+            self.provider.drops -= 1
+            if self.provider.on_drop is not None:
+                self.provider.on_drop()
+            raise coded_error(self.provider.error, "fake events: the connection dropped", EVENTS_UNAVAILABLE)
         while self.provider.pending:
             event = self.provider.pending.pop(0)
             if event.panes & self.followed:
@@ -108,6 +115,8 @@ class FakeProvider:
         self.prepared = 0
         self.serial = itertools.count(1)
         self.streams = True  # whether its event stream can be used here
+        self.drops = 0  # how many next() calls drop the stream's connection (FakeStream)
+        self.on_drop: Any = None  # what changes while it is down (called at each drop)
         self.server = "fake:server-1"  # server_id
 
     def _call(self, *call: Any) -> None:
@@ -327,6 +336,10 @@ class FakeProvider:
         if pane is None:
             return None, None, "agent_not_found", None
         return pane.pane_id, pane.agent or "unknown", None, pane.note
+
+    def look_time(self, pane: str) -> float | None:
+        found = self.table.get(pane)
+        return found.stamp if found is not None else None
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         return False

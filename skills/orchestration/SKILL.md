@@ -57,16 +57,16 @@ yourself. Details: `docs/orchestration.md`, "Tests and review".
 
 - Send every prompt or relayed reply with `lane send <name> '<text>' --timeout-min <n>` (`--file PATH` for quoted text; Pi:
   the `lane_wait` tool): it submits, then waits. Re-arm with `lane wait` after answering a dialog or an inspected timeout. Wait as your root contract's Processes says, then end the turn.
-- A `send` to a working lane replaces its wait; the replaced one exits 5 in Claude Code: not an event, no re-arm. `send
-  --no-wait` only submits.
+- A `send` to a working lane replaces your own wait on it (another pane's stays); the replaced one exits 5 in Claude Code:
+  not an event, no re-arm. `send --no-wait` only submits.
 - Several lanes: `send --no-wait` to each, then one `lane watch <a> <b> ...` (one background command; Pi has no watch: one
-  `lane_wait` per lane). It batches summaries 30 s (`--coalesce-s N`, 0 off); a re-arm replaces your watch.
+  `lane_wait` per lane). Every outcome wakes it at once; a re-arm replaces your watch.
 - Never end a turn with a working lane and no armed wait; never wake yourself with a prompt on your own pane; never a
   second watch or polling loop on the same thing (a CI watch may run beside a lane wait).
 - When a wait returns, read all its output (a watch may hold several events) and do what it prints: read each result with
-  `lane result <name>` (that acknowledges it; until then watch and wait exit 2 unarmed), else the pane (`lane read
-  <name>`). Only a lane idle on its own background job is re-armed as is, with `lane wait <name> --until-file <result
-  file>` (Pi: `lane_wait` with `result_file`). A checkpoint or a JOB NOTICE (exit 4) leaves the lane as is: act or answer,
+  `lane result <name>` (a re-armed wait or watch never gives it again), else the pane (`lane read
+  <name>`). Only a lane idle on its own background job is re-armed as is, with `lane wait <name>` (it keeps the lane's
+  current result file; Pi: `lane_wait` with the lane only). A checkpoint or a JOB NOTICE (exit 4) leaves the lane as is: act or answer,
   then re-arm. A timeout is re-armed or reported; an `unknown` Codex lane on Herdr runs to its timeout;
   `idle`/`done` is not proof of success.
 

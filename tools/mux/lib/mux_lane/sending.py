@@ -10,69 +10,86 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import signal
 import sys
 import time
 from pathlib import Path
 
-from . import acks, ctx, ledger
-from .api import lane_agent, mux_label, submit
+from . import ctx, delivery, pruning, usage
+from .api import lane_agent, mux_label, server_status_command, submit
 from .assignment import assigning, assignment_refusal, kickoff, new_result_file
 from .backend import current
 # Both backends now: backend.named() imports one on its first use, which must not fall inside a wait loop.
 from . import backend_herdr, backend_rex  # noqa: F401
 from .checkpoints import checkpoint_spec
-from .config import (
-    ASYNC_REFUSAL, CHECKPOINT_EXIT, LANE_NAME, NOT_ARMED_EXIT, REPLACED_EXIT,
-    STOPPED_FLUSH_TIMEOUT_S,
-)
+from .config import ASYNC_REFUSAL, CHECKPOINT_EXIT, LANE_NAME, REPLACED_EXIT
 from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
 from .forwarding import checked_lane, forward_wait, last_error
 from .forwarding import send as forward_send
-from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
-from .results import result_line
-from .state import (
-    digest, lane_record, lock_timeout, log, mark_seen, notify, rearm_command, recorded_result_file, records_locked,
-    remember_result_file, sent_marker, use_record, start_record, state_path, write_json,
+from .processes import (
+    NOTIFIED, QUEUED, async_list, detach, own_group, replace_running, replaced_marker, running_wait, stopped_message,
+    wake,
 )
+from .state import arm_live, lane_record, log, notify, use_record, start_record, state_path, write_json
 from .waiting import wait_message
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
-def record_submitted(lane: str, seq: int, submitted: str) -> None:
-    """Keep what the submission showed in this send's marker (`submitted`: working, blocked, exited or
-    unconfirmed), which a later wait reads to skip the pre-wait for work. Best effort: a busy
-    lock or a newer send leaves the marker as it is, and that wait keeps the pre-wait."""
-    with contextlib.suppress(StateLockBusy, OSError), records_locked(timeout=lock_timeout()):
-        marker = sent_marker(lane)
-        if marker.get("send") == seq:
-            marker["submitted"] = submitted
-            write_json(state_path(lane, ".sent"), marker)
+def not_sent() -> int:
+    """A send refused before anything was sent: exit 1, also with --foreground; a command another machine forwarded
+    here says so in its trailer (`send_refused`), so that machine exits 1 too rather than as for a failed submission."""
+    if ctx.FORWARD_RESULT is not None:
+        ctx.FORWARD_RESULT["send_refused"] = True
+    return 1
+
+
+def unrecorded(lane: str, error: object) -> int:
+    """A send that cannot keep its target's assignment record: refused, nothing sent (exit 1), the reason in the
+    target's log and on stderr with the fix."""
+    log(state_path(lane, ".log"), f"send refused: no assignment record: {error}")
+    print(f"{mux_label()} lane {lane}: refused: its assignment record cannot be kept ({error}), so a wait could not tell "
+          f"its result from an older one; nothing was sent. Check {mux_label()} ({server_status_command(None)}) and "
+          "send again once it names the pane's instance.", file=sys.stderr)
+    return not_sent()
+
+
+def no_pane(lane: str) -> int:
+    """A send whose target has no pane instance to key its assignment record to (the pane gone, or no agent has the
+    name): refused, nothing sent (exit 1), as a send that cannot keep its record."""
+    log(state_path(lane, ".log"), "send refused: no pane instance to key its assignment record to (agent_not_found)")
+    print(f"{mux_label()} lane {lane}: refused: no live pane to key its assignment record to (agent_not_found: its pane "
+          "is gone, or no agent has the name); nothing was sent. Inspect the lane and its pane.", file=sys.stderr)
+    return not_sent()
 
 
 def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Submit a prompt (send), then wait on the lane here or in a detached process."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
+    ctx.DELIVERY, ctx.CHECKPOINTED, ctx.NOTICE = [], False, False  # this wait's own (one process may run several)
+    ctx.clear_call()
+    try:  # who reads the outcome: its terminal, else --as NAME, else "default" (its cursor, its armed wait)
+        who = delivery.assignments.caller(delivery.caller_env(), as_name=args.as_name)
+    except LaneError as error:
+        parser.error(str(error))
     # A lane on another machine (its pointer here): the send and the wait run there, in the foreground; the
     # pid, the detach and the Codex wake stay here (forwarding.py).
     remote = None if ctx.FORWARDED is not None or not LANE_NAME.fullmatch(args.lane) else checked_lane(args.lane)
+    # The result file this send names: its brief's or the one it allocates (--new-result); a wait, a plain send and a
+    # send to a lane on another machine name none here (the assignment record keeps the current one).
+    result_path: Path | None = None
     if args.command == "send":
         if [args.text is not None, args.text_file is not None, args.brief].count(True) != 1:
             parser.error("send takes the text, --file PATH or --brief, exactly one of them")
-        if args.brief and remote is not None:
-            if args.new_result or args.until_file:
-                parser.error("--brief waits on the brief's result file: it excludes --new-result and --until-file")
-        elif args.brief:
-            if args.new_result or args.until_file:
-                parser.error("--brief waits on the brief's result file: it excludes --new-result and --until-file")
+        if args.brief and args.new_result:
+            parser.error("--brief waits on the brief's result file: it excludes --new-result")
+        if args.brief and remote is None:
             record = lane_record(args.lane)
             if not record.get("brief") or not record.get("brief_result"):
                 parser.error(f"--brief: no brief for {args.lane} ({ctx.TOOL} brief writes it)")
-            args.text, args.until_file = kickoff(record), Path(record["brief_result"])
+            args.text, result_path = kickoff(record), Path(record["brief_result"])
         if args.text_file is not None:
             try:
                 args.text = args.text_file.expanduser().read_text(encoding="utf-8-sig").rstrip()
@@ -80,13 +97,9 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 parser.error(f"--file {args.text_file}: {error}")
             if not args.text.strip():
                 parser.error(f"--file {args.text_file} is empty: nothing to send")
-    # The path this send names itself (its assignment record's rules), before any default fills --until-file in.
-    own_path = args.until_file if args.command == "send" and not args.brief else None
     no_wait = args.command == "send" and args.no_wait
     if no_wait and (args.close_on_done or args.foreground or args.thread):
         parser.error("--no-wait arms no wait: it excludes --close-on-done, --foreground and --thread")
-    if args.command == "send" and args.new_result and args.until_file:
-        parser.error("--new-result allocates the result file: it excludes --until-file")
     if not no_wait and not args.foreground and not args.thread:
         args.thread = os.environ.get("CODEX_THREAD_ID")
         # Claude Code wakes on a background command's exit: the foreground wait is its only mode.
@@ -102,20 +115,12 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         notify(f"{ctx.TOOL} {args.command} {args.lane} refused", "It ran as `... &` inside a compound shell command; "
                "nothing was sent. Run one command per lane (or send --no-wait).")
         return 1
-    if args.command == "wait" and LANE_NAME.fullmatch(args.lane):
-        # Before any multiplexer call or replaced wait: a result printed and not acknowledged.
-        # The file this wait names is the one judged.
-        named = {args.lane: args.until_file.expanduser()} if args.until_file else None
-        refused = acks.refusal([args.lane], "wait", lambda active: (
-            f"{ctx.TOOL} wait {args.lane}" + (f" --until-file {args.until_file}" if args.until_file else "")),
-            started=False, files=named)
-        if refused is not None:
-            print(refused, flush=True)
-            log(state_path(args.lane, ".log"), f"wait not armed: {refused.splitlines()[0][:300]}")
-            return NOT_ARMED_EXIT
     snapshot = start_record(args.lane)
     use_record(snapshot or {})
-    pid_path = state_path(args.lane, ".pid")
+    # This caller's view of the target's assignment record (delivery.py): where its armed wait keeps its pid (one per
+    # caller: only the same caller's new wait or send replaces it, exit 5) and, once sent, what the wait judges.
+    view = delivery.View(args.lane, who) if remote is not None else delivery.view(args.lane, who, snapshot)
+    pid_path = view.pid_path()
     running = running_wait(pid_path, args.lane)
 
     # Every argument is judged before anything changes (an invalid send changes no record, allocates nothing and
@@ -123,35 +128,30 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     note = ""
     if args.command == "send" and args.new_result and not LANE_NAME.fullmatch(args.lane):
         parser.error("--new-result needs the lane's name, not a pane ID")
-    if args.command == "send" and not args.new_result and not args.until_file and running and running[1]:
-        args.until_file = Path(running[1])
-        note = f" Kept --until-file {args.until_file} from the wait this send replaced."
-    elif args.command == "send" and not args.new_result and not args.until_file and (
-            recorded := recorded_result_file(args.lane)):
-        # A plain wait would end at the first idle: wait on the file the lane writes.
-        args.until_file = recorded
-        note = f" Waits on the recorded result file {recorded} (--until-file default)."
-    if args.until_file:
-        if remote is not None:  # a path on the lane's machine: `~` expands there
-            if not (args.until_file.is_absolute() or str(args.until_file).startswith("~/")):
-                parser.error(f"--until-file must be an absolute or ~/ path on {remote['machine']}")
-        else:
-            args.until_file = args.until_file.expanduser()
-            if not args.until_file.is_absolute():
-                parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
-    elif args.close_on_done and not (args.command == "send" and (args.new_result or (args.brief and remote))):
-        parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
-    # The target's assignment record (assignments.py), here on its machine (a lane on another machine: there). Kept
-    # only where the provider tells the pane's instance: one it cannot tell sends as before, with no record.
+    # A result file only: the one this send allocates or its brief names, else the assignment's current one (an
+    # addendum and a wait keep it); a lane on another machine judges its own (a plain send there: refused here).
+    if args.close_on_done and not (args.command == "send" and (args.new_result or args.brief)) and (
+            view.result_path() is None if remote is None else args.command == "send"):
+        parser.error("--close-on-done needs a result file (send --new-result or --brief, or an assignment that names "
+                     "one): only a RESULT: done line closes a lane")
+    # The target's assignment record (assignments.py), here on its machine (a lane on another machine: there). A send
+    # keeps one or is refused before anything is sent: without it a wait could take a result file that already ends
+    # with a RESULT: line as fresh (#234 B5). No pane instance to key it to is a refusal too: no local send reaches
+    # submit() without its record.
     plan = None
     if args.command == "send" and remote is None:
-        brief_path = args.until_file if args.brief else None
-        named_path = args.until_file if own_path is not None else None
+        brief_path = result_path if args.brief else None
         try:
-            plan = assigning(args.lane, snapshot, brief=brief_path, named=named_path, new_result=args.new_result)
+            if view.error is not None:  # the provider could not tell the pane's instance (asked once, above)
+                raise LaneError(view.error)
+            if view.directory is not None and view.where is not None:
+                plan = assigning(args.lane, snapshot, brief=brief_path, new_result=args.new_result,
+                                 found=(view.directory, view.where))
         except (LaneError, OSError, ValueError) as error:  # the provider's (LaneError), or a state file's
-            log(state_path(args.lane, ".log"), f"no assignment record: {error}")
-        if plan is not None and (refused := assignment_refusal(plan, brief=brief_path, named=named_path)):
+            return unrecorded(args.lane, error)
+        if plan is None:
+            return no_pane(args.lane)
+        if refused := assignment_refusal(plan, brief=brief_path):
             parser.error(refused)
     # Checkpoints end every wait; only a caller that sets `no_checkpoints` on the namespace (a test: the flag is
     # removed since #138) gets the settle-only wait.
@@ -175,40 +175,32 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if submitted.code != 0:
             failure = (submitted.stdout + submitted.stderr).strip() or f"send on {remote['machine']} failed"
             log(path, f"sent to {args.lane} on {remote['machine']}: {failure[:300]}")
-            print(failure, file=None if args.foreground else sys.stderr)
-            # A refusal there (a stale pointer: the name is another lane's) sent nothing and arms nothing: exit 1, as
-            # a forwarded wait's; a failed submission keeps the local send's exit (0 with --foreground).
-            return 1 if submitted.refused or not args.foreground else 0
+            refused_there = bool((submitted.trailer or {}).get("send_refused"))  # sending.not_sent there
+            if not refused_there:  # a refused send's reason reached stderr already (forwarding.call relays it)
+                print(failure, file=None if args.foreground else sys.stderr)
+            # A refusal there (a stale pointer: the name is another lane's; a send that could not keep its assignment
+            # record) sent nothing and arms nothing: exit 1, as a forwarded wait's and a local refusal's; a failed
+            # submission keeps the local send's exit (0 with --foreground).
+            return 1 if submitted.refused or refused_there or not args.foreground else 0
         log(path, f"sent to {args.lane} on {remote['machine']}")
+        # Every caller's, stale now (the record there holds this send), but for the result each was given in the
+        # assignment it holds (an addendum: forwarded.collect's send_id).
+        send_id = ((submitted.trailer or {}).get("send_ids") or {}).get(args.lane)
+        delivery.drop_stale_cursors(args.lane, send_id if isinstance(send_id, str) and send_id else None)
         if no_wait:
             print(submitted.stdout.rstrip("\n"))
             return 0
-        if not args.until_file:  # the result file the send names there (its marker's)
-            sent = (((submitted.trailer or {}).get("cursors") or {}).get(args.lane) or {}).get("sent") or {}
-            if isinstance(sent.get("file"), str) and sent["file"]:
-                args.until_file = Path(sent["file"])
     elif args.command == "send" and args.new_result:
         try:
-            args.until_file = new_result_file(args.lane)
+            result_path = new_result_file(args.lane)
         except (LaneError, OSError) as error:
             print(f"{mux_label()} lane {args.lane}: no result file allocated ({error}); nothing was sent.", file=sys.stderr)
-            return 1
-        args.text += (f"\n\nWrite your whole result to {args.until_file}, in English; its last line is "
+            return not_sent()
+        args.text += (f"\n\nWrite your whole result to {result_path}, in English; its last line is "
                       "`RESULT: done` or `RESULT: BLOCKED <reason>`, with nothing after it.")
-        note = f" New result file {args.until_file}."
-    if args.command == "wait" and args.until_file:
-        remember_result_file(args.lane, args.until_file)
+        note = f" New result file {result_path}."
     if args.command == "send" and remote is None:
-        # A result file counts only once it is rewritten after this send (see --until-file).
         marker: dict[str, object] = {"time": time.time()}
-        stale = None
-        result_file = args.until_file or recorded_result_file(args.lane)
-        if result_file:
-            marker.update(file=str(result_file), sha256=digest(result_file))
-            stale = result_line(result_file, {"time": 0.0})
-        if result_file and stale:
-            note += (f" {result_file} already ends with {stale[:80]!r} from before this send: only a rewrite "
-                     "counts (a new task: send --new-result).")
         try:  # counted before the prompt goes in: every checkpoint after it is new
             spec = checkpoint_spec(args.lane, marker, fresh=True, watched=checkpoints)
         except LaneError as error:
@@ -216,65 +208,53 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             return 0 if args.foreground else 1
         if spec:
             marker["checkpoints"] = spec
-        by = ledger.coordinator_pane()
-        try:
-            with records_locked(timeout=lock_timeout()):  # a wait saving its checkpoint baseline keeps this marker
-                if args.until_file:
-                    remember_result_file(args.lane, args.until_file)
-                ledger.acknowledge(args.lane, via="send")  # a new task: the last result was handled
-                # The delivery record of this send (ledger): a new one, so nothing is told about it yet.
-                seq = ledger.append(args.lane, "send", file=marker.get("file"), sha256=marker.get("sha256"),
-                                    stale=bool(stale) or None,
-                                    until_file=str(args.until_file) if args.until_file else None,
-                                    new_result=args.new_result or None, no_wait=no_wait or None, by=by)
-                marker.update(v=ledger.RECORD_VERSION, send=seq, **({"by": by} if by else {}))
-                write_json(state_path(args.lane, ".sent"), marker)
-        except StateLockBusy:
-            print(f"{mux_label()} lane {args.lane}: state lock busy: nothing was sent (not a lane result).",
-                  file=sys.stderr)
-            return 1
         if plan is not None:  # the snapshot, before the prompt goes in
             try:
-                plan.begin(args.until_file)
-            except (StateLockBusy, OSError) as error:
-                log(path, f"no assignment record: {error}")
+                plan.begin(result_path, spec, float(marker["time"]))
+            except StateLockBusy:
+                print(f"{mux_label()} lane {args.lane}: state lock busy: nothing was sent (not a lane result).",
+                      file=sys.stderr)
+                return not_sent()
+            except OSError as error:
+                return unrecorded(args.lane, error)
         failure, submitted_note, submitted = submit(args.lane, args.text)
         note += submitted_note
-        if submitted and not failure:  # a failed send arms no wait: its marker stays as the old engine knows it
-            record_submitted(args.lane, seq, submitted)
         if plan is not None and plan.snapshot is not None:
             try:
                 log(path, f"assignment: {plan.submitted(failure, submitted)}")
             except (StateLockBusy, OSError) as error:
                 log(path, f"assignment not updated after the submission: {error}")
         log(path, f"sent to {args.lane}" + (f": {failure}" if failure else note))
+        sent_id = (plan.snapshot or {}).get("send_id") if plan is not None else None
+        if isinstance(ctx.FORWARD_RESULT, dict) and isinstance(sent_id, str) and not failure:
+            # Sent for another machine: the assignment its trailer names (forwarded.collect), read with no provider call.
+            ctx.FORWARD_RESULT.setdefault("send_ids", {})[args.lane] = sent_id
+        usage.record("send", target=args.lane, send_id=sent_id, caller=who, backend=current().name,
+                     kind=(snapshot or {}).get("kind"), outcome="failed" if failure else submitted or None,
+                     armed=not no_wait)
         if failure:
-            ledger.append(args.lane, "send-failed", send=seq, failure=failure, by=by, best_effort=True)
             if args.foreground:
                 print(failure)
             else:
                 print(failure, file=sys.stderr)
             return 0 if args.foreground else 1
         if no_wait:
-            if running and running[1] and args.until_file and running[1] != str(args.until_file):
-                after = (f" The armed wait (pid {running[0]}) watches {running[1]}, not {args.until_file}: re-arm "
-                         f"with {rearm_command(args.lane, args.until_file)}.")
-            elif running:
+            if running:
                 after = f" The armed wait (pid {running[0]}) carries on."
             else:
-                after = f" No wait is armed: {ctx.TOOL} wait {args.lane}" + (
-                    f" --until-file {args.until_file}" if args.until_file else "") + f", or {ctx.TOOL} watch."
+                after = f" No wait is armed: {ctx.TOOL} wait {args.lane}, or {ctx.TOOL} watch."
             print(f"{mux_label()} lane {args.lane}: sent (--no-wait).{note}{after}")
             return 0
 
-    by = f"{ctx.TOOL} {args.command}" + (f" --until-file {args.until_file}" if args.until_file else "")
+    by = f"{ctx.TOOL} {args.command}"
     replaced = replace_running(pid_path, running, by)
     if replaced:
         log(path, f"replaced the earlier wait pid={replaced}")
     def release_pid() -> None:
+        marker = pruning.moved(pid_path)  # in the archive once --close-on-done archived the lane
         with contextlib.suppress(OSError, ValueError):
-            if json.loads(pid_path.read_text()).get("pid") == os.getpid():
-                pid_path.unlink()
+            if json.loads(marker.read_text()).get("pid") == os.getpid():
+                marker.unlink()
 
     def stopped(signum: int, _frame: object) -> None:
         if ctx.DELIVERING or ctx.STOPPING:
@@ -285,15 +265,10 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         for call in list(CURRENT):
             with contextlib.suppress(OSError):
                 call.terminate()
-        message = stopped_message(args.lane, pid_path, args.until_file)
-        log(path, f"stopped by {signal.Signals(signum).name}: {message}")
-        if ctx.TOLD is None:
-            ledger.stage()
-        replaced_by = re.search(r"replaced by a newer `([^`]*)`", message)
-        ledger.note(args.lane, "ended", reason="replaced" if replaced_by else "stopped",
-                    replaced_by=replaced_by.group(1) if replaced_by else None,
-                    signal=signal.Signals(signum).name, via="wait", pid=os.getpid(), by=ledger.coordinator_pane())
-        ledger.flush(False, timeout=STOPPED_FLUSH_TIMEOUT_S, by=f"{ctx.TOOL} {args.command} stopped")
+        message = stopped_message(args.lane, pid_path)
+        # Stopped once --close-on-done archived the lane (its prune runs on): logged in the archive, never recreated.
+        log(pruning.moved(path), f"stopped by {signal.Signals(signum).name}: {message}")
+        ctx.DELIVERY = []  # nothing it staged reached its caller
         release_pid()
         if args.foreground:
             with contextlib.suppress(OSError, ValueError):
@@ -307,31 +282,35 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         print(f"armed: {ctx.TOOL} {args.command} {args.lane} wakes Codex thread {args.thread} "
               f"within {args.timeout_min:g} min; log {path}.{note}")
         return 0
-    ctx.REPLACED_MARKERS = [pid_path.with_suffix(".replaced")]
+    ctx.REPLACED_MARKERS = [replaced_marker(pid_path)]
     old_handlers = {signum: signal.signal(signum, stopped) for signum in STOP_SIGNALS}
-    write_json(pid_path, {"pid": os.getpid(), "lane": args.lane,
-                          "until_file": str(args.until_file) if args.until_file else None})
-    ledger.append(args.lane, "armed", via="wait", pid=os.getpid(), timeout_min=args.timeout_min,
-                  until_file=str(args.until_file) if args.until_file else None, by=ledger.coordinator_pane(),
-                  best_effort=True)
-    ledger.stage()  # what this wait tells is written once its coordinator has it
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(pid_path, {"pid": os.getpid(), "lane": args.lane})
+    arm_live(args.lane)  # armed: a lane closed from now on by another process is never written into again
+    if remote is None:  # what the wait judges: the record as this send (if any) left it
+        view = delivery.reread(view)
+        usage.record("arm", target=args.lane, send_id=view.send_id, caller=who, backend=current().name,
+                     kind=(snapshot or {}).get("kind"))
     log(path, f"armed lane={args.lane} timeout={args.timeout_min:g}min pid={os.getpid()}"
               + ("" if args.foreground else f" thread={args.thread}")
-              + (f" until_file={args.until_file}" if args.until_file else "")
+              + (f" result={judged}" if (judged := result_path or view.result_path()) else "")
               + (" close_on_done" if args.close_on_done else ""))
     pending = None
     if remote is not None:
         message, forwarded_code, pending = forward_wait(args, remote)
     else:
-        message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints,
-                               snapshot=snapshot)
+        message = wait_message(args.lane, args.timeout_min, note, args.close_on_done, checkpoints,
+                               snapshot=snapshot, view=view)
+        # --close-on-done archived the lane: its log and pid marker are in the archive now, written there (never a
+        # recreated directory of its name, which its next start must find fresh).
+        path, pid_path = pruning.moved(path), pruning.moved(pid_path)
+        ctx.REPLACED_MARKERS = [pruning.moved(marker) for marker in ctx.REPLACED_MARKERS]
     log(path, message)
     release_pid()
-    seen_pending, ctx.SEEN = list(ctx.SEEN), []
-    flush_by = f"{ctx.TOOL} {args.command}"
     ctx.DELIVERING = True
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
+        announced = False
         if args.foreground:
             delivered = False
             try:
@@ -343,21 +322,21 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             if remote is not None and forwarded_code not in (0, CHECKPOINT_EXIT):
                 exit_code = forwarded_code
         else:
-            delivered = wake(args.lane, args.thread, message, path,
-                             ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
+            woken = wake(args.lane, args.thread, message, path,
+                         ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
+            delivered, announced = woken == QUEUED, woken == NOTIFIED
             exit_code = 0
-        if delivered:
-            for seen_lane, seen_path, _ in seen_pending:
-                mark_seen(seen_lane, seen_path)
-        ledger.flush(delivered, by=flush_by)
+        # The record's `delivered` and this caller's cursor, now that it has the outcome (only `announced`: a notice).
+        delivery.commit(delivered, announced=announced)
         if delivered and pending is not None:  # the target's records of the delivered outcome, here
             pending.take()
     finally:
-        # Unblock while ctx.DELIVERING is still True so any stop signal queued between print and flush
-        # is drained by stopped() as a no-op; restore handlers before clearing ctx.DELIVERING.
+        # Unblock while ctx.DELIVERING is still True so any stop signal queued between the print and the record's
+        # write is drained by stopped() as a no-op; restore handlers before clearing ctx.DELIVERING.
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         signal.sigpending()
         for signum, prev in old_handlers.items():
             signal.signal(signum, prev)
         ctx.DELIVERING = False
+        ctx.clear_call()  # its maps end with it: a later call of this process never inherits them
     return exit_code

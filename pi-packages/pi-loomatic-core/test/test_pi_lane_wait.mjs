@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Hermetic tests for loomatic-core's index.ts (lane_wait / job_wait) — issue #137:
-// - Pi never kills a prior lane_wait child itself (prompt, result_file, plain re-arm).
+// - Pi never kills a prior lane_wait child itself (prompt, brief, plain re-arm).
 // - Every live lane_wait child is tracked until its own close; any non-5 outcome (exit 0,
 //   checkpoint exit 4, failure exit 1, external signal) of an older child is delivered even
 //   when a newer child exists for that lane, regardless of which child closes first.
@@ -317,7 +317,7 @@ async function runCase(name, fn) {
 }
 
 try {
-	// 1. Pi never kills a prior wait itself when a newer lane_wait runs (prompt, result_file, plain re-arm).
+	// 1. Pi never kills a prior wait itself when a newer lane_wait runs (prompt, brief, plain re-arm).
 	await runCase("1. Pi never kills a prior wait itself", async ({ ctrlDir, track }) => {
 		const inst = track();
 
@@ -331,14 +331,13 @@ try {
 		assert.equal(existsSync(c1.signaledPath), false, "Pi must not send SIGTERM to prior wait on prompt");
 		assert.equal(alive(c1.pid), true, "prior wait must remain alive when a prompt wait starts");
 
-		const resultFile = path.join(ctrlDir, "result.md");
-		await inst.laneWait({ lane: "alpha", result_file: resultFile, timeout_minutes: 3 });
+		await inst.laneWait({ lane: "alpha", brief: true, timeout_minutes: 3 });
 		const c3 = await waitReady(ctrlDir, "lane", 3);
-		assert.deepEqual(c3.args, ["wait", "alpha", "--until-file", resultFile, "--timeout-min", "3", "--foreground"]);
-		assert.equal(existsSync(c1.signaledPath), false, "prior wait 1 must not be signaled on result_file");
-		assert.equal(existsSync(c2.signaledPath), false, "prior wait 2 must not be signaled on result_file");
-		assert.equal(alive(c1.pid), true, "prior wait 1 must remain alive on result_file");
-		assert.equal(alive(c2.pid), true, "prior wait 2 must remain alive on result_file");
+		assert.deepEqual(c3.args, ["send", "alpha", "--brief", "--timeout-min", "3", "--foreground"]);
+		assert.equal(existsSync(c1.signaledPath), false, "prior wait 1 must not be signaled on brief");
+		assert.equal(existsSync(c2.signaledPath), false, "prior wait 2 must not be signaled on brief");
+		assert.equal(alive(c1.pid), true, "prior wait 1 must remain alive on brief");
+		assert.equal(alive(c2.pid), true, "prior wait 2 must remain alive on brief");
 
 		// Releasing older waits with exit 5 proves each stayed alive until CLI replacement and stayed silent.
 		for (const prior of [c1, c2]) {
@@ -441,11 +440,11 @@ try {
 		await inst.laneWait({ lane: "gamma", prompt: "ping", timeout_minutes: 1 });
 		const c2 = await waitReady(ctrlDir, "lane", 2);
 
-		// Newer child closes first (e.g., exit 2 not armed).
-		releaseCall(c2, { exitCode: 2, stdout: "lane wait: not armed (not a lane result)\n" });
+		// Newer child closes first (e.g., exit 2, a refused send).
+		releaseCall(c2, { exitCode: 2, stdout: "lane send gamma: refused\n" });
 		await waitReaped(c2);
 		await until(() => inst.sent.length === 1, "newer child close wake");
-		assert.equal(inst.sent[0].message.content, "lane wait: not armed (not a lane result)");
+		assert.equal(inst.sent[0].message.content, "lane send gamma: refused");
 
 		// Older child is still live: gamma must stay active and plain lane_wait must see it as already armed.
 		assert.equal(alive(c1.pid), true, "older child must still be alive after newer child closes");
@@ -628,7 +627,7 @@ try {
 		assert.deepEqual([...inst.tools.keys()].sort(), ["job_wait", "lane_wait"], "no new tool registered");
 		assert.deepEqual(
 			Object.keys(inst.tools.get("lane_wait").parameters).sort(),
-			["brief", "lane", "new_result", "prompt", "result_file", "timeout_minutes"],
+			["brief", "lane", "new_result", "prompt", "timeout_minutes"],
 			"lane_wait exposes only the supported parameters",
 		);
 
@@ -755,23 +754,16 @@ try {
 		]);
 	});
 
-	// 11. brief excludes prompt, new_result and result_file; new_result needs prompt and excludes result_file. A
-	// refused call runs nothing and arms nothing.
-	await runCase("11. conflicting brief, new_result, prompt and result_file are refused", async ({ ctrlDir, track }) => {
+	// 11. brief excludes prompt and new_result; new_result needs prompt. A refused call runs nothing and arms nothing.
+	await runCase("11. conflicting brief, new_result and prompt are refused", async ({ ctrlDir, track }) => {
 		const inst = track();
-		const resultFile = path.join(ctrlDir, "result.md");
 		for (const params of [
 			{ prompt: "do it", brief: true },
 			{ brief: true, new_result: true },
-			{ brief: true, result_file: resultFile },
 		]) {
-			await assert.rejects(inst.laneWait({ lane: "mu", timeout_minutes: 1, ...params }), /brief .*excludes prompt, new_result and result_file/);
+			await assert.rejects(inst.laneWait({ lane: "mu", timeout_minutes: 1, ...params }), /brief .*excludes prompt and new_result/);
 		}
 		await assert.rejects(inst.laneWait({ lane: "mu", new_result: true, timeout_minutes: 1 }), /new_result .*needs prompt/);
-		await assert.rejects(
-			inst.laneWait({ lane: "mu", prompt: "do it", new_result: true, result_file: resultFile, timeout_minutes: 1 }),
-			/new_result .*excludes result_file/,
-		);
 		await sleep(100);
 		assert.deepEqual(readdirSync(ctrlDir).filter((entry) => entry.startsWith("lane-")), [], "a refused call runs no lane");
 		assert.deepEqual(inst.waitEvents, [], "a refused call arms nothing");

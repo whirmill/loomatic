@@ -264,19 +264,19 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 | `LANE_JOB_NOTICE_S` | 1200 s | an idle lane on its own background job before the job notice |
 | `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
 | `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
-| `LANE_PRUNE_DAYS` | 14 | the retention of released lanes' files |
+| `LANE_PRUNE_DAYS` | 14 | the retention of closed lanes' archived directories (`lane prune`, `close`) |
 | `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
 | `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
 
 `lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
 ([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
-`LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
-mechanisms retire (#234), and so do three transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
-`LANE_FLUSHER_TIMEOUT_S` and the Codex wake-up's `LANE_CODEX_QUEUE_TIMEOUT_S`.
+The watch's batch window, the delivery ledger's flush bounds and the daily auto-prune's opt-out retired with
+their mechanisms (#234), and their settings with them.
 `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
 `MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
 backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
-polling and checkpoint backstop, the state lock's timeout, the own-job thresholds) is a module constant.
+polling and checkpoint backstop, the state lock's timeout, the own-job thresholds, the Codex wake-up's `codex queue`
+bound) is a module constant.
 `lane help` names the settings on either backend.
 
 `LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
@@ -458,7 +458,7 @@ mux-job prune [--dry-run]
 - Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
   generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
   `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
-  record (`<lane>.lane`: a lane started here, or forwarded here by another machine), by name: a lane started again under its name has a
+  record (`<lane>/.meta/lane.json`: a lane started here, or forwarded here by another machine), by name: a lane started again under its name has a
   new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
   (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
   written before owners were recorded) is never guarded.
@@ -663,7 +663,7 @@ contract suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
 ## lane on Rex
 
 `lane` on Rex is the lane engine with Rex as its process backend, as on Herdr: the same commands,
-options, records, briefs, waits, ledger and release (one package, the lane engine `mux_lane`, with a backend
+options, records, briefs, waits, usage log and release (one package, the lane engine `mux_lane`, with a backend
 seam in `mux_lane/backend.py`: `mux_provider.LaneProvider`, which `backend_herdr.py`'s `HerdrBackend`, a Herdr provider, and
 `backend_rex.py`'s `RexBackend`, a Rex provider, implement). A Rex session is the workspace, a window the tab, a block the pane.
 What it prints names itself and its multiplexer: every hint says `lane <command>`, a lane's messages
@@ -730,15 +730,17 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   later wait skip its 20 s resume phase (orchestration.md, as on Herdr).
 - **Waits.** Event-driven: the stream is queued, so a burst of reports is never lost. A watch that wakes
   on one lane waits up to a second for the others' news and reads every lane again before it reports,
-  so lanes that finish together are reported together; a result delivered once is not news again, and
-  a later one is (delivery is per send, even with the same text). Without the stream (no server, an old
-  rex, a stream that carries nothing within 3 s or ends mid-wait) the waits poll, as on Herdr without
-  its event bus. A watch keeps one `rex events` across its rounds and the sends to its lanes,
+  so lanes that finish together are reported together; a result delivered once to a caller is not news to it
+  again, and a later one is (delivery is per send and per caller, even with the same text: the assignment
+  record's cursors, orchestration-coordination.md). A report stamped (`updated_at`) before the send's snapshot, read
+  from the stream or by a look, is the idle before the prompt went in and never ends a wait. A stream that ends mid-wait is subscribed again (up to
+  3 times) and every lane read again; without the stream (no server, an old rex, a stream that carries nothing
+  within 3 s or keeps ending) the waits poll, as on Herdr without its event bus. A watch keeps one `rex events` across its rounds and the sends to its lanes,
   judges a lane (its result file and checkpoints) only when what is seen of it changes, those files' stats
   changed, or a backstop or grace falls due (a working lane reported working again costs no read), checks its lanes' records by
   their stats every 10 s and at each event, and wakes at once on another
   machine's news (a pipe its threads write to), not at the tick; polling, it opens no stream at all.
-  `--coalesce-s` batches summary checkpoints the same way on Rex and Herdr, streamed or polled.
+  Every outcome ends it at once, the same way on Rex and Herdr, streamed or polled.
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex): `status` marks a lane whose coordinator
@@ -844,10 +846,10 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   `pi --session`, `codex resume`, `agy --conversation` (never `--last`/`--continue`, which can pick
   another session in the same cwd). Every other flag (access, model, effort) comes from the start, never
   from a reported command. The start record keeps `resume`, `model` and `effort` (additive fields);
-  the log, the ledger (`"resumed": true`) and the output never show the session ID. These flags take a known
+  the log (`resumed its session`) and the output never show the session ID. These flags take a known
   ID (`pi --session` also a session file); they list nothing.
 - **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
-  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>.session` for Codex and agy
+  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>/.meta/session` for Codex and agy
   (the lane session hook below; on the lane's machine for a lane on another machine), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
   `pi --resume`). For Herdr maintenance alone, `herdr update --handoff` keeps the PTYs.
 - **The lane session hook** (`~/.local/lib/mux/lane_session.py`, mux component). Codex hands its
@@ -855,7 +857,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   (`conversationId`): the same fields Herdr's own integration reads. The orchestration component adds
   the Codex hook to `~/.codex/hooks.json`, the antigravity component the `loomatic-lane-session` group
   to `~/.gemini/config/hooks.json`. Inside a lane the harness runs it in the lane's environment, and
-  it writes `<state dir>/<lane>.session` (0600, atomic: harness, session, cwd, generation, pane) only
+  it writes `<state dir>/<lane>/.meta/session` (0600, atomic: harness, session, cwd, generation, pane) only
   when the lane's start record here has this `LOOMATIC_LANE_GENERATION` and this
   harness as its kind, the harness is the lane's own (a harness started from the lane's tool shell
   inherits its parent's `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID`, which differs from its own:
@@ -902,11 +904,9 @@ lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools
 hand, [cleanup.md](cleanup.md)).
 
 The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
-`engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
-(where a send's result stands with the coordinator: none, predating acknowledgements, unacknowledged,
-acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
-strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
-`waiting.submission_confirmed`, `ledger.unacked`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
+`engine.judge` gives one observation of a lane) and `Submitted` (what a send's submission showed). The string
+ones are `StrEnum`, so the records and rows that carry them stay plain strings. A function that branches on one is an
+exhaustive `match` ending in `assert_never` (`waiting.outcome`, `waiting.submission_confirmed`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
 basedpyright (`npm:basedpyright` of `installer/mise.toml`, opt-in with the nvim component; CI installs the same pin) over the modules
 holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
 without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or
@@ -917,7 +917,7 @@ Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`
 library `~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py` (no fallback import from there). A leftover copy of the former package, the library or the shim that
 later stood at the old guard path shadows nothing (no code imports it) and is removed by hand
-([cleanup.md](cleanup.md)). A lane on another machine is reached by forwarding (`lane forwarded --interface 1`, #220;
+([cleanup.md](cleanup.md)). A lane on another machine is reached by forwarding (`lane forwarded --interface 2`, #220;
 `lane remote`, the former protocol 6, answers protocol 7 so an older coordinator stops and names the machine to
 sync), and lane state stays in `~/.local/state/lane/`. There is no migration: lanes are closed before the cutover, and
 the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine
