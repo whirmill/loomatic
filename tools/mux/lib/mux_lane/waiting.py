@@ -185,8 +185,9 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
                 message += f" Checkpoints since the send: {checkpoint_text(texts)}."
                 counts = {**spec, "log": news.get("log", 0), "lines": news.get("lines", 0)}
     sha = digest(path)
-    tell(view, lane, "result", marker, line=line, sha256=sha, file=str(path), state=state,
-         checkpoints=counts, reported=reported)
+    # Still working past the settle bound: told so, a re-armed wait reports its settle (engine.result_unsettled_of).
+    tell(view, lane, "result", marker, line=line, sha256=sha, file=str(path),
+         state=state or ("working" if error == "timeout" else None), checkpoints=counts, reported=reported)
     if close_on_done:
         if state == "unknown":
             message += (f" --close-on-done: left open: its state stayed unknown for {SETTLE_MS // 60_000} min (its "
