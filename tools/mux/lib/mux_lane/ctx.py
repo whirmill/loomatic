@@ -87,9 +87,20 @@ FORWARD_RESULT: dict | None = None
 # What a stopped wait or watch runs before os._exit skips every `finally` (a forwarded command's scratch and its
 # `.remote-pid` markers there): each called once, errors ignored.
 AT_STOP: list = []
-# The lane directories this process moved to the archive (pruning.archive): each one's archive, where this process's
-# later writes of that lane's files go (pruning.moved), never into a recreated directory of its name.
+# The lane directories this call moved to the archive (pruning.archive): each one's archive, where this call's later
+# writes of that lane's files go (pruning.moved), never into a recreated directory of its name. Per call: each wait
+# and watch starts it empty (clear_call), so a lane reopened since is never routed to its previous archive.
 ARCHIVED: dict[Path, Path] = {}
+# The lane directories this call's wait or watch armed in, each with its identity then (state.arm_live; None: it had
+# none): a late log of a lane file goes only into the directory still there with that identity (state.log), so a lane
+# closed meanwhile by another process (archived, maybe reopened) never has its directory recreated nor a stale line.
+LIVE: dict[Path, tuple[int, int] | None] = {}
+
+
+def clear_call() -> None:
+    """Start a wait's or watch's own archive and live-directory maps (one process may run several)."""
+    ARCHIVED.clear()
+    LIVE.clear()
 
 
 def run_at_stop() -> None:

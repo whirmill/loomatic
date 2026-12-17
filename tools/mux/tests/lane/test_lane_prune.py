@@ -6,6 +6,7 @@ import argparse
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -449,6 +450,28 @@ class ArchiveTests(PruneFixture):
         self.assertEqual((elsewhere / "victim-a-g1/keep.md").read_text(), "not an archive")
         self.assertTrue(self.archive_dir.is_symlink())
 
+
+    def test_a_dangling_link_or_a_file_as_the_archive_is_refused_as_no_real_directory(self) -> None:
+        """#234 D2 review 2: a dangling link or a file in the archive's place is refused before anything is made
+        there, with the same error as a link to a directory; the lane's directory stays."""
+        pruning = self.pruning()
+        for kind in ("dangling link", "file"):
+            with self.subTest(kind=kind):
+                if kind == "file":
+                    self.archive_dir.write_text("not an archive")
+                else:
+                    self.archive_dir.symlink_to(self.outside / "missing", target_is_directory=True)
+                self.lane("lane-e")
+                try:
+                    with self.assertRaises(OSError) as refused:
+                        pruning.archive("lane-e", "g1")
+                    self.assertIsInstance(refused.exception, NotADirectoryError)
+                    self.assertIn("the archive is no real directory", str(refused.exception))
+                    self.assertTrue((self.dir / "lane-e/brief.md").exists())
+                    self.assertFalse(os.path.lexists(self.outside / "missing"))
+                finally:
+                    self.archive_dir.unlink()
+                    shutil.rmtree(self.dir / "lane-e")
 
 NO_AUTO_PRUNE = no_auto_prune()
 

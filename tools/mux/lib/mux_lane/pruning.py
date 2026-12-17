@@ -81,8 +81,9 @@ def archive(lane: str, generation: object = None) -> Path | None:
     except FileNotFoundError:
         return None
     folder = archive_dir()
-    folder.mkdir(mode=0o700, exist_ok=True)
-    real_directory(folder)  # a link to a directory, which mkdir accepts, is refused
+    if not real_directory(folder):  # a link (dangling or to a directory) or a file there is refused, never followed
+        folder.mkdir(mode=0o700, exist_ok=True)
+        real_directory(folder)  # one made meanwhile: a link to a directory, which mkdir accepts, is refused too
     base = f"{source.name}-{token_of(generation)}"
     target, count = folder / base, 1
     while os.path.lexists(target):
@@ -95,7 +96,7 @@ def archive(lane: str, generation: object = None) -> Path | None:
 
 
 def moved(path: Path) -> Path:
-    """Where `path`, a file in a lane directory this process archived, is now: in its archive; else `path`."""
+    """Where `path`, a file in a lane directory this call archived, is now: in its archive; else `path`."""
     for source, target in ctx.ARCHIVED.items():
         with contextlib.suppress(ValueError):
             return target / path.relative_to(source)
