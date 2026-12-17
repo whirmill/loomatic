@@ -29,7 +29,8 @@ SATISFIED_BY_COMMAND = {"mise": "mise"}
 MISE_UV = "aqua:astral-sh/uv"
 # The mise.toml keys whose tools came from Homebrew or the distro before #249: a copy of their executables that a
 # package manager installed stays (the installer never removes one), and the install log names it with the command
-# that would (report_system_copies). Their ~/.local/bin links come first on the zsh configuration's PATH.
+# that would (report_system_copies). Their ~/.local/bin links come ahead of the system and Homebrew directories on the
+# zsh configuration's PATH.
 FORMER_SYSTEM_KEYS = frozenset({
     "aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli",
     "aqua:koalaman/shellcheck", "aqua:mvdan/sh", "aqua:rhysd/actionlint", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd",
@@ -299,9 +300,11 @@ class PackagesMixin:
         installs = os.path.realpath(self.mise_installs(env))
         for name in names:
             for copy in self.command_copies(name):
-                real = Path(os.path.realpath(copy))
-                if (os.path.realpath(Path(copy).parent) == local_bin or real.is_relative_to(installs)
-                        or any(Path(copy).is_relative_to(home) or real.is_relative_to(home) for home in homes)):
+                # Its directory resolved too: a home's own link to a file outside it (reached through a symlinked
+                # home or not) is the user's, as a file under a home is.
+                real, directory = Path(os.path.realpath(copy)), Path(os.path.realpath(Path(copy).parent))
+                if (str(directory) == local_bin or real.is_relative_to(installs)
+                        or any(directory.is_relative_to(home) or real.is_relative_to(home) for home in homes)):
                     continue  # mise's own link, or a copy of the user's under a home: no package's
                 removal = self.system_copy_removal(name, Path(copy))
                 self.runner.log(f"{name}: a system copy stays at {copy} (the installer never removes it; the zsh "

@@ -31,6 +31,7 @@ from unittest.mock import patch
 import bootstrap
 from bootstrap import PENDING_EXIT, BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST, SelectionCatalog, load_overlay
+from bootstrap_app.packages import FORMER_SYSTEM_KEYS
 from bootstrap_manifest import validate_manifest
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
@@ -596,6 +597,11 @@ class PackageListTableTests(unittest.TestCase):
         self.assertEqual(lists.selection(loaded, manifest, ["rex"], "linux"),
                          {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
 
+    def test_the_former_system_keys_are_mise_toml_keys(self) -> None:
+        # report_system_copies runs for the keys of FORMER_SYSTEM_KEYS (#249): a renamed or removed mise.toml key would
+        # silently drop its tool's report.
+        self.assertLessEqual(FORMER_SYSTEM_KEYS, set(read_toml("installer/mise.toml")["tools"]))
+
     def test_the_runtime_probes_check_the_mise_toml_pins(self) -> None:
         # check_provider_smoke.py (Herdr), check_rex_runtime.py and check_worktrunk_runtime.py compare the installed version
         # with installer/mise.toml's.
@@ -1011,7 +1017,13 @@ class PackageStepTests(unittest.TestCase):
         # Run by another user's home (HOME) for this one (--home): that user's own copies are no package's either.
         caller = self.root / "caller"
         callers = executable(caller / ".local/bin/fzf")
-        path = os.pathsep.join((self.env()["PATH"], str(system), str(own.parent), str(callers.parent)))
+        # A link of the user's in a home reached through a symlink, to a file outside the homes: no package's either.
+        outside = executable(self.root / "opt/yq")
+        (self.home / "tools").mkdir()
+        (self.home / "tools/yq").symlink_to(outside)
+        (self.root / "home-link").symlink_to(self.home)
+        linked = self.root / "home-link/tools"
+        path = os.pathsep.join((self.env()["PATH"], str(system), str(own.parent), str(callers.parent), str(linked)))
         code, output = self.install(self.linux(), "agent-shell", home=caller, home_arg=self.home,
                                     environ={"PATH": path})
         self.assertEqual(code, 0, output[-3000:])
@@ -1022,6 +1034,7 @@ class PackageStepTests(unittest.TestCase):
         self.assertIn("jq: a system copy stays at", output)
         self.assertNotIn(str(own), output)
         self.assertNotIn(str(callers), output)
+        self.assertNotIn(f"{linked}/yq", output)
         self.assertEqual(self.calls("sudo"), [])
         self.assertTrue((system / "rg").is_file() and (system / "jq").is_file(), "a system copy was removed")
         # macOS: the brew on PATH is <prefix>/bin/brew, so this root is the prefix.
