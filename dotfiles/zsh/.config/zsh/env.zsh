@@ -18,31 +18,63 @@ append_path() {
   esac
 }
 
-# Puts dir first on PATH, as prepend_path does; when PATH already has it behind a system or Homebrew directory (an
-# inherited PATH that macOS's path_helper or `brew shellenv` reordered in a nested login shell), moves it just ahead
-# of the first such directory instead, so the entries already in front of it (a lane's guard shims) keep their place.
+# The system and Homebrew directories (in $reply): the ones a Homebrew or distro copy of a tool sits in.
+zsh_env_system_dirs() {
+  emulate -L zsh
+  reply=(/usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin /opt/homebrew/bin /opt/homebrew/sbin
+    /home/linuxbrew/.linuxbrew/bin /home/linuxbrew/.linuxbrew/sbin)
+  local prefix
+  for prefix in "${HOMEBREW_PREFIX:-}" "${_loomatic_inherited_brew_prefix:-}"; do
+    [[ -n "$prefix" ]] && reply+=("$prefix/bin" "$prefix/sbin")
+  done
+}
+
+# A login shell: puts the entries its inherited PATH had ahead of the first system or Homebrew directory (.zshenv's
+# snapshot) back in front, in their order, after the system profile reordered them (macOS's path_helper puts the
+# system directories first) or `brew shellenv` prepended its own. Once per shell; entries removed since stay out.
+# A PATH starting with a system directory (a plain login on a fresh terminal) has none, so nothing moves.
+zsh_env_restore_inherited_lead() {
+  emulate -L zsh
+  (( ${+_loomatic_inherited_path} )) || return 0
+  local -a reply lead inherited=("${(@)_loomatic_inherited_path}")
+  zsh_env_system_dirs
+  unset _loomatic_inherited_path _loomatic_inherited_brew_prefix
+  local entry
+  for entry in "${inherited[@]}"; do
+    (( ${reply[(Ie)$entry]} )) && break
+    [[ -n "$entry" ]] && (( ${path[(Ie)$entry]} )) && (( ! ${lead[(Ie)$entry]} )) && lead+=("$entry")
+  done
+  (( ${#lead} )) || return 0
+  path=("${lead[@]}" "${(@)path:|lead}")
+  export PATH
+}
+
+# Puts dir just ahead of the first system or Homebrew directory on PATH, whether PATH lacks it or has it behind one
+# (an inherited PATH that `brew shellenv` reordered), so the entries in front of them (a lane's guard shims, a
+# virtualenv) keep their place; a PATH that starts with a system directory gets it first, and one without any, last.
 # ~/.local/bin holds mise's links to the pinned tools (#249), which must win over a Homebrew or distro copy.
 prefer_path() {
   emulate -L zsh
-  local dir="$1" entry
+  local dir="$1"
   [[ -d "$dir" ]] || return
+  local -a reply rest
+  zsh_env_system_dirs
   local -i at=${path[(ie)$dir]} index
-  if (( at > ${#path} )); then
-    path=("$dir" "${path[@]}")
-    export PATH
-    return
-  fi
-  local -a system=(/usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin /opt/homebrew/bin /opt/homebrew/sbin
-    /home/linuxbrew/.linuxbrew/bin /home/linuxbrew/.linuxbrew/sbin)
-  [[ -n "${HOMEBREW_PREFIX:-}" ]] && system+=("$HOMEBREW_PREFIX/bin" "$HOMEBREW_PREFIX/sbin")
-  for (( index = 1; index < at; index++ )); do
-    entry="${path[index]}"
-    if (( ${system[(Ie)$entry]} )); then
-      path=("${(@)path[1,index-1]}" "$dir" "${(@)${(@)path[index,-1]}:#$dir}")
+  for (( index = 1; index <= ${#path} && index < at; index++ )); do
+    if (( ${reply[(Ie)${path[index]}]} )); then
+      rest=("${(@)path[index,-1]}")
+      if (( index == 1 )); then
+        path=("$dir" "${(@)rest:#$dir}")
+      else
+        path=("${(@)path[1,index-1]}" "$dir" "${(@)rest:#$dir}")
+      fi
       export PATH
       return
     fi
   done
+  (( at > ${#path} )) || return 0
+  path+=("$dir")
+  export PATH
 }
 
 prepend_fpath() {
@@ -267,6 +299,7 @@ fi
 
 zsh_env_reapply_paths() {
   emulate -L zsh
+  zsh_env_restore_inherited_lead
   prefer_path "$HOME/.local/bin"
   prepend_path "$HOME/go/bin"
 
