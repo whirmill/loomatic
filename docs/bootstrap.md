@@ -33,9 +33,9 @@ effect: no package list, no pinned CPython (a verified one already in `~/.local/
 used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
 installer's own interpreter; never `uv python install`), no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
-it: `installer/sync.py install --yes`, `installer/sync.py install --yes --components pi`. Antigen is a manual
-prerequisite on every run, explicit or not ([antigen](#antigen)): one `Manual step:` line names its command when
-`~/.antigen/antigen.zsh` is missing or is not antigen itself. A dependencies-kind component the home does not have yet is
+it: `installer/sync.py install --yes`, `installer/sync.py install --yes --components pi`. antidote is a manual
+prerequisite on every run, explicit or not ([antidote](#antidote)): one `Manual step:` line names its command when
+`~/.antidote` is missing or is not checked out at its pinned commit. A dependencies-kind component the home does not have yet is
 neither marked, recorded nor enabled by it.
 
 The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
@@ -61,7 +61,7 @@ later installs without `--profile`, the configuration-only sync among them, reap
   service, no write outside the home. `--components` may name only those two; `--dependencies`,
   `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written. Its
   multiplexer backend is Rex only (`mux_backend = "rex"` in the profile: the owner's selection, not a built-in
-  default; no Herdr TUI, no herdr-core). Each missing manual step (zsh, antigen, the Rex Linux server) is one `Manual
+  default; no Herdr TUI, no herdr-core). Each missing manual step (zsh, antidote, the Rex Linux server) is one `Manual
   step:` line naming its documented step. The install record lists what the profile syncs (`zsh`, `bash-login`): the
   components and dependencies of a former full install leave it. `forge-task finish` skips a machine whose install record names
   `access-only`, with that reason (`.agents/forge.toml` `[post_merge.skip]`): no fast-forward, post-merge sync or
@@ -172,15 +172,13 @@ most recent run directories are kept (the run names what it removed). Older
 are left alone: remove them by hand. Old
 repo-backed symlinks inside managed targets are expanded into real files first,
 so machine-local files never land in this checkout. Generated zsh caches
-(`~/.zcompdump`) are cleared after sync. Antigen does not rebuild its bundle
-cache when `~/.zshrc` changes, so retired bundles would keep loading: when the
-zsh component's sync changes `~/.zshrc`, or when an existing
-`~/.antigen/init.zsh` records bundles other than those the managed `dotfiles/zsh/.zshrc`
-declares (its `_ANTIGEN_BUNDLE_RECORD`), the sync moves `~/.antigen/init.zsh`
-and `~/.antigen/init.zsh.zwc` into the run's backup (`.antigen/` beneath it) and
-Antigen rebuilds the cache at the next shell. A matching cache stays, one
-without a bundle record is left alone (the run says so), and `--dry-run` only
-logs the move.
+(`~/.zcompdump`) are cleared after sync. antidote rebuilds its static bundle
+`~/.zsh_plugins.zsh` only when `~/.zsh_plugins.txt` is newer, and the sync copies
+the list with its checkout's modification time: when the zsh component's sync
+changes or creates `~/.zsh_plugins.txt`, it moves `~/.zsh_plugins.zsh` and
+`~/.zsh_plugins.zsh.zwc` into the run's backup, and antidote rebuilds the bundle
+from the new list at the next shell. An unchanged list leaves it (a list you edit
+by hand is newer, so antidote rebuilds it itself), and `--dry-run` only logs the move.
 
 One install runs per home at a time: a real run holds
 `~/.local/state/loomatic/install.lock` (removed when it ends), and a second one
@@ -600,7 +598,7 @@ files: it installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.p10k.zsh`, `~/.config/zsh`; zsh itself from the package lists ([Package sources](#package-sources)); antigen is a manual step ([antigen](#antigen)) |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.zsh_plugins.txt` (the plugins antidote loads), `~/.p10k.zsh`, `~/.config/zsh`; zsh itself from the package lists ([Package sources](#package-sources)); antidote is a manual step ([antidote](#antidote)) |
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
 | `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default`; git itself from the package lists |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
@@ -1015,7 +1013,7 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 
 ## Package sources
 
-**Status: the installer's behavior (#171), but for antigen (row 38).** The package lists and the steps that read
+**Status: the installer's behavior (#171), but for antigen (row 38, retired for antidote by #256).** The package lists and the steps that read
 them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin), rows 10-17 (the
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
@@ -1032,7 +1030,8 @@ and the pins report's PyPI lookup and cutoff column, then, when the last four ro
 with the git and zsh components; the rex-app cask, row 41, with `rex`; Worktrunk, row 64, from mise's
 `aqua:max-sixty/worktrunk` with the `worktrunk` component and every harness), the package-manager and `sudo` steps,
 the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. Antigen (row 38), the
-manifest's last dependency, became the manual step F5 names in stage 8f, and the `download-file` method left with it:
+manifest's last dependency, became the manual step F5 names in stage 8f (antidote replaced it in #256, a manual step
+too), and the `download-file` method left with it:
 no dependency has an installer any more, and the manifest refuses one. #249 then moved the command-line tools
 Homebrew or the distribution still supplied to mise wherever a checksummed release exists (the agent toolbelt, the
 editor's tools, the toolkit's bat, direnv and lazygit, pandoc, the 1Password CLI, and uv on macOS), so macOS and Linux
@@ -1063,7 +1062,7 @@ Each row has exactly one source per platform:
 4. **A tool's own install command** (`az extension add`, `rustup component add`), a self-updating vendor build or
    an item with no verified source is a **documented manual prerequisite** (F3, F5, F8): the installer runs no
    tool's installer and downloads nothing itself.
-5. **access-only** (a no-root Linux host without mise, the 8f profile) covers only zsh, antigen, the zsh
+5. **access-only** (a no-root Linux host without mise, the 8f profile) covers only zsh, antidote, the zsh
    configuration and the Rex Linux server (its one backend, #239); each binary there is a manual step, applied where
    absent.
 
@@ -1224,7 +1223,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
 | 36 | direnv | opt-in (toolkit) | mise `aqua:direnv/direnv` 2.38.2 | same | — | Lock sha256 (#249) |
 | 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
-| 38 | antigen | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit and sha256 |
+| 38 | antidote (antigen until #256) | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit, verified by git |
 | 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.107.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
 | 40 | herdr | backend (herdr) | mise `github:herdrdev/herdr` 0.9.5 | same | — | GitHub attestations at lock; access-only is Rex only (#239) |
 | 41 | rex-app | backend (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
@@ -1299,7 +1298,8 @@ The owner's decisions on the inventory (#171), all as recommended by the cross-v
   uv too comes from mise on macOS).
 - **F2** access-only zsh: the host's zsh when it has one, else `romkatv/zsh-bin` at a pinned commit with its sha256,
   installed in `~/.local` ([access-only](#access-only-a-no-root-linux-host)).
-- **F3, F5, F8** Manual prerequisites: herdr-core (F3); antigen, with a sha256 check (F5); az-log-analytics, lsp-rust,
+- **F3, F5, F8** Manual prerequisites: herdr-core (F3); antigen, with a sha256 check (F5; antidote at a pinned commit
+  since #256); az-log-analytics, lsp-rust,
   the macOS C compiler (F8; 1password-cli on Linux was one until #249 put it on mise).
 - **F4** mise `http:` with a sha256 per platform for antigravity-cli and the Linux Rex server.
 - **F6** mise's npm backend through aube, with the `mise.lock` sidecars, a per-tool `minimum_release_age` and
@@ -1327,7 +1327,7 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 2. Homebrew, from its documented installer at <https://brew.sh>.
 3. A Python 3.11 or later to run the installer (macOS's `/usr/bin/python3` is older): `brew install python`, then
    run the installer with `/opt/homebrew/bin/python3`.
-4. antigen (F5): see [antigen](#antigen).
+4. antidote (F5): see [antidote](#antidote).
 5. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
    opt-ins), which brings `mise`; `mise install --locked`, with `node` before the `npm:` tools, which brings `uv`;
    `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
@@ -1340,7 +1340,7 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 1. The distro packages, by hand with `sudo`: `sudo pacman -S --needed git python mise`, then the rest of
    `installer/linux-packages.txt`. The installer checks that list and prints the exact `sudo pacman -S` for what is
    missing. mise may also come from its documented installer; uv comes from mise (F12), not from the distro.
-2. antigen (F5): see [antigen](#antigen). herdr-core (F3), only with the herdr-app component: Herdr's documented
+2. antidote (F5): see [antidote](#antidote). herdr-core (F3), only with the herdr-app component: Herdr's documented
    herdr-core install, checked against the sha256 that `https://releases.herdr.dev/core/latest.json` lists, then
    `hc update` to update it.
 3. The first explicit install runs, in order: the distro-package check (a missing package exits 75 with the exact
@@ -1378,25 +1378,37 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
    d=$(mktemp -d) && curl -fsSL -o "$d/rex.tar.gz" https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz && echo "5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac  $d/rex.tar.gz" | sha256sum -c - && tar -xzf "$d/rex.tar.gz" -C "$d" rex && mkdir -p ~/.local/bin && install -m 755 "$d/rex" ~/.local/bin/rex
    ```
 
-4. antigen (F5): see [antigen](#antigen).
+4. antidote (F5): see [antidote](#antidote).
 5. `python3 installer/sync.py install --yes --profile access-only` from the host's checkout ([Profiles](#profiles)):
    it syncs the zsh configuration and `~/.bash_profile` (the previous one goes to the run's backup; keep machine-local
    login lines in `~/.profile`), records the profile, and names each manual step above still missing. Rerun it after
    a `git pull`; it is idempotent. `ssh -t HOST bash --noprofile` reaches a plain bash if zsh misbehaves.
 
-#### antigen
+#### antidote
 
-antigen v2.3.0 from its pinned commit, the self-contained `bin/antigen.zsh`, into the `~/.antigen/antigen.zsh` the
-zsh configuration sources (zsh starts without plugins until it is there):
+antidote v2.4.0 (#256; it replaced antigen), checked out at its commit into the `~/.antidote` the zsh configuration
+sources (zsh starts without plugins until it is there). The same command installs it and moves an existing checkout to
+the pin; git verifies the checkout by the commit's hash:
 
 ```sh
-mkdir -p ~/.antigen && curl -fsSL -o ~/.antigen/antigen.zsh.new https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282bd18dce1e965b3e9ffb13af04da2/bin/antigen.zsh && echo "0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e  $HOME/.antigen/antigen.zsh.new" | shasum -a 256 -c - && mv ~/.antigen/antigen.zsh.new ~/.antigen/antigen.zsh
+git init -q ~/.antidote && git -C ~/.antidote fetch -q --depth 1 https://github.com/mattmc3/antidote.git db7fc72fe4def06248893584f43857c0858a7a3e && git -C ~/.antidote -c advice.detachedHead=false checkout -q --detach db7fc72fe4def06248893584f43857c0858a7a3e
 ```
 
-The repository's top-level `antigen.zsh` at that commit is only a loader for `bin/antigen.zsh` beside it, so it does
-not work alone. The installer never fetches antigen: every install, explicit or configuration-only, checks that
-`~/.antigen/antigen.zsh` defines the `antigen` function (the 84-byte loader an earlier installer pinned does not) and
-otherwise prints this command, with `sha256sum -c -` on Linux. The access-only profile names it the same way.
+antidote needs git 2.29 or newer to clone its bundles. It publishes no release files and has no mise backend, so a
+pinned git checkout is its pinned source; it stays a manual step like antigen before it (F5): the installer never
+fetches it, and the access-only profile fetches nothing. Every install, explicit or configuration-only, checks that
+`~/.antidote` holds `antidote.zsh` with its git HEAD detached at that commit and otherwise prints this command; the
+access-only profile names it the same way. To move the pin, change `ANTIDOTE_VERSION` and `ANTIDOTE_COMMIT` in
+`installer/lib/loomatic_installer/bootstrap_app/local.py` and this command together.
+
+The plugins, in load order, are `dotfiles/zsh/.zsh_plugins.txt` (synced to `~/.zsh_plugins.txt`): the oh-my-zsh
+library and its git, pip, command-not-found and wd plugins, zsh-syntax-highlighting, zsh-completions and
+Powerlevel10k, as antigen loaded them. `antidote load` in `~/.zshrc` bundles the list into the static
+`~/.zsh_plugins.zsh` and sources it; the first interactive shell clones the plugins into antidote's home
+(`~/Library/Caches/antidote` on macOS, `~/.cache/antidote` elsewhere). `~/.zshrc` sets `ZSH` and `ZSH_CACHE_DIR` for
+oh-my-zsh as antigen did, and replays the `compdef` calls plugins make while they load after its one audited
+`compinit` (antigen's cache dropped them). `antidote update` updates the plugins; the antidote checkout itself moves
+only with the pin.
 
 #### az-log-analytics
 
@@ -1639,18 +1651,19 @@ its head commit, and runs it again on the default branch after each promotion.
   lane's post-exit pane shell keep default zsh semantics. Set
   `LOOMATIC_ZSH_BASH_COMPAT=0` to opt out. Pi, and `agy` on Linux, run bash; the root contract's shell-neutral
   rule covers every harness.
-- Antigen plugins and Powerlevel10k load only with a real TTY. The first
-  interactive shell on a new machine downloads Antigen bundles and is slower.
+- antidote's plugins and Powerlevel10k load only with a real TTY. The first
+  interactive shell on a new machine clones the plugins and is slower.
 - compinit audits its completion directories and asks about any that are
   group- or other-writable. Under a umask of 002 (Debian-style user private
-  groups) Antigen creates `~/.antigen` and clones its bundles that way, so the
-  zsh component's sync, whether or not Antigen is present, removes
-  group and other write from every real directory under `~/.antigen`, under the
-  managed fpath entries in the home (`~/.docker/completions`) and from their
-  parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
+  groups) git clones `~/.antidote` and antidote's plugins that way, so the
+  zsh component's sync, whether or not antidote is present, removes
+  group and other write from every real directory under `~/.antidote`, under
+  antidote's home (`~/Library/Caches/antidote` on macOS, `~/.cache/antidote`
+  elsewhere), under the managed fpath entries in the home (`~/.docker/completions`)
+  and from their parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
   never touches anything outside the home or regular files' modes, never
-  creates an absent directory, and a dry run only reports it. Bundles Antigen
-  clones later (the first interactive shell, `antigen update`) get the umask's
+  creates an absent directory, and a dry run only reports it. Plugins antidote
+  clones later (the first interactive shell, `antidote update`) get the umask's
   mode until the next sync.
 - direnv (opt-in, `toolkit` component) is hooked into your interactive TTY shells
   only: an `.envrc` you have `direnv allow`ed loads on `cd` into its directory

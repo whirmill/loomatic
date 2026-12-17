@@ -2,108 +2,61 @@
 from __future__ import annotations
 
 import os
-import re
-import shlex
 import shutil
 import stat
 from pathlib import Path
 
 
-# The zsh completion directories under the home that compinit audits: antigen's tree (its bundles go on fpath)
-# and the fpath entries the managed zsh files add there (dotfiles/zsh/.config/zsh/env.zsh: prepend_fpath).
-ZSH_AUDITED_TREES = (".antigen", ".docker/completions")
+# The zsh completion directories under the home that compinit audits, with every directory beneath them: antidote
+# itself (its functions directory goes on fpath) and the home it clones its bundles into (they go on fpath), per
+# platform as antidote defaults it (antidote home), and the fpath entries the managed zsh files add there
+# (dotfiles/zsh/.config/zsh/env.zsh: prepend_fpath), whose parent compaudit checks too.
+ZSH_AUDITED_TREES = (".antidote",)
+ANTIDOTE_HOME = {"darwin": "Library/Caches/antidote"}
+ANTIDOTE_HOME_DEFAULT = ".cache/antidote"
+ZSH_FPATH_ENTRIES = (".docker/completions",)
 GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
-ANTIGEN_CACHE = (".antigen/init.zsh", ".antigen/init.zsh.zwc")
-# The oh-my-zsh repository Antigen's `use oh-my-zsh` and bare `bundle NAME` resolve to, under either name.
-_OMZ_REPOS = {"robbyrussell/oh-my-zsh", "ohmyzsh/ohmyzsh"}
-_DIRECTIVE = re.compile(r"^\s*antigen\s+(use|bundle|theme)\s+([^\s#]+)")
-# Antigen is a manual prerequisite (F5, #171; docs/bootstrap.md, antigen): its self-contained bin/antigen.zsh at the
-# v2.3.0 commit, checked against its sha256. The repository root's antigen.zsh is an 84-byte loader that sources
-# bin/antigen.zsh beside it, so alone it defines nothing: the real file defines the antigen function.
-ANTIGEN = ".antigen/antigen.zsh"
-ANTIGEN_URL = ("https://raw.githubusercontent.com/zsh-users/antigen/235311dbd282bd18dce1e965b3e9ffb13af04da2/"
-               "bin/antigen.zsh")
-ANTIGEN_SHA256 = "0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e"
-ANTIGEN_MAX_BYTES = 1 << 20
-_ANTIGEN_FUNCTION = re.compile(rb"^antigen\s*\(\)\s*\{", re.MULTILINE)  # antigen () {, however spaced
-_RECORD = re.compile(r"^\s*typeset -gaU _ANTIGEN_BUNDLE_RECORD; _ANTIGEN_BUNDLE_RECORD=\((.*)\)\s*$", re.MULTILINE)
+# antidote's static bundle of ~/.zsh_plugins.txt (and its compiled copy), which `antidote load` rebuilds only when the
+# list is newer: the sync copies the list with its checkout's mtime, so a changed list moves it aside.
+ANTIDOTE_STATIC = (".zsh_plugins.zsh", ".zsh_plugins.zsh.zwc")
+# antidote is a manual prerequisite (docs/bootstrap.md, antidote): v2.4.0 checked out at its commit into ~/.antidote,
+# which git verifies by the commit's hash (antidote publishes no release files and has no mise backend). The installer
+# never fetches it: it reads the checkout's detached HEAD.
+ANTIDOTE = ".antidote"
+ANTIDOTE_URL = "https://github.com/mattmc3/antidote.git"
+ANTIDOTE_VERSION = "v2.4.0"
+ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"
+_HEAD_MAX_BYTES = 256
 
 
-def _repo_key(url: str) -> str:
-    """owner/repo of a bundle URL (a branch suffix dropped), with oh-my-zsh under one name."""
-    name = url.split("|", 1)[0].removesuffix("/").removesuffix(".git")
-    name = re.sub(r"^(?:https?://|git@)github\.com[/:]", "", name).lower()
-    return "oh-my-zsh" if name in _OMZ_REPOS else name
+def antidote_command() -> str:
+    """The documented command that checks antidote out at its pinned commit into ~/.antidote (docs/bootstrap.md,
+    antidote); it installs and moves an existing checkout alike."""
+    return (f"git init -q ~/{ANTIDOTE} && git -C ~/{ANTIDOTE} fetch -q --depth 1 {ANTIDOTE_URL} {ANTIDOTE_COMMIT} && "
+            f"git -C ~/{ANTIDOTE} -c advice.detachedHead=false checkout -q --detach {ANTIDOTE_COMMIT}")
 
 
-def managed_antigen_bundles(zshrc: str) -> set[tuple[str, str]]:
-    """The (repository, location) of every active `antigen use oh-my-zsh|bundle|theme` line of a zshrc."""
-    bundles: set[tuple[str, str]] = set()
-    for line in zshrc.splitlines():
-        match = _DIRECTIVE.match(line)
-        if not match:
-            continue
-        kind, target = match.groups()
-        if kind == "use":
-            if target == "oh-my-zsh":
-                bundles.add(("oh-my-zsh", "lib"))
-        elif "/" in target or ":" in target:
-            bundles.add((_repo_key(target), "/"))
-        else:
-            bundles.add(("oh-my-zsh", f"plugins/{target}"))
-    return bundles
-
-
-def cached_antigen_bundles(cache: str) -> set[tuple[str, str]] | None:
-    """The (repository, location) of every bundle an Antigen v2 init.zsh records; None when it records none."""
-    match = _RECORD.search(cache)
-    if match is None:
-        return None
+def antidote_state(root: Path) -> str | None:
+    """None when root is antidote at its pinned commit (its antidote.zsh a regular file, its .git/HEAD detached at
+    ANTIDOTE_COMMIT), else what is wrong. HEAD is read up to a small bound without blocking: a FIFO is refused, never
+    waited on."""
+    if not (root / "antidote.zsh").is_file():
+        return "is missing"
     try:
-        records = shlex.split(match.group(1))
-    except ValueError:
-        return None
-    bundles: set[tuple[str, str]] = set()
-    for record in records:
-        fields = record.split()
-        if len(fields) < 2:
-            return None
-        bundles.add((_repo_key(fields[0]), fields[1]))
-    return bundles
-
-
-def antigen_command(platform_key: str) -> str:
-    """The documented command that installs antigen into ~/.antigen (docs/bootstrap.md, antigen), for this platform's
-    sha256 tool."""
-    check = "shasum -a 256 -c -" if platform_key == "darwin" else "sha256sum -c -"
-    return (f"mkdir -p ~/.antigen && curl -fsSL -o ~/.antigen/antigen.zsh.new {ANTIGEN_URL} && echo "
-            f"\"{ANTIGEN_SHA256}  $HOME/.antigen/antigen.zsh.new\" | {check} && "
-            "mv ~/.antigen/antigen.zsh.new ~/.antigen/antigen.zsh")
-
-
-def is_real_antigen(path: Path) -> bool:
-    """Whether path is antigen itself (a regular file of at most ANTIGEN_MAX_BYTES defining the antigen function), not
-    the root loader, an empty placeholder or anything else). The read stops one byte past the bound, whatever size
-    the file reports (a /proc file reports 0, a file can grow after a stat), and opens without blocking (a FIFO
-    swapped in after the check is refused, never waited on)."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
+        fd = os.open(root / ".git/HEAD", os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
     except OSError:
-        return False
+        return "is not a git checkout"
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False
-        chunks: list[bytes] = []
-        left = ANTIGEN_MAX_BYTES + 1
-        while left and (chunk := os.read(fd, min(left, 1 << 16))):
-            chunks.append(chunk)
-            left -= len(chunk)
+            return "is not a git checkout"
+        head = os.read(fd, _HEAD_MAX_BYTES + 1)
     except OSError:
-        return False
+        return "is not a git checkout"
     finally:
         os.close(fd)
-    data = b"".join(chunks)
-    return len(data) <= ANTIGEN_MAX_BYTES and _ANTIGEN_FUNCTION.search(data) is not None
+    if head.strip() != ANTIDOTE_COMMIT.encode():
+        return f"is not checked out at {ANTIDOTE_VERSION} ({ANTIDOTE_COMMIT})"
+    return None
 
 
 class LocalMixin:
@@ -117,26 +70,29 @@ class LocalMixin:
             self.ensure_directory(gitconfig_local.parent)
             shutil.copy2(gitconfig, gitconfig_local)
 
-    def check_antigen(self) -> None:
-        """Antigen for the managed zsh files, then the completion directories hardened. Antigen is a manual
-        prerequisite: every install (explicit or configuration-only) checks ~/.antigen/antigen.zsh is the real antigen
-        and otherwise names the documented command; it never fetches antigen itself."""
-        if not is_real_antigen(self.home / ANTIGEN):
-            found = "is only a loader or not antigen" if (self.home / ANTIGEN).exists() else "is missing"
-            self.runner.log(f"Manual step: antigen (~/{ANTIGEN}) {found}, so the managed zsh loads no plugins; install "
-                            f"it (docs/bootstrap.md, antigen): {antigen_command(self.platform.key)}")
+    def check_antidote(self) -> None:
+        """antidote for the managed zsh files, then the completion directories hardened. antidote is a manual
+        prerequisite: every install (explicit or configuration-only) checks ~/.antidote is antidote at its pinned
+        commit and otherwise names the documented command; it never fetches antidote itself."""
+        problem = antidote_state(self.home / ANTIDOTE)
+        if problem is not None:
+            self.runner.log(f"Manual step: antidote (~/{ANTIDOTE}) {problem}, so the managed zsh loads no plugins; "
+                            f"install it (docs/bootstrap.md, antidote): {antidote_command()}")
         self.harden_zsh_completion_directories()
 
     def zsh_audited_directories(self) -> list[Path]:
         """The real directories compinit audits in the managed trees under the home; never through a symlink.
 
-        Each tree that exists as a real directory inside the home contributes itself, every directory beneath it
-        (symlinks are not followed) and its parent (compaudit checks each fpath entry's parent too); the home itself
-        is never included.
+        Each tree that exists as a real directory inside the home contributes itself and every directory beneath it
+        (symlinks are not followed); an fpath entry's tree its parent too (compaudit checks each fpath entry's
+        parent); the home itself is never included.
         """
         home = self.home.resolve()
+        antidote_home = ANTIDOTE_HOME.get(self.platform.key, ANTIDOTE_HOME_DEFAULT)
+        trees = [(relative, False) for relative in (*ZSH_AUDITED_TREES, antidote_home)]
+        trees += [(relative, True) for relative in ZSH_FPATH_ENTRIES]
         found: list[Path] = []
-        for relative in ZSH_AUDITED_TREES:
+        for relative, with_parent in trees:
             root = self.home / relative
             if root.is_symlink() or not root.is_dir():
                 continue
@@ -144,7 +100,7 @@ class LocalMixin:
             if not resolved.is_relative_to(home) or resolved == home:
                 continue
             parent = resolved.parent
-            if parent != home and parent not in found:
+            if with_parent and parent != home and parent not in found:
                 found.append(parent)
             for current, dirnames, _filenames in os.walk(resolved, followlinks=False):
                 current_path = Path(current)
@@ -155,7 +111,7 @@ class LocalMixin:
 
     def harden_zsh_completion_directories(self) -> None:
         """Remove group and other write from the zsh trees compinit audits, so it never asks about insecure
-        directories (antigen clones its bundles with the umask, group-writable under umask 002)."""
+        directories (git clones antidote and its bundles with the umask, group-writable under umask 002)."""
         writable: list[tuple[Path, int]] = []
         for directory in self.zsh_audited_directories():
             info = os.lstat(directory)
@@ -203,30 +159,16 @@ class LocalMixin:
             shutil.copy2(source, target)
             target.chmod(mode)
 
-    def refresh_antigen_cache(self, zshrc_changed: bool) -> None:
-        """Move Antigen's bundle cache into this run's backup when it may load retired bundles, so Antigen
-        rebuilds it from the managed ~/.zshrc at the next shell: after the sync changed ~/.zshrc, or when the
-        bundles it records differ from those the managed dotfiles/zsh/.zshrc declares. A matching cache stays."""
-        cache = self.home / ANTIGEN_CACHE[0]
-        if not cache.is_file():
+    def refresh_antidote_static(self, plugins_changed: bool) -> None:
+        """Move antidote's static bundle into this run's backup when the sync changed ~/.zsh_plugins.txt, so
+        `antidote load` rebuilds it from the new list at the next shell: the synced list keeps its checkout's mtime,
+        which need not be newer than the static file. An unchanged list leaves it."""
+        present = [relative for relative in ANTIDOTE_STATIC if (self.home / relative).is_file()]
+        if not plugins_changed or not present:
             return
-        if zshrc_changed:
-            reason = "~/.zshrc changed"
-        else:
-            try:
-                recorded = cached_antigen_bundles(cache.read_text(encoding="utf-8", errors="replace"))
-                managed = managed_antigen_bundles((self.repo_root / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8"))
-            except OSError as error:
-                self.runner.log(f"Warning: could not compare the antigen cache {cache}: {error}; leaving it")
-                return
-            if recorded is None:
-                self.runner.log(f"Antigen cache {cache} records no bundle list; leaving it")
-                return
-            if recorded == managed:
-                return
-            reason = "its bundles differ from the managed ~/.zshrc"
-        self.runner.log(f"Refreshing the antigen cache ({reason}); antigen rebuilds it at the next shell")
-        for relative in ANTIGEN_CACHE:
+        self.runner.log(f"Refreshing antidote's static bundle ~/{ANTIDOTE_STATIC[0]} (~/.zsh_plugins.txt changed); "
+                        "antidote rebuilds it at the next shell")
+        for relative in present:
             self.backup_path(self.home / relative)
 
     def clear_zsh_runtime_artifacts(self) -> None:

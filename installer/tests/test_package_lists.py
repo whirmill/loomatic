@@ -395,7 +395,8 @@ RETIRED = {
     # Node: nvm retired for mise's node (F7), which the pi component brings; Pi and the Playwright CLI moved to mise.
     "nvm": ["pi"], "pi-coding-agent": ["pi"], "playwright-cli": ["browser-debug"],
     **{name: [name] for name in ("herdr", "rex", "herdr-app")}, "herdr-core": [],
-    # Antigen: a manual prerequisite with a sha256 check (F5, stage 8f), no longer fetched by the installer.
+    # Antigen: a manual prerequisite with a sha256 check (F5, stage 8f), no longer fetched by the installer; retired for
+    # antidote, a manual prerequisite too (#256).
     "antigen": [],
     **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
@@ -1141,17 +1142,18 @@ class PackageStepTests(unittest.TestCase):
             self.assertFalse(os.path.lexists(self.home / ".local/bin" / name), name)
         self.assertTrue((self.home / ".local/state/loomatic/herdr-app.installed").is_file())
 
-    def antigen(self) -> None:
-        """The zsh component's antigen, present: a manual prerequisite (F5), so its check names no missing step."""
-        antigen = self.home / ".antigen/antigen.zsh"
-        antigen.parent.mkdir(parents=True, exist_ok=True)
-        antigen.write_text("# antigen\n")
+    def antidote(self) -> None:
+        """The zsh component's antidote, at its pin: a manual prerequisite (F5), so its check names no missing step."""
+        antidote = self.home / ".antidote"
+        (antidote / ".git").mkdir(parents=True, exist_ok=True)
+        (antidote / "antidote.zsh").write_text("# antidote\n")
+        (antidote / ".git/HEAD").write_text("db7fc72fe4def06248893584f43857c0858a7a3e\n")
 
     def test_git_and_zsh_come_from_the_distro_check_on_linux_and_wait_pending(self) -> None:
         # Rows 20 and 21: the git and zsh components check their distro packages (never sudo, never a package
         # manager's install); a missing zsh ends the run pending with its sudo command, the zsh component unrecorded
         # until the rerun, and neither name is a manifest dependency any more.
-        self.antigen()
+        self.antidote()
         self.missing = "zsh"
         code, output = self.install(self.linux(), "git,zsh")
         self.assertEqual(code, PENDING_EXIT, output[-3000:])
@@ -1177,7 +1179,7 @@ class PackageStepTests(unittest.TestCase):
         # Rows 20, 21 and 41: git and zsh from the Brewfile, Rex.app from its cask (brew bundle adopts an existing app);
         # the rex component's mise key is Linux-only. A Homebrew with rex-app@snapshot, which conflicts with rex-app,
         # gets no rex-app line.
-        self.antigen()
+        self.antidote()
         for run in ("stable", "snapshot"):
             with self.subTest(run):
                 self.log.write_text("")

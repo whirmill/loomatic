@@ -457,8 +457,8 @@ class InstallMixin:
             self.report_skipped_local_pi_dependencies()
 
         if "zsh" in selected_components:
-            # Antigen is a manual prerequisite: every run checks it and names its command when it is missing.
-            self.check_antigen()
+            # antidote is a manual prerequisite: every run checks it and names its command when it is missing.
+            self.check_antidote()
             self.clear_zsh_runtime_artifacts()
         self.ensure_local_templates(selected_components)
         self.print_next_steps(selected_components)

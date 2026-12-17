@@ -60,13 +60,13 @@ def agy_fixture(home: Path) -> tuple[dict[str, str], Path]:
     config.mkdir(parents=True)
     shutil.copy2(ROOT / "dotfiles/zsh/.config/zsh/env.zsh", config / "env.zsh")
 
-    # Stub compinit and antigen so interactive/PTY startups stay fast and never read host state.
+    # Stub compinit and antidote so interactive/PTY startups stay fast and never read host state.
     completions = home / "completion-fixture"
     completions.mkdir()
     (completions / "compinit").write_text("return 0\n", encoding="utf-8")
-    antigen_dir = home / ".antigen"
-    antigen_dir.mkdir()
-    (antigen_dir / "antigen.zsh").write_text("", encoding="utf-8")
+    antidote_dir = home / ".antidote"
+    antidote_dir.mkdir()
+    (antidote_dir / "antidote.zsh").write_text("", encoding="utf-8")
 
     fake_bin = home / "fake-bin"
     fake_bin.mkdir()
