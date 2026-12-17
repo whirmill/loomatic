@@ -15,6 +15,8 @@ default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory"
 # nvm maps to pi, the component that needed it most: no component is Node alone (mise's node comes with pi, nvim,
 # lsp-extra and browser-debug), so a selection naming nvm without pi (`--components zsh,git --dependencies nvm`) gets
 # the whole pi harness, which its deprecation line names; full and base bring Node through nvim instead.
+# tfswitch maps to nothing: its component retired (#255, docs/bootstrap.md "Retired: tfswitch"; Terraform comes from a
+# project's mise files), and an overlay still naming it keeps loading, with a line saying to drop it.
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]
@@ -93,7 +95,7 @@ shfmt = ["agent-shell"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
 tar = ["nvim"]
-tfswitch = ["tfswitch"]
+tfswitch = []
 timeout = ["agent-shell"]
 toolkit = ["toolkit"]
 tree = ["toolkit"]
@@ -825,20 +827,6 @@ adopts_dependencies = ["bash"]
 installed_marker = "~/.local/state/loomatic/bash.installed"
 consequences = ["Installs Homebrew bash from installer/Brewfile.optional on macOS; on Linux it installs nothing (the distribution's bash is already 4 or newer). The configuration-only sync installs nothing."]
 targets = ["~/.local/state/loomatic/bash.installed"]
-backup_targets = []
-
-[components.tfswitch]
-kind = "dependencies"
-group = "cloud"
-label = "tfswitch (Terraform version switcher)"
-description = "Opt-in tfswitch 1.21.0 (warrensbox/terraform-switcher), which installs and switches the Terraform version a project asks for."
-packages = { mise = ["github:warrensbox/terraform-switcher"], brew = ["mise"], distro = ["mise"] }
-# A home that installed the former dependencies (their names in the install record) has this component.
-adopts_dependencies = ["tfswitch"]
-# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
-installed_marker = "~/.local/state/loomatic/tfswitch.installed"
-consequences = ["Installs tfswitch 1.21.0 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin/tfswitch; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing."]
-targets = ["~/.local/state/loomatic/tfswitch.installed"]
 backup_targets = []
 
 [components.1password-cli]

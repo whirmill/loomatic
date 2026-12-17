@@ -98,31 +98,6 @@ fi
 
 # [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
-# SDKMAN, lazily: installed candidates (their current/bin on PATH, their
-# <CANDIDATE>_HOME exported, as sdkman-init.sh does) cost no subshell here; the
-# first `sdk` call sources sdkman-init.sh under stock zsh options and runs.
-export SDKMAN_DIR="$HOME/.sdkman"
-if [[ -d "$SDKMAN_DIR/candidates" ]]; then
-  () {
-    emulate -L zsh
-    local bin name
-    for bin in "$SDKMAN_DIR"/candidates/*/current/bin(N-/); do
-      name="${${bin:h:h}:t}"
-      if [[ "$name" != *[^[:alnum:]_]* ]]; then
-        export "${(U)name}_HOME"="${bin:h}"
-      fi
-      (( ${path[(Ie)$bin]} )) || path=("$bin" $path)
-    done
-  }
-fi
-if [[ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]]; then
-  sdk() {
-    emulate -L zsh
-    unfunction sdk
-    source "$SDKMAN_DIR/bin/sdkman-init.sh" && sdk "$@"
-  }
-fi
-
 # Initialize completions once, after plugins have had a chance to extend fpath,
 # with the normal audit (never -C), then replay the compdef calls the plugins
 # queued while they loaded (later compdef calls, Worktrunk below, register directly).

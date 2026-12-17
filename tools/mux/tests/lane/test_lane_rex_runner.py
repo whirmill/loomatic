@@ -185,6 +185,7 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
             name = f"lane-noseam{number}"
             with self.subTest(dropped=dropped):
                 env = {key: value for key, value in self.env(FAKE_AGENT_MODE="idle").items() if key not in dropped}
+                env["LANE_HEAVY_LANE_BUDGET"] = "8"  # three starts in one home: never 13a's cap on a 2-core runner
                 done = subprocess.run([sys.executable, str(LANE), "start", name, "--kind", "claude",
                                        "--cwd", str(self.cwd)], env=env, text=True, capture_output=True, timeout=90,
                                       check=False)

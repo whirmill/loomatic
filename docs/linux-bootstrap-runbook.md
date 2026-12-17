@@ -114,7 +114,7 @@ sudo systemctl reload sshd
 
 ## Opt-in tools
 
-Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive and the
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, the 1Password CLI, dive and the
 opt-in language servers) install only on request: the list, how each installs and the command are in
 [Opt-in tools](bootstrap.md#opt-in-tools).
 
@@ -229,5 +229,4 @@ to remove by hand, are described in
 
 ## Bootstrap TODO
 
-- Optional `sdkman` support, separate from the base shell path.
 - Optional Rust toolchain through the official `rustup` flow.

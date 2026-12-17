@@ -87,13 +87,12 @@ PACKAGES = {
     "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": [NODE, *LSP_EXTRA_MISE]},
     # The optional toolkit: rows 35, 45 and 46 (watch, tree, pv) from Brewfile.optional and the distro, rows 31, 36, 43
     # (lazygit, nvim's too) and 72 (gitleaks) from mise, row 44 glances (btop's replacement, a standalone tool, #249)
-    # from uv; then the opt-in tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, from 1Password's
-    # archives by mise).
+    # from uv; then the opt-in tools: rows 8 (dive) and 75-82 (82: 1password-cli, from 1Password's archives by mise);
+    # row 62 (tfswitch) retired (#255): Terraform comes from a project's mise files.
     "toolkit": {"brew": ["mise", "watch", "tree", "pv"], "distro": ["mise", "procps-ng", "tree", "pv"],
                 "mise": ["aqua:gitleaks/gitleaks", "aqua:sharkdp/bat", "aqua:direnv/direnv", "aqua:jesseduffield/lazygit",
                          "aqua:astral-sh/uv"], "uv": ["glances"]},
     "dive": {"mise": ["aqua:wagoodman/dive"], **MISE_ENTRY},
-    "tfswitch": {"mise": ["github:warrensbox/terraform-switcher"], **MISE_ENTRY},
     "pandoc": {"mise": ["github:jgm/pandoc"], **MISE_ENTRY},
     "act": {"mise": ["aqua:nektos/act"], **MISE_ENTRY},
     "psql": {"brew": ["libpq"], "distro": ["postgresql-libs"]},
@@ -161,7 +160,6 @@ MISE = {
     "aqua:jesseduffield/lazydocker": "0.25.2",
     "aqua:nektos/act": "0.2.99",
     "aqua:wagoodman/dive": "0.13.1",
-    "github:warrensbox/terraform-switcher": "1.21.0",
     "aqua:kubernetes/kubernetes/kubectl": "1.37.4",
     "aqua:helm/helm": "4.3.3",
     "aqua:Azure/kubelogin": "0.2.22",
@@ -264,8 +262,6 @@ MISE_URLS = {
     "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/",
     "aqua:nektos/act": "https://github.com/nektos/act/releases/download/v0.2.99/",
     "aqua:wagoodman/dive": "https://github.com/wagoodman/dive/releases/download/v0.13.1/",
-    "github:warrensbox/terraform-switcher":
-        "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/",
     "aqua:kubernetes/kubernetes/kubectl": "https://dl.k8s.io/v1.37.4/bin/",
     "aqua:helm/helm": "https://get.helm.sh/helm-v4.3.3-",
     "aqua:Azure/kubelogin": "https://github.com/Azure/kubelogin/releases/download/v0.2.22/",
@@ -376,7 +372,7 @@ GO_KEYS = ("go:golang.org/x/tools/gopls",)
 # retired).
 COMPONENT_DEPENDENCIES = {"posting": None, "harlequin": None, "lazydocker": None, "kubernetes-azure": None,
                           "lsp-extra": None, "nvim": None, "pi": None, "browser-debug": None,
-                          "toolkit": None, "dive": None, "tfswitch": None, "pandoc": None, "act": None, "psql": None,
+                          "toolkit": None, "dive": None, "pandoc": None, "act": None, "psql": None,
                           "redis-cli": None, "hadolint": None, "ty": None, "bash": None, "1password-cli": None,
                           "codex": None, "claude": None, "antigravity": None, "herdr": None, "rex": None,
                           "herdr-app": None, "agent-shell": None, "semgrep": None}
@@ -398,8 +394,10 @@ RETIRED = {
     # Antigen: a manual prerequisite with a sha256 check (F5, stage 8f), no longer fetched by the installer; retired for
     # antidote, a manual prerequisite too (#256).
     "antigen": [],
-    **{name: [name] for name in ("dive", "tfswitch", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
+    **{name: [name] for name in ("dive", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
                                  "1password-cli")},
+    # tfswitch: its component retired (#255), Terraform comes from a project's mise files.
+    "tfswitch": [],
     "argocd": ["kubernetes-azure"], "az-log-analytics": [], "azure-cli": ["kubernetes-azure"], "helm": ["kubernetes-azure"],
     "k9s": ["kubernetes-azure"], "kubectl": ["kubernetes-azure"], "kubelogin": ["kubernetes-azure"],
     "kubernetes-azure": ["kubernetes-azure"],
@@ -437,8 +435,8 @@ UV = {
 # Optional groups are opt-in components, never a platform default or an alias (G7); agent-shell is no default either:
 # the harnesses imply it (IMPLIES).
 # herdr and rex: the multiplexer backends, opt-in since one backend per machine (#239): the machine's choice selects one.
-OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp-extra", "toolkit", "dive", "tfswitch",
-          "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli", "herdr-app", "semgrep",
+OPT_IN = ("posting", "lazydocker", "harlequin", "kubernetes-azure", "nvim", "lsp-extra", "toolkit", "dive", "pandoc",
+          "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli", "herdr-app", "semgrep",
           "agent-shell", "herdr", "rex")
 # The default components whose packages moved to the lists: every platform's.
 DEFAULT_PACKAGE_COMPONENTS = {name: ("darwin", "linux", "default") for name in (
@@ -1927,7 +1925,7 @@ class RetiredDependencyNameTests(unittest.TestCase):
     """[retired.dependencies]: a former dependency name or alias in an overlay's [selection] dependencies selects the
     components that carry its packages now, with one deprecation line each; an unknown name still fails closed."""
 
-    FORMER = ["full", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "tfswitch", "1password-cli", "dive"]
+    FORMER = ["full", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash", "1password-cli", "dive"]
 
     def overlay(self, root: Path, dependencies: list[str]) -> Path:
         overlay = root / "overlay"
@@ -2024,6 +2022,27 @@ class RetiredDependencyNameTests(unittest.TestCase):
                 with self.assertRaises(BootstrapError) as raised:
                     load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
                 self.assertIn(expected, str(raised.exception))
+
+    def test_tfswitch_is_retired_its_dependency_name_selects_nothing_and_its_component_name_fails_closed(self) -> None:
+        # The runtime policy (#255): the tfswitch component is gone (Terraform comes from a project's mise files). An
+        # overlay's former dependency name tfswitch still loads, selecting nothing, with one line saying to drop it;
+        # the component name fails closed, naming its "Retired" section.
+        manifest = load_manifest(INSTALLER / "manifest.toml")
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            plan = load_overlay(self.overlay(root, ["dive", "tfswitch"]), root, env={},
+                                catalog=SelectionCatalog.of(manifest))
+            self.assertEqual((plan.selection.components, plan.selection.retired_components), ((), ("dive",)))
+            self.assertEqual(plan.selection.deprecations[1],
+                             "overlay: [selection] dependencies: 'tfswitch' is no longer a dependency: it is a "
+                             "documented manual step now (docs/bootstrap.md, \"Package sources\"), so nothing is "
+                             "selected for it; drop it")
+            overlay = root / "overlay"
+            (overlay / OVERLAY_MANIFEST).write_text('format = 1\n[selection]\ncomponents = ["dive", "tfswitch"]\n')
+            with self.assertRaises(BootstrapError) as raised:
+                load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
+            self.assertIn("[selection] components: 'tfswitch' was removed from Loomatic (docs/bootstrap.md, "
+                          "\"Retired: tfswitch\"); drop it from the overlay selection", str(raised.exception))
 
     def test_a_home_that_installed_the_former_dependencies_has_their_component(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")

@@ -73,6 +73,33 @@ brew uninstall antigen   # only if you installed it from Homebrew (an older ~/.z
 Earlier syncs moved stale antigen caches into the run backups (`.antigen/init.zsh` beneath a backup directory); the
 backup rotation removes them with their run.
 
+### Runtime managers the runtime policy replaced (tfswitch component, zsh component)
+
+The opt-in `tfswitch` component is gone and the managed `~/.zshrc` no longer loads SDKMAN (#255, docs/bootstrap.md,
+"Runtime policy" and "Retired: tfswitch"): Terraform and Java come from mise, per project. Move a runtime's projects to
+mise first (`mise.toml` or `mise.local.toml`, then `mise install`), and keep a renamed copy (`mv ~/.sdkman
+~/.sdkman.bak`) until they work. The tfswitch marker, its mise install and its `~/.local/bin` link, removed only while
+it points into that install (a `tfswitch` of the same name elsewhere, Homebrew's or yours, stays):
+
+```sh
+rm -f -- "$HOME/.local/state/loomatic/tfswitch.installed"
+link="$HOME/.local/bin/tfswitch"
+case $(readlink -- "$link") in */mise/installs/github-warrensbox-terraform-switcher/*) rm -- "$link";; esac
+mise uninstall github:warrensbox/terraform-switcher@1.21.0
+```
+
+What tfswitch and SDKMAN wrote themselves, never Loomatic's (check that a link is tfswitch's before removing it):
+
+```sh
+ls -l /usr/local/bin/terraform "$HOME/bin/terraform"   # tfswitch's terraform link: into ~/.terraform.versions
+rm -r -- "$HOME/.terraform.versions"                   # the Terraform versions tfswitch downloaded
+rm -- "$HOME/.tfswitch.toml"                           # tfswitch's own settings, if you wrote one
+rm -r -- "$HOME/.sdkman"                               # SDKMAN, its candidates and its init script
+```
+
+A Homebrew `tfswitch` (`brew uninstall tfswitch`) is never Loomatic's either. SDKMAN's installer also appends its init
+lines to `~/.bashrc` (and `~/.bash_profile` or `~/.profile`): remove them there with `~/.sdkman`.
+
 ### Orchestration (mux and herdr components)
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,
