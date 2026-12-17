@@ -186,7 +186,8 @@ the default branch after each promotion. Details:
 | Document | Scope |
 |---|---|
 | [principles.md](docs/principles.md) | the principles behind the setup: what, why, what was rejected, where each is enforced |
-| [bootstrap.md](docs/bootstrap.md) | commands, preview, install behaviour, components, dependencies, harness pins, [package sources](docs/bootstrap.md#package-sources) (the stage 8 inventory and bootstrap order), Git and SSH, validation, shell notes |
+| [bootstrap.md](docs/bootstrap.md) | commands, preview, install behaviour, components, dependencies, harness pins, [package sources](docs/bootstrap.md#package-sources) (the stage 8 inventory and bootstrap order), Git and SSH, where validation lives |
+| [shell-and-editor.md](docs/shell-and-editor.md) | zsh startup, the agent tool shell, antidote and compinit, direnv, mise activation, the fresh default branch, Neovim |
 | [repository-map.md](docs/repository-map.md) | layout, bootstrap flow, where each concern lives |
 | [cleanup.md](docs/cleanup.md) | what an earlier sync or a retired component may have left in a home, each with its removal command |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
