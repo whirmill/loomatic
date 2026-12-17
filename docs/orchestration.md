@@ -575,7 +575,7 @@ way through.
 
 ### Maintenance and session resume (`lane start --resume`)
 
-Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). For a harness, Rex or
+Removed in #138: `lane suspend` and `lane resume` (`lane start --resume` replaces them). For a harness, Rex or
 Herdr upgrade, a restart or a reboot that needs zero running lanes: (1) let the lanes settle and note the session
 ID of each lane to resume BEFORE closing it (it is gone once the pane is closed): Herdr's `agent_session`,
 the Rex resume record, `<lane>.session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex

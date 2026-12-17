@@ -39,11 +39,11 @@ A delegated root loads its own instructions, not your conversation and not this 
 be in the assignment. Write the task (objective, acceptance, context, evidence, constraints, excluded actions) in a file
 and run `lane brief <name> --task <file>` with `--writes` (what it may change) or `--read-only`; it adds the lane's fields,
 the standing rules and a new result file ending with `RESULT: done` or `RESULT: BLOCKED <reason>`. Then `lane send <name>
---brief` (Pi: `lane_wait` with the `prompt` and `result_file` that `lane brief` printed). You decide and pass `--forge` (the
-authority it carries; without it a writer commits locally only and a reader does nothing), `--skill` and `--check` (heavy
-checks run as `lane-heavy <command>`; the rest is CI's) and `--service` (shared or rate-limited services and how to use
-them). A new task on a kept lane gets a new brief (or `send --new-result`); a correction is a plain `send`. While a lane
-owns a worktree or an external system, you do not write to it: send the change to that lane, or close it first.
+--brief` (Pi: `lane_wait` with `brief`). You decide and pass `--forge` (the authority it carries; without it a writer
+commits locally only and a reader does nothing), `--skill` and `--check` (heavy checks run as `lane-heavy <command>`; the
+rest is CI's) and `--service` (shared or rate-limited services and how to use them). A new task on a kept lane gets a new
+brief (or `send --new-result`; Pi: `lane_wait` with `prompt` and `new_result`); a correction is a plain `send`. While a
+lane owns a worktree or an external system, you do not write to it: send the change to that lane, or close it first.
 
 ## Tests and review
 

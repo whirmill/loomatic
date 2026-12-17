@@ -494,16 +494,18 @@ def test_lane_env_neutral_works_and_herdr_lane_aliases_ignored() -> None:
         assert values["rex_neutral"] == "/custom/rex"
         assert values["rex_legacy"] is None, f"HERDR_LANE_REX was not ignored: {values}"
 
-        # 3. HERDR_LANE_REX alone is ignored by `lane whoami` on Rex.
+        # 3. HERDR_LANE_REX alone is ignored by `lane status`'s own pane on Rex (`lane whoami` until #234).
         bin_dir = root / "bin"
         write_fakes(bin_dir, {"rex": FAKE_WIRE_REX})
-        whoami = subprocess.run(
-            [str(LANE), "whoami"],
+        listed = subprocess.run(
+            [str(LANE), "status"],
             env=clean_env(home, bin_dir, MUX_BACKEND="rex", REX_BLOCK="block:00",
                           HERDR_LANE_REX="/nonexistent/stale-rex"),
             capture_output=True, text=True, timeout=30,
         )
-        assert whoami.returncode == 0, f"HERDR_LANE_REX affected lane whoami: {whoami.stderr!r}"
+        assert listed.returncode == 0, listed.stderr
+        own = listed.stdout.splitlines()[:1]
+        assert own and own[0].startswith("own pane: block:00"), f"HERDR_LANE_REX affected the own pane: {listed!r}"
 
 
 def test_laneguard_settle_uses_lane_guard_settle_s_only() -> None:

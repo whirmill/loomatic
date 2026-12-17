@@ -62,7 +62,10 @@ its history event says `forced`; with `--cascade` it applies to the lanes closed
 once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close leaves the lane's jobs to `mux-job` ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
-`lane status` lists the caller's lanes (those whose recorded coordinator is the caller's pane) plus the orphans of its
+`lane status` first names the caller's own pane (`own pane: <id>  tab ..  workspace ..  label ..`: on Herdr from its
+agent session, else `HERDR_PANE_ID`; on Rex from `REX_BLOCK`; `own pane: unknown (<why>)` when it cannot tell, never a refusal; with
+`--json` on stderr, stdout the rows' JSON alone; `lane whoami` until #234). It lists the caller's lanes (those whose
+recorded coordinator is the caller's pane) plus the orphans of its
 workspace, marked `orphaned (coordinator pane gone)` (`--all` lists every record, `--json`): pane, task branch
 (`branch:`), Herdr state, armed wait, the last line of the result file the last `--until-file` named, the last
 outcome told (`told:`) and what was not told yet (`not told yet:`) and the last logged event. It marks the lanes that
@@ -177,7 +180,8 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   - Codex: `lane send|wait …` as is. It detaches in a new session, then wakes the thread in `CODEX_THREAD_ID` with
     `codex queue` (on failure it logs it and shows a Herdr notification). `codex queue` writes only through the shared
     app-server, so a coordinator started in embedded mode (`-c`, `--profile`, `--dangerously-bypass-hook-trust`) is not reached.
-  - Pi: the `lane_wait` tool of the local `loomatic-core` package (`prompt` to send) runs `lane … --foreground` and wakes
+  - Pi: the `lane_wait` tool of the local `loomatic-core` package (`prompt` to send, `brief` for `send --brief`,
+    `new_result` with `prompt` for `send --new-result`) runs `lane … --foreground` and wakes
     Pi with its output as a follow-up message. A replaced or shut-down wait stays silent; any other end wakes Pi.
   - Antigravity: `lane send|wait|watch … --foreground` in an async `run_command` with a short `WaitMsBeforeAsync`
     (500 ms): agy moves it to the background and wakes the session with its output when it ends.

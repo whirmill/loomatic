@@ -201,6 +201,25 @@ class CoordinationTests(unittest.TestCase):
         inside = self.run_tool("help", "wakers", LOOMATIC_LANE="lane-x")
         self.assertEqual(inside.returncode, 0, "help reads no state: a lane may use it")
 
+    def test_lane_help_fits_in_n_lines(self) -> None:
+        """#234: `lane --help` is a short index (63 lines before): one line per command, the pointers to each
+        command's --help and the topics; every command's synopsis stays in `help all`."""
+        index = self.run_tool("--help", COLUMNS="80")
+        self.assertEqual(index.returncode, 0, index.stderr)
+        self.assertLessEqual(len(index.stdout.splitlines()), 32, index.stdout)
+        self.assertNotIn("lane start  <name>", index.stdout)
+        self.assertIn("lane start  <name>", self.run_tool("help", "all").stdout)
+
+    def test_a_removed_command_is_argparses_invalid_choice(self) -> None:
+        """#234: the commands removed in #138 (and `whoami`, folded into `status`) are no commands: argparse's
+        refusal (exit 2), no pointer of their own."""
+        for command in ("inventory", "suspend", "resume", "ack", "whoami"):
+            with self.subTest(command=command):
+                done = self.run_tool(command)
+                self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+                self.assertIn(f"invalid choice: '{command}'", done.stderr)
+                self.assertNotIn("removed in #138", done.stderr)
+
     def test_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
         """lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
         texts = lane_module("texts")

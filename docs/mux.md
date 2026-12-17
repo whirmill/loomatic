@@ -180,11 +180,12 @@ both backends stay installed. With no choice (outside a session, no `MUX_BACKEND
 
 - `mux backend` prints `none (...)` and exits 0 (`--json`: `"backend": null`).
 - Commands that create something exit 2 with the fix (`mux backend set rex|herdr`, or `MUX_BACKEND`) and run
-  nothing: `lane start`, `whoami`, `mux-job run`, `mux-service start`, `mux-layout`, and any
+  nothing: `lane start`, `lane reroute`, `mux-job run`, `mux-service start`, `mux-layout`, and any
   `--machine` (a Rex host and a Herdr machine are different lists).
 - Commands keyed by existing records run on those records' backend. `lane` runs its engine with no backend of
-  its own: a lane's start record names its backend, so `status`, `read`, `result`, `send`, `wait`, `watch` and
-  `close` work, and a lane name with no record exits 2. `mux-job` (`wait`, `status`, `log`, `stop`, `clean`,
+  its own: a lane's start record names its backend, so `status` (its own-pane line then reads `own pane: unknown
+  (no backend chosen ...)`), `read`, `result`, `send`, `wait`, `watch` and `close` work, and a lane name with no
+  record exits 2. `mux-job` (`wait`, `status`, `log`, `stop`, `clean`,
   `prune`) and `mux-service` (`list`, `stop`, `restart`) look for the named records under
   `${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/`, `mux-service/rex/` and `herdr-service/`. When the
   records do not decide (a name recorded under neither backend or both, names on different backends, a listing
@@ -957,7 +958,7 @@ lane-guard`.
 
 ## Resuming a session by hand (`lane start --resume`)
 
-Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). Maintenance that
+Removed in #138: `lane suspend` and `lane resume` (`lane start --resume` replaces them). Maintenance that
 needs zero running lanes: let the lanes settle and note the session ID of each lane to resume (below) BEFORE
 `lane close`, which drops it; close every lane (not only the accepted ones); afterwards start each one again with
 `lane start --resume`, the manual path, and continue it with `lane send`. The steps are also in

@@ -136,16 +136,6 @@ class PruneFixture(unittest.TestCase):
 class PruneTests(PruneFixture):
     """`prune --dry-run` and `prune`: lane directories go only with positive release evidence (roadmap PR 7)."""
 
-    def test_removed_commands_name_their_replacements(self) -> None:
-        for argv, replacement in ((("inventory",), "lane prune --dry-run"),
-                                  (("suspend", "lane-x"), "lane start --resume"),
-                                  (("resume",), "lane start --resume"),
-                                  (("ack", "lane-x"), "lane result")):
-            with self.subTest(argv=argv):
-                refused = self.run_tool(*argv)
-                self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
-                self.assertIn(replacement, refused.stderr)
-
     def test_prune_dry_run_keeps_the_inventory_categories_and_release_candidates(self) -> None:
         self.fixtures()
         before = self.tree()

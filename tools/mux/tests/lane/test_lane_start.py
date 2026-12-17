@@ -583,7 +583,7 @@ class LifecycleStartTests(LifecycleTestCase):
         refused = self.run_tool("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), DOTFILES_LANE="lane-s")
         self.assertEqual(refused.returncode, 1)
         self.assertIn("refused inside lane (unnamed)", refused.stderr)
-        self.assertEqual(self.run_tool("whoami", LOOMATIC_LANE="lane-a").returncode, 0)
+        self.assertEqual(self.run_tool("status", LOOMATIC_LANE="lane-a").returncode, 0)
         rows = json.loads(self.run_tool("status", "--json", LOOMATIC_LANE="lane-a").stdout)
         self.assertEqual([row["lane"] for row in rows], ["lane-a"])
         # Without the variable (a lane started before it existed): its own pane is a recorded lane.

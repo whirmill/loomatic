@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from detached import run_detached
+
 ROOT = Path(__file__).resolve().parents[2]
 BASH = shutil.which("bash") or "bash"
 BASH_PROFILE = ROOT / "dotfiles/bash/.bash_profile"
@@ -48,8 +50,8 @@ class BashLoginTests(unittest.TestCase):
         startup file (a login bash would read /etc/profile first, whose PATH reaches the host's own zsh), on a PATH of
         the fakes alone (each fake is a /bin/sh script)."""
         env = {"HOME": str(self.home), "PATH": str(self.path_bin), "LANG": "C.UTF-8", "TERM": "dumb"}
-        return subprocess.run([BASH, "--norc", "--noprofile", *flags, "-c", '. "$HOME/.bash_profile"; echo still bash'],
-                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        return run_detached([BASH, "--norc", "--noprofile", *flags, "-c", '. "$HOME/.bash_profile"; echo still bash'],
+                            env=env, capture_output=True, text=True, timeout=30)
 
     def started(self) -> str:
         record = self.home / "zsh-started"

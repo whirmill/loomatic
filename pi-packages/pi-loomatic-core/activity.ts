@@ -125,7 +125,7 @@ export function toolActivity(toolName: string, args: unknown, cwd: string, home 
 		text = sub && SUBCOMMAND.test(sub) ? `Worktrunk ${sub}` : "Running Worktrunk";
 	} else if (toolName === "lane_wait") {
 		const lane = oneLine(record.lane, 32);
-		const sending = typeof record.prompt === "string" && record.prompt.trim().length > 0;
+		const sending = record.brief === true || (typeof record.prompt === "string" && record.prompt.trim().length > 0);
 		text = lane ? `${sending ? "Sending to" : "Waiting for"} lane ${lane}` : "Waiting for lane";
 	} else {
 		text = `Running ${toolName.replace(/[_-]+/g, " ").trim() || "tool"}`;

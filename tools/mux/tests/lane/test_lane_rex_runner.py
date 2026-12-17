@@ -149,8 +149,9 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
             with self.subTest(alone=name):
                 self.assertEqual(self.probe(**{name: "3"})["CALL_S"], 3.0)
         self.assertEqual(self.probe(LANE_CALL_S="1", MUX_CALL_S="2")["CALL_S"], 1.0)
-        # End to end through the launcher: a wedged rex is cut off at the bound (`lane whoami` asks Rex about the
-        # caller's block), whichever name sets it; the first name wins over a later one set much higher.
+        # End to end through the launcher: a wedged rex is cut off at the bound (`lane status` asks Rex about the
+        # caller's block, its own pane line), whichever name sets it; the first name wins over a later one set much
+        # higher.
         slow = self.tmp / "slow-bin"
         slow.mkdir()
         (slow / "rex").write_text("#!/bin/sh\nexec sleep 30\n")
@@ -158,11 +159,13 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
         for env in ({"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"}, {"LANE_CALL_S": "0.5", "MUX_CALL_S": "60"}):
             with self.subTest(env=env):
                 started = time.monotonic()
-                done = subprocess.run([sys.executable, "-B", str(LANE), "whoami"], capture_output=True, text=True,
+                done = subprocess.run([sys.executable, "-B", str(LANE), "status"], capture_output=True, text=True,
                                       timeout=60, env=self.bare_env(LANE_REX=str(slow / "rex"), MUX_BACKEND="rex",
                                                                     **env))
-                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-                self.assertIn("rex_unresponsive", done.stderr)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                own = (done.stdout.splitlines() or [""])[0]
+                self.assertTrue(own.startswith("own pane: unknown ("), done.stdout + done.stderr)
+                self.assertIn("rex_unresponsive", own)
                 self.assertLess(time.monotonic() - started, 15)
 
     def test_the_runner_gets_the_test_kits_constants_for_its_start_wait(self) -> None:

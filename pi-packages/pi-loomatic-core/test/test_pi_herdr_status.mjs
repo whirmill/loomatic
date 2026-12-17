@@ -63,6 +63,8 @@ function setup(env = HERDR_ENV) {
     ["bash", { command: "# comment\nnice -n 5 python3 bench.py" }, "Running python3"],
     ["web_search", { query: "secret thing" }, "Searching the web"],
     ["lane_wait", { lane: "herdr-parity", prompt: "go" }, "Sending to lane herdr-parity"],
+    ["lane_wait", { lane: "herdr-parity", brief: true }, "Sending to lane herdr-parity"],
+    ["lane_wait", { lane: "herdr-parity" }, "Waiting for lane herdr-parity"],
     ["job_wait", { jobs: ["build"] }, "Arming a job wait"],
     ["some_mcp_tool", { token: "x" }, "Running some mcp tool"],
   ];
