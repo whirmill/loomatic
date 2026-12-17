@@ -61,7 +61,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         parser.error("--timeout-min must be positive")
     ctx.DELIVERY, ctx.CHECKPOINTED, ctx.NOTICE = [], False, False  # this wait's own (one process may run several)
     try:  # who reads the outcome: its terminal, else --as NAME, else "default" (its cursor, its armed wait)
-        who = delivery.assignments.caller(as_name=args.as_name)
+        who = delivery.assignments.caller(delivery.caller_env(), as_name=args.as_name)
     except LaneError as error:
         parser.error(str(error))
     # A lane on another machine (its pointer here): the send and the wait run there, in the foreground; the

@@ -504,9 +504,10 @@ This machine keeps a pointer (<lane>.forward: the machine and the lane's block
 there) and the delivery record: every later command on that name (brief, send,
 wait, watch, read, result, put, close; status lists it, one call per machine) is
 forwarded with the instance the pointer binds (a reused name is refused there)
-and this machine's cursors; a wait or watch runs in the foreground there and
-never advances that machine's .sent or .seen, and the cursor here advances only
-for an outcome delivered here. A Codex thread is woken here. A coordinator
+and this machine's cursors; a wait or watch runs in the foreground there, judged
+by the lane's assignment record there and your cursor kept here: there it writes
+the record's delivered digest once it handed the outcome over, never your
+cursor, which advances here only for an outcome delivered here. A Codex thread is woken here. A coordinator
 lane's lane carries its parent and depth there, where LANE_MAX_DEPTH applies.
 An unreachable machine is reported, never treated as a lane result.""",
     "async": """Never `&`: a foreground `send`, `wait` or `watch` (Claude Code, Pi, Antigravity) refuses,
@@ -641,9 +642,11 @@ forwarded to another (`help machines`).
 <lane>.sent is the lane's delivery record and <lane>.events its event log, both on
 the coordinator's machine (`help history`);
 the quota markers in .quota/ there too (`quota --help`);
-on a lane's machine also <lane>.remote-pid, a forwarded wait's (`seen`: the digest of the last result
-a wait or watch delivered, which laneguard never announces as unread; `announced`: the
-last one laneguard told the user about, which the next watch still reports). laneguard
+on a lane's machine also <lane>.remote-pid, a forwarded wait's (`seen` and `announced`: a lane
+with no assignment record's; with one, laneguard reads the record's `delivered`, the
+digest of the last result a wait or watch delivered, which it never announces as unread,
+and writes its `announced`, the last one it told the user about, which the next wait
+still returns). laneguard
 keeps .laneguard-idle-<pane> while it has notified about a coordinator pane idle with
 lanes nobody waits on (removed when that pane works again). Files of released lanes
 untouched for LANE_PRUNE_DAYS (default 14) are removed by start and close.""",

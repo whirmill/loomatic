@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import ModuleType
@@ -201,6 +202,59 @@ def test_a_late_submission_of_a_replaced_pane_instance_keeps_the_new_instances_c
     assert assignments.submitted(directory, first, hanging, "working", rotated=True) is None
     assert assignments.read_cursor(directory, "block:02", theirs["send_id"]).get("checkpoint") == 3
     assert assignments.read(directory)["send_id"] == theirs["send_id"]
+
+
+def test_an_announcement_is_claimed_once_for_its_own_send_and_never_for_a_delivered_result(state_home: Path) -> None:
+    """#234 B6 review: announce decides and writes in one step under the lock. It writes `announced` (never
+    `delivered`) only for the record of its own send (send_id and, given, send time) and pane instance, and only while
+    neither digest holds the result: a result already announced is told once, one a wait delivered is no news; another
+    result of the same send is announced in turn."""
+    assignments = store()
+    fake = FakeProvider()
+    pane = fake.add_pane("editor")
+    where = assignments.instance_of(fake, pane)
+    assert where is not None
+    directory = assignments.lane_meta("lane-a")
+    _, snapshot = assignments.begin(directory, where, "lane-a", rotating=True, result_path="/r1.md", sent=100.0)
+    send = snapshot["send_id"]
+    assert assignments.announce(directory, where, "another-send", "d1") is None  # a later send's record
+    assert assignments.announce(directory, where, send, "d1", sent=99.0) is None  # an addendum since
+    fake.reuse(pane, "editor")
+    other = assignments.instance_of(fake, pane)
+    assert other is not None and other.instance != where.instance
+    assert assignments.announce(directory, other, send, "d1") is None  # another pane instance's
+    assert (assignments.read(directory) or {}).get("announced") is None  # none of them wrote
+    written = assignments.announce(directory, where, send, "d1", sent=100.0)
+    assert written is not None and (written["announced"], written["delivered"]) == ("d1", None)
+    assert assignments.announce(directory, where, send, "d1", sent=100.0) is None  # told once
+    assert assignments.deliver(directory, where, send, {"delivered": "d2"}) is not None
+    assert assignments.announce(directory, where, send, "d2") is None  # a wait delivered it
+    assert (assignments.read(directory) or {}).get("announced") == "d1"
+    again = assignments.announce(directory, where, send, "d3")  # another result of the same send
+    assert again is not None and (again["announced"], again["delivered"]) == ("d3", "d2")
+
+
+def test_concurrent_announcements_of_one_result_claim_it_once(state_home: Path) -> None:
+    """#234 B6 review: overlapping lane guard runs (an idle then a done event, each past its settle) announce the same
+    result at once: exactly one claims it, so the user is told once."""
+    assignments = store()
+    fake = FakeProvider()
+    where = assignments.instance_of(fake, fake.add_pane("editor"))
+    assert where is not None
+    directory = assignments.lane_meta("lane-a")
+    _, snapshot = assignments.begin(directory, where, "lane-a", rotating=True, result_path="/r1.md")
+    start, claims = threading.Barrier(8), []
+
+    def run() -> None:
+        start.wait()
+        claims.append(assignments.announce(directory, where, snapshot["send_id"], "d1", sent=snapshot["sent"]))
+
+    threads = [threading.Thread(target=run) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(claims) == 8 and len([claim for claim in claims if claim is not None]) == 1
 
 
 def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:

@@ -2,7 +2,7 @@
 """Black-box tests for PR 3 of #74: `lane` is the only lane engine name.
 
 Covers:
-- Forwarding wire (#220): `lane forwarded --interface 1` over SSH, the backend in the envelope, the REMOTE_TOOL
+- Forwarding wire (#220): `lane forwarded --interface 2` over SSH, the backend in the envelope, the REMOTE_TOOL
   constant's override, HERDR_LANE_REMOTE_TOOL ignored.
 - Target side: an unchosen machine runs a forwarded command with the envelope's backend, a lane's start record
   naming the other backend wins; a retired `lane remote` call is answered with protocol 7 (sync).
@@ -175,7 +175,7 @@ def parse_single_json_line(proc: subprocess.CompletedProcess[str]) -> dict:
 
 @pytest.mark.parametrize("backend", ("rex", "herdr"))
 def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backend: str) -> None:
-    """A --machine command runs `lane forwarded --interface 1` there, the launcher's backend in its envelope;
+    """A --machine command runs `lane forwarded --interface 2` there, the launcher's backend in its envelope;
     forwarding.REMOTE_TOOL overrides the words that run `lane` there and HERDR_LANE_REMOTE_TOOL is ignored."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
@@ -203,13 +203,13 @@ def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backe
             [call] = [json.loads(line) for line in ssh_log.read_text().splitlines() if line.strip()]
             return extract_remote_words(call["argv"]), json.loads(call["stdin"])
 
-        # 1. Default: `lane forwarded --interface 1`, the backend in the envelope, never on the command line.
+        # 1. Default: `lane forwarded --interface 2`, the backend in the envelope, never on the command line.
         words, envelope = forwarded()
-        assert words == ["lane", "forwarded", "--interface", "1"], words
+        assert words == ["lane", "forwarded", "--interface", "2"], words
         assert envelope["backend"] == backend and envelope["argv"][:2] == ["start", "demo"], envelope
         # 2. forwarding.REMOTE_TOOL overrides the words that run lane there.
         words, _ = forwarded(**constants({"mux_lane.forwarding.REMOTE_TOOL": "/custom/bin/lane-wrapper --flag"}))
-        assert words == ["/custom/bin/lane-wrapper", "--flag", "forwarded", "--interface", "1"], words
+        assert words == ["/custom/bin/lane-wrapper", "--flag", "forwarded", "--interface", "2"], words
         # 3. HERDR_LANE_REMOTE_TOOL alone is ignored (hard cutover, no alias).
         words, _ = forwarded(HERDR_LANE_REMOTE_TOOL="/stale/herdr-lane")
         assert words[:2] == ["lane", "forwarded"], f"legacy HERDR_LANE_REMOTE_TOOL was not ignored: {words!r}"
@@ -221,8 +221,8 @@ def test_forwarded_wire_runs_lane_forwarded_with_its_interface_and_backend(backe
 
 
 def run_forwarded(env: dict[str, str], envelope: dict) -> tuple[subprocess.CompletedProcess[str], dict]:
-    """`lane forwarded --interface 1` with this envelope on stdin: (the run, its trailer)."""
-    proc = subprocess.run([str(LANE), "forwarded", "--interface", "1"],
+    """`lane forwarded --interface 2` with this envelope on stdin: (the run, its trailer)."""
+    proc = subprocess.run([str(LANE), "forwarded", "--interface", "2"],
                           input=json.dumps({"nonce": "0" * 32, **envelope}) + "\n",
                           env=env, capture_output=True, text=True, timeout=30)
     last = proc.stdout.rstrip("\n").split("\n")[-1]  # str.splitlines would also split at the trailer's \x1e
@@ -359,7 +359,7 @@ def test_mux_only_machine_runs_rex_lane_start_status_and_forwarded() -> None:
         last = version.stdout.rstrip("\n").split("\n")[-1]
         assert last.startswith("\x1elane-forwarded "), version.stdout + version.stderr
         trailer = json.loads(last.removeprefix("\x1elane-forwarded "))
-        assert (trailer["error"], trailer["theirs"]) == ("interface", 1)
+        assert (trailer["error"], trailer["theirs"]) == ("interface", 2)
 
         closed = subprocess.run([lane_bin, "close", "demo"], env=env, capture_output=True, text=True, timeout=30)
         assert closed.returncode == 0, closed.stdout + closed.stderr

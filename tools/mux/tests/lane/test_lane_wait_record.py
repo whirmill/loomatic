@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -149,6 +150,47 @@ def test_an_announced_result_is_returned_by_the_next_wait(engine: Engine) -> Non
     assert code == 0 and f"{path} ends with 'RESULT: done'" in out, (out, err)
     after, _ = record_of(engine, pane)
     assert after is not None and (after["announced"], after["delivered"]) == (digest(path), digest(path))
+
+
+def test_a_new_send_clears_announced_and_delivered(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lane guard (the pane-state hook's handler) judges a lane by its assignment record: a settled lane's fresh
+    result nobody waits for is told to the user once and written `announced` (not `delivered`); a wait then delivers
+    it. A new send (a new assignment) clears both digests, so the next result is news again, even with the same
+    text."""
+    monkeypatch.setenv("LANE_GUARD_SETTLE_S", "0")
+    guard = importlib.import_module("mux_lane.guard")  # the hook's handler, on the engine's own modules
+    pane = engine.lane("lane-a")
+
+    def settle(path: Path) -> list[str]:
+        """The lane writes `path` and settles: the titles of the notices its idle event gave."""
+        path.write_text(RESULT)
+        engine.fake.table[pane].agent = "idle"
+        engine.fake.notices.clear()
+        assert guard.hook(engine.fake, "pane.agent_status_changed", pane, "idle") == 0
+        return [title for title, *_ in engine.fake.notices]
+
+    nobody = ["Lane lane-a has a result nobody is waiting for"]
+    assert engine.run("send", "lane-a", "task", "--no-wait", "--new-result")[0] == 0
+    first, _ = record_of(engine, pane, "lane-a")
+    assert first is not None
+    path = Path(first["result_path"])
+    assert settle(path) == nobody
+    record, _ = record_of(engine, pane, "lane-a")
+    assert record is not None and (record["announced"], record["delivered"]) == (digest(path), None)
+    assert settle(path) == []  # told once
+    code, out, err = engine.run("wait", "lane-a", "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and f"{path} ends with 'RESULT: done'" in out, (out, err)
+    record, _ = record_of(engine, pane, "lane-a")
+    assert record is not None and (record["announced"], record["delivered"]) == (digest(path), digest(path))
+    assert engine.run("send", "lane-a", "next task", "--no-wait", "--new-result")[0] == 0
+    record, _ = record_of(engine, pane, "lane-a")
+    assert record is not None and record["send_id"] != first["send_id"]
+    assert (record["announced"], record["delivered"]) == (None, None)
+    second = Path(record["result_path"])
+    assert second != path
+    assert settle(second) == nobody  # the same text as the first result's: this assignment's news
+    record, _ = record_of(engine, pane, "lane-a")
+    assert record is not None and (record["announced"], record["delivered"]) == (digest(second), None)
 
 
 def test_stale_assignment_data_is_rejected_after_the_pane_id_is_reused(engine: Engine) -> None:
