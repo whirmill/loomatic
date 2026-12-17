@@ -13,7 +13,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
-from loomatic_testkit.constants import TEST_CONSTANTS, constants  # noqa: E402
+from loomatic_testkit.constants import TEST_CONSTANTS, TEST_MARKER, constants  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase, ROOT, RUNNER  # noqa: E402
 
 
@@ -174,6 +174,21 @@ class NeutralEnvNamesRexTest(LaneRexTestCase):
         [passed] = [word.removeprefix(f"{TEST_CONSTANTS}=") for word in new if word.startswith(f"{TEST_CONSTANTS}=")]
         self.assertEqual(json.loads(passed)["mux_rex.lane_runner.START_READY_S"], 40)
         self.assertTrue([word for word in new if word.startswith("LOOMATIC_TEST_HOME=")], new)
+
+    def test_the_runner_gets_no_seam_unless_both_its_variables_are_set(self) -> None:
+        # open_lane forwards the seam only with both variables set: never the constants without the test kit's
+        # marker, nor the marker alone (a window started by hand would read neither).
+        for number, dropped in enumerate(((TEST_CONSTANTS, TEST_MARKER), (TEST_MARKER,), (TEST_CONSTANTS,))):
+            name = f"lane-noseam{number}"
+            with self.subTest(dropped=dropped):
+                env = {key: value for key, value in self.env(FAKE_AGENT_MODE="idle").items() if key not in dropped}
+                done = subprocess.run([sys.executable, str(LANE), "start", name, "--kind", "claude",
+                                       "--cwd", str(self.cwd)], env=env, text=True, capture_output=True, timeout=90,
+                                      check=False)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
+                new = next(call for call in self.calls() if call[:1] in (["new"], ["window"]) and name in call)
+                self.assertEqual([word for word in new if word.startswith((f"{TEST_CONSTANTS}=", f"{TEST_MARKER}="))],
+                                 [], new)
 
 
 def setUpModule() -> None:
