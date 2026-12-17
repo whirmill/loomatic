@@ -66,7 +66,7 @@ yourself. Details: `docs/orchestration.md`, "Tests and review".
 - When a wait returns, read all its output (a watch may hold several events) and do what it prints: read each result with
   `lane result <name>` (a re-armed wait or watch never gives it again), else the pane (`lane read
   <name>`). Only a lane idle on its own background job is re-armed as is, with `lane wait <name>` (it keeps the lane's
-  current result file; Pi: `lane_wait` with `result_file`). A checkpoint or a JOB NOTICE (exit 4) leaves the lane as is: act or answer,
+  current result file; Pi: `lane_wait` with the lane only). A checkpoint or a JOB NOTICE (exit 4) leaves the lane as is: act or answer,
   then re-arm. A timeout is re-armed or reported; an `unknown` Codex lane on Herdr runs to its timeout;
   `idle`/`done` is not proof of success.
 

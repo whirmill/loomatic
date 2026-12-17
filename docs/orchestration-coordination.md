@@ -67,7 +67,7 @@ agent session, else `HERDR_PANE_ID`; on Rex from `REX_BLOCK`; `own pane: unknown
 `--json` on stderr, stdout the rows' JSON alone; `lane whoami` until #234). It lists the caller's lanes (those whose
 recorded coordinator is the caller's pane) plus the orphans of its
 workspace, marked `orphaned (coordinator pane gone)` (`--all` lists every record, `--json`): pane, task branch
-(`branch:`), Herdr state, armed wait, the last line of the result file the last `--until-file` named, the last
+(`branch:`), Herdr state, armed wait, the last line of its assignment's result file, the last
 what was not told to the caller yet (`not told yet:`, from the assignment record and the caller's cursor) and the last
 logged event. It marks the lanes that
 need the coordinator, local and remote alike, with a `warning:` line under each and a count at the end (`--json`:
@@ -203,21 +203,26 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
 
 A Claude lane that waits on its own background job (a shell or Monitor) reads idle or done to Herdr, so the settled wait
 alone would end while the lane has not finished. Every result therefore goes to a task-owned file whose last line is
-`RESULT: done` or `RESULT: BLOCKED <reason>`, and such a lane gets one `lane wait <lane> --until-file <absolute
-path>` (Pi: `lane_wait` with `result_file`, which also replaces an armed plain wait): after the resume phase it ends at
-that line, at `blocked` or at the timeout, never at idle or done.
+`RESULT: done` or `RESULT: BLOCKED <reason>`: `send --new-result` allocates one (Pi: `lane_wait` with `prompt` and
+`new_result`) and `send --brief` uses the brief's (Pi: `lane_wait` with `brief`). The lane's assignment record keeps
+it, so every wait on the lane, a re-armed `lane wait <lane>` and an addendum's included, waits on it: after the resume
+phase it ends at that line, at `blocked` or at the timeout, never at idle or done. No command names a path (#234 B9
+retired `--until-file` on `send` and `wait`, and Pi's `result_file`); `lane result --file PATH` still reads any file.
 
-- The line counts only when the file changed after the target's last `send` (its assignment record's `sent`, with the
-  file's content digest at that `send`, `prior_result`), so an answered `RESULT: BLOCKED` or a reused lane's previous
-  result never ends the next wait. A closing code fence and Markdown emphasis, heading or quote marks around it are tolerated.
-- `send` takes `--until-file` too; without it, it keeps the one of the wait it replaces (a correction keeps it), else
-  waits on the lane's recorded result file and says so, so a relayed answer never falls back to the plain settled wait.
+- The line is the assignment's: its file is new (a name `--new-result` never gave out before, a brief's refused once
+  it is there), and no file time or earlier content is compared (#234 B9 retired that freshness marker, the record's
+  `prior_result`). What a caller was given is no news to it: the result its wait, watch or `lane result` gave it
+  (its cursor), and after an addendum the one it was given before (the cursor's `answered`: an answered `RESULT:
+  BLOCKED` never ends the addendum's wait, which judges the lane by its state until the file changes). A reused
+  lane's new task gets a new file, so it never meets the previous task's line. A closing code fence and Markdown
+  emphasis, heading or quote marks around the line are tolerated.
 - Each `send` writes its target's assignment record on the target's machine (a lane's `.meta/assignment.json`, or a
   bare pane's under `.pane/`; keyed to the pane instance, so a pane ID given out again starts blank) before the prompt
-  goes in: its send ID, result path and time. `--new-result`, `--brief` or an `--until-file` other than the current
-  one starts a new assignment (both result digests and every caller's cursor cleared) and, once the target has a
-  record (`--brief`: always), is refused (exit 2) when that file is already there (used before); `--brief` goes once
-  per assignment; plain contact and an addendum (no path, or the current one) keep it. A forwarded send is judged
+  goes in: its send ID, result path and time. `--new-result` or `--brief` starts a new assignment (both result digests
+  and every caller's cursor cleared); `--brief` goes once per assignment and is refused (exit 2) when its file is
+  already there (used before); plain contact and an addendum keep the assignment and its result file (a target with
+  none yet, such as a bare pane, which takes no `--new-result` by pane ID, gets one without a file: its waits end when
+  it settles). A forwarded send is judged
   there and its refusal exits 2 here too. A prompt that was not sent puts the previous record back; a submission that
   failed once the prompt may have gone in, and an unconfirmed one, keep the new one, marked `unconfirmed`, and are
   never resent. `lane start` asks the pane's server and instance once and keeps
@@ -225,11 +230,11 @@ that line, at `blocked` or at the timeout, never at idle or done.
   pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send is
   refused before anything is typed (exit 1, naming the reason and the fix; its log says so): a wait with no record
   could take an old result file that already ends with `RESULT:` as this send's.
-- A wait judges by that record (stage 13, #234): without `--until-file` it waits on the current assignment's result
-  path (a re-armed `lane wait <lane>` keeps it and never allocates one), and each caller has its own cursor beside the
-  record (`cursor-<caller>`: the result digest, checkpoint counts and once-per-send outcomes it was given, for the
-  record's last send: an addendum makes it stale, so a rewrite of the same content after it is news), so two callers
-  each get every outcome once. The shared `default` caller (no terminal, no `--as`: anyone may be it) keeps no cursor:
+- A wait judges by that record (stage 13, #234): it waits on the current assignment's result path (a re-armed
+  `lane wait <lane>` keeps it and never allocates one), and each caller has its own cursor beside the record
+  (`cursor-<caller>`: the result digest, checkpoint counts and once-per-send outcomes it was given, for the record's
+  last send; an addendum makes them stale but for the result it was given, kept as `answered`; a forwarded send keeps
+  that much of the cursors kept here too), so two callers each get every outcome once. The shared `default` caller (no terminal, no `--as`: anyone may be it) keeps no cursor:
   each of its waits replays the send's result and checkpoints rather than one `default` waiter taking them from
   another. A result is news to a caller until its cursor holds its digest: a result only announced (laneguard's
   notice, or the notice of a Codex wake that failed) is returned by the next wait, and one delivered before (to another
@@ -274,7 +279,7 @@ like a local one.
   with `lane checkpoint`).
 - A final `RESULT:` line wins over a checkpoint (its outcome lists the checkpoints recorded since the send).
 - Checkpoints are read with the result file, on each lane state change and at the backstop, at most 15 s while they are
-  watched; a wait without `--until-file` uses the same event-bus watch.
+  watched; a wait with no result file uses the same event-bus watch.
 
 ## Herdr's event bus
 
@@ -284,7 +289,7 @@ Herdr streams events on its API socket (`events.subscribe`; `tools/mux/lib/herdr
 subscribes, checks the current state once, then acts on events only. Without the module or the socket (an older
 server, a shell outside Herdr) the helpers fall back to polling and say so in the lane log.
 
-- `lane --until-file` re-reads the file when the lane's state changes (a lane ends its turn after writing its result),
+- A lane wait re-reads its result file when the lane's state changes (a lane ends its turn after writing its result),
   ends at once on `blocked` or when the lane's pane exits or closes, and follows a moved pane through its agent
   name. A 60 s `stat` of the file (`LANE_FILE_BACKSTOP_S`) covers a transition screen detection misses.
 - Idle or done without the line does not end the wait (a lane may wait on its own background job), with two
@@ -441,11 +446,11 @@ lane) it notifies:
 
 - `blocked`: the lane, the command to read the dialog (`herdr --machine <label>` for a lane started elsewhere) and the
   re-arm command;
-- `idle` or `done` with a fresh final `RESULT:` line in the lane's current result file (its assignment record's result
-  path, else the start record's; written after the last send): "a result nobody is waiting for", once per result and
+- `idle` or `done` with a final `RESULT:` line in the lane's current result file (its assignment record's result
+  path): "a result nobody is waiting for", once per result and
   never for one a wait delivered (the record's `delivered` digest; a lane forwarded here from another machine is
   judged here too, its record being here, and the notice names its coordinator's machine). Both digests are the current assignment's: a new one (`--brief`,
-  `--new-result`, a named follow-up) clears them, so its result is news even with the same text. The notice records
+  `--new-result`) clears them, so its result is news even with the same text. The notice records
   its digest as the record's `announced`, never `delivered`: the notification reaches the user, not the coordinator,
   so the next wait still returns it. It decides and writes under the record's lock in one step, so two overlapping
   events (`idle` then `done`) tell the user once and a wait that delivers the result meanwhile keeps it silent. A lane

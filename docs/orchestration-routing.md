@@ -322,12 +322,15 @@ effort = "high"
   every entry after it has an unexpired quota marker, and it never moves a running lane (a working one is refused, as is one `lane close` refuses). It closes the lane (a
   FAILED lane is settled: no `--force`), starts the same name with the same `--role`, `--cwd`, `--wt-branch` and
   `--machine`, walking the chain from the entry after the failed one (`FALLBACK:` names the skips; `--route N`
-  takes entry N as it is), and resends its existing brief's kickoff with a note that the previous lane stopped on
-  its quota; a writer (its brief's `--writes`) is told its worktree and branch are kept as they were and to run
-  `git status` first. The new start record keeps the brief (on `--machine` the target's record too), so `lane
-  send <name> --brief` and a later `lane reroute` find it. The send arms no wait: arm the `lane wait` it prints.
-  A restart that stops on a startup dialog or sign-in (exit 3) runs on the new route: handle that, then send the
-  kickoff the error names. A lane without a brief is restarted only (send its prompt yourself). Later starts of that role skip the marked route by themselves while the
+  takes entry N as it is), and resends its existing brief (`lane send <name> --brief`) with a note that the previous
+  lane stopped on its quota; a writer (its brief's `--writes`) is told its worktree and branch are kept as they were
+  and to run `git status` first. The new start record keeps the brief and that note (`brief_note`; on `--machine` the
+  target's record too), so `lane send <name> --brief` and a later `lane reroute` find it; a new `lane brief` drops
+  the note. The brief's result file must not be there yet (a wait judges it by its content alone, #234 B9): one the
+  stopped lane wrote is refused before anything is closed (a lane on another machine: its send is refused there,
+  exit 2); read it and move it aside first. The send arms no wait: arm the `lane wait` it prints.
+  A restart that stops on a startup dialog or sign-in (exit 3) runs on the new route: handle that, then send its
+  brief (`lane send <name> --brief`), as the error says. A lane without a brief is restarted only (send its prompt yourself). Later starts of that role skip the marked route by themselves while the
   marker holds. A lane that ran on its chain's last entry, or whose role declares one route, gets no such
   command: there is no further declared route, so the outcome says so and the next route is the coordinator's
   choice (with the table unreadable here, the start record's `route` tells the last entry). A role removed from
