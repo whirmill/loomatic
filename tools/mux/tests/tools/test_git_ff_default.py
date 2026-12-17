@@ -341,11 +341,12 @@ class GitFfDefaultTests(unittest.TestCase):
             sys.dont_write_bytecode = written
         top = str(self.clone)
         # Each lane's start record in its lane directory (#234, 13d); g.lane, a flat record of the previous layout,
-        # is read by neither.
+        # is read by neither, nor a record in a directory no lane can be named (.pane/, Upper/).
         for name, data in (("a/.meta/lane.json", {"pane_id": "w1:p1", "cwd": top}),
                            ("b/.meta/lane.json", {"cwd": top, "machine": "m"}), ("c/.meta/lane.json", "{broken"),
                            ("d/.meta/lane.json", [top]), ("e/.meta/lane.json", {"cwd": "/elsewhere"}),
-                           ("f/.meta/lane.json", {"cwd": f"{top}/sub"}), ("g.lane", {"pane_id": "w1:p7", "cwd": top})):
+                           ("f/.meta/lane.json", {"cwd": f"{top}/sub"}), ("g.lane", {"pane_id": "w1:p7", "cwd": top}),
+                           (".pane/.meta/lane.json", {"cwd": top}), ("Upper/.meta/lane.json", {"cwd": top})):
             (self.state / "lane" / name).parent.mkdir(parents=True, exist_ok=True)
             (self.state / "lane" / name).write_text(data if isinstance(data, str) else json.dumps(data))
         for name, data in (("web.json", {"pane_id": "w1:p2", "cwd": f"{top}/sub"}), ("bad.json", "x"),

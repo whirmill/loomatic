@@ -52,6 +52,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -66,6 +67,7 @@ REX_S = 10.0  # one Rex CLI call, at most
 REX_UNREACHABLE = 4  # rex's exit status when the server could not be reached
 NO_REX = 127  # the managed ~/.local/bin/rex shim without a Rex CLI behind it
 TERMINAL = "com.superlogical.terminal"  # the creator_name of a Rex terminal block
+LANE_DIR_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # mux_shared.LANE_DIR_NAME: a lane directory's name
 DEADLINE = [float("inf")]  # time.monotonic() at which the run's budget is spent (set in main)
 ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "LC_ALL": "C"}
 
@@ -285,6 +287,8 @@ class Users:
                                              ("service", "mux-service/rex", "*.json", "")):
             for record in sorted((state / folder).glob(pattern)):
                 stem = record.parent.parent.name if kind == "lane" else record.stem
+                if kind == "lane" and not LANE_DIR_NAME.fullmatch(stem):
+                    continue  # not a lane's directory (a bare pane's .pane/, any other name): mux_shared.lane_records
                 try:
                     data = json.loads(record.read_text())
                 except (OSError, ValueError):
