@@ -458,8 +458,7 @@ The guard's hook groups (Claude Code, Codex, Antigravity's `loomatic-lane-author
 
 ### Retired: `mux-layout` and `herdr-layout`
 
-The pane arranger is gone (owner decision, #251): panes are arranged in the Rex and Herdr apps, and no lane ever
-re-layouts one. The next sync drops its Herdr key bindings (`~/.config/herdr/config.toml`) and the Rex "Layout…" action
+The pane arranger is gone (owner decision, #251): panes are arranged in the Rex and Herdr apps. The next sync drops its Herdr key bindings (`~/.config/herdr/config.toml`) and the Rex "Layout…" action
 (`~/.config/rex/init.lua`); its commands `~/.local/bin/mux-layout` and `~/.local/bin/herdr-layout` and its modules
 (`mux_layout_plan.py`, `mux_layout_presets.py`, `mux_rex/layout.py` and `mux_herdr/layout.py` under
 `~/.local/lib/mux`) stay until removed by hand: [cleanup.md](cleanup.md).
