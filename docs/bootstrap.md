@@ -506,7 +506,8 @@ separate root CLI session through Rex or Herdr ([root-only orchestration](orches
 skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram-memory.md)), native memories are off.
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
 lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
-`installer/lib/loomatic_installer/harness/registry.py`.
+`installer/lib/loomatic_installer/harness/registry.py`; mux keeps its own lane-kind tables, which
+`tests/repo/test_harness_parity.py` keeps agreeing with it.
 
 | Harness | Default model set in | Runbook |
 |---|---|---|
