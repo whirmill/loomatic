@@ -142,7 +142,7 @@ leftover `<lane>.mirror` there); its `<lane>.released` evidence on the coordinat
 ## Lane directories: prune
 
 A lane's directory, `<state dir>/<lane>/` (put files, briefs, `--new-result`
-files, and its assignment record `.meta/assignment.json`), outlives its lane, so released ones pile up (gigabytes and
+files, its assignment record `.meta/assignment.json` and its reserved result names `.meta/reserved/`), outlives its lane, so released ones pile up (gigabytes and
 hundreds of directories on a busy coordinator). Cleanup is per machine: explicit with
 `lane prune`, and automatic at most once a day (below);
 `start` and `close` never scan a directory themselves. A bare pane's assignment record sits in

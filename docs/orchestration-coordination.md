@@ -282,8 +282,9 @@ All of these work the same for local and remote lanes.
   (one claim per resolved path, from the check until the record names it; a start forwarded there takes the same claim)
   is refused (`--share-cwd` for a read-only one); without `--wt-branch` a shared cwd only warns.
 - `put <lane> <file>` copies a brief (at most 1 MB) into the lane's directory on its machine and prints the path;
-  `send --new-result` allocates `result-<timestamp>-<n>.md` there (created empty, never one already there, so two in
-  one second differ), names it in the prompt (in English, with the `RESULT:` rule) and waits on it, so a reused lane
+  `send --new-result` allocates `result-<timestamp>-<n>.md` there (its name reserved in the lane's `.meta/reserved`,
+  never one already reserved or there, so two in one second differ; the file stays missing until the lane writes
+  it), names it in the prompt (in English, with the `RESULT:` rule) and waits on it, so a reused lane
   never meets the previous task's line.
 - `brief <lane> --task <file>` writes the whole assignment: the coordinator's objective and acceptance, the lane's fields
   (cwd, branch, ownership, authority, skills, checks, services) and the standing rules (`STANDING_RULES` in

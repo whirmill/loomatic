@@ -205,7 +205,7 @@ then waits like `wait`. `--no-wait` only submits: it arms no wait, leaves a
 running one armed (and says whether it watches this send's result file) and
 needs no --foreground or thread, so it may run in the foreground of a turn;
 then `watch` or `wait`. `--new-result` allocates <state dir>/<lane>/result-
-<YYYYmmdd-HHMMSS>-<n>.md (a new file) on the lane's machine, appends to the prompt "Write your
+<YYYYmmdd-HHMMSS>-<n>.md (a name never given out before) on the lane's machine, appends to the prompt "Write your
 whole result to <path>, in English; its last line is `RESULT: done` or
 `RESULT: BLOCKED <reason>`..." and waits on it: a lane reused for a new task
 never meets the previous task's line. A send whose result file already ends

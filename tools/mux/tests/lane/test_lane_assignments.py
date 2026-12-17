@@ -18,7 +18,7 @@ from types import ModuleType
 import pytest
 
 from fake_provider import FakeProvider
-from mux_lane import assignment, state
+from mux_lane import assignment, results, state
 from mux_lane.config import PUT_NAME
 from mux_lane.errors import LaneError
 
@@ -46,20 +46,30 @@ def usage() -> ModuleType:
 # result files ------------------------------------------------------------------------------------------------------
 
 def test_two_result_files_allocated_in_one_second_differ(state_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """result-<time>-<seq>.md, created empty with O_EXCL: the same second gives the next sequence number, and a name
-    another writer took is skipped."""
+    """result-<time>-<seq>.md: the same second gives the next sequence number, and a name already reserved, or a file
+    already there under it, is skipped."""
     monkeypatch.setattr(assignment.time, "strftime", lambda fmt, *args: "20261217-070506")
     first = assignment.new_result_file("lane-a")
     second = assignment.new_result_file("lane-a")
     assert first != second
     assert (first.name, second.name) == ("result-20261217-070506-1.md", "result-20261217-070506-2.md")
     assert first.parent == second.parent == state_home / "lane-a"
-    assert first.read_bytes() == second.read_bytes() == b""
     (state_home / "lane-a" / "result-20261217-070506-3.md").write_text("taken\n")
-    assert assignment.new_result_file("lane-a").name == "result-20261217-070506-4.md"
+    (state_home / "lane-a" / ".meta" / "reserved" / "result-20261217-070506-4.md").touch()
+    assert assignment.new_result_file("lane-a").name == "result-20261217-070506-5.md"
     assert (state_home / "lane-a" / "result-20261217-070506-3.md").read_text() == "taken\n"
     with pytest.raises(LaneError, match="needs the lane's name"):
         assignment.new_result_file("w1:p2")
+
+
+def test_an_allocated_result_path_does_not_exist_until_the_lane_writes_it(state_home: Path) -> None:
+    """Allocation reserves the name with O_EXCL under the lane's .meta/reserved and never creates the result file:
+    `lane result` and `status` say "missing" until the lane writes it, and a harness whose writer refuses to
+    overwrite a file it has not read writes it the first time."""
+    path = assignment.new_result_file("lane-a")
+    assert not os.path.lexists(path)
+    assert (state_home / "lane-a" / ".meta" / "reserved" / path.name).is_file()
+    assert results.lane_result(path, {"time": 0.0})["exists"] is False
 
 
 # the assignment record ---------------------------------------------------------------------------------------------

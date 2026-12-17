@@ -15,8 +15,8 @@ another send, it is empty.
 The record (RECORD_V): target, provider, server, pane, instance; send_id and result_path (the current assignment);
 announced and delivered (the result digests a notice announced and a wait delivered); failure (the last failed
 outcome's detail, for `lane reroute`); updated. A new assignment (rotate) clears both digests and the failure and drops
-every cursor. Nothing reads the store yet except result-path allocation (assignment.new_result_file): the send and the
-wait engine move onto it later in stage 13 (#234).
+every cursor. Nothing reads the store yet except result-path allocation (assignment.new_result_file, which reserves
+its names in a lane's .meta/reserved): the send and the wait engine move onto it later in stage 13 (#234).
 """
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from .state import lane_dir, lock_timeout, records_locked, state_dir
 RECORD_V = 1
 RECORD = "assignment.json"
 META = ".meta"  # a lane's metadata directory, in its lane directory
+RESERVED = "reserved"  # a lane's reserved result file names, in its metadata directory
 PANES = ".pane"  # the bare panes' metadata directories, in the state directory
 CURSOR_PREFIX = "cursor-"
 DEFAULT_CALLER = "default"
@@ -95,6 +96,12 @@ def lane_meta(lane: str) -> Path:
     if not LANE_NAME.fullmatch(lane):
         raise LaneError(f"{lane!r} is no lane name")
     return lane_dir(lane) / META
+
+
+def reserved_dir(lane: str) -> Path:
+    """Where a lane's allocated result file names are reserved (assignment.new_result_file): <state>/<lane>/.meta/
+    reserved, one empty file per name, so the result file itself stays missing until the lane writes it."""
+    return lane_meta(lane) / RESERVED
 
 
 def pane_meta(where: Instance) -> Path:
