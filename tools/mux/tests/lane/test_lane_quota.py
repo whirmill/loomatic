@@ -213,7 +213,7 @@ class QuotaDetectorTests(unittest.TestCase):
         self.assertEqual(self.quota.markers(), [])
 
     def test_known_residual_a_claude_tool_results_first_line_after_its_glyph_sets_a_marker(self) -> None:
-        # The known residual (docs/principles.md §7, quota.py): Claude Code shows a tool result's first line after
+        # The known residual (docs/principles.md §4, quota.py): Claude Code shows a tool result's first line after
         # the same ⎿ as its banner, so a tool whose first output line starts with the banner text, on the last lines
         # of a settled screen, sets a marker. Accepted by the owner: the lane is FAILED by ERROR_LINE anyway, and a
         # marker only moves the next --role start along its declared chain, which says so; `lane quota clear`
