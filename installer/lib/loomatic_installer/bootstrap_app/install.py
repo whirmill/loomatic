@@ -457,7 +457,8 @@ class InstallMixin:
             self.report_skipped_local_pi_dependencies()
 
         if "zsh" in selected_components:
-            # antidote is a manual prerequisite: every run checks it and names its command when it is missing.
+            # antidote: every run checks it (mise's link on full profiles, the manual checkout on access-only) and
+            # names what installs it when it is missing or wrong.
             self.check_antidote()
             self.clear_zsh_runtime_artifacts()
         self.ensure_local_templates(selected_components)

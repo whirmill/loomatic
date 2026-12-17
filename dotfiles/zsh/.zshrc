@@ -64,9 +64,15 @@ nvimide() {
 alias nvim-ide=nvimide
 
 # Plugins through antidote (docs/bootstrap.md, antidote), TTY shells only: ~/.zsh_plugins.txt lists them in load
-# order, and `antidote load` sources its static bundle ~/.zsh_plugins.zsh, rebuilt when the list is newer.
-if (( ZSH_HAS_TTY )) && [[ -r "$HOME/.antidote/antidote.zsh" && -r "$HOME/.zsh_plugins.txt" ]]; then
-  source "$HOME/.antidote/antidote.zsh"
+# order, and `antidote load` sources its static bundle ~/.zsh_plugins.zsh, rebuilt when the list is newer. antidote is
+# mise's install, linked at ~/.local/share/antidote by the installer (full profiles), else the pinned checkout
+# ~/.antidote (access-only, or a machine not yet installed); never through mise at startup.
+if (( ZSH_HAS_TTY )) && [[ -r "$HOME/.zsh_plugins.txt" ]]; then
+  if [[ -r "$HOME/.local/share/antidote/antidote.zsh" ]]; then
+    source "$HOME/.local/share/antidote/antidote.zsh"
+  elif [[ -r "$HOME/.antidote/antidote.zsh" ]]; then
+    source "$HOME/.antidote/antidote.zsh"
+  fi
 fi
 if (( ZSH_HAS_TTY )) && (( ${+functions[antidote]} )); then
   # The oh-my-zsh library and plugins read these (antigen's `use oh-my-zsh` set them the same way): the oh-my-zsh

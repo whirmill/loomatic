@@ -20,8 +20,9 @@ change made there.
    Neovim 0.12.7 and the tree-sitter CLI 0.26.13 from `installer/mise.toml`, a C compiler (`base-devel`), `make`,
    archive tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv
    tree pv gitleaks lazygit`, from the package lists) and `full` (every former default) are opt-in too.
-2. Names antidote, a manual step ([antidote](bootstrap.md#antidote)), when `~/.antidote` is missing or is not
-   checked out at its pinned commit; it never fetches it. Node (24.24.0) comes from `installer/mise.toml` with the
+2. Installs antidote with the zsh component from `installer/mise.toml` (`http:antidote`) and links
+   `~/.local/share/antidote` to it ([antidote](bootstrap.md#antidote)); every later sync names the explicit install
+   while that link is missing. Node (24.24.0) comes from `installer/mise.toml` with the
    components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
    (F7), and an existing `~/.nvm` is left for you to remove.
 3. Syncs the default components as real files: `zsh`, `git`, `mux`, the machine's backend (`herdr`, or `rex`), the AI harnesses

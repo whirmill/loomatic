@@ -494,6 +494,55 @@ class ZshStartupTests(unittest.TestCase):
         zshrc = (ROOT / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8")
         assert not re.search(r"(?m)^\s*#.*(SPACESHIP_|antigen (bundle|theme))", zshrc), "dead commented prompt lines"
 
+    def test_antidote_from_the_mise_link_first_else_the_pinned_checkout(self) -> None:
+        """#262: a TTY shell sources ~/.local/share/antidote/antidote.zsh (the installer's link to mise's install, full
+        profiles) when it is readable, else ~/.antidote/antidote.zsh (the pinned checkout: access-only, or a machine
+        not yet installed); never both, and mise never runs to find it."""
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-source-") as raw:
+            home = Path(raw)
+            env = fixture(home)
+            install = home / ".local/share/mise/installs/http-antidote/2.4.0"
+            install.mkdir(parents=True)
+            (install / "antidote.zsh").write_text('print -r -- mise >> "$HOME/antidote-sourced"\n'
+                                                  'antidote() { [[ $1 == home ]] && REPLY="$HOME/ah"; }\n',
+                                                  encoding="utf-8")
+            link = home / ".local/share/antidote"
+            sourced = home / "antidote-sourced"
+            # A mise on PATH that records any call: the startup must not run it to find antidote.
+            calls = home / "mise-calls"
+            fake = home / "fake-mise"
+            fake.mkdir()
+            (fake / "mise").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\n', encoding="utf-8")
+            (fake / "mise").chmod(0o755)
+            env["PATH"] = f"{fake}{os.pathsep}{env['PATH']}"
+            for case, linked, checkout, expected in (("both", True, True, ["mise"]),
+                                                     ("the link only", True, False, ["mise"]),
+                                                     ("the checkout only", False, True, ["checkout"]),
+                                                     ("a dangling link", "dangling", True, ["checkout"]),
+                                                     ("neither", False, False, [])):
+                with self.subTest(case):
+                    sourced.unlink(missing_ok=True)
+                    if link.is_symlink():
+                        link.unlink()
+                    if linked:
+                        link.symlink_to(install if linked is True else home / "gone")
+                    checkout_script = home / ".antidote/antidote.zsh"
+                    if checkout:
+                        checkout_script.write_text('print -r -- checkout >> "$HOME/antidote-sourced"\n'
+                                                   'antidote() { [[ $1 == home ]] && REPLY="$HOME/ah"; }\n',
+                                                   encoding="utf-8")
+                    else:
+                        checkout_script.unlink(missing_ok=True)
+                    output = run_zsh(["-ic", "true"], env, tty=True)
+                    found = sourced.read_text().splitlines() if sourced.exists() else []
+                    assert found == expected, (case, found, output)
+            # No TTY: neither is sourced.
+            sourced.unlink(missing_ok=True)
+            link.symlink_to(install)
+            run_zsh(["-ic", "true"], env)
+            assert not sourced.exists(), sourced.read_text()
+            assert not calls.exists(), calls.read_text()
+
     def test_env_zsh_drops_unused_tools(self) -> None:
         """No Java 8 java_home subshell, RVM path, Alacritty TERMINAL, orphaned codext note or tmux plugin config
         (the managed tmux profile is gone); ANDROID_HOME stays."""

@@ -33,9 +33,11 @@ effect: no package list, no pinned CPython (a verified one already in `~/.local/
 used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
 installer's own interpreter; never `uv python install`), no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
-it: `installer/sync.py install --yes`, `installer/sync.py install --yes --components pi`. antidote is a manual
-prerequisite on every run, explicit or not ([antidote](#antidote)): one `Manual step:` line names its command when
-`~/.antidote` is missing or is not checked out at its pinned commit. A dependencies-kind component the home does not have yet is
+it: `installer/sync.py install --yes`, `installer/sync.py install --yes --components pi`. antidote is checked on
+every run, explicit or not ([antidote](#antidote)): one `antidote (~/.local/share/antidote)` line names the explicit
+install when the link to mise's antidote is missing or wrong (on access-only, one `Manual step:` line names the
+checkout command when `~/.antidote` is missing or is not checked out at its pinned commit). A dependencies-kind
+component the home does not have yet is
 neither marked, recorded nor enabled by it.
 
 The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
@@ -611,7 +613,7 @@ files: it installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.zsh_plugins.txt` (the plugins antidote loads), `~/.p10k.zsh`, `~/.config/zsh`; zsh itself from the package lists ([Package sources](#package-sources)); antidote is a manual step ([antidote](#antidote)) |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.zsh_plugins.txt` (the plugins antidote loads), `~/.p10k.zsh`, `~/.config/zsh`; zsh itself and antidote (mise's `http:antidote`, linked at `~/.local/share/antidote`) from the package lists ([Package sources](#package-sources)); on access-only antidote is a manual step ([antidote](#antidote)) |
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
 | `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default`; git itself from the package lists |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
@@ -1026,7 +1028,7 @@ Moving a pin is a repository change followed by a bootstrap on every machine.
 
 ## Package sources
 
-**Status: the installer's behavior (#171), but for antigen (row 38, retired for antidote by #256).** The package lists and the steps that read
+**Status: the installer's behavior (#171); antigen (row 38) retired for antidote by #256, from mise since #262.** The package lists and the steps that read
 them exist; the first 8a pull requests moved rows 6, 7 and 9 (posting, lazydocker, harlequin), rows 10-17 (the
 kubernetes-azure toolchain, az-log-analytics to a manual step), the language servers, rows 47-61 and 63 (row 51,
 lsp-rust, became a manual step), and the optional toolkit, rows 8, 31, 35, 36, 43 to 46, 62, 72 and 75 to 82 (the
@@ -1044,7 +1046,7 @@ with the git and zsh components; the rex-app cask, row 41, with `rex`; Worktrunk
 `aqua:max-sixty/worktrunk` with the `worktrunk` component and every harness), the package-manager and `sudo` steps,
 the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. Antigen (row 38), the
 manifest's last dependency, became the manual step F5 names in stage 8f (antidote replaced it in #256, a manual step
-too), and the `download-file` method left with it:
+too, until #262 put it on mise for the full profile), and the `download-file` method left with it:
 no dependency has an installer any more, and the manifest refuses one. #249 then moved the command-line tools
 Homebrew or the distribution still supplied to mise wherever a checksummed release exists (the agent toolbelt, the
 editor's tools, the toolkit's bat, direnv and lazygit, pandoc, the 1Password CLI, and uv on macOS), so macOS and Linux
@@ -1146,8 +1148,9 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   whole dependency graph with an sha512 per tarball, and `--locked` replays it without resolving again. Each `npm:`
   key has a `minimum_release_age` equal to the manifest's former `npm install --before` date: it gates the whole
   transitive graph at lock time, exact pins included. This replaces `npm --before`.
-- **`http:` keys** (F4: antigravity-cli, the Linux Rex server and, since #249, the 1Password CLI) carry a `url` and a
-  `checksum = "sha256:…"` per platform, kept by hand at each pin bump (the manifest's sha256 today).
+- **`http:` keys** (F4: antigravity-cli, the Linux Rex server, since #249 the 1Password CLI and since #262 antidote,
+  whose tag archive is the same file on every platform) carry a `url` and a `checksum = "sha256:…"` per platform, kept
+  by hand at each pin bump (the manifest's sha256 today).
 - **Exact versions:** dotted numbers, or the full date of a project that names its releases by date (marksman's
   `2026-02-08`); never a prefix, a range or `latest`.
 - **taplo 0.10.0** (F10) has four per-platform `checksum` values in `mise.toml`: its release assets publish no
@@ -1236,7 +1239,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
 | 36 | direnv | opt-in (toolkit) | mise `aqua:direnv/direnv` 2.38.2 | same | — | Lock sha256 (#249) |
 | 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
-| 38 | antidote (antigen until #256) | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit, verified by git |
+| 38 | antidote (antigen until #256) | default (zsh) | mise `http:antidote` 2.4.0 | same | manual (F5) | F4: the v2.4.0 tag's source archive, one url and sha256 on every platform (#262); access-only: the pinned commit, verified by git |
 | 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.107.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
 | 40 | herdr | backend (herdr) | mise `github:herdrdev/herdr` 0.9.5 | same | — | GitHub attestations at lock; access-only is Rex only (#239) |
 | 41 | rex-app | backend (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
@@ -1312,9 +1315,10 @@ The owner's decisions on the inventory (#171), all as recommended by the cross-v
 - **F2** access-only zsh: the host's zsh when it has one, else `romkatv/zsh-bin` at a pinned commit with its sha256,
   installed in `~/.local` ([access-only](#access-only-a-no-root-linux-host)).
 - **F3, F5, F8** Manual prerequisites: herdr-core (F3); antigen, with a sha256 check (F5; antidote at a pinned commit
-  since #256); az-log-analytics, lsp-rust,
+  since #256, on access-only only since #262); az-log-analytics, lsp-rust,
   the macOS C compiler (F8; 1password-cli on Linux was one until #249 put it on mise).
-- **F4** mise `http:` with a sha256 per platform for antigravity-cli and the Linux Rex server.
+- **F4** mise `http:` with a sha256 per platform for antigravity-cli, the Linux Rex server, the 1Password CLI and
+  antidote.
 - **F6** mise's npm backend through aube, with the `mise.lock` sidecars, a per-tool `minimum_release_age` and
   `mise install --locked`, in place of `npm install --before`.
 - **F7** nvm is dropped; mise `node` replaces it.
@@ -1340,11 +1344,10 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 2. Homebrew, from its documented installer at <https://brew.sh>.
 3. A Python 3.11 or later to run the installer (macOS's `/usr/bin/python3` is older): `brew install python`, then
    run the installer with `/opt/homebrew/bin/python3`.
-4. antidote (F5): see [antidote](#antidote).
-5. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
-   opt-ins), which brings `mise`; `mise install --locked`, with `node` before the `npm:` tools, which brings `uv`;
-   `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
-6. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, row 51, with your own rustup;
+4. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
+   opt-ins), which brings `mise`; `mise install --locked`, with `node` before the `npm:` tools, which brings `uv` and
+   antidote ([antidote](#antidote)); `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
+5. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, row 51, with your own rustup;
    the installer no longer runs it), the [az-log-analytics](#az-log-analytics) step, and Go for gopls (before the
    `lsp-extra` component).
 
@@ -1353,11 +1356,11 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 1. The distro packages, by hand with `sudo`: `sudo pacman -S --needed git python mise`, then the rest of
    `installer/linux-packages.txt`. The installer checks that list and prints the exact `sudo pacman -S` for what is
    missing. mise may also come from its documented installer; uv comes from mise (F12), not from the distro.
-2. antidote (F5): see [antidote](#antidote). herdr-core (F3), only with the herdr-app component: Herdr's documented
-   herdr-core install, checked against the sha256 that `https://releases.herdr.dev/core/latest.json` lists, then
-   `hc update` to update it.
+2. herdr-core (F3), only with the herdr-app component: Herdr's documented herdr-core install, checked against the
+   sha256 that `https://releases.herdr.dev/core/latest.json` lists, then `hc update` to update it.
 3. The first explicit install runs, in order: the distro-package check (a missing package exits 75 with the exact
-   command); `mise install --locked`, which brings uv and `node`; `uv tool install`; `uv python install`.
+   command); `mise install --locked`, which brings uv, `node` and antidote ([antidote](#antidote)); `uv tool install`;
+   `uv python install`.
 4. Opt-in manual steps as on macOS.
 
 #### apt and dnf hosts
@@ -1399,29 +1402,48 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
 
 #### antidote
 
-antidote v2.4.0 (#256; it replaced antigen), checked out at its commit into the `~/.antidote` the zsh configuration
-sources (zsh starts without plugins until it is there). The same command installs it and moves an existing checkout to
-the pin; git verifies the checkout by the commit's hash:
+antidote v2.4.0 (#256; it replaced antigen), the zsh plugin manager, from two sources by profile; `~/.zshrc` sources
+`~/.local/share/antidote/antidote.zsh` when it is readable, else `~/.antidote/antidote.zsh`, and starts without plugins
+when neither is there. It never runs mise to find antidote, so the startup cost is the one `source`.
+
+**Full profile (macOS, Linux; #262).** antidote is `installer/mise.toml`'s `http:antidote`: it publishes no release
+files, so the key names the v2.4.0 tag's source archive from GitHub
+(`https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz`, the tag being commit
+`db7fc72fe4def06248893584f43857c0858a7a3e`, the access-only pin), one url and sha256 on every platform in `mise.toml`
+and `mise.lock` ([mise rules](#mise-rules)). The zsh component's explicit install runs `mise install --locked` with it
+and links `~/.local/share/antidote` to mise's install (`mise where http:antidote`), only when that path is absolute,
+has no `..` and resolves to exactly `<installs>/<tool>/2.4.0` under mise's installs holding `antidote.zsh` as a regular
+file; otherwise the link is left as it is and the run says why. The new link is staged beside the old one and renamed
+over it, so a starting shell never finds it missing: a link to another of mise's versions is replaced, anything else
+there is backed up into the run's backup first. antidote has no executable, so nothing goes into `~/.local/bin`. Every install, explicit or configuration-only, checks that `~/.local/share/antidote` points to mise's
+install of that version (that directory, nothing shallower or deeper) and otherwise prints the explicit install
+(`installer/sync.py install --yes`), saying whether `~/.zshrc` falls back to the checkout meanwhile (and whether that
+checkout is off the pin). To move the pin, change the key's version, url and sha256 in
+`installer/mise.toml`, run `mise lock`, and move the access-only pin below with it (a test keeps them one release).
+
+**access-only.** antidote is a manual prerequisite (F5), checked out at its commit into `~/.antidote`. The same
+command installs it and moves an existing checkout to the pin; git verifies the checkout by the commit's hash:
 
 ```sh
 git init -q ~/.antidote && git -C ~/.antidote fetch -q --depth 1 https://github.com/mattmc3/antidote.git db7fc72fe4def06248893584f43857c0858a7a3e && git -C ~/.antidote -c advice.detachedHead=false checkout -q --detach db7fc72fe4def06248893584f43857c0858a7a3e
 ```
 
-antidote needs git 2.29 or newer to clone its bundles. It publishes no release files and has no mise backend, so a
-pinned git checkout is its pinned source; it stays a manual step like antigen before it (F5): the installer never
-fetches it, and the access-only profile fetches nothing. Every install, explicit or configuration-only, checks that
-`~/.antidote` holds `antidote.zsh` with its git HEAD detached at that commit and otherwise prints this command; the
-access-only profile names it the same way. To move the pin, change `ANTIDOTE_VERSION` and `ANTIDOTE_COMMIT` in
-`installer/lib/loomatic_installer/bootstrap_app/local.py` and this command together.
+The access-only profile fetches nothing: every install checks that `~/.antidote` holds `antidote.zsh` with its git HEAD
+detached at that commit and otherwise prints this command. To move the pin, change `ANTIDOTE_VERSION` and
+`ANTIDOTE_COMMIT` in `installer/lib/loomatic_installer/bootstrap_app/local.py` and this command together. On a full
+machine a checkout made before #262 is only the fallback: once the link exists it can go
+([cleanup](cleanup.md#antidote-checkout-zsh-component-full-profile)).
 
-The plugins, in load order, are `dotfiles/zsh/.zsh_plugins.txt` (synced to `~/.zsh_plugins.txt`): the oh-my-zsh
+antidote needs git 2.29 or newer to clone its bundles. The plugins, in load order, are `dotfiles/zsh/.zsh_plugins.txt`
+(synced to `~/.zsh_plugins.txt`): the oh-my-zsh
 library and its git, pip, command-not-found and wd plugins, zsh-syntax-highlighting, zsh-completions and
 Powerlevel10k, as antigen loaded them. `antidote load` in `~/.zshrc` bundles the list into the static
 `~/.zsh_plugins.zsh` and sources it; the first interactive shell clones the plugins into antidote's home
 (`~/Library/Caches/antidote` on macOS, `~/.cache/antidote` elsewhere). `~/.zshrc` sets `ZSH` and `ZSH_CACHE_DIR` for
 oh-my-zsh as antigen did, and replays the `compdef` calls plugins make while they load after its one audited
 `compinit` (antigen's cache dropped them). `antidote update --bundles` updates the plugins (a bare `antidote update`
-also tries to update antidote itself, which fails on the pinned checkout); the antidote checkout moves only with the pin.
+also tries to update antidote itself, which fails on mise's install and on the pinned checkout alike); antidote itself
+moves only with the pin.
 
 #### az-log-analytics
 
@@ -1704,9 +1726,13 @@ its head commit, and runs it again on the default branch after each promotion.
   interactive shell on a new machine clones the plugins and is slower.
 - compinit audits its completion directories and asks about any that are
   group- or other-writable. Under a umask of 002 (Debian-style user private
-  groups) git clones `~/.antidote` and antidote's plugins that way, so the
+  groups) git clones `~/.antidote` and antidote's plugins that way, and mise
+  extracts its antidote so, so the
   zsh component's sync, whether or not antidote is present, removes
   group and other write from every real directory under `~/.antidote`, under
+  mise's antidote install that `~/.local/share/antidote` points to (the one
+  link it follows, only to that version's own directory under mise's installs inside the home, never the installs
+  or another tool's), under
   antidote's home (`~/Library/Caches/antidote` on macOS, `~/.cache/antidote`
   elsewhere), under the managed fpath entries in the home (`~/.docker/completions`)
   and from their parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
