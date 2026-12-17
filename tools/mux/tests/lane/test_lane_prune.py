@@ -224,6 +224,16 @@ class PruneTests(PruneFixture):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(list(self.archive_dir.iterdir()), [])
 
+    def test_an_archive_without_owner_access_is_still_locked_claimed_and_removed(self) -> None:
+        closed = self.archived("closed-a-g1")
+        closed.chmod(0o000)  # prune's lock opens the directory: made owner rwx first, as the walk does
+        if os.access(closed, os.R_OK):
+            self.skipTest("running as a user that reads mode-000 directories")
+        result = self.run_tool("prune")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"closed-a-g1 +removed: archived ")
+        self.assertEqual(list(self.archive_dir.iterdir()), [])
+
     def test_no_state_directory_is_not_created_by_prune_or_its_dry_run(self) -> None:
         self.dir.rmdir()
         for args in (("prune", "--dry-run"), ("prune",)):
