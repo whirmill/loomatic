@@ -53,8 +53,10 @@ SETTLED = tuple(arg for state in SETTLED_UNTIL for arg in ("--until", state))  #
 SUBMIT_MS = 60_000
 START_READY_S = 15
 # The forwarding interface (D16, forwarding.py and forwarded.py): one integer every forwarded command carries; a
-# target with another number refuses before doing anything and names the machine to sync.
-FORWARD_INTERFACE = 1
+# target with another number refuses before doing anything and names the machine to sync. 2 (stage 13 B7): the lane's
+# assignment record on its machine, the caller's cursor on the caller's (an interface-1 machine would judge a forwarded
+# wait by the caller's send marker alone and never return the cursor: both sides refuse it).
+FORWARD_INTERFACE = 2
 # Every herdr or rex call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S,
 # else MUX_CALL_S (mux_shared.CALL_S_NAMES).
 CALL_S = float(call_s_env() or 60)

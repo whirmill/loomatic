@@ -550,7 +550,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         parser.error("--timeout-min must be positive")
     ctx.DELIVERY = []
     try:  # who reads the outcomes: each lane's cursor it judges by
-        ctx.CALLER = delivery.assignments.caller(as_name=args.as_name)
+        ctx.CALLER = delivery.assignments.caller(delivery.caller_env(), as_name=args.as_name)
     except LaneError as error:
         parser.error(str(error))
     ctx.WATCH_COALESCE_S, ctx.WATCH_REARM = coalesce_window(args.coalesce_s, parser)
