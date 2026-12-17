@@ -17,7 +17,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
 - **Unique names.** `start` refuses a name with a start record on the coordinator's machine (pick another, or `close`
   a finished lane) or a live agent of that name on the target server, and creates the record exclusively
   (`O_EXCL`); a failed start removes only what it created. A remote lane's name is unique on the coordinator's
-  machine too (its pointer, `<lane>.forward`, holds it) and on its own machine.
+  machine too (its pointer, `<lane>/.meta/forward.json`, holds it) and on its own machine.
 - **Lane marker.** Before the root starts, `start` types `export LOOMATIC_LANE=<name> LOOMATIC_LANE_GENERATION=<id>`
   into the lane's shell, on local and remote lanes (a Rex lane's runner gets them with its window); the hooks,
   `mux-job` and `mux-service` key on it ([lane authority](orchestration.md#lane-authority)).
@@ -51,7 +51,7 @@ below and prints the model line from its screen. Every root inside Herdr also na
   no paid smoke prompts, login automation or fallback route beyond a role's declared chain
   ([routing](orchestration-routing.md)), and no trust automation beyond the rule below.
 
-`lane close` closes only panes `start` recorded (`<lane>.lane`), never the tab; it refuses a working lane (`--wait`
+`lane close` closes only panes `start` recorded (`<lane>/.meta/lane.json`), never the tab; it refuses a working lane (`--wait`
 waits up to 10 min for it to stop), one whose state is `unknown` (no report and nothing read off its screen: it may still
 work; `--wait` waits for idle, done or blocked; a harness that reports nothing and whose screen ends on its own error
 line, `config.ERROR_LINE`, is a FAILED lane, read as idle, and closes without `--force`, on Rex and Herdr). Its running
@@ -164,7 +164,7 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   exits 5 with one line naming its replacement: not an event, no re-arm (Pi's `lane_wait` stays silent on exit 5).
   The caller is the terminal the wait runs in (`REX_BLOCK`, or `HERDR_PANE_ID` in a Herdr pane), else `--as NAME`,
   else `default`; each caller's wait keeps its pid beside the target's assignment record (`.meta/wait-<caller>.pid`;
-  without a record, and for a lane on another machine, `<lane>.pid` here), so another caller's wait never replaces it.
+  without a record, and for a lane on another machine, `.meta/pid` here), so another caller's wait never replaces it.
 - Two phases: `herdr agent wait` matches the current state at once, so the wait first allows up to 20 s for the lane to
   resume (`--until working`), then the bounded settled wait; without the first phase a wait armed right after
   answering a dialog would end at once on the stale `blocked`. The first phase is skipped when the send's submission was
@@ -253,7 +253,7 @@ that line, at `blocked` or at the timeout, never at idle or done.
 A wait that ends only on settle, timeout or a final `RESULT:` line cannot hand a decision over mid-task. A lane runs
 `lane checkpoint "<text>"` (or `--file PATH`) in its own pane at each decision point; it finds its lane from its pane
 (the agent name `start` gave it, else its start record on the machine it runs on) and refuses with exit 1
-in a pane that is no lane. It appends a timestamped JSON line to `<lane>.checkpoints` in the state directory of the
+in a pane that is no lane. It appends a timestamped JSON line to `<lane>/.meta/checkpoints` in the state directory of the
 machine it runs on and shows the Herdr notification `Lane <lane>: checkpoint` there; on a lane machine the
 coordinator's forwarded wait or watch reads that log there, so a remote lane's checkpoint wakes a `wait` or `watch`
 like a local one.
@@ -334,7 +334,7 @@ All of these work the same for local and remote lanes.
 - `watch <a> <b> …` is one wait across lanes, ending at the first fresh unseen result, checkpoint, blocked lane, gone
   agent or settled/quiet lane (once per send); closed lanes are dropped. It never replaces a lane's wait and counts as
   armed for `status` and laneguard while it runs (each caller's `.meta/watch-<caller>.pid` beside the lane's record,
-  the caller as for `wait`, `--as NAME` included; a watch over a lane on another machine, `<lane>.watch` here). Its own
+  the caller as for `wait`, `--as NAME` included; a watch over a lane on another machine, `.meta/watch` here). Its own
   caller's covering watch replaces it (exit 5); another caller's keeps running beside it. A watch over lanes here and on
   other machines runs this machine's lanes in a local child, whose deliveries the watch writes to their records and
   this caller's cursors once printed; its one `Re-arm:` line names every lane without an ending outcome once every
@@ -369,7 +369,7 @@ hint; nothing touches the lane.
 - `watch` follows this machine's lanes with one event-bus subscription for all their panes (moves and exits followed as
   `wait` does), file and checkpoint backstops of at most 15 s and state backstops of 60 s, and without the bus a 5 s poll,
   logged once. Each other machine gets one forwarded `watch` of its lanes there (held: it runs as long as the watch,
-  with this machine's cursors); the first outcome on any machine ends the others. It writes `<lane>.remote-pid` there,
+  with this machine's cursors); the first outcome on any machine ends the others. It writes the lane's `.meta/remote-pid` there,
   which laneguard there counts as waited on ([forwarding](orchestration-machines.md#how-it-works)). Its one `Re-arm:`
   line names every lane without an outcome that ends its work, on every machine: those stopped by the first outcome
   elsewhere (still working, or holding a result nobody read) included, so it never says "nothing left to watch" while one
@@ -451,7 +451,7 @@ Herdr hook that passes each event to the lane guard, the lane engine's generic h
 Herdr provider; without the installed lane library it does nothing), which notifies through the provider's `notify`. On
 each `pane.agent_status_changed` it looks for a lane recorded on its machine: by the pane in a start record (lanes started
 here, or [forwarded here from another machine](orchestration-machines.md#how-it-works)), else by the pane's label.
-When no wait is armed on it (its `<lane>.pid`, or a forwarded wait's `<lane>.remote-pid`, names a live lane wait on that
+When no wait is armed on it (its `.meta/pid`, or a forwarded wait's `.meta/remote-pid`, names a live lane wait on that
 lane) it notifies:
 
 - `blocked`: the lane, the command to read the dialog (`herdr --machine <label>` for a lane started elsewhere) and the
