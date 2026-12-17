@@ -23,12 +23,13 @@ import time
 import types
 import unittest
 import unittest.mock
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_coordination import FAKE_WT  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, assignment, lane_module, no_auto_prune  # noqa: E402
 from test_lane_fallback import ALLOWANCE, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -201,13 +202,33 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn("The previous lane rev-r stopped on its route's quota or credit limit (agy/gemini-4-neon-high: "
                       "⚠ Individual quota reached.", prompt)
         self.assertIn("run `git status` first", prompt)
-        self.assertIn(f"next: arm a wait on it: lane wait rev-r --until-file {before['brief_result']}", done.stdout)
+        self.assertIn("next: arm a wait on it: lane wait rev-r (Claude Code", done.stdout)
+        # Its kickoff is the brief's (`send --brief`, #234 B9): the assignment record names the brief's result file.
+        self.assertEqual(assignment(self.base / "xdg/lane", "rev-r")["result_path"], before["brief_result"])
         # Now on its chain's last entry: a second reroute is refused before anything is closed.
         again = self.lane_cmd("reroute", "rev-r", "--reason", "again")
         self.assertEqual(again.returncode, 1, again.stdout + again.stderr)
         self.assertIn("has no route after route 2/2", again.stderr)
         self.assertEqual(self.lane_record("rev-r")["generation"], record["generation"])
         self.assertEqual(len(self.calls_of("pane close")), 1)
+        # A new brief is a new task: its kickoff carries no restart note.
+        task = self.base / "task.md"
+        self.assertEqual(self.lane_cmd("brief", "rev-r", "--task", str(task), "--read-only").returncode, 0)
+        self.assertEqual(self.lane_cmd("send", "rev-r", "--brief", "--no-wait").returncode, 0)
+        self.assertNotIn("The previous lane rev-r stopped", self.calls_of("agent prompt rev-r")[-1])
+
+    def test_reroute_refuses_before_the_close_when_the_briefs_result_file_is_there(self) -> None:
+        """#234 B9: the restart's kickoff waits on the brief's result file, which a wait judges by its content alone:
+        one the stopped lane wrote already is refused before anything is closed, naming it."""
+        before = self.briefed("rev-e", "--read-only")
+        self.fail_on_quota("rev-e")
+        Path(before["brief_result"]).write_text("partial\nRESULT: BLOCKED quota\n")
+        done = self.lane_cmd("reroute", "rev-e")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"its brief's result file {before['brief_result']} is there already", done.stderr)
+        self.assertIn("nothing was done", done.stderr)
+        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertEqual(self.lane_record("rev-e")["generation"], before["generation"])
 
     def test_a_restart_stopped_on_a_startup_dialog_keeps_its_brief_and_says_what_to_send(self) -> None:
         before = self.briefed("rev-d", "--writes", "src", "--branch", "feat/x")
@@ -217,8 +238,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn("rev-d was closed and restarted on its role's next route, but stopped before any prompt: ",
                       done.stderr)
         self.assertNotIn("its restart failed", done.stderr)
-        self.assertIn("then resend its brief with the restart note: lane send rev-d ", done.stderr)
-        self.assertIn(f"--until-file {before['brief_result']}", done.stderr)
+        self.assertIn("then resend its brief with the restart note: lane send rev-d --brief", done.stderr)
         record = self.lane_record("rev-d")  # it runs, on the new route, with its brief
         self.assertEqual((record["kind"], record["route"]["index"]), ("codex", 2))
         self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
@@ -401,7 +421,8 @@ class StartupQuotaRexTests(LaneRexTestCase):
         brief = self.lane("brief", "rev-p", "--task", str(task), "--read-only")
         self.assertEqual(brief.returncode, 0, brief.stdout + brief.stderr)
         result = self.record("rev-p")["brief_result"]
-        failed = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--until-file", result, "--timeout-min", "1")
+        self.name_result("rev-p", Path(result))
+        failed = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--timeout-min", "1")
         self.assertIn("Recovery, never automatic: lane reroute rev-p (", failed.stdout, failed.stderr)
         done = self.lane("reroute", "rev-p", FAKE_AGENT_MODE="idle")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("rev-p"))

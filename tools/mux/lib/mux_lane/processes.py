@@ -59,7 +59,7 @@ def waits_on(command: str, lane: str) -> bool:
 
 
 def running_wait(pid_path: Path, lane: str | None = None) -> tuple[int, str | None] | None:
-    """The wait armed on this lane, if it still runs: (pid, its --until-file).
+    """The wait armed on this lane, if it still runs: (pid, the --until-file a wait from before #234 B9 recorded).
 
     A pid file whose process is gone, or is no wait on this lane (a reused pid), is stale and
     removed.
@@ -226,7 +226,7 @@ def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: 
     return pid
 
 
-def stopped_message(lane: str, pid_path: Path, until_file: Path | None) -> str:
+def stopped_message(lane: str, pid_path: Path) -> str:
     """What a stopped foreground wait prints: never a lane result."""
     replaced = replaced_marker(pid_path)
     try:
@@ -237,7 +237,7 @@ def stopped_message(lane: str, pid_path: Path, until_file: Path | None) -> str:
         replaced.unlink(missing_ok=True)
         return (f"{mux_label()} lane {lane}: replaced by a newer `{record.get('by')}`, which carries on (exit "
                 f"{REPLACED_EXIT}: not an event, ignore it).")
-    rearm = rearm_command(lane, until_file)
+    rearm = rearm_command(lane)
     return f"{mux_label()} lane {lane}: this wait was stopped. Not a lane result: re-arm with {rearm} if the lane still works."
 
 

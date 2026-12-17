@@ -70,8 +70,8 @@ def new_result_file(lane: str) -> Path:
 class Assigning:
     """One `lane send`'s assignment record (assignments.py), on the target's machine: where it lives, the pane instance
     it is keyed to, the record before this send (`prior`), and whether this send starts a new assignment (`rotating`):
-    a new result path (--new-result, --brief, or --until-file naming a path other than the current one) does; plain
-    contact (no path) and an addendum (the current path) keep the current one. begin() writes the snapshot before the
+    a new result path (--new-result, --brief) does; plain contact and an addendum keep the current one (a target with
+    no record yet starts one with no path). begin() writes the snapshot before the
     submission; submitted() or restore() after it."""
 
     target: str
@@ -82,14 +82,13 @@ class Assigning:
     snapshot: dict | None = None
     before: dict | None = None
 
-    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None,
-              prior_result: dict | None = None) -> dict:
+    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None) -> dict:
         """The snapshot, before the submission: a new assignment for `result_path` when rotating (or when the target
         has none yet), else the current one with this send's time (`sent`); `checkpoints`, this send's checkpoint
-        baseline; `prior_result`, the result file it names and its digest now."""
+        baseline."""
         self.before, self.snapshot = assignments.begin(self.directory, self.where, self.target, rotating=self.rotating,
                                                        result_path=str(result_path) if result_path else None,
-                                                       checkpoints=checkpoints, sent=sent, prior_result=prior_result)
+                                                       checkpoints=checkpoints, sent=sent)
         return self.snapshot
 
     def submitted(self, failure: str | None, shown: str | None) -> str:
@@ -144,48 +143,45 @@ def send_target(target: str, record: Mapping[str, Any] | None) -> tuple[Path, In
     return (assignments.lane_meta(target) if record else assignments.pane_meta(where)), where
 
 
-def assigning(target: str, record: Mapping[str, Any] | None, *, brief: Path | None, named: Path | None,
-              new_result: bool, found: tuple[Path, Instance] | None = None) -> Assigning | None:
+def assigning(target: str, record: Mapping[str, Any] | None, *, brief: Path | None, new_result: bool,
+              found: tuple[Path, Instance] | None = None) -> Assigning | None:
     """This send's assignment record (None when its target has no pane instance: then no record is kept); a LaneError
-    from the provider when it cannot tell. `brief`: the --brief result path; `named`: the path --until-file named;
-    `found`: send_target's answer when the caller has it already (None: asked here)."""
+    from the provider when it cannot tell. `brief`: the --brief result path; `found`: send_target's answer when the
+    caller has it already (None: asked here)."""
     found = found or send_target(target, record)
     if found is None:
         return None
     directory, where = found
     prior = assignments.current(directory, where)
-    current_path = (prior or {}).get("result_path")
-    rotating = new_result or brief is not None or (named is not None and str(named) != current_path)
-    return Assigning(target, directory, where, prior, rotating)
+    return Assigning(target, directory, where, prior, new_result or brief is not None)
 
 
-def assignment_refusal(plan: Assigning, *, brief: Path | None, named: Path | None) -> str | None:
-    """Why this send is refused, judged before anything changes; None when it is not. Against the target's current
-    assignment only (with none recorded yet, as one sent before records existed, only a brief whose result file is
-    there already is refused: a brief never answers a task sent before): a brief is sent once per assignment (its
-    result path the current one: the brief went already), and a new assignment never takes a result path already used
-    (a file there already: its content would read as this send's result)."""
-    if plan.prior is None:
-        return used(brief) if brief is not None and os.path.lexists(brief) else None
-    current_path = plan.prior.get("result_path")
-    if brief is not None and str(brief) == current_path:
+def assignment_refusal(plan: Assigning, *, brief: Path | None) -> str | None:
+    """Why this send is refused, judged before anything changes; None when it is not: a brief is sent once per
+    assignment (its result path the current one: the brief went already), and never takes a result path already used
+    (a file there already: its content would read as this send's result, which no wait could tell from an older one).
+    A path --new-result allocates is never used (new_result_file)."""
+    if brief is None:
+        return None
+    if plan.prior is not None and str(brief) == plan.prior.get("result_path"):
         return (f"--brief: the brief was sent already (send {plan.prior['send_id']}, result {brief}): send an addendum "
                 f"without --brief, or `{ctx.TOOL} brief` a new task")
-    path = brief if brief is not None else named if plan.rotating else None
-    return used(path) if path is not None and os.path.lexists(path) else None
+    return used(brief) if os.path.lexists(brief) else None
 
 
 def used(path: Path) -> str:
     """The refusal of a result path already used."""
-    return (f"{path} is already used (the file is there: its content would read as this send's result): name a new "
-            "file, or send --new-result")
+    return (f"{path} is already used (the file is there: its content would read as this send's result): "
+            f"`{ctx.TOOL} brief` a new task, or send --new-result")
 
 
 def kickoff(record: dict) -> str:
-    """The prompt that hands a lane its brief."""
+    """The prompt that hands a lane its brief, with the note a restart adds (`brief_note`: lane reroute's)."""
     who = f"coordinator pane {record['coordinator']}" if record.get("coordinator") else "your coordinator"
+    note = record.get("brief_note")
     return (f"You are a delegated root for {who}. Read and follow {record['brief']}. Write your whole result to "
-            f"{record['brief_result']}; its last line is `RESULT: done` or `RESULT: BLOCKED <reason>`.")
+            f"{record['brief_result']}; its last line is `RESULT: done` or `RESULT: BLOCKED <reason>`."
+            + (note if isinstance(note, str) else ""))
 
 
 def brief(args: argparse.Namespace) -> int:
@@ -225,9 +221,12 @@ def brief(args: argparse.Namespace) -> int:
             + f"\n{task}\n\n## Standing rules\n\n" + tool_words(STANDING_RULES).format(result=result) + "\n"
             + (tool_words(COORDINATOR_RULE) + "\n" if record.get("orchestrate") is True else ""))
     path, _ = put_data(args.lane, f"brief-{time.strftime('%Y%m%d-%H%M%S')}.md", text.encode())
+    def new_brief(data: dict) -> None:  # brief_writer: `lane reroute`'s note; a restart's kickoff note goes
+        data.update(brief=path, brief_result=str(result), brief_writer=bool(args.writes))
+        data.pop("brief_note", None)
+
     # One locked read-modify-write: a concurrent record change since the record was read above is kept.
-    record = update_record(state_path(args.lane, ".lane"), lambda data: data.update(
-        brief=path, brief_result=str(result), brief_writer=bool(args.writes)))  # brief_writer: `lane reroute`'s note
+    record = update_record(state_path(args.lane, ".lane"), new_brief)
     if record is None:
         raise LaneError(f"{args.lane}: its start record is gone (closed meanwhile?); the brief stays at {path}")
     where = f" on {record['machine_label']}" if remote and record.get("machine_label") else ""

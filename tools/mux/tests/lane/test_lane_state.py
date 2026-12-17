@@ -316,15 +316,14 @@ class BoundedLockTests(unittest.TestCase):
         for target in ("cli-between", "cli-mid", "watch-between", "watch-mid"):
             with self.subTest(target=target):
                 lane = f"lane-{target}"
-                rpath = self.base / f"{lane}.md"
                 (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
-                (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
-                                                                   "result_file": str(rpath)}))
-                sent = subprocess.run([sys.executable, str(TOOL), "send", lane, "go", "--no-wait", "--until-file",
-                                       str(rpath)], env=self.env, capture_output=True, text=True, timeout=30)
+                (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude"}))
+                sent = subprocess.run([sys.executable, str(TOOL), "send", lane, "go", "--no-wait", "--new-result"],
+                                      env=self.env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
                 # The pane identity a start records (B3): a watch finds the record with no provider call.
                 keyed = json.loads((self.dir / lane / ".meta" / "assignment.json").read_text())
+                rpath = Path(keyed["result_path"])  # the result file the send allocated (#234 B9)
                 start = json.loads((self.dir / f"{lane}/.meta/lane.json").read_text())
                 (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({**start, "server": keyed["server"],
                                                                     "instance": keyed["instance"]}))
@@ -358,7 +357,7 @@ class BoundedLockTests(unittest.TestCase):
                 with unittest.mock.patch.dict(os.environ, self.env), \
                         unittest.mock.patch("os._exit", side_effect=Stopped):
                     if target.startswith("cli"):
-                        args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath)])
+                        args = parser.parse_args(["wait", lane, "--foreground"])
                         main = sending.send_or_wait
                     else:
                         args = parser.parse_args(["watch", lane, "--foreground"])

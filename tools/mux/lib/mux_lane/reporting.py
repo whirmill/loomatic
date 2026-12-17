@@ -18,9 +18,9 @@ from .errors import LaneError
 from .jobs import Job, ProcessListing, own_job, own_mux_job
 from .delivery import caller as delivery_caller, view as assignment_view
 from .processes import any_wait
-from .results import lane_result, route_of, route_text
+from .results import before_send, read_result, route_of, route_text
 from .scope import is_child
-from .state import digest, flat_record_note, lane_records, last_line, state_path, use_record
+from .state import flat_record_note, lane_records, last_line, state_path, use_record
 from .texts import engine
 
 
@@ -91,22 +91,24 @@ def status(args: argparse.Namespace) -> int:
             pane, agent_state = found or pane, state
             if not state:
                 state = "no agent" if pane in panes[key] else "gone (close it to release the record)"
-        # Its assignment record (delivery.py): the current result path and the send's time; else the start record's
-        # result file (no record: never sent to). With this caller's cursor: the once-per-send outcomes it was told.
+        # Its assignment record (delivery.py): the current result path and the send's time (no record: never sent to).
+        # With this caller's cursor: the once-per-send outcomes it was told.
         assigned = assignment_view(name, who, record, ask=False)
         current_path = assigned.result_path()
-        result_file = str(current_path) if current_path else record.get("result_file")
+        result_file = str(current_path) if current_path else None
         result = None
-        fresh = False
+        fresh, sha = False, None
+        marker = assigned.marker()
         if result_file:
             try:
-                seen = lane_result(Path(result_file), assigned.marker())
-                fresh = bool(seen["line"])
-                result = (seen["line"] if seen["line"] else f"{seen['final']} (from before the last send)"
-                          if seen["final"] else "no final RESULT: line" if seen["exists"] else "missing")
+                line, sha = read_result(Path(result_file))
+                # The file as the last send found it (an addendum keeps the path): no result of that send.
+                fresh = bool(line) and not before_send(marker, sha)
+                result = (line if fresh else None) or (
+                    f"{line} (from before the last send)" if line else
+                    "no final RESULT: line" if sha is not None else "missing")
             except LaneError:
                 result = "unknown (machine not reachable)"
-        marker = assigned.marker()
         situation = None
         if panes[key] is not None:
             situation = lane_situation(name, pane, agent_state, agent_error, bool(result_file), fresh and result,
@@ -115,7 +117,7 @@ def status(args: argparse.Namespace) -> int:
         # A wait here by any caller, or one another machine forwarded here (held there: its `.remote-pid`).
         armed = any_wait(name)
         job = situation.job if situation else None
-        told_result, owed = delivery((assigned.record or {}).get("delivered"), fresh, result_file, situation, marker)
+        told_result, owed = delivery((assigned.record or {}).get("delivered"), fresh, sha, situation, marker)
         marks = []
         if orphaned:
             marks.append(f"orphaned (coordinator pane {coordinator} gone)")
@@ -267,13 +269,13 @@ def tree_order(shown: list[tuple]) -> list[tuple]:
     return ordered + [row for row in shown if row[0] not in placed]
 
 
-def delivery(delivered: object, fresh: bool, result_file: str | None, situation: Verdict | None,
+def delivery(delivered: object, fresh: bool, sha: str | None, situation: Verdict | None,
              marker: dict) -> tuple[bool, list[str]]:
     """(whether this send's fresh result was given to a caller, what was not given yet), from the assignment record
-    (its `delivered` digest: a result rewritten since is news again) and the situation now: a checkpoint past the
-    send's baseline, a once-per-send outcome the caller's cursor (`marker`) has not reported."""
-    told_result = bool(fresh and result_file and isinstance(delivered, str)
-                       and digest(Path(result_file)) == delivered)
+    (its `delivered` digest: a result rewritten since is news again; `sha`, the result file's, read with its line) and
+    the situation now: a checkpoint past the send's baseline, a once-per-send outcome the caller's cursor (`marker`)
+    has not reported."""
+    told_result = bool(fresh and sha is not None and isinstance(delivered, str) and sha == delivered)
     owed = ["result"] if fresh and not told_result else []
     kind = situation.kind if situation else None
     if kind == "checkpoint":  # past the send's checkpoint baseline
@@ -291,7 +293,7 @@ def lane_flags(lane: str, state: str | None, armed: bool, fresh: bool, result_fi
     coordinator; idle or done after a send with no fresh RESULT: line and no wait: it may ask
     in prose or wait on its own job. A state that is unknown or gone flags nothing here.
     """
-    rearm = f"{ctx.TOOL} wait {lane}" + (f" --until-file {result_file}" if result_file else "")
+    rearm = f"{ctx.TOOL} wait {lane}"
     marks: list[str] = []
     warnings: list[str] = []
     if state == "blocked":

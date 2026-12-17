@@ -58,10 +58,12 @@ def digest(path: Path) -> str:
 
 
 def finished_pane(engine: Engine) -> tuple[str, Path]:
-    """A bare pane sent a task naming its result file, which it then wrote and went idle: (pane, result file)."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    """A bare agent sent a task with a new result file (`send <name> --new-result`: a pane ID cannot take one), which
+    it then wrote and went idle: (pane, result file)."""
+    pane = engine.fake.add_pane("editor", agent="idle", agent_name="bare-a")
+    assert engine.run("send", "bare-a", "task", "--no-wait", "--new-result")[0] == 0
+    record, _ = record_and_cursor(engine, pane)
+    path = Path(record["result_path"])
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
     return pane, path

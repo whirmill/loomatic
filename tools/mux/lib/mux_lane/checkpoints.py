@@ -6,7 +6,6 @@ import json
 import math
 import time
 from datetime import datetime
-from pathlib import Path
 
 import mux_shared
 
@@ -112,12 +111,12 @@ def checkpoint_spec(lane: str, marker: dict, fresh: bool = False, *, watched: bo
     return spec
 
 
-def checkpoint_message(lane: str, until_file: Path | None, found: dict, note: str) -> str:
+def checkpoint_message(lane: str, found: dict, note: str) -> str:
     """A checkpoint ended the wait: its text, the lane's state and the re-arm command."""
     ctx.CHECKPOINTED = True
     text = checkpoint_text(found.get("texts") or [])
     return (f"{mux_label()} lane {lane}: CHECKPOINT {text} (still {found.get('state') or 'unknown'}); "
-            f"re-arm: {rearm_command(lane, until_file)}.{note} The lane keeps working: act on the checkpoint, "
+            f"re-arm: {rearm_command(lane)}.{note} The lane keeps working: act on the checkpoint, "
             "then re-arm.")
 
 

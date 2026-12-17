@@ -31,7 +31,7 @@ from fake_mux_fixtures import (  # noqa: E402
 )
 from gate_python import system_path  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, assign, no_auto_prune  # noqa: E402
 from fake_forwarding import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, MACHINE_SSH as MACHINE_FAKE_SSH, MACHINE_ZSH as MACHINE_FAKE_ZSH,
     REX_HOST_SSH as REX_FAKE_SSH, REX_HOST_ZSH as REX_FAKE_ZSH,
@@ -639,7 +639,8 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         res_file = self.cwd / "sub-a-result.md"
         res_file.write_text("RESULT: done\n")
         self.calls.unlink(missing_ok=True)
-        waited = self.run_tool("wait", "sub-a", "--foreground", "--until-file", str(res_file), "--close-on-done")
+        self.name_result("sub-a", res_file)
+        waited = self.run_tool("wait", "sub-a", "--foreground", "--close-on-done")
         sub_alive = (self.lanes / "sub-a/.meta/lane.json").exists()
         child_alive = (self.lanes / "child-1/.meta/lane.json").exists()
         self.assertFalse(child_alive and not sub_alive,
@@ -655,9 +656,10 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
             self.assertLess(closes.index(f"herdr pane close {child_rec['pane_id']}"),
                             closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
 
-        # send --close-on-done with a working child: write the result only after the send's assignment record exists
-        # (#234 B5: was its send marker) so the send contract sees a fresh result, then verify close-on-done refuses
-        # and never orphans.
+        # send --close-on-done with a working child: write the result only after the send's own snapshot is in the
+        # assignment record (a send time other than name_result's: the file as the send found it is no result of it,
+        # #234 B9 at_send; B5: was its send marker) so the send contract sees a fresh result, then verify
+        # close-on-done refuses and never orphans.
         sub_b_rec, sub_b_env = self.start_sub("sub-b")
         self.start_child(sub_b_env, "child-w")
         self.set_status("child-w", "working")
@@ -673,6 +675,9 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                     except (OSError, ValueError):
                         stop.wait(0.02)
                         continue
+                    if marker_time == named:  # name_result's record: the send's snapshot is not there yet
+                        stop.wait(0.02)
+                        continue
                     tmp_res = res_file_b.with_suffix(".tmp")
                     tmp_res.write_text("done\nRESULT: done\n")
                     mtime = max(time.time(), marker_time + 1.0)
@@ -682,10 +687,12 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                 stop.wait(0.02)
 
         self.calls.unlink(missing_ok=True)
+        self.name_result("sub-b", res_file_b)
+        named = float(json.loads(sent_marker.read_text()).get("sent") or 0)
         writer = threading.Thread(target=finish_sub_b, daemon=True)
         writer.start()
         try:
-            sent = self.run_tool("send", "sub-b", "finish", "--foreground", "--until-file", str(res_file_b),
+            sent = self.run_tool("send", "sub-b", "finish", "--foreground",
                                  "--close-on-done")
         finally:
             stop.set()
@@ -1025,7 +1032,8 @@ class RexSubCoordinatorTests(RexSubTestCase):
         res_file = self.cwd / "rex-sub-a-result.md"
         res_file.write_text("RESULT: done\n")
         self.log.write_text("")
-        waited = self.lane("wait", "sub-a", "--foreground", "--until-file", str(res_file), "--close-on-done")
+        self.name_result("sub-a", res_file)
+        waited = self.lane("wait", "sub-a", "--foreground", "--close-on-done")
         sub_alive = (self.lanes / "sub-a/.meta/lane.json").exists()
         child_alive = (self.lanes / "child-1/.meta/lane.json").exists()
         self.assertFalse(child_alive and not sub_alive,
@@ -1060,8 +1068,9 @@ class RexSubCoordinatorTests(RexSubTestCase):
         self.assertTrue(self.wait_until(held_ready.exists), "child-w did not enter working state")
 
         res_file_b = self.cwd / "rex-sub-b-result.md"
+        self.name_result("sub-b", res_file_b)
         sent = self.lane("send", "sub-b", f"work:0.1:{res_file_b}:RESULT: done",
-                         "--foreground", "--until-file", str(res_file_b), "--close-on-done")
+                         "--foreground", "--close-on-done")
         self.assertTrue((self.lanes / "child-w/.meta/lane.json").exists(), sent.stdout + sent.stderr)
         self.assertTrue((self.lanes / "sub-b/.meta/lane.json").exists(),
                         f"rex send --close-on-done closed sub-b while working child-w was live:\n{sent.stdout}{sent.stderr}")
@@ -1163,6 +1172,17 @@ class RemoteRexTestCase(_SubCoordAssertionsMixin, LaneRexTestCase):
                     os.killpg(pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
+
+    def name_result(self, name: str, path: Path) -> Path:
+        """Lane `name`'s assignment record on the Rex host (its lane directory there), naming `path` as its result file
+        (LaneRexTestCase.name_result's, for a lane on another machine); the cursors kept here go too. `path`."""
+        local = (self.lanes / name / ".meta" / "lane.json").exists()  # a lane started here: its record is here
+        for meta in (self.peer_lanes / name / ".meta", self.lanes / name / ".meta"):
+            for cursor in meta.glob("cursor-*"):
+                cursor.unlink()
+        assign(self.lanes if local else self.peer_lanes, name, sent=time.time(), result_file=path,
+               send_id=f"send-{name}-{time.monotonic_ns()}")
+        return path
 
     def env(self, **extra: str) -> dict[str, str]:
         base = super().env(

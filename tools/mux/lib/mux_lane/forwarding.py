@@ -428,18 +428,21 @@ def lane_command(lane: str, record: dict, argv: list[str], *, files: list[dict] 
     return answer.code
 
 
-BRIEF_KEYS = ("brief", "brief_result", "brief_writer")
+BRIEF_KEYS = ("brief", "brief_result", "brief_writer", "brief_note")
 
 
 def brief_fields(value: object) -> dict:
     """The brief fields (BRIEF_KEYS) a restart carries on (`lane reroute`), well formed: the brief and its result
-    file (non-empty strings) and whether it writes (a bool, optional); {} for anything else."""
+    file (non-empty strings), whether it writes (a bool, optional) and the note its kickoff adds (a string, optional:
+    the restart's, assignment.kickoff); {} for anything else."""
     if not isinstance(value, dict):
         return {}
     brief, result, writes = value.get("brief"), value.get("brief_result"), value.get("brief_writer")
+    note = value.get("brief_note")
     if not (isinstance(brief, str) and brief and isinstance(result, str) and result):
         return {}
-    return {"brief": brief, "brief_result": result, **({"brief_writer": writes} if isinstance(writes, bool) else {})}
+    return {"brief": brief, "brief_result": result, **({"brief_writer": writes} if isinstance(writes, bool) else {}),
+            **({"brief_note": note} if isinstance(note, str) and note else {})}
 
 
 def keep_brief(lane: str, fields: dict) -> None:
@@ -575,8 +578,6 @@ def send(args: argparse.Namespace, record: dict) -> Answer:
         command.argv.append("--brief")
     else:
         command.argv += ["--file", command.file({"name": "prompt.txt", "text": args.text})]
-    if args.until_file:
-        command.argv += ["--until-file", str(args.until_file)]
     if args.new_result:
         command.argv.append("--new-result")
     command.argv.append("--no-wait")
@@ -623,8 +624,6 @@ def forward_wait(args: argparse.Namespace, record: dict) -> tuple[str, int, Pend
     target = target_of(record)
     who = delivery.caller(getattr(args, "as_name", None))
     argv = ["wait", args.lane, "--foreground", "--no-detach", "--timeout-min", f"{args.timeout_min:g}"]
-    if args.until_file:
-        argv += ["--until-file", str(args.until_file)]
     if args.close_on_done:
         argv.append("--close-on-done")
     argv += as_caller(who)

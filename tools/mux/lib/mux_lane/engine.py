@@ -22,8 +22,8 @@ from .checkpoints import checkpoint_counts, checkpoint_news
 from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_TAIL
 from .jobs import Job, own_job, own_mux_job
 from .kinds import Outcome
-from .results import result_line
-from .state import digest, log, state_path
+from .results import before_send, read_result
+from .state import log, state_path
 
 SETTLED_STATES = ("idle", "done")
 # Every outcome, most important first. The first seven end a wait or a watch (when not reported yet,
@@ -41,7 +41,7 @@ class Look:
     state: str | None
     error: str | None = None  # the `herdr agent get` error, agent_not_found when its agent is gone
     has_file: bool = False  # a result file is watched
-    result: str | None = None  # its fresh RESULT: line (written after the last send)
+    result: str | None = None  # its final RESULT: line (the assignment's: each has a new result path)
     delivered: bool = False  # that line was already delivered (a watch reports each result once)
     checkpoints: list[str] = field(default_factory=list)  # texts recorded past the baseline
     owed: bool = True  # a task was sent (a watch reports idle lanes only after a send; a wait always)
@@ -133,7 +133,8 @@ class Tracker:
     `fresh` says what is seen of it changed since it was last judged; a sighting (an event about it) with
     nothing new judges it only when its files' stats changed since (the result file, the checkpoint log and
     file): a follower reads no file for a working lane reported working again.
-    A result is judged by the caller's cursor alone (the result it was given, the marker's `delivered`); a
+    A result is judged by the marker (the result the caller was given, `delivered`; the file as the last send found
+    it, `at_send`, and the result the caller was given before an addendum, `answered`, both no result of that send); a
     settled state its multiplexer stamped before the send (see `at`) is the idle before the submission, never
     this send's.
     """
@@ -283,12 +284,13 @@ class Tracker:
             self._screen, self._job, self._job_read, self.probed = None, None, False, now
         result, delivered = None, False
         if self.path:
-            result = result_line(self.path, self.marker)
+            result, sha = read_result(self.path)
+            if result and before_send(self.marker, sha):
+                result = None  # what the file held when the last send went (an addendum): no result of it yet
             if result:
                 # This caller's cursor: the result it was given (every caller gets each result once).
                 prior = self.marker.get("delivered")
-                delivered = (isinstance(prior, dict) and bool(prior.get("sha256"))
-                             and digest(self.path) == prior.get("sha256"))
+                delivered = isinstance(prior, dict) and bool(prior.get("sha256")) and sha == prior.get("sha256")
         self.news = checkpoint_news(self.spec) if self.spec else None
         verdict = judge(Look(self.state, self.error, bool(self.path), result, delivered,
                              list((self.news or {}).get("texts") or []), self.owed, self.quiet_s(now),

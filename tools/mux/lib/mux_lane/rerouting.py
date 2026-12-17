@@ -7,18 +7,19 @@ unexpired quota marker names (all checked before anything is closed). It never m
 refused, and the close refuses any lane it would have to stop. Then it closes the lane (a FAILED lane is settled: no
 --force), starts the same name with the same --role, --cwd, worktree branch and machine, its role's chain walked
 from the entry after the failed one (or --route N, that entry as it is), its brief kept in the new record (there, for
-a forwarded lane), and resends its existing brief's kickoff, telling a writer lane that the previous lane stopped on
-its quota and to run `git status` first. The send arms no wait: its output names the wait to arm. A restart stopped
+a forwarded lane), and resends its existing brief (`send --brief`: the brief's kickoff with the restart note the new
+record keeps, `brief_note`), telling a writer lane that the previous lane stopped on its quota and to run `git status`
+first; the brief's result file must not be there yet (a local lane's is checked before anything is closed). The send arms no wait: its output names the wait to arm. A restart stopped
 on a startup dialog or sign-in (exit 3) runs: its error names the kickoff to send once that is handled.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 
 from . import ctx, delivery
-from .assignment import kickoff
 from .config import CLOSE_WAIT_MIN
 from .errors import LaneError
 from .results import route_of
@@ -162,7 +163,15 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     brief, result = record.get("brief"), record.get("brief_result")
     has_brief = isinstance(brief, str) and bool(brief) and isinstance(result, str) and bool(result)
     writes = writer(record)
-    fields = {"brief": brief, "brief_result": result, "brief_writer": writes} if has_brief else {}
+    # The restart's kickoff is its brief's (`send --brief`, on the new record), with the restart note added.
+    fields = ({"brief": brief, "brief_result": result, "brief_writer": writes,
+               "brief_note": restart_note(name, why, writes)} if has_brief else {})
+    if has_brief and remote is None and os.path.lexists(str(result)):
+        # A brief's result path is never reused (assignment.assignment_refusal): a wait could not tell its content from
+        # the restart's result. Judged here before anything is closed; a lane on another machine is judged there.
+        raise LaneError(f"{name}: its brief's result file {result} is there already (the stopped lane wrote it), so "
+                        f"the restart could not wait on it: read it ({ctx.TOOL} result {name}), move it aside, then "
+                        f"reroute again, or close the lane and `{ctx.TOOL} brief` a new task; nothing was done")
     # The new record keeps its brief (forwarded: in the start envelope, for the record there): `send --brief` and a
     # later reroute find it, even when the start stops on a dialog (exit 3).
     start_args.keep_brief = fields or None
@@ -180,9 +189,8 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         new = (start_record(name) if remote is None else pointer(name)) if error.code == 3 else None
         if new:  # it runs on the new route, stopped on a startup dialog or sign-in before any prompt: no new start
             if fields:
-                text = kickoff({**new, **fields}) + restart_note(name, why, writes)
                 then = (f"then resend its brief with the restart note: "
-                        f"{shlex.join([ctx.TOOL, 'send', name, text, '--until-file', str(result)])}")
+                        f"{shlex.join([ctx.TOOL, 'send', name, '--brief'])}")
             else:
                 then = f"then send its prompt again yourself ({ctx.TOOL} send {name} <its prompt>)"
             raise LaneError(f"{name} was closed and restarted on its role's next route, but stopped before any "
@@ -195,15 +203,11 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         print(f"{name} restarted; it had no brief from {ctx.TOOL} brief: send its prompt again yourself "
               f"({ctx.TOOL} send {name} <its prompt>)", flush=True)
         return 0
-    if remote is None:
-        new = start_record(name) or {}
-    else:  # its record there has the brief (the envelope); the pointer keeps it too, should that lane predate it
-        from .forwarding import keep_brief
+    if remote is not None:  # its record there has the brief (the envelope); the pointer keeps it too, should that lane
+        from .forwarding import keep_brief  # predate it
         keep_brief(name, fields)
-        new = pointer(name) or {}
-    text = kickoff({**new, **fields}) + restart_note(name, why, writes)
-    sent = send_or_wait(parser.parse_args(["send", name, text, "--until-file", result, "--no-wait"]), parser)
+    sent = send_or_wait(parser.parse_args(["send", name, "--brief", "--no-wait"]), parser)
     if sent == 0:
-        print(f"next: arm a wait on it: {ctx.TOOL} wait {name} --until-file {shlex.quote(result)} (Claude Code: its "
-              "own run_in_background command)", flush=True)
+        print(f"next: arm a wait on it: {ctx.TOOL} wait {name} (Claude Code: its own run_in_background command)",
+              flush=True)
     return sent

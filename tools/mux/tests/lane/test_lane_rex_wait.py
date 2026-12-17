@@ -107,7 +107,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         record = self.start("lane-w")
         block = record["pane_id"]
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-w", f"work:0.5:{result}:RESULT: done", "--until-file", str(result),
+        self.name_result("lane-w", result)
+        done = self.lane("send", "lane-w", f"work:0.5:{result}:RESULT: done",
                          "--timeout-min", "1")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("Rex lane lane-w", done.stdout)
@@ -123,7 +124,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.start("lane-b")
         result = self.tmp / "result.md"
         began = time.monotonic()
-        done = self.lane("send", "lane-b", "block:Allow rm -rf build?", "--until-file", str(result),
+        self.name_result("lane-b", result)
+        done = self.lane("send", "lane-b", "block:Allow rm -rf build?",
                          "--timeout-min", "5")
         self.assertLess(time.monotonic() - began, 10, "no RESUME_MS delay before a dialog is reported")
         self.assertIn("settled: blocked", done.stdout)
@@ -135,7 +137,8 @@ class LaneRexWaitTest(LaneRexTestCase):
     def test_a_harness_error_ends_the_wait_as_failed(self) -> None:
         self.start("lane-p", kind="pi", model="openai-codex/gpt-6.1-sol")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-p", "error:insufficient balance", "--until-file", str(result),
+        self.name_result("lane-p", result)
+        done = self.lane("send", "lane-p", "error:insufficient balance",
                          "--timeout-min", "1")
         self.assertIn("settled on a harness error", done.stdout)
         self.assertIn("insufficient balance", done.stdout)
@@ -180,9 +183,10 @@ class LaneRexWaitTest(LaneRexTestCase):
         working, gate = self.tmp / f"{name}.working", self.tmp / f"{name}.gate"
         log = self.lanes / f"{name}/.meta/log"
         began = time.monotonic()
+        self.name_result(name, result)
         waiting = subprocess.Popen(
             [sys.executable, str(LANE), "send", name,
-             f"hold:{working}:{gate}:{result}:RESULT: done", "--until-file", str(result), "--timeout-min", "1"],
+             f"hold:{working}:{gate}:{result}:RESULT: done", "--timeout-min", "1"],
             env=self.env(**extra_env),
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
@@ -225,7 +229,8 @@ class LaneRexWaitTest(LaneRexTestCase):
     def test_close_on_done_closes_the_coordinators_own_lane(self) -> None:
         record = self.start("lane-c")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-c", f"work:0.5:{result}:RESULT: done", "--until-file", str(result),
+        self.name_result("lane-c", result)
+        done = self.lane("send", "lane-c", f"work:0.5:{result}:RESULT: done",
                          "--timeout-min", "1", "--close-on-done")
         self.assertIn("--close-on-done: lane-c: pane", done.stdout, done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
@@ -235,7 +240,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         caller's new wait leaves it running; the same caller's replaces it (exit 5, not a lane result)."""
         self.start("lane-p")
         result = self.tmp / "lane-p.md"
-        sent = self.lane("send", "lane-p", f"work:60:{result}:RESULT: done", "--until-file", str(result), "--no-wait")
+        self.name_result("lane-p", result)
+        sent = self.lane("send", "lane-p", f"work:60:{result}:RESULT: done", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         meta = self.lanes / "lane-p" / ".meta"
 
@@ -267,7 +273,8 @@ class LaneRexWaitTest(LaneRexTestCase):
     def test_harness_exit_and_closed_block_end_the_wait_as_gone(self) -> None:
         record = self.start("lane-g")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-g", "exit", "--until-file", str(result), "--timeout-min", "1")
+        self.name_result("lane-g", result)
+        done = self.lane("send", "lane-g", "exit", "--timeout-min", "1")
         self.assertIn("its pane exited or was closed", done.stdout, done.stderr)
         screen = self.screen(record["pane_id"])
         self.assertIn("fake shell", screen)
@@ -277,7 +284,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         record = self.start("lane-q")
         sent = self.lane("send", "lane-q", f"work:60:{result}:RESULT: done", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
-        waiting = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-q", "--until-file", str(result),
+        self.name_result("lane-q", result)
+        waiting = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-q",
                                     "--timeout-min", "1"], env=self.env(), text=True, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, start_new_session=True)
         self.addCleanup(hygiene.end_group, waiting)  # the wait and its rex events
@@ -309,8 +317,9 @@ class LaneRexWaitTest(LaneRexTestCase):
         # result is the next watch's news, test_a_result_after_the_watch_ended_is_reported_by_the_next_one).
         finish = time.time() + 3
         for name, other in (("lane-x", "lane-y"), ("lane-y", "lane-x")):
+            self.name_result(name, results[name])
             sent = self.lane("send", name, f"both:{finish}:{results[other]}:{results[name]}:RESULT: done",
-                             "--until-file", str(results[name]), "--no-wait")
+                             "--no-wait")
             self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         done = self.lane("watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground")
         self.assertEqual(done.stdout.count("ends with 'RESULT: done'"), 2, done.stdout + done.stderr)
@@ -338,7 +347,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         working, gate = self.tmp / "lane-y.working", self.tmp / "lane-y.gate"
         for name, prompt in (("lane-x", f"work:0.3:{results['lane-x']}:RESULT: done"),
                              ("lane-y", f"hold:{working}:{gate}:{results['lane-y']}:RESULT: done")):
-            sent = self.lane("send", name, prompt, "--until-file", str(results[name]), "--no-wait")
+            self.name_result(name, results[name])
+            sent = self.lane("send", name, prompt, "--no-wait")
             self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         first = self.lane("watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground")
         self.assertIn("Rex lane lane-x", first.stdout)
@@ -353,10 +363,12 @@ class LaneRexWaitTest(LaneRexTestCase):
         # A delivered "RESULT: done" does not hide the next send's identical one (delivery is per send).
         self.start("lane-e")
         first, second = self.tmp / "first.md", self.tmp / "second.md"
-        done = self.lane("send", "lane-e", f"work:0.5:{first}:RESULT: done", "--until-file", str(first),
+        self.name_result("lane-e", first)
+        done = self.lane("send", "lane-e", f"work:0.5:{first}:RESULT: done",
                          "--timeout-min", "1")
         self.assertIn("RESULT: done", done.stdout, done.stderr)
-        sent = self.lane("send", "lane-e", f"work:0.5:{second}:RESULT: done", "--until-file", str(second),
+        self.name_result("lane-e", second)
+        sent = self.lane("send", "lane-e", f"work:0.5:{second}:RESULT: done",
                          "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         # The fake writes the result before it reports done/idle. Wait for both so the watch starts settled.
@@ -399,7 +411,8 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.start("lane-gap")
         gate1 = self.tmp / "gate-1"
         r1 = self.tmp / "gap-1.md"
-        sent = self.lane("send", "lane-gap", f"early:{gate1}:{r1}:RESULT: done", "--until-file", str(r1), "--no-wait")
+        self.name_result("lane-gap", r1)
+        sent = self.lane("send", "lane-gap", f"early:{gate1}:{r1}:RESULT: done", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         first = self.lane("watch", "lane-gap", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
@@ -441,7 +454,8 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.start("lane-now")
         gate2 = self.tmp / "gate-2"
         r2 = self.tmp / "gap-2.md"
-        sent2 = self.lane("send", "lane-now", f"early:{gate2}:{r2}:RESULT: done", "--until-file", str(r2), "--no-wait")
+        self.name_result("lane-now", r2)
+        sent2 = self.lane("send", "lane-now", f"early:{gate2}:{r2}:RESULT: done", "--no-wait")
         self.assertEqual(sent2.returncode, 0, sent2.stdout + sent2.stderr)
         told2 = self.lane("watch", "lane-now", "--foreground", "--timeout-min", "0.5")
         self.assertIn("ends with 'RESULT: done' (lane working)", told2.stdout)
@@ -466,8 +480,10 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.start("lane-b")
         self.start("lane-c")
         r_a, r_b = self.tmp / "ra.md", self.tmp / "rb.md"
-        self.lane("send", "lane-a", f"work:60:{r_a}:RESULT: done", "--until-file", str(r_a), "--no-wait")
-        self.lane("send", "lane-b", f"work:60:{r_b}:RESULT: done", "--until-file", str(r_b), "--no-wait")
+        self.name_result("lane-a", r_a)
+        self.lane("send", "lane-a", f"work:60:{r_a}:RESULT: done", "--no-wait")
+        self.name_result("lane-b", r_b)
+        self.lane("send", "lane-b", f"work:60:{r_b}:RESULT: done", "--no-wait")
         # Watch 1 on lane-a
         w1 = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "--foreground", "--timeout-min", "1"],
                               env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -508,7 +524,8 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         # Replaced watch with a staged result -> new watch reports it once; old watch exits 5 with "not a lane result"
         self.start("lane-s")
         r_s = self.tmp / "rs.md"
-        self.lane("send", "lane-s", f"work:0.1:{r_s}:RESULT: done", "--until-file", str(r_s), "--no-wait")
+        self.name_result("lane-s", r_s)
+        self.lane("send", "lane-s", f"work:0.1:{r_s}:RESULT: done", "--no-wait")
         self.assertTrue(self.wait_until(r_s.exists, timeout=10.0))
         staged_flag = self.tmp / "rex-staged.flag"
         pause_bin = self.tmp / "lane"
