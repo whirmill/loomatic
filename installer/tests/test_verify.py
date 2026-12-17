@@ -4,6 +4,7 @@ environment. Moved with their meaning unchanged from scripts/test_check_all.py w
 #174); fake runtime commands, no real probe runs."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -12,7 +13,22 @@ from pathlib import Path
 import pytest
 
 import verify
+from fixture_tree import fixture_repo
+from loomatic_paths import INSTALL_RECORD
 from loomatic_testkit.environment import source_environment
+
+
+@pytest.fixture(autouse=True)
+def no_install_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A home without an install record unless a test writes one: the backend probes follow the PATH, never the
+    caller's real record (one backend per machine, #239)."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
+def write_record(record: dict) -> None:
+    path = Path.home() / INSTALL_RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"format": 1, **record}))
 
 
 def test_the_probes_run_in_the_test_kits_source_environment() -> None:
@@ -337,3 +353,41 @@ def test_a_pin_bump_in_mise_toml_calls_for_the_runtime_check_of_its_tool(tmp_pat
         # Only the pins' lines name a tool: the file's path alone calls for no probe.
         assert verify.selected(paths, diff) == probes, (edits, diff)
 
+
+
+def test_a_backend_the_install_record_does_not_list_is_skipped_never_failed(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # One backend per machine (#239): a Rex machine with a herdr on PATH (a former copy) never probes Herdr.
+    write_record({"components": ["mux", "rex", "zsh"]})
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/herdr/x", "dotfiles/rex/init.lua"}, ""))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("herdr", "rex") else None)
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == (["rex"], ["herdr"])
+    assert [Path(command[1]).name for command in ran] == ["check_rex_runtime.py"]
+    assert "Skipped herdr runtime check: this home's install record has no herdr backend" in capsys.readouterr().out
+    # A development machine has both: both run.
+    write_record({"components": ["herdr", "mux", "rex", "zsh"]})
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == (["herdr", "rex"], [])
+    # A record with no backend (nothing chose one): neither runs.
+    write_record({"components": ["mux", "zsh"]})
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == ([], ["herdr", "rex"])
+    capsys.readouterr()
+
+
+def test_the_access_only_profile_has_rex_only(monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    # Its Rex is a manual step, no component: the profile's mux_backend names it, the PATH then decides.
+    repo = fixture_repo()
+    write_record({"profile": "access-only", "components": ["bash-login", "zsh"]})
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/herdr/x", "dotfiles/rex/init.lua"}, ""))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("herdr", "rex") else None)
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
+    monkeypatch.setattr(verify, "run", lambda command, **_: None)
+    assert verify.runtime_checks(repo, "main", {}) == (["rex"], ["herdr"])
+    assert verify.home_backends(Path.home(), repo) == {"rex"}
+    capsys.readouterr()
+    # No record (no install here): the PATH decides, as before.
+    (Path.home() / INSTALL_RECORD).unlink()
+    assert verify.home_backends(Path.home(), repo) is None
