@@ -32,7 +32,7 @@ INVARIANTS = (
     "never raw git branch/switch/worktree", "One writer per worktree",
     "preserve unrelated edits and others' work", "no `wt merge` cleanup",
     # shell first, bounded output, authorization, processes (principles 2, 3, 11)
-    "Shell first, with bounded output", "--filter Q`", "ast-grep", "`shfmt -d`", "local rules only",
+    "Shell first, with bounded output", "--filter Q`", "no TUIs", "ast-grep", "`shfmt -d`", "local rules only",
     "Never background with `&`", "Skills and workflows grant nothing",
     "explicit authorization", "connectors grant no external write",
     "close a terminal you do not own, the user's included", "Persistent services use `mux-service`",

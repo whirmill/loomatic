@@ -31,7 +31,9 @@ the PR's `Test:` line names a test that fails without the change by assertion
 behavior carry a recorded mutation per behavior whose failing assertion holds;
 a removed feature left no kept behavior without its test; no commit weakened,
 skipped or deleted a test to make the change pass. For security claims verify version, key and
-consumer; a weak primitive alone is not an exploit.
+consumer; a weak primitive alone is not an exploit. When the project ships its
+own static-analysis rules, ask the parent for their scan of the changed files if
+it is missing, and check each result against the source.
 
 ## Output
 

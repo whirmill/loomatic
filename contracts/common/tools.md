@@ -1,8 +1,8 @@
 ## Tools
 
 Load an applicable skill before use. Shell first, with bounded output (`rg -l`/`-c`/`-m N`,
-`| head`, quiet/porcelain flags): rg/fd to search, `fd | fzf
---filter Q` for uncertain names (never interactive fzf), jq and mikefarah/yq
+`| head`, quiet/porcelain flags): rg/fd to search, `fzf --filter Q` for
+fuzzy names, no TUIs (batch flags or tell the user), jq and mikefarah/yq
 for JSON/YAML/TOML, ast-grep for structural search and rewrites. Plain CLIs
 with JSON/noninteractive flags: uv honoring the lockfile, ShellCheck, `shfmt -d`
 and actionlint on changed shell/workflows; static analyzers with local rules only,

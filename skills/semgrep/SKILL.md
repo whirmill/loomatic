@@ -15,6 +15,8 @@ semgrep scan --config <local-rules> --json --metrics off --disable-version-check
 Never `--config auto`, registry or remote rule packs, `semgrep login`, uploads or
 autonomous rule installation. Without local rules, do not scan.
 
-Treat each result as a candidate: validate it against the source before reporting
-it, and report rule files, scope and exit status with the findings. In a delegated
-read-only review, ask the parent before scanning.
+Without a login, `--json` reports `extra.lines` as "requires login": read the
+code at `path` and `start.line`. Treat each result as a candidate: validate it
+against the source before reporting it, and report rule files, scope and exit
+status with the findings. In a delegated read-only review, ask the parent before
+scanning.

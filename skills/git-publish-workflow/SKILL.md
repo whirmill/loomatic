@@ -19,6 +19,14 @@ this skill or tool availability.
   preserve unrelated edits, hooks and signing. Fix a missing tool path instead of
   bypassing a hook (`--no-verify` needs explicit scope). Never commit
   credentials, auth or runtime sessions, or machine-local overlays.
+- Where gitleaks is installed, scan what you staged before committing:
+  `gitleaks git --pre-commit --staged --redact --no-banner --no-color
+  --exit-code 3 -f json -r <report> .` with a `mktemp` report, removed after;
+  exit 3 is a finding (read `RuleID`, `File`, `StartLine` with jq, never the
+  secret), 0 none, anything else not run. A finding blocks the commit until
+  validated: remove a real secret; for an obvious synthetic test value follow
+  the project's `.gitleaksignore` or `gitleaks:allow` convention, or escalate to
+  the coordinator or the user; never allowlist an ambiguous finding yourself.
 - Force-push, reset, clean, rebase of published history, branch/tag deletion and
   submodule pointer updates require explicit scope. For an authorized forced
   update inspect the remote ref and use `--force-with-lease=<ref>:<expected-oid>`;

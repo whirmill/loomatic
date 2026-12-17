@@ -34,7 +34,8 @@ frontend-design = ["SKILL.md", "LICENSE.txt", "NOTICE", "references/WCAG.md"]
 # A skill that belongs to an opt-in component: installed into every harness only where that component is installed
 # (selected in the bootstrap run, or its ~/.local/state/loomatic/<component>.installed marker or install record
 # entry exists; the record also shows a component whose adopts_dependencies it lists). Elsewhere a harness sync
-# removes an exact managed copy and keeps an edited one. A tool's instructions live only in its bound skill.
+# removes an exact managed copy and keeps an edited one. A bound tool's instructions live only in its skill (an
+# opt-in CLI without one may get a short recipe in a shared skill: docs/principles.md, principle 2).
 [optional.discord]
 component = "discord"
 files = ["SKILL.md"]
