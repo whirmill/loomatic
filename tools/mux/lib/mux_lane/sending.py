@@ -32,7 +32,8 @@ from .errors import LaneError, StateLockBusy
 from .forwarding import checked_lane, forward_wait, last_error
 from .forwarding import send as forward_send
 from .processes import (
-    NOTIFIED, QUEUED, async_list, detach, own_group, replace_running, running_wait, stopped_message, wake,
+    NOTIFIED, QUEUED, async_list, detach, own_group, replace_running, replaced_marker, running_wait, stopped_message,
+    wake,
 )
 from .results import result_line
 from .state import (
@@ -324,7 +325,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         print(f"armed: {ctx.TOOL} {args.command} {args.lane} wakes Codex thread {args.thread} "
               f"within {args.timeout_min:g} min; log {path}.{note}")
         return 0
-    ctx.REPLACED_MARKERS = [pid_path.with_suffix(".replaced")]
+    ctx.REPLACED_MARKERS = [replaced_marker(pid_path)]
     old_handlers = {signum: signal.signal(signum, stopped) for signum in STOP_SIGNALS}
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     write_json(pid_path, {"pid": os.getpid(), "lane": args.lane,

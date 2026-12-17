@@ -207,7 +207,7 @@ def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: 
     if not running:
         return None
     pid = running[0]
-    replaced = pid_path.with_suffix(".replaced")
+    replaced = replaced_marker(pid_path)
     replaced.parent.mkdir(parents=True, exist_ok=True)
     write_json(replaced, {"pid": pid, "by": by})
     try:
@@ -228,7 +228,7 @@ def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: 
 
 def stopped_message(lane: str, pid_path: Path, until_file: Path | None) -> str:
     """What a stopped foreground wait prints: never a lane result."""
-    replaced = pid_path.with_suffix(".replaced")
+    replaced = replaced_marker(pid_path)
     try:
         record = json.loads(replaced.read_text())
     except (OSError, ValueError):
