@@ -91,10 +91,14 @@ class Engine:
         return self.base / f"result-{lane}.md"
 
     def run(self, *argv: str) -> tuple[int, str, str]:
+        """One command line: (exit status, stdout, stderr); a usage error's exit 2 (argparse) included."""
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "argv", ["lane", *argv]), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(err):
-            code = self.cli.main()
+            try:
+                code = self.cli.main()
+            except SystemExit as stop:
+                code = stop.code if isinstance(stop.code, int) else 1
         return code, out.getvalue(), err.getvalue()
 
 
@@ -317,3 +321,232 @@ def test_a_duplicate_start_and_a_close_of_an_unknown_lane_are_refused(engine: En
     assert [call for call in engine.fake.calls if call[0] == "open_lane"] == opened  # nothing opened again
     code, out, err = engine.run("close", "no-such-lane")
     assert code != 0, (out, err)
+
+
+# send's assignment record (stage 13 B3, #234) -------------------------------------------------------------------
+# On a hand-opened pane (a bare pane: no start record) unless a lane's own flag needs a lane.
+
+def assignment(engine: Engine, pane: str, lane: str | None = None) -> tuple[dict | None, Path]:
+    """The current assignment record of the pane `pane` (a bare pane's, or lane `lane`'s) and its directory."""
+    store = engine.modules["assignments"]
+    where = store.instance_of(engine.fake, pane)
+    assert where is not None
+    directory = store.lane_meta(lane) if lane else store.pane_meta(where)
+    return store.current(directory, where), directory
+
+
+def test_plain_send_to_a_bare_pane_records_its_assignment(engine: Engine) -> None:
+    """A plain send to a pane with no start record writes its assignment record, keyed to the provider, its server and
+    the pane instance, with this send's ID and time; plain contact again keeps that assignment."""
+    pane = engine.fake.add_pane("editor", agent="idle")
+    before = time.time()
+    code, out, err = engine.run("send", pane, "hello", "--no-wait")
+    assert code == 0, (out, err)
+    assert engine.fake.table[pane].prompts == ["hello"]
+    record, directory = assignment(engine, pane)
+    assert record is not None, "no assignment record for the bare pane"
+    assert directory.parent == engine.base / "state" / "lane" / ".pane"
+    assert (record["target"], record["provider"], record["server"], record["pane"]) == (
+        pane, engine.name, "fake:server-1", pane)
+    assert record["instance"] == f"fake-{engine.fake.table[pane].instance}"
+    assert record["send_id"] and record["result_path"] is None
+    assert before <= record["sent"] <= time.time() and record["submitted"] == "working"
+    assert engine.state.start_record(pane) is None  # still a bare pane
+    engine.fake.table[pane].agent = "idle"
+    assert engine.run("send", pane, "hello again", "--no-wait")[0] == 0
+    again, _ = assignment(engine, pane)
+    assert again is not None and again["send_id"] == record["send_id"] and again["sent"] >= record["sent"]
+
+
+def test_a_send_with_a_fresh_result_file_rotates(engine: Engine) -> None:
+    """A send naming a new result path (--until-file on a bare pane, --new-result on a lane) is a new assignment: a new
+    send ID and path, both digests and the failure cleared, every caller's cursor dropped."""
+    store = engine.modules["assignments"]
+    pane = engine.fake.add_pane("editor", agent="idle")
+    first_path = engine.base / "first.md"
+    assert engine.run("send", pane, "task 1", "--no-wait", "--until-file", str(first_path))[0] == 0
+    first, directory = assignment(engine, pane)
+    assert first is not None and first["result_path"] == str(first_path)
+    where = store.instance_of(engine.fake, pane)
+    store.update(directory, where, lambda record: record.update(announced="a1", delivered="d1", failure={"q": 1}))
+    store.write_cursor(directory, "block:01", first["send_id"], checkpoint=2)
+    second_path = engine.base / "second.md"
+    code, out, err = engine.run("send", pane, "task 2", "--no-wait", "--until-file", str(second_path))
+    assert code == 0, (out, err)
+    second, _ = assignment(engine, pane)
+    assert second is not None and second["send_id"] != first["send_id"]
+    assert second["result_path"] == str(second_path)
+    assert (second["announced"], second["delivered"], second["failure"]) == (None, None, None)
+    assert list(directory.glob("cursor-*")) == []
+    lane_pane = engine.lane("lane-a")
+    assert engine.run("send", "lane-a", "task 1", "--no-wait")[0] == 0
+    lane_first, lane_dir = assignment(engine, lane_pane, "lane-a")
+    assert lane_first is not None and lane_dir == engine.base / "state" / "lane" / "lane-a" / ".meta"
+    engine.fake.table[lane_pane].agent = "idle"
+    code, out, err = engine.run("send", "lane-a", "task 2", "--no-wait", "--new-result")
+    assert code == 0, (out, err)
+    lane_second, _ = assignment(engine, lane_pane, "lane-a")
+    assert lane_second is not None and lane_second["send_id"] != lane_first["send_id"]
+    assert Path(lane_second["result_path"]).parent == engine.base / "state" / "lane" / "lane-a"
+    assert Path(lane_second["result_path"]).name.startswith("result-")
+
+
+def test_brief_is_consumed_once(engine: Engine) -> None:
+    """send --brief starts the brief's assignment once: a second --brief to the same assignment is refused (exit 2)
+    and sends nothing, the record unchanged."""
+    pane = engine.lane("lane-a")
+    brief = engine.base / "brief.md"
+    brief.write_text("# Assignment\n")
+    result = engine.base / "state" / "lane" / "lane-a" / "result-brief.md"
+    engine.state.update_record(engine.state.state_path("lane-a", ".lane"), lambda data: data.update(
+        brief=str(brief), brief_result=str(result)))
+    code, out, err = engine.run("send", "lane-a", "--brief", "--no-wait")
+    assert code == 0, (out, err)
+    first, _ = assignment(engine, pane, "lane-a")
+    assert first is not None and first["result_path"] == str(result)
+    assert len(engine.fake.table[pane].prompts) == 1
+    engine.fake.table[pane].agent = "idle"
+    code, out, err = engine.run("send", "lane-a", "--brief", "--no-wait")
+    assert code == 2, (out, err)
+    assert f"--brief: the brief was sent already (send {first['send_id']}, result {result})" in err
+    assert len(engine.fake.table[pane].prompts) == 1
+    assert assignment(engine, pane, "lane-a")[0] == first
+
+
+def test_an_already_used_result_path_is_refused(engine: Engine) -> None:
+    """A new assignment never takes a result path used before (its file there: the old content would read as this
+    send's result): refused (exit 2) before anything is sent or recorded, the current assignment kept."""
+    pane = engine.fake.add_pane("editor", agent="idle")
+    used, fresh = engine.base / "used.md", engine.base / "fresh.md"
+    assert engine.run("send", pane, "task 1", "--no-wait", "--until-file", str(used))[0] == 0
+    used.write_text("old\nRESULT: done\n")  # the lane's result
+    engine.fake.table[pane].agent = "idle"
+    assert engine.run("send", pane, "task 2", "--no-wait", "--until-file", str(fresh))[0] == 0
+    current, _ = assignment(engine, pane)
+    assert current is not None and current["result_path"] == str(fresh)
+    engine.fake.table[pane].agent = "idle"
+    marker = engine.state.state_path(pane, ".sent").read_text()
+    code, out, err = engine.run("send", pane, "task 3", "--no-wait", "--until-file", str(used))
+    assert code == 2, (out, err)
+    assert f"{used} is already used" in err and "send --new-result" in err
+    assert engine.fake.table[pane].prompts == ["task 1", "task 2"]
+    assert assignment(engine, pane)[0] == current
+    assert engine.state.state_path(pane, ".sent").read_text() == marker
+
+
+def test_an_addendum_keeps_the_assignment(engine: Engine) -> None:
+    """Plain contact, or a send naming the current result path (its file written meanwhile included), keeps the
+    assignment: its send ID, path, digests and cursors."""
+    store = engine.modules["assignments"]
+    pane = engine.fake.add_pane("editor", agent="idle")
+    path = engine.base / "result.md"
+    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    first, directory = assignment(engine, pane)
+    assert first is not None
+    where = store.instance_of(engine.fake, pane)
+    store.update(directory, where, lambda record: record.update(announced="a1", delivered="d1"))
+    store.write_cursor(directory, "block:01", first["send_id"], checkpoint=3)
+    path.write_text("partial\n")
+    for extra in ((), ("--until-file", str(path))):
+        engine.fake.table[pane].agent = "idle"
+        code, out, err = engine.run("send", pane, "also this", "--no-wait", *extra)
+        assert code == 0, (extra, out, err)
+        kept, _ = assignment(engine, pane)
+        assert kept is not None
+        assert (kept["send_id"], kept["result_path"], kept["announced"], kept["delivered"]) == (
+            first["send_id"], str(path), "a1", "d1"), extra
+        assert kept["sent"] >= first["sent"]
+        assert store.read_cursor(directory, "block:01", first["send_id"])["checkpoint"] == 3
+    assert engine.fake.table[pane].prompts == ["task", "also this", "also this"]
+
+
+def test_an_unsent_prompt_keeps_the_prior_assignment(engine: Engine) -> None:
+    """The snapshot is written before the submission; a prompt that was definitely not sent (a dialog in the way)
+    puts the prior assignment back: its send, path and cursors intact."""
+    store = engine.modules["assignments"]
+    pane = engine.fake.add_pane("editor", agent="idle")
+    first_path = engine.base / "first.md"
+    assert engine.run("send", pane, "task 1", "--no-wait", "--until-file", str(first_path))[0] == 0
+    first, directory = assignment(engine, pane)
+    assert first is not None
+    store.write_cursor(directory, "block:01", first["send_id"], checkpoint=1)
+    engine.fake.table[pane].agent = "blocked"
+    engine.fake.table[pane].note = "trust this folder?"
+    seen: list[dict | None] = []
+    submit = engine.fake.submit
+
+    def watched(lane: str, text: str) -> Any:
+        seen.append(assignment(engine, pane)[0])
+        return submit(lane, text)
+
+    engine.fake.submit = watched  # type: ignore[method-assign]
+    second_path = engine.base / "second.md"
+    code, out, err = engine.run("send", pane, "task 2", "--no-wait", "--until-file", str(second_path))
+    assert code == 1 and "nothing was sent" in err, (out, err)
+    assert [record["result_path"] for record in seen if record] == [str(second_path)]  # the snapshot came first
+    kept, _ = assignment(engine, pane)
+    assert kept is not None
+    assert {key: kept[key] for key in ("send_id", "result_path", "sent", "submitted")} == {
+        key: first[key] for key in ("send_id", "result_path", "sent", "submitted")}
+    assert store.read_cursor(directory, "block:01", first["send_id"])["checkpoint"] == 1
+
+
+def test_an_unconfirmed_submission_is_reported_and_never_retried(engine: Engine) -> None:
+    """A submission that showed nothing (it may have gone in) keeps the new assignment, marked unconfirmed, says so,
+    and is submitted once."""
+    pane = engine.fake.add_pane("editor", agent="idle")
+    submit = engine.fake.submit
+
+    def unconfirmed(lane: str, text: str) -> Any:
+        submit(lane, text)
+        return None, " The submission showed no activity (timeout); it may still have been delivered.", "unconfirmed"
+
+    engine.fake.submit = unconfirmed  # type: ignore[method-assign]
+    path = engine.base / "result.md"
+    code, out, err = engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))
+    assert code == 0, (out, err)
+    assert "it may still have been delivered" in out
+    assert [call for call in engine.fake.calls if call[0] == "submit"] == [("submit", pane)]
+    record, _ = assignment(engine, pane)
+    assert record is not None and (record["result_path"], record["submitted"]) == (str(path), "unconfirmed")
+
+
+def test_close_still_refuses_a_bare_pane(engine: Engine) -> None:
+    """A bare pane's assignment record is no start record: close refuses the pane, leaves it open and its record."""
+    pane = engine.fake.add_pane("editor", agent="idle")
+    assert engine.run("send", pane, "hello", "--no-wait")[0] == 0
+    record, _ = assignment(engine, pane)
+    assert record is not None
+    code, out, err = engine.run("close", pane)
+    assert (code, out) == (1, f"{pane}: not started by lane start; close it yourself only if your task created it\n"), err
+    assert pane in engine.fake.table and ("close_lane", pane) not in engine.fake.calls
+    assert assignment(engine, pane)[0] == record
+
+
+def test_a_lanes_send_keys_its_record_from_the_start_record_with_no_identity_call(engine: Engine) -> None:
+    """`lane start` asks the pane's server and instance once and keeps them in the start record; a send to the lane
+    keys its assignment record with them and asks the multiplexer nothing for it. A start record without them (an
+    older start) is asked on the send, as a bare pane's."""
+    work = engine.base / "work"
+    work.mkdir()
+    code, out, err = engine.run("start", "lane-s", "--kind", "claude", "--cwd", str(work), "--workspace", "ws1")
+    assert code == 0, (out, err)
+    pane = engine.fake.named_agent("lane-s")
+    assert pane is not None
+    record = engine.state.start_record("lane-s")
+    assert (record.get("server"), record.get("instance")) == (
+        "fake:server-1", f"fake-{engine.fake.table[pane].instance}")
+    engine.fake.table[pane].agent = "idle"
+    engine.fake.calls.clear()
+    code, out, err = engine.run("send", "lane-s", "task", "--no-wait")
+    assert code == 0, (out, err)
+    identity = [call for call in engine.fake.calls if call[0] in ("server_id", "pane_instance")]
+    assert identity == [], engine.fake.calls
+    sent, _ = assignment(engine, pane, "lane-s")
+    assert sent is not None and (sent["target"], sent["server"], sent["instance"]) == (
+        "lane-s", record["server"], record["instance"])
+    older = engine.lane("lane-o")  # a start record with no identity
+    engine.fake.calls.clear()
+    assert engine.run("send", "lane-o", "task", "--no-wait")[0] == 0
+    assert ("pane_instance", older) in engine.fake.calls
+    assert assignment(engine, older, "lane-o")[0] is not None

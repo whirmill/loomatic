@@ -90,6 +90,12 @@ def lane_events(directory: Path, lane: str) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
+def identity_calls(agent: str, pane: str = "w1:p1") -> list[str]:
+    """The herdr calls a send to a bare agent (no start record) makes first, for its assignment record's key: the
+    agent's pane (`agent get`), then that pane's instance (`pane process-info`; stage 13 B3, #234)."""
+    return [f"herdr agent get {agent}", f"herdr pane process-info --pane {pane}"]
+
+
 class LaneTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = temporary_directory("hl-")
@@ -131,7 +137,8 @@ class LaneTests(unittest.TestCase):
         result = self.run_tool("send", "lane-a", "do it", "--timeout-min", "2", "--no-detach", CODEX_THREAD_ID="thread-1",
                                FAKE_SUBMIT="stalled")
         self.assertEqual(result.returncode, 0, result.stderr)
-        prompt, resume, wait, screen, queue = self.lines()
+        get, info, prompt, resume, wait, screen, queue = self.lines()
+        self.assertEqual([get, info], identity_calls("lane-a"))
         self.assertEqual(prompt, "herdr agent prompt lane-a do it --wait --until working --until blocked --timeout 60000")
         self.assertEqual(resume, "herdr agent wait lane-a --until working --timeout 20000")
         self.assertEqual(wait, "herdr agent wait lane-a --until idle --until done --until blocked --until unknown --timeout 120000")
@@ -181,7 +188,8 @@ class LaneTests(unittest.TestCase):
         # The send's own wait after a confirmed submission: the settled wait at once.
         self.calls.unlink()
         self.run_tool("send", "lane-c", "x", "--foreground", "--timeout-min", "1")
-        self.assertEqual(self.lines(), ["herdr agent prompt lane-c x --wait --until working --until blocked "
+        self.assertEqual(self.lines(), [*identity_calls("lane-c"),
+                                        "herdr agent prompt lane-c x --wait --until working --until blocked "
                                         "--timeout 60000", "herdr agent wait lane-c --until idle --until done "
                                         "--until blocked --until unknown --timeout 60000",
                                         "herdr agent read lane-c --source recent-unwrapped"])
@@ -255,7 +263,8 @@ class LaneTests(unittest.TestCase):
     def test_a_lane_on_a_dialog_gets_nothing_and_no_wait(self) -> None:
         result = self.run_tool("send", "lane-d", "x", "--foreground", FAKE_SUBMIT="blocked")
         self.assertIn("is waiting on a dialog, nothing was sent", result.stdout)
-        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(self.lines()[:2], identity_calls("lane-d"))
+        self.assertEqual(len(self.lines()), 3)
         detached = self.run_tool("send", "lane-d", "x", "--thread", "t", FAKE_SUBMIT="blocked")
         self.assertEqual(detached.returncode, 1)
         self.assertIn("waiting on a dialog", detached.stderr)
@@ -314,7 +323,8 @@ class LaneTests(unittest.TestCase):
         result = self.run_tool("send", "lane-x", "use db main", "--foreground", "--until-file", str(result_file),
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("ends with 'RESULT: done'", result.stdout)
-        self.assertTrue(self.lines()[0].startswith("herdr agent prompt lane-x use db main"))
+        self.assertEqual(self.lines()[:2], identity_calls("lane-x"))  # a bare agent: its record's key, each send
+        self.assertTrue(self.lines()[2].startswith("herdr agent prompt lane-x use db main"))
 
     def test_a_complete_result_file_only_waits_for_the_turn_to_end(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
@@ -538,7 +548,8 @@ class LaneTests(unittest.TestCase):
         prompt.write_text("Don't stop: it's \"quoted\", $HOME and `ticks`.\n\n")
         result = self.run_tool("send", "lane-q", "--file", str(prompt), "--foreground")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.lines()[0], "herdr agent prompt lane-q Don't stop: it's \"quoted\", $HOME and `ticks`. "
+        self.assertEqual(self.lines()[:2], identity_calls("lane-q"))
+        self.assertEqual(self.lines()[2], "herdr agent prompt lane-q Don't stop: it's \"quoted\", $HOME and `ticks`. "
                                           "--wait --until working --until blocked --timeout 60000")
         self.assertIn("settled: done", result.stdout)
 

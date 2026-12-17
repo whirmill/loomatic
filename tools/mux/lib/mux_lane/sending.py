@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import acks, ctx, ledger
 from .api import lane_agent, mux_label, submit
-from .assignment import kickoff, new_result_file
+from .assignment import assigning, assignment_refusal, kickoff, new_result_file
 from .backend import current
 # Both backends now: backend.named() imports one on its first use, which must not fall inside a wait loop.
 from . import backend_herdr, backend_rex  # noqa: F401
@@ -80,6 +80,8 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 parser.error(f"--file {args.text_file}: {error}")
             if not args.text.strip():
                 parser.error(f"--file {args.text_file} is empty: nothing to send")
+    # The path this send names itself (its assignment record's rules), before any default fills --until-file in.
+    own_path = args.until_file if args.command == "send" and not args.brief else None
     no_wait = args.command == "send" and args.no_wait
     if no_wait and (args.close_on_done or args.foreground or args.thread):
         parser.error("--no-wait arms no wait: it excludes --close-on-done, --foreground and --thread")
@@ -139,6 +141,18 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
     elif args.close_on_done and not (args.command == "send" and (args.new_result or (args.brief and remote))):
         parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
+    # The target's assignment record (assignments.py), here on its machine (a lane on another machine: there). Kept
+    # only where the provider tells the pane's instance: one it cannot tell sends as before, with no record.
+    plan = None
+    if args.command == "send" and remote is None:
+        brief_path = args.until_file if args.brief else None
+        named_path = args.until_file if own_path is not None else None
+        try:
+            plan = assigning(args.lane, snapshot, brief=brief_path, named=named_path, new_result=args.new_result)
+        except (LaneError, OSError, ValueError) as error:  # the provider's (LaneError), or a state file's
+            log(state_path(args.lane, ".log"), f"no assignment record: {error}")
+        if plan is not None and (refused := assignment_refusal(plan, brief=brief_path, named=named_path)):
+            parser.error(refused)
     # Checkpoints end every wait; only a caller that sets `no_checkpoints` on the namespace (a test: the flag is
     # removed since #138) gets the settle-only wait.
     checkpoints = not getattr(args, "no_checkpoints", False)
@@ -214,10 +228,20 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             print(f"{mux_label()} lane {args.lane}: state lock busy: nothing was sent (not a lane result).",
                   file=sys.stderr)
             return 1
+        if plan is not None:  # the snapshot, before the prompt goes in
+            try:
+                plan.begin(args.until_file)
+            except (StateLockBusy, OSError) as error:
+                log(path, f"no assignment record: {error}")
         failure, submitted_note, submitted = submit(args.lane, args.text)
         note += submitted_note
         if submitted:
             record_submitted(args.lane, seq, submitted)
+        if plan is not None and plan.snapshot is not None:
+            try:
+                log(path, f"assignment: {plan.submitted(failure, submitted)}")
+            except (StateLockBusy, OSError) as error:
+                log(path, f"assignment not updated after the submission: {error}")
         log(path, f"sent to {args.lane}" + (f": {failure}" if failure else note))
         if failure:
             ledger.append(args.lane, "send-failed", send=seq, failure=failure, by=by, best_effort=True)

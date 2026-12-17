@@ -13,10 +13,15 @@ HERDR_PANE_ID in a Herdr pane), else its --as NAME, else "default" (caller). A c
 another send, it is empty.
 
 The record (RECORD_V): target, provider, server, pane, instance; send_id and result_path (the current assignment);
-announced and delivered (the result digests a notice announced and a wait delivered); failure (the last failed
-outcome's detail, for `lane reroute`); updated. A new assignment (rotate) clears both digests and the failure and drops
-every cursor. Nothing reads the store yet except result-path allocation (assignment.new_result_file, which reserves
-its names in a lane's .meta/reserved): the send and the wait engine move onto it later in stage 13 (#234).
+sent (when the last send's snapshot was written, before its submission) and submitted (what that submission showed:
+kinds.Submitted, None until it returned); announced and delivered (the result digests a notice announced and a wait
+delivered); failure (the last failed outcome's detail, for `lane reroute`); updated. A new assignment (rotate) clears
+both digests and the failure and drops every cursor.
+
+`lane send` writes the record for any target (assignment.Assigning: begin before the submission, then submitted, or
+restore for a prompt that was definitely not sent); result-path allocation (assignment.new_result_file) reserves its
+names in a lane's .meta/reserved. The wait engine does not read the store yet: it moves onto it later in stage 13
+(#234).
 """
 from __future__ import annotations
 
@@ -48,8 +53,8 @@ CURSOR_PREFIX = "cursor-"
 DEFAULT_CALLER = "default"
 CALLER = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}")  # a caller's name as a cursor file keeps it
 SERVER_HASH_LEN = 12  # hex digits of the server's hash in a bare pane's directory name
-FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "announced",
-                    "delivered", "failure", "updated"})
+FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "sent",
+                    "submitted", "announced", "delivered", "failure", "updated"})
 
 
 class Identifies(Protocol):
@@ -157,8 +162,8 @@ def keyed(where: Instance) -> dict[str, str]:
 
 def blank(where: Instance, target: str | None = None) -> dict:
     """A record with no assignment yet."""
-    return {"target": target or where.pane, **keyed(where), "send_id": None, "result_path": None, "announced": None,
-            "delivered": None, "failure": None}
+    return {"target": target or where.pane, **keyed(where), "send_id": None, "result_path": None, "sent": None,
+            "submitted": None, "announced": None, "delivered": None, "failure": None}
 
 
 def new_send_id() -> str:
@@ -174,6 +179,57 @@ def rotate(directory: Path, where: Instance, target: str, result_path: str | Non
         record = {**blank(where, target), "send_id": send_id or new_send_id(), "result_path": result_path}
         drop_cursors(directory)
         return write(directory, record)
+
+
+# A send's snapshot ---------------------------------------------------------------------------------------------------
+
+def begin(directory: Path, where: Instance, target: str, *, rotating: bool,
+          result_path: str | None) -> tuple[dict | None, dict]:
+    """A send's snapshot, written before its submission (one read-modify-write under the lock): a new assignment when
+    `rotating` or when `where` has none yet (a new send_id and `result_path`, both digests and the failure cleared),
+    else the current one kept as it is; either way `sent` is now and `submitted` None. The cursors are left: a new
+    send's are dropped once its prompt went in (submitted), so a prompt that was never sent (restore) keeps them.
+    (the current record before it, or None; the snapshot written)."""
+    with records_locked(timeout=lock_timeout()):
+        prior = current(directory, where)
+        if rotating or prior is None:
+            record = {**blank(where, target), "send_id": new_send_id(), "result_path": result_path}
+        else:
+            record = {**prior, **keyed(where)}
+        record.update(sent=time.time(), submitted=None)
+        return prior, write(directory, record)
+
+
+def ours(record: Mapping[str, Any] | None, snapshot: Mapping[str, Any]) -> bool:
+    """Whether `record` is still `snapshot` (no later send wrote its own since)."""
+    return record is not None and (record.get("send_id"), record.get("sent")) == (snapshot.get("send_id"),
+                                                                                  snapshot.get("sent"))
+
+
+def submitted(directory: Path, where: Instance, snapshot: Mapping[str, Any], shown: str | None, *,
+              rotated: bool) -> dict | None:
+    """The submission of `snapshot`'s prompt returned with no failure (`shown`: kinds.Submitted's value, `unconfirmed`
+    when nothing showed): note it in the record, and for a new assignment drop every cursor of an earlier send. The
+    record written; None when a later send replaced the snapshot meanwhile (then only the cursors are judged)."""
+    with records_locked(timeout=lock_timeout()):
+        record = current(directory, where)
+        written = write(directory, {**record, "submitted": shown}) if record and ours(record, snapshot) else None
+        if rotated:
+            drop_cursors(directory, keep=snapshot.get("send_id"))
+        return written
+
+
+def restore(directory: Path, where: Instance, prior: Mapping[str, Any] | None, snapshot: Mapping[str, Any]) -> bool:
+    """`snapshot`'s prompt was definitely not sent (the submission failed before any input): put the record back as it
+    was before it (`prior`; none: the record is removed). Whether it did: a later send's snapshot stays."""
+    with records_locked(timeout=lock_timeout()):
+        if not ours(current(directory, where), snapshot):
+            return False
+        if prior is None:
+            (directory / RECORD).unlink(missing_ok=True)
+        else:
+            write(directory, prior)
+        return True
 
 
 # Cursors -----------------------------------------------------------------------------------------------------------
@@ -211,12 +267,14 @@ def write_cursor(directory: Path, who: str, send_id: str, **fields: Any) -> dict
     return data
 
 
-def drop_cursors(directory: Path) -> int:
-    """Remove every caller's cursor in `directory`: how many."""
+def drop_cursors(directory: Path, keep: str | None = None) -> int:
+    """Remove every caller's cursor in `directory` (but those for the send `keep`): how many."""
     dropped, found = 0, []
     with contextlib.suppress(OSError):
         found = list(directory.glob(f"{CURSOR_PREFIX}*"))
     for path in found:
+        if keep is not None and (read_json(path) or {}).get("send_id") == keep:
+            continue
         with contextlib.suppress(OSError):
             path.unlink()
             dropped += 1

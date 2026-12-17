@@ -18,6 +18,7 @@ import mux_heavy
 import mux_shared
 
 from . import admission, ctx, ledger, quota
+from .assignment import pane_identity
 from .api import close_pane_id, heavy_report, lane_agent, lane_screen, named_agent, own_pane, project_workspace
 from .backend import current, record_backend, using
 from .checkouts import cwd_taken, lane_fresh_main, make_worktree
@@ -575,6 +576,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
         data = {"pane_id": pane, "tab_id": tab, "workspace_id": workspace, "kind": args.kind, "cwd": cwd,
                 "coordinator": coordinator, "coordinator_workspace": coordinator_workspace,
                 "started": time.time(), "generation": generation,
+                # The pane's server and instance, asked once here: each send keys the lane's assignment record with
+                # them and asks the multiplexer nothing (assignment.send_target). None when it cannot tell.
+                **pane_identity(mux, pane),
                 **({"branch": args.wt_branch} if args.wt_branch else {}),
                 # The model and effort of the start, and the session it resumed (the only place that ID is kept:
                 # never in the log, the ledger or the output).
