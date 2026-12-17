@@ -143,6 +143,23 @@ class AccessOnlyProfileTests(InstallerHome):
         self.assertEqual(snapshot(self.home), before)
         self.assertFalse((self.home / ".gitconfig").exists())
 
+    def test_an_upgraded_home_records_only_what_the_profile_syncs(self) -> None:
+        # A home a full install recorded, then moved to access-only (umbrel, #239): the record lists the profile's
+        # components, not the former full selection's, and no dependency (the profile installs none).
+        record = self.home / RECORD
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "profile": "full", "dependencies": ["git"],
+                                      "components": ["agent-shell", "bash-login", "herdr", "mux", "pi", "rex",
+                                                     "zsh"]}))
+        done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        # bash-login, recorded before, is one of the profile's: it stays recorded beside the zsh this run synced.
+        self.assertEqual((self.record()["profile"], self.record()["components"], self.record()["dependencies"]),
+                         ("access-only", ["bash-login", "zsh"], []))
+        again = self.install("--yes", "--skip-dependency-install")
+        self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
+        self.assertEqual(self.record()["components"], ["bash-login", "zsh"])
+
     def test_a_pre_existing_bash_profile_is_kept_in_the_run_backup_and_restores_from_it(self) -> None:
         # The machine's own ~/.bash_profile (its login lines) is never lost: the install replaces it with the managed
         # one and keeps the original, bytes and mode, in this run's backup, from which copying it back restores it;
@@ -239,7 +256,9 @@ class ProfileFileTests(unittest.TestCase):
         access = self.profiles.load_profile(ROOT, "access-only", MANIFEST)
         self.assertEqual(access.components, ("zsh", "bash-login"))
         self.assertFalse(access.package_steps)
-        self.assertEqual([step.commands for step in access.manual], [("zsh",), ("herdr",), ("rex",)])
+        # Rex only (#239, one backend per machine): its backend, a manual step; no Herdr TUI.
+        self.assertEqual([step.commands for step in access.manual], [("zsh",), ("rex",)])
+        self.assertEqual((access.mux_backend, full.mux_backend), ("rex", None))
         # The bash-login component is opt-in: never a default of the full profile.
         for platform, names in MANIFEST["defaults"]["components"].items():
             self.assertNotIn("bash-login", names, platform)

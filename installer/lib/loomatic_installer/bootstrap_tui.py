@@ -16,11 +16,12 @@ class SelectionAborted(BootstrapError):
     pass
 
 
-# The TUI's optional mux backend choice (`m`), in its cycle order: unset first, so it is never forced.
+# The TUI's mux backend question (`m`), in its cycle order: unset first, so it is never forced.
 MUX_BACKEND_CYCLE: tuple[str | None, ...] = (None, "rex", "herdr")
 MUX_BACKEND_TEXT = (
-    "Mux backend: this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides); "
-    "both stay installed. Optional: m cycles not set / rex / herdr, or later `mux backend set rex|herdr`.",
+    "Mux backend: this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides) and "
+    "the one backend it installs: a choice selects its component (the other stays opt-in). m cycles not set / rex / "
+    "herdr; not set installs no backend (later: install --mux-backend rex|herdr).",
     "On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.",
 )
 
@@ -53,6 +54,7 @@ class BootstrapTUI:
         # Offered only while the home sets no backend; the caller writes it only when mux stays selected.
         self.offer_mux_backend = offer_mux_backend
         self.mux_backend: str | None = None
+        self._backend_selected_by_choice: str | None = None  # the backend component the choice put in the selection
 
     def run(self) -> tuple[list[str], list[str]]:
         curses.wrapper(self._run)
@@ -133,12 +135,21 @@ class BootstrapTUI:
             return
         position = MUX_BACKEND_CYCLE.index(self.mux_backend)
         self.mux_backend = MUX_BACKEND_CYCLE[(position + 1) % len(MUX_BACKEND_CYCLE)]
+        # One backend per machine: the choice selects its backend's component, and takes back the one it selected
+        # before (a component selected otherwise stays).
+        if self._backend_selected_by_choice is not None:
+            self.selected.discard(self._backend_selected_by_choice)
+            self._backend_selected_by_choice = None
+        components = {item["name"] for item in self.items if item["section"] == "component"}
+        if self.mux_backend in components and self.mux_backend not in self.selected:
+            self.selected.add(self.mux_backend)
+            self._backend_selected_by_choice = self.mux_backend
 
     def mux_backend_lines(self) -> list[str]:
         """The Plan panel's lines on the choice: none unless offered with mux selected."""
         if not self.offer_mux_backend or "mux" not in self.selected:
             return []
-        chosen = self.mux_backend or "not set (m to choose; nothing is written)"
+        chosen = self.mux_backend or "not set (m to choose; nothing is written, no backend installed)"
         return ["", f"Mux backend outside sessions: {chosen}", *MUX_BACKEND_TEXT]
 
     def _toggle_current(self) -> None:

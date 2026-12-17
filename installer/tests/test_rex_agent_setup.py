@@ -262,11 +262,12 @@ class RexAgentSetupTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_a_linux_rex_host_runs_the_setup_and_syncs_no_macos_file(self) -> None:
-        # On Linux the rex component is a default and pulls the pinned server binary (its package step, installer/
-        # mise.toml's http:rex), not the macOS cask; its sync roots are macOS files, so it copies none and only runs
-        # rex skill setup (against ~/.local/bin/rex there).
+        # On Linux the rex component (a machine told rex gets it with its defaults, #239) pulls the pinned server
+        # binary (its package step, installer/mise.toml's http:rex), not the macOS cask; its sync roots are macOS
+        # files, so it copies none and only runs rex skill setup (against ~/.local/bin/rex there).
         app = self.app()
         app.platform = LinuxPlatform(key="linux")  # as detect_platform sets it
+        app.told_mux_backend = "rex"
         self.assertIn("rex", app.default_components())
         self.assertEqual(app.package_selection(["rex"]), {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
         self.assertEqual(app.sync_roots_for_platform(MANIFEST["components"]["rex"]), [])
@@ -282,6 +283,7 @@ class RexAgentSetupTests(unittest.TestCase):
         # On a Mac it is the cask (installer/Brewfile's rex-app, #171), never the Linux binary.
         mac = self.app()
         mac.platform = MacOSPlatform(key="darwin")
+        mac.told_mux_backend = "rex"
         self.assertIn("rex", mac.default_components())
         self.assertEqual(mac.package_selection(["rex"]), {"brew": ["rex-app"], "distro": [], "mise": [], "uv": []})
 

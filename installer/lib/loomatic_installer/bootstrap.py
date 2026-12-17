@@ -29,7 +29,7 @@ from typing import Any
 
 from bootstrap_app import BootstrapApp
 from bootstrap_app.packages import PENDING_EXIT
-from bootstrap_app.overlay import MUX_BACKENDS, configured_mux_backend
+from bootstrap_app.overlay import MUX_BACKEND_CHOICE, MUX_BACKENDS
 from bootstrap_app.profiles import DEFAULT_PROFILE, PROFILES, RECORD_KEY, Profile, load_profile
 from bootstrap_app.core import (  # re-exported: tests and tools import them from bootstrap
     CUSTOM_KINDS,
@@ -99,9 +99,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,
                          help="Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml: this "
                               "machine's multiplexer outside a Rex or Herdr session (inside one, the session "
-                              "decides; both stay installed). Optional: without it nothing is written, and the "
-                              "interactive selector offers the choice while none is set. On Linux, Herdr is the local "
-                              "terminal UI and Rex a server. Same as `mux backend set` (docs/mux.md, Backend choice).")
+                              "decides), and the backend component its default selection installs (one backend per "
+                              "machine; the other is opt-in, and a backend the home has stays). Without it, the "
+                              "remembered overlay's mux config, else the existing file, says which; with none, the "
+                              "interactive selector asks, and --yes installs no backend and says how to choose. On "
+                              "Linux, Herdr is the local terminal UI and Rex a server. Same file as `mux backend set` "
+                              "(docs/mux.md, Backend choice).")
 
     doctor = subparsers.add_parser("doctor", help="Validate manifest and platform state.")
     doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")
@@ -382,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
     packages_raw = args.packages or knob_value("PACKAGES")
     dependencies_raw = args.dependencies or knob_value("DEPENDENCIES")
     select_pinning(app, args, packages_raw)
+    # The backend this machine is told joins the default selection (one backend per machine, #239; no built-in one).
+    app.told_mux_backend = args.mux_backend
     pinned = app.pinned_selection()  # fails closed on a recorded name the manifest does not have
     components = app.resolve_components(packages_raw)
     dependencies = app.resolve_dependencies(
@@ -396,6 +401,10 @@ def main(argv: list[str] | None = None) -> int:
         # A former default this home has stays selected (nvim, ssh), with no overlay change.
         if kept := [name for name in app.kept_former_defaults() if name not in components]:
             app.runner.log(f"Former defaults this home has: also syncing {', '.join(kept)}")
+            components = [*components, *kept]
+        # A backend this home has stays (one backend per machine for new installs; a sync uninstalls nothing).
+        if kept := app.kept_mux_backends(components):
+            app.runner.log(f"Multiplexer backends this home has: also syncing {', '.join(kept)}")
             components = [*components, *kept]
     if args.skip_dependency_install and not args.deps_only and not split_selector(packages_raw or ""):
         # Configuration only: the machine's recorded selection, every opt-in component it has included (those of
@@ -423,12 +432,18 @@ def main(argv: list[str] | None = None) -> int:
             component_defaults=components,
             dependency_defaults=dependencies,
             context=app.platform_context(),
-            # The choice is offered only while this machine has none; never forced (Enter applies without it).
-            offer_mux_backend=mux_backend is None and configured_mux_backend(app.home) is None,
+            # Asked only while nothing tells this machine its backend; never forced (Enter applies without one, and
+            # then no backend component is installed). A choice selects its backend's component.
+            offer_mux_backend=app.machine_mux_backend(mux_backend) is None,
         )
         components, dependencies = tui.run()
         if tui.mux_backend and "mux" in components:
             mux_backend = tui.mux_backend
+    if (not args.deps_only and not split_selector(packages_raw or "") and pinned is None
+            and not set(components) & set(MUX_BACKENDS) and app.machine_mux_backend(mux_backend) is None):
+        # Nothing told this machine its backend and it has none: the install goes on without one.
+        app.runner.log(f"Multiplexer backend: none installed, nothing chose one (there is no built-in one); "
+                       f"choose it with {MUX_BACKEND_CHOICE}")
     if args.pin_selection:
         if not components:
             raise BootstrapError("--pin-selection needs at least one component")

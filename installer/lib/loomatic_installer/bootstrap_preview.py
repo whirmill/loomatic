@@ -18,6 +18,12 @@ class _ManifestSelection(SelectionMixin):
         self.platform = detect_platform()
         # Components carrying the retired dependency names resolve_dependencies was given ([retired.dependencies]).
         self.retired_dependency_components: list[str] = []
+        self.told_mux_backend = None
+
+    @staticmethod
+    def machine_mux_backend(given: str | None = None) -> None:
+        """A preview never reads the target home or an overlay: no machine backend joins the defaults (#239)."""
+        return None
 
 
 def _destination(declared: str, home: Path) -> dict[str, Any]:

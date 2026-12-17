@@ -19,7 +19,7 @@ from runner import BootstrapError, Runner
 import skill_selection
 
 from .core import INSTALL_RECORD, dedupe, split_selector
-from .overlay import removed_names
+from .overlay import MUX_BACKENDS, removed_names
 from .profiles import RECORD_KEY, Profile
 
 
@@ -72,6 +72,8 @@ class SelectionMixin:
         self.profile: Profile | None = None
         # The ~/.local/bin commands this run moved off a former nvm or npm --prefix ~/.local copy (npm.py).
         self.retired_node_moved: list[str] = []
+        # install --mux-backend: the backend this run is told (machine_mux_backend), set before the selection.
+        self.told_mux_backend: str | None = None
 
     def ensure_directory(self, path: Path) -> None:
         if self.runner.dry_run:
@@ -88,9 +90,27 @@ class SelectionMixin:
         return self.manifest.get("dependencies", {})
 
     def default_components(self, manifest: dict[str, Any] | None = None) -> list[str]:
+        """The platform defaults of manifest (default: the loaded one), with the component of the multiplexer backend
+        this machine is told (one backend per machine, #239): the defaults name no backend (there is no built-in
+        one), so a machine told nothing gets none from them."""
         manifest = self.manifest if manifest is None else manifest
         defaults = manifest.get("defaults", {}).get("components", {})
-        return defaults.get(self.platform.key, defaults.get("default", []))
+        names = list(defaults.get(self.platform.key, defaults.get("default", [])))
+        backend = self.machine_mux_backend(self.told_mux_backend)  # OverlayMixin's
+        if backend is not None and backend in manifest.get("components", {}) and backend not in names:
+            names.append(backend)
+        return names
+
+    def kept_mux_backends(self, components: Iterable[str]) -> list[str]:
+        """The backend components (rex, herdr) this home has (has_component: recorded or marked) that components
+        lacks: an install without --components keeps them, so a sync never drops a backend a machine has (nothing is
+        uninstalled; a development machine keeps Herdr beside Rex). None on a machine with a pinned selection: the pin
+        says what it has."""
+        if self.pinned_selection() is not None:
+            return []
+        selected = set(components)
+        return [name for name in MUX_BACKENDS
+                if name in self.components and name not in selected and self.has_component(name)]
 
     def pinned_selection(self) -> list[str] | None:
         """This machine's pinned component selection (install --components LIST --pin-selection), or None when it
@@ -221,6 +241,11 @@ class SelectionMixin:
             # A new pin starts the record afresh: it lists what the pinned selection brought, so a component or
             # dependency the machine had before is no longer synced, checked or counted as installed.
             previous = {key: value for key, value in previous.items() if key not in ("components", "dependencies")}
+        if self.profile is not None and self.profile.components is not None:
+            # A profile listing its components (access-only) records what it syncs: the components and dependencies
+            # an earlier full install recorded are no longer synced, checked or counted as installed on this home.
+            kept = recorded_components(self.manifest, previous) & set(self.profile.components)
+            previous = {**previous, "components": sorted(kept), "dependencies": []}
         record = {
             "format": 1,
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),

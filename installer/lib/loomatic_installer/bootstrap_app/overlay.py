@@ -55,9 +55,13 @@ MUX_BACKENDS = ("rex", "herdr")  # mux_dispatch.core.BACKENDS: the values `backe
 MUX_CONFIG = "~/.config/mux/config.toml"
 MUX_BACKEND_SECTION = "--mux-backend"  # the OverlayFile.section of the file install --mux-backend writes
 # What the choice means, shown by the TUI and the install's next steps (docs/mux.md, Backend choice).
-MUX_BACKEND_MEANING = ("this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides); "
-                       "both stay installed")
+MUX_BACKEND_MEANING = ("this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides) "
+                       "and the backend component its default install brings (one backend per machine; the other is "
+                       "opt-in, and one the home has stays)")
 MUX_BACKEND_LINUX = "on Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI"
+# How a machine told nothing chooses its backend (and so the backend component its default selection installs).
+MUX_BACKEND_CHOICE = ("install --yes --mux-backend rex|herdr (or `mux backend set rex|herdr`, then an install "
+                      "brings its component)")
 
 
 @dataclass(frozen=True)
@@ -465,6 +469,23 @@ def configured_mux_backend(home: Path, env: Mapping[str, str] | None = None) -> 
 class OverlayMixin:
     overlay: OverlayPlan | None = None
     mux_backend_file: OverlayFile | None = None  # what install --mux-backend (or the TUI's choice) writes
+
+    def machine_mux_backend(self, given: str | None = None) -> str | None:
+        """The backend this machine is told (one backend per machine, #239): given (install --mux-backend), else the
+        overlay's mux config (validated by load_overlay), else this home's (`mux backend set`), else the install
+        profile's mux_backend (the owner's selection for its machines); None when nothing tells it: there is no
+        built-in one."""
+        if given in MUX_BACKENDS:
+            return given
+        for item in self.overlay.files if self.overlay is not None else ():
+            if item.target_name == MUX_CONFIG:
+                try:
+                    value = tomllib.loads(item.content.decode("utf-8")).get("backend")
+                except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+                    value = None
+                return value if value in MUX_BACKENDS else None
+        profile = getattr(self, "profile", None)  # SelectionMixin's: None outside an install
+        return configured_mux_backend(self.home) or (profile.mux_backend if profile is not None else None)
 
     def set_overlay(self, root: Path, machine: str | None) -> OverlayPlan:
         self.overlay = load_overlay(root, self.home, machine=machine, catalog=SelectionCatalog.of(self.manifest))

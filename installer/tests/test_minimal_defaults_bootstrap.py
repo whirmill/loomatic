@@ -32,23 +32,22 @@ from fixture_tree import fixture_repo
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST_PATH = REPO / "installer/manifest.toml"
 
-DEFAULT_COMPONENTS_WITH_REX = [
-    "zsh", "rex", "mux", "codex", "pi", "claude", "antigravity",
-    "engram-memory", "worktrunk", "herdr", "orchestration", "git",
-]
-DEFAULT_COMPONENTS_FALLBACK = [
+# Every platform's: no multiplexer backend (#239, one backend per machine, no built-in one; the machine's choice adds
+# rex or herdr, test_one_backend_per_machine.py).
+DEFAULT_COMPONENTS = [
     "zsh", "mux", "codex", "pi", "claude", "antigravity",
-    "engram-memory", "worktrunk", "herdr", "orchestration", "git",
+    "engram-memory", "worktrunk", "orchestration", "git",
 ]
 
-# The Herdr TUI and the Rex Linux server are the default herdr and rex components' package-list entries, git and zsh the
-# git and zsh components', Worktrunk the worktrunk component's and every harness's (#171): no default dependency is left.
+# git and zsh are the git and zsh components' package-list entries, Worktrunk the worktrunk component's and every
+# harness's (#171): no default dependency is left. The Herdr TUI and the Rex Linux server are the backends' (opt-in).
 DEFAULT_DEPENDENCIES_DARWIN: list[str] = []
 DEFAULT_DEPENDENCIES_LINUX: list[str] = []
 DEFAULT_DEPENDENCIES_FALLBACK: list[str] = []
 # git and zsh from the Brewfile (macOS) or the distro check (Linux), with the default git and zsh components (#171).
 DEFAULT_SYSTEM_PACKAGES = ["git", "zsh"]
-DEFAULT_PACKAGE_ENTRIES = {"darwin": ["github:herdrdev/herdr"], "linux": ["github:herdrdev/herdr", "http:rex"]}
+# No backend is a default (#239): neither the Herdr TUI nor the Rex Linux server comes with the defaults.
+DEFAULT_PACKAGE_ENTRIES: dict[str, list[str]] = {"darwin": [], "linux": []}
 
 # The agent toolbelt is the agent-shell component's package lists, implied by every harness (test_package_lists.py).
 TOOLBELT_COMPONENT = "agent-shell"
@@ -220,9 +219,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         data = manifest()
         self.assertEqual(validate_manifest(data), [])
         defaults = data["defaults"]["components"]
-        self.assertExactListMembers(defaults["darwin"], DEFAULT_COMPONENTS_WITH_REX, "defaults.components.darwin")
-        self.assertExactListMembers(defaults["linux"], DEFAULT_COMPONENTS_WITH_REX, "defaults.components.linux")
-        self.assertExactListMembers(defaults["default"], DEFAULT_COMPONENTS_FALLBACK, "defaults.components.default")
+        self.assertExactListMembers(defaults["darwin"], DEFAULT_COMPONENTS, "defaults.components.darwin")
+        self.assertExactListMembers(defaults["linux"], DEFAULT_COMPONENTS, "defaults.components.linux")
+        self.assertExactListMembers(defaults["default"], DEFAULT_COMPONENTS, "defaults.components.default")
         for platform, names in defaults.items():
             self.assertNotIn("nvim", names, f"nvim must not be a default on {platform}")
             self.assertNotIn("ssh", names, f"ssh must not be a default on {platform}")
@@ -231,9 +230,9 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             app = BootstrapApp(repo_root=REPO, home=Path(raw).resolve(), manifest=data, dry_run=True)
             for key, expected in (
-                ("darwin", DEFAULT_COMPONENTS_WITH_REX),
-                ("linux", DEFAULT_COMPONENTS_WITH_REX),
-                ("other", DEFAULT_COMPONENTS_FALLBACK),
+                ("darwin", DEFAULT_COMPONENTS),
+                ("linux", DEFAULT_COMPONENTS),
+                ("other", DEFAULT_COMPONENTS),
             ):
                 app.platform = platform_for(key)
                 self.assertExactListMembers(app.default_components(), expected, f"default_components({key})")
@@ -497,7 +496,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                 self.assertEqual(list(home.iterdir()), [], f"dry-run on {key} wrote into the fresh home")
                 self.assertNotIn("nvim", synced, f"fresh home on {key} selected nvim")
                 self.assertNotIn("ssh", synced, f"fresh home on {key} selected ssh")
-                self.assertExactListMembers(synced, [*DEFAULT_COMPONENTS_WITH_REX, TOOLBELT_COMPONENT],
+                self.assertExactListMembers(synced, [*DEFAULT_COMPONENTS, TOOLBELT_COMPONENT],
                                             f"fresh home components on {key}")
                 self.assertIn(f"Implied components: also installing {TOOLBELT_COMPONENT}", output)
 
@@ -507,7 +506,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     forbidden & dep_set,
                     f"fresh home on {key} selected excluded dependencies: {sorted(forbidden & dep_set)}",
                 )
-                # The default herdr (and, on Linux, rex) components' package step: the Herdr TUI and the Rex server.
+                # No backend's package step (#239): neither the Herdr TUI nor the Rex server without a choice.
                 defaults_line = next((line for line in output.splitlines() if "mise install --locked" in line), "")
                 self.assertEqual([entry for entry in ("github:herdrdev/herdr", "http:rex") if entry in defaults_line],
                                  DEFAULT_PACKAGE_ENTRIES[key], f"fresh home package entries on {key}: {defaults_line}")
