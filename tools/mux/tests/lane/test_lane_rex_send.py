@@ -94,12 +94,12 @@ class SubmissionResumeRexTest(LaneRexTestCase):
 
     def test_a_confirmed_submission_lets_a_rearmed_wait_skip_the_pre_wait(self) -> None:
         self.start("lane-c")
-        result = self.tmp / "result-c.md"
+        self.name_result("lane-c", self.tmp / "result-c.md")
         sent = self.lane("send", "lane-c", "hello", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertEqual(self.sent("lane-c")["submitted"], "working")
         script, spy = self.spy_lane()
-        waited = self.lane("wait", "lane-c", "--until-file", str(result), "--foreground", "--timeout-min", "0.03",
+        waited = self.lane("wait", "lane-c", "--foreground", "--timeout-min", "0.03",
                            tool=script)
         self.assertIn("timed out", waited.stdout, waited.stdout + waited.stderr)
         rows = self.spied(spy)

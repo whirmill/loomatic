@@ -1,11 +1,14 @@
 """What a wait or watch reads of a target's assignment record, and what it writes once its caller has the outcome
 (stage 13 B4, #234).
 
-The record (assignments.py) is the truth of a target's current assignment: its result path, the time of its last send
-(a result counts only when written after it), that send's checkpoint baseline and what its submission showed. Each
-caller (assignments.caller: its terminal, else --as NAME) keeps its own cursor beside it, for the send the record holds
-now: the result digest, checkpoint counts and once-per-send outcomes it was given. A wait judges by its caller's
-cursor, so two callers each get every outcome once. The shared "default" caller (no terminal, no --as: anyone may be
+The record (assignments.py) is the truth of a target's current assignment: its result path (new for each assignment
+and never a file used before, so any RESULT: line in it is the assignment's), the time of its last send, that send's
+checkpoint baseline and what its submission showed. Each caller (assignments.caller: its terminal, else --as NAME)
+keeps its own cursor beside it, for the assignment the record holds now: the result digest, checkpoint counts and
+once-per-send outcomes it was given for the last send, and the result it was given before it (`answered`: after an
+addendum, that content is no result of the new send, whose wait judges the lane by its state until the file changes;
+the record's `at_send` says the same of the file as any send found it, for every caller, the shared "default"
+included). A wait judges by its caller's cursor, so two callers each get every outcome once. The shared "default" caller (no terminal, no --as: anyone may be
 it) keeps none: its waits replay every outcome of the send rather than lose one to another "default" caller; a result
 delivered before is given again, marked so.
 
@@ -86,8 +89,8 @@ class View:
         return Path(named) if isinstance(named, str) and named else None
 
     def current_cursor(self) -> bool:
-        """Whether the caller's cursor was written for the record's last send (an addendum since makes all of it
-        stale: a rewrite of the same content after it is news); never for the shared "default" caller."""
+        """Whether the caller's cursor was written for the record's last send (an addendum since makes all of it stale
+        but the result it was given, which the marker keeps as `answered`); never for the shared "default" caller."""
         return (self.who != assignments.DEFAULT_CALLER and bool(self.cursor)
                 and self.cursor.get("sent") == self.record_sent())
 
@@ -97,17 +100,17 @@ class View:
 
     def marker(self) -> dict:
         """What the engine (engine.Tracker, waiting) judges by, in the send marker's shape: the send's time, its
-        checkpoint baseline (the cursor's, when current), the once-per-send outcomes reported and the result last
-        delivered to this caller. A target with no record: no send ({"time": 0.0})."""
+        checkpoint baseline (the cursor's, when current), the once-per-send outcomes reported, the result last
+        delivered to this caller for that send (`delivered`), the one it was given before it (`answered`: a result
+        file is judged by its content alone, so the content a caller was given before an addendum is no result of the
+        addendum) and the file's digest as that send found it, whoever sent it (`at_send`: the record's, the same for
+        every caller, a cursor or none). A target with no record: no send ({"time": 0.0})."""
         if not self.assigned or self.record is None:
             return {"time": 0.0}
         record, cursor = self.record, self.cursor
         current = self.current_cursor()
         marker: dict[str, Any] = {"time": self.sent(), "send": record.get("send_id"),
                                   "submitted": record.get("submitted"), "assigned": True}
-        prior = record.get("prior_result")
-        if isinstance(prior, dict) and isinstance(prior.get("file"), str) and isinstance(prior.get("sha256"), str):
-            marker.update(file=prior["file"], sha256=prior["sha256"])  # its content then is no result of this send
         spec = cursor.get("checkpoints") if current else None
         spec = spec if isinstance(spec, dict) else record.get("checkpoints")
         if isinstance(spec, dict):
@@ -116,6 +119,11 @@ class View:
             marker["reported"] = [kind for kind in cursor.get("reported") or [] if isinstance(kind, str)]
             if isinstance(cursor.get("kind"), str):
                 marker["last"] = {"kind": cursor["kind"]}
+        answered = cursor.get("answered") if current else cursor.get("result") or cursor.get("answered")
+        if isinstance(answered, str) and answered:
+            marker["answered"] = answered
+        if (at_send := assignments.at_send_digest(record)) is not None:
+            marker["at_send"] = at_send
         if current and isinstance(cursor.get("result"), str):
             marker["delivered"] = {"sha256": cursor["result"], "line": cursor.get("line"), "state": cursor.get("state")}
         return marker
@@ -376,6 +384,13 @@ def announce(item: Staged) -> None:
                  backend=found.where.provider, kind=harness, result_sha256=sha)
 
 
+def assignment_part(kept: Mapping[str, Any]) -> dict[str, Any]:
+    """What a cursor of an earlier send keeps across an addendum (a later send of the same assignment): the result it
+    was given, as `answered` (View.marker); its checkpoint counts and once-per-send outcomes were the earlier send's."""
+    answered = kept.get("result") or kept.get("answered")
+    return {"answered": answered} if isinstance(answered, str) and answered else {}
+
+
 def merged(kept: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
     """A cursor's fields after a delivery: the checkpoint counts never move back (each keeps the larger: the
     checkpoint logs only grow), so a wait and a watch of one caller committing out of order never give a checkpoint
@@ -393,7 +408,7 @@ def merged(kept: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
 
 def advance(found: View, **fields: Any) -> bool:
     """The caller's cursor after a delivery: `fields` merged into its cursor for the same send (one for an earlier
-    send starts empty). Written only while the record still holds the pane instance, send and send time the wait
+    send of the same assignment, before an addendum, keeps only the result it was given: assignment_part). Written only while the record still holds the pane instance, send and send time the wait
     judged (under the lock): a later send, an addendum or a new pane instance holding the ID meanwhile keeps its own
     cursor, never overwritten by this older wait. Never for the shared "default" caller. Whether it wrote."""
     if found.directory is None or found.where is None or found.send_id is None:
@@ -408,7 +423,7 @@ def advance(found: View, **fields: Any) -> bool:
         held = assignments.read_cursor(found.directory, found.who, found.send_id)
         kept = {key: value for key, value in held.items() if key not in ("caller", "send_id", "updated")}
         if kept.get("sent") != sent:
-            kept = {}
+            kept = assignment_part(kept)
         assignments.write_cursor(found.directory, found.who, found.send_id, **{**merged(kept, fields), "sent": sent})
         return True
 
@@ -436,20 +451,35 @@ def keep_cursors(rows: object, who: str, lanes: list[str]) -> int:
                         and held["sent"] > sent):
                     continue  # a later send's cursor, kept here by a later wait
                 kept = {key: value for key, value in held.items() if key not in ("caller", "send_id", "updated")}
-                if held.get("send_id") != send_id or kept.get("sent") != sent:
+                if held.get("send_id") != send_id:
                     kept = {}
+                elif kept.get("sent") != sent:  # an addendum since: the result it was given stays
+                    kept = assignment_part(kept)
                 assignments.write_cursor(directory, who, send_id, **{**merged(kept, cursor), "sent": sent})
                 written += 1
     return written
 
 
-def drop_stale_cursors(lane: str) -> None:
+def drop_stale_cursors(lane: str, send_id: str | None = None) -> None:
     """Every caller's cursor of a lane on another machine, kept here: a send there, whoever sent it, made them stale (a
     cursor is current only for the record's last send), so laneguard here never counts an earlier send's result as
-    this one's. The pointer beside them stays; under the records lock, as keep_cursors writes them."""
+    this one's. One for the assignment the record there holds now (`send_id`: the send was an addendum) keeps the
+    result it was given (assignment_part, with no send time: no delivery of this send), so its caller's next wait
+    there does not take that result for news. The pointer beside them stays; under the records lock, as keep_cursors
+    writes them."""
     with contextlib.suppress(StateLockBusy, LaneError, OSError):
+        directory = assignments.lane_meta(lane)
         with records_locked(timeout=lock_timeout()):
-            assignments.drop_cursors(assignments.lane_meta(lane))
+            kept = []
+            if send_id is not None:
+                for path in sorted(directory.glob(f"{assignments.CURSOR_PREFIX}*")):
+                    held = mux_shared.read_json(path)
+                    if isinstance(held, dict) and held.get("send_id") == send_id and isinstance(held.get("caller"), str):
+                        kept.append((held["caller"], assignment_part(held)))
+            assignments.drop_cursors(directory)
+            for who, fields in kept:
+                if fields:
+                    assignments.write_cursor(directory, who, send_id, **fields)
 
 
 def drop_kept_cursors(lane: str) -> None:

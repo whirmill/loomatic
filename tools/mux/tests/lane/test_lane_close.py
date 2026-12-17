@@ -163,7 +163,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd))
         generation = self.record("lane-p")["generation"]
         lane = self.base / "xdg/lane/lane-p"
-        auto = self.run_tool("wait", "lane-p", "--until-file", str(self.result_file("RESULT: done\n")), "--close-on-done")
+        self.name_result("lane-p", self.result_file("RESULT: done\n"))
+        auto = self.run_tool("wait", "lane-p", "--close-on-done")
         self.assertEqual(auto.returncode, 0, auto.stdout + auto.stderr)
         self.assertIn("--close-on-done: lane-p: pane w1:p2 closed and released", auto.stdout)
         self.assertFalse(os.path.lexists(lane))
@@ -339,13 +340,15 @@ class LifecycleCloseTests(LifecycleTestCase):
     def test_close_on_done_closes_only_after_result_done(self) -> None:
         self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd))
         blocked = self.result_file("RESULT: BLOCKED which database?\n")
-        kept = self.run_tool("wait", "lane-b", "--until-file", str(blocked), "--close-on-done")
+        self.name_result("lane-b", blocked)
+        kept = self.run_tool("wait", "lane-b", "--close-on-done")
         self.assertIn("--close-on-done: left open", kept.stdout)
         self.assertIn("lane-b", [p["label"] for p in self.panes()])
         self.assertEqual(self.run_tool("result", "lane-b").returncode, 0)  # reading acknowledges it
         done = self.result_file("findings\n**RESULT: done**\n")
         # Claude Code (CLAUDE_CODE_SESSION_ID) waits in the foreground without --foreground.
-        closed = self.run_tool("wait", "lane-b", "--until-file", str(done), "--close-on-done")
+        self.name_result("lane-b", done)
+        closed = self.run_tool("wait", "lane-b", "--close-on-done")
         self.assertIn("The lane is idle.", closed.stdout)
         self.assertIn("--close-on-done: lane-b: pane w1:p2 closed and released", closed.stdout)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
@@ -354,7 +357,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         # #159: an unknown state is not idle; --close-on-done waits for idle, done or blocked, else reports it.
         self.run_tool("start", "lane-u", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="unknown")
         done = self.result_file("findings\nRESULT: done\n")
-        kept = self.run_tool("wait", "lane-u", "--until-file", str(done), "--close-on-done")
+        self.name_result("lane-u", done)
+        kept = self.run_tool("wait", "lane-u", "--close-on-done")
         self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
         self.assertIn("--close-on-done: left open: its state stayed unknown", kept.stdout)
         self.assertIn("lane close lane-u --wait, or --force", kept.stdout)
@@ -362,7 +366,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("pane close"), [])
         self.assertEqual(self.run_tool("result", "lane-u").returncode, 0)  # reading acknowledges it
         again = self.result_file("more findings\nRESULT: done\n")
-        closed = self.run_tool("wait", "lane-u", "--until-file", str(again), "--close-on-done",
+        self.name_result("lane-u", again)
+        closed = self.run_tool("wait", "lane-u", "--close-on-done",
                                FAKE_UNKNOWN_SETTLES="idle")
         self.assertIn("The lane is idle.", closed.stdout)
         self.assertIn("--close-on-done: lane-u: pane w1:p2 closed and released", closed.stdout)
@@ -371,7 +376,8 @@ class LifecycleCloseTests(LifecycleTestCase):
     def test_close_on_done_delivers_outcome_but_does_not_close_a_replacement_during_wait(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
         path = self.cwd / "result.md"
-        result = self.run_tool("wait", "lane-r", "--timeout-min", "0.1", "--until-file", str(path), "--close-on-done",
+        self.name_result("lane-r", path)
+        result = self.run_tool("wait", "lane-r", "--timeout-min", "0.1", "--close-on-done",
                                FAKE_RECORD_HOOK="file-wait:replace", FAKE_RESULT_PATH=str(path))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ends with 'RESULT: done'", result.stdout)
@@ -380,7 +386,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("pane close"), [])
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-r")],
-                         ["start", "arm"])  # its wait armed; no close row: the replacement is not closed
+                         ["start", "arm", "deliver"])  # its wait armed and delivered; no close row: the replacement
+        # is not closed
 
     def test_another_live_coordinators_lane_is_driven_and_closed_and_status_shows_its_coordinator(self) -> None:
         """#159: the pane that started a lane (its record's `coordinator`) is shown, never a refusal: another pane
@@ -408,7 +415,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         archived = self.base / "xdg/lane/.archive" / next(name for name in self.archives() if name.startswith("lane-o-"))
         self.assertIn("closed pane w1:p3", (archived / ".meta/log").read_text())
         self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd), CLAUDE_CODE_SESSION_ID="other-session")
-        auto = self.run_tool("wait", "lane-p", "--until-file", str(self.result_file("RESULT: done\n")), "--close-on-done")
+        self.name_result("lane-p", self.result_file("RESULT: done\n"))
+        auto = self.run_tool("wait", "lane-p", "--close-on-done")
         self.assertIn("ends with 'RESULT: done'", auto.stdout)
         self.assertIn("--close-on-done: lane-p: pane ", auto.stdout)
         self.assertIn("closed and released", auto.stdout)
@@ -418,12 +426,11 @@ class LifecycleCloseTests(LifecycleTestCase):
     def test_an_orphaned_lane_is_marked_and_closes_freely(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
         result = self.result_file("RESULT: done\n")
-        self.run_tool("wait", "lane-r", "--until-file", str(result))
+        self.name_result("lane-r", result)  # its result, which no wait gave yet
         record = self.record("lane-r")
         record["coordinator"] = "w1:p77"  # a coordinator pane that went away
         (self.base / "xdg/lane/lane-r/.meta").mkdir(parents=True, exist_ok=True)
         (self.base / "xdg/lane/lane-r/.meta/lane.json").write_text(json.dumps(record))
-        os.utime(result, (time.time() + 5, time.time() + 5))
         (self.base / "xdg/lane/lane-r.sent").write_text(json.dumps({"time": time.time() - 60}))
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertTrue(row["orphaned"])

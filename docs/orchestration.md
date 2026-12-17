@@ -92,8 +92,9 @@ and the cross-vendor review, quota and failure rules in [orchestration-routing.m
   its lifecycle state, kept running across turns: no turn ends with a working lane and no armed wait. Complete reads,
   not duplicate writers or a second watch or poll loop on the same thing. **Never background a lane command with
   `&`**: such a wait wakes nobody, and `send` and `wait` refuse it.
-- Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>`; a wait
-  with `--until-file` ends at that line, at `blocked` or at its timeout, never at idle. A lane hands a mid-task
+- Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>` (`send
+  --new-result` or `--brief` names it; the lane's assignment record keeps it); a wait on the lane ends at that line,
+  at `blocked` or at its timeout, never at idle. A lane hands a mid-task
   decision over with `lane checkpoint "<text>"`, which wakes the armed wait (exit 4) while the lane keeps
   working. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
   `alert` (something broke or is at risk); every kind wakes the wait at once.

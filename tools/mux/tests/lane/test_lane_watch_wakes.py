@@ -381,7 +381,8 @@ class RexWatchWakeTests(LaneRexTestCase):
             # Held on a gate the test never opens: a timed `work:60` result landed mid-test on a loaded machine
             # and was told by an earlier watch, so the next watch was refused as "not acknowledged".
             held = f"hold:{self.tmp / f'{name}.working'}:{self.tmp / f'{name}.gate'}:{path}:RESULT: done"
-            sent = self.lane("send", name, held, "--until-file", str(path), "--no-wait")
+            self.name_result(name, path)
+            sent = self.lane("send", name, held, "--no-wait")
             self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
 
         # 1) a summary checkpoint wakes at once (a watch held it before #234 B5), then a question checkpoint.
@@ -415,8 +416,9 @@ class RexWatchWakeTests(LaneRexTestCase):
 
         # 3) blocked dialog wakes at once.
         self.start("lane-blk")
+        self.name_result("lane-blk", self.tmp / "blk.md")
         self.assertEqual(
-            self.lane("send", "lane-blk", "block:Allow rm -rf build?", "--until-file", str(self.tmp / "blk.md"), "--no-wait").returncode,
+            self.lane("send", "lane-blk", "block:Allow rm -rf build?", "--no-wait").returncode,
             0,
         )
         t_b = time.monotonic()
@@ -428,8 +430,9 @@ class RexWatchWakeTests(LaneRexTestCase):
         # 4) result wakes at once.
         self.start("lane-res")
         r_res = self.tmp / "res.md"
+        self.name_result("lane-res", r_res)
         self.assertEqual(
-            self.lane("send", "lane-res", f"work:0.2:{r_res}:RESULT: done", "--until-file", str(r_res), "--no-wait").returncode,
+            self.lane("send", "lane-res", f"work:0.2:{r_res}:RESULT: done", "--no-wait").returncode,
             0,
         )
         t_r = time.monotonic()
@@ -440,8 +443,9 @@ class RexWatchWakeTests(LaneRexTestCase):
 
         # 5) failed lane (Pi structured harness error) wakes at once.
         self.start("lane-fail", kind="pi", model="openai-codex/gpt-6.1-sol")
+        self.name_result("lane-fail", self.tmp / "fail.md")
         self.assertEqual(
-            self.lane("send", "lane-fail", "error:insufficient balance", "--until-file", str(self.tmp / "fail.md"), "--no-wait").returncode,
+            self.lane("send", "lane-fail", "error:insufficient balance", "--no-wait").returncode,
             0,
         )
         t_f = time.monotonic()
@@ -453,8 +457,9 @@ class RexWatchWakeTests(LaneRexTestCase):
 
         # 6) gone lane (harness exited) wakes at once.
         self.start("lane-gone")
+        self.name_result("lane-gone", self.tmp / "gone.md")
         self.assertEqual(
-            self.lane("send", "lane-gone", "exit", "--until-file", str(self.tmp / "gone.md"), "--no-wait").returncode,
+            self.lane("send", "lane-gone", "exit", "--no-wait").returncode,
             0,
         )
         t_g = time.monotonic()

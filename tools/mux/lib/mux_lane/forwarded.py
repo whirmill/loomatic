@@ -205,23 +205,28 @@ def identity(lane: str) -> dict | None:
     return {key: record[key] for key in keys if key in record}
 
 
-def collect(lanes: list[str]) -> dict:
-    """The trailer's records: the named lanes' start records (identity), the result path each one's assignment record
-    names now (a send there that named none takes it: sending.py) and the quota markers the command set."""
+def collect(lanes: list[str], sent: object = None) -> dict:
+    """The trailer's records: the named lanes' start records (identity), the assignment each one's record holds now
+    (its send_id: after a send, the caller keeps the cursors of that assignment, sending.py) and the quota markers the
+    command set. A record read without asking the provider needs the pane identity the start recorded; without it, the
+    assignment a send here wrote (`sent`: {lane: send_id}, sending.py's) is the one it holds."""
     from .delivery import assignments, view  # delivery imports this module
 
-    paths = {}
+    sends = {}
     for lane in lanes:
         with contextlib.suppress(OSError, ValueError):
-            if (named := view(lane, assignments.DEFAULT_CALLER, ask=False).result_path()) is not None:
-                paths[lane] = str(named)
+            send_id = view(lane, assignments.DEFAULT_CALLER, ask=False).send_id
+            if send_id is None and isinstance(sent, dict) and isinstance(sent.get(lane), str) and sent[lane]:
+                send_id = sent[lane]
+            if send_id is not None:
+                sends[lane] = send_id
     quota = []
     directory = (ctx.OVERLAY or Path("/nonexistent")) / ".quota"
     with contextlib.suppress(OSError):
         for path in sorted(directory.glob("*.json")):
             if isinstance(marker := read_json(path), dict):
                 quota.append(marker)
-    return {"records": {lane: identity(lane) for lane in lanes}, "result_paths": paths, "quota": quota}
+    return {"records": {lane: identity(lane) for lane in lanes}, "send_ids": sends, "quota": quota}
 
 
 def named_lanes(envelope: Envelope) -> list[str]:
@@ -290,7 +295,7 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
             code = run(argv)
         finally:
             trailer({"interface": FORWARD_INTERFACE, "code": code, **ctx.FORWARD_RESULT,
-                     **collect(lanes)})
+                     **collect(lanes, ctx.FORWARD_RESULT.get("send_ids"))})
         return code
     finally:
         ctx.OVERLAY = None

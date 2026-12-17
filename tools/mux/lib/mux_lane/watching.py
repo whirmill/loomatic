@@ -32,7 +32,7 @@ from .processes import (
     NOTIFIED, QUEUED, async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
 )
 from .results import result_step
-from .state import arm_live, digest, lane_record, log, notify, recorded_result_file, state_path, write_json
+from .state import arm_live, digest, lane_record, log, notify, state_path, write_json
 from .texts import DIALOG_RULE
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
@@ -46,13 +46,14 @@ def watch_name() -> str:
 
 def watch_spec(lane: str, view: delivery.View | None = None) -> dict:
     """What a watch judges a lane by: its assignment record as this caller sees it (`view`: its current result path,
-    the send's time and the caller's cursor), else its start record (no send)."""
+    the send's time and the caller's cursor); no record: no send, no result file."""
     marker = view.marker() if view is not None else {"time": 0.0}
     spec = marker.get("checkpoints") if isinstance(marker.get("checkpoints"), dict) else None
-    file = (view.result_path() if view is not None else None) or recorded_result_file(lane)
+    file = view.result_path() if view is not None else None
     delivered = marker.get("delivered") if isinstance(marker.get("delivered"), dict) else None
     return {"lane": lane, "file": str(file) if file else None,
-            "marker": {**{key: marker.get(key) for key in ("time", "file", "sha256", "assigned") if key in marker},
+            "marker": {**{key: marker.get(key) for key in ("time", "assigned", "answered", "at_send")
+                          if key in marker},
                        **({"delivered": delivered} if delivered else {}),
                        "reported": sorted(reported_of(marker))},
             "result_unsettled": result_unsettled_of(marker),

@@ -429,8 +429,9 @@ def use_record(record: dict) -> None:
     ctx.BACKEND = (record.get("backend") or "herdr") if record else None  # its multiplexer (backend.py)
 
 
-def rearm_command(lane: str, until_file: Path | None) -> str:
-    return f"{ctx.TOOL} wait {lane}" + (f" --until-file {until_file}" if until_file else "")
+def rearm_command(lane: str) -> str:
+    """The command that re-arms a wait on the lane: it waits on the lane's current assignment (its result file)."""
+    return f"{ctx.TOOL} wait {lane}"
 
 
 def last_line(path: Path) -> str:
@@ -456,27 +457,3 @@ def put_local(lane: str, name: str, data: bytes) -> tuple[Path, bool]:
     replace_file(target, data)
     return target, replaced
 
-
-def recorded_result_file(lane: str) -> Path | None:
-    """The result file the lane's last --until-file named, from its start record."""
-    with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-        named = json.loads(state_path(lane, ".lane").read_text()).get("result_file")
-        return Path(named) if named else None
-    return None
-
-
-def known_result_file(lane: str, marker: dict) -> Path | None:
-    """The lane's result file as recorded here: its start record's, else the one its delivery or its send named
-    (a bare agent, such as Pi's lane_wait without `start`, has no start record)."""
-    if recorded := recorded_result_file(lane):
-        return recorded
-    delivered = marker.get("delivered") if isinstance(marker.get("delivered"), dict) else {}
-    named = next((value for value in (delivered.get("file"), marker.get("file")) if isinstance(value, str) and value),
-                 None)
-    return Path(named) if named else None
-
-
-def remember_result_file(lane: str, path: Path) -> None:
-    """Note the lane's result file in its start record, for `status` (best-effort: never blocks on busy lock)."""
-    with contextlib.suppress(OSError):
-        update_record(state_path(lane, ".lane"), lambda data: data.update(result_file=str(path)), best_effort=True)

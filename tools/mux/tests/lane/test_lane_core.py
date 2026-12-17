@@ -223,20 +223,32 @@ class LaneTests(unittest.TestCase):
         path = self.record_path(target)
         return json.loads(path.read_text()) if path is not None else {}
 
+    def new_task(self, lane: str, text: str = "task", **env: str) -> Path:
+        """`send <lane> <text> --new-result --no-wait`: the result file the lane's assignment record names now, which a
+        wait waits on (#234 B9: no command names a path). The calls log starts afresh after it."""
+        sent = self.run_tool("send", lane, text, "--no-wait", "--new-result", **env)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.calls.unlink(missing_ok=True)
+        return Path(self.record(lane)["result_path"])
+
     def wait_pids(self) -> list[Path]:
         """Every caller's armed-wait marker in the state directory (assignments.wait_marker)."""
         return sorted((self.state / "lane").glob("**/wait-*.pid"))
 
     def test_a_confirmed_submission_lets_a_rearmed_wait_skip_the_pre_wait(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
-        sent = self.run_tool("send", "lane-c", "x", "--no-wait")
-        self.assertEqual(sent.returncode, 0, sent.stderr)
+        # The send's own wait after a confirmed submission (plain contact: no result file): the settled wait at once.
+        self.run_tool("send", "lane-c", "x", "--foreground", "--timeout-min", "1")
+        self.assertEqual(self.lines(), [*identity_calls("lane-c"),
+                                        "herdr agent prompt lane-c x --wait --until working --until blocked "
+                                        "--timeout 60000", "herdr agent wait lane-c --until idle --until done "
+                                        "--until blocked --until unknown --timeout 60000",
+                                        "herdr agent read lane-c --source recent-unwrapped"])
+        result_file = self.new_task("lane-c", "x")
         self.assertEqual(self.record("lane-c")["submitted"], "working")
-        self.calls.unlink()
         began = time.monotonic()
         # The lane is idle (agent get) and never resumes (a pre-wait for work would time out): a re-armed wait
         # that still ran the pre-wait would show it in the calls below.
-        waited = self.run_tool("wait", "lane-c", "--foreground", "--until-file", str(result_file),
+        waited = self.run_tool("wait", "lane-c", "--foreground",
                                "--timeout-min", "1", FAKE_STATUS="idle", FAKE_RESUME="timeout", FAKE_WAIT="idle",
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("ends with 'RESULT: done'. The lane is idle.", waited.stdout, waited.stdout + waited.stderr)
@@ -248,14 +260,6 @@ class LaneTests(unittest.TestCase):
                                             "herdr pane process-info --pane w1:p1",
                                             "herdr agent wait lane-c --until blocked --timeout 5000"], self.lines())
         self.assertLess(time.monotonic() - began, 5)
-        # The send's own wait after a confirmed submission: the settled wait at once.
-        self.calls.unlink()
-        self.run_tool("send", "lane-c", "x", "--foreground", "--timeout-min", "1")
-        self.assertEqual(self.lines(), [*identity_calls("lane-c"),
-                                        "herdr agent prompt lane-c x --wait --until working --until blocked "
-                                        "--timeout 60000", "herdr agent wait lane-c --until idle --until done "
-                                        "--until blocked --until unknown --timeout 60000",
-                                        "herdr agent read lane-c --source recent-unwrapped"])
 
     def test_an_unconfirmed_legacy_or_dialog_submission_keeps_the_pre_wait(self) -> None:
         resume = "herdr agent wait lane-u --until working --timeout 20000"
@@ -283,15 +287,12 @@ class LaneTests(unittest.TestCase):
                 self.assertEqual(self.lines()[:3], [*identity_calls("lane-u"), resume])
 
     def test_send_no_wait_then_an_immediate_wait_gives_no_false_settle(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
-        sent = self.run_tool("send", "lane-n", "x", "--no-wait", "--until-file", str(result_file))
-        self.assertEqual(sent.returncode, 0, sent.stderr)
+        result_file = self.new_task("lane-n", "x")
         self.assertEqual(self.record("lane-n")["submitted"], "working")
         # The wait skips the pre-wait and finds the lane idle at each look (FAKE_STATUS) before its result:
         # idle is no end (no settle, no quiet: the grace is minutes), only the result written on the second
         # poll ends it.
-        self.calls.unlink()
-        waited = self.run_tool("wait", "lane-n", "--foreground", "--until-file", str(result_file), "--timeout-min", "1",
+        waited = self.run_tool("wait", "lane-n", "--foreground", "--timeout-min", "1",
                                FAKE_STATUS="idle", FAKE_RESUME="timeout", FAKE_WAIT="idle",
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("ends with 'RESULT: done'. The lane is idle.", waited.stdout, waited.stdout + waited.stderr)
@@ -303,18 +304,14 @@ class LaneTests(unittest.TestCase):
 
     def test_a_send_writes_its_assignment_record_and_a_usage_row(self) -> None:
         """Re-pinned from the delivery record (`.sent`) and event log (#234 B5): a send keeps its assignment record
-        (the result path, the file's content then, what the submission showed) and one usage-log row (no body); a send
-        that never went in is a `failed` row and leaves the record's send as it was."""
-        result_file = Path(self.tmp.name) / "result.md"
-        result_file.write_text("old\nRESULT: done\n")
-        sent = self.run_tool("send", "lane-s", "the prompt text", "--no-wait", "--until-file", str(result_file),
-                             HERDR_PANE_ID="w1:p7")
+        (the result path, what the submission showed; no file content since #234 B9) and one usage-log row (no body); a
+        send that never went in is a `failed` row and leaves the record's send as it was."""
+        sent = self.run_tool("send", "lane-s", "the prompt text", "--no-wait", "--new-result", HERDR_PANE_ID="w1:p7")
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        self.assertIn("already ends with 'RESULT: done' from before this send", sent.stdout)
         record = self.record("lane-s")
-        self.assertEqual((record["submitted"], record["result_path"]), ("working", str(result_file)))
-        self.assertEqual(record.get("prior_result"), {"file": str(result_file),
-                                                  "sha256": hashlib.sha256(result_file.read_bytes()).hexdigest()})
+        self.assertEqual(record["submitted"], "working")
+        self.assertEqual(Path(record["result_path"]).parent, self.state / "lane" / "lane-s")
+        self.assertNotIn("prior_result", record)
         self.assertFalse((self.state / "lane/lane-s.sent").exists())
         self.assertFalse((self.state / "lane/lane-s.events").exists())
         [row] = usage_rows(self.state / "lane", "lane-s")
@@ -369,36 +366,42 @@ class LaneTests(unittest.TestCase):
         self.assertIn("settled on a harness error: '■ stream error: unexpected status 401 Unauthorized'", out.stdout)
         self.assertIn("herdr agent read lane-e --source recent-unwrapped", self.lines())
 
-    def test_until_file_ignores_idle_and_ends_at_the_final_result_line(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
+    def test_a_result_file_wait_ignores_idle_and_ends_at_the_final_result_line(self) -> None:
+        """Re-pinned from --until-file (#234 B9): the wait on the result file a --new-result send allocated. Bounded
+        (0.25 min) below the subprocess timeout, so a wait that never sees the line fails by assertion."""
+        result_file = self.new_task("lane-u", FAKE_SUBMIT="stalled")  # unconfirmed: the wait's pre-wait runs
         result_file.write_text("RESULT: an earlier draft\nstill working\n")
-        result = self.run_tool("wait", "lane-u", "--foreground", "--until-file", str(result_file),
+        result = self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "0.25",
                                FAKE_RESULT_FILE=str(result_file),
                                FAKE_RESULT_TEXT="```\nfindings\n**RESULT: done**, see above\n```\n")
         self.assertIn(f"{result_file} ends with '**RESULT: done**, see above'. The lane is done.", result.stdout)
         self.assertEqual(self.lines().count("herdr agent wait lane-u --until blocked --timeout 5000"), 2)
-        self.assertNotIn("herdr agent wait lane-u --until idle --until done --until blocked --until unknown --timeout 3600000", self.lines())
+        for bound in (3600000, 15000):  # never a plain state wait (the default bound's, or this wait's)
+            self.assertNotIn("herdr agent wait lane-u --until idle --until done --until blocked --until unknown "
+                             f"--timeout {bound}", self.lines())
         # The line alone does not end the wait: the lane gets to finish its turn first.
         self.assertEqual(self.lines()[-1], "herdr agent wait lane-u --until idle --until done --until blocked --until unknown --timeout 300000")
-        self.assertIn(f"until_file={result_file}", self.log("lane-u"))
+        self.assertIn(f"result={result_file}", self.log("lane-u"))
 
     def test_an_answered_result_does_not_end_the_wait_after_the_next_send(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
+        """The answer to a RESULT: BLOCKED a wait gave this caller is an addendum (the same assignment and result file):
+        its wait does not end on the line it answered, only on the lane's rewrite (#234 B9: the caller's cursor, no
+        file time)."""
+        result_file = self.new_task("lane-x")
         result_file.write_text("RESULT: BLOCKED need the database name\n")
-        os.utime(result_file, (time.time() - 60, time.time() - 60))
-        result = self.run_tool("send", "lane-x", "use db main", "--foreground", "--until-file", str(result_file),
+        told = self.run_tool("wait", "lane-x", "--foreground", "--timeout-min", "0.5")
+        self.assertIn("ends with 'RESULT: BLOCKED need the database name'", told.stdout, told.stdout + told.stderr)
+        self.calls.unlink()
+        result = self.run_tool("send", "lane-x", "use db main", "--foreground",
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("ends with 'RESULT: done'", result.stdout)
         self.assertEqual(self.lines()[:2], identity_calls("lane-x"))  # a bare agent: its record's key, each send
         self.assertTrue(self.lines()[2].startswith("herdr agent prompt lane-x use db main"))
 
     def test_a_complete_result_file_only_waits_for_the_turn_to_end(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
-        sent = self.run_tool("send", "lane-z", "go", "--no-wait", "--until-file", str(result_file))
-        self.assertEqual(sent.returncode, 0, sent.stderr)
+        result_file = self.new_task("lane-z", "go")
         result_file.write_text("RESULT: done\n")
-        self.calls.unlink()
-        result = self.run_tool("wait", "lane-z", "--foreground", "--until-file", str(result_file))
+        result = self.run_tool("wait", "lane-z", "--foreground")
         self.assertIn("ends with 'RESULT: done'. The lane is done.", result.stdout)
         # Marked as delivered (the assignment record's `delivered`, #234 B5: was `.seen`), so laneguard never calls
         # it unread after this wait is gone.
@@ -407,38 +410,46 @@ class LaneTests(unittest.TestCase):
                                         "--until blocked --until unknown --timeout 300000"])
 
     def test_a_lane_still_working_after_its_result_line_is_reported_with_close_wait(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
+        result_file = self.new_task("lane-z")
         result_file.write_text("RESULT: done\n")
-        result = self.run_tool("wait", "lane-z", "--foreground", "--until-file", str(result_file), FAKE_WAIT="timeout")
+        result = self.run_tool("wait", "lane-z", "--foreground", FAKE_WAIT="timeout")
         self.assertIn("ends with 'RESULT: done'. The lane is still working 5 min later", result.stdout)
         self.assertIn("lane close lane-z --wait", result.stdout)
 
     def test_a_reused_lane_ignores_the_previous_result_even_when_touched(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
+        """A reused lane's new task (--new-result) waits on a new result file: the previous task's, even rewritten,
+        is never this task's result (#234 B9: by the assignment record, not the file's time or content)."""
+        result_file = self.new_task("lane-t", "task 1")
         result_file.write_text("RESULT: done\n")
-        os.utime(result_file, (time.time() - 60, time.time() - 60))
         # The lane rewrites the old content unchanged: still the previous task's result.
-        result = self.run_tool("send", "lane-t", "task 2", "--foreground", "--timeout-min", "0.05",
-                               "--until-file", str(result_file),
+        result = self.run_tool("send", "lane-t", "task 2", "--foreground", "--timeout-min", "0.05", "--new-result",
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("the 0.05-minute wait timed out", result.stdout)
-        self.assertEqual(self.record("lane-t")["prior_result"]["file"], str(result_file))
+        self.assertNotEqual(self.record("lane-t")["result_path"], str(result_file))
 
-    def test_until_file_ends_at_blocked_a_failure_or_the_timeout(self) -> None:
-        missing = str(Path(self.tmp.name) / "missing.md")
-        blocked = self.run_tool("wait", "lane-v", "--foreground", "--until-file", missing, FAKE_BLOCKED="blocked")
+    def test_a_result_file_wait_ends_at_blocked_a_failure_or_the_timeout(self) -> None:
+        """Re-pinned from --until-file (#234 B9): the wait on the result file a --new-result send allocated."""
+        missing = self.new_task("lane-v")
+        blocked = self.run_tool("wait", "lane-v", "--foreground", FAKE_BLOCKED="blocked")
         self.assertIn("settled: blocked", blocked.stdout)
         self.assertIn("goes to the user with your question tool", blocked.stdout)
-        gone = self.run_tool("wait", "lane-v", "--foreground", "--until-file", missing, FAKE_BLOCKED="missing")
+        gone = self.run_tool("wait", "lane-v", "--foreground", FAKE_BLOCKED="missing")
         self.assertIn(f"its pane exited or was closed before {missing} ended with a RESULT: line", gone.stdout)
-        late = self.run_tool("wait", "lane-w", "--foreground", "--timeout-min", "0.02", "--until-file", missing)
+        self.new_task("lane-w")
+        late = self.run_tool("wait", "lane-w", "--foreground", "--timeout-min", "0.02")
         self.assertIn("the 0.02-minute wait timed out", late.stdout)
-        self.assertIn(f"re-arm with lane wait lane-w --until-file {missing}", late.stdout)
+        self.assertIn("re-arm with lane wait lane-w or report", late.stdout)
 
-    def test_until_file_needs_an_absolute_path(self) -> None:
-        result = self.run_tool("wait", "lane-y", "--foreground", "--until-file", "scratch/result.md")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("absolute path", result.stderr)
+    def test_until_file_is_an_unknown_option_on_send_and_wait(self) -> None:
+        """#234 B9: no command names a result path (the assignment record keeps it): --until-file is refused as an
+        unknown option on send and on wait (exit 2), before any multiplexer call."""
+        path = str(Path(self.tmp.name) / "result.md")
+        for argv in (("send", "lane-y", "go", "--until-file", path, "--no-wait"),
+                     ("wait", "lane-y", "--until-file", path, "--foreground", "--timeout-min", "0.01")):
+            with self.subTest(argv=argv):
+                result = self.run_tool(*argv)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("unrecognized arguments: --until-file", result.stderr)
         self.assertEqual(self.lines(), [])
 
     def test_missing_binaries_are_logged_not_lost(self) -> None:
@@ -494,22 +505,28 @@ class LaneTests(unittest.TestCase):
         real = Path(self.tmp.name) / "bin/herdr-real"
         herdr = Path(self.tmp.name) / "bin/herdr"
         herdr.rename(real)
+        # The look's `agent get` (the second: the first is the record key's), stopped once the replacement marker
+        # (FAKE_GET_STOP, beside the wait's own marker) names this wait.
         herdr.write_text('#!/bin/sh\nif [ "$1 $2" = "agent get" ] && [ -n "$FAKE_GET_STOP" ]; then\n'
-                         '  printf \'{"pid": %s, "by": "lane wait"}\' "$PPID" '
-                         '> "$XDG_STATE_HOME/lane/$3/.meta/pid.replaced"; kill -TERM $$\nfi\n'
+                         '  n=$(($(cat "$FAKE_GET_STOP.count" 2>/dev/null || echo 0) + 1)); '
+                         'echo $n > "$FAKE_GET_STOP.count"\n'
+                         '  if [ $n -ge 2 ]; then printf \'{"pid": %s, "by": "lane wait"}\' "$PPID" '
+                         '> "$FAKE_GET_STOP"; kill -TERM $$; fi\nfi\n'
                          'if [ -n "$FAKE_STDIN_PROBE" ]; then cat >> "$FAKE_STDIN_PROBE"; fi\n'
                          f'exec "{real}" "$@"\n')
         herdr.chmod(0o755)
-        missing = str(Path(self.tmp.name) / "missing.md")
-        result = self.run_tool("wait", "lane-g", "--foreground", "--until-file", missing, FAKE_GET_STOP="1",
-                               FAKE_SHELL_PID="")  # no pane identity: the flat marker the fake writes
+        self.new_task("lane-g")  # its result file: a polled wait looks at the lane (#234 B9: no --until-file)
+        record = self.record_path("lane-g")
+        assert record is not None
+        result = self.run_tool("wait", "lane-g", "--foreground",
+                               FAKE_GET_STOP=str(record.with_name("wait-w9:p9.replaced")))
         self.assertEqual(result.returncode, 5, result.stdout + result.stderr)  # REPLACED_EXIT
         self.assertIn("replaced by a newer `lane wait`", result.stdout)
         self.assertIn("stopped by SIGTERM", self.log("lane-g"))
         # Every herdr call runs with no stdin: over SSH a remote op's stdin is its coordinator's session.
         probe = Path(self.tmp.name) / "stdin-probe"
-        subprocess.run([sys.executable, str(TOOL), "wait", "lane-p", "--foreground", "--timeout-min", "0.01",
-                        "--until-file", missing], env={**self.env, "FAKE_STDIN_PROBE": str(probe)},
+        subprocess.run([sys.executable, str(TOOL), "wait", "lane-p", "--foreground", "--timeout-min", "0.01"],
+                       env={**self.env, "FAKE_STDIN_PROBE": str(probe)},
                        input="the coordinator's stdin\n", capture_output=True, text=True, timeout=30)
         self.assertTrue(probe.exists())
         self.assertEqual(probe.read_text(), "")
@@ -584,17 +601,19 @@ class LaneTests(unittest.TestCase):
             sleeper.wait()
 
     def test_a_send_replaces_a_wait_and_keeps_its_result_file(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
-        first = subprocess.Popen([sys.executable, str(TOOL), "wait", "lane-q", "--foreground",
-                                  "--until-file", str(result_file)], env=self.env, stdout=subprocess.PIPE, text=True)
+        """A send (an addendum) replaces the caller's armed wait and waits on the same result file: the assignment's
+        (#234 B9: no longer the replaced wait's --until-file)."""
+        result_file = self.new_task("lane-q")
+        first = subprocess.Popen([sys.executable, str(TOOL), "wait", "lane-q", "--foreground"], env=self.env,
+                                 stdout=subprocess.PIPE, text=True)
         self.wait_for(lambda: "--until blocked" in "\n".join(self.lines()))
         second = self.run_tool("send", "lane-q", "also fix the docs", "--foreground",
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         out, _ = first.communicate(timeout=10)
-        self.assertIn(f"replaced by a newer `lane send --until-file {result_file}`, which carries on", out)
+        self.assertIn("replaced by a newer `lane send`, which carries on", out)
         self.assertIn("not an event, ignore it", out)
         self.assertEqual(first.returncode, 5)  # REPLACED_EXIT
-        self.assertIn(f"ends with 'RESULT: done'. The lane is done. Kept --until-file {result_file}", second.stdout)
+        self.assertIn(f"{result_file} ends with 'RESULT: done'. The lane is done.", second.stdout)
 
     def test_claude_code_waits_in_the_foreground_without_flags(self) -> None:
         result = self.run_tool("wait", "lane-l", CLAUDE_CODE_SESSION_ID="session")
@@ -633,7 +652,7 @@ class LaneTests(unittest.TestCase):
     def test_close_on_done_needs_a_result_file(self) -> None:
         result = self.run_tool("wait", "lane-o", "--foreground", "--close-on-done")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("--close-on-done needs --until-file", result.stderr)
+        self.assertIn("--close-on-done needs a result file", result.stderr)
 
     def test_failed_wake_falls_back_to_a_herdr_notification(self) -> None:
         self.run_tool("wait", "lane-c", "--thread", "t", "--no-detach", FAKE_CODEX_EXIT="1")
@@ -688,31 +707,30 @@ class LaneTests(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def test_a_checkpoint_ends_the_wait_without_settling_and_counts_once(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
         self.checkpoint("lane-k", "from an earlier assignment")  # before the send: never counted
-        wait = self.background("send", "lane-k", "go", "--foreground", "--timeout-min", "0.5",
-                               "--until-file", str(result_file))
+        wait = self.background("send", "lane-k", "go", "--foreground", "--timeout-min", "0.5", "--new-result")
         self.wait_for(lambda: self.armed("lane-k"))
+        result_file = Path(self.record("lane-k")["result_path"])
         self.checkpoint("lane-k", "night lanes may be\nreleased")
         out, err = wait.communicate(timeout=30)
         self.assertEqual(wait.returncode, 4, err)
         self.assertIn("Herdr lane lane-k: CHECKPOINT night lanes may be released (still working); "
-                      f"re-arm: lane wait lane-k --until-file {result_file}.", out)
+                      "re-arm: lane wait lane-k.", out)
         self.assertNotIn("earlier assignment", out)
         self.assertIn("CHECKPOINT night lanes", self.log("lane-k"))
         # Re-armed, the same checkpoint does not end the wait again; the next one does.
-        again = self.run_tool("wait", "lane-k", "--foreground", "--timeout-min", "0.02", "--until-file", str(result_file))
+        again = self.run_tool("wait", "lane-k", "--foreground", "--timeout-min", "0.02")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("the 0.02-minute wait timed out", again.stdout)
         self.checkpoint("lane-k", "second decision")
         self.checkpoint("lane-k", "third decision")
-        both = self.run_tool("wait", "lane-k", "--foreground", "--timeout-min", "0.5", "--until-file", str(result_file))
+        both = self.run_tool("wait", "lane-k", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(both.returncode, 4, both.stderr)
         self.assertIn("CHECKPOINT second decision | third decision (still working)", both.stdout)
         # A final RESULT: line still wins over a checkpoint, and the outcome lists the ones it overtook.
         self.checkpoint("lane-k", "fourth")
         result_file.write_text("RESULT: done\n")
-        done = self.run_tool("wait", "lane-k", "--foreground", "--timeout-min", "0.5", "--until-file", str(result_file))
+        done = self.run_tool("wait", "lane-k", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ends with 'RESULT: done'", done.stdout)
         self.assertIn("Checkpoints since the send: fourth.", done.stdout)
@@ -733,18 +751,15 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(len([row for row in usage_rows(self.state / "lane") if row["ev"] == "arm"]), 4)
 
     def test_a_checkpoint_wakes_codex_with_the_outcome(self) -> None:
-        result_file = Path(self.tmp.name) / "result.md"
         self.run_tool("send", "lane-x", "go", "--thread", "t", "--no-detach", "--timeout-min", "0.02",
-                      "--until-file", str(result_file))  # the send marker and baseline
+                      "--new-result")  # the send's record and baseline
         self.checkpoint("lane-x", "pick a db")
-        result = self.run_tool("wait", "lane-x", "--thread", "t", "--no-detach", "--timeout-min", "0.5",
-                               "--until-file", str(result_file))
+        result = self.run_tool("wait", "lane-x", "--thread", "t", "--no-detach", "--timeout-min", "0.5")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.lines()[-1].startswith("codex queue --thread t --message Herdr lane lane-x: CHECKPOINT "
                                                     "pick a db (still working)"), self.lines()[-1])
         self.checkpoint("lane-x", "and a port")
-        self.run_tool("wait", "lane-x", "--thread", "t", "--no-detach", "--timeout-min", "0.5",
-                      "--until-file", str(result_file), FAKE_CODEX_EXIT="1")
+        self.run_tool("wait", "lane-x", "--thread", "t", "--no-detach", "--timeout-min", "0.5", FAKE_CODEX_EXIT="1")
         self.assertTrue(self.lines()[-1].startswith("herdr notification show Lane lane-x: checkpoint --body Herdr lane "
                                                     "lane-x: CHECKPOINT and a port"), self.lines()[-1])
 
@@ -888,6 +903,16 @@ effort = "high"
     def result_file(self, text: str) -> Path:
         path = self.cwd / "result.md"
         path.write_text(text)
+        return path
+
+    def name_result(self, name: str, path: Path) -> Path:
+        """Lane `name`'s assignment record naming `path` as its result file, as a `send --new-result` or `--brief`
+        before leaves it (#234 B9: no command names a path): a new assignment, every caller's cursor dropped; the
+        lane's next plain send keeps it. `path`."""
+        lanes = self.base / "xdg" / "lane"
+        for cursor in (lanes / name / ".meta").glob("cursor-*"):
+            cursor.unlink()
+        assign(lanes, name, sent=time.time(), result_file=path, send_id=f"send-{name}-{time.monotonic_ns()}")
         return path
 
     def set_status(self, lane: str, status: str) -> None:

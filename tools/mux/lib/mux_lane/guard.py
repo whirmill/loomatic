@@ -7,8 +7,8 @@ closed (`pane.exited`, `pane.closed`). The handler decides what is news and says
 
 - a lane with no armed wait (its `.meta/pid` or `.meta/watch` here, or a forwarded wait's `.meta/remote-pid`, names a live lane wait on
   that lane) that turns `blocked` (an approval or question dialog): the lane and the commands to read and re-arm it;
-  or that settles (`idle`, `done`) with a fresh final RESULT: line in its current result file
-  (the assignment record's result path, else the start record's; written after the last send; a lane forwarded here
+  or that settles (`idle`, `done`) with a final RESULT: line in its current result file
+  (the assignment record's result path; a lane forwarded here
   too, its assignment record being here, the notice naming its coordinator's machine): "a result nobody is waiting
   for", once per result
   (the record's `announced` keeps its digest, never `delivered`, which says a wait or watch delivered it to the
@@ -46,7 +46,6 @@ call did not run or timed out) ends the run. hook() never fails loudly.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -180,22 +179,21 @@ DELIVERED, ANNOUNCED = "delivered", "announced"
 
 def fresh_result(lane: str, start: dict, found: Assigned | None,
                  told: tuple[str, ...] = (DELIVERED,)) -> tuple[str, str, Path] | None:
-    """(RESULT: line, file digest, result file) when the lane's current result file ends with a fresh RESULT: line
-    (written after the last send) whose digest none of `told` holds: `delivered`, a wait or watch delivered it;
-    `announced`, this handler told the user. By the lane's assignment record (`found`): its result path (else the
-    start record's) and send time, its digests; None without one (no send since records)."""
+    """(RESULT: line, file digest, result file) when the lane's current result file ends with a RESULT: line
+    whose digest none of `told` holds: `delivered`, a wait or watch delivered it; `announced`, this handler told the
+    user. By the lane's assignment record (`found`): its result path (new for each assignment, so its RESULT: line is
+    the assignment's), its digests and the file as its last send found it (`at_send`: an addendum keeps the path, and
+    that content is no result of it); None without one (no send since records) or with no result path."""
     current = found.record if found is not None else None
     if current is None:
         return None
     named = current.get("result_path")
-    result_file = named if isinstance(named, str) and named else start.get("result_file")
-    if not result_file:
+    if not isinstance(named, str) or not named:
         return None
-    path = Path(result_file).expanduser()
-    line = results.result_line(path, {"time": float(current.get("sent") or 0)})
-    if not line:
+    path = Path(named).expanduser()
+    line, digest = results.read_result(path)
+    if not line or digest is None or digest == assignments.at_send_digest(current):
         return None
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
     # The record's digests are this assignment's: a new one (rotate) clears both, so an earlier assignment's identical
     # result (a bare "RESULT: done") is not this one.
     return None if digest in {current.get(field) for field in told} else (line, digest, path)
@@ -203,11 +201,12 @@ def fresh_result(lane: str, start: dict, found: Assigned | None,
 
 def delivered_here(lane: str, pane_id: str) -> bool:
     """Whether a wait or watch delivered the current result of a lane on another machine to this coordinator pane: its
-    cursor kept here (delivery.keep_cursors) holds a result. A send there drops it (sending.py), so it is about the
-    last send."""
+    cursor kept here (delivery.keep_cursors) holds a result and the send time of the delivery. A send there drops it
+    (sending.py; an addendum keeps the result it was given, with no send time), so it is about the last send."""
     with contextlib.suppress(Exception):
         kept = mux_shared.read_json(assignments.cursor_path(assignments.lane_meta(lane), pane_id))
-        return isinstance(kept, dict) and isinstance(kept.get("result"), str)
+        return (isinstance(kept, dict) and isinstance(kept.get("result"), str)
+                and isinstance(kept.get("sent"), (int, float)))
     return False
 
 
@@ -385,7 +384,7 @@ class Guard:
         self.notify(f"Coordinator pane {pane_id} is gone with {len(lanes)} open lane(s)",
                     f"Lanes it started: {', '.join(lanes)}. They keep working and their results stay in their "
                     f"result files. From a new coordinator: {tool} status (it lists these as orphaned), then re-arm "
-                    f"({tool} wait <lane> --until-file <file>) or close each.")
+                    f"({tool} wait <lane>) or close each.")
 
     def service_gone(self, pane_id: str) -> None:
         """A pane one of this provider's service records names exited or closed: let `mux-service closed` decide

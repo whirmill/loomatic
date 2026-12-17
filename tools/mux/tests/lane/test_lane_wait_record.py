@@ -74,10 +74,18 @@ def digest(path: Path) -> str:
 
 
 def plain_lane(engine: Engine, lane: str) -> str:
-    """A started lane whose start record names no result file (its sends name none either): its pane."""
-    pane = engine.lane(lane)
-    engine.state.update_record(engine.state.state_path(lane, ".lane"), lambda data: data.pop("result_file", None))
-    return pane
+    """A started lane whose sends name no result file (plain contact: its assignment has none): its pane."""
+    return engine.lane(lane)
+
+
+def task(engine: Engine, name: str = "bare-a") -> tuple[str, Path]:
+    """A bare agent (no start record) sent a task with a new result file (`send <name> --new-result`: a pane ID cannot
+    take one): (its pane, its result file)."""
+    pane = engine.fake.add_pane("editor", agent="idle", agent_name=name)
+    assert engine.run("send", name, "task", "--no-wait", "--new-result")[0] == 0
+    record, _ = record_of(engine, pane)
+    assert record is not None and record["result_path"]
+    return pane, Path(record["result_path"])
 
 
 def checkpoint(engine: Engine, lane: str, text: str) -> None:
@@ -89,11 +97,9 @@ def checkpoint(engine: Engine, lane: str, text: str) -> None:
 
 
 def test_wait_rearms_the_current_path_and_never_allocates(engine: Engine) -> None:
-    """A wait with no --until-file waits on the target's current assignment path (a bare pane's --until-file, a lane's
-    --new-result file) and allocates none of its own."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    """A wait waits on the target's current assignment path (a bare agent's or a lane's --new-result file) and
+    allocates none of its own."""
+    pane, path = task(engine)
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
     code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
@@ -116,12 +122,10 @@ def test_wait_rearms_the_current_path_and_never_allocates(engine: Engine) -> Non
 def test_a_result_read_once_is_silent_on_a_late_idle(engine: Engine) -> None:
     """Once a wait printed a result, the record's `delivered` and the caller's cursor hold its digest: a re-armed wait of
     the same caller stays silent on a late idle or done of that result (no second report, no settle) until its bound."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    pane, path = task(engine)
     path.write_text(RESULT)
     engine.fake.table[pane].agent = "idle"
-    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
     assert "ends with 'RESULT: done'" in out, (out, err)
     record, directory = record_of(engine, pane)
     assert record is not None and record["delivered"] == digest(path)
@@ -129,7 +133,7 @@ def test_a_result_read_once_is_silent_on_a_late_idle(engine: Engine) -> None:
     cursor = store.read_cursor(directory, engine.fake.own, record["send_id"])
     assert (cursor["result"], cursor["kind"]) == (digest(path), "result")
     engine.fake.pending = [Event("state", {pane}, "idle"), Event("state", {pane}, "done")]
-    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.005")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.005")
     assert code == 0 and "wait timed out" in out, (out, err)
     assert "RESULT: done" not in out and "settled" not in out, out
 
@@ -138,19 +142,17 @@ def test_a_result_told_while_the_lane_still_works_leaves_its_settle_to_the_next_
     """A wait whose result is there while the lane still works past the settle bound (wait_state's timeout) tells it
     with the lane's state `working` in the caller's cursor, so a re-armed wait of the same caller reports the lane's
     later settle instead of staying silent on a result it took as settled (#234 B5 review)."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    pane, path = task(engine)
     path.write_text(RESULT)
     engine.fake.table[pane].agent = "working"  # no step left: every wait_state for a settled state times out
-    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
     assert "ends with 'RESULT: done'" in out and "still working" in out, (out, err)
     record, directory = record_of(engine, pane)
     assert record is not None and record["delivered"] == digest(path)
     cursor = engine.modules["assignments"].read_cursor(directory, engine.fake.own, record["send_id"])
     assert (cursor["result"], cursor["state"]) == (digest(path), "working"), cursor
     engine.fake.table[pane].agent = "idle"
-    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
     assert code == 0 and "settled" in out, (out, err)
     assert "RESULT: done" not in out, out
 
@@ -158,9 +160,7 @@ def test_a_result_told_while_the_lane_still_works_leaves_its_settle_to_the_next_
 def test_an_announced_result_is_returned_by_the_next_wait(engine: Engine) -> None:
     """A result only announced (a notice told the user; no wait printed it) is unread: the next wait returns it at
     once and only then writes it delivered."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    pane, path = task(engine)
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
     store = engine.modules["assignments"]
@@ -217,9 +217,7 @@ def test_a_new_send_clears_announced_and_delivered(engine: Engine, monkeypatch: 
 def test_stale_assignment_data_is_rejected_after_the_pane_id_is_reused(engine: Engine) -> None:
     """A record kept for a pane instance never speaks for the next pane given its ID: the new pane's wait knows no
     result path and settles on its own state."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    pane, path = task(engine)
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
     code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
@@ -255,9 +253,7 @@ def test_the_shared_default_caller_replays_rather_than_loses(engine: Engine, mon
     for _ in range(2):
         code, out, err = engine.run("wait", "lane-d", "--foreground", "--timeout-min", "0.02")
         assert code == 4 and "CHECKPOINT half way" in out, (out, err)  # 4: a checkpoint, the lane still works
-    target = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", target, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    target, path = task(engine)
     engine.fake.table[target].agent = "idle"
     path.write_text(RESULT)
     code, out, err = engine.run("wait", target, "--foreground", "--timeout-min", "0.02")
@@ -271,25 +267,121 @@ def test_the_shared_default_caller_replays_rather_than_loses(engine: Engine, mon
     assert engine.fake.table[pane].agent == "working"
 
 
-def test_an_addendum_rewriting_the_same_result_is_given_again(engine: Engine) -> None:
-    """A result delivered, an addendum (the same assignment, sent again) and the lane writing the very same content
-    after it: that rewrite is the addendum's answer, given again, never taken for the result read before."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+def test_a_result_is_judged_by_its_assignment_not_its_file_time(engine: Engine) -> None:
+    """The result file of an assignment is new (allocated, never used before), so its RESULT: line is the assignment's
+    whatever the file's time says: one stamped before the send (a clock behind the coordinator's, a copied file) ends
+    the wait (#234 B9: the result freshness marker retired)."""
+    pane, path = task(engine)
+    record, _ = record_of(engine, pane)
+    assert record is not None
+    engine.fake.table[pane].agent = "idle"
+    path.write_text(RESULT)
+    os.utime(path, (record["sent"] - 60, record["sent"] - 60))
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0, (out, err)
+    assert f"{path} ends with 'RESULT: done'" in out, out
+
+
+def test_an_old_result_line_is_never_taken_as_fresh(engine: Engine) -> None:
+    """With every wait judged by the assignment record, a RESULT: line from before is never news: after an addendum
+    (the same assignment, sent again) the result the caller was given is no result of the addendum, so its next wait
+    does not end on it (here: it runs to its bound) and judges the lane by its state (a dialog is reported); the
+    lane's rewrite with other content is the addendum's answer."""
+    pane, path = task(engine)
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
     code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
     assert code == 0 and "ends with 'RESULT: done'" in out, (out, err)
     assert engine.run("send", pane, "also this", "--no-wait")[0] == 0
-    record, _ = record_of(engine, pane)
-    assert record is not None
-    path.write_text(RESULT)  # the same content, written after the addendum
-    os.utime(path, (record["sent"] + 1, record["sent"] + 1))
     assert engine.fake.table[pane].agent == "working"
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.005")
+    assert code == 0 and "wait timed out" in out, (out, err)
+    assert "RESULT: done" not in out, out
+    engine.fake.table[pane].agent, engine.fake.table[pane].note = "blocked", "allow edits?"
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "settled: blocked" in out and "allow edits?" in out, (out, err)
+    assert "RESULT: done" not in out, out
+    engine.fake.table[pane].note = None
+    path.write_text("findings, amended\nRESULT: done\n")
+    engine.fake.table[pane].agent = "idle"
     code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
     assert code == 0, (out, err)
-    assert "ends with 'RESULT: done'" in out, out
+    assert f"{path} ends with 'RESULT: done'." in out and "already delivered" not in out, out
+
+
+def addendum_waits_for_the_lanes_answer(engine: Engine, pane: str, path: Path, old: str) -> None:
+    """An addendum sent while the result file ends with `old` (a RESULT: line this caller's cursor does not hold): its
+    own wait does not end on it (the lane works on the addendum: it runs to its bound), and the lane's rewrite is the
+    addendum's answer."""
+    code, out, err = engine.run("send", pane, "use 8080", "--foreground", "--timeout-min", "0.005")
+    assert code == 0 and "wait timed out" in out, (out, err)
+    assert old not in out, out
+    record, _ = record_of(engine, pane)
+    assert record is not None and record["at_send"]["digest"] == digest(path), record  # the file as the send found it
+    engine.fake.table[pane].agent = "blocked"  # a dialog, the file unchanged: judged by its state
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "settled: blocked" in out and old not in out, (out, err)
+    path.write_text("port 8080 in use\nRESULT: done\n")
+    engine.fake.table[pane].agent = "idle"
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and f"{path} ends with 'RESULT: done'." in out, (out, err)
+
+
+def test_a_mid_flight_addendum_never_ends_on_the_result_before_it(engine: Engine) -> None:
+    """#234 B9 review (blocking 2, case 1): the lane wrote its result just before its caller sent a correction, which
+    nobody waited for (this caller's cursor is empty): the addendum's wait does not end on that line (the record's
+    `at_send`: the file as the send found it is no result of it)."""
+    pane, path = task(engine)
+    path.write_text("first pass\nRESULT: done\n")
+    addendum_waits_for_the_lanes_answer(engine, pane, path, "first pass")
+
+
+def test_a_second_caller_answering_a_result_never_gets_it_back(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B9 review (blocking 2, case 2): one coordinator pane was given `RESULT: BLOCKED`; another pane (its cursor
+    empty) answers it without reading it first: its addendum's wait does not end on that BLOCKED line."""
+    pane, path = task(engine)
+    engine.fake.table[pane].agent = "idle"
+    path.write_text("RESULT: BLOCKED which port?\n")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "RESULT: BLOCKED which port?" in out, (out, err)
+    as_caller(monkeypatch, engine, engine.fake.add_pane("second-coordinator"))
+    addendum_waits_for_the_lanes_answer(engine, pane, path, "which port?")
+
+
+def test_the_default_caller_answering_a_result_never_gets_it_back(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B9 review (blocking 2, case 3): the shared "default" caller keeps no cursor, yet its addendum's wait over
+    the `RESULT: BLOCKED` it was given does not end on it: the record says what the file held at the send."""
+    as_caller(monkeypatch, engine, None)
+    pane, path = task(engine)
+    engine.fake.table[pane].agent = "idle"
+    path.write_text("RESULT: BLOCKED which port?\n")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "RESULT: BLOCKED which port?" in out, (out, err)
+    addendum_waits_for_the_lanes_answer(engine, pane, path, "which port?")
+
+
+def test_a_wait_reports_and_delivers_the_file_as_it_is_once_settled(engine: Engine,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B9 review (blocking 2, finished): the lane rewrites its result while the wait lets it settle (here
+    `RESULT: done`, then `RESULT: BLOCKED need X`): the wait prints, delivers and judges --close-on-done by one read
+    of the file after the settle, never the line it saw first with the digest it read after."""
+    waiting = engine.modules["waiting"]
+    pane, path = task(engine)
+    path.write_text("RESULT: done\n")
+    engine.fake.table[pane].agent = "idle"
+    settle = waiting.wait_state
+
+    def rewritten(lane: str, states: object, ms: int) -> object:
+        if states == waiting.SETTLED_UNTIL:
+            path.write_text("RESULT: BLOCKED need X\n")
+        return settle(lane, states, ms)
+    monkeypatch.setattr(waiting, "wait_state", rewritten)
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02", "--close-on-done")
+    assert code == 0 and "ends with 'RESULT: BLOCKED need X'" in out, (out, err)
+    assert "'RESULT: done'" not in out and "left open" in out, out
+    record, _ = record_of(engine, pane)
+    assert record is not None and record["delivered"] == digest(path)
+    assert engine.fake.table.get(pane) is not None  # never closed on a BLOCKED result
 
 
 def test_a_cursor_is_written_only_while_the_record_holds_the_judged_send(engine: Engine) -> None:
@@ -299,12 +391,13 @@ def test_a_cursor_is_written_only_while_the_record_holds_the_judged_send(engine:
     own = engine.fake.own
 
     def later(first: list[str], then: list[str], *, reuse: bool = False) -> None:
-        pane = engine.fake.add_pane("editor", agent="idle")
-        assert engine.run("send", pane, *first, "--no-wait")[0] == 0, first
+        name = f"bare-{len(engine.fake.table)}"  # a name: --new-result needs one
+        pane = engine.fake.add_pane("editor", agent="idle", agent_name=name)
+        assert engine.run("send", name, *first, "--no-wait")[0] == 0, first
         old = delivery.view(pane, own)
         if reuse:
-            engine.fake.reuse(pane, "editor again", agent="idle")
-        assert engine.run("send", pane, *then, "--no-wait")[0] == 0, then
+            engine.fake.reuse(pane, "editor again", agent="idle", agent_name=name)
+        assert engine.run("send", name, *then, "--no-wait")[0] == 0, then
         new = delivery.view(pane, own)
         assert new.record is not None and (new.where, new.send_id, new.record_sent()) != (
             old.where, old.send_id, old.record_sent())
@@ -312,18 +405,15 @@ def test_a_cursor_is_written_only_while_the_record_holds_the_judged_send(engine:
         delivery.advance(old, result="0" * 64, line="RESULT: done", state="idle")
         kept = store.read_cursor(new.directory, own, new.send_id)
         assert kept.get("checkpoints") == {"log": 7, "lines": 0} and "result" not in kept, (first, then, reuse, kept)
-    one, two = engine.base / "one.md", engine.base / "two.md"
-    later(["task", "--until-file", str(one)], ["next", "--until-file", str(two)])  # a later send
-    later(["task", "--until-file", str(one)], ["also this"])  # an addendum
-    later(["task", "--until-file", str(one)], ["task", "--until-file", str(two)], reuse=True)  # a new pane instance
+    later(["task", "--new-result"], ["next", "--new-result"])  # a later send
+    later(["task", "--new-result"], ["also this"])  # an addendum
+    later(["task", "--new-result"], ["task", "--new-result"], reuse=True)  # a new pane instance
 
 
 def test_delivered_and_the_cursor_are_written_only_once_the_outcome_is_printed(engine: Engine) -> None:
     """An outcome that could not be printed (nobody reads the wait) writes neither the record's `delivered` nor the
     caller's cursor: the next wait gives the result again, and once printed both hold it."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    pane, path = task(engine)
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
     with mock.patch.object(engine.modules["sending"], "print", side_effect=BrokenPipeError, create=True):
@@ -359,9 +449,7 @@ def test_pre_submit_idle_never_settles_the_wait(engine: Engine) -> None:
 def test_a_reconnect_rescans_after_subscribing(engine: Engine) -> None:
     """A stream that drops mid-wait is subscribed again, then the target is read again: a result written while it
     was down ends the wait, with no fallback to polling."""
-    pane = engine.fake.add_pane("editor", agent="idle")
-    path = engine.base / "task.md"
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    pane, path = task(engine)
 
     def meanwhile() -> None:  # while the stream is down: the result is written and the agent settles
         path.write_text(RESULT)
@@ -451,9 +539,7 @@ def test_a_result_written_before_the_lane_exits_outranks_gone(engine: Engine, mo
     fake = engine.fake
 
     def waited(*how: str, setup: Any) -> None:
-        pane = fake.add_pane("editor", agent="idle")
-        path = engine.base / f"{pane.replace(':', '-')}.md"
-        assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+        pane, path = task(engine, f"bare-{len(fake.table)}")
         setup(pane, path)
         code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.05")
         assert code == 0 and f"{path} ends with 'RESULT: done'" in out, (how, out, err)
@@ -622,8 +708,7 @@ def test_a_late_commit_of_the_same_caller_never_moves_its_checkpoint_counts_back
     """Two deliveries of one caller for the same send, committed out of order (a wait and a watch): the cursor keeps
     the larger checkpoint counts, so the earlier checkpoint is never given again."""
     delivery, store = engine.modules["delivery"], engine.modules["assignments"]
-    pane = engine.fake.add_pane("editor", agent="idle")
-    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(engine.base / "task.md"))[0] == 0
+    pane, _ = task(engine)
     found = delivery.view(pane, engine.fake.own)
     assert delivery.advance(found, checkpoints={"log": 2, "lines": 0})
     assert delivery.advance(found, checkpoints={"log": 1, "lines": 0})  # the older one, committed later

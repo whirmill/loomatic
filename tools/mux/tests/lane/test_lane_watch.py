@@ -373,7 +373,7 @@ else:
             rpath.write_text("RESULT: done\n")
             order = []
             spy_print, spy_commit = spied(lane, rpath, order)
-            args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath), "--timeout-min", "0.1"])
+            args = parser.parse_args(["wait", lane, "--foreground", "--timeout-min", "0.1"])
             with unittest.mock.patch.object(waiting, "wait_state", return_value=("idle", None)), \
                     unittest.mock.patch.object(sending, "print", side_effect=spy_print, create=True), \
                     unittest.mock.patch.object(delivery, "commit", side_effect=spy_commit), \
@@ -442,8 +442,7 @@ else:
                 lane = f"lane-{'r' if reopen else 'c'}"
                 rpath = self.base / f"{lane}.md"
                 self.make_lane(lane, rpath, state="working")
-                args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath), "--timeout-min",
-                                          "0.1"])
+                args = parser.parse_args(["wait", lane, "--foreground", "--timeout-min", "0.1"])
                 with unittest.mock.patch.object(sending, "wait_message", side_effect=lambda *a, **kw: (
                         self.closed_elsewhere(lane, reopen=reopen), "late wait outcome")[1]), \
                         unittest.mock.patch.object(sending, "own_group"):
@@ -462,8 +461,7 @@ else:
         self.make_lane("lane-x", state="working")
         archived = pruning.archive("lane-x", "first")
         self.make_lane("lane-x", state="working")
-        rpath = self.base / "lane-x.md"
-        args = parser.parse_args(["wait", "lane-x", "--foreground", "--until-file", str(rpath), "--timeout-min", "0.1"])
+        args = parser.parse_args(["wait", "lane-x", "--foreground", "--timeout-min", "0.1"])
         with unittest.mock.patch.object(sending, "wait_message", return_value="the reopened lane's outcome"), \
                 unittest.mock.patch.object(sending, "own_group"):
             self.assertEqual(sending.send_or_wait(args, parser), 0)
@@ -485,8 +483,7 @@ else:
             archives.append(pruning.archive("lane-s", "stopped"))
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
             return "never reached"
-        args = parser.parse_args(["wait", "lane-s", "--foreground", "--until-file", str(rpath), "--timeout-min", "0.1",
-                                  "--close-on-done"])
+        args = parser.parse_args(["wait", "lane-s", "--foreground", "--timeout-min", "0.1", "--close-on-done"])
         with unittest.mock.patch.object(sending, "wait_message", side_effect=closed_then_stopped), \
                 unittest.mock.patch.object(sending, "own_group"), \
                 unittest.mock.patch.object(sending.os, "_exit", side_effect=SystemExit), \

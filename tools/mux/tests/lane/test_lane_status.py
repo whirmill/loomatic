@@ -122,7 +122,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.run_tool("start", "lane-o", "--kind", "codex", "--cwd", str(self.cwd), "--workspace", "w2",
                       CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
         self.run_tool("start", "lane-g", "--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--cwd", str(self.cwd))
-        self.run_tool("wait", "lane-s", "--until-file", str(self.result_file("RESULT: done\n")))
+        self.name_result("lane-s", self.result_file("RESULT: done\n"))
+        self.run_tool("wait", "lane-s")
         state = json.loads(self.state.read_text())
         state["panes"] = [p for p in state["panes"] if p.get("agent") != "lane-g"]
         self.state.write_text(json.dumps(state))
@@ -136,10 +137,11 @@ class LifecycleStatusTests(LifecycleTestCase):
         everything = self.run_tool("status", "--all").stdout
         self.assertIn("lane-o  w1:p3  codex  idle  wait none", everything)
         self.assertIn(f"result: {self.cwd / 'result.md'}: RESULT: done", everything)
-        # A new send makes the old line stale for the next task.
-        self.run_tool("send", "lane-s", "task 2", "--timeout-min", "0.01")
+        # The next task's own result file (#234 B9: no longer the old file's line marked as from before the send).
+        self.run_tool("send", "lane-s", "task 2", "--new-result", "--timeout-min", "0.01")
         rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
-        self.assertEqual(rows["lane-s"]["result"], "RESULT: done (from before the last send)")
+        self.assertEqual(rows["lane-s"]["result"], "missing")
+        self.assertNotEqual(rows["lane-s"]["result_file"], str(self.cwd / "result.md"))
 
     def test_status_shows_the_lane_heavy_slot_a_lane_holds(self) -> None:
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
@@ -169,7 +171,8 @@ class LifecycleStatusTests(LifecycleTestCase):
             self.assertEqual(self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.cwd), "--force")
                              .returncode, 0)
         result = self.result_file("findings\n")
-        self.run_tool("send", "lane-i", "go", "--until-file", str(result), "--timeout-min", "0.01")
+        self.name_result("lane-i", result)
+        self.run_tool("send", "lane-i", "go", "--timeout-min", "0.01")
         self.set_status("lane-b", "blocked")
         self.set_status("lane-w", "working")
         self.set_status("lane-a", "working")
@@ -184,7 +187,8 @@ class LifecycleStatusTests(LifecycleTestCase):
             self.assertEqual(rows["lane-w"]["marks"], ["NO WAIT ARMED"])
             self.assertIn("never `... &`", rows["lane-w"]["warnings"][0])
             self.assertEqual(rows["lane-i"]["marks"], ["IDLE, NO RESULT"])
-            self.assertIn(f"re-arm with lane wait lane-i --until-file {result}", rows["lane-i"]["warnings"][0])
+            self.assertIn("re-arm with lane wait lane-i", rows["lane-i"]["warnings"][0])
+            self.assertNotIn("--until-file", rows["lane-i"]["warnings"][0])
             self.assertEqual((rows["lane-a"]["marks"], rows["lane-a"]["warnings"], rows["lane-a"]["wait_armed"]),
                              ([], [], True))
             self.assertEqual(rows["lane-q"]["marks"], [])  # idle and never sent to: nothing to flag
@@ -207,10 +211,11 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(self.cwd), "--force")
         result = self.result_file("")
         # Given a task first: its assignment record keeps what was delivered (a lane never sent to has none).
-        self.assertEqual(self.run_tool("send", "lane-t", "go", "--no-wait", "--until-file", str(result)).returncode, 0)
+        self.name_result("lane-t", result)
+        self.assertEqual(self.run_tool("send", "lane-t", "go", "--no-wait").returncode, 0)
         time.sleep(0.01)
         result.write_text("RESULT: done\n")
-        told = self.run_tool("wait", "lane-t", "--until-file", str(result))
+        told = self.run_tool("wait", "lane-t")
         self.assertIn("ends with 'RESULT: done'", told.stdout)
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertEqual((row["marks"], row["owed"]), ([], []))
@@ -379,14 +384,49 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertEqual(list((self.base / "xdg/lane").rglob("*checkpoints*")), [])
         self.assertEqual(self.calls_of("notification"), [])
 
-    def test_send_without_until_file_waits_on_the_recorded_result_file(self) -> None:
+    def test_status_after_an_addendum_judges_the_lane_not_the_result_before_it(self) -> None:
+        """#234 B9 review (blocking 1): after an addendum over a delivered `RESULT: BLOCKED`, the file unchanged, `lane
+        status` takes that line for no result of the addendum (the record's `at_send`): an idle lane is "IDLE, NO
+        RESULT", a blocked one is blocked, nothing is owed as a result; the lane's rewrite is news again."""
+        self.run_tool("start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        result = self.name_result("lane-z", self.result_file("RESULT: BLOCKED which port?\n"))
+        told = self.run_tool("wait", "lane-z", "--timeout-min", "0.05")
+        self.assertIn("ends with 'RESULT: BLOCKED which port?'", told.stdout, told.stdout + told.stderr)
+        self.assertEqual(self.run_tool("send", "lane-z", "use 8080", "--no-wait").returncode, 0)
+        self.set_status("lane-z", "idle")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertNotEqual(row["situation"], "result", row)
+        self.assertIn("IDLE, NO RESULT", row["marks"], row)
+        self.assertNotIn("result", row["owed"], row)
+        self.assertEqual(row["result"], "RESULT: BLOCKED which port? (from before the last send)", row)
+        self.set_status("lane-z", "blocked")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["marks"][:1]), ("blocked", ["WAITING FOR INPUT"]), row)
+        self.set_status("lane-z", "idle")
+        result.write_text("port 8080 set\nRESULT: done\n")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["owed"], row["result"]), ("result", ["result"], "RESULT: done"), row)
+
+    def test_send_waits_on_the_current_assignment_path(self) -> None:
+        """Re-pinned from the recorded --until-file default (#234 B9): a plain send (an addendum) waits on the result
+        file its lane's assignment record names, never on a start record's `result_file` an older engine kept; the
+        line a wait gave this caller before does not count again, and idle alone does not end it."""
         self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd))
+        older = self.base / "older-result.md"
+        older.write_text("RESULT: done\n")
+        start = self.base / "xdg/lane/lane-s/.meta/lane.json"
+        start.write_text(json.dumps({**json.loads(start.read_text()), "result_file": str(older)}))
         result = self.result_file("RESULT: BLOCKED which port?\n")
-        self.run_tool("wait", "lane-s", "--until-file", str(result))
-        out = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02").stdout
-        self.assertIn(f"Waits on the recorded result file {result} (--until-file default).", out)
-        self.assertIn("timed out", out)  # the old BLOCKED line does not count, and idle alone does not end it
-        self.assertIn(f"re-arm with lane wait lane-s --until-file {result}", out)
+        self.name_result("lane-s", result)
+        told = self.run_tool("wait", "lane-s", "--timeout-min", "0.05")
+        self.assertIn(f"{result} ends with 'RESULT: BLOCKED which port?'", told.stdout, told.stdout + told.stderr)
+        sent = self.run_tool("send", "lane-s", "use 8080", "--timeout-min", "0.02")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.assertIn("timed out", sent.stdout)  # the old BLOCKED line does not count, and idle alone does not end it
+        self.assertIn("re-arm with lane wait lane-s or report", sent.stdout)
+        self.assertNotIn(str(older), sent.stdout + sent.stderr)
+        record = json.loads((self.base / "xdg/lane/lane-s/.meta/assignment.json").read_text())
+        self.assertEqual(record["result_path"], str(result))
 
 
 NO_AUTO_PRUNE = no_auto_prune()

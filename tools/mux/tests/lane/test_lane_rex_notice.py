@@ -169,7 +169,8 @@ class RexNoticeTest(LaneRexTestCase):
         failing.mkdir()
         (failing / "codex").write_text("#!/bin/sh\necho 'no app-server' >&2\nexit 1\n")
         (failing / "codex").chmod(0o755)
-        res = self.lane("wait", "lane-cq", "--until-file", str(rpath), "--thread", "thread-cq", "--no-detach",
+        self.name_result("lane-cq", rpath)
+        res = self.lane("wait", "lane-cq", "--thread", "thread-cq", "--no-detach",
                         PATH=system_path(failing, self.bin), CLAUDE_CODE_SESSION_ID="", MUX_NOTICE_TTY=tty)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn(b"\x1b]9;Lane lane-cq needs its coordinator", self.shown(master))

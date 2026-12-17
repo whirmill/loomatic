@@ -224,13 +224,11 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="submit only: arm no wait and leave an armed wait running")
             command.add_argument("--new-result", action="store_true",
                                  help="allocate a new result file in the lane's directory on its machine, name it "
-                                      "in the prompt and wait on it (excludes --until-file)")
+                                      "in the prompt and wait on it")
         command.add_argument("--timeout-min", type=float, default=60, help="bound for the wait (default 60)")
-        command.add_argument("--until-file", type=Path, metavar="PATH",
-                             help="absolute path: end only at a final RESULT: line in PATH, at blocked or at the timeout"
-                                  + (" (default: the --until-file of the wait this send replaces)" if name == "send" else ""))
         command.add_argument("--close-on-done", action="store_true",
-                             help="with --until-file: close the lane after RESULT: done once it is idle, never after BLOCKED")
+                             help="with a result file (its assignment's): close the lane after RESULT: done once it "
+                                  "is idle, never after BLOCKED")
         mode = command.add_mutually_exclusive_group()
         mode.add_argument("--foreground", action="store_true",
                           help="wait here and print the outcome (Pi; implied in Claude Code)")
