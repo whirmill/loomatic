@@ -20,34 +20,33 @@ from .config import CODEX_QUEUE_TIMEOUT_S, LANE_NAME, REPLACED_EXIT
 from .state import log, rearm_command, state_path, write_json
 
 
-def codex_queue_timeout() -> float:
-    """Bound (seconds) for `codex queue` (LANE_CODEX_QUEUE_TIMEOUT_S, default 30)."""
-    raw = mux_shared.lane_env("CODEX_QUEUE_TIMEOUT_S")
-    return float(raw) if raw else CODEX_QUEUE_TIMEOUT_S
+# What a Codex wake came to (wake): the thread has the outcome; a notification told the user instead; or neither.
+QUEUED, NOTIFIED, MISSED = "queued", "notified", "missed"
 
 
-def wake(lane: str, thread: str, message: str, path: Path, title: str = " needs its coordinator") -> bool:
-    """Queue the message on the Codex thread (bounded by CODEX_QUEUE_TIMEOUT_S): True when queued;
-    on error or timeout falls back to a multiplexer notification and returns False (recorded as
-    ended not_delivered, still owed)."""
-    timeout = codex_queue_timeout()
+def wake(lane: str, thread: str, message: str, path: Path, title: str = " needs its coordinator") -> str:
+    """Queue the message on the Codex thread (`codex queue`, bounded by CODEX_QUEUE_TIMEOUT_S): QUEUED when it exits 0,
+    the only outcome a wait records delivered. On an error or the bound it falls back to a multiplexer notification:
+    NOTIFIED when shown (a result is recorded announced: the coordinator was told nothing, so its next wait returns
+    it), MISSED when not."""
     try:
         result = subprocess.run(["codex", "queue", "--thread", thread, "--message", message],
-                                capture_output=True, text=True, timeout=timeout)
+                                capture_output=True, text=True, timeout=CODEX_QUEUE_TIMEOUT_S)
         log(path, f"codex queue exit {result.returncode}: {(result.stdout + result.stderr).strip()}")
         if result.returncode == 0:
-            return True
+            return QUEUED
     except subprocess.TimeoutExpired:
-        log(path, f"codex queue timed out after {timeout:g} s")
+        log(path, f"codex queue timed out after {CODEX_QUEUE_TIMEOUT_S:g} s")
     except OSError as error:
         log(path, f"codex queue failed: {error}")
     try:
         failed = notify_failure(f"Lane {lane}{title}", message, timeout=30)
         log(path, f"fell back to a {mux_label()} notification" if failed is None
             else f"{mux_label()} notification not shown: {failed}")
+        return NOTIFIED if failed is None else MISSED
     except (OSError, subprocess.SubprocessError) as error:
         log(path, f"{mux_label()} notification failed: {error}")
-    return False
+    return MISSED
 
 
 def waits_on(command: str, lane: str) -> bool:

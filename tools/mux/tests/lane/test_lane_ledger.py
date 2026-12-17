@@ -288,8 +288,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(self.base / "codex-home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
                     "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
-                    "LANE_CODEX_QUEUE_TIMEOUT_S"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S"):
             self.env.pop(key, None)
         self._holders: list[subprocess.Popen[str]] = []
 
@@ -764,7 +763,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         started = time.monotonic()
         res = subprocess.run(
             [sys.executable, str(TOOL), "wait", "lane-q", "--thread", "thread-9", "--no-detach"],
-            env={**self.env, "FAKE_CODEX_SLEEP": "10", "LANE_CODEX_QUEUE_TIMEOUT_S": "0.4"},
+            env={**self.env, "FAKE_CODEX_SLEEP": "10", **constants({"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 0.4})},
             capture_output=True, text=True, timeout=15,
         )
         elapsed = time.monotonic() - started

@@ -288,7 +288,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         res = self.lane(
             "wait", "lane-rcq", "--until-file", str(rpath), "--thread", "thread-rex", "--no-detach",
             PATH=system_path(slow_bin, self.bin),
-            LANE_CODEX_QUEUE_TIMEOUT_S="0.4",
+            **constants({"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 0.4}),
             CLAUDE_CODE_SESSION_ID="",
         )
         elapsed = time.monotonic() - started

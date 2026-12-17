@@ -11,7 +11,9 @@ delivered before is given again, marked so.
 
 Delivery is staged while the outcome is built (stage) and written only once the outcome was printed or queued
 (commit): the record's `delivered` digest and `failure` (the last failed outcome, which `lane reroute` reads; any other
-outcome clears it), then the caller's cursor, then a usage-log row.
+outcome clears it), then the caller's cursor, then a usage-log row. A Codex wake whose `codex queue` failed and that
+showed a notification instead (processes.wake) writes only a result's `announced` digest: the caller was told nothing,
+so its next wait returns the result.
 
 A target with no record (the provider could not tell its pane instance; a send from before records) keeps the send
 marker (`.sent`; for a command another machine forwarded here, forwarded.py's scratch copy of the caller's).
@@ -218,13 +220,19 @@ def stage(found: View, kind: str, **fields: Any) -> None:
         ctx.DELIVERY.append(Staged(found, kind, fields))
 
 
-def commit(delivered: bool) -> None:
+def commit(delivered: bool, *, announced: bool = False) -> None:
     """The staged outcomes were printed (`delivered`) or not: write each one's record and cursor (best effort: a busy
     lock or an unwritable file only means the next wait gives it again), then the usage log's row. Nothing is written
-    for an outcome that was not delivered. A command another machine forwarded here printed it to that machine: the
-    record is written here, the caller's cursor goes back in the trailer (keep_cursors writes it there)."""
+    for an outcome that was not delivered, except that a result a notification `announced` instead (a Codex wake's
+    fallback: processes.wake) is recorded `announced`: still unread, so the caller's next wait returns it. A command
+    another machine forwarded here printed it to that machine: the record is written here, the caller's cursor goes
+    back in the trailer (keep_cursors writes it there)."""
     staged, ctx.DELIVERY = list(ctx.DELIVERY), []
     if not delivered:
+        if announced and ctx.FORWARDED is None:
+            for item in staged:
+                with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError):
+                    announce(item)
         return
     # A child process: a watch's local group (printed to its parent, which writes record and cursor: apply) or a command
     # forwarded from another machine (the record is written here, the cursor goes back to that machine: keep_cursors).
@@ -260,10 +268,11 @@ def exported(item: Staged) -> dict:
             "kind": item.kind, "fields": fields}
 
 
-def apply(rows: object) -> None:
+def apply(rows: object, *, announced: bool = False) -> None:
     """Write the outcomes a watch's local child delivered (exported), once this process printed them: each target's
     directory is found here again from its name or pane instance (never taken from the child), and write() checks the
-    record still holds that instance, send and time."""
+    record still holds that instance, send and time. `announced`: this process's Codex wake fell back to a
+    notification instead, so only a result's `announced` is kept (announce)."""
     for row in rows if isinstance(rows, list) else []:
         with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError, TypeError, KeyError):
             where = Instance(**row["where"])
@@ -272,8 +281,12 @@ def apply(rows: object) -> None:
             directory = assignments.lane_meta(target) if lane else assignments.pane_meta(where)
             record = {"send_id": str(row["send_id"]), "sent": row["sent"]}
             fields = row["fields"] if isinstance(row["fields"], dict) else {}
-            write(Staged(View(target, assignments.caller({}, who), directory, where, record), str(row["kind"]),
-                         {key: fields[key] for key in WRITTEN if key in fields}))
+            item = Staged(View(target, assignments.caller({}, who), directory, where, record), str(row["kind"]),
+                          {key: fields[key] for key in WRITTEN if key in fields})
+            if announced:
+                announce(item)
+            else:
+                write(item)
 
 
 def write(item: Staged) -> None:
@@ -324,6 +337,20 @@ def write_record(item: Staged) -> bool:
                  checkpoint_kind=str(kinds[0]) if kind == "checkpoint" and kinds else None,
                  result_sha256=sha if kind == "result" else None, latency_s=latency)
     return True
+
+
+def announce(item: Staged) -> None:
+    """A staged result a notification told the user of, its caller not given it: the record's `announced`
+    (assignments.announce: never `delivered`, never the caller's cursor; nothing when the record already holds that
+    digest either way) and the usage log's row."""
+    found, sha = item.view, item.fields.get("sha256")
+    if item.kind != "result" or not sha or found.directory is None or found.where is None or found.send_id is None:
+        return
+    if assignments.announce(found.directory, found.where, found.send_id, str(sha), sent=found.record_sent()) is None:
+        return
+    harness = (start_record(found.target) or {}).get("kind") if LANE_NAME.fullmatch(found.target) else None
+    usage.record("announce", target=found.target, send_id=found.send_id, caller=found.who, outcome="result",
+                 backend=found.where.provider, kind=harness, result_sha256=sha)
 
 
 def merged(kept: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
