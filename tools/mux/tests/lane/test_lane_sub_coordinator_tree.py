@@ -1104,11 +1104,11 @@ class RemoteHerdrTestCase(_SubCoordAssertionsMixin, unittest.TestCase):
             "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
             "FAKE_PANE_PIDS": str(self.pane_pids),
             "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
-            "LANE_HEAVY_BIN": str(heavy),
+            **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}),
         }
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "CLAUDE_CONFIG_DIR"):
             self.env.pop(key, None)
-        for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k != "LANE_HEAVY_BIN"]:
+        for key in [k for k in self.env if k.startswith("LANE_HEAVY_")]:
             del self.env[key]
         clean_lane_env(self.env)
 

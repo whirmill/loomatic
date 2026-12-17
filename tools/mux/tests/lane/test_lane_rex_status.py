@@ -12,6 +12,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, LaneRexTestCase, SESSION  # noqa: E402
 
 
@@ -249,7 +250,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         heavy.write_text("import json\nprint(json.dumps({'load': [0.1], 'cores': 8, 'lane_budget': 1, "
                          "'slots': [], 'max': 2}))\n")
         done = self.lane("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
-                         LANE_HEAVY_BIN=str(heavy), **herdr)
+                         **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}), **herdr)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("1 lane(s) reach the cap of 1", done.stderr)
         self.assertIn("herdr-w (idle", done.stderr)

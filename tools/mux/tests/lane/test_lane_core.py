@@ -27,6 +27,7 @@ import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import (  # noqa: E402
     FAKE_CODEX, FAKE_HERDR_CLI, FAKE_HERDR_SERVER, owner_env, temporary_directory,
 )
+from loomatic_testkit.constants import constants, merged  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -779,7 +780,7 @@ class LifecycleTestCase(unittest.TestCase):
         self.env.pop("CODEX_HOME", None)  # Codex's config: ~/.codex/config.toml in the test's HOME
         (base / "heavy-status.py").write_text(FAKE_HEAVY)
         self.env["LANE_HEAVY_DIR"] = str(base / "heavy")
-        self.env["LANE_HEAVY_BIN"] = str(base / "heavy-status.py")
+        self.env.update(constants({"mux_lane.api.HEAVY_BIN": str(base / "heavy-status.py")}))
         self.base, self.bin_dir = base, bin_dir
         self.cwd = base / "worktree"
         self.cwd.mkdir()
@@ -788,7 +789,7 @@ class LifecycleTestCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_tool(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(TOOL), *args], env={**self.env, **env},
+        return subprocess.run([sys.executable, str(TOOL), *args], env=merged(self.env, env),
                               capture_output=True, text=True, timeout=30)
 
     def calls_of(self, verb: str) -> list[str]:

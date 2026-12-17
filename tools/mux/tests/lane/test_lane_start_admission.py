@@ -530,7 +530,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         heavy.write_text(ARMING_HEAVY)
         flag = self.base / "fail-once"
         second = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="5",
-                               LANE_HEAVY_BIN=str(heavy), FAKE_FAIL_ONCE=str(flag))
+                               FAKE_FAIL_ONCE=str(flag), **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}))
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertTrue(flag.with_suffix(".armed").exists())
         self.assertFalse(flag.exists(), "the admission count's pane list never failed")
@@ -645,7 +645,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
 
     def test_concurrent_same_name_start_preserves_in_flight_reservation(self) -> None:
         # Start A and Start B both start lane `dup` against budget 1:
-        # 1. Start B passes `existing_lane("dup")` and pauses in `LANE_HEAVY_BIN` before `admission.locked()`.
+        # 1. Start B passes `existing_lane("dup")` and pauses in its HEAVY_BIN before `admission.locked()`.
         # 2. Start A passes admission, reserves `dup`, acquires `lane_claim("dup")`, and pauses in `tab create`.
         # 3. Start B resumes, enters admission, and fails (duplicate in-flight or lane_claim) without removing
         #    Start A's in-flight reservation.
@@ -667,7 +667,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
 
         proc_b = subprocess.Popen(
             [sys.executable, str(TOOL), "start", "dup", "--kind", "claude", "--cwd", str(self.cwd)],
-            env={**self.env, "FAKE_BUDGET": "1", "LANE_HEAVY_BIN": str(gated_heavy),
+            env={**self.env, "FAKE_BUDGET": "1", **constants({"mux_lane.api.HEAVY_BIN": str(gated_heavy)}, self.env),
                  "FAKE_HEAVY_DONE": str(b_ready), "FAKE_HEAVY_RELEASE": str(b_release)},
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )

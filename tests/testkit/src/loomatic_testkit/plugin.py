@@ -5,10 +5,11 @@ run of the workspace's environment, before any conftest and before the xdist wor
 test starts inherit what it sets:
 - the gate's hermetic environment (environment.hermetic_env of environment.source_environment): no bytecode written,
   no global Git config, no Rex agent setup or terminal notice, no lane markers, no XDG base directories, no
-  multiplexer session or harness home of the caller, LANE_HEAVY_DIR_REQUIRED=1, LANE_HEAVY_CPU_SAMPLE_S=0;
+  multiplexer session or harness home of the caller, no caller LANE_HEAVY_* variable;
 - a temporary HOME for the run (TEST_HOME names it; removed at the end), so nothing reads or writes the caller's
   home; uv keeps the caller's cache and Python installs (UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR), as on the
-  --machine suites, with UV_PYTHON_DOWNLOADS=never so install tests never download CPython.
+  --machine suites, with UV_PYTHON_DOWNLOADS=never so install tests never download CPython;
+- LANE_HEAVY_DIR inside that HOME (heavy_dir), so a lane-heavy a test runs never touches the machine's real slots.
 
 STARTED_IN_A_TEST tells a conftest whether this run was started by a test of an outer run (pytest sets
 PYTEST_CURRENT_TEST only while a test runs, and xdist workers start without it); the hermetic environment drops that
@@ -50,11 +51,17 @@ def isolated_home(env: dict[str, str], caller: Mapping[str, str]) -> str | None:
     return home
 
 
+def heavy_dir(home: str) -> str:
+    """The run's lane-heavy slot directory: inside its temporary HOME, shared by its xdist workers."""
+    return str(Path(home) / "lane-heavy")
+
+
 def hermetic() -> dict[str, str]:
     global created_home
     env = hermetic_env(source_environment(os.environ))
     env.pop("PYTEST_CURRENT_TEST", None)
     created_home = isolated_home(env, os.environ)
+    env["LANE_HEAVY_DIR"] = heavy_dir(env[TEST_HOME])
     return env
 
 

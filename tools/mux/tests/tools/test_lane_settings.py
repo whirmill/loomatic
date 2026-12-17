@@ -32,8 +32,6 @@ HEAVY = frozenset({"LANE_HEAVY_DIR", "LANE_HEAVY_MAX", "LANE_HEAVY_LANE_BUDGET"}
 TRANSITIONAL = {
     "LANE_WATCH_COALESCE_S": "B5", "LANE_FLUSH_TIMEOUT_S": "B5", "LANE_FLUSHER_TIMEOUT_S": "B5",
     "LANE_CODEX_QUEUE_TIMEOUT_S": "B8", "LANE_AUTO_PRUNE": "D2",
-    **dict.fromkeys(("LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_POLL_S", "LANE_HEAVY_NICE", "LANE_HEAVY_WAIT_MIN",
-                     "LANE_HEAVY_CPU_SAMPLE_S", "LANE_HEAVY_BIN"), "P2"),
 }
 # Not settings: what lane-heavy exports to the command it runs (mux_heavy.SLOT_ENV, THREADS_ENV), and the variables
 # that locate a multiplexer CLI (mux_shared.SEAMS), like MUX_JOB_REX and MUX_SERVICE_REX do for their tools.
@@ -41,10 +39,10 @@ EXPORTED = frozenset({"LANE_HEAVY_SLOT", "LANE_HEAVY_THREADS"})
 LOCATORS = frozenset(name for backends in mux_shared.SEAMS.values() for seam in backends.values()
                      for name in seam.cli_env if name.startswith("LANE_"))
 NAME = re.compile(r"LANE_[A-Z0-9_]*[A-Z0-9]")
-# The readers that take a suffix: mux_shared.lane_env/lane_env_float (LANE_<X>), mux_heavy.heavy_env/env_number/
-# bounded_setting (LANE_HEAVY_<X>).
+# The readers that take a suffix: mux_shared.lane_env/lane_env_float (LANE_<X>), mux_heavy.heavy_env/env_number
+# (LANE_HEAVY_<X>).
 SUFFIX_READERS = {"lane_env": "LANE_", "lane_env_float": "LANE_", "heavy_env": "LANE_HEAVY_",
-                  "env_number": "LANE_HEAVY_", "bounded_setting": "LANE_HEAVY_"}
+                  "env_number": "LANE_HEAVY_"}
 
 
 def names_read(path: Path) -> set[str]:

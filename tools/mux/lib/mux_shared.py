@@ -147,7 +147,7 @@ def parse_lstart(value: object) -> int | None:
 
 def lock_held(path: Path) -> bool:
     """Whether a live process holds an flock on `path`: the kernel drops it when its holder dies, even by SIGKILL, and
-    a recycled pid cannot hold it, so it is the liveness of whoever took it (a lane-heavy ticket, a lane start's
+    a recycled pid cannot hold it, so it is the liveness of whoever took it (a lane start's
     in-flight entry). The probe takes the lock for an instant when it is free; a missing or unopenable file is
     held by nobody."""
     try:

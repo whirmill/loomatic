@@ -6,7 +6,7 @@
 
 Lanes run heavy commands through it (pnpm/npm install, tsc or typecheck, lint,
 prisma generate, local builds) so that many parallel lanes do not saturate the
-machine. The command runs under `nice -n 10` (LANE_HEAVY_NICE) once it holds a
+machine. The command runs under `nice -n 10` once it holds a
 slot; its output, exit code and death by signal are its own, except that a
 command killed by a crash signal (ABRT, SEGV, BUS, ILL, FPE, TRAP, SYS, QUIT)
 makes lane-heavy exit 128 + signal, as a shell reports it, instead of dying
@@ -20,35 +20,29 @@ slot it already holds (LANE_HEAVY_SLOT). A command named `status` or
 Slots are shared by every session and project of this user: one lock file per
 slot in /tmp/lane-heavy-<uid>, held with flock(2) by the lane-heavy process.
 The path ignores TMPDIR, which some harnesses rewrite for sandboxed commands;
-only LANE_HEAVY_DIR overrides it (point every session at the same place).
-LANE_HEAVY_DIR_REQUIRED=1 refuses the shared default: without LANE_HEAVY_DIR,
-commands and `status` fail (the hermetic gate sets it for its tests, so no test
-touches the real slots). A directory that is a symlink (the default only) or
-belongs to another user is refused, and when the directory cannot be used the
-command does not run. The kernel releases a lock when its holder dies, even by
-SIGKILL, so the slot of a dead owner is free again at once.
+only LANE_HEAVY_DIR overrides it (point every session at the same place; the
+test kit points it inside its temporary home). A directory that is a symlink
+(the default only) or belongs to another user is refused, and when the
+directory cannot be used the command does not run. The kernel releases a lock
+when its holder dies, even by SIGKILL, so the slot of a dead owner is free
+again at once.
 LANE_HEAVY_MAX sets the number of slots (default max(2, round(cores / 4))); set
 it in the shell environment so every lane sees the same value.
 
-Without a free slot it waits, polling every 2 s (LANE_HEAVY_POLL_S), up to
---wait-min minutes (LANE_HEAVY_WAIT_MIN, default 30; 0 tries once). Waiters are
-served first come, first served (FIFO), whatever their polling interval: a
-command that waits takes a ticket in the queue (waiting/<pid>.json, numbered in
-arrival order) and takes a free slot only when no live waiter ahead of it still
-needs one, and a new command, even with --wait-min 0, never takes a slot ahead
-of a command already waiting. A waiter holds flock(2) on its own ticket, so one
-that dies, even by SIGKILL, leaves the queue at once for the commands behind
-it; the next waiter removes its ticket. Fairness refuses nothing new: the queue
-only orders the commands that would have waited anyway. When the
-wait expires the command does not run: lane-heavy names the holders and exits
-75 (EX_TEMPFAIL). While it waits, the Herdr pane it runs in (HERDR_PANE_ID)
-shows "heavy: queued" in the sidebar (`herdr pane report-metadata`), and a Rex
+Without a free slot it waits, polling every 2 s, up to --wait-min minutes
+(default 30; 0 tries once). Waiters are not queued: a freed slot goes to the
+first live command that tries it, a waiter or a new one. A command that waits
+records itself in waiting/<pid>.json (for `status` and the notice below) and
+removes it when it gets a slot or gives up; the next command that waits removes
+the markers of dead ones. When the wait expires the command does not run:
+lane-heavy names the holders and exits 75 (EX_TEMPFAIL). While it waits, the
+Herdr pane it runs in (HERDR_PANE_ID) shows "heavy: queued" in the sidebar (`herdr pane report-metadata`), and a Rex
 block (REX_BLOCK) shows it as an OSC 7501 child record (lane-heavy-<pid>) on
 its terminal; display only, best effort, cleared when it gets a slot or gives
 up.
 
 `status` lists busy slots (slot, PID, its Herdr pane or Rex block, its lane and
-project, cwd, command, time held), the commands waiting for one in queue order
+project, cwd, command, time held), the commands waiting for one, oldest first
 (with the same labels), the load average against the core count, the measured
 CPU use (below), the setup lane
 budget (about cores / 1.5 lanes while lanes install and typecheck) and the live
@@ -69,11 +63,10 @@ comes from (--json: lane_budget_source, the variable it was read from, or "defau
 lane_budget_note for an ignored value). `lane start` refuses a machine
 whose lanes reach it unless --force; nothing else (load, CPU) admits or refuses.
 
-`status` samples the CPU use over a short window (--json: cpu_busy_pct, null when
+`status` samples the CPU use over a 1 s window (--json: cpu_busy_pct, null when
 not sampled, cpu_note says why; cpu_sample_s): two reads of /proc/stat on Linux
-(busy is the total minus idle and iowait), `iostat -n 0 -c 2 -w N` on macOS
-(100 - idle of the window's row; whole seconds). LANE_HEAVY_CPU_SAMPLE_S sets
-the window (default 1, at most 10; 0 turns sampling off). The sample and the
+(busy is the total minus idle and iowait), `iostat -n 0 -c 2 -w 1` on macOS
+(100 - idle of the window's row). The sample and the
 load average are shown for the user only: `lane start` does not read them.
 Busy slots stay the explicit signal of heavy work in flight.
 
@@ -107,7 +100,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -128,11 +120,14 @@ class HeavyError(Exception):
     pass
 
 
-ENV_PREFIX = "LANE_HEAVY_"  # every setting's one name: LANE_HEAVY_<X>
+ENV_PREFIX = "LANE_HEAVY_"  # every setting's one name: LANE_HEAVY_<X> (DIR, MAX, LANE_BUDGET)
 LANE_BUDGET_SOURCE = ENV_PREFIX + "LANE_BUDGET"  # lane_budget_info's override
 SLOT_ENV = "LANE_HEAVY_SLOT"  # what a command run in a slot gets (worktrunk's hydrate script reads it)
 THREADS_ENV = "LANE_HEAVY_THREADS"  # its opt-in share of the cores: max(1, cores // max_slots)
-QUEUE_LOCK = "queue.lock"  # serializes taking a ticket and every queue decision (held for a moment, never by status)
+# Module constants (mux_shared.constant: only the test kit's seam changes them, read when used).
+WAIT_MIN = 30.0  # minutes a command waits for a slot unless --wait-min says otherwise (0 tries once)
+POLL_S = 2.0  # how often a waiting command tries the slots again
+NICE = 10  # the niceness a command in a slot runs at
 
 
 def heavy_env(suffix: str) -> tuple[str, str] | None:
@@ -143,18 +138,11 @@ def heavy_env(suffix: str) -> tuple[str, str] | None:
 
 
 def state_dir() -> tuple[Path, str]:
-    """The slot directory and where it comes from; TMPDIR deliberately plays no part.
-
-    LANE_HEAVY_DIR_REQUIRED refuses the shared default (the hermetic gate sets it for its tests)."""
+    """The slot directory and where it comes from; TMPDIR deliberately plays no part."""
     explicit = heavy_env("DIR")
     if explicit:
         return Path(explicit[1]).expanduser(), explicit[0]
-    default = Path("/tmp") / f"lane-heavy-{os.getuid()}"
-    required = heavy_env("DIR_REQUIRED")
-    if required:
-        raise HeavyError(f"{required[0]} is set and LANE_HEAVY_DIR is not: refusing the shared "
-                         f"default {default} (a test must point LANE_HEAVY_DIR at a temporary directory)")
-    return default, "default"
+    return Path("/tmp") / f"lane-heavy-{os.getuid()}", "default"
 
 
 def slot_dir(*, create: bool) -> Path:
@@ -223,21 +211,7 @@ def lane_budget() -> int:
     return lane_budget_info()[0]
 
 
-# status's CPU sample (the author's default; set LANE_HEAVY_CPU_SAMPLE_S in the shell to change it).
-CPU_SAMPLE_S = 1.0  # LANE_HEAVY_CPU_SAMPLE_S: the sampling window in seconds; 0 turns sampling off
-CPU_SAMPLE_MAX_S = 10.0
-
-
-def bounded_setting(suffix: str, default: float, low: float, high: float) -> tuple[float, str | None]:
-    """LANE_HEAVY_<suffix> within [low, high], else default; an invalid value falls back with a note, never an
-    error, so `status` keeps working."""
-    try:
-        value = env_number(suffix, default, minimum=low)
-    except HeavyError as error:
-        return default, f"{error}; using {default:g}"
-    if value > high:
-        return default, f"{ENV_PREFIX}{suffix}={value:g} is above {high:g}; using {default:g}"
-    return value, None
+CPU_SAMPLE_S = 1.0  # status's CPU sampling window in seconds (a module constant); 0 turns sampling off
 
 
 def proc_stat_busy(before: str, after: str) -> float | None:
@@ -304,20 +278,19 @@ def cpu_sample(window: float) -> tuple[float | None, str | None]:
 
 def cpu_fields(sampler=None) -> dict:
     """The report's CPU fields: cpu_busy_pct (None when not sampled, cpu_note says why) and the window."""
-    window, window_note = bounded_setting("CPU_SAMPLE_S", CPU_SAMPLE_S, 0.0, CPU_SAMPLE_MAX_S)
-    busy, why = (None, f"{ENV_PREFIX}CPU_SAMPLE_S=0: sampling off") if window == 0 else (sampler or cpu_sample)(window)
+    window = max(0.0, mux_shared.constant("mux_heavy.CPU_SAMPLE_S", CPU_SAMPLE_S))
+    busy, why = (None, "sampling off") if window == 0 else (sampler or cpu_sample)(window)
     if sys.platform == "darwin" and window:
         window = float(max(1, round(window)))
-    notes = [note for note in (why, window_note) if note]
     return {"cpu_busy_pct": None if busy is None else round(busy, 1), "cpu_sample_s": window,
-            **({"cpu_note": "; ".join(notes)} if notes else {})}
+            **({"cpu_note": why} if why else {})}
 
 
 def percent(value: float) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
-alive = mux_shared.pid_alive  # a slot holder's or an older waiter's pid (one beyond the C int range is none)
+alive = mux_shared.pid_alive  # a slot holder's or a waiter's pid (one beyond the C int range is none)
 
 
 def holder_pane() -> str | None:
@@ -415,21 +388,13 @@ def slots(directory: Path) -> list[dict]:
     return rows
 
 
-def ticket(info: dict) -> int | None:
-    """A marker's place in the queue (its "seq"), None for a marker without one (an older lane-heavy's)."""
-    seq = info.get("seq")
-    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
-
-
-def queue_order(info: dict) -> tuple:
-    """Sort key: arrival order (the ticket), markers without one after, by start time."""
-    seq = ticket(info)
+def started_at(info: dict) -> float:
     started = info.get("started")
-    return (seq is None, seq or 0, started if isinstance(started, (int, float)) else 0.0)
+    return started if isinstance(started, (int, float)) else 0.0
 
 
 def waiters(directory: Path) -> tuple[list[dict], list[dict]]:
-    """(live waiters, stale markers) in queue order: read only (no lock, so liveness is the PID's); markers of dead
+    """(live waiters, stale markers), oldest first: read only (no lock, so liveness is the PID's); markers of dead
     waiters are pruned by the next one (prune_waiting)."""
     live, stale = [], []
     infos = []
@@ -437,86 +402,31 @@ def waiters(directory: Path) -> tuple[list[dict], list[dict]]:
         info = read_json(path)
         if info is not None:
             infos.append(info)
-    for info in sorted(infos, key=queue_order):
+    for info in sorted(infos, key=started_at):
         (live if alive(info.get("pid")) else stale).append({**info, "elapsed_s": elapsed(info)})
     return live, stale
 
 
-def prune_waiting(waiting: Path) -> list[dict]:
-    """Remove the markers of waiters that died without their cleanup (SIGKILL); the waiting path owns them.
-    The live tickets that remain, in queue order (this process's own excluded): the waiters ahead of a newcomer.
-
-    A ticket (a marker with a "seq") is live while its waiter holds its flock; a marker without one (an older
-    lane-heavy's, which polls outside the queue and so is never waited for) while its PID lives, so a recycled
-    PID whose new process waits is alive, not removed."""
-    live = []
+def prune_waiting(waiting: Path) -> None:
+    """Remove the markers of waiters that died without their cleanup (SIGKILL); the waiting path owns them. A marker
+    is live while its PID lives (a recycled PID keeps a dead waiter's marker until that process ends: display only)."""
     for path in waiting.glob("*.json"):
         info = read_json(path)
-        if info is None or info.get("pid") == os.getpid():
-            continue
-        if ticket(info) is None:
-            if alive(info.get("pid")):
-                continue
-        elif mux_shared.lock_held(path):  # the waiter's flock on its ticket, dropped when it dies (even by SIGKILL)
-            live.append(info)
+        if info is None or info.get("pid") == os.getpid() or alive(info.get("pid")):
             continue
         with contextlib.suppress(OSError):
             path.unlink()
-    return sorted(live, key=queue_order)
 
 
-@contextlib.contextmanager
-def queue_lock(directory: Path):
-    """Hold the queue lock (blocking; every holder keeps it a moment, and the kernel drops a dead one's)."""
-    path = directory / QUEUE_LOCK
-    try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    except OSError as error:
-        raise HeavyError(f"cannot open the queue lock {path}: {error.strerror}{SANDBOX_HINT}") from None
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)  # releases the lock
-
-
-def take_turn(directory: Path, total: int, ahead: int) -> tuple[tuple[int, int] | None, int]:
-    """(a slot and its locked fd when this command's turn has come, the number of busy slots seen).
-
-    Its turn has come when the free slots outnumber the live waiters ahead of it: each of them takes one first.
-    Called under the queue lock, so every queued lane-heavy decides in turn; the probed slots it does not keep are
-    let go at once."""
-    free: list[tuple[int, int]] = []
+def take_slot(directory: Path, total: int) -> tuple[tuple[int, int] | None, int]:
+    """(the first free slot and its locked fd, or None; the number of busy slots tried before it)."""
     busy = 0
     for slot in range(1, total + 1):
         fd = try_lock(directory / f"slot-{slot}.lock")
-        if fd is None:
-            busy += 1
-            continue
-        free.append((slot, fd))
-        if len(free) > ahead:
-            break
-    held = free.pop(0) if len(free) > ahead else None
-    for _slot, fd in free:
-        os.close(fd)
-    return held, busy
-
-
-def write_ticket(marker: Path, info: dict) -> int:
-    """Write the ticket atomically (a temporary file, then os.replace, no fsync) already holding its flock, so no
-    queue reader ever sees it unheld; the fd keeps the lock until it is closed."""
-    fd, scratch = tempfile.mkstemp(dir=marker.parent, prefix=f".{marker.name}.", suffix=".tmp")
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        mux_shared.write_fully(fd, json.dumps(info).encode())
-        os.fchmod(fd, 0o644)
-        os.replace(scratch, marker)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(scratch)
-        os.close(fd)
-        raise
-    return fd
+        if fd is not None:
+            return (slot, fd), busy
+        busy += 1
+    return None, busy
 
 
 def duration(seconds: float | None) -> str:
@@ -557,9 +467,9 @@ def run(argv: list[str]) -> int:
     if not argv:
         raise HeavyError("no command; usage: lane-heavy [--wait-min N] [--] <command>...")
     if wait_min is None:
-        wait_min = env_number("WAIT_MIN", 30, minimum=0)
-    poll = env_number("POLL_S", 2, minimum=0.01)
-    niceness = int(env_number("NICE", 10, minimum=0, integer=True))
+        wait_min = mux_shared.constant("mux_heavy.WAIT_MIN", WAIT_MIN)
+    poll = max(0.01, mux_shared.constant("mux_heavy.POLL_S", POLL_S))
+    niceness = mux_shared.constant("mux_heavy.NICE", NICE)
     held = os.environ.get(SLOT_ENV)
     if held:  # already inside a slot: its LANE_HEAVY_THREADS stays (set when an older lane-heavy left it out)
         threads = os.environ.get(THREADS_ENV) or str(max(1, cores() // max_slots()))
@@ -569,53 +479,34 @@ def run(argv: list[str]) -> int:
     directory = slot_dir(create=True)
     waiting = directory / "waiting"
     marker = waiting / f"{os.getpid()}.json"
-    ticket_fd: int | None = None
-    seq = 0
-    try:
-        with queue_lock(directory):
-            queue = prune_waiting(waiting) if waiting.is_dir() else []
-            held, busy = take_turn(directory, total, len(queue))
-            if held is None and wait_min > 0:  # 0 tries once: no ticket, no notice, no wait
-                waiting.mkdir(exist_ok=True, mode=0o700)
-                seq = max((ticket(info) or 0 for info in queue), default=0) + 1
-                ticket_fd = write_ticket(marker, {**describe(argv), "seq": seq})
-    except OSError as error:
-        raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
-    ahead = len(queue)
-    if held is None and wait_min > 0:
+    held, busy = take_slot(directory, total)
+    if held is None and wait_min > 0:  # 0 tries once: no marker, no notice, no wait
         shown = False
-        try:  # from the moment the ticket is held: a broken stderr or Ctrl-C below still leaves nothing behind
-            queued = f", {ahead} waiting ahead" if ahead else ""
-            print(f"lane-heavy: no free slot ({busy} busy{queued}); waiting up to {wait_min:g} min for one, first "
-                  f"come, first served (lane-heavy status shows who holds them)", file=sys.stderr, flush=True)
+        try:  # from the marker's first write: a broken stderr or Ctrl-C below still leaves nothing behind
+            try:
+                waiting.mkdir(exist_ok=True, mode=0o700)
+                prune_waiting(waiting)
+                write_json(marker, describe(argv), fsync=False)
+            except OSError as error:
+                raise HeavyError(f"cannot write in the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
+            print(f"lane-heavy: no free slot ({busy} busy); waiting up to {wait_min:g} min for one (lane-heavy status "
+                  f"shows who holds them)", file=sys.stderr, flush=True)
             deadline = time.monotonic() + wait_min * 60
             shown = True
             show_queued(f"heavy: queued ({total} slots busy)")
-            try:
-                while held is None and time.monotonic() < deadline:
-                    time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
-                    with queue_lock(directory):
-                        ahead = sum(1 for info in prune_waiting(waiting) if (ticket(info) or 0) < seq)
-                        # with as many waiters ahead as slots its turn cannot have come: no slot probing
-                        held = take_turn(directory, total, ahead)[0] if ahead < total else None
-                        if held is not None:  # leave the queue while still deciding, so the next waiter counts right
-                            with contextlib.suppress(OSError):
-                                marker.unlink()
-            except OSError as error:
-                raise HeavyError(f"cannot use the slot directory {directory}: {error.strerror}{SANDBOX_HINT}") from None
+            while held is None and time.monotonic() < deadline:
+                time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
+                held = take_slot(directory, total)[0]
         finally:
             with contextlib.suppress(OSError):
                 marker.unlink()
-            if ticket_fd is not None:
-                os.close(ticket_fd)  # after the unlink: a ticket on disk is never unheld while its waiter lives
             if shown:
                 show_queued(None)
     if held is None:
         rows = [row for row in slots(directory) if row["busy"]]
         holders = "".join(f"\n  slot {row['slot']}: {holder_line(row)}" for row in rows)
-        queued = f", {ahead} waiting ahead" if ahead else ""
-        print(f"lane-heavy: no free slot after {wait_min:g} min ({len(rows)} busy{queued}); the command did not "
-              f"run: {shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N, LANE_HEAVY_WAIT_MIN) "
+        print(f"lane-heavy: no free slot after {wait_min:g} min ({len(rows)} busy); the command did not "
+              f"run: {shlex.join(argv)}{holders}\nRetry later, wait longer (--wait-min N) "
               f"or check who holds them: lane-heavy status", file=sys.stderr)
         return EX_TEMPFAIL
     slot, fd = held

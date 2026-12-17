@@ -7,7 +7,8 @@ Covers:
 - `lane-heavy` without the `herdr` component: default slot dir `/tmp/lane-heavy-<uid>` (via `status --json`),
   and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
 - Env policy: neutral `LANE_HEAVY_*` take effect and legacy `HERDR_HEAVY_*` alone have no effect (MAX,
-  LANE_BUDGET, DIR, DIR_REQUIRED, SLOT, WAIT_MIN, POLL_S, NICE, BIN, and the test kit's `hermetic_env`).
+  LANE_BUDGET, DIR, SLOT, the report's HEAVY_BIN constant, and the test kit's `hermetic_env`); the former
+  WAIT_MIN, POLL_S and NICE settings are ignored too (module constants since #234).
 - `wt-hydrate`: outside a slot re-execs through `lane-heavy` only; with `lane-heavy` absent refuses (exit 69)
   naming `lane-heavy` and the `mux` component; ignores `HERDR_HEAVY_SLOT`.
 - Texts: `lane help all`, `lane-heavy --help`, `lane-heavy` error/timeout messages, `lane status`, and
@@ -30,6 +31,7 @@ from unittest.mock import patch
 from bootstrap import BootstrapApp, load_manifest
 from fake_mux_fixtures import write_fakes
 from gate_python import system_path
+from loomatic_testkit.constants import constants
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
@@ -214,8 +216,9 @@ def test_lane_heavy_env_max_and_budget_neutral_only() -> None:
         assert "LANE_HEAVY_LANE_BUDGET" in neutral_bad_budget.get("lane_budget_note", ""), neutral_bad_budget
 
 
-def test_lane_heavy_dir_required_slot_and_wait_env_ignore_legacy() -> None:
-    """`LANE_HEAVY_{DIR,DIR_REQUIRED,SLOT,WAIT_MIN,POLL_S,NICE}` work; `HERDR_HEAVY_*` alone have no effect."""
+def test_lane_heavy_dir_slot_and_wait_env_ignore_legacy() -> None:
+    """`LANE_HEAVY_{DIR,SLOT}` work; `HERDR_HEAVY_*` alone have no effect, nor do the former
+    `LANE_HEAVY_{WAIT_MIN,POLL_S,NICE}` settings."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -230,25 +233,13 @@ def test_lane_heavy_dir_required_slot_and_wait_env_ignore_legacy() -> None:
         assert legacy_dir["dir"] == expected_default, f"HERDR_HEAVY_DIR was not ignored: {legacy_dir!r}"
         assert legacy_dir["dir_source"] == "default", legacy_dir
 
-        # 2. LANE_HEAVY_DIR_REQUIRED=1 refuses even if HERDR_HEAVY_DIR is set; names LANE_HEAVY_DIR only.
-        refused = subprocess.run(
-            [str(LANE_HEAVY), "status", "--json"],
-            env=clean_env(home, LANE_HEAVY_DIR_REQUIRED="1", HERDR_HEAVY_DIR=str(slot_dir)),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert refused.returncode == 2, f"expected refusal exit 2, got {refused.returncode}: {refused.stderr!r}"
-        assert expected_default in refused.stderr, refused.stderr
-        assert "LANE_HEAVY_DIR" in refused.stderr, refused.stderr
-        for token in FORBIDDEN_HEAVY_TOKENS:
-            assert token not in refused.stderr, f"{token!r} in refusal stderr: {refused.stderr!r}"
-
-        # 3. HERDR_HEAVY_DIR_REQUIRED=1 alone is ignored.
+        # 2. HERDR_HEAVY_DIR_REQUIRED=1 alone is ignored.
         _proc, legacy_req = heavy_status_json(
             LANE_HEAVY, clean_env(home, HERDR_HEAVY_DIR_REQUIRED="1"),
         )
         assert legacy_req["dir"] == expected_default, legacy_req
 
-        # 4. LANE_HEAVY_SLOT=held bypasses slot acquisition; HERDR_HEAVY_SLOT=held alone does NOT.
+        # 3. LANE_HEAVY_SLOT=held bypasses slot acquisition; HERDR_HEAVY_SLOT=held alone does NOT.
         probe = (
             "import json, os; "
             "print(json.dumps({'lane': os.environ.get('LANE_HEAVY_SLOT'), "
@@ -256,45 +247,39 @@ def test_lane_heavy_dir_required_slot_and_wait_env_ignore_legacy() -> None:
         )
         in_slot = subprocess.run(
             [str(LANE_HEAVY), "--", sys.executable, "-I", "-B", "-c", probe],
-            env=clean_env(home, LANE_HEAVY_DIR_REQUIRED="1", LANE_HEAVY_SLOT="held"),
+            env=clean_env(home, LANE_HEAVY_SLOT="held"),
             capture_output=True, text=True, timeout=30,
         )
         assert in_slot.returncode == 0, f"LANE_HEAVY_SLOT failed to bypass acquisition: {in_slot.stderr!r}"
         assert json.loads(in_slot.stdout) == {"lane": "held", "herdr": None}
 
+        # HERDR_HEAVY_SLOT=held is no slot: the command takes a real one (slot 1) and only sees the variable.
         legacy_slot = subprocess.run(
             [str(LANE_HEAVY), "--", sys.executable, "-I", "-B", "-c", probe],
-            env=clean_env(home, LANE_HEAVY_DIR_REQUIRED="1", HERDR_HEAVY_SLOT="held"),
+            env=clean_env(home, LANE_HEAVY_DIR=str(slot_dir), HERDR_HEAVY_SLOT="held"),
             capture_output=True, text=True, timeout=30,
         )
-        assert legacy_slot.returncode == 2, (
-            f"HERDR_HEAVY_SLOT=held must be ignored (expected exit 2 refusal): "
-            f"rc={legacy_slot.returncode} stdout={legacy_slot.stdout!r} stderr={legacy_slot.stderr!r}"
+        assert legacy_slot.returncode == 0, legacy_slot.stderr
+        assert json.loads(legacy_slot.stdout) == {"lane": "1", "herdr": "held"}, (
+            f"HERDR_HEAVY_SLOT=held must be ignored (the command takes slot 1): {legacy_slot.stdout!r}"
         )
 
-        # 5. Invalid HERDR_HEAVY_{WAIT_MIN,POLL_S,NICE} alone are ignored; invalid LANE_HEAVY_WAIT_MIN fails.
+        # 4. Invalid HERDR_HEAVY_{WAIT_MIN,POLL_S,NICE} alone are ignored, and so are the former LANE_HEAVY_ ones.
         ignored_knobs = subprocess.run(
             [str(LANE_HEAVY), "--", "true"],
             env=clean_env(
                 home, LANE_HEAVY_DIR=str(slot_dir),
                 HERDR_HEAVY_WAIT_MIN="bogus", HERDR_HEAVY_POLL_S="bogus", HERDR_HEAVY_NICE="bogus",
+                LANE_HEAVY_WAIT_MIN="bogus", LANE_HEAVY_POLL_S="bogus", LANE_HEAVY_NICE="bogus",
             ),
             capture_output=True, text=True, timeout=30,
         )
         assert ignored_knobs.returncode == 0, f"legacy knobs were not ignored: {ignored_knobs.stderr!r}"
 
-        bad_wait = subprocess.run(
-            [str(LANE_HEAVY), "--", "true"],
-            env=clean_env(home, LANE_HEAVY_DIR=str(slot_dir), LANE_HEAVY_WAIT_MIN="bogus"),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert bad_wait.returncode == 2
-        assert "LANE_HEAVY_WAIT_MIN" in bad_wait.stderr, bad_wait.stderr
-
 
 def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
-    """`mux_lane.api.heavy_report()` honors `LANE_HEAVY_BIN` and ignores `HERDR_HEAVY_BIN`;
-    the test kit's `hermetic_env()` sets `LANE_HEAVY_DIR_REQUIRED=1` and drops `LANE_HEAVY_DIR`."""
+    """`mux_lane.api.heavy_report()` honors its HEAVY_BIN constant (the test kit's seam) and ignores
+    `HERDR_HEAVY_BIN`; the test kit's `hermetic_env()` drops `LANE_HEAVY_DIR` and sets no heavy variable."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -312,7 +297,7 @@ def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
 
         neutral = subprocess.run(
             [sys.executable, "-I", "-B", "-c", code],
-            env=clean_env(home, LANE_HEAVY_DIR=str(slot_dir), LANE_HEAVY_BIN=str(fake_bin)),
+            env=clean_env(home, LANE_HEAVY_DIR=str(slot_dir), **constants({"mux_lane.api.HEAVY_BIN": str(fake_bin)})),
             capture_output=True, text=True, timeout=30,
         )
         assert neutral.returncode == 0, neutral.stderr
@@ -341,8 +326,7 @@ def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
         )
         assert guard.returncode == 0, guard.stderr
         hermetic = json.loads(guard.stdout)
-        assert hermetic.get("LANE_HEAVY_DIR_REQUIRED") == "1", hermetic
-        assert "LANE_HEAVY_DIR" not in hermetic, hermetic
+        assert [key for key in hermetic if key.startswith("LANE_HEAVY_")] == [], hermetic
         assert "HERDR_HEAVY_DIR_REQUIRED" not in hermetic, hermetic
 
 
@@ -520,7 +504,7 @@ def test_lane_texts_and_help_contain_no_legacy_heavy_names() -> None:
             )
             assert timed_out.returncode == 75, f"expected EX_TEMPFAIL (75), got {timed_out.returncode}: {timed_out.stderr!r}"
             assert "lane-heavy" in timed_out.stderr, timed_out.stderr
-            assert "LANE_HEAVY_WAIT_MIN" in timed_out.stderr, timed_out.stderr
+            assert "--wait-min N" in timed_out.stderr, timed_out.stderr
             for token in FORBIDDEN_HEAVY_TOKENS:
                 assert token not in timed_out.stderr, f"{token!r} in timeout stderr: {timed_out.stderr!r}"
         finally:
