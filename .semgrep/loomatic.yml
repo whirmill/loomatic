@@ -1,0 +1,137 @@
+# Loomatic's local Semgrep rules (#264): the repository's own fail-closed rules, never a registry pack.
+# Scan: semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]
+# Test: semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.py .semgrep/loomatic.sh
+# (semgrep --test finds no tests in a dot directory given alone). A deliberate site carries
+# "# nosemgrep: <rule-id>" with its reason on the line before.
+rules:
+  - id: subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: subprocess with shell=True runs a string through /bin/sh; pass an argv list, or justify a trusted command string with a nosemgrep comment.
+    patterns:
+      - pattern: subprocess.$F(..., shell=$X, ...)
+      - pattern-not: subprocess.$F(..., shell=False, ...)
+  - id: os-system-or-popen
+    languages: [python]
+    severity: ERROR
+    message: os.system and os.popen go through the shell and lose the exit status; use subprocess.run with an argv list.
+    pattern-either:
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+  - id: yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: A YAML load without a safe loader can build arbitrary objects; use yaml.safe_load or yaml.safe_load_all.
+    pattern-either:
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.unsafe_load_all(...)
+      - pattern: yaml.full_load(...)
+      - pattern: yaml.full_load_all(...)
+      - patterns:
+          - pattern-either:
+              - pattern: yaml.load(...)
+              - pattern: yaml.load_all(...)
+          - pattern-not: yaml.$L(..., Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=yaml.CSafeLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=SafeLoader, ...)
+          - pattern-not: yaml.$L(..., Loader=CSafeLoader, ...)
+  - id: semgrep-remote-config
+    languages: [generic]
+    severity: ERROR
+    message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
+    pattern-either:
+      - pattern-regex: semgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
+      - pattern-regex: \bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
+    paths:
+      exclude: ["*.md", "*.txt"]
+  - id: secret-value-printed
+    languages: [python]
+    severity: WARNING
+    message: A value named as a secret is printed or logged; report its presence or a masked form.
+    patterns:
+      - pattern-either:
+          - pattern: print(..., <... $X ...>, ...)
+          - pattern: sys.$S.write(<... $X ...>)
+          - patterns:
+              - pattern: $LOG.$M(..., <... $X ...>, ...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^(debug|info|warning|error|critical|exception|log)$
+      # A name or a string key (os.environ["API_KEY"]) that carries a secret; has_secret, masked_password,
+      # token_path and the like only describe one.
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i)^["']?(?!(?:has|is|no|redacted|masked|empty|missing)_)[\w.]*?(?:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer|_token)(?!s?_(?:path|file|name|names|len|count|present|exists|env|var|ref|id)\b)\w*["']?$
+  - id: irreversible-git-in-code
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Code runs an irreversible Git operation (force push, remote branch deletion, hard reset, branch -D,
+      clean -f); it needs separate authority and an explicit, tested guard.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: '[..., "push", ..., $A, ...]'
+              - pattern: '(..., "push", ..., $A, ...)'
+              - pattern: $F(..., "push", ..., $A, ...)
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^["'](?:-f|--force(?:-with-lease|-if-includes)?(?:=.*)?|--delete|-d|--mirror|--prune|:.+|\+.+)["']$
+      - pattern: '[..., "reset", ..., "--hard", ...]'
+      - pattern: '(..., "reset", ..., "--hard", ...)'
+      - pattern: $F(..., "reset", ..., "--hard", ...)
+      - pattern: '[..., "branch", ..., "-D", ...]'
+      - pattern: '(..., "branch", ..., "-D", ...)'
+      - pattern: $F(..., "branch", ..., "-D", ...)
+      - patterns:
+          - pattern-either:
+              - pattern: '[..., "clean", ..., $A, ...]'
+              - pattern: '(..., "clean", ..., $A, ...)'
+              - pattern: $F(..., "clean", ..., $A, ...)
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^["'](?:-[a-zA-Z]*f[a-zA-Z]*|--force)["']$
+    paths:
+      exclude: ["**/tests/**"]
+  - id: pipe-to-shell
+    languages: [generic]
+    severity: ERROR
+    message: A downloaded script piped to a shell runs unpinned, unverified code; download, check a pinned checksum, then run.
+    pattern-regex: (?m)^[^#\n]*\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:-\S+\s+|\w+=\S*\s+)*)?(?:/\S*/)?(?:ba|z|da|k)?sh\b
+    paths:
+      exclude: ["*.md", "*.txt"]
+  - id: tls-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: TLS verification disabled; keep the default context and fix the trust store instead.
+    pattern-either:
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $CTX.verify_mode = ssl.CERT_NONE
+      - pattern: $CTX.check_hostname = False
+      - pattern: requests.$M(..., verify=False, ...)
+      - pattern: httpx.$M(..., verify=False, ...)
+  - id: tls-verify-disabled-shell
+    languages: [generic]
+    severity: ERROR
+    message: TLS verification disabled in a download (curl -k/--insecure, wget --no-check-certificate).
+    # One command only: the match stops at a pipe, a list operator or a comment (sort -k after curl is no flag).
+    pattern-regex: (?m)^[^#\n]*?(?:\bcurl\b[^\n|;&#]*?[\s"'](?:-[a-zA-Z]*k[a-zA-Z]*|--insecure)(?=[\s"',]|$)|\bwget\b[^\n|;&#]*?--no-check-certificate\b)
+    paths:
+      exclude: ["*.md", "*.txt"]
+  - id: shell-background-ampersand
+    languages: [bash]
+    severity: WARNING
+    message: A command backgrounded with & outlives its caller unowned; use mux-job or mux-service, or wait for it.
+    patterns:
+      - pattern: ... &
+      # Waited for at once (its pid taken first, or not): the caller owns it.
+      - pattern-not-inside: |
+          ... &
+          wait ...
+      - pattern-not-inside: |
+          ... &
+          $PID=$!
+          wait ...
+    paths:
+      # Remote GPU hosts have no mux: their setup scripts own their background jobs with pid files.
+      exclude: ["tools/gpu/**/remote/**"]

@@ -108,6 +108,9 @@ def post_merge_here(repo: Repo, path: Path, merged: str) -> str:
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("w") as out:
+            # [post_merge] is the repository's own command string (.agents/forge.toml), a shell command by
+            # design, never input from elsewhere.
+            # nosemgrep: subprocess-shell-true
             process = subprocess.Popen(command, shell=True, cwd=path, stdin=subprocess.DEVNULL, stdout=out,
                                        stderr=subprocess.STDOUT, start_new_session=True)
             try:

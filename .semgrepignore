@@ -1,0 +1,8 @@
+# Semgrep scans tests too (its built-in list skips tests/ when a project has no .semgrepignore).
+.git/
+.venv/
+node_modules/
+# The rules and their annotated fixtures (semgrep --test).
+.semgrep/
+# Copies of repository files used as installer test input.
+installer/tests/fixtures/
