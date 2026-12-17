@@ -36,27 +36,32 @@ and where each rule is enforced are in [principles](docs/principles.md).
 
 - **One contract, every harness:** the agents' rules are written once in
   `contracts/` and rendered for Claude Code, Codex, Pi and Antigravity.
-- **Shell first, nothing extra:** agents use plain CLIs (`rg`, `fd`, `jq`,
-  `yq`, `ast-grep`, `gh`) with small, bounded output; no MCP server, plugin,
-  hook or tool is added without a gap the existing ones cannot fill.
-- **Root sessions, not subagents:** delegated work runs as a separate harness
-  session in its own pane and worktree (one writer each), and the coordinating
-  session keeps the authority and checks the result.
+- **Lean tools:** agents use plain CLIs (`rg`, `fd`, `jq`, `yq`, `ast-grep`,
+  `gh`) with small, bounded output, over MCP servers and plugins; no MCP server,
+  plugin, hook or tool is added without a gap the existing ones cannot fill.
+- **Root sessions, not subagents; Rex and Herdr are peers:** delegated work runs
+  as a separate harness session in its own pane and worktree, and the coordinating
+  session keeps the authority and checks the result. Orchestration is to work the
+  same on both multiplexers (a goal, not yet complete), and neither is a built-in
+  default: each machine chooses one with `install --mux-backend rex|herdr` or
+  `mux backend set rex|herdr` and installs only that one, the other opt-in
+  ([details](docs/principles.md#3-root-sessions-only-rex-and-herdr-are-peers)).
+- **Your accounts, no surprises:** no paid usage, highest effort levels
+  (`xhigh`/`max`) or model/provider fallback without your decision; the one
+  fallback is a route you declare for a role (a metered one only when you list
+  it), always reported.
+- **Your data stays yours:** secrets, logins and per-machine settings live in
+  local files, never in the repository; a private overlay can version the
+  per-machine settings, never secrets or logins.
 - **Fail closed:** where a mistake is costly (billing settings, secrets,
   irreversible forge actions such as a merge or a force push), the tooling refuses
   what it cannot verify, the server's rules hold where the forge offers them, and
   the owner's approval elsewhere.
-- **Your accounts, no surprises:** no paid usage, highest effort levels
-  (`xhigh`/`max`) or model/provider fallback without your decision; the one
-  fallback is a subscription route you declare for a role, always reported.
-- **Rex and Herdr are peers in code** (a goal, not yet complete): orchestration is to
-  work the same on both multiplexers, and neither is a built-in default: each
-  machine chooses one with `install --mux-backend rex|herdr` or `mux backend set rex|herdr`
-  and installs only that one, the other opt-in
-  ([details](docs/principles.md#8-rex-and-herdr-are-peers)).
-- **Your data stays yours:** secrets, logins and per-machine settings live in
-  local files, never in the repository; a private overlay can version the
-  per-machine settings, never secrets or logins.
+- **One owner each:** one writer per worktree, no command backgrounded with `&`
+  (jobs and services run in their own panes), and one shared memory (Engram) for
+  every harness.
+- **Tested changes:** every behavioral change ships a test that fails without it,
+  and a behavioral or risky change gets a read-only reviewer of another vendor.
 
 ## Support tiers
 

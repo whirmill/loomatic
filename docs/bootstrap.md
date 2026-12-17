@@ -96,7 +96,7 @@ file; an overlay that installs the same file refuses it.
 
 ### One multiplexer backend per machine
 
-Owner decision of 2026-12-16 (#239; [principle 8](principles.md#8-rex-and-herdr-are-peers)): each machine installs and
+Owner decision of 2026-12-16 (#239; [principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers)): each machine installs and
 runs one multiplexer backend, the `rex` or the `herdr` component; the other is an opt-in component. The defaults name
 neither: there is no built-in backend. An install without `--components` (and without a pinned selection, which is
 what the machine has) adds the backend the machine is told, the first of:

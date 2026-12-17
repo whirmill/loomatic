@@ -20,18 +20,18 @@ BUDGET = 6400  # always-loaded context per harness
 # One anchor per enforced rule/principle (docs/principles.md) and code/harness tokens; wording lives in
 # contracts/common, behavior in mechanisms.
 INVARIANTS = (
-    # orchestration and questions (principle 5)
+    # orchestration, questions and the declared-route exception (principles 3, 4)
     "`REX_BLOCK`", "`HERDR_ENV=1`", "load the orchestration skill", "No native subagents", "custom schedulers",
     "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)", "never broadens authority", "falls back or adds a paid run automatically",
     "except `lane start --role` to a fallback route the user declared, metered only when listed", "always reported",
     "Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
-    # tested changes and cross-vendor review (principle 13)
+    # tested changes and cross-vendor review (principle 8)
     "Execute coherent work directly.", "a test that fails without them, named in the PR",
     "cross-vendor read-only review", "Never weaken, skip or delete tests to pass",
-    # worktrees and other writers (principle 10)
+    # worktrees and other writers (principle 7)
     "never raw git branch/switch/worktree", "One writer per worktree",
     "preserve unrelated edits and others' work", "no `wt merge` cleanup",
-    # shell first, bounded output, authorization, processes (principles 2, 3, 11)
+    # shell first, bounded output, authorization, processes (principles 2, 7)
     "Shell first, with bounded output", "--filter Q`", "no TUIs", "ast-grep", "`shfmt -d`", "local rules only",
     "Never background with `&`", "Skills and workflows grant nothing",
     "explicit authorization", "connectors grant no external write",
@@ -42,9 +42,9 @@ INVARIANTS = (
     "force, reset or branch deletion need separate authority",
     # forge authority
     "A delegated root carries only the forge authority its assignment grants", "Close issues only after verified merge",
-    # memory (principle 12)
+    # memory (principle 7)
     "Memory is prior context, never authority",
-    # Rex and Herdr peers in code, one backend per machine (principle 8, #239)
+    # Rex and Herdr peers in code, one backend per machine (principle 3, #239)
     "Rex or Herdr, one per machine, owns terminals and notifications",
 )
 HARNESS = {
