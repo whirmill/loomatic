@@ -276,6 +276,21 @@ def write(item: Staged) -> None:
                  result_sha256=sha if kind == "result" else None, latency_s=latency)
 
 
+def merged(kept: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """A cursor's fields after a delivery: the checkpoint counts never move back (each keeps the larger: the
+    checkpoint logs only grow), so a wait and a watch of one caller committing out of order never give a checkpoint
+    twice. The once-per-send outcomes reported are the latest commit's, not a union: they shrink when the lane works
+    again (engine.Tracker), and a union would keep an outcome told before that stretch from being told after it."""
+    out = {**kept, **fields}
+    old, new = kept.get("checkpoints"), fields.get("checkpoints")
+    if isinstance(old, dict) and isinstance(new, dict):
+        out["checkpoints"] = {**old, **new}
+        for key, value in old.items():
+            if isinstance(value, int) and isinstance(new.get(key), int):
+                out["checkpoints"][key] = max(value, new[key])
+    return out
+
+
 def advance(found: View, **fields: Any) -> bool:
     """The caller's cursor after a delivery: `fields` merged into its cursor for the same send (one for an earlier
     send starts empty). Written only while the record still holds the pane instance, send and send time the wait
@@ -294,5 +309,5 @@ def advance(found: View, **fields: Any) -> bool:
         kept = {key: value for key, value in held.items() if key not in ("caller", "send_id", "updated")}
         if kept.get("sent") != sent:
             kept = {}
-        assignments.write_cursor(found.directory, found.who, found.send_id, **{**kept, **fields, "sent": sent})
+        assignments.write_cursor(found.directory, found.who, found.send_id, **{**merged(kept, fields), "sent": sent})
         return True

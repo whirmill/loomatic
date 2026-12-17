@@ -221,13 +221,16 @@ else:
         def watch(name: str, minutes: str = "1") -> subprocess.Popen[str]:
             return subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-n", "--foreground", "--timeout-min",
                                      minutes, "--as", name], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True)
+                                    text=True, start_new_session=True)
         first = watch("alice")
+        self.addCleanup(hygiene.end_group, first)
         self.assertTrue(self.wait_until(lambda: armed(1)))
         other = watch("bob")
+        self.addCleanup(hygiene.end_group, other)
         self.assertTrue(self.wait_until(lambda: armed(2)))
         self.assertIsNone(first.poll(), "another caller's watch never replaces it")
         again = watch("alice", "0.05")
+        self.addCleanup(hygiene.end_group, again)
         self.assertTrue(self.wait_until(lambda: first.poll() is not None, 15), "its own covering watch never replaced it")
         out, err = first.communicate(timeout=5)
         self.assertEqual(first.returncode, 5, out + err)  # REPLACED_EXIT: its own caller's covering watch

@@ -533,3 +533,35 @@ def test_a_delivery_row_names_its_backend_harness_and_checkpoint_kind(engine: En
     assert [(row.get("backend"), row.get("kind"), row.get("outcome"), row.get("checkpoint_kind"))
             for row in delivered] == [(engine.name, engine.state.read_json(
                 engine.state.state_path("lane-u", ".lane"))["kind"], "checkpoint", "summary")], delivered
+
+
+def test_a_watch_on_a_lane_of_another_machine_is_told_its_replacement_apart_from_a_wait(
+        engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A watch over a lane on another machine keeps the legacy `<lane>.watch` here; its replacement marker beside it is
+    `<lane>.watch.replaced`, never the `<lane>.replaced` a wait on that lane is told its replacement by."""
+    watching, state = engine.modules["watching"], engine.state
+    seen: list[list[Path]] = []
+
+    def fan_out(lanes: list[str], minutes: float, coalesce: str) -> tuple[str, int, list]:
+        seen.append(list(engine.modules["ctx"].REPLACED_MARKERS))
+        return "lane watch: no event", 0, []
+    monkeypatch.setattr(watching, "pointer", lambda lane: {"machine": "box2"})
+    monkeypatch.setattr(watching, "any_forwarded", lambda lanes: True)
+    monkeypatch.setattr(watching, "fan_out_watch", fan_out)
+    monkeypatch.setattr(watching, "checked_lane", lambda lane: None)
+    code, out, err = engine.run("watch", "far-a", "--foreground", "--timeout-min", "0.01")
+    assert code == 0, (out, err)
+    assert seen == [[state.state_path("far-a", ".watch.replaced")]], seen
+    assert state.state_path("far-a", ".pid").with_suffix(".replaced") not in seen[0]
+
+
+def test_a_late_commit_of_the_same_caller_never_moves_its_checkpoint_counts_back(engine: Engine) -> None:
+    """Two deliveries of one caller for the same send, committed out of order (a wait and a watch): the cursor keeps
+    the larger checkpoint counts, so the earlier checkpoint is never given again."""
+    delivery, store = engine.modules["delivery"], engine.modules["assignments"]
+    pane = engine.fake.add_pane("editor", agent="idle")
+    assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(engine.base / "task.md"))[0] == 0
+    found = delivery.view(pane, engine.fake.own)
+    assert delivery.advance(found, checkpoints={"log": 2, "lines": 0})
+    assert delivery.advance(found, checkpoints={"log": 1, "lines": 0})  # the older one, committed later
+    assert store.read_cursor(found.directory, engine.fake.own, found.send_id)["checkpoints"] == {"log": 2, "lines": 0}

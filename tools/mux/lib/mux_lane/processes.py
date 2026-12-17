@@ -153,6 +153,14 @@ def _pid_exited(pid: int) -> bool:
     return not stat_out or stat_out.startswith("Z")
 
 
+def replaced_marker(marker: Path) -> Path:
+    """Where the wait or watch whose pid `marker` holds is told what replaced it, beside that marker and never another
+    one's: a wait's `<lane>.pid` and a caller's `wait-<caller>.pid` or `watch-<caller>.pid` swap `.pid` for `.replaced`;
+    a watch's `<lane>.watch` (one on a lane of another machine, or forwarded here) keeps its name:
+    `<lane>.watch.replaced`, never the wait's `<lane>.replaced`."""
+    return marker.with_suffix(".replaced") if marker.suffix == ".pid" else marker.with_name(f"{marker.name}.replaced")
+
+
 def replace_watch(old_pid: int, old_lanes: list[str], by: str, *, wait_s: float = 5.0,
                   markers: list[Path] | None = None) -> int | None:
     """Stop an earlier watch by the same coordinator (its process group), marking it replaced (`markers`: its

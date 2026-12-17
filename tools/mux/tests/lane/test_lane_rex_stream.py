@@ -141,6 +141,21 @@ class RexStreamRulesTest(unittest.TestCase):
 
     # the rules ------------------------------------------------------------------------------------------
 
+    def test_a_harness_error_read_off_the_screen_carries_no_report_time(self) -> None:
+        # #234 B4 re-review: a look that answers from the block's screen (a harness error line, no report now) has no
+        # report time, so a wait never takes that live failure for the idle from before its send; the look before
+        # it, answered from a report, had that report's time.
+        self.records = [self.root("working", at(1))]
+        self.assertEqual(self.backend.look(self.BLOCK, record={})[1], "working")
+        self.assertEqual(self.backend.look_time(self.BLOCK), self.rex.parse_stamp(at(1)).timestamp())
+        self.records = []  # the report is gone; the harness printed its error and stopped
+        screen = ["● Working on it", "■ stream error: unexpected status 401 Unauthorized"]
+        with mock.patch.object(self.backend, "capture_lines", return_value=screen):
+            _, state, error, note = self.backend.look(self.BLOCK, record={})
+        self.assertEqual((state, error), ("idle", None))
+        self.assertIn("401", note or "")
+        self.assertIsNone(self.backend.look_time(self.BLOCK))
+
     def test_twenty_working_reports_then_idle_take_at_most_two_status_calls(self) -> None:
         self.records = [self.root("working", at(1))]
         lines = [report_line(self.BLOCK, "working", at(2 + n), msg=f"tool {n}") for n in range(20)]

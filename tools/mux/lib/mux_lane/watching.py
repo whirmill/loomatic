@@ -31,7 +31,9 @@ from .forwarding import any_forwarded, checked_lane, fan_out_watch, pointer
 from .engine import (
     ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
-from .processes import async_list, detach, own_group, replace_watch, running_watch, wake, watch_replaced_by
+from .processes import (
+    async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
+)
 from .results import result_step
 from .state import (
     digest, lane_record, log, mark_seen, notify, recorded_result_file, save_checkpoints, sent_marker,
@@ -608,7 +610,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     replacement_cmd = f"{ctx.TOOL} watch {' '.join(lanes)}"
     for old_pid, old_lanes in same_watches.items():
         if replace_watch(old_pid, old_lanes, replacement_cmd,
-                         markers=[watch_marker(lane).with_suffix(".replaced") for lane in old_lanes]):
+                         markers=[replaced_marker(watch_marker(lane)) for lane in old_lanes]):
             for lane in old_lanes:
                 log(state_path(lane, ".log"), f"watch replaced pid={old_pid} by pid={os.getpid()}")
     if not args.foreground and not detach():
@@ -617,7 +619,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         return 0
     owned_lanes = [lane for lane in lanes if lane not in foreign_lanes]
     pid_files = [watch_marker(lane) for lane in owned_lanes]
-    replaced_markers = [watch_marker(lane).with_suffix(".replaced") for lane in lanes]
+    replaced_markers = [replaced_marker(watch_marker(lane)) for lane in lanes]
 
     def release() -> None:
         for pid_file in pid_files:
