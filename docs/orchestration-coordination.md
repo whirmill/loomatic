@@ -455,16 +455,21 @@ lane) it notifies:
 
 - `blocked`: the lane, the command to read the dialog (`herdr --machine <label>` for a lane started elsewhere) and the
   re-arm command;
-- `idle` or `done` with a fresh final `RESULT:` line in the lane's recorded result file (written after the last send):
-  "a result nobody is waiting for", once per result and never for one a wait delivered (the wait records its digest in
-  `<lane>.seen`; a lane forwarded here from another machine is left to its coordinator, whose delivery record is there). Delivery is per send: a `.seen` older than the last send does not hide that send's
-  result. Its own record is `<lane>.announced`: the notification reaches the user, not the coordinator, so the next
-  watch still reports it.
+- `idle` or `done` with a fresh final `RESULT:` line in the lane's current result file (its assignment record's result
+  path, else the start record's; written after the last send): "a result nobody is waiting for", once per result and
+  never for one a wait delivered (the record's `delivered` digest; a lane forwarded here from another machine is left
+  to its coordinator, whose delivery record is there). Both digests are the current assignment's: a new one (`--brief`,
+  `--new-result`, a named follow-up) clears them, so its result is news even with the same text. The notice records
+  its digest as the record's `announced`, never `delivered`: the notification reaches the user, not the coordinator,
+  so the next wait still returns it. A lane with no assignment record (its multiplexer could not tell the pane's
+  instance, or a send from before records) is judged by the legacy markers until they retire: `<lane>.seen` (a wait
+  delivered it, counted only when newer than the last send) and `<lane>.announced`.
 
 When the pane that turns `idle` or `done` is the recorded coordinator of lanes, it checks them, since a coordinator wakes
 only when its own wait or watch exits: a lane with no armed wait (`.pid`, `.watch`, `.remote-pid`, a caller's
 `.meta/wait-<caller>.pid` or `.meta/watch-<caller>.pid`) that is `working` or
-`blocked`, or settled with a fresh `RESULT:` line nobody was told about, needs a wait nothing will arm. A lane started from
+`blocked`, or settled with a fresh `RESULT:` line no wait delivered (listed as "result unread": one only announced to
+the user is unread too), needs a wait nothing will arm. A lane started from
 this coordinator on another machine is asked nothing, its state lives there: unless a wait delivered its result since the
 last send it is named as "state not known here". Mirror records are skipped. Because a Claude Code coordinator arms its
 watch right before its turn ends, laneguard re-checks after a short settle (`LANE_GUARD_SETTLE_S`, default 3 s, at most 5)
