@@ -56,18 +56,27 @@ by the tests, because they add always-on context.
 
 **What.** Agents use plain shell tools before anything else, and ask them for small answers: list matching
 files (`rg -l`), count (`rg -c`), stop after a few matches (`-m N`), cut with `| head`, use quiet or
-porcelain flags. The contract names the tools: `rg` and `fd` to search, `fd | fzf --filter Q` when the exact
-name is unknown (never interactive `fzf`, which would wait for a keypress no one sends), `jq` and `yq` for
+porcelain flags. The contract names the tools: `rg` and `fd` to search, `fzf --filter Q` for fuzzy names
+(abbreviations and typos that fd cannot match), `jq` and `yq` for
 JSON, YAML and TOML, `ast-grep` for structural search and rewrites, `uv` honoring the lockfile, and
 ShellCheck, `shfmt -d` and actionlint on changed shell scripts and workflows. Any static analyzer runs only
 with local rules, never a remote rule registry or `--config auto`: the rule is tool-neutral, so it holds
 wherever an analyzer comes from. Example: to find where a setting is read, `rg -l 'routing.toml' tools/mux/` prints
 a few file names instead of hundreds of matching lines.
 
+No TUIs (#264): a full-screen or interactive program (fzf without `--filter`, k9s, lazydocker, harlequin, posting,
+a pager, `watch`, bare `dive`) waits for a keypress no one sends or never exits, so an agent uses the tool's batch
+flags (`--filter`, `--no-follow`, `--stop-after`, `-j`) or tells the user to run it.
+
 A tool that is not part of the toolbelt below carries its instructions with it: an opt-in component binds a
 whole shared skill (`[optional.<skill>]` in `skills/selection.toml`), installed in every harness only where
 the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `browser-debug`; Posting:
-`api-probes`). No contract or always-installed skill mentions an optional tool or says "if installed".
+`api-probes`). No contract or always-installed skill mentions such a skill-bound tool or says "if installed".
+An opt-in CLI without a bound skill (hadolint, act, dive, pandoc, stern, gitleaks, glances; #264, the owner's
+decision) gets a short non-interactive recipe, "where installed", in the shared skill whose work calls for it,
+instead of a skill of its own (the description budget has no room for one per tool); the skill never assumes it.
+The implementation skill's `focused_checks.py` runs hadolint on a changed Dockerfile and a project's own Semgrep
+rules (`.semgrep/`) on the changed files, each reported as not run where the tool is missing.
 
 Every harness component installs the same toolbelt: it implies the `agent-shell` component (`implies` in
 `installer/manifest.toml`), whose package lists carry the search tools (ripgrep, fd, jq, fzf, gh), the shell tools
@@ -95,8 +104,12 @@ work instead of for scrolling.
 
 **Enforced.**
 - `contracts/common/tools.md` (the text). `INVARIANTS` in `tests/repo/test_root_contracts.py` pins the
-  bounded-output sentence, `fzf --filter` (never interactive), `ast-grep`, `shfmt -d` and the local-rules-only
+  bounded-output sentence, `fzf --filter`, "no TUIs", `ast-grep`, `shfmt -d` and the local-rules-only
   analyzer rule; the other tool names are contract text only.
+- `tests/repo/test_focused_checks.py`: hadolint on Dockerfiles (not on look-alikes such as `Dockerfile.md`) and one
+  scan with the project's `.semgrep/` rules, each not run where the tool is missing. Loomatic's own rules
+  (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
+  has no semgrep, so neither is a CI gate.
 - `installer/lib/loomatic_installer/skill_selection.py`: an `[optional.<skill>]` skill installs only where its component is installed
   (`installer/tests/test_skill_selection.py`); `tests/repo/test_skill_sizes.py` keeps every harness under its description
   budget with every optional skill installed.
