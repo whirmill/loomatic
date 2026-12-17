@@ -143,6 +143,13 @@ def recall(root: Path, repo: dict[str, Any], lock_fd: int, source: str = "startu
 Note = tuple[str, Listing, dict[str, Any]]
 NEWEST = "Durable notes, newest first ({} of {}; `agent-memory read <ref>` for full text):"
 RELEVANT = "On this branch's changed files ({} of {}):"
+# The obligations a session start injects before the recall (the hooks send `context` verbatim): the skill holds
+# the rules and the contract says memory is never authority.
+PROTOCOL = """Engram project memory is active here (rules: skill `engram-memory`).
+- Before investigating an area, incident or past decision, run `agent-memory search "<terms>"`.
+- Once durable knowledge is established (a decision and its rationale, a root cause, a non-obvious discovery, a convention), save it to project scope without being asked.
+- Verify the paths, commands and state a note names before relying on it."""
+EMPTY_RECALL = "No notes saved yet for this repository."
 
 
 def note_line(note: Note) -> str:
@@ -210,9 +217,10 @@ def render(root: Path, repo: dict[str, Any], project: Listing, personal: Listing
             lines = fit(parts, NEWEST, notes, budget)
     if lines:
         parts.append(NEWEST.format(len(lines), len(notes)) + "\n" + "\n".join(lines))
+    text = clip("\n\n".join(parts), budget)
     return {"enabled": True, "repository": repo["name"], "branch": repo["branch"], "notes": total,
-            "checkpoint": current is not None, "sync_warning": warning,
-            "text": clip("\n\n".join(parts), budget), "memory_is_authority": False}
+            "checkpoint": current is not None, "sync_warning": warning, "text": text,
+            "context": f"{PROTOCOL}\n\n{text.strip() or EMPTY_RECALL}", "memory_is_authority": False}
 
 
 def save(root: Path, info: dict[str, Any], repo: dict[str, Any], args: argparse.Namespace,
