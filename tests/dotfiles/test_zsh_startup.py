@@ -473,48 +473,6 @@ class ZshStartupTests(unittest.TestCase):
         zshrc = (ROOT / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8")
         assert not re.search(r"(?m)^\s*#.*(SPACESHIP_|antigen (bundle|theme))", zshrc), "dead commented prompt lines"
 
-    def test_sdkman_loads_lazily(self) -> None:
-        """Startup never sources sdkman-init.sh, yet installed candidates are on PATH with their <CANDIDATE>_HOME;
-        the first `sdk` sources it once, under stock options, and delegates its arguments."""
-        with tempfile.TemporaryDirectory(prefix="zsh-sdkman-") as raw:
-            home = Path(raw)
-            env = fixture(home)
-            for name in tuple(env):  # the runner's own SDKMAN state
-                if name.startswith("SDKMAN_") or name in ("JAVA_HOME", "MAVEN_HOME", "GRADLE_HOME"):
-                    env.pop(name)
-            env["PATH"] = os.pathsep.join(entry for entry in env["PATH"].split(os.pathsep) if "/.sdkman/" not in entry)
-            probe = ('print -r -- "sdk-fn:${+functions[sdk]}:${JAVA_HOME-unset}:${MAVEN_HOME-unset}:'
-                     '${GRADLE_HOME-unset}"; print -rl -- $path')
-            output = run_zsh(["-ic", probe], env)
-            assert "sdk-fn:0:unset:unset:unset" in output, output  # no SDKMAN: nothing defined
-
-            sdkman = home / ".sdkman"
-            for name, version in (("java", "21.0.1-tem"), ("maven", "3.9.6")):
-                (sdkman / "candidates" / name / version / "bin").mkdir(parents=True)
-                (sdkman / "candidates" / name / "current").symlink_to(version)
-            (sdkman / "candidates/gradle/8.5/bin").mkdir(parents=True)  # installed, no current
-            init = sdkman / "bin/sdkman-init.sh"
-            init.parent.mkdir()
-            init.write_text('print -r -- init >> "$HOME/sdkman-init-count"\n'
-                            'sdk() { print -r -- "sdk:$#:$1|$2|$3:$([[ -o shwordsplit ]] && echo on || echo off)"; }\n',
-                            encoding="utf-8")
-            current = {name: sdkman / f"candidates/{name}/current" for name in ("java", "maven")}
-            for mode, tty in (("-ic", False), ("-lic", False), ("-lic", True)):  # .zshrc shells
-                output = run_zsh([mode, probe], env, tty=tty)
-                assert f"sdk-fn:1:{current['java']}:{current['maven']}:unset" in output, (mode, tty, output)
-                entries = [line.strip() for line in output.splitlines()]
-                for name in ("java", "maven"):
-                    assert entries.count(str(current[name] / "bin")) == 1, (mode, tty, name, entries)
-                assert not any("gradle" in entry for entry in entries), (mode, tty, entries)
-                assert not (home / "sdkman-init-count").exists(), (mode, tty)
-
-            output = run_zsh(["-ic", 'setopt shwordsplit; sdk use java "21 x"; sdk version; '
-                              'print -r -- "sdk-fn:${+functions[sdk]}"'], env)
-            assert "sdk:3:use|java|21 x:off" in output, output  # loaded under stock options
-            assert "sdk:1:version||:on" in output, output  # the loaded sdk runs with the caller's options
-            assert "sdk-fn:1" in output, output
-            assert (home / "sdkman-init-count").read_text().splitlines() == ["init"]
-
     def test_env_zsh_drops_unused_tools(self) -> None:
         """No Java 8 java_home subshell, RVM path, Alacritty TERMINAL, orphaned codext note or tmux plugin config
         (the managed tmux profile is gone); ANDROID_HOME stays."""

@@ -35,12 +35,8 @@
     command_execution_time
     background_jobs
     direnv
-    asdf
     virtualenv
     anaconda
-    pyenv
-    goenv
-    nodenv
     nodeenv
     # node_version
     # go_version
@@ -50,15 +46,6 @@
     # laravel_version
     # java_version
     # package
-    rbenv
-    rvm
-    fvm
-    luaenv
-    jenv
-    plenv
-    perlbrew
-    phpenv
-    scalaenv
     haskell_stack
     kubecontext
     terraform
@@ -254,30 +241,6 @@
 
   typeset -g POWERLEVEL9K_PACKAGE_BACKGROUND=
   typeset -g POWERLEVEL9K_PACKAGE_FOREGROUND=117
-
-  # runtimes via ASDF (text in their own color, no bg)
-  typeset -g POWERLEVEL9K_ASDF_BACKGROUND=
-  typeset -g POWERLEVEL9K_ASDF_FOREGROUND=244
-  typeset -g POWERLEVEL9K_ASDF_SOURCES=(shell local global)
-  typeset -g POWERLEVEL9K_ASDF_PROMPT_ALWAYS_SHOW=false
-  typeset -g POWERLEVEL9K_ASDF_SHOW_SYSTEM=true
-
-  typeset -g POWERLEVEL9K_ASDF_RUBY_BACKGROUND=          ; typeset -g POWERLEVEL9K_ASDF_RUBY_FOREGROUND=168
-  typeset -g POWERLEVEL9K_ASDF_PYTHON_BACKGROUND=        ; typeset -g POWERLEVEL9K_ASDF_PYTHON_FOREGROUND=37
-  typeset -g POWERLEVEL9K_ASDF_GOLANG_BACKGROUND=        ; typeset -g POWERLEVEL9K_ASDF_GOLANG_FOREGROUND=37
-  typeset -g POWERLEVEL9K_ASDF_NODEJS_BACKGROUND=        ; typeset -g POWERLEVEL9K_ASDF_NODEJS_FOREGROUND=70
-  typeset -g POWERLEVEL9K_ASDF_RUST_BACKGROUND=          ; typeset -g POWERLEVEL9K_ASDF_RUST_FOREGROUND=208
-  typeset -g POWERLEVEL9K_ASDF_DOTNET_CORE_BACKGROUND=   ; typeset -g POWERLEVEL9K_ASDF_DOTNET_CORE_FOREGROUND=134
-  typeset -g POWERLEVEL9K_ASDF_PHP_BACKGROUND=           ; typeset -g POWERLEVEL9K_ASDF_PHP_FOREGROUND=99
-  typeset -g POWERLEVEL9K_ASDF_JAVA_BACKGROUND=          ; typeset -g POWERLEVEL9K_ASDF_JAVA_FOREGROUND=32
-  typeset -g POWERLEVEL9K_ASDF_ELIXIR_BACKGROUND=        ; typeset -g POWERLEVEL9K_ASDF_ELIXIR_FOREGROUND=129
-  typeset -g POWERLEVEL9K_ASDF_ERLANG_BACKGROUND=        ; typeset -g POWERLEVEL9K_ASDF_ERLANG_FOREGROUND=125
-  typeset -g POWERLEVEL9K_ASDF_POSTGRES_BACKGROUND=      ; typeset -g POWERLEVEL9K_ASDF_POSTGRES_FOREGROUND=31
-  typeset -g POWERLEVEL9K_ASDF_HASKELL_BACKGROUND=       ; typeset -g POWERLEVEL9K_ASDF_HASKELL_FOREGROUND=172
-  typeset -g POWERLEVEL9K_ASDF_JULIA_BACKGROUND=         ; typeset -g POWERLEVEL9K_ASDF_JULIA_FOREGROUND=70
-  typeset -g POWERLEVEL9K_ASDF_LUA_BACKGROUND=           ; typeset -g POWERLEVEL9K_ASDF_LUA_FOREGROUND=32
-  typeset -g POWERLEVEL9K_ASDF_FLUTTER_BACKGROUND=       ; typeset -g POWERLEVEL9K_ASDF_FLUTTER_FOREGROUND=38
-  typeset -g POWERLEVEL9K_ASDF_PERL_BACKGROUND=          ; typeset -g POWERLEVEL9K_ASDF_PERL_FOREGROUND=67
 
   # ------------------------ OTHER SEGMENTS (unchanged, rainbow palette) ------------------------
   typeset -g POWERLEVEL9K_BACKGROUND_JOBS_VERBOSE=false
