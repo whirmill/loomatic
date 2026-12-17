@@ -23,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[2]
 def fixture(home: Path) -> dict[str, str]:
     shutil.copy2(ROOT / "dotfiles/zsh/.zprofile", home / ".zprofile")
     shutil.copy2(ROOT / "dotfiles/zsh/.zshrc", home / ".zshrc")
+    if (ROOT / "dotfiles/zsh/.zsh_plugins.txt").is_file():  # test_antidote_plugins asserts it is there
+        shutil.copy2(ROOT / "dotfiles/zsh/.zsh_plugins.txt", home / ".zsh_plugins.txt")
     # This probes startup/secret loading, not host completion ownership. Like
-    # the Antigen stub below, isolate completions from runner-specific prompts.
+    # the antidote stub below, isolate completions from runner-specific prompts.
     completions = home / "completion-fixture"
     completions.mkdir()
     (completions / "compinit").write_text("return 0\n", encoding="utf-8")
@@ -42,11 +44,13 @@ def fixture(home: Path) -> dict[str, str]:
         "print -r -- secret-source >> \"$HOME/secret-count\"\nexport FIXTURE_SECRET=present\n",
         encoding="utf-8",
     )
-    antigen = home / ".antigen/antigen.zsh"
-    antigen.parent.mkdir()
-    antigen.write_text(
-        "antigen() {\n"
-        "  if [[ $1 == apply ]]; then\n"
+    antidote = home / ".antidote/antidote.zsh"
+    antidote.parent.mkdir()
+    antidote.write_text(
+        "antidote() {\n"
+        "  if [[ $1 == home ]]; then\n"
+        "    REPLY=\"$HOME/antidote-home\"; print -r -- \"$REPLY\"\n"
+        "  elif [[ $1 == load ]]; then\n"
         "    path=(${path:#$HOME/.local/bin})\n"
         "    export PATH=\"$HOME/plugin/bin:$PATH\"\n"
         "  fi\n"
@@ -208,59 +212,41 @@ def ff_calls(home: Path) -> list[str]:
     return calls.read_text().splitlines() if calls.exists() else []
 
 
-# What Antigen's generated cache (init.zsh) does on `antigen apply`: compinit is
-# deferred to the first prompt, and compdef is a no-op until it runs.
-ANTIGEN_CACHE_STUB = """antigen() {
-  [[ $1 == apply ]] || return 0
-  _antigen_compinit () {
-    autoload -Uz compinit; compinit -i -d "$HOME/.antigen/.zcompdump"; compdef _antigen antigen
-    add-zsh-hook -D precmd _antigen_compinit
-  }
-  autoload -Uz add-zsh-hook; add-zsh-hook precmd _antigen_compinit
-  compdef () {}
+# What antidote's static bundle does on `antidote load`: it extends fpath (a completion the one compinit must find)
+# and sources plugins that call compdef before that compinit (the oh-my-zsh git plugin does).
+ANTIDOTE_STUB = """antidote() {
+  if [[ $1 == home ]]; then REPLY="$HOME/antidote-home"; print -r -- "$REPLY"; return; fi
+  [[ $1 == load ]] || return 0
+  fpath+=("$HOME/plugin-completions")
+  compdef _fixturecmd 'plugincmd=fixturecmd'
 }
 """
 
 
-ANTIGEN_BUNDLES = ("robbyrussell/oh-my-zsh/lib", "zsh-users/zsh-syntax-highlighting", "zsh-users/zsh-completions",
-                   "romkatv/powerlevel10k",
-                   *(f"robbyrussell/oh-my-zsh/plugins/{name}"
-                     for name in ("git", "pip", "command-not-found", "wd")))
+# The bundles .zsh_plugins.txt lists, as directories under antidote's home (path-style full), with what each must
+# hold for `antidote bundle` to load it offline: an existing clone is never fetched.
+OFFLINE_BUNDLES = {
+    "github.com/ohmyzsh/ohmyzsh": {"lib/fixture.zsh": 'print -r -- "omz-lib:$ZSH_CACHE_DIR" >> "$HOME/plugin-log"\n',
+                                   "plugins/git/git.plugin.zsh": "compdef _fixturecmd gfixture=fixturecmd\n",
+                                   "plugins/pip/pip.plugin.zsh": "", "plugins/pip/_pipfixture":
+                                       "#compdef pipfixture\n_values word pip-unique-word\n",
+                                   "plugins/command-not-found/command-not-found.plugin.zsh": "",
+                                   "plugins/wd/wd.plugin.zsh": ""},
+    "github.com/zsh-users/zsh-syntax-highlighting": {"zsh-syntax-highlighting.plugin.zsh": ""},
+    "github.com/zsh-users/zsh-completions": {"zsh-completions.plugin.zsh": ""},
+    "github.com/romkatv/powerlevel10k": {"powerlevel10k.zsh-theme": 'print -r -- p10k >> "$HOME/plugin-log"\n'},
+}
 
 
-def antigen_candidates() -> tuple[Path, ...]:
-    return (Path.home() / ".antigen/antigen.zsh", Path("/opt/homebrew/share/antigen/antigen.zsh"),
-            Path("/home/linuxbrew/.linuxbrew/share/antigen/antigen.zsh"))
+def real_antidote() -> Path | None:
+    """A checkout of antidote to copy (read only), named by LOOMATIC_TEST_ANTIDOTE, else None."""
+    named = os.environ.get("LOOMATIC_TEST_ANTIDOTE")
+    return Path(named) if named and (Path(named) / "antidote.zsh").is_file() else None
 
 
-def antigen_is_complete(candidate: Path) -> bool:
-    """A complete standalone script defines antigen-apply; the managed wrapper needs its sibling implementation."""
-    source = candidate.read_text(encoding="utf-8", errors="replace")
-    defines_apply = re.search(r"(?m)^\s*(?:function\s+)?antigen-apply\s*(?:\(\s*\))?\s*\{", source)
-    return bool(defines_apply or (candidate.parent / "bin/antigen.zsh").is_file())
-
-
-def real_antigen() -> Path | None:
-    """An installed complete Antigen implementation to copy (read only), else None."""
-    for candidate in antigen_candidates():
-        if candidate.is_file() and antigen_is_complete(candidate):
-            return candidate
-    return None
-
-
-def antigen_skip_reason() -> str:
-    """Explain why an installed wrapper is incomplete, or why no candidate was available."""
-    for candidate in antigen_candidates():
-        if candidate.is_file() and not antigen_is_complete(candidate):
-            implementation = candidate.parent / "bin/antigen.zsh"
-            return (f"{candidate} is wrapper-only: it does not define antigen-apply and its sourced implementation "
-                    f"{implementation} is missing")
-    return "no installed Antigen candidate was found"
-
-
-def compinit_fixture(home: Path, antigen: str | Path) -> dict[str, str]:
+def compinit_fixture(home: Path, antidote: str | Path) -> dict[str, str]:
     """The real compinit, logging each run; a `fixturecmd` with its own completion; a `wt` whose shell init
-    calls compdef. `antigen` is a local fixture or complete installed script to run against offline bundles."""
+    calls compdef. `antidote` is a local fixture, or a real checkout to run against offline bundles."""
     env = fixture(home)
     zsh = shutil.which("zsh") or "zsh"
     found = subprocess.run([zsh, "-fc", "print -r -- $^fpath/compinit(N[1])"], text=True, capture_output=True,
@@ -278,13 +264,21 @@ def compinit_fixture(home: Path, antigen: str | Path) -> dict[str, str]:
                        ("wt", '[ "$*" = "config shell init zsh" ] && echo "compdef _fixturecmd wt"\n')):
         (home / ".local/bin" / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
         (home / ".local/bin" / name).chmod(0o755)
-    target = home / ".antigen/antigen.zsh"
-    if isinstance(antigen, Path):
-        shutil.copy2(antigen, target)
-        for bundle in ANTIGEN_BUNDLES:  # present, so Antigen never clones
-            (home / ".antigen/bundles" / bundle).mkdir(parents=True, exist_ok=True)
+    (home / "plugin-completions").mkdir()
+    (home / "plugin-completions/_plugincomp").write_text("#compdef plugincomp\n_values word plugin-unique-word\n",
+                                                          encoding="utf-8")
+    target = home / ".antidote"
+    if isinstance(antidote, Path):
+        shutil.rmtree(target)
+        shutil.copytree(antidote, target, ignore=shutil.ignore_patterns(".git"))
+        bundles = home / "antidote-home"
+        env["ANTIDOTE_HOME"] = str(bundles)
+        for bundle, files in OFFLINE_BUNDLES.items():  # present, so antidote never clones
+            for name, body in files.items():
+                (bundles / bundle / name).parent.mkdir(parents=True, exist_ok=True)
+                (bundles / bundle / name).write_text(body, encoding="utf-8")
     else:
-        target.write_text(antigen, encoding="utf-8")
+        (target / "antidote.zsh").write_text(antidote, encoding="utf-8")
     return env
 
 
@@ -295,12 +289,14 @@ def compinit_runs(home: Path) -> list[str]:
     return runs
 
 
-def assert_completion(env: dict[str, str], home: Path, compinits: int) -> None:
-    """A TTY startup runs `compinits` audited compinit(s); Tab completes and compdef after it still counts."""
+def assert_completion(env: dict[str, str], home: Path, compinits: int, *, plugin_compdef: str = "") -> None:
+    """A TTY startup runs `compinits` audited compinit(s); Tab completes and compdef after it still counts; the
+    compdef a plugin called while it loaded (`plugin_compdef`, the command it named) holds after that compinit."""
     (home / "fixturecmd-args").unlink(missing_ok=True)
     output = run_tty_session(env, home, ["fixturecmd alp\t",
-                                         'print -r -- "probe:${_comps[wt]}:${commands[wt]}:${+functions[_antigen_compinit]}"'
-                                         ':${precmd_functions[(I)_antigen_compinit]}'])
+                                         'print -r -- "probe:${_comps[wt]}:${commands[wt]}:'
+                                         '${_comps[' + (plugin_compdef or "none") + ']:-unset}:${+_loomatic_compdefs}'
+                                         ':${precmd_functions[(I)*compinit*]}"'])
     runs = compinit_runs(home)
     assert len(runs) == compinits, (runs, output)
     assert not any(flag in run.split() for run in runs for flag in ("-C", "-u")), runs  # the audit stays on
@@ -308,7 +304,8 @@ def assert_completion(env: dict[str, str], home: Path, compinits: int) -> None:
     assert args.exists() and args.read_text().splitlines() == ["alpha-unique-word"], output
     probe = re.search(r"^probe:(.*)$", output, re.M)
     assert probe and probe[1].startswith(f"_fixturecmd:{home}/.local/bin/wt:"), output
-    assert probe[1].endswith(":0"), output  # no compinit left for the first prompt
+    expected = "_fixturecmd" if plugin_compdef else "unset"
+    assert probe[1].endswith(f":{expected}:0:0"), output  # replayed, the queue gone, no compinit left for a prompt
 
 
 @unittest.skipUnless(shutil.which("zsh"), "zsh absent; startup integration check skipped")
@@ -435,85 +432,116 @@ class ZshStartupTests(unittest.TestCase):
             assert "claude:true:0:1:unset:" in output, output
 
     def test_single_compinit(self) -> None:
-        """One compinit per TTY startup, with and without Antigen, and completion works."""
+        """One compinit per TTY startup, with and without antidote, and completion works: the fpath antidote's
+        bundle extends is in it, and the compdef calls its plugins make before it hold after it."""
         with tempfile.TemporaryDirectory(prefix="zsh-compinit-") as raw:
             home = Path(raw).resolve()
-            env = compinit_fixture(home, "")  # an empty antigen.zsh: no `antigen`, so no Antigen
+            env = compinit_fixture(home, "")  # an empty antidote.zsh: no `antidote`, so no plugins
             assert_completion(env, home, 1)
             run_zsh(["-ic", "compdef _fixturecmd wt"], env)
             assert len(compinit_runs(home)) == 1
         with tempfile.TemporaryDirectory(prefix="zsh-compinit-") as raw:
             home = Path(raw).resolve()
-            assert_completion(compinit_fixture(home, ANTIGEN_CACHE_STUB), home, 1)
+            env = compinit_fixture(home, ANTIDOTE_STUB)
+            assert_completion(env, home, 1, plugin_compdef="plugincmd")
+            output = run_tty_session(env, home, ['print -r -- "plugin:${_comps[plugincomp]}"'])
+            assert "plugin:_plugincomp" in output, output
 
-        installed = real_antigen()
+        installed = real_antidote()
         if installed is None:
-            print(f"system Antigen integration skipped: {antigen_skip_reason()}")
+            print("real antidote integration skipped: LOOMATIC_TEST_ANTIDOTE names no antidote checkout")
             return
         with tempfile.TemporaryDirectory(prefix="zsh-compinit-") as raw:
             home = Path(raw).resolve()
             env = compinit_fixture(home, installed)
-            # Building the cache, `antigen apply` runs its own compinit and then stubs compdef: one more is needed.
-            assert_completion(env, home, 2)
-            assert (home / ".antigen/init.zsh").is_file()
-            assert_completion(env, home, 1)  # every later startup uses the cache
+            # The first startup bundles ~/.zsh_plugins.txt into the static ~/.zsh_plugins.zsh; later ones source it.
+            for _ in range(2):
+                assert_completion(env, home, 1, plugin_compdef="gfixture")
+            assert (home / ".zsh_plugins.zsh").is_file()
+            output = run_tty_session(env, home, ['print -r -- "pip:${_comps[pipfixture]}"'])
+            assert "pip:_pipfixture" in output, output
+            cache = f"{home}/antidote-home/github.com/ohmyzsh/ohmyzsh/cache/"
+            assert (home / "plugin-log").read_text().splitlines()[:2] == [f"omz-lib:{cache}", "p10k"]
 
-    def test_antigen_bundles(self) -> None:
-        """A TTY shell asks Antigen for the kept bundles only: no heroku or lein, no dead prompt leftovers."""
-        with tempfile.TemporaryDirectory(prefix="zsh-antigen-") as raw:
+    def test_antidote_plugins(self) -> None:
+        """A TTY shell loads ~/.zsh_plugins.txt through antidote, which lists the kept plugins only, in antigen's
+        former order (no heroku or lein), with the oh-my-zsh variables antigen set; no dead prompt leftovers."""
+        plugins = ROOT / "dotfiles/zsh/.zsh_plugins.txt"
+        assert plugins.is_file(), "dotfiles/zsh/.zsh_plugins.txt lists the plugins"
+        listed = [line.split("#", 1)[0].strip() for line in plugins.read_text(encoding="utf-8").splitlines()]
+        assert [line for line in listed if line] == [
+            "ohmyzsh/ohmyzsh path:lib", "ohmyzsh/ohmyzsh path:plugins/git", "ohmyzsh/ohmyzsh path:plugins/pip",
+            "ohmyzsh/ohmyzsh path:plugins/command-not-found", "ohmyzsh/ohmyzsh path:plugins/wd",
+            "zsh-users/zsh-syntax-highlighting", "zsh-users/zsh-completions", "romkatv/powerlevel10k"], listed
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-") as raw:
             home = Path(raw)
             env = fixture(home)
-            (home / ".antigen/antigen.zsh").write_text('antigen() { print -r -- "$*" >> "$HOME/antigen-calls"; }\n',
-                                                       encoding="utf-8")
+            (home / ".antidote/antidote.zsh").write_text(
+                'antidote() { print -r -- "$*" >> "$HOME/antidote-calls"; [[ $1 == home ]] && REPLY="$HOME/ah"; }\n',
+                encoding="utf-8")
+            output = run_zsh(["-ic", 'print -r -- "omz:$ZSH:$ZSH_CACHE_DIR"'], env, tty=True)
+            calls = home / "antidote-calls"
+            assert calls.is_file(), output
+            assert calls.read_text().splitlines() == ["home", f"load {home}/.zsh_plugins.txt"], calls.read_text()
+            omz = f"{home}/ah/github.com/ohmyzsh/ohmyzsh"
+            assert f"omz:{omz}:{omz}/cache/" in output, output
+            # No TTY, or no plugin list: antidote is never asked.
+            calls.unlink()
+            run_zsh(["-ic", "true"], env)
+            (home / ".zsh_plugins.txt").unlink()
             run_zsh(["-ic", "true"], env, tty=True)
-            calls = (home / "antigen-calls").read_text().splitlines()
-            assert calls == ["use oh-my-zsh", "bundle git", "bundle pip", "bundle command-not-found",
-                             "bundle wd", "bundle zsh-users/zsh-syntax-highlighting", "bundle zsh-users/zsh-completions",
-                             "theme romkatv/powerlevel10k", "apply"], calls
+            assert not calls.exists(), calls.read_text()
         zshrc = (ROOT / "dotfiles/zsh/.zshrc").read_text(encoding="utf-8")
         assert not re.search(r"(?m)^\s*#.*(SPACESHIP_|antigen (bundle|theme))", zshrc), "dead commented prompt lines"
 
-    def test_sdkman_loads_lazily(self) -> None:
-        """Startup never sources sdkman-init.sh, yet installed candidates are on PATH with their <CANDIDATE>_HOME;
-        the first `sdk` sources it once, under stock options, and delegates its arguments."""
-        with tempfile.TemporaryDirectory(prefix="zsh-sdkman-") as raw:
+    def test_antidote_from_the_mise_link_first_else_the_pinned_checkout(self) -> None:
+        """#262: a TTY shell sources ~/.local/share/antidote/antidote.zsh (the installer's link to mise's install, full
+        profiles) when it is readable, else ~/.antidote/antidote.zsh (the pinned checkout: access-only, or a machine
+        not yet installed); never both, and mise never runs to find it."""
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-source-") as raw:
             home = Path(raw)
             env = fixture(home)
-            for name in tuple(env):  # the runner's own SDKMAN state
-                if name.startswith("SDKMAN_") or name in ("JAVA_HOME", "MAVEN_HOME", "GRADLE_HOME"):
-                    env.pop(name)
-            env["PATH"] = os.pathsep.join(entry for entry in env["PATH"].split(os.pathsep) if "/.sdkman/" not in entry)
-            probe = ('print -r -- "sdk-fn:${+functions[sdk]}:${JAVA_HOME-unset}:${MAVEN_HOME-unset}:'
-                     '${GRADLE_HOME-unset}"; print -rl -- $path')
-            output = run_zsh(["-ic", probe], env)
-            assert "sdk-fn:0:unset:unset:unset" in output, output  # no SDKMAN: nothing defined
-
-            sdkman = home / ".sdkman"
-            for name, version in (("java", "21.0.1-tem"), ("maven", "3.9.6")):
-                (sdkman / "candidates" / name / version / "bin").mkdir(parents=True)
-                (sdkman / "candidates" / name / "current").symlink_to(version)
-            (sdkman / "candidates/gradle/8.5/bin").mkdir(parents=True)  # installed, no current
-            init = sdkman / "bin/sdkman-init.sh"
-            init.parent.mkdir()
-            init.write_text('print -r -- init >> "$HOME/sdkman-init-count"\n'
-                            'sdk() { print -r -- "sdk:$#:$1|$2|$3:$([[ -o shwordsplit ]] && echo on || echo off)"; }\n',
-                            encoding="utf-8")
-            current = {name: sdkman / f"candidates/{name}/current" for name in ("java", "maven")}
-            for mode, tty in (("-ic", False), ("-lic", False), ("-lic", True)):  # .zshrc shells
-                output = run_zsh([mode, probe], env, tty=tty)
-                assert f"sdk-fn:1:{current['java']}:{current['maven']}:unset" in output, (mode, tty, output)
-                entries = [line.strip() for line in output.splitlines()]
-                for name in ("java", "maven"):
-                    assert entries.count(str(current[name] / "bin")) == 1, (mode, tty, name, entries)
-                assert not any("gradle" in entry for entry in entries), (mode, tty, entries)
-                assert not (home / "sdkman-init-count").exists(), (mode, tty)
-
-            output = run_zsh(["-ic", 'setopt shwordsplit; sdk use java "21 x"; sdk version; '
-                              'print -r -- "sdk-fn:${+functions[sdk]}"'], env)
-            assert "sdk:3:use|java|21 x:off" in output, output  # loaded under stock options
-            assert "sdk:1:version||:on" in output, output  # the loaded sdk runs with the caller's options
-            assert "sdk-fn:1" in output, output
-            assert (home / "sdkman-init-count").read_text().splitlines() == ["init"]
+            install = home / ".local/share/mise/installs/http-antidote/2.4.0"
+            install.mkdir(parents=True)
+            (install / "antidote.zsh").write_text('print -r -- mise >> "$HOME/antidote-sourced"\n'
+                                                  'antidote() { [[ $1 == home ]] && REPLY="$HOME/ah"; }\n',
+                                                  encoding="utf-8")
+            link = home / ".local/share/antidote"
+            sourced = home / "antidote-sourced"
+            # A mise on PATH that records any call: the startup must not run it to find antidote.
+            calls = home / "mise-calls"
+            fake = home / "fake-mise"
+            fake.mkdir()
+            (fake / "mise").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\n', encoding="utf-8")
+            (fake / "mise").chmod(0o755)
+            env["PATH"] = f"{fake}{os.pathsep}{env['PATH']}"
+            for case, linked, checkout, expected in (("both", True, True, ["mise"]),
+                                                     ("the link only", True, False, ["mise"]),
+                                                     ("the checkout only", False, True, ["checkout"]),
+                                                     ("a dangling link", "dangling", True, ["checkout"]),
+                                                     ("neither", False, False, [])):
+                with self.subTest(case):
+                    sourced.unlink(missing_ok=True)
+                    if link.is_symlink():
+                        link.unlink()
+                    if linked:
+                        link.symlink_to(install if linked is True else home / "gone")
+                    checkout_script = home / ".antidote/antidote.zsh"
+                    if checkout:
+                        checkout_script.write_text('print -r -- checkout >> "$HOME/antidote-sourced"\n'
+                                                   'antidote() { [[ $1 == home ]] && REPLY="$HOME/ah"; }\n',
+                                                   encoding="utf-8")
+                    else:
+                        checkout_script.unlink(missing_ok=True)
+                    output = run_zsh(["-ic", "true"], env, tty=True)
+                    found = sourced.read_text().splitlines() if sourced.exists() else []
+                    assert found == expected, (case, found, output)
+            # No TTY: neither is sourced.
+            sourced.unlink(missing_ok=True)
+            link.symlink_to(install)
+            run_zsh(["-ic", "true"], env)
+            assert not sourced.exists(), sourced.read_text()
+            assert not calls.exists(), calls.read_text()
 
     def test_env_zsh_drops_unused_tools(self) -> None:
         """No Java 8 java_home subshell, RVM path, Alacritty TERMINAL, orphaned codext note or tmux plugin config

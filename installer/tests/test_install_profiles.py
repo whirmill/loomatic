@@ -1,5 +1,6 @@
 """Install profiles (stage 8f, #171): installer/profiles, `install --profile access-only` on a fixture home, the
-profile in the install record; and antigen as a manual prerequisite (F5), checked for the real antigen.
+profile in the install record; and antidote: on access-only a manual prerequisite (F5's antigen until #256), checked
+for its pinned checkout; on the full profile mise's install, checked through its ~/.local/share/antidote link (#262).
 
 Hermetic: temporary homes, a PATH of fakes that record any package-tool call (sudo among them) before the system
 directories, no network; the commands run from this checkout.
@@ -10,13 +11,13 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from bootstrap_app.core import load_manifest
 from gate_python import system_path
@@ -37,13 +38,11 @@ FAKE_TOOL = "#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\nexit 0\n"
 NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                                                       "all_proxy", "ALL_PROXY")}
 ZSH_FILES = {".zprofile": "dotfiles/zsh/.zprofile", ".zshenv": "dotfiles/zsh/.zshenv", ".zshrc": "dotfiles/zsh/.zshrc",
-             ".p10k.zsh": "dotfiles/zsh/.p10k.zsh", ".bash_profile": "dotfiles/bash/.bash_profile"}
-# Antigen at its pinned v2.3.0 commit: the repository root's antigen.zsh is this 84-byte loader of bin/antigen.zsh.
-ANTIGEN_LOADER = "_ANTIGEN_INSTALL_DIR=${${(%):-%x}:A:h}\nsource $_ANTIGEN_INSTALL_DIR/bin/antigen.zsh\n"
-ANTIGEN_COMMIT = "235311dbd282bd18dce1e965b3e9ffb13af04da2"
-ANTIGEN_SHA256 = "0f4e32690e75ec2839dacfc2f63447a2a1fe80767f24a1210fa318ff2ae5035e"
-# What the real bin/antigen.zsh starts its antigen function with (a fixture, not antigen itself).
-ANTIGEN_REAL = "# Antigen: A simple plugin manager for zsh\nantigen () {\n  local cmd=\"$1\"\n}\n"
+             ".p10k.zsh": "dotfiles/zsh/.p10k.zsh", ".zsh_plugins.txt": "dotfiles/zsh/.zsh_plugins.txt",
+             ".bash_profile": "dotfiles/bash/.bash_profile"}
+# antidote v2.4.0's commit (docs/bootstrap.md, antidote) and the one before it, v2.3.0's.
+ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"
+ANTIDOTE_FORMER = "9bb69ab99c6f05d6e6ae237f7ce222eeeb5b4a14"
 
 
 def snapshot(root: Path) -> dict[str, tuple[int, bytes | str]]:
@@ -224,7 +223,7 @@ class AccessOnlyProfileTests(InstallerHome):
         if not any((Path(entry) / "rex").exists() for entry in self.path.split(os.pathsep)):
             self.assertIn(f"[bootstrap] Manual step: the Rex Linux server is not installed (rex in ~/.local/bin or on "
                           f"PATH); see {step}", done.stdout)
-        self.assertIn("[bootstrap] Manual step: antigen (~/.antigen/antigen.zsh) is missing", done.stdout)
+        self.assertIn("[bootstrap] Manual step: antidote (~/.antidote) is missing", done.stdout)
 
     def test_the_profile_refuses_what_it_does_not_sync_before_writing_anything(self) -> None:
         overlay = self.root / "overlay"
@@ -304,81 +303,224 @@ class ProfileFileTests(unittest.TestCase):
                 parse("p", data, MANIFEST, "installer/profiles/p.toml")
 
 
-class AntigenManualStepTests(InstallerHome):
-    """Antigen is a manual prerequisite (F5): no run fetches it, and every run checks that ~/.antigen/antigen.zsh is
-    the real antigen, not the repository root's 84-byte loader the former pin installed, naming the command if not."""
+class AntidoteManualStepTests(InstallerHome):
+    """On the access-only profile antidote is a manual prerequisite (as antigen was, F5): no run fetches it, and every
+    run checks that ~/.antidote holds antidote.zsh with its git HEAD detached at the pinned commit, naming the command
+    if not (#262: the full profile's antidote is mise's, MiseAntidoteCheckTests)."""
 
-    def place(self, text: str) -> Path:
-        target = self.home / ".antigen/antigen.zsh"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
-        return target
+    def place(self, head: str | None) -> Path:
+        """~/.antidote with antidote.zsh and, unless head is None, a .git/HEAD holding head."""
+        root = self.home / ".antidote"
+        (root / ".git").mkdir(parents=True, exist_ok=True)
+        (root / "antidote.zsh").write_text("# antidote\n")
+        if head is not None:
+            (root / ".git/HEAD").write_text(head)
+        return root
 
     def manual_lines(self, stdout: str) -> list[str]:
-        return [line for line in stdout.splitlines() if line.startswith("[bootstrap] Manual step: antigen ")]
+        return [line for line in stdout.splitlines() if line.startswith("[bootstrap] Manual step: antidote ")]
 
-    def test_the_loader_is_not_antigen_on_explicit_and_configuration_only_runs(self) -> None:
-        target = self.place(ANTIGEN_LOADER)
-        for extra in (("--dependencies", "none"), ("--skip-dependency-install",)):
-            with self.subTest(extra=extra):
-                done = self.install("--yes", "--components", "zsh", *extra)
-                self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
-                named = self.manual_lines(done.stdout)
-                self.assertEqual(len(named), 1, done.stdout[-4000:])
-                self.assertIn("is only a loader or not antigen", named[0])
-                self.assertIn(f"/{ANTIGEN_COMMIT}/bin/antigen.zsh", named[0])
-                self.assertIn(ANTIGEN_SHA256, named[0])
-                self.assertEqual(target.read_text(), ANTIGEN_LOADER, "the installer never replaces it itself")
-                self.assertNotIn("antigen", self.package_calls())
+    def test_another_checkout_is_named_on_explicit_and_configuration_only_runs(self) -> None:
+        for head in (f"{ANTIDOTE_FORMER}\n", "ref: refs/heads/main\n"):
+            root = self.place(head)
+            for extra in ((), ("--skip-dependency-install",)):
+                with self.subTest(head=head, extra=extra):
+                    done = self.install("--yes", "--profile", "access-only", "--components", "zsh", *extra)
+                    self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+                    named = self.manual_lines(done.stdout)
+                    self.assertEqual(len(named), 1, done.stdout[-4000:])
+                    self.assertIn(f"is not checked out at v2.4.0 ({ANTIDOTE_COMMIT})", named[0])
+                    self.assertIn(f"checkout -q --detach {ANTIDOTE_COMMIT}", named[0])
+                    self.assertEqual((root / ".git/HEAD").read_text(), head, "the installer never moves it itself")
+                    self.assertNotIn("antidote", self.package_calls())
 
-    def test_the_real_antigen_is_accepted(self) -> None:
-        self.place(ANTIGEN_REAL)
-        done = self.install("--yes", "--components", "zsh", "--skip-dependency-install")
+    def test_the_pinned_checkout_is_accepted(self) -> None:
+        self.place(f"{ANTIDOTE_COMMIT}\n")
+        done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
         self.assertEqual(self.manual_lines(done.stdout), [])
 
-    def test_the_antigen_check_reads_a_bounded_prefix_and_accepts_any_spacing_of_the_function(self) -> None:
-        local = engine(self, "bootstrap_app.local")
-        target = self.home / ".antigen/antigen.zsh"
-        target.parent.mkdir(parents=True)
-        for text, real in (("antigen () {\n}\n", True), ("antigen() {\n}\n", True), ("antigen  ()\t{\n}\n", True),
-                           ("antigen()\n{\n}\n", True), (ANTIGEN_LOADER, False), ("# antigen () {\n", False),
-                           ("_antigen () {\n}\n", False), ("", False)):
-            with self.subTest(text=text):
-                target.write_text(text)
-                self.assertIs(local.is_real_antigen(target), real)
-        # Over the bound it is refused, read only up to one byte past it, even when its reported size is small (a
-        # /proc file reports 0, a growing file grows after the stat): the size is never trusted.
-        target.write_bytes(ANTIGEN_REAL.encode() + b"#" * local.ANTIGEN_MAX_BYTES)
-        self.assertFalse(local.is_real_antigen(target))
-        real_stat, real_fstat = Path.stat, os.fstat
+    def test_access_only_checks_the_checkout_whatever_the_mise_link(self) -> None:
+        # A ~/.local/share/antidote link (a home that was a full one) neither satisfies nor joins the access-only check,
+        # which names the missing checkout and nothing of mise's.
+        install = self.home / ".local/share/mise/installs/http-antidote/2.4.0"
+        install.mkdir(parents=True)
+        (install / "antidote.zsh").write_text("# antidote\n")
+        (self.home / ".local/share/antidote").symlink_to(install)
+        done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        named = self.manual_lines(done.stdout)
+        self.assertEqual(len(named), 1, done.stdout[-4000:])
+        self.assertIn("antidote (~/.antidote) is missing", named[0])
+        self.assertNotIn("http:antidote", done.stdout)
+        self.assertEqual(self.package_calls(), "")
 
-        def small(info: os.stat_result) -> os.stat_result:
-            return os.stat_result((*info[:6], 0, *info[7:10]))
+    def test_the_antidote_check_reads_a_bounded_head_and_never_blocks(self) -> None:
+        antidote_state = engine(self, "bootstrap_app.local").__dict__.get("antidote_state")
+        self.assertIsNotNone(antidote_state, "bootstrap_app.local names no antidote_state")
+        root = self.place(None)
+        head = root / ".git/HEAD"
+        for text, problem in ((ANTIDOTE_COMMIT, None), (f"{ANTIDOTE_COMMIT}\n", None),
+                              (ANTIDOTE_FORMER, "is not checked out"), (f"ref: refs/heads/{ANTIDOTE_COMMIT}\n",
+                                                                         "is not checked out"),
+                              (ANTIDOTE_COMMIT + "\n" + "#" * 256, "is not checked out"), ("", "is not checked out")):
+            with self.subTest(text=text[:60]):
+                head.write_text(text)
+                found = antidote_state(root)
+                if problem is None:
+                    self.assertIsNone(found)
+                else:
+                    self.assertIn(problem, found or "")
+        # A directory, a FIFO (never opened to block) or a missing HEAD is no checkout; no antidote.zsh is missing.
+        head.unlink()
+        self.assertEqual(antidote_state(root), "is not a git checkout")
+        os.mkfifo(head)
+        self.assertEqual(antidote_state(root), "is not a git checkout")
+        head.unlink()
+        head.mkdir()
+        self.assertEqual(antidote_state(root), "is not a git checkout")
+        head.rmdir()
+        head.write_text(ANTIDOTE_COMMIT)
+        (root / "antidote.zsh").unlink()
+        self.assertEqual(antidote_state(root), "is missing")
 
-        with mock.patch.object(Path, "stat", lambda path, *a, **k: small(real_stat(path, *a, **k))), \
-                mock.patch("os.fstat", lambda fd: small(real_fstat(fd))):
-            self.assertFalse(local.is_real_antigen(target))
-        # A directory, a FIFO (never opened to block) or a missing path is not antigen.
-        target.unlink()
-        self.assertFalse(local.is_real_antigen(target))
-        os.mkfifo(target)
-        self.assertFalse(local.is_real_antigen(target))
-        target.unlink()
-        target.mkdir()
-        self.assertFalse(local.is_real_antigen(target))
-
-    def test_the_named_command_installs_bin_antigen_at_its_pin_with_its_sha256(self) -> None:
+    def test_the_named_command_checks_out_antidote_at_its_pinned_commit(self) -> None:
         # docs/bootstrap.md carries the same command (tests/repo/test_bootstrap_docs.py).
-        antigen_command = engine(self, "bootstrap_app.local").__dict__.get("antigen_command")
-        self.assertIsNotNone(antigen_command, "bootstrap_app.local names no antigen_command")
-        self.assertEqual(antigen_command("linux"),
-                         antigen_command("darwin").replace("shasum -a 256 -c -", "sha256sum -c -"))
-        self.assertIn(f" https://raw.githubusercontent.com/zsh-users/antigen/{ANTIGEN_COMMIT}/bin/antigen.zsh && ",
-                      antigen_command("linux"))
-        self.assertIn(f'echo "{ANTIGEN_SHA256}  $HOME/.antigen/antigen.zsh.new" | sha256sum -c - && ',
-                      antigen_command("linux"))
+        antidote_command = engine(self, "bootstrap_app.local").__dict__.get("antidote_command")
+        self.assertIsNotNone(antidote_command, "bootstrap_app.local names no antidote_command")
+        self.assertEqual(antidote_command(),
+                         f"git init -q ~/.antidote && git -C ~/.antidote fetch -q --depth 1 "
+                         f"https://github.com/mattmc3/antidote.git {ANTIDOTE_COMMIT} && "
+                         f"git -C ~/.antidote -c advice.detachedHead=false checkout -q --detach {ANTIDOTE_COMMIT}")
         self.assertEqual(MANIFEST["retired"]["dependencies"]["antigen"], [])
+
+
+class MiseAntidoteCheckTests(InstallerHome):
+    """On the full profile antidote is mise's (#262): every run, explicit or configuration-only, checks that
+    ~/.local/share/antidote points to mise's install of installer/mise.toml's http:antidote version (under
+    MISE_DATA_DIR/installs), naming the explicit install if not, and the pinned checkout ~/.antidote ~/.zshrc falls back
+    to meanwhile; ~/.antidote alone never satisfies it."""
+
+    def mise_install(self, version: str = "2.4.0") -> Path:
+        install = self.home / ".local/share/mise/installs/http-antidote" / version
+        install.mkdir(parents=True)
+        (install / "antidote.zsh").write_text("# antidote\n")
+        return install
+
+    def link(self, target: Path | str) -> Path:
+        link = self.home / ".local/share/antidote"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        return link
+
+    def check_lines(self, stdout: str) -> list[str]:
+        return [line for line in stdout.splitlines() if line.startswith("[bootstrap] antidote (~/")
+                or line.startswith("[bootstrap] Manual step: antidote ")]
+
+    def sync(self) -> subprocess.CompletedProcess[str]:
+        done = self.install("--yes", "--components", "zsh", "--skip-dependency-install")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        return done
+
+    def test_the_link_to_mises_pinned_install_is_accepted(self) -> None:
+        self.link(self.mise_install())
+        done = self.sync()
+        self.assertEqual(self.check_lines(done.stdout), [])
+        self.assertEqual(self.package_calls(), "")
+
+    def test_a_missing_or_wrong_link_names_the_explicit_install(self) -> None:
+        older = self.mise_install("2.3.0")
+        elsewhere = self.root / "antidote"
+        elsewhere.mkdir()
+        (elsewhere / "antidote.zsh").write_text("# antidote\n")
+        empty = self.home / ".local/share/mise/installs/http-antidote/2.4.0"
+        for case, place, problem in (
+                ("missing", None, "is missing"),
+                ("another version", older, "does not point to mise's antidote 2.4.0"),
+                ("outside mise", elsewhere, "does not point to mise's antidote 2.4.0"),
+                ("not installed", empty, f"points to {empty}, which holds no antidote.zsh"),
+                ("emptied install", "empty", f"points to {empty}, which holds no antidote.zsh"),
+                ("a directory", "directory", "is not a link to mise's install")):
+            with self.subTest(case):
+                link = self.home / ".local/share/antidote"
+                if link.is_symlink():
+                    link.unlink()
+                elif link.is_dir():
+                    (link / "antidote.zsh").unlink()
+                    link.rmdir()
+                if place == "empty":
+                    empty.mkdir(parents=True, exist_ok=True)
+                    self.link(empty)
+                elif place == "directory":
+                    link.mkdir(parents=True)
+                    (link / "antidote.zsh").write_text("# antidote\n")
+                elif place is not None:
+                    self.link(place)
+                done = self.sync()
+                named = self.check_lines(done.stdout)
+                self.assertEqual(len(named), 1, done.stdout[-4000:])
+                self.assertIn(f"antidote (~/.local/share/antidote) {problem}", named[0])
+                self.assertIn("an explicit install installs http:antidote 2.4.0 from mise and links it there", named[0])
+                self.assertTrue(named[0].endswith(": installer/sync.py install --yes"), named[0])
+                self.assertIn("the managed zsh loads no plugins until then", named[0])
+                self.assertEqual(self.package_calls(), "")
+
+    def test_only_the_pinned_versions_directory_under_mises_installs_is_accepted(self) -> None:
+        # #262 review: the link must resolve to exactly <installs>/<tool>/2.4.0, never the installs themselves, a
+        # tool's directory or anything deeper (all named 2.4.0 where they can be), and its antidote.zsh must be a
+        # regular file, not a link.
+        installs = self.home / ".local/share/mise/installs"
+        script = self.root / "antidote.zsh"
+        script.write_text("# antidote\n")
+        linked = installs / "http-antidote/2.4.0"
+        for case, target, problem in (
+                ("the installs themselves", installs, "does not point to mise's antidote 2.4.0"),
+                ("a tool's directory", installs / "2.4.0", "does not point to mise's antidote 2.4.0"),
+                ("the versions' directory", installs / "http-antidote", "does not point to mise's antidote 2.4.0"),
+                ("deeper than a version", installs / "http-antidote/2.4.0/2.4.0",
+                 "does not point to mise's antidote 2.4.0"),
+                ("antidote.zsh a link", linked, f"points to {linked}, which holds no antidote.zsh")):
+            with self.subTest(case):
+                link = self.home / ".local/share/antidote"
+                if link.is_symlink():
+                    link.unlink()
+                if installs.exists():
+                    shutil.rmtree(installs)
+                target.mkdir(parents=True)
+                if target == linked:
+                    (target / "antidote.zsh").symlink_to(script)
+                else:
+                    (target / "antidote.zsh").write_text("# antidote\n")
+                self.link(target)
+                done = self.sync()
+                named = self.check_lines(done.stdout)
+                self.assertEqual(len(named), 1, done.stdout[-4000:])
+                self.assertIn(f"antidote (~/.local/share/antidote) {problem}", named[0])
+
+    def test_a_checkout_off_the_pin_is_named_as_what_zshrc_sources(self) -> None:
+        # #262 review: ~/.zshrc sources ~/.antidote/antidote.zsh whatever its HEAD, so a checkout off the pin is named
+        # as what the shell loads meanwhile, not as no plugins at all.
+        root = self.home / ".antidote"
+        (root / ".git").mkdir(parents=True)
+        (root / "antidote.zsh").write_text("# antidote\n")
+        (root / ".git/HEAD").write_text("ref: refs/heads/main\n")
+        done = self.sync()
+        named = self.check_lines(done.stdout)
+        self.assertEqual(len(named), 1, done.stdout[-4000:])
+        self.assertIn("antidote (~/.local/share/antidote) is missing", named[0])
+        self.assertIn("(~/.zshrc sources ~/.antidote until then, which is not checked out at v2.4.0", named[0])
+        self.assertNotIn("loads no plugins", named[0])
+
+    def test_the_pinned_checkout_alone_is_named_as_the_fallback(self) -> None:
+        root = self.home / ".antidote"
+        (root / ".git").mkdir(parents=True)
+        (root / "antidote.zsh").write_text("# antidote\n")
+        (root / ".git/HEAD").write_text(f"{ANTIDOTE_COMMIT}\n")
+        done = self.sync()
+        named = self.check_lines(done.stdout)
+        self.assertEqual(len(named), 1, done.stdout[-4000:])
+        self.assertIn("antidote (~/.local/share/antidote) is missing", named[0])
+        self.assertIn("~/.zshrc sources the pinned checkout ~/.antidote until then", named[0])
 
 if __name__ == "__main__":
     unittest.main()

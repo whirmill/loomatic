@@ -1093,35 +1093,6 @@ checksum = "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10
 url = "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-x86_64.gz"
 url_api = "https://api.github.com/repos/tamasfe/taplo/releases/assets/257323116"
 
-[[tools."github:warrensbox/terraform-switcher"]]
-version = "1.21.0"
-backend = "github:warrensbox/terraform-switcher"
-specifiers = ["1.21.0"]
-
-[tools."github:warrensbox/terraform-switcher"."platforms.linux-arm64"]
-checksum = "sha256:59005714f87e5db8c54aa31349d73b3fdb74f0bc4081f7e56714ef50a14f146e"
-checksum_source = "mise-versions"
-url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958674"
-
-[tools."github:warrensbox/terraform-switcher"."platforms.linux-x64"]
-checksum = "sha256:ccab30665f0594ce49f942c7b6b3f90d7cf8b826390cce81d9daeccff0d8a6b6"
-checksum_source = "mise-versions"
-url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958694"
-
-[tools."github:warrensbox/terraform-switcher"."platforms.macos-arm64"]
-checksum = "sha256:a22c106975f47f99e63053dab4a8f72d293d12399ec0f66eb87703866c67f704"
-checksum_source = "mise-versions"
-url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958572"
-
-[tools."github:warrensbox/terraform-switcher"."platforms.macos-x64"]
-checksum = "sha256:ecb12854e49675311df2bd803d264f1d420a48f3357a4586fd39ffcdac58bbb5"
-checksum_source = "mise-versions"
-url = "https://github.com/warrensbox/terraform-switcher/releases/download/v1.21.0/terraform-switcher_v1.21.0_darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/warrensbox/terraform-switcher/releases/assets/843958693"
-
 [[tools."go:golang.org/x/tools/gopls"]]
 version = "0.25.0"
 backend = "go:golang.org/x/tools/gopls"
@@ -1147,6 +1118,27 @@ url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_arm64_v2.43
 [tools."http:1password-cli"."platforms.macos-x64"]
 checksum = "sha256:6ca833956fc1a7f87e957f94285557205f97e0cd741bc0bd8e3cc9e60f24ea7e"
 url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_amd64_v2.43.0.zip"
+
+[[tools."http:antidote"]]
+version = "2.4.0"
+backend = "http:antidote"
+specifiers = ["2.4.0"]
+
+[tools."http:antidote"."platforms.linux-arm64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
+[tools."http:antidote"."platforms.linux-x64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
+[tools."http:antidote"."platforms.macos-arm64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
+[tools."http:antidote"."platforms.macos-x64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
 
 [[tools."http:antigravity-cli"]]
 version = "1.5.28"

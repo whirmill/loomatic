@@ -59,6 +59,10 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - `python3 installer/sync.py verify [--changed [REF]]`: the installed-runtime probes of `installer/checks` (with
   `--changed`, only those the changes since REF call for).
 - `python3 installer/sync.py render-contracts [--write]`: check or regenerate the root contracts.
+- `semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]` (where semgrep is installed): the
+  repository's own rules on the changed files (the implementation skill's focused checks run it), the whole tree
+  without PATH; it finds nothing, a deliberate site carries a justified `nosemgrep`. After a rule change, `semgrep
+  --test --config .semgrep/loomatic.yml .semgrep/loomatic.py`, and the same for `.semgrep/loomatic.sh`.
 
 Flags are in each command's `--help`; components, overlays and validation in `docs/bootstrap.md`.
 

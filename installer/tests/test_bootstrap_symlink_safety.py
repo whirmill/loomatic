@@ -65,14 +65,14 @@ def run(root_arg: Path) -> int:
     )
 
     for directory in [
-        fake_home / ".antigen",
+        fake_home / ".antidote",
         fake_home / ".config",
         fake_home / ".local/bin",
         fake_home / "Library/Application Support",
     ]:
         directory.mkdir(parents=True, exist_ok=True)
 
-    (fake_home / ".antigen/antigen.zsh").touch()
+    (fake_home / ".antidote/antidote.zsh").touch()
 
     os.symlink(repo / "dotfiles/codex/.codex", fake_home / ".codex")
     os.symlink(repo / "dotfiles/nvim/.config/nvim", fake_home / ".config/nvim")
@@ -177,14 +177,14 @@ trust_level = "trusted"
         ensure(repo_file.exists(), f"Bootstrap removed tracked repo file: {repo_file.relative_to(repo)}")
 
     for directory in [
-        nested_home / ".antigen",
+        nested_home / ".antidote",
         nested_home / ".config/nvim",
         nested_home / ".local/bin",
         nested_home / "Library/Application Support",
     ]:
         directory.mkdir(parents=True, exist_ok=True)
 
-    (nested_home / ".antigen/antigen.zsh").touch()
+    (nested_home / ".antidote/antidote.zsh").touch()
     os.symlink(repo / "dotfiles/nvim/.config/nvim/lua", nested_home / ".config/nvim/lua")
     os.symlink(repo / "dotfiles/nvim/.config/nvim/init.lua", nested_home / ".config/nvim/init.lua")
     os.symlink(repo / "dotfiles/nvim/.config/nvim/README.md", nested_home / ".config/nvim/README.md")
@@ -201,13 +201,13 @@ trust_level = "trusted"
     )
 
     for directory in [
-        platform_home / ".antigen",
+        platform_home / ".antidote",
         platform_home / ".local/bin",
     ]:
         directory.mkdir(parents=True, exist_ok=True)
     harlequin_target.parent.mkdir(parents=True, exist_ok=True)
 
-    (platform_home / ".antigen/antigen.zsh").touch()
+    (platform_home / ".antidote/antidote.zsh").touch()
     os.symlink(harlequin_repo_config, harlequin_target)
 
     log(f"Running bootstrap against a platform-specific legacy symlink HOME rooted at {platform_home}")

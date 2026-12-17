@@ -183,9 +183,10 @@ class ComponentsMixin:
         if name == "git":
             self.seed_gitconfig_local_from_existing()
         if config["kind"] == "sync":
-            zshrc = self.home / ".zshrc"
-            # Antigen does not rebuild its bundle cache when ~/.zshrc changes; refresh_antigen_cache moves it aside.
-            zshrc_changed = name == "zsh" and not self.files_match(self.repo_root / "dotfiles/zsh/.zshrc", zshrc)
+            # antidote rebuilds its static bundle only when the plugin list is newer; refresh_antidote_static moves
+            # it aside when this sync changes the list.
+            plugins_changed = name == "zsh" and not self.files_match(self.repo_root / "dotfiles/zsh/.zsh_plugins.txt",
+                                                                     self.home / ".zsh_plugins.txt")
             for sync_root in self.sync_roots_for_platform(config):
                 source = self.repo_root / sync_root["source"]
                 target = Path(sync_root["target"].replace("~", str(self.home)))
@@ -199,7 +200,7 @@ class ComponentsMixin:
                         exclude=list(sync_root.get("exclude", [])),
                     )
             if name == "zsh":
-                self.refresh_antigen_cache(zshrc_changed)
+                self.refresh_antidote_static(plugins_changed)
             if name == "herdr":
                 self.link_herdr_plugins()
                 self.setup_herdr_agents()

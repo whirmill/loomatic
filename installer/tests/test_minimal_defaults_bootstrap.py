@@ -179,10 +179,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
         return synced, output.getvalue()
 
     def run_cli_install_skip_deps(self, home: Path, *extra_args: str) -> subprocess.CompletedProcess[str]:
-        antigen = home / ".antigen/antigen.zsh"
-        antigen.parent.mkdir(parents=True, exist_ok=True)
-        if not antigen.exists():
-            antigen.write_text("# fixture\n", encoding="utf-8")
+        antidote = home / ".antidote/antidote.zsh"
+        antidote.parent.mkdir(parents=True, exist_ok=True)
+        if not antidote.exists():
+            antidote.write_text("# fixture\n", encoding="utf-8")
         return subprocess.run(
             [
                 sys.executable,

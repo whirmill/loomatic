@@ -10,11 +10,13 @@ default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory"
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). The dependency engine is retired (#239): a --dependencies or
 # overlay [selection] dependencies entry may name only these, with a deprecation line; any other name fails closed.
-# Every former default dependency comes from the package lists with a default component, and antigen is a manual
-# prerequisite the zsh component checks. One line per key, kept sorted.
+# Every former default dependency comes from the package lists with a default component; antigen is retired (#256):
+# antidote, a manual prerequisite the zsh component checks, replaced it. One line per key, kept sorted.
 # nvm maps to pi, the component that needed it most: no component is Node alone (mise's node comes with pi, nvim,
 # lsp-extra and browser-debug), so a selection naming nvm without pi (`--components zsh,git --dependencies nvm`) gets
 # the whole pi harness, which its deprecation line names; full and base bring Node through nvim instead.
+# tfswitch maps to nothing: its component retired (#255, docs/bootstrap.md "Retired: tfswitch"; Terraform comes from a
+# project's mise files), and an overlay still naming it keeps loading, with a line saying to drop it.
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]
@@ -93,7 +95,7 @@ shfmt = ["agent-shell"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
 tar = ["nvim"]
-tfswitch = ["tfswitch"]
+tfswitch = []
 timeout = ["agent-shell"]
 toolkit = ["toolkit"]
 tree = ["toolkit"]
@@ -111,11 +113,12 @@ zsh = ["zsh"]
 kind = "sync"
 group = "shell"
 description = "Shell profile, environment wiring, prompt config, and shared interactive defaults."
-# zsh itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command).
-packages = { brew = ["zsh"], distro = ["zsh"] }
-consequences = ["On an explicit install, zsh from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Antigen is a manual prerequisite (docs/bootstrap.md, antigen: its pinned bin/antigen.zsh checked against its sha256): every install, explicit or configuration-only, checks that ~/.antigen/antigen.zsh is the real antigen (it defines the antigen function, which the 84-byte loader of the repository root does not) and otherwise names that command; it never fetches antigen itself.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
-targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh"]
-backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
+# zsh itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command);
+# antidote from mise (#262), linked at ~/.local/share/antidote.
+packages = { brew = ["zsh", "mise"], distro = ["zsh", "mise"], mise = ["http:antidote"] }
+consequences = ["On an explicit install, zsh (and mise) from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh and mise, a missing one reported with its sudo command (exit 75), never running sudo; then antidote, installer/mise.toml's http:antidote, with mise install --locked, linked at ~/.local/share/antidote (a former link into mise's installs is replaced, anything else there moves into the run's backup). The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Checks antidote on every install, explicit or configuration-only (docs/bootstrap.md, antidote): on the full profile that ~/.local/share/antidote points to mise's install of http:antidote at its pinned version, otherwise naming the explicit install; on access-only, where it is a manual prerequisite, that ~/.antidote holds antidote.zsh with its git HEAD detached at v2.4.0's pinned commit, otherwise naming the command that checks it out, and never fetching it. ~/.zshrc sources ~/.local/share/antidote, else ~/.antidote. antidote clones the plugins ~/.zsh_plugins.txt lists at the first interactive shell.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves antidote's static bundle (~/.zsh_plugins.zsh and .zwc) into the run's backup when the sync changes ~/.zsh_plugins.txt, so antidote rebuilds it from the new list at the next shell.", "Removes group and other write from the real directories under ~/.antidote, under mise's antidote install that ~/.local/share/antidote points to (inside the home), antidote's bundle home (~/Library/Caches/antidote on macOS, ~/.cache/antidote elsewhere) and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; no other symlink is followed and nothing outside the home is touched."]
+targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.zsh_plugins.txt", "~/.p10k.zsh", "~/.config/zsh"]
+backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.zsh_plugins.txt", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
 
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zprofile"
@@ -132,6 +135,12 @@ backup = true
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zshrc"
 target = "~/.zshrc"
+type = "file"
+backup = true
+
+[[components.zsh.sync_roots]]
+source = "dotfiles/zsh/.zsh_plugins.txt"
+target = "~/.zsh_plugins.txt"
 type = "file"
 backup = true
 
@@ -692,16 +701,16 @@ backup_targets = []
 kind = "dependencies"
 group = "terminal"
 label = "Toolkit (people tools)"
-description = "Opt-in people tools, none needed by an agent or the contracts: bat, glances, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1."
+description = "Opt-in people tools, none needed by the contracts: bat, glances, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1; where installed, agents run gitleaks before a commit and glances once in JSON (the shared skills)."
 # bat, direnv, lazygit and gitleaks pinned in installer/mise.toml (#249), glances (a standalone system monitor in place
-# of btop, #249; nothing in Loomatic runs it) in installer/uv-tools.toml, uv to install it from installer/mise.toml;
+# of btop, #249; no Loomatic code depends on it, agents read it once in JSON) in installer/uv-tools.toml, uv to install it from installer/mise.toml;
 # watch, tree and pv unpinned from the Brewfile.optional (macOS) and the distro (Linux).
 packages = { brew = ["mise", "watch", "tree", "pv"], distro = ["mise", "procps-ng", "tree", "pv"], mise = ["aqua:gitleaks/gitleaks", "aqua:sharkdp/bat", "aqua:direnv/direnv", "aqua:jesseduffield/lazygit", "aqua:astral-sh/uv"], uv = ["glances"] }
 # A home that installed the former dependencies (their names in the install record) has this component.
 adopts_dependencies = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/toolkit.installed"
-consequences = ["Installs watch, tree and pv unpinned from installer/Brewfile.optional on macOS (brew bundle --no-upgrade keeps any installed version); on Linux checks their distro packages (watch is procps-ng) and reports a missing one with its sudo command (exit 75), never running sudo.", "Installs gitleaks 8.30.1, bat 0.27.0, direnv 2.38.2, lazygit 0.68.0 and uv with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin, and glances 5.0.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/glances; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). btop is no longer installed (glances, a standalone tool nothing in Loomatic runs, takes its place) and an installed one is never removed. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config (direnv's direnvrc and direnv.toml come only from your overlay)."]
+consequences = ["Installs watch, tree and pv unpinned from installer/Brewfile.optional on macOS (brew bundle --no-upgrade keeps any installed version); on Linux checks their distro packages (watch is procps-ng) and reports a missing one with its sudo command (exit 75), never running sudo.", "Installs gitleaks 8.30.1, bat 0.27.0, direnv 2.38.2, lazygit 0.68.0 and uv with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin, and glances 5.0.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/glances; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). btop is no longer installed (glances, a standalone tool no Loomatic code depends on, takes its place) and an installed one is never removed. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config (direnv's direnvrc and direnv.toml come only from your overlay)."]
 targets = ["~/.local/state/loomatic/toolkit.installed"]
 backup_targets = []
 
@@ -819,20 +828,6 @@ adopts_dependencies = ["bash"]
 installed_marker = "~/.local/state/loomatic/bash.installed"
 consequences = ["Installs Homebrew bash from installer/Brewfile.optional on macOS; on Linux it installs nothing (the distribution's bash is already 4 or newer). The configuration-only sync installs nothing."]
 targets = ["~/.local/state/loomatic/bash.installed"]
-backup_targets = []
-
-[components.tfswitch]
-kind = "dependencies"
-group = "cloud"
-label = "tfswitch (Terraform version switcher)"
-description = "Opt-in tfswitch 1.21.0 (warrensbox/terraform-switcher), which installs and switches the Terraform version a project asks for."
-packages = { mise = ["github:warrensbox/terraform-switcher"], brew = ["mise"], distro = ["mise"] }
-# A home that installed the former dependencies (their names in the install record) has this component.
-adopts_dependencies = ["tfswitch"]
-# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
-installed_marker = "~/.local/state/loomatic/tfswitch.installed"
-consequences = ["Installs tfswitch 1.21.0 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin/tfswitch; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing."]
-targets = ["~/.local/state/loomatic/tfswitch.installed"]
 backup_targets = []
 
 [components.1password-cli]

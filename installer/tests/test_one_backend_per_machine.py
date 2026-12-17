@@ -312,9 +312,9 @@ class ExistingMachineTests(Home):
     def test_the_configuration_only_sync_keeps_the_herdr_a_home_has(self) -> None:
         # The post-merge's command on a development machine: Herdr stays synced, recorded and marked.
         write_record(self.home, components=["git", "herdr", "mux", "rex", "zsh"])
-        antigen = self.home / ".antigen/antigen.zsh"
-        antigen.parent.mkdir(parents=True)
-        antigen.write_text("# fixture\n")
+        antidote = self.home / ".antidote/antidote.zsh"
+        antidote.parent.mkdir(parents=True)
+        antidote.write_text("# fixture\n")
         done = subprocess.run([sys.executable, str(REPO / "installer/sync.py"), "install", "--yes",
                                "--skip-dependency-install", "--home", str(self.home)],
                               capture_output=True, text=True, env=clean_env(self.home), timeout=300)

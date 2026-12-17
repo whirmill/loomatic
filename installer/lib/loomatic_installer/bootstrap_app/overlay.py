@@ -96,6 +96,8 @@ ALLOWED_TARGETS: dict[str, AllowedTarget] = {
     # direnv's user config: helper functions an .envrc calls (paths only, never secrets) and its [global] options.
     "~/.config/direnv/direnvrc": AllowedTarget(0o644, "text", xdg_config="direnv/direnvrc"),
     "~/.config/direnv/direnv.toml": AllowedTarget(0o644, "toml", xdg_config="direnv/direnv.toml"),
+    # mise's global config: the user's default runtime versions and settings (docs/bootstrap.md, "Runtime policy").
+    "~/.config/mise/config.toml": AllowedTarget(0o644, "toml", xdg_config="mise/config.toml"),
 }
 # Refused by name even if a future allow-list entry matched them: secrets stay outside any overlay.
 DENIED_TARGETS = (
@@ -132,7 +134,9 @@ RETIRED = {"Ghostty and the tmux profile": {"components": ("ghostty", "tmux"), "
                "components": ("delta", "glow", "gh-dash", "lnav-jless"),
                "dependencies": ("delta", "glow", "gh-dash", "lnav", "jless", "elixir", "lsp-elixir")},
            "chafa and yaml-tools": {"dependencies": ("chafa", "yaml-tools")},
-           "yazi": {"components": ("yazi",), "dependencies": ("yazi",)}}
+           "yazi": {"components": ("yazi",), "dependencies": ("yazi",)},
+           # The tfswitch component (#255); its former dependency name stays in [retired.dependencies], selecting none.
+           "tfswitch": {"components": ("tfswitch",)}}
 RETIRED_NAMES = {kind: {name: f'docs/bootstrap.md, "Retired: {section}"' for section, kinds in RETIRED.items()
                         for name in kinds.get(kind, ())} for kind in SELECTION_KINDS}
 

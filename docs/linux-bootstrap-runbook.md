@@ -20,8 +20,9 @@ change made there.
    Neovim 0.12.7 and the tree-sitter CLI 0.26.13 from `installer/mise.toml`, a C compiler (`base-devel`), `make`,
    archive tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv
    tree pv gitleaks lazygit`, from the package lists) and `full` (every former default) are opt-in too.
-2. Names antigen, a manual step ([antigen](bootstrap.md#antigen)), when `~/.antigen/antigen.zsh` is missing or
-   is not antigen itself; it never fetches it. Node (24.24.0) comes from `installer/mise.toml` with the
+2. Installs antidote with the zsh component from `installer/mise.toml` (`http:antidote`) and links
+   `~/.local/share/antidote` to it ([antidote](bootstrap.md#antidote)); every later sync names the explicit install
+   while that link is missing. Node (24.24.0) comes from `installer/mise.toml` with the
    components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
    (F7), and an existing `~/.nvm` is left for you to remove.
 3. Syncs the default components as real files: `zsh`, `git`, `mux`, the machine's backend (`herdr`, or `rex`), the AI harnesses
@@ -114,7 +115,7 @@ sudo systemctl reload sshd
 
 ## Opt-in tools
 
-Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive and the
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, the 1Password CLI, dive and the
 opt-in language servers) install only on request: the list, how each installs and the command are in
 [Opt-in tools](bootstrap.md#opt-in-tools).
 
@@ -203,7 +204,7 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
    exec zsh
    ```
 
-   The first interactive shell downloads Antigen bundles and is slower.
+   The first interactive shell clones antidote's plugins (git 2.29 or newer) and is slower.
 4. Run `agent-memory install` once for the Engram core.
 
 ## Validation
@@ -229,5 +230,4 @@ to remove by hand, are described in
 
 ## Bootstrap TODO
 
-- Optional `sdkman` support, separate from the base shell path.
 - Optional Rust toolchain through the official `rustup` flow.

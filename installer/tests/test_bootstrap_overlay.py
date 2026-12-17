@@ -34,6 +34,8 @@ ROUTING = '[roles.writer]\nkind = "claude"\neffort = "high"\n'
 DIRENVRC = 'use_tool_config() {\n  export EXAMPLE_TOOL_CONFIG_DIR="$HOME/.config/example-tool/$1"\n}\n'
 DIRENV_TOML = '[global]\nhide_env_diff = true\n'
 MUX_CONFIG = 'backend = "herdr"\n'
+# mise's global config: a default runtime and a setting (docs/bootstrap.md, "Runtime policy").
+MISE_CONFIG = '[tools]\nnode = "24"\n\n[settings]\nexperimental = false\n'
 # A manifest for the selection: defaults, opt-in components (one renamed) and a retired dependency name.
 SELECTABLE = {
     "defaults": {"components": {"default": ["base"]}},
@@ -197,6 +199,9 @@ class OverlayTests(unittest.TestCase):
         self.manifest('[files]\n"~/.config/direnv/direnv.toml" = "direnv.toml"\n')
         self.write("direnv.toml", "[global\n")
         self.refused("not valid TOML")
+        self.manifest('[files]\n"~/.config/mise/config.toml" = "mise-config.toml"\n')
+        self.write("mise-config.toml", "[tools\n")
+        self.refused("not valid TOML")
         # This machine's backend choice: valid TOML is not enough, `backend` must name rex or herdr.
         self.manifest('[files]\n"~/.config/mux/config.toml" = "mux-config.toml"\n')
         for text in ("backend = \n", 'backend = "tmux"\n', "other = 1\n", "backend = 1\n"):
@@ -212,7 +217,8 @@ class OverlayTests(unittest.TestCase):
         targets = {"~/.config/mux/routing.toml": ("routing.toml", ROUTING, "mux/routing.toml"),
                    "~/.config/mux/config.toml": ("mux-config.toml", MUX_CONFIG, "mux/config.toml"),
                    "~/.config/direnv/direnvrc": ("direnvrc", DIRENVRC, "direnv/direnvrc"),
-                   "~/.config/direnv/direnv.toml": ("direnv.toml", DIRENV_TOML, "direnv/direnv.toml")}
+                   "~/.config/direnv/direnv.toml": ("direnv.toml", DIRENV_TOML, "direnv/direnv.toml"),
+                   "~/.config/mise/config.toml": ("mise-config.toml", MISE_CONFIG, "mise/config.toml")}
         for name, (source, text, under_xdg) in targets.items():
             with self.subTest(target=name):
                 self.manifest(f'[files]\n"{name}" = "{source}"\n')
@@ -335,6 +341,17 @@ class OverlayTests(unittest.TestCase):
         self.assertIn("machine label 'box9' matches no", refused.stdout + refused.stderr)
         self.assertFalse((self.home / ".gitconfig.local").exists())
         self.assertFalse((self.home / ".local/state/loomatic/installed.json").exists())
+
+    def test_cli_installs_the_global_mise_config_from_the_overlay(self) -> None:
+        # The runtime policy (#255): mise's global config (default runtime versions, settings) comes from the private
+        # overlay, never from this repository; an install writes it with its mode.
+        self.manifest('[files]\n"~/.config/mise/config.toml" = "mise/config.toml"\n')
+        self.write("mise/config.toml", MISE_CONFIG)
+        installed = self.run_bootstrap("--components", "git", "--overlay", str(self.overlay))
+        self.assertEqual(installed.returncode, 0, installed.stderr + installed.stdout[-2000:])
+        target = self.home / ".config/mise/config.toml"
+        self.assertEqual(target.read_text(), MISE_CONFIG)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o644)
 
     def test_cli_installs_remembers_reapplies_and_forgets_the_overlay(self) -> None:
         self.standard()

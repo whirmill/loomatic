@@ -1,0 +1,15 @@
+# The zsh plugins antidote loads in this order (docs/bootstrap.md, antidote); `antidote load` in ~/.zshrc
+# bundles this list into the static ~/.zsh_plugins.zsh.
+# The oh-my-zsh library.
+ohmyzsh/ohmyzsh path:lib
+# oh-my-zsh plugins.
+ohmyzsh/ohmyzsh path:plugins/git
+ohmyzsh/ohmyzsh path:plugins/pip
+ohmyzsh/ohmyzsh path:plugins/command-not-found
+ohmyzsh/ohmyzsh path:plugins/wd
+# Syntax highlighting.
+zsh-users/zsh-syntax-highlighting
+# Completions.
+zsh-users/zsh-completions
+# The theme.
+romkatv/powerlevel10k

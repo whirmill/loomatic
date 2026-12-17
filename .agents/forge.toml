@@ -222,7 +222,7 @@ merged = "Done"
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of
 # each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
 # no package effect: no package list, pinned CPython or npm ci, each named with the explicit install command
-# that runs it; #171, 8.1; antigen is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
+# that runs it; #171, 8.1; antidote is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
 # (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9).
 [post_merge]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'

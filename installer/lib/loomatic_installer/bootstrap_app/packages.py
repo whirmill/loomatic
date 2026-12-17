@@ -27,6 +27,9 @@ CASK_ALTERNATIVES = {"rex-app": ("rex-app@snapshot",)}
 SATISFIED_BY_COMMAND = {"mise": "mise"}
 # The mise.toml key of uv: the uv tool installs run on it (uv_tools_install).
 MISE_UV = "aqua:astral-sh/uv"
+# The mise.toml key of antidote (the zsh component's, #262): no executable, so link_mise_tool links its install at
+# ~/.local/share/antidote instead (link_mise_antidote).
+MISE_ANTIDOTE = "http:antidote"
 # The mise.toml keys whose tools came from Homebrew or the distro before #249: a copy of their executables that a
 # package manager installed stays (the installer never removes one), and the install log names it with the command
 # that would (report_system_copies). Their ~/.local/bin links come ahead of the system and Homebrew directories on the
@@ -256,9 +259,12 @@ class PackagesMixin:
     def link_mise_tool(self, mise: str, key: str, env: dict[str, str], cwd: Path) -> list[str]:
         """Link each executable of key's installed version into ~/.local/bin, moving any other file there (a former
         archive install's link included) into this run's backup; the names linked. A NODE_SHIMS key gets managed
-        shims onto mise's Node instead (write_node_shims)."""
+        shims onto mise's Node instead (write_node_shims), MISE_ANTIDOTE its directory link (link_mise_antidote)."""
         if key in NODE_SHIMS:
             self.write_node_shims(mise, key, env, cwd)
+            return []
+        if key == MISE_ANTIDOTE:
+            self.link_mise_antidote(mise, env, cwd)
             return []
         if self.runner.dry_run:
             self.runner.log(f"Would link the executables of {key} into {self.home / '.local/bin'}")
