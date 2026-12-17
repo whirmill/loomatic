@@ -461,7 +461,8 @@ lane) it notifies:
   to its coordinator, whose delivery record is there). Both digests are the current assignment's: a new one (`--brief`,
   `--new-result`, a named follow-up) clears them, so its result is news even with the same text. The notice records
   its digest as the record's `announced`, never `delivered`: the notification reaches the user, not the coordinator,
-  so the next wait still returns it. A lane with no assignment record (its multiplexer could not tell the pane's
+  so the next wait still returns it. It decides and writes under the record's lock in one step, so two overlapping
+  events (`idle` then `done`) tell the user once and a wait that delivers the result meanwhile keeps it silent. A lane with no assignment record (its multiplexer could not tell the pane's
   instance, or a send from before records) is judged by the legacy markers until they retire: `<lane>.seen` (a wait
   delivered it, counted only when newer than the last send) and `<lane>.announced`.
 
