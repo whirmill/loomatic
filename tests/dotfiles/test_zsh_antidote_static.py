@@ -110,6 +110,7 @@ class AntidoteStaticRefreshTests(unittest.TestCase):
             app, _ = self.install(home)
 
             self.assertEqual((home / ".zshrc").read_bytes(), (REPO / "dotfiles/zsh/.zshrc").read_bytes())
+            self.assertTrue(static.is_file() and zwc.is_file(), "an unchanged list must leave the static bundle")
             self.assertEqual(static.read_text(encoding="utf-8"), STATIC)
             self.assertEqual(zwc.read_bytes(), FAKE_ZWC)
             self.assertFalse((app.backup_dir / ".zsh_plugins.zsh").exists())
@@ -121,6 +122,7 @@ class AntidoteStaticRefreshTests(unittest.TestCase):
 
             app, _ = self.install(home)
 
+            self.assertTrue(static.is_file() and zwc.is_file(), "an unchanged list must leave the static bundle")
             self.assertEqual(static.read_text(encoding="utf-8"), STATIC)
             self.assertEqual(zwc.read_bytes(), FAKE_ZWC)
             self.assertFalse(app.backup_dir.exists(), "no backup directory should be created when nothing is moved")
@@ -156,6 +158,7 @@ class AntidoteStaticRefreshTests(unittest.TestCase):
 
             app, _ = self.install(home, components=["posting"])
 
+            self.assertTrue(static.is_file() and zwc.is_file(), "another component must leave the static bundle")
             self.assertEqual(static.read_text(encoding="utf-8"), STATIC)
             self.assertEqual(zwc.read_bytes(), FAKE_ZWC)
             self.assertFalse(app.backup_dir.exists())
