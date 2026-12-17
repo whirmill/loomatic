@@ -11,10 +11,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-# The agent-shell component's package lists (installer/manifest.toml): Homebrew and the distro upgrade these tools on
-# their own, so each is accepted at its floor or newer, in its own output format; on Linux uv, yq, ast-grep and glab
-# come from installer/mise.toml at exactly their floor (test_pi_bootstrap's
-# test_shell_tools_check_accepts_the_floor_or_newer holds the two together). Semgrep (the opt-in
+# The agent-shell component's package lists (installer/manifest.toml): installer/mise.toml pins these tools at exactly
+# their floor on macOS and Linux alike (#249; test_pi_bootstrap's test_shell_tools_check_accepts_the_floor_or_newer
+# holds the two together); each is accepted at its floor or newer, in its own output format, so a newer copy of the
+# user's own that comes first on PATH passes too. Semgrep (the opt-in
 # semgrep component) is probed when present: its floor is its installer/uv-tools.toml pin.
 TOOLS = {
     "uv": {"version_command": ["uv", "--version"], "version_regex": r"^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)",

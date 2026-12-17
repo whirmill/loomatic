@@ -55,7 +55,7 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertEqual(config["kind"], "dependencies")
             # Its former dependency, now a package-list entry (#171, 8a): semgrep's uv-tools.toml entry, browser-debug's
             # mise.toml npm: key (playwright-cli, which [retired.dependencies] maps to it).
-            self.assertEqual(config["packages"], {"semgrep": {"brew": ["uv"], "distro": ["mise"],
+            self.assertEqual(config["packages"], {"semgrep": {"brew": ["mise"], "distro": ["mise"],
                                                               "mise": ["aqua:astral-sh/uv"], "uv": ["semgrep"]},
                                                   "browser-debug": {"brew": ["mise"], "distro": ["mise"],
                                                                     "mise": ["node", "npm:@playwright/cli"]}}[name])

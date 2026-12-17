@@ -1,24 +1,12 @@
-# Loomatic's macOS packages for the default selection (docs/bootstrap.md, "Package sources"): unpinned items only
-# (the agent toolbelt's floors: check_agent_shell_tools), plus mise, which installs the pinned ones from
-# installer/mise.toml. An explicit `installer/sync.py install` runs
-# `brew bundle --no-upgrade` with the entries its selected components name (a component's `packages.brew` in
-# installer/manifest.toml); the configuration-only sync never does. Homebrew itself is a manual prerequisite. A cask
-# line adopts an app already in /Applications (brew bundle installs casks with --adopt).
+# Loomatic's macOS packages for the default selection (docs/bootstrap.md, "Package sources"): unpinned items only,
+# plus mise, which installs the pinned ones from installer/mise.toml (the agent toolbelt and uv among them, #249). An
+# explicit `installer/sync.py install` runs `brew bundle --no-upgrade` with the entries its selected components name
+# (a component's `packages.brew` in installer/manifest.toml); the configuration-only sync never does. Homebrew itself
+# is a manual prerequisite. A cask line adopts an app already in /Applications (brew bundle installs casks with
+# --adopt).
 brew "mise"
-brew "actionlint"
-brew "ast-grep"
 brew "coreutils"
-brew "fd"
-brew "fzf"
-brew "gh"
 brew "git"
-brew "glab"
-brew "jq"
-brew "ripgrep"
-brew "shellcheck"
-brew "shfmt"
-brew "uv"
-brew "yq"
 brew "zsh"
 # Rex.app (the rex component; it updates itself). Skipped while Homebrew has rex-app@snapshot, which conflicts with it.
 cask "rex-app"

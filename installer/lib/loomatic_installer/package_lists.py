@@ -42,6 +42,9 @@ NODE = "node"
 SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
+# A mise.toml key's exact version: dotted numbers, or the full date a project names its releases by (marksman's
+# 2026-02-08); never a prefix, a range or latest.
+MISE_VERSION = r"[0-9]+(?:\.[0-9]+)+|[0-9]{4}-[0-9]{2}-[0-9]{2}"
 BREW_LINE = re.compile(r'(brew|cask)\s+"([^"]+)"\s*(?:#.*)?')
 DISTRO_NAME = re.compile(r"[a-z0-9@._+-]+")
 
@@ -183,7 +186,7 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
         if ":" not in key and key not in CORE_TOOLS:
             issues.append(f"{MISE_CONFIG}: {key} must name its backend (aqua:, github:, npm:...), never a registry "
                           "short name")
-        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", pinned):
+        if not re.fullmatch(MISE_VERSION, pinned):
             issues.append(f"{MISE_CONFIG}: {key} must pin an exact version, not {pinned!r}")
         entries = [entry for entry in locked.get(key) or [] if str(entry.get("version")) == pinned]
         if len(entries) != 1:

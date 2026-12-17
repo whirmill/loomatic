@@ -53,11 +53,17 @@ MISE_ENTRY = {"brew": ["mise"], "distro": ["mise"]}  # mise itself: the Brewfile
 # Node (row 37: nvm retired for mise's node, F7), which every npm: key runs on and mise installs first.
 NODE = "node"
 PI_KEY, PLAYWRIGHT_KEY = "npm:@earendil-works/pi-coding-agent", "npm:@playwright/cli"  # rows 18 and 19
-# uv for a component's uv-tools.toml entries (row 65): the Brewfile on macOS, mise on Linux (F12), mise from the distro.
-UV_ENTRY = {"brew": ["uv"], "mise": ["aqua:astral-sh/uv"], "distro": ["mise"]}
-# The agent toolbelt's pinned Linux tools (rows 65, 66, 70 and 74), Linux-only mise keys: macOS takes them from the
-# Brewfile (F12).
-TOOLBELT_MISE = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli"]
+# uv for a component's uv-tools.toml entries (row 65): mise on macOS and Linux (#249), mise from the Brewfile or the distro.
+UV_ENTRY = {"brew": ["mise"], "mise": ["aqua:astral-sh/uv"], "distro": ["mise"]}
+# The agent toolbelt (rows 29, 30, 32, 33, 39, 65-70 and 74): every tool a mise key on both platforms (#249), coreutils
+# (row 34, timeout) from the Brewfile or the distro.
+TOOLBELT_MISE = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli",
+                 "aqua:koalaman/shellcheck", "aqua:mvdan/sh", "aqua:rhysd/actionlint", "aqua:BurntSushi/ripgrep",
+                 "aqua:sharkdp/fd", "aqua:junegunn/fzf", "aqua:jqlang/jq", "aqua:cli/cli"]
+# The editor's tools from mise (#249): rows 23, 24, 43, 50 and 47 (Neovim, the tree-sitter CLI, lazygit,
+# lua-language-server, marksman), then ripgrep and fd.
+EDITOR_MISE = ["aqua:neovim/neovim", "aqua:tree-sitter/tree-sitter", "aqua:jesseduffield/lazygit",
+               "aqua:LuaLS/lua-language-server", "aqua:artempyanykh/marksman", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd"]
 # Worktrunk (row 64): mise's aqua backend named explicitly (the registry's first backend is packslip:), with the worktrunk
 # component and every harness.
 WORKTRUNK = "aqua:max-sixty/worktrunk"
@@ -69,32 +75,32 @@ PACKAGES = {
     "kubernetes-azure": {"mise": ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin",
                                   "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd",
                                   "aqua:astral-sh/uv"],
-                         "uv": ["azure-cli"], "brew": ["mise", "uv"], "distro": ["mise"]},
-    # The editor toolchain, rows 22-28 (row 25, the C compiler: base-devel on Linux, a manual step on macOS; Homebrew's
-    # tree-sitter is the library, the CLI tree-sitter-cli), rows 43 (lazygit, the toolkit's too), 47 and 50 (marksman,
-    # lua-language-server) from Brewfile.optional and the distro, the language servers from mise, row 71 (ruff) from uv;
-    # rows 29 and 30 (ripgrep, fd) and uv, the agent toolbelt's, from the Brewfile and the distro (uv: mise on Linux).
-    "nvim": {"brew": ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server",
-                      "marksman", "mise", "ripgrep", "fd", "uv"],
-             "distro": ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit",
-                        "lua-language-server", "marksman", "mise", "ripgrep", "fd"],
-             "mise": [NODE, *NVIM_MISE, "aqua:astral-sh/uv"], "uv": ["ruff"]},
+                         "uv": ["azure-cli"], "brew": ["mise"], "distro": ["mise"]},
+    # The editor toolchain, rows 22-28 (row 25, the C compiler: base-devel on Linux, a manual step on macOS): make,
+    # unzip, tar and curl from Brewfile.optional and the distro; Neovim, the tree-sitter CLI, lazygit (the toolkit's
+    # too), lua-language-server, marksman, ripgrep, fd and uv from mise (#249) with the language servers; row 71 (ruff)
+    # from uv.
+    "nvim": {"brew": ["make", "unzip", "gnu-tar", "curl", "mise"],
+             "distro": ["base-devel", "make", "unzip", "tar", "curl", "mise"],
+             "mise": [NODE, *EDITOR_MISE, *NVIM_MISE, "aqua:astral-sh/uv"], "uv": ["ruff"]},
     "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": [NODE, *LSP_EXTRA_MISE]},
-    # The optional toolkit: rows 31, 35, 36, 43 (lazygit, nvim's too), 44, 45, 46 and 72 (gitleaks), then the opt-in
-    # tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, a manual step on Linux).
-    "toolkit": {"brew": ["mise", "bat", "btop", "watch", "direnv", "tree", "pv", "lazygit"],
-                "distro": ["mise", "bat", "btop", "procps-ng", "direnv", "tree", "pv", "lazygit"],
-                "mise": ["aqua:gitleaks/gitleaks"]},
+    # The optional toolkit: rows 35, 45 and 46 (watch, tree, pv) from Brewfile.optional and the distro, rows 31, 36, 43
+    # (lazygit, nvim's too) and 72 (gitleaks) from mise, row 44 glances (btop's replacement, a standalone tool, #249)
+    # from uv; then the opt-in tools: rows 8 (dive), 62 (tfswitch) and 75-82 (82: 1password-cli, from 1Password's
+    # archives by mise).
+    "toolkit": {"brew": ["mise", "watch", "tree", "pv"], "distro": ["mise", "procps-ng", "tree", "pv"],
+                "mise": ["aqua:gitleaks/gitleaks", "aqua:sharkdp/bat", "aqua:direnv/direnv", "aqua:jesseduffield/lazygit",
+                         "aqua:astral-sh/uv"], "uv": ["glances"]},
     "dive": {"mise": ["aqua:wagoodman/dive"], **MISE_ENTRY},
     "tfswitch": {"mise": ["github:warrensbox/terraform-switcher"], **MISE_ENTRY},
-    "pandoc": {"brew": ["pandoc"], "distro": ["pandoc-cli"]},
+    "pandoc": {"mise": ["github:jgm/pandoc"], **MISE_ENTRY},
     "act": {"mise": ["aqua:nektos/act"], **MISE_ENTRY},
     "psql": {"brew": ["libpq"], "distro": ["postgresql-libs"]},
     "redis-cli": {"brew": ["redis"], "distro": ["valkey"]},
     "hadolint": {"mise": ["aqua:hadolint/hadolint"], **MISE_ENTRY},
     "ty": {"uv": ["ty"], **UV_ENTRY},
     "bash": {"brew": ["bash"]},
-    "1password-cli": {"brew": ["1password-cli"]},
+    "1password-cli": {"mise": ["http:1password-cli"], **MISE_ENTRY},
     # The harness CLIs, rows 1, 4, 5 and 18: default components' CLIs from mise (Pi on mise's node).
     "codex": {"mise": ["aqua:openai/codex", WORKTRUNK], **MISE_ENTRY},
     "pi": {"mise": [NODE, PI_KEY, WORKTRUNK], **MISE_ENTRY},
@@ -113,36 +119,29 @@ PACKAGES = {
     "herdr": {"mise": ["github:herdrdev/herdr"], **MISE_ENTRY},
     "rex": {"brew": ["rex-app"], "mise": ["http:rex"], "distro": ["mise"]},
     "herdr-app": {"brew": ["herdr-app"]},
-    # The agent toolbelt every harness implies: rows 65-70 and 74 (agent-shell), 29, 30, 32, 33 and 39 (agent-search;
-    # gh is github-cli on Arch), 34 and 73 (agent-checks: coreutils brings timeout, yamllint from uv). Row 83 (semgrep)
-    # from uv with the opt-in semgrep component.
-    "agent-shell": {"brew": ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "ripgrep", "fd", "fzf",
-                             "jq", "gh", "coreutils"],
-                    "distro": ["mise", "shellcheck", "shfmt", "actionlint", "ripgrep", "fd", "fzf", "jq", "github-cli",
-                               "coreutils"],
-                    "mise": TOOLBELT_MISE, "uv": ["yamllint"]},
+    # The agent toolbelt every harness implies: rows 65-70 and 74 (agent-shell), 29, 30, 32, 33 and 39 (agent-search),
+    # all from mise (#249), 34 and 73 (agent-checks: coreutils brings timeout, yamllint from uv). Row 83 (semgrep) from
+    # uv with the opt-in semgrep component.
+    "agent-shell": {"brew": ["mise", "coreutils"], "distro": ["mise", "coreutils"], "mise": TOOLBELT_MISE,
+                    "uv": ["yamllint"]},
     "semgrep": {"uv": ["semgrep"], **UV_ENTRY},
 }
 # The agent toolbelt's distro check on Linux (mise on PATH satisfies its entry).
-TOOLBELT_PACMAN = "pacman -T shellcheck shfmt actionlint ripgrep fd fzf jq github-cli coreutils"
+TOOLBELT_PACMAN = "pacman -T coreutils"
 YAMLLINT = "uv tool install --no-progress --python 3.13 --exclude-newer 2026-01-14T00:00:00Z yamllint==1.38.0"
 # The components a harness selection brings with it (`implies`): its toolbelt.
 IMPLIES = {name: ["agent-shell"] for name in ("pi", "claude", "codex", "antigravity")}
 # The lists' entries, exactly.
-BREW = {"installer/Brewfile": ['brew "mise"', *(f'brew "{name}"' for name in (
-            "actionlint", "ast-grep", "coreutils", "fd", "fzf", "gh", "git", "glab", "jq", "ripgrep", "shellcheck",
-            "shfmt", "uv", "yq", "zsh")), 'cask "rex-app"'],
-        "installer/Brewfile.optional": ['brew "bash"', 'brew "bat"', 'brew "btop"', 'brew "curl"', 'brew "direnv"',
-                                        'brew "gnu-tar"', 'brew "lazygit"', 'brew "libpq"', 'brew "lua-language-server"',
-                                        'brew "make"', 'brew "marksman"', 'brew "neovim"', 'brew "pandoc"', 'brew "pv"',
-                                        'brew "redis"', 'brew "tree"', 'brew "tree-sitter-cli"', 'brew "unzip"',
-                                        'brew "watch"', 'cask "1password-cli"', 'cask "herdr-app"']}
-DISTRO = ["mise", "actionlint", "base-devel", "bat", "btop", "coreutils", "curl", "direnv", "fd", "fzf", "git",
-          "github-cli", "jq", "lazygit", "lua-language-server", "make", "marksman", "neovim", "pandoc-cli",
-          "postgresql-libs", "procps-ng", "pv", "ripgrep", "shellcheck", "shfmt", "tar", "tree", "tree-sitter-cli",
+BREW = {"installer/Brewfile": ['brew "mise"', 'brew "coreutils"', 'brew "git"', 'brew "zsh"', 'cask "rex-app"'],
+        "installer/Brewfile.optional": ['brew "bash"', 'brew "curl"', 'brew "gnu-tar"', 'brew "libpq"', 'brew "make"',
+                                        'brew "pv"', 'brew "redis"', 'brew "tree"', 'brew "unzip"', 'brew "watch"',
+                                        'cask "herdr-app"']}
+DISTRO = ["mise", "base-devel", "coreutils", "curl", "git", "make", "postgresql-libs", "procps-ng", "pv", "tar", "tree",
           "unzip", "valkey", "zsh"]
 
 
+# 1Password's download host for the CLI (its docs' and the Homebrew cask's), at op 2.43.0.
+OP_URL = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/"
 # The stable build of rex 1.0.1, addressed by its release commit.
 REX_URL = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/{asset}"
 
@@ -172,11 +171,28 @@ MISE = {
     "aqua:openai/codex": "0.177.1",
     "aqua:max-sixty/worktrunk": "0.84.0",
     "github:herdrdev/herdr": "0.9.5",
-    # The agent toolbelt on Linux only (F12); ast-grep without its sg alias, which would shadow /usr/bin/sg (F10).
-    "aqua:astral-sh/uv": {"version": "0.13.9", "os": ["linux"]},
-    "aqua:mikefarah/yq": {"version": "4.54.3", "os": ["linux"]},
-    "github:ast-grep/ast-grep": {"version": "0.51.3", "os": ["linux"], "filter_bins": ["ast-grep"]},
-    "aqua:gitlab.com/gitlab-org/cli": {"version": "1.131.0", "os": ["linux"]},
+    # The agent toolbelt on both platforms (#249); ast-grep without its sg alias, which would shadow /usr/bin/sg (F10).
+    "aqua:astral-sh/uv": "0.13.9",
+    "aqua:mikefarah/yq": "4.54.3",
+    "github:ast-grep/ast-grep": {"version": "0.51.3", "filter_bins": ["ast-grep"]},
+    "aqua:gitlab.com/gitlab-org/cli": "1.131.0",
+    "aqua:koalaman/shellcheck": "0.11.0",
+    "aqua:mvdan/sh": "3.14.1",
+    "aqua:rhysd/actionlint": "1.7.12",
+    "aqua:BurntSushi/ripgrep": "16.0.0",
+    "aqua:sharkdp/fd": "10.5.2",
+    "aqua:junegunn/fzf": "0.76.0",
+    "aqua:jqlang/jq": "1.8.2",
+    "aqua:cli/cli": "2.107.0",
+    # The editor's, the toolkit's and pandoc (#249); marksman's releases are named by date.
+    "aqua:neovim/neovim": "0.12.7",
+    "aqua:tree-sitter/tree-sitter": "0.26.13",
+    "aqua:jesseduffield/lazygit": "0.68.0",
+    "aqua:LuaLS/lua-language-server": "3.19.4",
+    "aqua:artempyanykh/marksman": "2026-02-08",
+    "aqua:sharkdp/bat": "0.27.0",
+    "aqua:direnv/direnv": "2.38.2",
+    "github:jgm/pandoc": "3.14",
     "npm:vscode-langservers-extracted": npm("4.10.0", "2024-05-09T00:00:00Z"),
     "npm:typescript": npm("7.0.2", "2026-07-09T00:00:00Z"),
     "npm:typescript-language-server": npm("5.3.0", "2026-07-09T00:00:00Z"),
@@ -212,6 +228,15 @@ MISE = {
                         "checksum": "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"},
         "linux-x64": {"url": REX_URL.format(asset="rex-linux-amd64.tar.gz"),
                       "checksum": "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"}}},
+    # The 1Password CLI (#249): 1Password's own archives on cache.agilebits.com, url and sha256 per platform (each op
+    # checked against its op.sig with 1Password's code-signing key at the move).
+    "http:1password-cli": {"version": "2.43.0", "platforms": {
+        platform: {"url": f"{OP_URL}op_{asset}_v2.43.0.zip", "checksum": f"sha256:{digest}"}
+        for platform, asset, digest in (
+            ("linux-arm64", "linux_arm64", "1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857"),
+            ("linux-x64", "linux_amd64", "bf8618bc435d44f024459f31c7e6c55f7497dcc4f05caf0168c59edd1facc751"),
+            ("macos-arm64", "darwin_arm64", "daa3d58fd20852a40607c1f0f7b4e1cc982c266e0894568d7ac3fdc8e70b9a3e"),
+            ("macos-x64", "darwin_amd64", "6ca833956fc1a7f87e957f94285557205f97e0cd741bc0bd8e3cc9e60f24ea7e"))}},
 }
 
 
@@ -226,7 +251,10 @@ EXECUTABLES = {"aqua:jesseduffield/lazydocker": "lazydocker", "aqua:kubernetes/k
                "aqua:stern/stern": "stern", "aqua:argoproj/argo-cd": "argocd",
                "aqua:anthropics/claude-code": "claude", "aqua:openai/codex": "codex", "http:antigravity-cli": "agy",
                "aqua:gitlab.com/gitlab-org/cli": "glab", "aqua:astral-sh/uv": "uv", "aqua:mikefarah/yq": "yq",
-               "github:ast-grep/ast-grep": "ast-grep", WORKTRUNK: "wt"}
+               "github:ast-grep/ast-grep": "ast-grep", WORKTRUNK: "wt", "aqua:BurntSushi/ripgrep": "rg",
+               "aqua:cli/cli": "gh", "aqua:mvdan/sh": "shfmt", "aqua:neovim/neovim": "nvim", "http:1password-cli": "op",
+               "aqua:koalaman/shellcheck": "shellcheck", "aqua:rhysd/actionlint": "actionlint", "aqua:sharkdp/fd": "fd",
+               "aqua:junegunn/fzf": "fzf", "aqua:jqlang/jq": "jq"}
 # Each release-backed mise key's locked downloads are its upstream's own release assets: Azure/kubelogin's, never
 # int128's (F11).
 MISE_URLS = {
@@ -257,10 +285,29 @@ MISE_URLS = {
     "aqua:max-sixty/worktrunk": "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-",
     "http:rex": REX_URL.format(asset=""),
     "aqua:astral-sh/uv": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-",
-    # yq's raw release binaries (the former manifest pinned its tarballs: other digests), cosign-verified at lock.
-    "aqua:mikefarah/yq": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_",
+    # yq's raw release binaries (the former manifest pinned its tarballs: other digests).
+    "aqua:mikefarah/yq": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_",
     "github:ast-grep/ast-grep": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-",
-    "aqua:gitlab.com/gitlab-org/cli": "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_linux_",
+    "aqua:gitlab.com/gitlab-org/cli": "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_",
+    # #249: each upstream's own release assets.
+    "aqua:koalaman/shellcheck": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.",
+    "aqua:mvdan/sh": "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_",
+    "aqua:rhysd/actionlint": "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_",
+    "aqua:BurntSushi/ripgrep": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-",
+    "aqua:sharkdp/fd": "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-",
+    "aqua:junegunn/fzf": "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-",
+    "aqua:jqlang/jq": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-",
+    "aqua:cli/cli": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_",
+    "aqua:neovim/neovim": "https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-",
+    "aqua:tree-sitter/tree-sitter": "https://github.com/tree-sitter/tree-sitter/releases/download/v0.26.13/tree-sitter-",
+    "aqua:jesseduffield/lazygit": "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_",
+    "aqua:LuaLS/lua-language-server":
+        "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-",
+    "aqua:artempyanykh/marksman": "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-",
+    "aqua:sharkdp/bat": "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-",
+    "aqua:direnv/direnv": "https://github.com/direnv/direnv/releases/download/v2.38.2/direnv.",
+    "github:jgm/pandoc": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-",
+    "http:1password-cli": OP_URL,
     "node": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-",
 }
 # The sha256 the former manifest pinned for each release download: mise.lock holds exactly the same artifacts.
@@ -382,6 +429,8 @@ UV = {
     "yamllint": {"package": "yamllint==1.38.0", "python": "3.13", "exclude-newer": "2026-01-14T00:00:00Z"},  # row 73
     # Row 83: the day after 1.186.0 reached PyPI (2026-11-18T00:22Z).
     "semgrep": {"package": "semgrep==1.186.0", "python": "3.13", "exclude-newer": "2026-11-19T00:00:00Z"},
+    # Row 44: glances, btop's replacement (#249), the day after 5.0.0 reached PyPI (2026-12-05T10:09Z).
+    "glances": {"package": "glances==5.0.0", "python": "3.13", "exclude-newer": "2026-12-06T00:00:00Z"},
 }
 # Optional groups are opt-in components, never a platform default or an alias (G7); agent-shell is no default either:
 # the harnesses imply it (IMPLIES).
@@ -406,7 +455,8 @@ NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy
 # environment at install ($FAKE_LOG.env) and what its configuration directory holds ($FAKE_LOG.config-dir). It installs
 # under $MISE_DATA_DIR/installs, as mise does: a key of EXECUTABLES as its release does (<name>/<version>), any other
 # key as one executable named after the key's last segment, in a directory named after the key. Its uv is the fake uv
-# (beside it), so the uv tool installs run through the mise-installed uv are recorded too.
+# (in fake-uv beside its directory, off PATH: no system uv unless a test puts one there), so the uv tool installs run
+# through the mise-installed uv are recorded too.
 # The npm: keys whose ~/.local/bin commands are managed shims onto mise's node: the executable and script their
 # package.json `bin` names. The fake lays out node as mise does (bin/ with node, npm and npx) and these packages under
 # node_modules, answering `mise where` with their install directory.
@@ -445,7 +495,7 @@ case "$1" in
       fi
       set -- $(tool "$key"); dir="$installs/$1/$2"
       mkdir -p "$dir" && printf '#!/bin/sh\\necho %s\\n' "$1" > "$dir/$1" && chmod 755 "$dir/$1" && printf 'license\\n' > "$dir/LICENSE"
-      if [ "$1" = uv ]; then cat "${0%/*}/uv" > "$dir/uv"; fi
+      if [ "$1" = uv ]; then cat "${0%/*}/../fake-uv/uv" > "$dir/uv"; fi
     done ;;
   bin-paths) if [ "$2" = node ]; then echo "$node_dir"; else set -- $(tool "$2"); echo "$installs/$1/$2"; fi ;;
   where) where "$2" ;;
@@ -455,8 +505,10 @@ FAKE_UV = FAKE + """[ "$1" = "--version" ] && echo "uv 0.13.9"
 [ "$1" = "tool" ] && printf 'uv-env %s %s\\n' "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" >> "$FAKE_LOG"
 exit 0
 """
-# pacman -T prints the unsatisfied packages ($FAKE_MISSING) and exits 127 when there are any.
+# pacman -T prints the unsatisfied packages ($FAKE_MISSING) and exits 127 when there are any; -Qqo names a file's
+# owner as pkg-<its name>.
 FAKE_PACMAN = FAKE + """if [ "$1" = "-T" ] && [ -n "$FAKE_MISSING" ]; then echo "$FAKE_MISSING"; exit 127; fi
+if [ "$1" = "-Qqo" ]; then echo "pkg-$(basename "$2")"; fi
 exit 0
 """
 FAKE_BREW = FAKE + """for arg in "$@"; do case "$arg" in --file=*) cat "${arg#--file=}" >> "$FAKE_LOG" ;; esac; done
@@ -590,7 +642,8 @@ class PackageListTableTests(unittest.TestCase):
                 entry = locked[0].get(f"platforms.{platform}", {})
                 self.assertRegex(entry.get("checksum", ""), r"^sha256:[0-9a-f]{64}$", f"{key} {platform}")
                 self.assertTrue(entry.get("url", "").startswith(MISE_URLS[key]), f"{key} {platform}")
-                if key in FORMER_SHA256:
+                # The former manifest pinned the Linux-only toolbelt keys for Linux only (macOS took Homebrew's).
+                if platform in FORMER_SHA256.get(key, {}):
                     former = FORMER_SHA256[key][platform]
                     former = former["checksum"] if isinstance(former, dict) else f"sha256:{former}"
                     self.assertEqual(entry["checksum"], former, f"{key} {platform}")
@@ -681,6 +734,11 @@ class PackageListTableTests(unittest.TestCase):
             (lock_format, "installer/mise.lock", "lockfile_version = 4", "lockfile_version = 0"),
             ("belongs to no component's packages", "installer/linux-packages.txt", "\nmise\n", "\nmise\nhtop\n"),
             ("never a registry short name", "installer/mise.toml", '"aqua:jesseduffield/lazydocker"', '"lazydocker"'),
+            # A release named by its full date is an exact pin (marksman's, #249); a partial date or latest is not.
+            ("marksman must pin an exact version, not '2026-02'", "installer/mise.toml",
+             '"aqua:artempyanykh/marksman" = "2026-02-08"', '"aqua:artempyanykh/marksman" = "2026-02"'),
+            ("marksman must pin an exact version, not 'latest'", "installer/mise.toml",
+             '"aqua:artempyanykh/marksman" = "2026-02-08"', '"aqua:artempyanykh/marksman" = "latest"'),
             # mise's name is macos: darwin would match no platform and skip every checksum check.
             ("os names darwin", "installer/mise.toml", lazydocker,
              '"aqua:jesseduffield/lazydocker" = { version = "0.25.2", os = ["linux", "darwin"] }'),
@@ -741,10 +799,19 @@ class PackageStepTests(unittest.TestCase):
             (self.tools / tool).symlink_to(found)
         self.installs = self.root / "mise/mise_data_dir/installs"  # under MISE_DATA_DIR (env), as mise installs
         self.missing = ""
-        for name, body in (("mise", FAKE_MISE), ("uv", FAKE_UV), ("pacman", FAKE_PACMAN), ("brew", FAKE_BREW),
-                           ("sudo", FAKE), ("systemctl", FAKE)):
+        for name, body in (("mise", FAKE_MISE), ("pacman", FAKE_PACMAN), ("brew", FAKE_BREW), ("sudo", FAKE),
+                           ("systemctl", FAKE)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
+        # The uv mise installs (FAKE_MISE copies it); a test that wants a system uv on PATH calls system_uv.
+        (self.root / "fake-uv").mkdir()
+        (self.root / "fake-uv/uv").write_text(FAKE_UV)
+        (self.root / "fake-uv/uv").chmod(0o755)
+
+    def system_uv(self) -> Path:
+        """A uv on PATH outside the home, as Homebrew's or the distro's was before #249."""
+        shutil.copy2(self.root / "fake-uv/uv", self.bin / "uv")
+        return self.bin / "uv"
 
     def env(self, home: Path | None = None) -> dict[str, str]:
         isolated = {name: str(self.root / "mise" / name.lower()) for name in MISE_DIRS}
@@ -802,8 +869,8 @@ class PackageStepTests(unittest.TestCase):
     def test_an_explicit_install_runs_mise_locked_and_uv_tools_for_the_selection_only(self) -> None:
         code, output = self.install(self.linux(), "lazydocker,posting,harlequin")
         self.assertEqual(code, 0, output[-3000:])
-        # mise on PATH satisfies the distro mise entry: no package query, no sudo, no Homebrew. uv comes from mise on
-        # Linux (F12), before the uv tool installs that run on it.
+        # mise on PATH satisfies the distro mise entry: no package query, no sudo, no Homebrew. uv comes from mise (F12,
+        # #249), before the uv tool installs that run on it.
         self.assertEqual(self.calls("pacman") + self.calls("sudo") + self.calls("brew"), [])
         self.assertEqual(self.calls("mise "), ["mise install --locked aqua:astral-sh/uv aqua:jesseduffield/lazydocker",
                                                "mise bin-paths aqua:astral-sh/uv",
@@ -894,16 +961,19 @@ class PackageStepTests(unittest.TestCase):
         self.assertTrue({"agent-shell", "antigravity", "claude", "codex"} <= set(self.record()["components"]))
     def test_every_harness_brings_the_agent_toolbelt_from_the_package_lists(self) -> None:
         # Rows 29, 30, 32-34, 39, 65-70, 73 and 74: the agent-shell component every harness implies (claude here), its
-        # tools from the distro check and mise's Linux pins, yamllint from uv-tools.toml through the uv mise just
-        # linked, Worktrunk from mise too; no manifest dependency, and a repeat run replaces nothing.
+        # tools from mise (#249) and coreutils from the distro check, yamllint from uv-tools.toml through the uv mise
+        # just linked (not the system uv on PATH), Worktrunk from mise too; no manifest dependency, and a repeat run
+        # replaces nothing.
         keys = [*TOOLBELT_MISE, "aqua:anthropics/claude-code", WORKTRUNK]
+        system_uv = self.system_uv()
         for run in ("first", "repeat"):
             with self.subTest(run):
                 self.log.write_text("")
                 code, output = self.install(self.linux(), "claude")
                 self.assertEqual(code, 0, output[-3000:])
                 self.assertIn("Implied components: also installing agent-shell", output)
-                self.assertEqual(self.calls("pacman"), [TOOLBELT_PACMAN])
+                # The system uv stays; pacman is asked only which package owns it (report_system_copies).
+                self.assertEqual(self.calls("pacman"), [TOOLBELT_PACMAN, f"pacman -Qqo {system_uv}"])
                 self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
                 self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
                                                        *(f"mise bin-paths {key}" for key in keys)])
@@ -924,18 +994,66 @@ class PackageStepTests(unittest.TestCase):
             for harness in IMPLIES:
                 self.assertEqual(app.implied_components([harness]), [harness, "agent-shell"], harness)
 
-    def test_macos_bundles_the_agent_toolbelt_from_the_brewfile(self) -> None:
-        # On macOS the toolbelt is the Brewfile's (unpinned, at least the floors check_agent_shell_tools probes); its
-        # mise keys are Linux's only (F12), so mise installs the harness CLI alone.
+    def test_a_system_copy_stays_behind_mises_link_and_the_log_names_its_removal(self) -> None:
+        # #249: a Homebrew or distro copy of a tool that moved to mise is never removed; the install log names it, with
+        # the command that would remove it (pacman's owner on Linux; Homebrew's formula from its Cellar path, or the
+        # cask that put op outside the prefix, on macOS). A copy of the user's own under the home is no package's.
+        def executable(path: Path) -> Path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("#!/bin/sh\n")
+            path.chmod(0o755)
+            return path
+
+        system = self.root / "usr/bin"
+        for name in ("rg", "jq"):
+            executable(system / name)
+        own = executable(self.home / ".cargo/bin/fd")
+        path = os.pathsep.join((self.env()["PATH"], str(system), str(own.parent)))
+        code, output = self.install(self.linux(), "agent-shell", environ={"PATH": path})
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertEqual(self.calls("pacman -Qqo"), [f"pacman -Qqo {system}/rg", f"pacman -Qqo {system}/jq"])
+        self.assertIn(f"rg: a system copy stays at {system}/rg (the installer never removes it; the zsh configuration "
+                      "puts mise's ~/.local/bin/rg ahead of it on PATH); if nothing else of yours needs it, remove it "
+                      "with: sudo pacman -Rs pkg-rg", output)
+        self.assertIn("jq: a system copy stays at", output)
+        self.assertNotIn(str(own), output)
+        self.assertEqual(self.calls("sudo"), [])
+        self.assertTrue((system / "rg").is_file() and (system / "jq").is_file(), "a system copy was removed")
+        # macOS: the brew on PATH is <prefix>/bin/brew, so this root is the prefix.
+        self.log.write_text("")
+        cellar = executable(self.root / "Cellar/ripgrep/15.2.0/bin/rg")
+        (self.root / "homebrew-bin").mkdir()
+        (self.root / "homebrew-bin/rg").symlink_to(cellar)
+        (self.root / "Caskroom/1password-cli").mkdir(parents=True)
+        op = executable(self.root / "usr/local/bin/op")
+        path = os.pathsep.join((self.env()["PATH"], str(self.root / "homebrew-bin"), str(op.parent)))
+        code, output = self.install(self.macos(), "agent-shell,1password-cli", environ={"PATH": path})
+        self.assertEqual(code, 0, output[-3000:])
+        self.assertIn(f"rg: a system copy stays at {self.root}/homebrew-bin/rg (the installer never removes it; the zsh "
+                      "configuration puts mise's ~/.local/bin/rg ahead of it on PATH); if nothing else of yours needs "
+                      "it, remove it with: brew uninstall ripgrep", output)
+        self.assertIn(f"op: a system copy stays at {op} (the installer never removes it; the zsh configuration puts "
+                      "mise's ~/.local/bin/op ahead of it on PATH); if nothing else of yours needs it, remove it with: "
+                      "brew uninstall --cask 1password-cli", output)
+        self.assertEqual(self.calls("pacman") + self.calls("brew uninstall"), [])
+        self.assertTrue(op.is_file() and cellar.is_file(), "a Homebrew copy was removed")
+
+    def test_macos_installs_the_agent_toolbelt_from_mise(self) -> None:
+        # On macOS the toolbelt is mise's too (#249): the Brewfile brings only mise and coreutils (timeout), and mise
+        # installs every toolbelt key with the harness CLI, at the same pins as on Linux.
         code, output = self.install(self.macos(), "claude")
         self.assertEqual(code, 0, output[-3000:])
         bundle = self.calls("brew bundle")
         self.assertEqual(len(bundle), 1, self.calls())
         log = self.log.read_text().splitlines()
         start = log.index(bundle[0]) + 1
-        expected = [*(f'brew "{name}"' for name in PACKAGES["agent-shell"]["brew"]), 'brew "mise"']
-        self.assertEqual(log[start:start + len(expected)], expected)
-        self.assertEqual(self.calls("mise install"), [f"mise install --locked aqua:anthropics/claude-code {WORKTRUNK}"])
+        self.assertEqual(log[start:start + 2], ['brew "mise"', 'brew "coreutils"'])
+        self.assertEqual(self.calls("mise install"),
+                         [f"mise install --locked {' '.join(TOOLBELT_MISE)} aqua:anthropics/claude-code {WORKTRUNK}"])
+        for key in TOOLBELT_MISE:
+            name = EXECUTABLES[key]
+            self.assertTrue((self.home / ".local/bin" / name).is_symlink(), key)
+
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], [YAMLLINT])
         self.assertEqual(self.calls("pacman") + self.calls("sudo"), [])
         self.assertTrue((self.home / ".local/state/loomatic/agent-shell.installed").is_file())
@@ -1238,6 +1356,7 @@ class PackageStepTests(unittest.TestCase):
         self.assertTrue(local.is_file() and not local.is_symlink())
 
     def test_a_missing_distro_package_is_named_with_its_command_and_the_run_is_pending(self) -> None:
+        self.system_uv()
         (self.bin / "mise").unlink()
         self.missing = "mise"
         code, output = self.install(self.linux(), "lazydocker,posting")
@@ -1277,7 +1396,6 @@ class PackageStepTests(unittest.TestCase):
     def test_a_fresh_linux_home_without_mise_and_uv_is_pending_not_failed(self) -> None:
         # A fresh Linux host: neither mise nor uv. uv comes from mise there (F12), so the uv tools wait on mise too.
         (self.bin / "mise").unlink()
-        (self.bin / "uv").unlink()
         self.missing = "mise"
         code, output = self.install(self.linux(), "agent-shell,posting")
         self.assertEqual(code, PENDING_EXIT, output[-3000:])
@@ -1368,10 +1486,7 @@ class PackageStepTests(unittest.TestCase):
     def test_the_language_servers_come_from_the_lists_for_nvim_and_lsp_extra_only(self) -> None:
         manifest = load_manifest(INSTALLER / "manifest.toml")
         # The editor toolchain comes with nvim too (test_the_editor_toolchain_and_ruff_come_from_the_lists_with_nvim).
-        toolchain = "neovim tree-sitter-cli base-devel make unzip tar curl"
-        for platform, distro_check in ((self.linux(), [f"pacman -T {toolchain} lazygit lua-language-server marksman "
-                                                       "ripgrep fd"]),
-                                       (self.macos(), [])):
+        for platform, distro_check in ((self.linux(), ["pacman -T base-devel make unzip tar curl"]), (self.macos(), [])):
             with self.subTest(platform.key):
                 self.log.write_text("")
                 with mock.patch.dict(os.environ, self.env(), clear=True), \
@@ -1385,15 +1500,12 @@ class PackageStepTests(unittest.TestCase):
                 if bundle:
                     log = self.log.read_text().splitlines()
                     start = log.index(bundle[0]) + 1
-                    self.assertEqual(log[start:start + 10], ['brew "mise"', 'brew "neovim"', 'brew "tree-sitter-cli"',
-                                                             'brew "make"', 'brew "unzip"', 'brew "gnu-tar"', 'brew "curl"',
-                                                             'brew "lazygit"', 'brew "lua-language-server"',
-                                                             'brew "marksman"'])
+                    self.assertEqual(log[start:start + 5], ['brew "mise"', 'brew "make"', 'brew "unzip"', 'brew "gnu-tar"',
+                                                            'brew "curl"'])
                 # One locked install of both components' keys (node first, which the npm: keys run on; then lsp-extra's:
-                # components in name order), with uv (ruff's) on Linux only (F12).
-                uv = ["aqua:astral-sh/uv"] if platform.key == "linux" else []
-                self.assertEqual(self.calls("mise install"),
-                                 ["mise install --locked " + " ".join([NODE, *LSP_EXTRA_MISE, *NVIM_MISE, *uv])])
+                # components in name order), the editor's tools and uv (ruff's) on both platforms (#249).
+                self.assertEqual(self.calls("mise install"), ["mise install --locked " + " ".join(
+                    [NODE, *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE, "aqua:astral-sh/uv"])])
                 self.assertEqual(self.calls("sudo"), [])
                 for name in ("gopls", "terraform-ls", "postgres-language-server", "language-server", "taplo", "StyLua",
                              "basedpyright", "compose-language-service"):
@@ -1417,22 +1529,26 @@ class PackageStepTests(unittest.TestCase):
                 app.report_pending_packages()
             return app, output.getvalue()
 
-        # Linux (rows 22-28): the distro check names the toolchain's packages, base-devel for the C compiler and
-        # tree-sitter-cli for the CLI; a missing one is pending with its exact sudo command (exit 75 at the end of the
-        # run), never sudo, and no upstream archive replaces it (F9). ruff (row 71) installs from uv-tools.toml.
-        self.missing = "tree-sitter-cli"
+        # Linux (rows 22-28): the distro check names make, unzip, tar, curl and base-devel for the C compiler; a missing
+        # one is pending with its exact sudo command (exit 75 at the end of the run), never sudo. Neovim, the
+        # tree-sitter CLI, lazygit, lua-language-server, marksman, ripgrep and fd come from mise (#249), linked into
+        # ~/.local/bin. ruff (row 71) installs from uv-tools.toml.
+        editor = f"mise install --locked {NODE} {' '.join(EDITOR_MISE)}"
+        self.missing = "curl"
         app, output = package_step(self.linux())
-        self.assertEqual(self.calls("pacman"), ["pacman -T neovim tree-sitter-cli base-devel make unzip tar curl lazygit "
-                                                "lua-language-server marksman ripgrep fd"])
+        self.assertEqual(self.calls("pacman"), ["pacman -T base-devel make unzip tar curl"])
         self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
-        self.assertEqual((app.pending_packages, app.pending_components), (["tree-sitter-cli"], ["nvim"]))
+        self.assertEqual((app.pending_packages, app.pending_components), (["curl"], ["nvim"]))
         self.assertIn("PENDING (distro packages the installer never installs, it runs no sudo): sudo pacman -S --needed "
-                      "tree-sitter-cli;", output)
+                      "curl;", output)
+        self.assertTrue(self.calls(editor), self.calls("mise install"))
+        for name in ("nvim", "tree-sitter", "lazygit", "lua-language-server", "marksman", "rg", "fd"):
+            self.assertTrue((self.home / ".local/bin" / name).is_symlink(), name)
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], ruff)
-        for leftover in (".local/bin/nvim", ".local/bin/tree-sitter", ".local/share/neovim", ".local/share/tree-sitter"):
+        for leftover in (".local/share/neovim", ".local/share/tree-sitter"):
             self.assertFalse((self.home / leftover).exists(), leftover)
-        # macOS: one bundle from Brewfile.optional, the CLI as tree-sitter-cli (Homebrew's tree-sitter is the library);
-        # the C compiler is the Xcode Command Line Tools, a manual step, so no entry names one.
+        # macOS: one bundle from Brewfile.optional (make, unzip, tar, curl, mise) and the same mise keys; the C
+        # compiler is the Xcode Command Line Tools, a manual step, so no entry names one.
         self.missing = ""
         app, output = package_step(self.macos())
         bundle = self.calls("brew bundle")
@@ -1441,20 +1557,22 @@ class PackageStepTests(unittest.TestCase):
         lines = [line for line in log[log.index(bundle[0]) + 1:] if line.startswith(("brew ", "cask "))]
         self.assertEqual(sorted(lines), sorted(f'brew "{name}"' for name in PACKAGES["nvim"]["brew"]))
         self.assertNotIn('brew "tree-sitter"', lines)
+        self.assertTrue(self.calls(editor), self.calls("mise install"))
         self.assertEqual(self.calls("pacman") + self.calls("sudo"), [])
         self.assertEqual(app.pending_components, [])
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call], ruff)
 
     def test_the_toolkit_installs_from_the_distro_check_and_mise(self) -> None:
-        self.missing = "btop procps-ng"
+        self.missing = "procps-ng"
         code, output = self.install(self.linux(), "toolkit")
         self.assertEqual(code, PENDING_EXIT, output[-3000:])
-        # mise on PATH satisfies its entry: pacman checks the rest, and the installer never runs sudo.
-        self.assertEqual(self.calls("pacman"), ["pacman -T bat btop procps-ng direnv tree pv lazygit"])
+        # mise on PATH satisfies its entry: pacman checks the rest (no btop, #249), and the installer never runs sudo.
+        self.assertEqual(self.calls("pacman"), ["pacman -T procps-ng tree pv"])
         self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
-        self.assertIn("sudo pacman -S --needed btop procps-ng;", output.strip().splitlines()[-1])
-        # Its mise key does not wait on the distro packages: gitleaks installs from the lock.
-        self.assertIn("mise install --locked aqua:gitleaks/gitleaks", self.calls("mise "))
+        self.assertIn("sudo pacman -S --needed procps-ng;", output.strip().splitlines()[-1])
+        # Its mise keys do not wait on the distro packages: gitleaks, bat, direnv and lazygit install from the lock.
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks aqua:sharkdp/bat aqua:direnv/direnv "
+                      "aqua:jesseduffield/lazygit aqua:astral-sh/uv", self.calls("mise "))
         self.assertFalse((self.home / ".local/state/loomatic/toolkit.installed").exists())
 
     def test_macos_bundles_the_toolkit_from_both_brewfiles(self) -> None:
@@ -1464,9 +1582,13 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(len(bundle), 1, self.calls())
         log = self.log.read_text().splitlines()
         start = log.index(bundle[0]) + 1
-        self.assertEqual(log[start:start + 8], ['brew "mise"', 'brew "bat"', 'brew "btop"', 'brew "watch"',
-                                                'brew "direnv"', 'brew "tree"', 'brew "pv"', 'brew "lazygit"'])
-        self.assertIn("mise install --locked aqua:gitleaks/gitleaks", self.calls("mise "))
+        # bat, direnv and lazygit moved to mise and btop left with no package (#249); glances is a uv tool.
+        self.assertEqual(log[start:start + 4], ['brew "mise"', 'brew "watch"', 'brew "tree"', 'brew "pv"'])
+        self.assertIn("mise install --locked aqua:gitleaks/gitleaks aqua:sharkdp/bat aqua:direnv/direnv "
+                      "aqua:jesseduffield/lazygit aqua:astral-sh/uv", self.calls("mise "))
+        self.assertEqual([call for call in self.calls("uv ") if " tool install " in call],
+                         ["uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-06T00:00:00Z "
+                          "glances==5.0.0"])
         self.assertTrue((self.home / ".local/state/loomatic/toolkit.installed").is_file())
 
     def test_a_retired_dependency_name_on_the_command_line_selects_its_component(self) -> None:
@@ -1537,14 +1659,14 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "")
         skipped = [line for line in output.splitlines() if "package lists skipped" in line]
         self.assertEqual(skipped, ["[bootstrap] Configuration only: package lists skipped (brew bundle, the "
-                                   "distro-package check, mise install --locked, uv tool install: mise, neovim, "
-                                   "tree-sitter-cli, base-devel, make, unzip, tar, curl, "
-                                   "lazygit, lua-language-server, marksman, ripgrep, fd, aqua:astral-sh/uv, "
+                                   "distro-package check, mise install --locked, uv tool install: mise, "
+                                   "base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, "
                                    "github:herdrdev/herdr, "
                                    "aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
                                    "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
                                    "aqua:jesseduffield/lazydocker, "
-                                   f"{', '.join([NODE, *LSP_EXTRA_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, posting); "
+                                   f"{', '.join([NODE, *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, "
+                                   "posting); "
                                    "an explicit "
                                    "install runs them: installer/sync.py install --yes"])
         # A dependencies-kind component the home does not have yet is neither marked nor recorded.
@@ -1921,20 +2043,21 @@ class PackageSelectionTests(unittest.TestCase):
             app = BootstrapApp(repo_root=ROOT, home=Path(raw), manifest=manifest, dry_run=True)
             self.assertTrue(hasattr(app, "package_selection"), "the installer has no package-list selection")
             for platform, expected in (
-                    # uv for the uv tools: mise on Linux (a Linux-only key), the Brewfile on macOS (F12).
+                    # uv for the uv tools: mise's on both platforms (F12, #249), mise itself the distro's or the
+                    # Brewfile's.
                     ("linux", {"brew": [], "distro": ["mise"], "mise": ["aqua:astral-sh/uv",
                                                                        "aqua:jesseduffield/lazydocker"],
                                "uv": ["harlequin", "posting"]}),
-                    ("darwin", {"brew": ["uv", "mise"], "distro": [], "mise": ["aqua:jesseduffield/lazydocker"],
+                    ("darwin", {"brew": ["mise"], "distro": [], "mise": ["aqua:astral-sh/uv",
+                                                                        "aqua:jesseduffield/lazydocker"],
                                 "uv": ["harlequin", "posting"]})):
                 app.platform.key = platform
                 self.assertEqual(app.package_selection(["posting", "lazydocker", "harlequin", "ssh"]), expected)
             # Each list's entries once, by component name: kubernetes-azure's mise keys and mise itself.
             app.platform.key = "darwin"
             self.assertEqual(app.package_selection(["lazydocker", "kubernetes-azure"]),
-                             {"brew": ["mise", "uv"], "distro": [], "uv": ["azure-cli"],
-                              "mise": [*(key for key in PACKAGES["kubernetes-azure"]["mise"] if key not in TOOLBELT_MISE),
-                                       "aqua:jesseduffield/lazydocker"]})
+                             {"brew": ["mise"], "distro": [], "uv": ["azure-cli"],
+                              "mise": [*PACKAGES["kubernetes-azure"]["mise"], "aqua:jesseduffield/lazydocker"]})
             self.assertEqual(app.package_selection(["ssh"]), {"brew": [], "distro": [], "mise": [], "uv": []})
             # git and zsh (rows 20 and 21): the Brewfile's on macOS, the distro's on Linux.
             self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": ["git", "zsh"], "distro": [], "mise": [],
