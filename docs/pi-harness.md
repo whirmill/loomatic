@@ -52,7 +52,7 @@ vendor's own service) once, then records `radiusIntroShown: true` in
 while Radius is signed out, and `/radius` replays it. It has no environment variable or
 flag of its own. The managed settings set `radiusIntroShown: true`, so it never plays on
 its own: an unattended lane would otherwise meet an overlay that reports idle and takes
-the brief's Enter as a sign-in ([lane harness flags](orchestration-coordination.md)).
+the brief's Enter as a sign-in ([lane harness flags](orchestration.md#2-starting-a-lane)).
 Run `/radius` to see it. A Pi bump checks for any new intro of this kind. The
 system prompt also gains a `model` section naming the model each request goes to
 (`You are powered by the model <name> (id: <id>, provider: <provider>).`), following
@@ -293,7 +293,7 @@ Herdr tab), or stops a job
 `installer/checks/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
 
 The lane authority guard's `lane-authority.ts` is retired (#167;
-[lane authority](orchestration.md#lane-authority)): an installed copy is removed by hand ([cleanup.md](cleanup.md)).
+[lane authority](orchestration.md#1-the-model)): an installed copy is removed by hand ([cleanup.md](cleanup.md)).
 The root notifier (`root-notify.ts`) runs on the interpreter the bootstrap recorded
 (`~/.local/lib/loomatic/python3`), and sends nothing without it; a lane registers `lane_wait` too.
 

@@ -88,7 +88,7 @@ migrations). When a rename or removal leaves something behind in installed homes
 
 | Concern | Source of truth |
 |---|---|
-| Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [policy](orchestration.md), [lane commands](orchestration-coordination.md), [machines](orchestration-machines.md), [routing](orchestration-routing.md) |
+| Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [orchestration](orchestration.md) |
 | Codex model, features, plugins | `dotfiles/codex/.codex/config.toml` |
 | Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`installer/lib/loomatic_installer/skill_selection.py`; a file may come from a tool's sources under `tools/`, as `forge-pr-workflow`'s scripts from `tools/forge/lib`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
 | Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `tests/repo/check_third_party.py` |

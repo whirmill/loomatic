@@ -1,338 +1,111 @@
-# Root-only orchestration: Worktrunk + Rex or Herdr + native CLIs
+# Root-only orchestration
 
-This repository configures **root-only** delegation for Pi, Claude Code, Codex and Antigravity (`agy`). Execute
-coherent work directly; every delegated lane, including same-harness work, is a
-separate root CLI session through the terminal multiplexer, Rex or Herdr (peers: the session
-decides, else the machine's [backend choice](mux.md#backend-choice)), with the same `lane` commands ([mux](mux.md)). No native subagents, agent teams, custom
-scheduler or API bridge. A root session is a scoped assignment, not permission
-to start an independent user backlog.
+Pi, Claude Code, Codex and Antigravity (`agy`) delegate only to **root** sessions: every lane, same-harness work
+included, is a separate root CLI session in its own tab of the terminal multiplexer, Rex or Herdr (peers: the session
+decides, else the machine's [backend choice](mux.md#backend-choice)), driven by the same `lane` commands. No native
+subagents, agent teams, custom scheduler or API bridge. Why: [principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance).
 
-This runbook holds the rules; three topic documents hold the mechanics behind them:
+This is the one orchestration document. The `orchestration` skill (`skills/orchestration/SKILL.md`) is the
+coordinator's procedure and points here; `lane --help`, `lane <command> --help` and `lane help <topic>` give the
+syntax; [mux.md](mux.md) is the reference of the multiplexer tools (backends, capabilities, machine registry, `mux-job`,
+`mux-service`).
 
-| Document | What it covers |
-| --- | --- |
-| This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [who drives a lane](#who-drives-a-lane), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
-| [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, assignment records and cursors, laneguard |
-| [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
-| [orchestration-routing.md](orchestration-routing.md) | Routing by role, cross-vendor review, quota and failure rules |
+## 1. The model
 
-The coordinator's step-by-step procedure is the `orchestration` skill (`skills/orchestration/SKILL.md`); `lane
---help` and `lane help <topic>` give each command's syntax. Each fact has one home: the skill points here, this
-runbook points at the topic documents.
+- **Three owners.** *Worktrunk* creates task branches and worktrees and does scoped cleanup ([Worktrunk](#worktrunk));
+  no raw git branch/switch/worktree. *The multiplexer* owns layout, sessions, readiness and restore; it never selects a
+  model or account, forwards question RPCs, grants permissions or certifies results. *The native CLI root* owns its
+  authentication, tools, instructions, memory and permissions, and inherits neither the coordinator's conversation nor a
+  subagent profile.
+- **The coordinator** owns authority, questions, verification and integration. A root session is a scoped assignment,
+  not permission to start a backlog. Lanes never delegate, except a [coordinator lane](#8-coordinators).
+- **Authority is the brief.** The contract, the coordinator's review and the server's rules (rulesets, required checks)
+  are the controls; the strongest guarantee is a credential the lane does not have (logins and credentials are the
+  user's). Production data writes need explicit authority from the user, the brief or the project, and a read-only
+  database role is the control that holds ([principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive)).
+  Code keeps one role check: only a root and a coordinator lane start lanes.
+- **The skill.** The `orchestration` component (default) installs it as real files in `~/.agents/skills/orchestration/`
+  (Pi, Codex, agy) and `~/.claude/skills/orchestration/`; a partial sync of pi/claude/codex needs `orchestration`
+  added. Bootstrap never launches a root or incurs inference. A running session adopts a new configuration after a
+  reload or restart (`/reload` a Pi root once its owned children stopped).
+- **Root-only per harness** (user configuration, not an admin boundary): Claude Code denies `Agent`; Codex keeps
+  `multi_agent` and `multi_agent_v2` false, whatever a stale `config.local.toml` says; agy's managed
+  `loomatic-root-only` hook denies its subagent and swarm tools ([Antigravity](antigravity.md#root-only)); Pi has no
+  subagent package.
 
-## Three distinct owners
+## 2. Starting a lane
 
-- **Worktrunk** creates/selects task branches/worktrees and performs scoped
-  cleanup, the same way in every harness (see [Worktrunk](#worktrunk)). No raw
-  git branch/switch/worktree. Concurrent writers need separate worktrees; shared
-  refs/services still need coordination.
-- **The multiplexer** (Rex or Herdr) coordinates terminal layout, CLI sessions,
-  readiness and restore.
-  It does not select model/provider/account, forward typed question RPCs, grant
-  permissions or certify results. Preserve focus and unrelated sessions.
-  `lane` runs the same lanes on either: in Herdr tabs or Rex windows, and a
-  lane's start record names its backend, so every command on it goes there
-  ([lane on Rex](mux.md#lane-on-rex)).
-- **Native CLI root** owns authentication, tools, instructions, memory, compaction
-  and interactive permissions. It does not inherit the coordinator's conversation
-  or typed subagent profile. The coordinator owns authority, questions, verification
-  and integration. Delegated roots never recursively delegate.
+Read the installed skill and the multiplexer's own (`rex` skill, `herdr --skill`) first, and require `REX_BLOCK` or
+`HERDR_ENV=1`. `lane start <name> --role writer|review|ops --cwd <repo> --wt-branch <type>/<slug>` places and starts a
+lane in one command (the role is [routed](#7-routing-and-spend); without one, `--kind agy|claude|codex|pi`, `--model`,
+`--effort`):
 
-## The skill and the root-only settings
+- **Placement.** A task-owned tab (a window on Rex) in the coordinator's workspace, named after the branch slug, without
+  focus. Never type into a user's session; arrange panes only when the user asks.
+- **Unique names.** A name with a start record, or a live agent of that name, is refused; the record is created
+  exclusively and a failed start removes only what it created. A remote lane's name is unique on both machines.
+- **Lane marker.** `LOOMATIC_LANE` and `LOOMATIC_LANE_GENERATION` go into the lane's environment; hooks, `mux-job`,
+  `mux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
+- **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
+  bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
+  `--autocompact 600k` unless its role is `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
+  --dangerously-bypass-hook-trust`; agy `--dangerously-skip-permissions` ([Antigravity](antigravity.md#lanes)); Pi as
+  configured. Scope still comes from the assignment: no paid smoke prompts, login automation, fallback beyond a declared
+  chain or trust beyond [workspace trust](#workspace-trust).
+- **Startup.** `start` checks the target CLI's login, runs [fresh main](#fresh-main), and prints the model line from the
+  lane's screen: check it before briefing. Exit 3 is a startup dialog or sign-in, left untouched: read it in full and
+  handle it as a question.
+- **Bounded calls.** Every multiplexer call (`LANE_CALL_S`) and forwarded command is bounded, so a wedged server ends a
+  wait with the re-arm text.
+- In zsh pass optional flags as an array (`${m:+--machine $m}` is one word): `args=(start x --kind claude --cwd "$wt");
+  [[ -n $m ]] && args+=(--machine "$m"); lane "${args[@]}"`.
 
-The canonical skill source is `skills/orchestration/SKILL.md`. The `orchestration` bootstrap component (default)
-installs identical real files at `~/.agents/skills/orchestration/SKILL.md` (Pi and Codex),
-`~/.claude/skills/orchestration/SKILL.md` (Claude Code) and, copied by the `antigravity` component itself,
-`~/.gemini/config/skills/orchestration/SKILL.md`; no duplicate per harness directory, and each global contract names
-the skill. A partial sync of pi/claude/codex needs `orchestration` added explicitly. Bootstrap never launches a
-delegated root or incurs inference; tab and pane naming is the herdr component's ([naming](#naming-every-root-session)).
+### The worktree
 
-```sh
-python3 installer/sync.py install --yes --packages orchestration --skip-dependency-install
-python3 installer/tests/test_orchestration.py
-```
+`--wt-branch <type>/<slug> [--base <ref>]` makes the lane's worktree on its machine (`wt switch --no-cd --no-hooks`) and
+names its base and upstream. An existing branch or worktree is reused; a branch only origin has is tracked (another
+`--base` is refused); `--base` alone is ignored. Where pull requests target a develop branch, a writer starts with
+`--base origin/develop`. A worktree another live lane, a start or a running `mux-job` (any owner, its cwd inside) holds
+is refused (`--share-cwd` for a read-only lane; without `--wt-branch` a shared cwd only warns), and so is a
+`--wt-branch` start when `mux-job status` cannot answer.
 
-Source tests verify the materialization and the root-only settings; installed Pi discovery is checked offline by
-`check_pi_runtime.mjs`; interactive skill invocation in Claude Code remains a user check. Existing sessions must reload
-or restart to adopt a new configuration (bootstrap never interrupts them; `/reload` Pi roots after owned children
-stopped). Root-only per harness (user configuration is not an admin boundary: higher-priority settings and CLI flags
-can alter it):
+**Read-only review worktrees.** A review gets a worktree at the pinned commit (`--wt-branch review/<slug> --base
+<sha>`), never a primary checkout, which fresh main moves. A branch someone else wrote (a colleague's or external PR, a
+third-party repository) is read as data from a default-branch worktree (`git fetch`, `git diff <base>...<sha>`, `git
+show`, `git grep <pattern> <sha>`) and runs only when the brief says so: checking it out would load its hooks, MCP
+servers, instructions and skills into a full-access harness, and Claude shows no trust dialog in a worktree.
 
-- **Claude Code:** `Agent` in `permissions.deny` (local deny/allow rules kept); native Task aliases and agent teams are
-  forbidden by policy.
-- **Codex:** `multi_agent=false` and `multi_agent_v2=false`; managed rendering keeps them off even if a stale
-  `config.local.toml` says true (the local file is preserved); unmanaged configs stay user-owned.
-- **Antigravity:** native subagents cannot be switched off, so its managed `loomatic-root-only` PreToolUse hook denies
-  its subagent tools (`invoke_subagent`, `define_subagent`, `manage_subagents`, `send_message`) and the native
-  swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`); the contract excludes `/swarm` too
-  ([Antigravity](antigravity.md#root-only)).
-- **Pi:** no subagent package.
+### Fresh main
 
-## Coordination procedure and limits
+Before the root starts, `start` runs `git-ff-default <cwd>` on the lane's machine (git component): a `--ff-only`
+fast-forward of the repository's primary checkout on its default branch, bounded at 60 s, never fatal, its line printed.
+A checkout in use by a live lane, a service, another Herdr pane or a Rex block is skipped (the caller never counts;
+`git-ff-default --force <path>` updates anyway). `forge-task finish` runs it on the saved machines after a merge and
+interactive shells on entering a primary checkout, so checkouts stay current without a timer.
 
-The mechanics behind each rule are in [orchestration-coordination.md](orchestration-coordination.md); routing by role
-and the cross-vendor review, quota and failure rules in [orchestration-routing.md](orchestration-routing.md). The rules:
+### Workspace trust
 
-- Read the installed skill and the multiplexer's own (`rex` skill, `herdr --skill`) before control, and require
-  `REX_BLOCK` or `HERDR_ENV=1`. Discover actual returned IDs and current CLI help. `lane` works the same on both
-  backends; [lane on Rex](mux.md#lane-on-rex) lists what differs on Rex.
-- Each lane gets its own task-owned tab (a window on Rex) in the coordinator's workspace, named after its branch slug,
-  with explicit workspace, cwd and no focus; never type into a user's live session. `lane start` does the placement
-  and the start in one command and starts the root in full access, directly in its task worktree, so it never stops
-  for a person ([start](orchestration-coordination.md#start-close-status-and-read)). Scope still comes from the
-  assignment: no paid smoke prompts, login automation, fallback route beyond a role's declared chain
-  ([routing](orchestration-routing.md)) or trust automation beyond the workspace trust rule.
-- Lanes cannot collide or act outside their role: unique names, no orchestration from a lane
-  ([promoting](#promoting-a-lane-to-coordinator)), a load and lane-budget check before each start, every multiplexer
-  and remote call bounded.
-- Assignments carry outcome, cwd/worktree/branch, allowed files and systems, ownership, carried authority, native
-  skills, checks and the result file, including the forge line: what the lane may do on the forge (for a writer
-  usually "commit locally only"; [`lane brief`](orchestration-coordination.md#many-lanes-local-or-remote)).
-- Every input to a lane (prompt, dialog answer, relayed reply, stalled submission) is followed by one bounded wait on
-  its lifecycle state, kept running across turns: no turn ends with a working lane and no armed wait. Complete reads,
-  not duplicate writers or a second watch or poll loop on the same thing. **Never background a lane command with
-  `&`**: such a wait wakes nobody, and `send` and `wait` refuse it.
-- Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>` (`send
-  --new-result` or `--brief` names it; the lane's assignment record keeps it); a wait on the lane ends at that line,
-  at `blocked` or at its timeout, never at idle. A lane hands a mid-task
-  decision over with `lane checkpoint "<text>"`, which wakes the armed wait (exit 4) while the lane keeps
-  working. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
-  `alert` (something broke or is at risk); every kind wakes the wait at once.
-- A `lane watch` ends at the first outcome of any lane it names, at once: when one ends it, every other lane is
-  judged once more, so lanes that finished together are one output (`Summary (N events):`). It never holds an
-  outcome back to batch it (#234 removed the batch window and its `--coalesce-s` and setting).
-- A lane nobody waits on is a safety-net case, not a plan: on Herdr the laneguard plugin notifies a blocked lane
-  with no armed wait, a result nobody was told about and a coordinator that stopped with such lanes
-  ([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)); Rex has no such hook
-  ([mux](mux.md#lane-guard-on-rex)), so the armed waits are the only safety there.
+A folder-trust dialog is answered, or pre-empted for the session, only when the coordinator's machine trusts a checkout
+(Claude: a `projects` key with `.git` and `hasTrustDialogAccepted` in `~/.claude.json`; only those keys are read) whose
+normalized origin (`host/owner/repo`, as Engram's) equals that of the lane's `--cwd`. Otherwise, and for any other
+dialog: exit 3, untouched. Claude keys trust by the main checkout, so local worktree lanes never prompt. Claude: `start`
+selects `Yes, I trust this folder` once the cursor is seen there (`workspace trust accepted: …`). agy: the directory
+goes into the launch's session-only `trustedWorkspaces`. Codex (which asks even under the bypass flags): `-c
+'projects={"<cwd>"={trust_level="trusted"}}'` (the whole table: a dotted key splits on the path's dots). A dialog that
+comes anyway is answered under the rule; what a harness saves then stays (`close` never edits its settings).
 
-### Gating pull requests: the develop flow
+### Admission: the lane cap
 
-Feature pull requests target the long-lived `develop` branch (`develop = "develop"` in `.agents/forge.toml`, so
-`forge-task open` creates them there; a writer lane starts from it, `lane start --wt-branch B --base
-origin/develop`). Each plan stage reaches `main` with one `develop -> main` promotion pull request. Each part of the
-gate runs once, where it can:
+A machine admits lanes up to its **lane budget** (`int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET`). `start` prints the
+target's cap line and refuses at the cap, listing its idle or done lanes. The count is that machine's live lanes on both
+multiplexers (asked through the provider interface; a forwarded lane counts once) plus its starts in flight, under the
+machine's admission lock, so N concurrent starts on K free places admit K; no coordinator pane, load or CPU counts. A
+multiplexer not answering within 20 s is named (`not asked: rex (timed out, …)`) and the start refused when its lanes
+could reach the cap. `--force` lifts only the cap (logged `forced`). A start elsewhere is admitted there.
 
-- A lane runs the focused tests of the area it changed (the brief names them;
-  `uv run pytest tools/<unit>/tests/test_<area>.py` or `installer/tests/...`,
-  under `lane-heavy`).
-- A feature pull request into `develop` runs no CI (the workflows start only on
-  pull requests into `main`; no push starts them). Before its merge: the focused
-  tests, on its branch under `lane-heavy` the tests of every unit the change
-  reaches (`uv run pytest tools/<unit> -n auto`, `installer`, `tests/dotfiles`;
-  a unit's `unit-<name>.yml` paths say which) and the repository tests (`uv run
-  pytest tests/repo -n auto`), and the review. `forge-task finish` merges it
-  into `develop` with the head pinned: no check is required but a pending,
-  failed or canceled one stops it, no issue closes and no machine syncs.
-- The promotion pull request runs CI on its head commit: `pr-gate`, the main
-  ruleset's one required check (Ubuntu: ruff, the lock checks, the repository
-  tests and the test kits; the ruleset also requires an up-to-date branch),
-  and every unit workflow the change reaches (Ubuntu), which `forge-task
-  finish` requires through `.agents/forge.toml`'s `[[expected_jobs]]`. The
-  coordinator runs the local part on `develop`: `python3 installer/sync.py
-  verify --changed` (under `lane-heavy`; from Rex the Herdr probe uses the
-  running Herdr server, or the CLI help only when none runs, and says which),
-  the installed-runtime probes the diff since origin/main needs; it ends with
-  `[verify] passed (...)` or `[verify] FAILED at <probe>`, after any
-  `[verify] FLAKY` line. Its `forge-task finish` closes the stage's issues and
-  runs the `[post_merge]` sync on the saved machines; when the promotion
-  changes a package list (`[post_merge.packages]`), it prints the explicit
-  install command for each machine it synced, which the owner runs there. A machine whose install record names
-  the access-only profile is skipped by name (`[post_merge.skip]`; [Profiles](bootstrap.md#profiles)).
-- `nightly` runs every unit on macOS and Ubuntu nightly and on demand
-  (`workflow_dispatch`): Ubuntu one job per unit; macOS the three mux shards
-  and verify as their own jobs, the small Python units in one job and the Node
-  packages in one job; ruff on Ubuntu only. `nightly-rerun` reruns a failed
-  nightly's failed jobs once when no runner acquired them, never after a test
-  failure ([validation](bootstrap.md#validation)).
-- After each promotion merges, the runtime probes run on `main`: `python3
-  installer/sync.py verify --changed`. A failure there stops the next promotion
-  until it is fixed.
+### Worktrunk
 
-CI (generic GitHub-hosted runners, no saved machines) runs each unit's suite
-with pytest-xdist, one worker per CPU (`.github/workflows/`,
-[validation](bootstrap.md#validation)).
-
-## Tests and review
-
-Every behavioral change ships a test that fails without the change
-([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)).
-
-- **The implementer writes the tests.** It runs the new test on the base (it fails by assertion, not an import
-  or collection error) and on the head (it passes), and names it in the PR's `Test:` line
-  (forge-pr-workflow); `Test: none (<reason>)` for docs-only, config or a pure deletion.
-- **Removing a retired feature** needs a check that no kept behavior lost its test, not a test asserting the
-  feature is absent.
-- **Replaced or merged tests of a kept behavior:** the implementer applies one mutation per behavior (revert a
-  hunk, flip a condition; never committed) and records the mutation, the command and the failing assertion in
-  the PR. The reviewer or the coordinator audits that record.
-- **Never weakened.** No implementer weakens, skips or deletes a test to make a change pass; a disagreement
-  goes to the coordinator, who decides.
-- **Review.** A behavioral or risky change gets one read-only reviewer of another vendor
-  ([cross-vendor review](orchestration-routing.md#cross-vendor-review-rule)); a pure feature deletion or a
-  mechanical move is reviewed by the coordinator. A metered or paid route needs the user's decision.
-
-## Steering a busy harness
-
-One rule in all four harnesses, at the versions below:
-
-- **Enter** while the agent works is a soft steer: the message joins the current turn and the agent
-  reads it at its next step (after the running tool call), without stopping it.
-- **Esc, then Enter** stops the turn now and sends the redirect.
-
-| | Claude Code 2.1.332 | Pi 1.9.1 | Codex 0.175.0 | Antigravity 1.5.28 |
-|---|---|---|---|---|
-| Soft steer | Enter | Enter | Enter | Enter (`queuedMessages: "send-immediately"`, managed) |
-| Stop and redirect | Esc, then Enter (Ctrl+Enter also sends now) | Esc, then Enter (Esc puts queued messages back in the editor first) | Esc, then Enter; Esc alone sends a steer already pending | Esc, then Enter |
-| Queue for the end of the turn | Ctrl+X Enter | Alt+Enter | Tab | Alt+M |
-| Background a running command | Ctrl+B | Ctrl+B (while a `bash` call runs) | auto after `yield_time_ms` | Ctrl+B, or auto after `WaitMsBeforeAsync` |
-
-Without the managed agy setting, Enter in agy would wait for the end of the turn. Pi gets no Ctrl+Enter shortcut
-(extensions have no access to its message queues): Esc, then Enter is the same habit everywhere, and Ctrl+B on a
-running `bash` call lets a queued steer through at once. Esc in Pi also clears a wake that `lane_wait`, `job_wait` or a
-Ctrl+B job had queued; their lost-wake guard sends it again once the agent settles ([pi-harness](pi-harness.md)).
-
-## Background jobs: foreground, mux-job, mux-service
-
-Three tiers, the same in every harness and inside delegated lanes:
-
-1. **Foreground** for short commands (under about 30 s). If one turns out slow, Claude Code's and
-   Pi's and agy's Ctrl+B (or Codex's auto-yield) rescues it; Pi's Ctrl+B job lives inside Pi, so one
-   that must outlive the session is stopped and relaunched as a `mux-job`.
-2. **`mux-job`** for intentional long one-shot jobs you want to work beside: builds, full test suites,
-   benchmarks, migrations, CI watches, downloads. `mux-job run <name> -- <command>` opens an unfocused
-   Rex window (a Herdr tab on Herdr) and returns; the wait is per harness (Claude Code: a
-   `run_in_background` `mux-job wait`; Pi: `job_wait`; Codex: `mux-job wait` waking the thread, or
-   `--foreground` when embedded; agy: async `run_command`), and the multiplexer notifies on done or
-   error ([mux-job](mux.md#mux-job)). A lane may run
-   jobs; they take no lane budget and run with the lane's marker (`LOOMATIC_LANE`). Jobs are not tied to
-   the lane: `lane close` lists the running ones it started with their stop commands and leaves them
-   running, and `mux-job status` is where they are read. A running job keeps its worktree from another
-   writer (`lane start`) and from `forge_task.py finish`'s worktree removal.
-3. **`mux-service`** for persistent servers and watchers ([on Rex](mux.md#rex-service),
-   [on Herdr](herdr.md#persistent-services)), and
-   Docker for databases and data services.
-
-Native background tasks (Claude Code's `run_in_background`, agy's async `run_command`) stay enabled: they host
-`mux-job wait` and `lane wait --foreground` without blocking the turn. **Never background a command with `&`**: a
-harness wakes on the exit of the command it runs, not of a job inside it, so a plain `cmd &` dies with the command or
-wakes nobody; `lane send` and `lane wait` refuse it (detection and limits:
-[coordination](orchestration-coordination.md#start-close-status-and-read)); elsewhere the contract is the control.
-
-## Heavy commands and machine load
-
-Many lanes on one project can push a machine's load far above its core count.
-Three things do it: `pnpm install` in every new worktree, parallel
-`tsc --noEmit` runs of the same large package, and Spotlight (`mds`,
-`mdworker`, `fseventsd`) indexing each new worktree on the worktree volume.
-A small slot limiter and Spotlight off on that volume bring the load back
-under the core count within minutes.
-
-`lane-heavy` (mux component, `~/.local/bin`, running `mux_heavy` in-process)
-is that limiter, made durable, with the same slots on Rex and Herdr:
-
-```sh
-lane-heavy pnpm install
-lane-heavy --wait-min 10 pnpm -F api exec tsc --noEmit
-lane-heavy status          # busy slots, waiters (oldest first), lanes, projects, load, lane budget
-lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
-```
-
-- Slots are machine-wide for the user: one lock file per slot in `/tmp/lane-heavy-<uid>`, shared by every session,
-  project and harness. The path ignores `TMPDIR` on purpose (Codex and Claude Code in sandbox mode rewrite it, and
-  such a session would use slots of its own); only an explicit `LANE_HEAVY_DIR` overrides it, and then it must be the
-  same for every session. A default directory that is a symlink, or any slot directory owned by another user, is
-  refused; when the directory cannot be used the command does not run and the message points at `LANE_HEAVY_DIR`.
-  `LANE_HEAVY_MAX` sets the count (default `max(2, round(cores / 4))`); export it in the shell so every lane sees
-  the same value. These three (`LANE_HEAVY_DIR`, `LANE_HEAVY_MAX`, `LANE_HEAVY_LANE_BUDGET`, below) are its only
-  settings. The pytest suite's test kit points `LANE_HEAVY_DIR` inside the run's temporary home, so no test touches
-  the real slots.
-- A command in a slot gets `LANE_HEAVY_SLOT` (a nested `lane-heavy` reads it as the slot already held, so nesting
-  cannot deadlock) and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, an opt-in hint (`pytest -n
-  "${LANE_HEAVY_THREADS:-auto}"`, `make -j"$LANE_HEAVY_THREADS"`); `lane-heavy` sets no runner variable.
-- A slot is a `flock(2)` held by the `lane-heavy` process, so the kernel frees a dead owner's slot at once, even after
-  SIGKILL; the command itself does not inherit the lock. `status` only observes (no lock, nothing removed); a record or
-  waiting marker left by a SIGKILLed process is shown as stale.
-- The command runs under `nice -n 10`; its output, exit code and death by signal are its own,
-  except a crash signal (ABRT, SEGV, BUS, ILL, FPE, TRAP, SYS, QUIT): then `lane-heavy` exits 128 + signal instead of
-  crashing itself (on macOS that would add a "Python quit unexpectedly" dialog). TERM and HUP are forwarded.
-- Without a free slot it waits up to `--wait-min` minutes (default 30; 0 tries once, without a marker), trying the
-  slots every 2 s, then names the holders and exits 75 without running the command. Waiters are not queued: a freed
-  slot goes to the first live command that tries it, a waiter or a new one. A waiter records itself in
-  `waiting/<pid>.json` (for `status` and the queued notice) and removes it when it gets a slot or gives up, or when
-  TERM, HUP or Ctrl-C end its wait (it then dies of that signal); the next `lane-heavy` run removes the markers of dead
-  ones (SIGKILL).
-- Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose record names the Herdr pane or Rex block)
-  and project (the Git repository holding the current directory, the main repository for a worktree).
-- `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters, oldest
-  first (`--json`: `lane`, `project`), the load average against the core count (`load`: 1, 5 and 15 minutes),
-  the measured CPU use (`cpu_busy_pct`, below) and the lane budget:
-  `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1; `lane_budget_source`; an invalid value
-  is ignored with a note, `lane_budget_note`), and the live count `lane start` holds against it (`live`).
-- **Lane start cap** (#105, one cap since #234). The one admission rule: a machine's lanes against its lane budget.
-  The count is its live lanes (each asked on its own multiplexer through the provider interface; a lane another
-  machine forwarded here counts as one) plus the starts in flight there, each lane once (a start whose pane already
-  lives and whose entry is still held is one); no coordinator pane counts, and the load and the CPU are not read. The
-  count and the start's in-flight entry hold the target machine's lock (`.admission/` in the lane state directory), so
-  N concurrent starts against K free places admit at most K; an entry is flock-ed while its start runs and removed
-  when it ends either way, so a failed or killed start stops counting, and a second concurrent start of the same name
-  is refused as a duplicate. Each multiplexer is listed once per count, every call of the count within one 20 s
-  bound (`panes(timeout=...)` of the provider interface), so a slow server never holds the lock long. A multiplexer
-  it could not ask is named on the start's line (`not asked: rex (timed out, 6 lane(s) not counted)`): a missing or
-  down one counts no live pane; a slow or wedged one (timed out, or left out of the 20 s) may still run its lanes, so
-  when they and the counted lanes reach the cap the start is refused unless `--force`. Without a lane-heavy report the budget is read in the start itself (`LANE_HEAVY_LANE_BUDGET`, else
-  `int(cores / 1.5)`): the cap is never skipped. `--force` lifts only the cap and is recorded as an `admission`
-  event; a taken name and a `--wt-branch` worktree another lane or mux-job works in are refused with `--force` too.
-  A start on another machine is admitted there, by that machine's `lane`, against its own count and lane budget
-  ([forwarding](orchestration-machines.md#how-it-works)). `lane status` shows the slot a lane's pane holds and the
-  busy count.
-- **CPU and load** (shown, never an admission rule). `lane-heavy status` samples the CPU use over 1 s: Linux reads
-  `/proc/stat` twice (busy is the total minus idle and iowait, so tasks waiting on I/O do not count); macOS runs
-  `iostat -n 0 -c 2 -w 1` (100 minus the idle of the window's row; it costs about 1.0 s wall and no measurable CPU, where
-  `top -l 2 -n 0 -s 1` took 1.4-1.5 s and about 0.35 s of system CPU walking every process, and prints malformed
-  decimals). It and the load average are for the coordinator's judgment; `lane start` reads neither (the CPU and
-  rising-load refusals, `LANE_HEAVY_MAX_CPU_PCT` and `LANE_HEAVY_LOAD_RISE_PCT`, are retired, #234). Busy
-  `lane-heavy` slots stay reported as the explicit signal of heavy work in flight.
-
-Rules for lanes (skill and every assignment): heavy local commands, that is
-pnpm/npm install, tsc or typecheck, lint, prisma generate and local builds when
-the assignment allows them, run through `lane-heavy`, and lanes prefer focused
-checks (one package, the changed files) and leave full suites to CI. The
-coordinator reads `lane-heavy status` before opening lanes and, while lanes
-install and typecheck, keeps to about cores/1.5 lanes (7 on 11 cores), opening
-fewer while its CPU and load show the machine saturated (`lane-heavy status`). There is deliberately no
-PATH wrapper that intercepts `pnpm` or `tsc` in lanes: shims are invasive and
-hide what runs.
-
-### Spotlight on the worktree volume
-
-Spotlight indexes every file of every new worktree (`node_modules`, build
-output, `.git` objects). With many lanes creating worktrees it can take a couple of
-cores, and the index of a source volume grows to gigabytes. Worktrees
-are siblings of the repository (Worktrunk template), so they live on its
-volume. `lane-heavy doctor` reads `mdutil -s` for that volume (`status`
-no longer does) and warns when indexing is on. It never changes it; system settings
-belong to the user. On a dedicated volume:
-
-```sh
-sudo mdutil -i off /Volumes/<disk>   # stop indexing the volume
-sudo mdutil -X /Volumes/<disk>       # drop its existing index
-sudo mdutil -i on /Volumes/<disk>    # undo: indexing resumes and rebuilds
-```
-
-Spotlight then no longer finds files on that volume; other volumes are
-unaffected. When the worktrees sit on the system data volume (`/`,
-`/System/Volumes/Data`), turning indexing off would disable Spotlight for the
-whole Mac, so `doctor` instead suggests excluding the source folder in System
-Settings > Spotlight > Search Privacy, or keeping worktrees on a dedicated
-volume.
-
-## Worktrunk
-
-The `worktrunk` component (default) gives Pi, Claude Code and Codex one
-Worktrunk setup; Pi additionally uses the pi-worktrunk package, and Antigravity
-uses `wt` directly as its root contract says, without hooks (agy has no
-turn-start or turn-end hook for activity markers).
+The `worktrunk` component (default) gives Pi, Claude Code and Codex one setup; agy uses `wt` directly, without hooks.
 
 | | Create / switch | Native worktrees | Activity in `wt list` |
 |---|---|---|---|
@@ -341,275 +114,591 @@ turn-start or turn-end hook for activity markers).
 | Codex | `wt` | Desktop worktrees not used for repository work | managed hooks |
 | Antigravity | `wt` | none | none |
 
-- Branch `<type>/<slug>`: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`,
-  `perf` or `ci`, then a short lowercase kebab-case slug. No harness prefix: the
-  `wt list` marker and the commit signature already identify the harness.
-- Path only from `~/.config/worktrunk/config.toml`:
-  `worktree-path = "{{ repo_path }}/../{{ repo }}.{{ branch | sanitize }}"`, so
-  `~/src/repo` + `feat/parser` lives in `~/src/repo.feat-parser`.
-- Claude's managed `PermissionRequest` hook approves only entering a Worktrunk
-  worktree of the same repository at that template path; every other request
-  still asks. Worktrunk keeps its own project-command approvals
-  (`approvals.toml`); never pass `--yes`.
-- The hooks call the pinned `wt` binary directly; no Worktrunk marketplace plugin is installed (those track upstream
-  `main`). After every Worktrunk bump run `python3 installer/checks/check_worktrunk_runtime.py` (worktree creation at the
-  template path, the narrow `EnterWorktree` approval, Claude and Codex markers, removal).
-- Codex asks once to trust the new hooks; the approval stays with the user.
-- `wt remove` deletes a branch only when it is integrated; unmerged branches stay.
+- Branch `<type>/<slug>` (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `perf`, `ci`; a lowercase kebab-case slug,
+  no harness prefix); the lane is named after the slug. The path comes only from `~/.config/worktrunk/config.toml`:
+  `{{ repo_path }}/../{{ repo }}.{{ branch | sanitize }}`.
+- Claude's managed hook approves only entering a Worktrunk worktree of the same repository at that path. Never pass
+  `--yes` to Worktrunk. After a Worktrunk bump run `installer/checks/check_worktrunk_runtime.py`. `wt remove` deletes
+  only integrated branches.
+
+### Hydrating dependencies
+
+`lane start` never installs dependencies (many lanes would install at once). When a task needs them, run
+`lane-heavy wt-hydrate` in the worktree (`--dry-run` plans only, `--from <branch>`, `--no-install`): it copies the
+gitignored files a `.worktreeinclude` selects (never secrets or virtual environments: a deny list joins
+`step.copy-ignored.exclude`, and a directory holding a denied name or `pyvenv.cfg` is left out), then installs locked
+only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable` or
+`--frozen-lockfile`, `uv sync --locked`; no lockfile, nothing; two JavaScript lockfiles, refused). It always runs in one
+heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
+`.worktreeinclude`; it runs `npm ci` and `uv sync --locked`.
+
+## 3. Assignment, result file and checkpoints
+
+A delegated root loads its own instructions, not the coordinator's conversation: whatever it must do or avoid is in its
+assignment. `lane brief <lane> --task <file>` writes it: the task's Objective and Acceptance (required), the lane's
+fields (`--writes` or `--read-only`, `--forge`, `--skill`, `--check`, `--service`), the standing rules (a lane never
+loads the skill) and a new result file; a writer needs a branch. `lane send <lane> --brief` submits it once and waits.
+
+- **Forge line.** A root's own contract grants issue, push and draft-PR authority, so the brief limits it: without
+  `--forge` a writer commits locally only and a reader does nothing.
+- **Services and secrets.** Name shared or rate-limited services and how to use them; ask for minimal, masked reads
+  where data holds secrets (a transcript keeps what a lane prints).
+- **Files.** `lane put <lane> <file>` copies a file (1 MB at most) into the lane's directory; `send --file PATH` sends a
+  file's text (inline in the envelope for a remote lane, never through a remote shell).
+- **Language.** Lane traffic is in the profile's lane language, the user is answered in its user language
+  (`~/.config/loomatic/profile.toml` `[language]`, default English); the root contracts carry the rule.
+- A new task on a kept lane gets a new brief or `send --new-result`; a correction is a plain `send`. While a lane owns a
+  worktree or an external system, nobody else writes to it.
+
+### Result files
+
+Idle never ends a wait (a lane may wait on its own job): every result goes to a task-owned file whose last line is
+`RESULT: done` or `RESULT: BLOCKED <reason>`. `send --new-result` allocates one (a reserved, never reused
+`result-<timestamp>-<n>.md`; Pi: `lane_wait` with `prompt` and `new_result`) and names it in the prompt; `--brief`
+uses the brief's. The lane's **assignment record** (`.meta/assignment.json` on its machine; a bare pane's in `.pane/`)
+keeps it, so every wait, a re-armed `lane wait <lane>` included, waits on it.
+
+- **Fresh by digest.** Each assignment has a new file, and each send records the file's digest as found (`at_send`): a
+  `RESULT:` line in an unchanged file is no result of that send, for any caller. Markdown marks and a closing fence
+  around the line are tolerated.
+- **The record** is written before the prompt goes in (send ID, result path, time, keyed to the pane instance).
+  `--new-result` or `--brief` starts a new assignment; contact and addenda keep it. A prompt not sent restores the
+  previous record; one maybe sent is kept `unconfirmed` and never resent. A send whose pane instance the multiplexer
+  cannot tell is refused before typing (exit 1).
+- **Ending.** A wait ends at the line, at `blocked` or at its timeout; then it allows the lane 5 min to settle.
+  `--close-on-done` closes a lane at `RESULT: done` once idle or done, never after BLOCKED or on `unknown`.
+- **Reading.** `lane result <lane>` prints the file from the lane's machine with a complete / stale / in progress /
+  missing header (200 lines at most): read it, not a clipped screen.
+
+### Checkpoints
+
+A lane hands a mid-task decision over with `lane checkpoint "<text>"` (or `--file PATH`) in its own pane and keeps
+working (refused, exit 1, in a pane that is no lane). It appends to `<lane>/.meta/checkpoints` on its machine and
+notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
+`alert` (something broke or is at risk); every kind wakes the wait at once. An armed `send`, `wait` or `watch`, a remote
+lane's included, ends on one recorded since the last send with `<Herdr|Rex> lane <lane>: CHECKPOINT <text> (still
+<state>); re-arm: lane wait <lane> …` and exit 4 (used for nothing else), each once per caller. A final `RESULT:` line
+wins and lists the checkpoints since the send.
+
+## 4. Sending, waiting and watching
+
+The multiplexer never pushes a lane's completion, so **every input to a lane (prompt, dialog answer, relayed reply,
+stalled submission) is followed by one bounded wait on its lifecycle state, kept running across turns**: no turn ends
+with a working lane and no armed wait. Waits are complete reads: no duplicate writer, second watch or polling loop on
+the same thing. A timeout does not prove a prompt was lost (inspect before resubmitting); `done` is readiness, not
+acceptance.
+
+- `send <lane> <text>` submits, then waits; `wait` only waits; `send --no-wait` only submits. A stalled submission is
+  reported ("may still have been delivered") and waited on; a lane at a dialog gets nothing.
+- **Replacement.** A new wait of the same caller on the same target replaces the running one, which exits 5: not an
+  event, no re-arm. The caller is the wait's terminal (`REX_BLOCK`, `HERDR_PANE_ID`), else `--as NAME`, else `default`;
+  another caller's wait is never replaced.
+- **Resume phase.** A wait first allows up to 20 s for the lane to start working, unless the send's submission was
+  confirmed, so a wait armed right after answering a dialog never ends on the stale `blocked`.
+- **Never background a lane command with `&`**: a harness wakes on the exit of the command it runs, so such a wait
+  wakes nobody. `send`, `wait` and `watch` run as `… &` in a compound command refuse (exit 1, nothing sent); `start`
+  warns. The check (signals ignored by an asynchronous list) misses `nohup`, `setsid` and interactive job control; a
+  harness that ignores both signals on every command sets `LANE_ASYNC_OK=1`.
+- Never send to the coordinator's own pane: the text merges with the user's draft.
+
+| Harness | Waits with | Wakes by |
+|---|---|---|
+| Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
+| Codex | `lane send\|wait …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
+| Pi | the `lane_wait` tool (`prompt`, `brief`, `new_result`) | a follow-up message; a replaced wait stays silent |
+| Antigravity | `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion |
+
+Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
+state and dialogs (`blocked.ts`).
+
+### Outcomes
+
+One judge (`mux_lane/engine.py`) decides for `wait`, `watch` and `status` by precedence: result > checkpoint > blocked >
+gone > failed > idle on its own job > settled (no result file) > quiet > idle. The result file, the record and the
+caller's cursor are the truth, the agent state a hint; nothing touches the lane.
+
+- `blocked` ends a wait at once; a lane that wrote its result and exited is given its result, never `gone`; a settled
+  state stamped before the send never ends a wait.
+- **Failed:** a lane that settles with its harness's error line on its last 6 screen lines (Codex `■`, Claude `API
+  Error` and its limit, login or model banners; never bare words) ends the wait quoting it; a quota error also sets the
+  route's [marker](#route-chain-and-quota-markers) and names `lane reroute <name>`.
+- **Quiet:** idle without the line or a change for `LANE_IDLE_GRACE_S` ends the wait quoting the last screen line;
+  re-arm only for a real background job. The grace waits while the lane's own job runs (a shell below its harness,
+  started 60 s after it and running 30 s, or a `mux-job` it owns).
+- **Job notice:** an idle lane on its own job without a result is reported after `LANE_JOB_NOTICE_S` (exit 4, the lane
+  untouched).
+- Failed, settled, quiet and the job notice come once per send per caller, so a re-armed wait waits for the next change.
+  The result file is re-read on each state change and every `LANE_FILE_BACKSTOP_S`; a dropped stream is resubscribed,
+  then polled.
+
+### Watching several lanes
+
+`lane watch <a> <b> …` is one wait across lanes (Pi: one `lane_wait` per lane). It ends at the first outcome of any of
+them, at once; every other lane is judged once more first, so lanes that finished together come in one output, and
+nothing is held back to batch it. It counts as armed for `status` and laneguard, never replaces a lane's `wait`, and is
+replaced by the same caller's covering watch (exit 5). Other machines' lanes get one forwarded watch each; the first
+outcome anywhere ends the rest. Output ends with `Summary (N events):` and one `Re-arm:` line naming every lane, on
+every machine, still without an ending outcome.
+
+When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
+(read-only, also forwarded). Only a lane idle on its own job is re-armed as is.
+
+### Steering a busy harness
+
+In all four harnesses **Enter** while the agent works is a soft steer (read after the running tool call) and **Esc,
+then Enter** stops the turn and redirects (agy needs its managed `queuedMessages: "send-immediately"`). Queue for the end
+of the turn: Claude Code Ctrl+X Enter, Pi Alt+Enter, Codex Tab, agy Alt+M. Background a running command: Ctrl+B (Codex
+auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends it ([pi-harness](pi-harness.md)).
+
+## 5. Acceptance and cleanup
+
+- **Accept.** Read the full result, check the actual diff and rerun proportionate checks; the coordinator decides, not a
+  vote. Writers commit locally; the coordinator merges and publishes, and saves durable findings.
+- **Close** once accepted: `lane close <name>` closes only panes `start` recorded, never a tab. It refuses a working lane
+  (`--wait` waits up to 10 min) and an `unknown` one (it may work; `--wait` waits for it to settle); a harness whose
+  screen ends on its own error line is FAILED and closes as idle. `--force` closes either (logged `forced`; with
+  `--cascade`, also for the lanes closed first). A remote lane's close runs on its machine.
+- **Jobs** are not tied to a lane: `close` lists the running `mux-job`s it started, with their stop commands, and leaves
+  them; a running job keeps its worktree from another writer and from `forge_task.py finish` ([mux-job](mux.md#mux-job)).
+- **Status.** `lane status` names the caller's own pane, then its lanes and its workspace's orphans (`--all` every
+  record, `--json`): pane, branch, state, armed wait, the result's last line, `not told yet:` and the last event.
+  Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
+  ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait).
+- Keep a lane open only for a follow-up needing its context that turn; deferred work goes in a task-owned file. Never
+  close a user pane, a tab, a shared workspace, the session or a multiplexer server.
+
+### Lane directories and prune
+
+A lane's directory, `<state dir>/<lane>/` on its machine, holds put files, briefs, result files and `.meta/` (start
+record `lane.json`, `log`, `checkpoints`, `session`, pid markers, a forwarded lane's `forward.json`, the assignment
+record, cursors, `reserved/`); records are replaced atomically under the directory's lock. `close` moves it to
+`.archive/<lane>-<generation>/` (`lane result` of a closed lane names the archived file; if the move fails, the lane is
+still released), then removes at most 20 archives older than `LANE_PRUNE_DAYS`, within 2 s. `lane prune [--days N]
+[--dry-run] [--json]` removes every older archive at once. Prune claims an archive (lock and rename) before removing
+it, so prunes never collide; it never touches a live lane's directory, the usage log or the machine-wide dot entries.
+
+### Maintenance and session resume
+
+For a harness or multiplexer upgrade, a restart or a reboot (zero running lanes):
+
+1. Let lanes settle and note each one's session ID **before** closing it: Herdr's `agent_session`, Rex's
+   `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>/.meta/session` (Codex, agy;
+   written by the `lane_session.py` hook for the lane's own harness), or the harness's picker in the lane's cwd. Never
+   `--last` or `--continue`. Herdr alone: `herdr update --handoff` keeps the PTYs.
+2. `lane close` every lane.
+3. `lane start <name> --kind <kind> --cwd <path> --resume <session>` with its other flags (the harness resumes that
+   session; access, model and effort come from the start; the ID is never printed), then `lane send` to continue.
+
+## 6. Tests, review and the develop flow
+
+### Tests and review
+
+Every behavioral change ships a test that fails without it ([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)).
+
+- **The implementer writes the tests,** runs the new one on the base (it fails by assertion, not an import or collection
+  error) and the head, and names it in the PR's `Test:` line (`Test: none (<reason>)` for docs, config or a pure
+  deletion).
+- **Removing a retired feature** needs a check that no kept behavior lost its test, not an absence test.
+- **Replaced or merged tests of a kept behavior:** one mutation per behavior (never committed), recorded with the
+  command and the failing assertion in the PR; the reviewer or coordinator audits it.
+- **Never weakened:** no test is weakened, skipped or deleted to make a change pass; disputes go to the coordinator.
+- **Cross-vendor review:** a behavioral or risky change gets one read-only reviewer of another vendor (route `review` to
+  another vendor than `writer`; review the `review` vendor's own work with explicit flags of another). It runs
+  `--read-only` in its own [pinned worktree](#the-worktree), reading the diff, tests and acceptance criteria, never the
+  writer's transcript. Pure deletions and mechanical moves: the coordinator. A metered route needs the user's decision.
+
+### Gating pull requests: the develop flow
+
+Feature pull requests target `develop` (`develop = "develop"` in `.agents/forge.toml`; writers start with `--base
+origin/develop`); each plan stage reaches `main` with one `develop -> main` promotion pull request. Each check runs once:
+
+- **A lane** runs the focused tests of its area, under `lane-heavy`.
+- **A feature pull request** runs no CI. Before its merge: the focused tests, every reached unit's tests (`uv run pytest
+  tools/<unit> -n auto`, `installer`, `tests/dotfiles`; its `unit-<name>.yml` paths say which) and `uv run pytest
+  tests/repo`, under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
+  or canceled check stops it); no issue closes, no machine syncs.
+- **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check: ruff, lock checks, repository tests,
+  test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs `python3
+  installer/sync.py verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; from Rex the Herdr
+  probe says whether it used a running server). Its `forge-task finish` closes the stage's issues and runs the
+  `[post_merge]` sync on the saved machines (printing the install command where a package list changed; access-only
+  machines skipped, [Profiles](bootstrap.md#profiles)).
+- **`nightly`** runs every unit on macOS and Ubuntu; `nightly-rerun` reruns jobs no runner acquired, never a test failure
+  ([validation](bootstrap.md#validation)). **After a promotion** `verify --changed` runs on `main`; a failure stops the
+  next promotion.
+
+Pending, skipped or failed CI is never passing.
+
+## 7. Routing and spend
+
+Which harness, model and effort a lane runs is the user's choice: each machine's routing table maps roles to routes,
+so briefs, skills and contracts name roles, never models. Explicit choices win; nothing switches model, provider or
+harness by itself except a new start walking a chain the user declared, always reported
+([principle 7](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)).
+
+### The routing table
+
+`${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml`, machine-local; copy [`routing.example.toml`](../tools/mux/routing.example.toml).
+Per role one `[roles.<role>]` route (`kind`: `agy`, `claude`, `codex` or `pi`; optional `model`, `effort`) or a chain
+`[[roles.<role>.routes]]` of 1 to 6 distinct routes. `--role` passes the route and prints `role <role>: <kind> / <model>
+/ <effort>`; explicit `--model`/`--effort` win and pin entry 1, an explicit `--kind` must be the role's. `lane route
+[<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now. Refused before
+anything is created: an unknown role, a missing table or entry, an unknown key, a bad chain, a `pi` route without a
+model, an unlisted metered fallback, an effort above `max_effort`. Roles without a route start with explicit flags.
+
+| Role | What the lane does |
+|---|---|
+| `writer` | code, docs and the tests of its change in its own worktree, within its write scope |
+| `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`) |
+| `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
+| `coordinator` | a [coordinator lane](#coordinator-lanes) |
 
 ```sh
-python3 installer/sync.py install --yes --packages worktrunk   # wt itself from installer/mise.toml
-python3 installer/tests/test_worktrunk_bootstrap.py
-wt config show
+lane start <slug> --role writer --cwd <repo> --wt-branch <type>/<slug>
+lane brief <slug> --task <task.md> --writes <scope> --skill implementation --check "<cmd>"
+lane send <slug> --brief --timeout-min 45
 ```
 
-### Hydrating a worktree's dependencies
+`--effort` becomes `--effort` (claude, agy), `-c model_reasoning_effort=` (codex) or `--thinking` (pi); agy model IDs
+can carry the effort. `--kind pi` needs `--model <provider>/<model>`. The coordinator itself is the user's own session
+(named by the root contract, rendered from the machine's [profile](../contracts/profile.example.toml)).
 
-`lane start --wt-branch` makes the worktree with `wt switch --no-hooks`,
-so it starts without dependencies, and lane start never hydrates it: many
-lanes starting at once would all install at once. When a task needs them, the
-lane (or whoever works in the worktree) runs `wt-hydrate` (worktrunk component,
-`~/.local/bin`) there, explicitly:
+**Ops lanes** run the exact commands their brief names and report evidence (command, head SHA, exit code, log path,
+verbatim failures): gates under `lane-heavy` as a `mux-job`, reruns, read-only checks, benchmarks, cleanup surveys,
+triage (a "flake" counts once the coordinator confirms it), issue drafts in the result file. On request only: test
+infrastructure and docs, never a behavioral change's tests. Never: syncs, installs, services, removals, Docker, kube,
+watching lanes, contracts, skills, hooks, auth code, product logic, pins, merge, finish, force. One-shot; `RESULT:
+BLOCKED` on a decision or an unexpected state.
 
-```sh
-lane-heavy wt-hydrate              # copy, then locked install, in one heavy slot
-wt-hydrate --dry-run               # the plan only: no slot, no change
-wt-hydrate --from main --no-install
+### Billing settings
+
+Every spending limit is a setting with a prudent default; raising one is the user's decision on that machine.
+
+```toml
+[billing]             # in routing.toml
+metered = "deny"      # "deny" (default), "listed" or "allow"
+max_effort = "high"   # default high
+
+[[billing.listed]]    # with metered = "listed": one approved metered route per entry
+role = "review"
+provider = "<provider>"
+model = "<model>"
 ```
 
-- Copy: `wt step copy-ignored --require-include`, from the primary worktree
-  (or `--from <branch>`). Nothing is copied unless the source has a
-  `.worktreeinclude`, and then only the gitignored files it selects; existing
-  files are kept (no `--force`) and Worktrunk approvals are never skipped (no
-  `--yes`).
-- Never secrets or virtual environments: a deny list (`.env*`, `.envrc`, `.npmrc`, `.netrc`, keys and certificates,
-  `*secret*`, `credentials*`, kubeconfigs, `.ssh/`, `.aws/`, `.venv/`, `venv/`, `.direnv/`, `.tox/` and the like) is added
-  to the user's own `step.copy-ignored.exclude`, and `wt-hydrate` leaves out whole, by name, a planned directory holding
-  a denied name or a `pyvenv.cfg` (Worktrunk's excludes reach only entries). `node_modules` and `.git` are not walked:
-  installed packages ship test keys.
-- Install, from the lockfiles at the worktree root, locked only:
-  `pnpm-lock.yaml` → `pnpm install --frozen-lockfile`; `package-lock.json` or
-  `npm-shrinkwrap.json` → `npm ci`; `yarn.lock` → `yarn install --immutable`
-  (Yarn 2+: `.yarnrc.yml` or `packageManager: yarn@2+`) or `--frozen-lockfile`;
-  `uv.lock` → `uv sync --locked`, which recreates the venv. A `package.json` or
-  `pyproject.toml` without its lockfile installs nothing (reported), two
-  JavaScript lockfiles are refused before any step, other lockfiles (bun,
-  poetry, Cargo...) are named and skipped. Package managers run with stdin
-  closed.
-- In this repository: there is no `.worktreeinclude`, so `wt-hydrate` copies
-  nothing, neither `.venv/` nor `node_modules/` (both gitignored); the root
-  lockfiles make it run `npm ci` (`package-lock.json`, the npm workspace) and
-  `uv sync --locked` (`uv.lock`, the uv workspace with the test kit), which
-  recreate both. A `.worktreeinclude` that selects `node_modules` stays a
-  deliberate opt-in for other repositories: `wt-hydrate` copies it there.
-- One heavy slot for the whole run: outside a slot (`LANE_HEAVY_SLOT` unset)
-  it re-runs itself as `lane-heavy -- wt-hydrate ...`, and without `lane-heavy`
-  (mux component) it refuses (exit 69), so a bare `wt-hydrate` is limited too. Writing
-  `lane-heavy wt-hydrate` keeps it visible (and takes `--wait-min`).
-- Exit 0 done, 1 a step failed or was refused, 2 usage, 69 no limiter, 75 the
-  slot wait expired.
+- A **metered** route is a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`); `claude`,
+  `codex` and `agy` run on their CLI's subscription login.
+- `routing.check_billing` checks every attempted route before its login (chain entries, explicit flags, `--resume`; the
+  same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
+  effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
+  listed route started by its role from the table; `allow`: all, printing `billing:`). With `--machine`, that machine's
+  `[billing]` decides.
+- A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Set a credit
+  limit on every metered key.
 
-## Naming every root session
+**Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
+"claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method
+= "chatgpt"`. Override them in `~/.config/loomatic/billing.local.toml` (Claude and agy, an [overlay](bootstrap.md)
+target; billing keys only, never a credential) or `~/.codex/config.local.toml`; root-only values are applied last and
+each override is reported (install log, `bootstrap.py doctor`).
 
-Every agent pane inside Herdr gets a name without the model doing anything. The
-herdr component installs a Herdr plugin, `loomatic.autoname`
-(`tools/mux/herdr-plugins/autoname`, linked with `herdr plugin link`). On each
-`pane.agent_status_changed` event it names an unnamed pane after the task:
-- the task branch slug, when the pane's cwd is a worktree on a non-default
-  branch (`feat/x` becomes `feat-x`);
-- otherwise a slug of the session title that Claude Code and Codex already
-  give the terminal ("Review the bootstrap tests" becomes
-  `review-the-bootstrap-tests`, with Codex's ` | <dir>` suffix dropped).
+### Accounts, quota and failures
 
-It also names the tab while Herdr still shows its number. It only ever updates
-a label it wrote itself, recorded in the plugin's state directory, so a name the
-user, `lane start` or a coordinator set stays. Generic titles (the
-directory name, `Claude Code`, a shell) and any failure do nothing.
+- **Official-client boundary:** a subscription runs only in its vendor's CLI; Pi signs in only to its own subscription
+  providers ([Pi](pi-harness.md)), else pay-per-use. Lanes on one subscription share its quota: route small tasks
+  elsewhere as an explicit choice. Never enable API billing, extra usage, fast mode or AI credits to pass a quota wall.
+- **On a failure** (login error, HTTP 401/402/403/429/5xx, unavailable model, quota banner) never fall back by
+  yourself: the one exception is a new `lane start --role` walking its chain; a running lane is never moved. A lane
+  records the error in its result file and ends `RESULT: BLOCKED <reason>`; the coordinator asks the user (retry later,
+  an explicit alternative, or pause). A coordinator out of quota: [promoting a lane](#promoting-a-lane-to-coordinator).
 
-## Lane authority
+### Route chain and quota markers
 
-What a lane may do is its brief: the contract, the coordinator's review and the server's rules (a ruleset on the
-default branch, required checks) are the controls. The lane authority guard that read lanes' shell commands and
-checked `git`, `gh`, `glab`, `kubectl` and `helm` at exec time, with per-lane capabilities (`lane start --allow`,
-`lane allow`), is retired (owner decision D1, #167; the accepted risks are in
-[principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive)). The strongest guarantee is a credential the
-lane does not have; credentials and logins belong to the user. Production data writes need explicit authority from
-the user, the brief or the project's instructions, whichever client makes them, and a read-only database role is the
-control that holds.
+Entry 1 is the primary, the others declared fallbacks, in order; the table entry is the user's standing decision.
 
-Code keeps one role check: only a root and a coordinator lane start lanes
-([sub-coordinators](#sub-coordinators-coordinator-lanes)); every other `lane` command works from any lane.
+```toml
+[[roles.review.routes]]
+kind = "agy"
+model = "<model>"                # agy model IDs carry the effort
 
-## Sub-coordinators (coordinator lanes)
+[[roles.review.routes]]
+kind = "pi"
+model = "<provider>/<model>"     # metered: must be in [[billing.listed]] for review
+effort = "high"
+```
 
-A root coordinator may delegate a whole project to a *coordinator lane* (a
-sub-coordinator), which runs that project's lanes and reports up. Delegation
-nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one level
-below the root) and never broadens authority
-([principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)).
+- **The walk.** `start` skips an entry only on an unexpired quota marker, a positive "not logged in" answer of its login
+  check, or its harness's quota error before any prompt (the start is rolled back, its worktree kept, its marker set);
+  anything else (a billing refusal, a missing CLI, a timeout, a crash, a network error) stops it, as does running out of
+  entries, naming each reason. A later entry prints `FALLBACK: role <role>: … skipped <route> (<reason>)` and is recorded
+  (`route`) in the start record, `status` and `result`. With `--machine` the walk runs here, each entry checked there.
+  The former `[roles.<role>.fallback]` is read as a chain of two, with a deprecation warning.
+- **Flags.** `--route N` takes entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume` pin entry
+  1; `--route` and `--no-fallback` need `--role` and exclude each other and `--resume`; `--fallback` is retired.
+- **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
+  set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
+  Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
+  limit`, Claude `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
+  startup; never from prose, tool output or a throttle. A marker holds until the reset the message names (5 min to 35
+  days), else 5 h (`LANE_QUOTA_HOURS`) for a window, 24 h monthly, until cleared for credit. `lane quota mark <role|key>
+  [--hours N | --until <ISO> | --until-cleared]` and `lane quota clear [<role|key>]` set and lift one.
+- **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
+  machine. It needs a recorded quota failure (else `--reason TEXT`) of a `--role` lane and a free later entry, never
+  moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
+  N`) and resends the brief with a note (kept as `brief_note` until a new brief; a writer is told its worktree is kept).
+  The brief's result file must not exist yet: move it aside first. It arms no wait: arm the printed one. A lane on its
+  last entry gets no reroute: the next route is the coordinator's choice.
 
-- **Start.** From a root (or from a coordinator lane, when `LANE_MAX_DEPTH`
-  allows: below): `lane start <sub> --role coordinator --cwd ...
-  [--machine M]`, routed by `[roles.coordinator]` in the
-  routing table like any role. Without that route (or without a table) it
-  starts on explicit `--kind`, `--model` and `--effort`, all three (an empty or
-  blank one counts as missing, refused naming the flag), with no
-  route chain: the role is the coordinator's, the harness your choice; with the route an
-  explicit `--kind` must still be the route's. A quota failure of such a lane
-  never suggests a restart: its recovery says to close it and start the work
-  on another route, or wait for the reset. Its start record (on the lane's machine with `--machine`)
-  holds `role = "coordinator"`, `orchestrate = true` and its depth (`depth = 1`
-  from a root); every other lane holds its depth and no `orchestrate`. Brief it like
-  any lane: its project, the authority it holds (what it may answer for you) and how it reports (checkpoints, its
-  result file).
-- **What it may do.** From its own pane it runs `start` like a coordinator, and
-  `brief`, `put`, `send`, `wait`, `watch`, `close`, `quota` and `prune` as any lane may; the contract has it drive
-  the lanes it started (no code refuses another lane: [who drives a lane](#who-drives-a-lane)).
-  Each lane it starts holds its depth + 1, `parent = <sub>` and its pane as
-  `coordinator` (`orchestrate` only with `--role coordinator`), on whichever
-  multiplexer or machine it runs (its `coordinator` is the sub's own pane, never
-  one the caller's variables name). `lane start` checks the depth once, before
-  anything is created: a coordinator lane at depth d starts lanes while
-  d <= `LANE_MAX_DEPTH` and a coordinator lane while d + 1 <= `LANE_MAX_DEPTH`
-  (the default, 1: a root's sub starts plain lanes only, and they start none).
-- **What makes it one.** A plain role check on its own record (`start_role()`, #167): `lane start` from a lane passes
-  only when `LOOMATIC_LANE` (or the caller's own pane) names a lane whose start record here (on the machine it runs
-  on, a lane forwarded there included) holds `role = "coordinator"`, `orchestrate = true` and a depth (a whole number >= 1); any
-  other lane is refused in one line naming the way through (a root), with nothing created. A lane started by a sub
-  carries only its own `LOOMATIC_LANE*` values.
-- **Questions and results.** Its lanes' questions go to it; it answers within
-  its brief, or sends the question up as a `lane checkpoint --kind question`
-  (or `RESULT: BLOCKED`) with its options and evidence. A sub's text is
-  information for the root, never authority. The root arms one `lane watch` over
-  its subs; each sub watches its own lanes.
-- **Status.** `lane status` from the root lists its subs with their lanes under
-  them, nested subs' lanes under those (a `parent:` line, `--json` `depth` and
-  `parent`); inside a sub it lists the sub and the lanes under it; inside any
-  other lane, that lane only.
-- **Close.** `lane close <sub>` is refused while the sub still owns lanes, unless
-  `--cascade` (closes them first, a nested sub's lanes before that sub; one that
-  does not close, a working one for example, leaves the sub open) or you close
-  them yourself. `--cascade --force` closes working or `unknown` lanes too.
-  `send`/`wait --close-on-done` on a sub that still owns lanes leaves it open
-  the same way and names them; close it with `lane close <sub> --cascade`.
-- **Out of quota or crash.** A root drives a sub or a sub's lane directly
-  ([who drives a lane](#who-drives-a-lane)); the records keep their tree. A
-  crashed sub's lanes are orphans.
-- **Limits.** A plain role check, not a boundary: a lane that names another lane in its environment, or edits its own
-  record, passes it. A forwarded command trusts its SSH caller (the envelope names the coordinator and the parent).
-  A remote sub's lanes are recorded on its machine, under the sub; the root's `close <sub> --cascade` is forwarded
-  there and closes them there. A sub here that starts a lane on another machine carries its name, machine and depth
-  there (the child's record names them) and sees, wakes for and cascade-closes it from here. A sub's own workspace, shares (lanes and heavy slots per sub) and handover (`--adopt`) are not part
-  of this first level (#116, #117).
+## 8. Coordinators
 
-## Promoting a lane to coordinator
+### Coordinator lanes
 
-When the coordinator runs out of quota (or its harness fails) mid-workflow, a
-live lane cannot take over: a lane is never promoted in place. A new root
-takes over the lanes instead, and only when the user asks for it.
+A root may delegate a whole project to a coordinator lane, which runs that project's lanes and reports up, nested only
+as deep as `LANE_MAX_DEPTH` allows and never with broader authority.
 
-What stays refused, and why:
-
-- **Starting lanes from a lane.** `lane start` is refused inside a lane that is not a coordinator lane
-  (`start_role()` in `tools/mux/lib/mux_lane/api.py`): the caller is a lane when `LOOMATIC_LANE` is set or when its own
-  pane or block matches a lane's start record. `start` exports `LOOMATIC_LANE` into the lane's pane or block, so it
-  stays in the harness's process environment and in a harness restarted there. Every other `lane` command works
-  from any lane. The reason is the contract's: delegation nests coordinators only as deep as `LANE_MAX_DEPTH`
-  allows, and a lane's authority is its brief, not the user's. The one exception is a coordinator lane
-  ([sub-coordinators](#sub-coordinators-coordinator-lanes)), within that depth; it is started as such, never
-  promoted.
-- **Workarounds.** Do not release a live lane's record by hand, clear its
-  environment or run a coordinator command from its pane: that is friction the
-  refusal text says not to work around, and a released record loses the lane's
-  routing (backend, machine, generation).
-
-Procedure (user-invoked):
-
-1. **Handoff, if the old coordinator can still answer.** On the user's request
-   it writes a task-owned handoff file: open lanes (`lane status`), their briefs
-   and result files, open decisions and questions, and the authority the user
-   gave. Otherwise the new root rebuilds this from the lanes (step 4).
-2. **A new root, outside every lane.** The user opens it in a tab or pane they
-   open themselves in Rex or Herdr (never a lane's tab, which keeps
-   `LOOMATIC_LANE`, and never through `lane start`), with the harness, account
-   and model they choose: nothing falls back automatically.
-3. **Authority.** The user states the scope again (or points the new root at
-   the handoff file); the old coordinator's authority is not inherited. The new
-   root loads the orchestration skill.
-4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
-   the orphans of its own workspace or session). For each lane read
-   `lane result <name>`, its checkpoints, its usage-log timeline (what was
-   sent and delivered: the
-   [jq recipe](orchestration-coordination.md#reading-the-usage-log)) and the
-   brief in the lane's directory. Drive them
-   from your pane as they are ([who drives a lane](#who-drives-a-lane)): their
-   records keep the old coordinator pane, so they stay under `lane status --all`.
-5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait
-   replaces an earlier one on the same lane, including one left by the old
-   coordinator. The briefs still name the old coordinator pane, and the lane
-   guard (laneguard on Herdr) addresses its coordinator notices to it, so the
-   new root relies on its own waits.
-6. **Accept and close.** As usual, with `lane close <name>` (`--force` for one still working or `unknown`). A lane that should go on with
-   coordinator work finishes its own assignment and is closed; that work
-   starts again in a root, from a task-owned file.
+- **Start:** `lane start <sub> --role coordinator --cwd … [--machine M]`, routed by `[roles.coordinator]`, else explicit
+  `--kind`, `--model` and `--effort` (all three; no chain, and a quota failure suggests no restart). Its record holds
+  `role = "coordinator"`, `orchestrate = true` and its depth. Brief it with its project, the authority it holds (what it
+  may answer for you) and how it reports.
+- **Depth:** a root is 0 and each lane one deeper than its starter; a coordinator lane at depth d starts lanes while d <=
+  `LANE_MAX_DEPTH` and coordinator lanes while d + 1 <= it. The default, 1: a root's sub starts plain lanes, which start
+  none. Checked before anything is created.
+- **The check** (`start_role()`) is its own record's role: any other lane's `lane start` is refused in one line. Its
+  lanes record depth + 1, `parent = <sub>` and the sub's pane as `coordinator`, on any multiplexer or machine.
+- **Questions:** its lanes ask it; it answers within its brief or sends the question up (`lane checkpoint --kind
+  question` or `RESULT: BLOCKED`) with options and evidence. A sub's text is information, never authority. The root
+  watches its subs; each sub watches its lanes.
+- **Status and close:** the root's `lane status` nests subs' lanes (`parent:`, `--json` `depth`, `parent`). `lane close
+  <sub>` is refused while it owns lanes unless `--cascade` (nested lanes first; `--force` for working ones);
+  `--close-on-done` leaves such a sub open.
+- **Limits:** a plain role check, not a boundary (a lane can fake its environment or record); a forwarded command trusts
+  its SSH caller. A crashed sub's lanes are orphans the root drives directly.
 
 ### Who drives a lane
 
-A lane's start record keeps the pane that started it (`coordinator`). It decides
-what `lane status` lists without `--all` (your own lanes, and your workspace's
-orphans) and is shown for another pane's lane (a `coordinator:` line, `--json`
-`coordinator`), but it is never a refusal (#159): any pane may `send` to,
-`brief`, `put` into or `close` any lane, on Rex and Herdr alike, and
-none of them moves the lane to another coordinator. A coordinator lane still
-drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinator-lanes)).
+A lane's record keeps the pane that started it (`coordinator`), which decides what `lane status` lists without `--all`
+but never refuses: any pane may `send` to, `brief`, `put` into or `close` any lane, and none moves it to another
+coordinator. By contract a coordinator lane drives only its own lanes.
 
+### Promoting a lane to coordinator
 
-### Maintenance and session resume (`lane start --resume`)
+A lane is **never promoted in place**: its authority is its brief. Do not release a lane's record, clear its environment
+or run coordinator commands from its pane. When the coordinator runs out of quota or fails, a new root takes over, only
+on the user's request:
 
-Removed in #138: `lane suspend` and `lane resume` (`lane start --resume` replaces them). For a harness, Rex or
-Herdr upgrade, a restart or a reboot that needs zero running lanes: (1) let the lanes settle and note the session
-ID of each lane to resume BEFORE closing it (it is gone once the pane is closed): Herdr's `agent_session`,
-the Rex resume record, `<lane>/.meta/session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex
-resume`, `claude --resume`, `pi --resume`); never `--last` or `--continue`, which pick the newest session in that
-directory; (2) `lane close` every lane (maintenance needs zero running lanes, not only the accepted ones); (3) after
-the maintenance, `lane start <name> --kind <kind> --cwd <path> --resume <session>` with its other flags again (full
-reference: [mux.md](mux.md#resuming-a-session-by-hand-lane-start---resume)), then `lane send` tells it to continue.
+1. **Handoff,** if the old coordinator can still answer: a task-owned file with the open lanes, their briefs and result
+   files, open questions and the authority the user gave.
+2. **A new root** in a tab the user opens outside every lane (never a lane's tab, never `lane start`), with the harness,
+   account and model they choose. Authority is restated by the user, never inherited.
+3. **Adopt:** `lane status --all`; per lane `lane result`, its checkpoints, its [usage-log timeline](#reading-the-usage-log)
+   and its brief; drive them as they are.
+4. **Re-arm** one `lane watch` over the working lanes (it replaces the old coordinator's waits; laneguard still notifies
+   the old pane), then accept and close as usual.
 
-## Lanes on other machines
+## 9. Lanes on other machines
 
-A coordinator on one machine runs lanes on another saved machine (a Rex host or a Herdr machine) with the same
-guarantees as local ones. [orchestration-machines.md](orchestration-machines.md) holds the setup (once per machine, by
-the user), how remote lanes work, the remote call budget, releases across versions, lane directories and the rules for
-clones, worktrees, authority and memory.
+`lane start <name> --machine <label> --cwd <path there> …` runs a lane on a saved machine (a Rex host or a Herdr machine,
+as the coordinator's backend takes it) with the same guarantees as a local one.
 
-### The saved machine list: Rex hosts and Herdr machines
+**Setup, once, by the user:** bootstrap the machine ([Linux runbook](linux-bootstrap-runbook.md)) with its own GitHub keys
+([GitHub keys](github-keys.md#more-than-one-machine)) and logins; save it (`rex server install --label <label>
+ssh://<user>@<host>` or `rex hosts add`; `herdr machine add <user>@<host> --label <label>`); give it passwordless SSH
+(`ssh -o BatchMode=yes <target> true`), zsh and the coordinator's version of the `mux` component; set `LANE_HEAVY_MAX`
+and `LANE_HEAVY_LANE_BUDGET` in its `secrets.zsh` (a plain `ssh host cmd` loads neither `env.zsh` nor `secrets.zsh`, so
+remote sides run as `zsh -lc '…'`).
 
-`forge-task finish` reads the saved machines afresh on every run from one list, `tools/forge/lib/forge/machine_list.py` (installed in the
-skill because forge-task is installed on its own), built from the [machine registry](mux.md#machine-registry),
-`mux hosts --json`, this machine's backend first (the registry's `backend`, as `mux backend` picks it,
-[backend choice](mux.md#backend-choice); with none chosen, neither comes first and both are judged alike):
+### Forwarding
 
-- Rex hosts (`rex hosts`; it never starts a Rex server). A host is driven over SSH through its first `ssh://` endpoint
-  (`rex hosts add LABEL ssh://user@host`); a host with none is listed as skipped with its endpoints. The `home` entry
-  is where the list comes from, so it is not listed.
-- Herdr machines (`herdr machine list`, the rows with a target).
-- One entry per SSH target, as `ssh -G` resolves it without connecting: the entry of this machine's backend wins and
-  records the other source.
-- Entries of the other backend name their source (`Machine  box2 (Rex host): …`); this machine's backend's keep their
-  plain label; with no choice every entry names its source.
-- A missing CLI, or the rex shim's exit 127 (no Rex.app), lists nothing from that source. A failing or hung one (each
-  listing bounded at `MACHINE_LIST_TIMEOUT_S`, default 30 s, both in parallel; finish passes it as `mux hosts
-  --timeout`) is one line for that source and the other is still listed. No usable registry (`mux` missing, failing
-  or hung, an exit status other than 0, 1 or 69, or output that is not its schema-1 JSON or over 16 MiB) is one
-  `Machines skipped (...)` line. forge checks each host again: one whose `ssh_target` is option-like, blank or has
-  whitespace, or whose `enabled` is not a boolean, is listed as skipped with the reason. Disabled entries stay
-  disabled (`enabled: false` in Herdr, `enabled: false` or `disabled: true` on a Rex host).
-- `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine`
-  and `mux-service --machine` (`herdr-service`) on Herdr, a Rex host on Rex ([lane on Rex](mux.md#lane-on-rex)).
+A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface 2'` with one JSON envelope on stdin (the
+words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route); its last line,
+the trailer, carries the exit code and the caller's record changes, matched by a nonce.
+
+- **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd, lane cap and trust,
+  then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
+  `<lane>/.meta/forward.json`; later commands are forwarded with the instance it binds (a lane restarted there since is
+  refused).
+- **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
+  `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
+  connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.
+- **Held waits:** a forwarded wait or watch lasts as long as its SSH session (it ends on EOF or about a minute after a
+  dropped network) and never past its timeout plus 120 s; other forwarded commands end at `LANE_FORWARD_TIMEOUT_S`.
+  Wakers stay on the coordinator's machine.
+- **Failures** are named: exit 255 not reachable over SSH, 127 no `lane` on its PATH (sync it), zsh missing (umbrelOS:
+  `sudo apt-get install -y zsh` after every update). An unreachable machine ends a wait with the re-arm command. A
+  different `--interface` is refused, naming the machine to sync.
+- `mux-service … --machine <label>` runs the whole command there ([mux-service](mux.md#rex-service)).
+
+### Cutover
+
+A protocol change reaches every machine at once: (1) `lane remote pause "<reason>"` on every coordinator and target
+machine (a `.remote-pause/pause.json` marker, no expiry, shown by `lane status` and `lane remote status`; new remote
+starts from or to it are refused before any SSH or pane; an unreadable marker is a pause too); (2) drain or close remote
+lanes (existing lanes and local starts are never refused); (3) sync every machine and check each succeeded; (4) `lane
+remote resume` on each; (5) run the change's live check (one that must run paused uses its own `XDG_STATE_HOME`).
+
+### SSH, clones and memory
+
+- Forwarded commands and `herdr-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
+  of `mux_shared.ssh_argv` share a master (`ControlPersist=60`, sockets in `~/.local/state/mux-ssh` or
+  `/tmp/mux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
+- Clones live in `$SOURCES_ROOT/<owner>/<repo>` (`~/Sources` unless the machine sets it), expanded on the target, never
+  from the coordinator's value; `--wt-branch` makes the worktree there. Briefs and results live there under
+  `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
+  ([saved machines](mux.md#forge-task-and-the-saved-machines)).
+- A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
+  per worktree and external system holds across machines; a remote lane never delegates.
+- Engram memory is one per repository across machines ([Engram](pi-engram-memory.md#across-machines)): lanes read it,
+  the coordinator saves findings.
 
 ### Borrowed network egress
 
-A remote lane uses the network access configured on its own machine. The
-herdr component's `via-mac-egress` supports an optional, machine-local egress
-forward for setups that need one; its setup depends on the networks involved,
-belongs to the user and is not documented here. Use it only for networks that machine is authorized to reach.
+A remote lane uses its own machine's network access. The herdr component's `via-mac-egress` supports an optional,
+machine-local egress forward; its setup belongs to the user and is not documented here. Use it only for networks that
+machine is authorized to reach.
+
+**Limits.** Validated with a macOS coordinator and Linux lanes (Manjaro). A machine that sleeps or drops off ends a wait
+(re-arm once it is back); a laptop lane needs its suspend targets masked. A Herdr machine's non-default saved session is
+not carried.
+
+## 10. Heavy commands and background work
+
+Many lanes push a machine past its cores: `pnpm install` per worktree, parallel `tsc` runs, Spotlight indexing new
+worktrees. `lane-heavy` (mux component, one set of slots for Rex and Herdr) limits heavy commands:
+
+```sh
+lane-heavy pnpm install
+lane-heavy --wait-min 10 pnpm -F api exec tsc --noEmit
+lane-heavy status          # busy slots, waiters, lanes, projects, load, CPU, lane budget
+lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
+```
+
+- **Slots** are machine-wide `flock`s in `/tmp/lane-heavy-<uid>` (not `TMPDIR`, which sandboxes rewrite; only
+  `LANE_HEAVY_DIR` moves them, the same for every session; a symlink or another user's directory is refused), freed by
+  the kernel when a holder dies. The command runs under `nice -n 10` with `LANE_HEAVY_SLOT` (a nested `lane-heavy`
+  reuses it) and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, an opt-in hint (`pytest -n
+  "${LANE_HEAVY_THREADS:-auto}"`); its output and exit code are its own.
+- **Waiting:** up to `--wait-min` minutes (default 30; 0 tries once), then it names the holders and exits 75. Waiters
+  are not queued; they show in `status` and beside their pane.
+- **`status`** only observes: slots (PID, pane, lane, project, command, time), waiters, load, CPU and the lane budget
+  with the live count. Load and CPU inform the coordinator; [admission](#admission-the-lane-cap) reads neither.
+- **Rules:** installs, typechecks, lint, codegen and builds run under `lane-heavy`, and lanes prefer focused checks. The
+  coordinator reads `lane-heavy status` before opening lanes and opens fewer when the machine is saturated.
+
+**Spotlight.** Worktrees sit beside the repository, on its volume, and Spotlight indexes each. `lane-heavy doctor` warns
+and never changes it (system settings are the user's): on a dedicated volume `sudo mdutil -i off /Volumes/<disk>` then
+`sudo mdutil -X /Volumes/<disk>` (`-i on` undoes it); on the system volume, exclude the source folder in System Settings
+> Spotlight > Search Privacy instead.
+
+### Background jobs: foreground, mux-job, mux-service
+
+Three tiers, in every harness and lane: (1) **foreground** for short commands (under about 30 s; Ctrl+B or Codex's
+auto-yield rescues a slow one); (2) **`mux-job`** for long one-shot jobs (builds, full suites, benchmarks, CI watches,
+downloads): `mux-job run <name> -- <command>` returns at once, waited on per harness like a lane ([mux-job](mux.md#mux-job)),
+taking no lane budget; (3) **`mux-service`** for servers and watchers ([mux-service](mux.md#rex-service),
+[on Herdr](herdr.md#persistent-services)), Docker for databases. Native background tasks host these waits. **Never
+background a command with `&`.**
+
+## 11. Settings and state
+
+### Lane settings
+
+A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools themselves whichever launcher runs
+(`lane`, `mux-job`, `herdr-job`). There are ten:
+
+| Setting | Default | What it bounds |
+|---|---|---|
+| `LANE_MAX_DEPTH` | 1 | how deep coordinator lanes nest ([depth](#coordinator-lanes)) |
+| `LANE_CALL_S` (then `MUX_CALL_S`) | 60 s | one multiplexer call; the first name set wins |
+| `LANE_IDLE_GRACE_S` | 300 s | an idle lane without its result line before a wait reports it quiet |
+| `LANE_FILE_BACKSTOP_S` | 60 s | a wait's re-read of the result file and the lane's state without an event |
+| `LANE_JOB_NOTICE_S` | 1200 s | an idle lane on its own background job before the job notice |
+| `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
+| `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
+| `LANE_PRUNE_DAYS` | 14 | the retention of closed lanes' archived directories (`lane prune`, `close`) |
+| `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
+| `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
+
+`lane-heavy` reads its own three: `LANE_HEAVY_DIR` (the slot directory), `LANE_HEAVY_MAX` (slots, default `max(2,
+round(cores / 4))`) and `LANE_HEAVY_LANE_BUDGET` (the lane budget, a whole number >= 1, default `int(cores / 1.5)`);
+empty means the default. `LANE_HEAVY_SLOT` and `LANE_HEAVY_THREADS` are what it sets for its child, not settings.
+`LANE_REX` locates the `rex` CLI (default `MUX_SERVICE_REX`, then PATH, then Rex.app). Every other bound is a module
+constant. `lane help state` names the same settings.
+
+### State
+
+`${XDG_STATE_HOME:-~/.local/state}/lane/` on each machine holds the [lane directories](#lane-directories-and-prune),
+`.archive/`, bare panes' records (`.pane/`), claims, the admission lock, quota markers, the remote pause and the usage
+log. The assignment record holds `delivered` (the last result a wait, watch or `lane result` gave a caller),
+`announced` (the last one laneguard told the user, still returned by the next wait) and `failure` (what `reroute`
+reads). Each caller's cursor (`.meta/cursor-<caller>`, kept on the caller's machine for a remote lane) holds what it was
+given of the current send, so each caller gets each outcome once; the shared `default` caller keeps none and replays. A
+wait writes these only once the caller has the outcome (printed, or taken by `codex queue`); a result given to another
+caller comes again marked "already delivered before". There is no acknowledgement step. `status` derives `result
+unread` and `not told yet:` from them.
+
+### Reading the usage log
+
+`events.jsonl` in each machine's lane state directory (rotated once to `events.jsonl.1`) has one JSON line per start,
+send, armed wait or watch, delivered outcome and close of a lane there (time, target, send ID, caller, outcome, result
+digest, checkpoint kind, delivery latency, `forced`), never a body, brief or prompt: evidence, not authority. Run this
+on the lane's machine (`ssh <machine>` for a `--machine` lane); times are UTC.
+
+```sh
+usage_log() ( # this machine's usage log, its rotation first
+  dir="${XDG_STATE_HOME:-$HOME/.local/state}/lane"
+  cat "$dir/events.jsonl.1" "$dir/events.jsonl" 2>/dev/null || true # no rotation yet: no error
+)
+# A lane's timeline: its rows since its last start (every lane of that name: drop the line with rindex).
+lane_timeline() {
+  usage_log | jq -nRr --arg lane "$1" '
+    [inputs | fromjson? | objects | select(.target == $lane)]
+    | .[(map(.ev) | rindex("start")) // 0:]
+    | .[] | [(.ts, .ev | tostring), (del(.v, .ts, .machine, .ev, .target) | to_entries
+      | map("\(.key)=\(.value)") | join(" "))]
+    | @tsv'
+}
+# A day's starts (YYYY-MM-DD, today by default): time, lane, harness, backend, caller and `forced` (over the cap).
+lane_starts() {
+  usage_log | jq -nRr --arg day "${1:-$(date -u +%F)}" '
+    inputs | fromjson? | objects | select(.ev == "start" and (.ts | strings // "" | startswith($day)))
+    | [(.ts, .target, .kind, .backend, .caller | . // "" | tostring), if .forced then "forced" else "" end] | @tsv'
+}
+```
+
+`lane_timeline <lane>` prints time, event (`start`, `send`, `arm`, `outcome`, `deliver`, `announce`, `close`) and the
+other fields as `key=value`; `lane_starts 2026-12-17` a day's starts, `lane_starts | wc -l` today's count.
+
+## 12. Backends
+
+`lane` is one engine (`mux_lane`) on both multiplexers, through `mux_provider.LaneProvider`: the same commands,
+records, waits and usage log. A lane's start record names its backend and every command on it goes there, whichever
+launcher runs (`lane read` on Herdr reads a Rex lane); a new lane uses the launcher's backend. Messages name it ("Rex
+lane <lane>"). What differs is a declared capability ([mux.md](mux.md#capability-differences)).
+
+### lane on Rex
+
+A Rex session is the workspace, a window the tab, a block the pane. The lane's window gets its environment from `rex
+window new --env` and runs `mux_rex/lane_runner.py`, which waits for the start record, runs the harness in the
+foreground and then execs the login shell, so the block stays. Harnesses report their state (OSC 7501; Claude `blocked`
+with the dialog's kind and text, Pi `error` with the provider's message), followed on `rex events`; only root records
+decide, and without a report the screen and processes do (`gone`, `blocked` on a known startup dialog, else `unknown`).
+A prompt is pasted as one input; agy's sign-in is reported as blocked kind `auth` (exit 3, `login_required`). Rex has no notification call: notices are OSC 9 on the
+caller's Rex terminal plus a stderr line, and Program Activity shows each lane's state. Rex runs no hook on a block's
+state, so there is no lane guard: the armed waits are the only safety net. On a Rex host (`--machine`, an `ssh://`
+endpoint) the host's `lane` opens the window in its session named like yours. Every rex call uses `--autostart=false`.
+
+### lane on Herdr
+
+Waits subscribe to Herdr's event socket (`herdr_events.py`: agent state changes, pane exits, closes and moves, followed
+through the agent name), else poll and log it. A harness restarted in a lane's pane gets the lane's name back on the
+next `send`, `wait` or `watch`. The [autoname plugin](herdr.md#naming-every-root-session) names every agent pane.
+
+**Lanes nobody waits on.** The herdr component's `laneguard` plugin passes pane events to the lane guard
+(`mux_lane/guard.py`), a safety net that notifies and never wakes a coordinator:
+
+- a lane with no armed wait that turns `blocked` (with the command to read it and to re-arm), or settles with a fresh
+  `RESULT:` line no wait delivered ("a result nobody is waiting for", once; recorded `announced`);
+- a coordinator pane idle, after `LANE_GUARD_SETTLE_S`, with lanes no wait covers: once per idle spell, naming them and
+  `lane watch <lanes…>` (a remote lane is "state not known here");
+- a coordinator pane that exits with open lanes, which the next coordinator's `lane status` lists as orphans;
+- a service pane that closes: `mux-service closed` with `MUX_BACKEND=herdr` notifies with the restart command unless it
+  was stopped ([persistent services](herdr.md#persistent-services)).

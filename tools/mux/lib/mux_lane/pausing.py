@@ -1,5 +1,5 @@
 """`lane remote pause|resume|status`: stop any new remote lane from being allocated while the machines are synced
-for a protocol change (a cutover, docs/orchestration-machines.md).
+for a protocol change (a cutover, docs/orchestration.md, "Cutover").
 
 The pause is one marker on this machine, state_dir()/.remote-pause/pause.json (a dot directory, as .quota/: never a
 lane directory, never listed or removed by prune), holding the reason, who paused (this machine and the coordinator

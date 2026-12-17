@@ -164,7 +164,7 @@ passwordless SSH from there, mask the suspend targets on a laptop
 hybrid-sleep.target suspend-then-hibernate.target`) and set this machine's
 heavy-command slots (`LANE_HEAVY_MAX`) in
 `~/.config/zsh/secrets.zsh` if the default does not fit.
-See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
+See [Lanes on other machines](orchestration.md#9-lanes-on-other-machines).
 
 ## Neovim only
 

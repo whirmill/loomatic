@@ -451,7 +451,7 @@ shows a one-line note while it holds; `remote status [--json]` prints it. A
 marker that is there but cannot be read is a pause too, naming the problem; only
 a missing one is not. Pause and resume are refused inside a worker lane, as start
 is. Pause every participating machine (each coordinator and each machine that
-only receives remote lanes) before a cutover (docs/orchestration-machines.md).""",
+only receives remote lanes) before a cutover (docs/orchestration.md).""",
 }
 # What several commands share: `lane help <topic>`.
 TOPICS = {
@@ -591,7 +591,7 @@ settle ends it).""",
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody
 waits for, and "Coordinator pane <pane> stopped with N lane(s) nobody waits on".""",
     "state": """Each setting named here is read as LANE_<X>, its one name; the call bound also as
-MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
+MUX_CALL_S (after LANE_CALL_S). The settings (docs/orchestration.md): LANE_MAX_DEPTH,
 LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
 LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
 LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_DIR, LANE_HEAVY_MAX and
@@ -633,7 +633,7 @@ outcome delivered to a caller (outcome, checkpoint kind, result digest, the time
 from the result's write to its delivery), and its close (released, forced). A row names the lane (target), the send and the
 caller, never a body, a prompt or a brief. It is evidence for counting, never
 authority: the assignment record decides (`help state`). No lane command prints
-it: the jq recipe in the Loomatic checkout's docs/orchestration-coordination.md
+it: the jq recipe in the Loomatic checkout's docs/orchestration.md
 shows a lane's timeline or a day's starts (run it on the lane's machine). The
 per-lane delivery record and event log (<lane>.sent, <lane>.events) are retired
 (#234).""",

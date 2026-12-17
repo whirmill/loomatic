@@ -74,10 +74,21 @@ copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `~/.local/lib/herdr` are removed by hand ([cleanup.md](cleanup.md)).
 
 The herdr component also installs two Herdr plugins: `autoname`
-([naming](orchestration.md#naming-every-root-session)) and `laneguard`
-([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)),
+([naming](#naming-every-root-session)) and `laneguard`
+([lanes nobody waits on](orchestration.md#lane-on-herdr)),
 and the optional `via-mac-egress` helper
 ([borrowed network egress](orchestration.md#borrowed-network-egress)).
+
+### Naming every root session
+
+Every agent pane inside Herdr gets a name without the model doing anything. The `loomatic.autoname` plugin
+(`tools/mux/herdr-plugins/autoname`, linked with `herdr plugin link`) names an unnamed pane on each
+`pane.agent_status_changed` event after the task: the task branch slug when the pane's cwd is a worktree on a
+non-default branch (`feat/x` becomes `feat-x`), else a slug of the session title Claude Code and Codex give the terminal
+("Review the bootstrap tests" becomes `review-the-bootstrap-tests`, Codex's ` | <dir>` suffix dropped). It names the tab
+too while Herdr still shows its number. It only updates a label it wrote itself (recorded in its state directory), so a
+name the user, `lane start` or a coordinator set stays; generic titles (the directory, `Claude Code`, a shell) and any
+failure do nothing. Rex titles tabs after their program natively, so autoname has no Rex counterpart.
 
 ## Agent integrations
 
@@ -260,7 +271,7 @@ Rex; the herdr component has no heavy command of its own) runs an install,
 typecheck, lint or build under `nice` once one of a few machine-wide slots is
 free; `lane-heavy status` shows holders, waiters and load, and `lane-heavy
 doctor` warns when Spotlight indexes the worktree volume. Why and how lanes use
-it: [orchestration.md](orchestration.md#heavy-commands-and-machine-load).
+it: [orchestration.md](orchestration.md#10-heavy-commands-and-background-work).
 
 ## Herdr app and herdr-core
 

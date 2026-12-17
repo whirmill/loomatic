@@ -186,9 +186,9 @@ the default branch after each promotion. Details:
 | [cleanup.md](docs/cleanup.md) | what an earlier sync or a retired component may have left in a home, each with its removal command |
 | [macos-bootstrap-runbook.md](docs/macos-bootstrap-runbook.md), [linux-bootstrap-runbook.md](docs/linux-bootstrap-runbook.md) | platform setup and checks |
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
-| [orchestration.md](docs/orchestration.md) with [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, lane start/wait/result mechanics, lanes on other machines, role routing |
+| [orchestration.md](docs/orchestration.md) | root-only delegation on Rex or Herdr, in one document: starting, briefing, waiting on and closing lanes, tests and the develop flow, role routing and billing, coordinator lanes, lanes on other machines, lane settings |
 | [herdr.md](docs/herdr.md) | Herdr preferences, plugins, services and the optional `herdr-app` component (Herdr desktop app on macOS; herdr-core on Linux is a manual step) |
-| [mux.md](docs/mux.md) | multiplexer-neutral `lane`, `lane-heavy`, `mux-service`, and `mux-job` (background jobs on either backend; Rex/Herdr parity): backend choice, env names, lane on Rex |
+| [mux.md](docs/mux.md) | the multiplexer tools reference: Rex/Herdr parity and capabilities, backend choice, machine registry, `mux-service` and `mux-job` (background jobs on either backend) |
 | [notify.md](docs/notify.md) | root notifier: forward a root session's questions to an ntfy server (`mux notify on/off/status/test`), what is sent, privacy |
 | [rex.md](docs/rex.md) | Rex terminal: Rex.app from its Homebrew cask, managed config, CLI shim, app-only settings, agent status |
 | [pi-engram-memory.md](docs/pi-engram-memory.md) | shared Engram memory |
