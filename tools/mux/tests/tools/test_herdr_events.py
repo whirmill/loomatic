@@ -689,7 +689,7 @@ class WatchEventTests(Base):
         (self.base / "screen").write_text("● Waiting for review\n> \n")
         (self.base / "status-lane-a").write_text("idle")
         (self.base / "status-lane-b").write_text("idle")
-        # A grace longer than the second a wake waits for the other lanes' news (COALESCE_S).
+        # A grace long enough that lane-a is still within it when lane-b settles.
         out = self.finish(self.watch(LANE_IDLE_GRACE_S="2"))
         self.assertIn("Herdr lane lane-b settled: idle, with no background job of its own", out)
         self.assertNotIn("lane-a", out.split("Re-arm")[0])  # still within its grace when lane-b settled

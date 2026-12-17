@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`lane` on Rex under a held state lock: the bounded lock, batched flush, detached flusher and signal safety."""
+"""`lane` on Rex under a held state lock: the bounded lock, outcomes printed before their records, and signal safety."""
 from __future__ import annotations
 
 import contextlib
@@ -22,7 +22,7 @@ from test_lane_rex import LANE, LaneRexTestCase, ROOT  # noqa: E402
 
 
 class RexBoundedLockAndSignalTests(LaneRexTestCase):
-    """Bounded state lock, batched flush, detached flusher, signal masking,
+    """Bounded state lock, outcomes printed before their records under a held lock, signal masking,
     RexStream spawn safety, codex queue timeout, and 20-iteration SIGTERM storm on the Rex backend."""
 
     def setUp(self) -> None:

@@ -148,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     shown.add_argument("--file", type=Path, metavar="PATH", help="another file there (default: the recorded one)")
     shown.add_argument("--lines", type=int, default=RESULT_LINES, metavar="N",
                        help=f"last N lines (default {RESULT_LINES})")
-    past = commands.add_parser("history", help="print what you were told about a lane: its event log")
+    past = commands.add_parser("history", help="print a lane's rows of this machine's usage log")
     past.add_argument("lane")
     past.add_argument("--all", action="store_true", help="every lane of that name, not only since its last start")
     past.add_argument("--json", action="store_true", help="print the raw events")

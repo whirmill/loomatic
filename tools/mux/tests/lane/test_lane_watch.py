@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lane watch and wait delivery: precedence, replacement, result acknowledgement and stop order."""
+"""lane watch and wait delivery: precedence, replacement, the delivered result and stop order."""
 from __future__ import annotations
 
 import hashlib
@@ -385,8 +385,8 @@ else:
     def test_two_lanes_ending_together_are_one_output_with_a_pruned_rearm(self) -> None:
         """Moved from ResultAckTests' incident test (#234 B5; its ack and refusal steps retired): two lanes that
         finish in the same poll are one watch output, each event in its own lane's log, the lane without one naming
-        those that ended it; the settled lanes are pruned from the re-arm. `result` reads one: status no longer
-        calls it unread, the other still is."""
+        those that ended it; the settled lanes are pruned from the re-arm, and the record of each holds its result as
+        delivered."""
         ra, rb = self.base / "a.md", self.base / "b.md"
         self.make_lane("lane-a", ra, state="idle")
         self.make_lane("lane-b", rb, state="idle")

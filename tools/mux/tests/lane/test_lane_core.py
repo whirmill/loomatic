@@ -2,7 +2,7 @@
 """lane starts, sends to, waits for, lists and closes lanes; fake herdr, codex, claude and pi, no server.
 
 This file holds the polling-path send/wait tests (LaneTests) and the helpers and fixtures the other
-test_lane_*.py files import: start, trust, close, status, coordination, prune, ledger, watch, engine.
+test_lane_*.py files import: start, trust, close, status, coordination, prune, state, watch, engine.
 """
 from __future__ import annotations
 
