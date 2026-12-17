@@ -79,6 +79,7 @@ def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
     # check its former directory did.
     for path, check in (("tools/helpers/bin/rex", "rex"), ("tools/helpers/bin/rex-app-settings", "rex"),
                         ("tools/helpers/bin/wt-hydrate", "worktrunk"), ("tools/helpers/bin/safe-run", "pi"),
+                        ("tools/helpers/bin/via-egress", "herdr"),
                         ("tools/helpers/bin/via-mac-egress", "herdr")):
         assert verify.selected({path}, "") == [check], path
     assert verify.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []

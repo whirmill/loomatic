@@ -499,8 +499,8 @@ description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a ma
 # macOS and the distro on Linux.
 packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
 consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
-targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
-backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
+targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
+backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
 [[components.herdr.sync_roots]]
 source = "dotfiles/herdr/.config/herdr/config.toml"
@@ -520,6 +520,13 @@ target = "~/.local/bin/herdr-job"
 type = "file"
 backup = true
 
+[[components.herdr.sync_roots]]
+source = "tools/helpers/bin/via-egress"
+target = "~/.local/bin/via-egress"
+type = "file"
+backup = true
+
+# The former name, a stub that runs via-egress, for one release (docs/cleanup.md).
 [[components.herdr.sync_roots]]
 source = "tools/helpers/bin/via-mac-egress"
 target = "~/.local/bin/via-mac-egress"
