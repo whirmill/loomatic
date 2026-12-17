@@ -294,7 +294,9 @@ class Guard:
             mux_shared.replace_file(state.state_dir() / f"{lane}{LEGACY[ANNOUNCED]}", digest)
         elif assignments.announce(held.directory, held.where, str(held.record.get("send_id")), digest,
                                   sent=held.record.get("sent")) is None:
-            return  # a later send (or another pane instance) holds the record now: this result is not its news
+            # the record moved on since it was read: a later send (or another pane instance) holds it, a wait
+            # delivered this result, or another run of this handler announced it; no news, or told once
+            return
         where, read = self.commands(lane, record, mirror)
         tool = ctx.TOOL
         self.notify(f"Lane {lane} has a result nobody is waiting for",

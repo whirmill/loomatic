@@ -247,6 +247,48 @@ def test_a_later_send_with_the_same_result_text_is_announced_again(scene: Scene)
     assert scene.fire("w1:p4", "done") == []  # told once for this send
 
 
+def test_a_result_the_record_moved_past_before_its_announcement_stays_silent(scene: Scene,
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B6 review: the handler reads the record, then claims the notice under the lock (assignments.announce):
+    whatever happened between the two keeps it silent. A wait delivered the result, another run of the handler (an
+    idle then a done event) announced it first, or a later send rotated the record: no notice, and `announced` stays
+    what the record holds."""
+    result = scene.base / "result.md"
+    scene.record("fix-auth", pane_id="w1:p4", result_file=str(result))
+    start = json.loads((scene.lanes / "fix-auth.lane").read_text())
+    handler, judge = guard.Guard(scene.provider), guard.fresh_result
+    between: list = []
+
+    def meanwhile(*args: object, **kwargs: object) -> object:
+        found = judge(*args, **kwargs)  # type: ignore[arg-type]
+        while between:
+            between.pop(0)()
+        return found
+
+    monkeypatch.setattr(guard, "fresh_result", meanwhile)
+
+    def run() -> list[str]:
+        scene.provider.notices.clear()
+        handler.unread_result("fix-auth", start, False)
+        return [title for title, *_ in scene.provider.notices]
+
+    scene.assign("fix-auth", result, sent=time.time() - 60)
+    result.write_text("RESULT: done\n")
+    between.append(lambda: scene.deliver("fix-auth", result))  # a wait delivered it meanwhile
+    assert run() == []
+    assert scene.told("fix-auth") == (None, digest(result))
+    scene.assign("fix-auth", result, sent=time.time() - 30)
+    result.write_text("RESULT: done, again\n")
+    between.append(lambda: handler.unread_result("fix-auth", start, False))  # another run, overlapping this one
+    assert run() == ["Lane fix-auth has a result nobody is waiting for"]  # the other run's notice: told once
+    assert scene.told("fix-auth") == (digest(result), None)
+    scene.assign("fix-auth", result, sent=time.time() - 20)
+    result.write_text("RESULT: done, a third\n")
+    between.append(lambda: scene.assign("fix-auth", result, sent=time.time() - 10))  # a later send meanwhile
+    assert run() == []
+    assert scene.told("fix-auth") == (None, None)
+
+
 def test_a_lane_with_no_assignment_record_is_judged_by_its_legacy_markers(scene: Scene) -> None:
     """A lane with no assignment record (a send from before records, or one the provider could not key) keeps the
     legacy markers until they retire (stage 13 B5): told to the user is `.announced`, never `.seen`; a result a wait
