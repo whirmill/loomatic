@@ -1008,8 +1008,12 @@ class PackageStepTests(unittest.TestCase):
         for name in ("rg", "jq"):
             executable(system / name)
         own = executable(self.home / ".cargo/bin/fd")
-        path = os.pathsep.join((self.env()["PATH"], str(system), str(own.parent)))
-        code, output = self.install(self.linux(), "agent-shell", environ={"PATH": path})
+        # Run by another user's home (HOME) for this one (--home): that user's own copies are no package's either.
+        caller = self.root / "caller"
+        callers = executable(caller / ".local/bin/fzf")
+        path = os.pathsep.join((self.env()["PATH"], str(system), str(own.parent), str(callers.parent)))
+        code, output = self.install(self.linux(), "agent-shell", home=caller, home_arg=self.home,
+                                    environ={"PATH": path})
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(self.calls("pacman -Qqo"), [f"pacman -Qqo {system}/rg", f"pacman -Qqo {system}/jq"])
         self.assertIn(f"rg: a system copy stays at {system}/rg (the installer never removes it; the zsh configuration "
@@ -1017,6 +1021,7 @@ class PackageStepTests(unittest.TestCase):
                       "with: sudo pacman -Rs pkg-rg", output)
         self.assertIn("jq: a system copy stays at", output)
         self.assertNotIn(str(own), output)
+        self.assertNotIn(str(callers), output)
         self.assertEqual(self.calls("sudo"), [])
         self.assertTrue((system / "rg").is_file() and (system / "jq").is_file(), "a system copy was removed")
         # macOS: the brew on PATH is <prefix>/bin/brew, so this root is the prefix.

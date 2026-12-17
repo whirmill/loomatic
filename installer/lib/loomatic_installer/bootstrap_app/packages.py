@@ -294,14 +294,15 @@ class PackagesMixin:
         stays (the installer never removes one) behind mise's ~/.local/bin link, named with the command that removes
         it where the package is known (Homebrew's Cellar or Caskroom, pacman -Qqo). Runs no package change."""
         local_bin = os.path.realpath(self.home / ".local/bin")
-        home = os.path.realpath(self.home)
+        # The target home and, for a --home other than this user's, this user's own home too.
+        homes = {Path(os.path.realpath(self.home)), Path(os.path.realpath(Path.home()))}
         installs = os.path.realpath(self.mise_installs(env))
         for name in names:
             for copy in self.command_copies(name):
-                real = os.path.realpath(copy)
-                if (os.path.realpath(Path(copy).parent) == local_bin or Path(real).is_relative_to(installs)
-                        or Path(real).is_relative_to(home)):
-                    continue  # mise's own link, or a copy of the user's under the home: no package's
+                real = Path(os.path.realpath(copy))
+                if (os.path.realpath(Path(copy).parent) == local_bin or real.is_relative_to(installs)
+                        or any(Path(copy).is_relative_to(home) or real.is_relative_to(home) for home in homes)):
+                    continue  # mise's own link, or a copy of the user's under a home: no package's
                 removal = self.system_copy_removal(name, Path(copy))
                 self.runner.log(f"{name}: a system copy stays at {copy} (the installer never removes it; the zsh "
                                 f"configuration puts mise's ~/.local/bin/{name} ahead of it on PATH); "
