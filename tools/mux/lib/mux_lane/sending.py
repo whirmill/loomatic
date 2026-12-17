@@ -51,6 +51,15 @@ def unrecorded(lane: str, error: object) -> int:
     return 1
 
 
+def no_pane(lane: str) -> int:
+    """A send whose target has no pane instance to key its assignment record to (the pane gone, or no agent has the
+    name): refused, nothing sent (exit 1), as a send that cannot keep its record."""
+    log(state_path(lane, ".log"), "send refused: no pane instance to key its assignment record to (agent_not_found)")
+    print(f"{mux_label()} lane {lane}: refused: no live pane to key its assignment record to (agent_not_found: its pane "
+          "is gone, or no agent has the name); nothing was sent. Inspect the lane and its pane.", file=sys.stderr)
+    return 1
+
+
 def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Submit a prompt (send), then wait on the lane here or in a detached process."""
     if args.timeout_min <= 0:
@@ -141,7 +150,8 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         parser.error("--close-on-done needs --until-file: only a RESULT: done line closes a lane")
     # The target's assignment record (assignments.py), here on its machine (a lane on another machine: there). A send
     # keeps one or is refused before anything is sent: without it a wait could take a result file that already ends
-    # with a RESULT: line as fresh (#234 B5).
+    # with a RESULT: line as fresh (#234 B5). No pane instance to key it to is a refusal too: no local send reaches
+    # submit() without its record.
     plan = None
     if args.command == "send" and remote is None:
         brief_path = args.until_file if args.brief else None
@@ -154,7 +164,9 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                                  found=(view.directory, view.where))
         except (LaneError, OSError, ValueError) as error:  # the provider's (LaneError), or a state file's
             return unrecorded(args.lane, error)
-        if plan is not None and (refused := assignment_refusal(plan, brief=brief_path, named=named_path)):
+        if plan is None:
+            return no_pane(args.lane)
+        if refused := assignment_refusal(plan, brief=brief_path, named=named_path):
             parser.error(refused)
     # Checkpoints end every wait; only a caller that sets `no_checkpoints` on the namespace (a test: the flag is
     # removed since #138) gets the settle-only wait.

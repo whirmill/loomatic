@@ -602,6 +602,49 @@ def test_a_send_whose_pane_instance_the_provider_cannot_tell_is_refused(engine: 
     assert not (engine.base / "state" / "lane" / store.PANES).exists()
 
 
+def test_a_send_with_no_pane_instance_to_key_is_refused_before_anything_is_typed(engine: Engine) -> None:
+    """Fail closed (#234 B5): when the provider names no instance for the pane (None, no error: Herdr's answer for a
+    shell it cannot see alive), a send to a lane whose start record keeps no identity, or to a bare pane, is refused
+    (exit 1, also with --foreground) before anything is typed, though the pane would take the prompt: no send reaches
+    the pane without its assignment record."""
+    store = engine.modules["assignments"]
+    lane_pane = engine.lane("lane-o")  # a start record with no identity: its send asks the provider
+    bare = engine.fake.add_pane("editor", agent="idle")
+    with mock.patch.object(engine.fake, "pane_instance", return_value=None):
+        for target, pane, extra in ((("lane-o", lane_pane, ("--no-wait",)), ("lane-o", lane_pane, ("--foreground",)),
+                                     (bare, bare, ("--no-wait",)))):
+            code, out, err = engine.run("send", target, "task", *extra)
+            assert code == 1, (target, extra, out, err)
+            assert engine.fake.table[pane].prompts == [], (target, extra)
+            assert ("submit", target) not in engine.fake.calls, (target, extra)
+            assert (f"lane {target}: refused: no live pane to key its assignment record to (agent_not_found"
+                    in err), (target, err)
+            assert "nothing was sent" in err, err
+            assert ("send refused: no pane instance to key its assignment record to"
+                    in engine.state.state_path(target, ".log").read_text()), target
+    assert not (store.lane_meta("lane-o") / store.RECORD).exists()
+    assert not (engine.base / "state" / "lane" / store.PANES).exists()
+
+
+def test_a_moved_lane_with_an_unkeyed_start_record_keys_its_record_by_its_agent(engine: Engine) -> None:
+    """A Herdr pane moved to another tab takes a new ID; its agent keeps the lane's name, which the submission
+    follows. A start record from before B3 (no server, no instance) names the old ID, which the provider no longer
+    knows: the send keys the lane's assignment record to the pane its agent name finds now, so the prompt never goes
+    in without one (#234 B5)."""
+    if engine.name != "herdr":
+        pytest.skip("a Rex block keeps its ID when it moves, and Rex names no agents")
+    store = engine.modules["assignments"]
+    old = engine.lane("lane-m")
+    moved = engine.fake.move(old)
+    code, out, err = engine.run("send", "lane-m", "task", "--no-wait")
+    assert code == 0, (out, err)
+    assert engine.fake.table[moved].prompts == ["task"]
+    record, directory = assignment(engine, moved, "lane-m")
+    assert directory == store.lane_meta("lane-m")
+    assert record is not None and record["target"] == "lane-m", record
+    assert record["instance"] == f"fake-{engine.fake.table[moved].instance}", record
+
+
 def test_close_still_refuses_a_bare_pane(engine: Engine) -> None:
     """A bare pane's assignment record is no start record: close refuses the pane, leaves it open and its record."""
     pane = engine.fake.add_pane("editor", agent="idle")
