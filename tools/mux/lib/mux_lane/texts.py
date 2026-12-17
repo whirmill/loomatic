@@ -609,7 +609,8 @@ settle ends it).""",
                the conversation.
   Codex        default: detaches (Codex kills a plain `nohup ... &`) and wakes
                the thread (--thread, default CODEX_THREAD_ID) with `codex
-               queue`, or shows a Herdr notification if that fails. `codex
+               queue`, or shows a Herdr notification if that fails (a result
+               it told stays unread: the next wait returns it). `codex
                queue` reaches only a coordinator on the shared app-server, not
                one started in embedded mode.
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody

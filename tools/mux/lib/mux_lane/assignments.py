@@ -295,13 +295,13 @@ def drop_cursors(directory: Path, keep: str | None = None) -> int:
 
 def deliver(directory: Path, where: Instance, send_id: str, change: Mapping[str, Any],
             sent: float | None = None) -> dict | None:
-    """Apply `change` (delivered, failure) to `where`'s record when it still holds the send `send_id` (and, given,
-    the send time `sent`: an addendum since is a later send, whose failure is not this one's): the record written,
-    else None (a later send's record, or another pane instance's, is never touched). Written once the outcome was
-    printed."""
-    unknown = set(change) - {"delivered", "failure"}
+    """Apply `change` (delivered, failure; announced: a notice told the user of a result its caller was not given)
+    to `where`'s record when it still holds the send `send_id` (and, given, the send time `sent`: an addendum since is
+    a later send, whose failure is not this one's): the record written, else None (a later send's record, or another
+    pane instance's, is never touched). Written once the outcome was printed, or announced."""
+    unknown = set(change) - {"delivered", "failure", "announced"}
     if unknown:
-        raise ValueError(f"a delivery changes only delivered and failure, not {sorted(unknown)}")
+        raise ValueError(f"a delivery changes only delivered, failure and announced, not {sorted(unknown)}")
     with records_locked(timeout=lock_timeout()):
         record = current(directory, where)
         if record is None or record.get("send_id") != send_id or (sent is not None and record.get("sent") != sent):

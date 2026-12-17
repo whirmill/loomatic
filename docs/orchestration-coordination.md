@@ -182,7 +182,8 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
     `CLAUDE_CODE_SESSION_ID` is set and no Codex thread is (`--thread`, `CODEX_THREAD_ID`). It prints the outcome and
     the harness re-invokes the session when it exits.
   - Codex: `lane send|wait …` as is. It detaches in a new session, then wakes the thread in `CODEX_THREAD_ID` with
-    `codex queue` (on failure it logs it and shows a Herdr notification). `codex queue` writes only through the shared
+    `codex queue` (bounded at 30 s; on a failure it logs it and shows a Herdr notification instead, which records a
+    result `announced`, not `delivered`: still unread, the next wait returns it). `codex queue` writes only through the shared
     app-server, so a coordinator started in embedded mode (`-c`, `--profile`, `--dangerously-bypass-hook-trust`) is not reached.
   - Pi: the `lane_wait` tool of the local `loomatic-core` package (`prompt` to send, `brief` for `send --brief`,
     `new_result` with `prompt` for `send --new-result`) runs `lane … --foreground` and wakes
@@ -233,7 +234,7 @@ that line, at `blocked` or at the timeout, never at idle or done.
   only while the record still holds the pane instance, send and send time the wait judged, so an older wait ending
   late never overwrites a newer send's.
   A re-armed wait of the same caller stays silent on a late idle or done of a result it was given. Only once the
-  outcome was printed (Codex: queued) does the wait write the record's `delivered` digest, its `failure` (a failed
+  outcome was printed (Codex: `codex queue` exited 0) does the wait write the record's `delivered` digest, its `failure` (a failed
   outcome's line and quota detail, which `lane reroute` reads; every send and any later outcome clear it) and the
   caller's cursor. A command forwarded from another machine keeps that machine's delivery records until the
   forwarding interface moves onto the record (stage 13).

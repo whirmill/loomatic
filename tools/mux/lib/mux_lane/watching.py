@@ -32,7 +32,7 @@ from .engine import (
     ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
 from .processes import (
-    async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
+    NOTIFIED, QUEUED, async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
 )
 from .results import result_step
 from .state import (
@@ -690,6 +690,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     ctx.DELIVERING = True
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
+        announced = False
         if args.foreground:
             delivered = False
             try:
@@ -699,12 +700,14 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                 delivered = False
             exit_code = code
         else:
-            delivered = wake(",".join(lanes)[:60], args.thread, message, log_path, ": watch event")
+            woken = wake(",".join(lanes)[:60], args.thread, message, log_path, ": watch event")
+            delivered, announced = woken == QUEUED, woken == NOTIFIED
             exit_code = 0
         if delivered:
             for seen_lane, seen_path, _ in seen_pending:
                 mark_seen(seen_lane, seen_path)
-        delivery.commit(delivered)  # each lane's record and this caller's cursor, now that it has the outcomes
+        # Each lane's record and this caller's cursor, now that it has the outcomes (only `announced`: a notice).
+        delivery.commit(delivered, announced=announced)
         ledger.flush(delivered, by=flush_by)
         if delivered:  # the forwarded groups' records of the delivered outcomes, here
             for taken in pending:

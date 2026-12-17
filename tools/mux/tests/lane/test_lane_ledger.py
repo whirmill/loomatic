@@ -754,7 +754,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         started = time.monotonic()
         res = subprocess.run(
             [sys.executable, str(TOOL), "wait", "lane-q", "--thread", "thread-9", "--no-detach"],
-            env={**self.env, "FAKE_CODEX_SLEEP": "10", "LANE_CODEX_QUEUE_TIMEOUT_S": "0.4"},
+            env={**self.env, "FAKE_CODEX_SLEEP": "10", **constants({"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 0.4})},
             capture_output=True, text=True, timeout=15,
         )
         elapsed = time.monotonic() - started

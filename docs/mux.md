@@ -271,12 +271,13 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 `lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
 ([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
 `LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
-mechanisms retire (#234), and so do three transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
-`LANE_FLUSHER_TIMEOUT_S` and the Codex wake-up's `LANE_CODEX_QUEUE_TIMEOUT_S`.
+mechanisms retire (#234), and so do two transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
+`LANE_FLUSHER_TIMEOUT_S`.
 `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
 `MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
 backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
-polling and checkpoint backstop, the state lock's timeout, the own-job thresholds) is a module constant.
+polling and checkpoint backstop, the state lock's timeout, the own-job thresholds, the Codex wake-up's `codex queue`
+bound) is a module constant.
 `lane help` names the settings on either backend.
 
 `LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
