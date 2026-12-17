@@ -26,8 +26,8 @@ existing Python environment; do not sync, install or change locks. For
 authorized remote inspection use gh (GitHub) or glab (GitLab) with explicit
 repository/host, JSON where supported, no interactive login. A DOCX, ODT, EPUB
 or RTF document to read, where pandoc is installed: `pandoc --sandbox -t gfm -o
-<tmp>.md <file>` (check its exit status), then read the result bounded (`head -c
-20000`).
+<out> <file>` into a `mktemp` file (check its exit status), read it bounded
+(`head -c 20000`), then remove it.
 
 ## Documentation research
 

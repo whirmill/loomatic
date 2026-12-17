@@ -83,8 +83,9 @@ Every harness component installs the same toolbelt: it implies the `agent-shell`
 (uv, yq, shellcheck, shfmt, actionlint, ast-grep, glab) and the implementation skill's focused checks (timeout,
 yamllint), the former `agent-search`, `agent-shell` and `agent-checks` groups. The defaults
 stay minimal (no default dependency: the default git and zsh components bring git and zsh, the herdr component the
-Herdr TUI, and on Linux the rex component the Rex server, from the package lists): tools for people alone are opt-in
-(the `nvim` and `toolkit` components, which the retired `full` name selects).
+Herdr TUI, and on Linux the rex component the Rex server, from the package lists): tools mainly for people are opt-in
+(the `nvim` and `toolkit` components, which the retired `full` name selects; where the toolkit is installed, the shared
+skills have agents run gitleaks and glances non-interactively).
 
 **Why.** These tools work the same in every harness and need no server, index or account, and the agent's
 commands and their output stay visible in the transcript. Bounded output keeps the agent's context for the

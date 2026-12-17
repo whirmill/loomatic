@@ -735,7 +735,7 @@ manager. Notable install paths:
 - The `toolkit` component's tools come from the [package lists](#package-sources): `bat` 0.27.0, `direnv` 2.38.2,
   `lazygit` 0.68.0 (`nvim`'s too) and `gitleaks` 8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git
   --staged` or `gitleaks dir` before a commit) from `installer/mise.toml`, locked in `installer/mise.lock`, linked from
-  `~/.local/bin`; `glances` 5.0.0, a standalone system monitor nothing in Loomatic runs, from `installer/uv-tools.toml`
+  `~/.local/bin`; `glances` 5.0.0, a standalone system monitor no Loomatic code depends on (agents read it once in JSON), from `installer/uv-tools.toml`
   (#249: it replaces `btop`, which no list names any more; an installed `btop` stays); `watch`, `tree` and `pv`
   unpinned, from `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the
   distribution on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75).
