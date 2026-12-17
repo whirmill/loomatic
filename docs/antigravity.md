@@ -280,7 +280,7 @@ inside `agy` fails closed with "signing key not found".
 On macOS `agy` runs tool commands in zsh with bash-like word splitting and no
 `nomatch` errors; on Linux it runs bash, as Pi does on both platforms. How and
 where this applies, and how to opt out:
-[agent tool shell](bootstrap.md#shell-editor-and-terminal-notes).
+[agent tool shell](shell-and-editor.md#agent-tool-shell).
 
 ## Checks
 

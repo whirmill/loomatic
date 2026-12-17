@@ -97,6 +97,7 @@ migrations). When a rename or removal leaves something behind in installed homes
 | Memory | `tools/engram/`, `skills/engram-memory/`, the Pi package `pi-packages/pi-engram-memory` |
 | Worktrees | `dotfiles/worktrunk/`, `installer/lib/loomatic_installer/worktrunk_config.py`, [policy](orchestration.md#worktrunk) |
 | Commit signing | `tools/helpers/bin/agent-aware-ssh-sign`, [GitHub keys](github-keys.md) |
+| Shell and editor behavior | `dotfiles/zsh/`, `dotfiles/nvim/`, [shell and editor notes](shell-and-editor.md) |
 
 List the shared skills Codex gets (skills/selection.toml) with `python3 installer/lib/loomatic_installer/codex_source_inventory.py`.
 

@@ -258,7 +258,7 @@ anything. Cleanup is an explicit operator action after review and backup.
 
 Codex runs tool commands in zsh with bash-like word splitting and no `nomatch`
 errors, and its `setopt` snapshot keeps them for tool calls. How and where this
-applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-terminal-notes).
+applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-shell).
 
 ## Verification
 
