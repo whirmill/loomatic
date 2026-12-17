@@ -170,9 +170,10 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   answering a dialog would end at once on the stale `blocked`. The first phase is skipped when the send's submission was
   confirmed (the send record's `submitted`: `working`, `blocked` or `exited`) and no dialog is known since; an
   `unconfirmed` submission or an older record keeps it.
-- Files in `~/.local/state/lane/<lane>.{log,pid,sent,events,lane,checkpoints}` and the lane's directory
-  `<lane>/.meta/` (its assignment record, each caller's cursor and wait marker). Every record there except the
-  append-only logs and checkpoints is replaced atomically (temporary file, then `os.replace`), so
+- Files in the lane's directory `~/.local/state/lane/<lane>/.meta/` (its start record `lane.json`, `log`, `pid`,
+  `checkpoints`, its assignment record, each caller's cursor and wait marker) and, flat until they move there,
+  `~/.local/state/lane/<lane>.{sent,events}`. Every record except the append-only logs and checkpoints is replaced
+  atomically (temporary file, then `os.replace`), so
   laneguard, `forge-task` and `git-ff-default` read the old record or the new, never part of one; updates and
   `close`'s removal take a lock on that directory.
 - A missing result after the wait means reading the pane; a timeout is inspected and re-armed or reported.
@@ -470,8 +471,8 @@ lane) it notifies:
   delivered it, counted only when newer than the last send) and `<lane>.announced`.
 
 When the pane that turns `idle` or `done` is the recorded coordinator of lanes, it checks them, since a coordinator wakes
-only when its own wait or watch exits: a lane with no armed wait (`.pid`, `.watch`, `.remote-pid`, a caller's
-`.meta/wait-<caller>.pid` or `.meta/watch-<caller>.pid`) that is `working` or
+only when its own wait or watch exits: a lane with no armed wait (its `.meta/pid`, `.meta/watch`, `.meta/remote-pid`,
+a caller's `.meta/wait-<caller>.pid` or `.meta/watch-<caller>.pid`) that is `working` or
 `blocked`, or settled with a fresh `RESULT:` line no wait delivered (listed as "result unread": one only announced to
 the user is unread too), needs a wait nothing will arm. A lane started from
 this coordinator on another machine is asked nothing, its state lives there: unless a wait delivered its result since the
