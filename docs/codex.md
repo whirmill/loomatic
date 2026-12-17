@@ -18,7 +18,7 @@ python3 installer/sync.py doctor --components codex
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
-Like Claude Code, the CLI comes from the package lists ([package sources](bootstrap.md#package-sources)),
+Like Claude Code, the CLI comes from the package lists ([package sources](package-sources.md)),
 pinned exactly and identically on every machine: `installer/mise.toml` names
 `aqua:openai/codex` 0.177.1, and an explicit install runs `mise install --locked`,
 which installs the official 0.177.1 `codex-package` archive (the CLI with its
@@ -33,7 +33,7 @@ checked against the sha256 `installer/mise.lock` records (the release's
 package, a Homebrew cask and a former `~/.local/share/codex` are never removed.
 The configuration-only sync installs nothing. Moving the pin: the version in
 `installer/mise.toml`, then `mise lock` with the oldest mise in use
-([mise rules](bootstrap.md#mise-rules)).
+([mise rules](package-sources.md#mise-rules)).
 
 Updates are off on two paths, each through its own documented setting:
 

@@ -33,7 +33,7 @@ LOCK_TIMEOUT_KNOB = "INSTALL_LOCK_TIMEOUT"
 LOCK_TIMEOUT_ENV = loomatic_paths.knob_name(LOCK_TIMEOUT_KNOB)
 DEFAULT_LOCK_TIMEOUT = 300.0
 TERMINATING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
-# Elixir left the defaults (docs/bootstrap.md, "Retired: delta, glow, Elixir, gh-dash, lnav and jless"). The
+# Elixir left the defaults (docs/cleanup.md, "Retired: delta, glow, Elixir, gh-dash, lnav and jless"). The
 # ElixirLS release Loomatic unpacked itself is removed by hand (docs/cleanup.md); a package manager's or Mason's copy is
 # never uninstalled: the first install after the change (its record still names these
 # dependencies) prints how to.
@@ -41,7 +41,7 @@ RETIRED_ELIXIR = ("elixir", "lsp-elixir")
 PACKAGE_REMOVAL = {"apt-get": "sudo apt-get remove {}", "dnf": "sudo dnf remove {}", "yay": "yay -Rs {}",
                    "pacman": "sudo pacman -Rs {}", "brew": "brew uninstall {}"}
 # chafa (no consumer) and yaml-tools (yamllint and PyYAML in the user's Python; the standalone pinned yamllint
-# replaces it) left the defaults (docs/bootstrap.md, "Retired: chafa and yaml-tools"), and are never uninstalled
+# replaces it) left the defaults (docs/cleanup.md, "Retired: chafa and yaml-tools"), and are never uninstalled
 # either: the same once-only notice names how to. Their distribution packages, per package manager.
 RETIRED_PACKAGES = {
     "chafa": dict.fromkeys(PACKAGE_REMOVAL, "chafa"),

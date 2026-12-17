@@ -137,7 +137,8 @@ dependencies, log in or run model inference. How pull requests and CI gate a cha
 | Document | Scope |
 |---|---|
 | [principles.md](docs/principles.md) | the principles: what, why, what was rejected, where each is enforced |
-| [bootstrap.md](docs/bootstrap.md) | the bootstrap reference: commands, components, pins, [package sources](docs/bootstrap.md#package-sources), overlay, Git and SSH |
+| [bootstrap.md](docs/bootstrap.md) | the bootstrap reference: commands, components, overlay, Git and SSH |
+| [package-sources.md](docs/package-sources.md) | package lists, pins, inventory and bootstrap order |
 | [shell-and-editor.md](docs/shell-and-editor.md) | zsh startup, the agent tool shell, direnv, mise activation, Neovim |
 | [repository-map.md](docs/repository-map.md) | layout, bootstrap flow, where each concern lives |
 | [cleanup.md](docs/cleanup.md) | what an earlier sync or a retired component may have left in a home, and its removal |

@@ -284,7 +284,7 @@ component installs the desktop app on macOS, apart from the `herdr` component (t
 | Platform | What `herdr-app` installs | Updates |
 |---|---|---|
 | macOS | the Herdr desktop app: the `herdr-app` cask of `installer/Brewfile.optional`, through `brew bundle --no-upgrade` (which installs casks with `--adopt`: an `/Applications/Herdr.app` installed by hand is adopted, not reinstalled), only while Homebrew has no `herdr-app` cask; the app installs herdr-core itself (`~/.local/share/herdr-core`, `~/.local/bin/herdr-core` and `hc`) when it is missing | the app updates itself and the core (the cask is `auto_updates`); the bootstrap never upgrades either and never touches herdr-core there |
-| Linux | nothing: herdr-core is a manual step ([Bootstrap order](bootstrap.md#full-profile-arch-family-linux), F3): Herdr's documented herdr-core install, checked against the sha256 `https://releases.herdr.dev/core/latest.json` lists | `hc update` |
+| Linux | nothing: herdr-core is a manual step ([Bootstrap order](package-sources.md#full-profile-arch-family-linux), F3): Herdr's documented herdr-core install, checked against the sha256 `https://releases.herdr.dev/core/latest.json` lists | `hc update` |
 
 Neither platform starts a core server; the first `hc` command does.
 

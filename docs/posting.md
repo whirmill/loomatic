@@ -14,7 +14,7 @@ python3 installer/sync.py install --yes --components posting
 ```
 
 The component brings uv (if missing) and installs Posting from the package list
-`installer/uv-tools.toml` ([package sources](bootstrap.md#package-sources)) on an
+`installer/uv-tools.toml` ([package sources](package-sources.md)) on an
 explicit install, and the configuration-only sync (`--skip-dependency-install`, the
 post-merge) installs nothing.
 

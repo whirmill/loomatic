@@ -11,7 +11,7 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    backend, `rex` or `herdr`, from its choice (`--mux-backend`; none when nothing chose one:
    [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). The
    former Ghostty config and tmux profile are retired
-   ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
+   ([Retired: Ghostty and the tmux profile](cleanup.md#retired-ghostty-and-the-tmux-profile)).
    `nvim` and `ssh` are opt-in (a home that already has them keeps them); the overlay's
    [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
    `--components` adds them.
