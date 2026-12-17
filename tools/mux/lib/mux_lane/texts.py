@@ -23,7 +23,7 @@ def engine(its: bool = False) -> str:
 USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
 Each command's flags and rules: `lane <command> --help`. What several share: `lane help <topic>`
-(machines, async, until-file, checkpoints, wakers, state, history). `lane help all` prints
+(machines, async, until-file, checkpoints, wakers, state, usage-log). `lane help all` prints
 everything, with every command's synopsis (to search it).
 """
 # Every command's flags at a glance: `lane help all` only (`--help` stays a short index).
@@ -40,7 +40,6 @@ SYNOPSIS = """  lane start  <name> (--kind agy|claude|codex|pi | --role R [--rou
   lane status [--all] [--json]
   lane read   <lane> [--lines N]
   lane result <lane> [--file PATH] [--lines N]
-  lane history <lane> [--all] [--json] [--lines N]
   lane put    <lane> <local-file> [--name NAME]
   lane brief  <lane> --task FILE (--writes WHAT... | --read-only) [--branch B] [--skill S]... [--check C]...
                     [--service RULE]... [--forge TEXT] [--result PATH]
@@ -371,12 +370,6 @@ task has not written its result), "in progress" or "missing". A complete one is
 delivered to you: the assignment record's `delivered` (laneguard stays quiet,
 `status` no longer calls it unread) and your cursor (your next wait does not give
 it again; `help state`).""",
-    "history": """`history <lane>` prints the lane's rows of this machine's usage log (`help history`),
-oldest first: since its last `start` (--all: every lane of that name), the last N
-(--lines, default 50), --json as the raw rows. It shows sends, waits armed, outcomes
-delivered (with digests), starts and closes, never a result's body, a brief or a
-prompt (`result` reads the result). A lane on another machine: its rows are there,
-where its start, sends and waits run. Read-only; it runs inside a lane too.""",
     "put": """`put` copies a local file (at most 1 MB) into the lane's directory on the
 lane's machine, <state dir>/<lane>/<name> (the source's name by default; no
 directories), and prints that path: a brief or data for a lane on another machine
@@ -619,22 +612,24 @@ The assignment record is on the lane's machine: its result path, the send's time
 which laneguard never announces as unread), `announced` (the last one laneguard told
 the user about, which the next wait still returns) and `failure` (`reroute` reads
 it). A caller's cursor of a lane on another machine is kept here, beside its pointer.
-The usage log events.jsonl (`help history`) and the quota markers in .quota/
+The usage log events.jsonl (`help usage-log`) and the quota markers in .quota/
 (`quota --help`) are this machine's; on a lane's machine also its .meta/remote-pid, a
 forwarded wait's. Files a lane engine before #234 wrote (<lane>.sent, .events,
 .seen, .announced) are no longer read or written. laneguard
 keeps .laneguard-idle-<pane> while it has notified about a coordinator pane idle with
 lanes nobody waits on (removed when that pane works again).""",
-    "history": """What happened to a lane is in its machine's usage log, <state dir>/events.jsonl (one
+    "usage-log": """What happened to a lane is in its machine's usage log, <state dir>/events.jsonl (one
 JSON line per event, appended, rotated once to events.jsonl.1 past 8 MB, never
 pruned): its start (kind, backend, forced: over the lane cap), each send (what
 the submission showed, whether a wait was armed), each wait or watch armed, each
 outcome delivered to a caller (outcome, checkpoint kind, result digest, the time
 from the result's write to its delivery), and its close (released, forced). A row names the lane (target), the send and the
 caller, never a body, a prompt or a brief. It is evidence for counting, never
-authority: the assignment record decides (`help state`). `lane history <lane>`
-prints a lane's rows; the per-lane delivery record and event log (<lane>.sent,
-<lane>.events) are retired (#234).""",
+authority: the assignment record decides (`help state`). No lane command prints
+it: the jq recipe in the Loomatic checkout's docs/orchestration-coordination.md
+shows a lane's timeline or a day's starts (run it on the lane's machine). The
+per-lane delivery record and event log (<lane>.sent, <lane>.events) are retired
+(#234).""",
 }
 DIALOG_RULE = ("answer it only within the assignment, else it goes to the user with your question tool, quoted with "
                "its options; never a blind Enter")

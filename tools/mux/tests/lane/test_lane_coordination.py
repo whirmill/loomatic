@@ -195,7 +195,8 @@ class CoordinationTests(unittest.TestCase):
         everything = self.run_tool("help", "all").stdout
         for topic, marker in (("machines", "refuses before anything and names the machine to sync"), ("async", "Never `&`"),
                               ("until-file", "makes the result file"), ("checkpoints", "Checkpoints hand"),
-                              ("wakers", "codex queue"), ("state", "Every herdr call is bounded")):
+                              ("wakers", "codex queue"), ("state", "Every herdr call is bounded"),
+                              ("usage-log", "evidence for counting, never authority")):
             with self.subTest(topic=topic):
                 self.assertIn(topic, index)
                 self.assertIn(marker, " ".join(self.run_tool("help", topic).stdout.split()))
@@ -213,9 +214,9 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("lane start  <name>", self.run_tool("help", "all").stdout)
 
     def test_a_removed_command_is_argparses_invalid_choice(self) -> None:
-        """#234: the commands removed in #138 (and `whoami`, folded into `status`) are no commands: argparse's
-        refusal (exit 2), no pointer of their own."""
-        for command in ("inventory", "suspend", "resume", "ack", "whoami"):
+        """#234: the commands removed in #138 (and `whoami`, folded into `status`; `history`, a jq recipe over the
+        usage log now) are no commands: argparse's refusal (exit 2), no pointer of their own."""
+        for command in ("inventory", "suspend", "resume", "ack", "whoami", "history"):
             with self.subTest(command=command):
                 done = self.run_tool(command)
                 self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)

@@ -123,7 +123,7 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *,
                force: bool = False) -> tuple[bool, str]:
     """Route and close using one snapshot. Any caller may close a lane: its coordinator (the pane that started it,
     in the record) is shown by `status`, never a refusal. `force` (--force): a working or `unknown` lane closes
-    too, its history event saying `forced`.
+    too, its usage-log close row saying `forced`.
 
     Its mux-jobs are no part of it: a running one of this lane (its name and start, jobs_note) is listed with how to
     stop it and goes on; whatever the owner, it keeps its worktree from another writer (checkouts.cwd_taken)."""

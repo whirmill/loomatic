@@ -166,7 +166,7 @@ def skipped_text(skipped: list[tuple[Route, str]]) -> str:
 
 
 def taken_record(plan, index: int, skipped: list[tuple[Route, str]]) -> dict | None:
-    """The record's `route` (start record, start event, status, history, result): the entry taken (1-based), the
+    """The record's `route` (start record, status, result): the entry taken (1-based), the
     chain's length and every entry skipped with its reason, or how it was pinned; None for entry 1 unskipped."""
     if index == 0 and not skipped:
         return None
@@ -299,7 +299,7 @@ def existing_lane(name: str) -> str | None:
 
 @dataclass
 class Admission:
-    """A start's admission: the cap line to print and the event its lane history records (the cap passed with
+    """A start's admission: the cap line to print and the event its usage-log start row records (the cap passed with
     --force); `refused`: why it is refused (refusal() raises it, outside the admission lock), with the live lanes
     there its hint looks at."""
     line: str
@@ -598,7 +598,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # status tree and close --cascade the `parent`; depth_refusal bounded the depth).
                 **lane_depth(role),
                 # The chain entry it took when not entry 1, with every skip and why (routed_check): shown by
-                # status, history, result.
+                # status, result.
                 **({"route": taken} if (taken := getattr(args, "route_taken", None)) else {}),
                 # `lane reroute`'s restart (rerouting.py): the brief it carries on, so `send --brief` and a later
                 # reroute find it here, on whichever machine it runs (forwarded: the start envelope's).

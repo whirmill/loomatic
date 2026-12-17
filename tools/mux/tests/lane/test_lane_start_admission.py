@@ -30,7 +30,7 @@ from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  #
 from fake_provider import FakeProvider  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
 from gate_python import system_path  # noqa: E402
-from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
 
 HEAVY_TOOL = ROOT / "tools/mux/bin/lane-heavy"
@@ -243,11 +243,6 @@ class HerdrAdmissionTests(LifecycleTestCase):
             self.env.pop(key, None)
         self.env.update(hygiene.env())
         self.lanes = self.base / "xdg/lane"
-
-    def history(self, lane: str) -> list[dict]:
-        done = self.run_tool("history", lane, "--json")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)
 
     def add_pane(self, pane: dict) -> None:
         state = json.loads(self.state.read_text())
@@ -740,10 +735,10 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(proc_a.returncode, 1, f"Start A should be refused:\n{a_out}\n{a_err}")
         self.assertIn("lane-1", a_err)
 
-    def test_history_renders_admission_events_and_records_by(self) -> None:
+    def test_a_forced_start_row_records_forced_and_its_caller(self) -> None:
         # Re-pinned to the usage log (#234 B5: the per-lane `admission` event is retired with .events): a start the cap
-        # would have refused is its start row with `forced`, carrying the coordinator as its caller; `lane history`
-        # renders it (not blank) with both.
+        # would have refused is its start row with `forced`, carrying the coordinator as its caller (#234 C1: the
+        # retired `lane history` rendered it; the jq recipe over the usage log replaces it).
         self.assertEqual(self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
                                        FAKE_BUDGET="5").returncode, 0)
         within = self.run_tool("start", "lane-within", "--kind", "claude", "--cwd", str(self.cwd),
@@ -755,17 +750,10 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertIn("at the cap, started with --force", forced.stdout)
 
         # Only a start the cap would have refused is marked forced.
-        [plain] = [ev for ev in self.history("lane-within") if ev.get("ev") == "start"]
+        [plain] = [ev for ev in usage_rows(self.lanes, "lane-within") if ev.get("ev") == "start"]
         self.assertNotIn("forced", plain)
-        [start] = [ev for ev in self.history("lane-force") if ev.get("ev") == "start"]
+        [start] = [ev for ev in usage_rows(self.lanes, "lane-force") if ev.get("ev") == "start"]
         self.assertEqual((start.get("forced"), start.get("caller")), (True, "w1:p1"), start)
-
-        force_text = self.run_tool("history", "lane-force")
-        self.assertEqual(force_text.returncode, 0, force_text.stderr)
-        force_lines = [line for line in force_text.stdout.splitlines() if "  start  " in line]
-        self.assertEqual(len(force_lines), 1, force_text.stdout)
-        self.assertIn("--force", force_lines[0], f"start history line is missing --force: {force_lines[0]!r}")
-        self.assertIn("w1:p1", force_lines[0], f"start history line is missing the coordinator: {force_lines[0]!r}")
 
     def test_sigkilled_in_flight_swept_and_corrupt_pid_does_not_crash(self) -> None:
         # A SIGKILLed in-flight start drops its lock, stops counting, and its stale flight file is swept on the
@@ -819,11 +807,6 @@ class RexAdmissionTests(LaneRexTestCase):
             f"'lane_budget': {budget}, 'slots': [], 'max': 2}}))\n"
         )
 
-    def history(self, lane: str) -> list[dict]:
-        done = self.lane("history", lane, "--json")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)
-
     def write_rex_forwarded(self, name: str, block_id: str) -> None:
         """The start record of a Rex lane another machine forwarded here (#220)."""
         self.lanes.mkdir(parents=True, exist_ok=True)
@@ -846,12 +829,12 @@ class RexAdmissionTests(LaneRexTestCase):
         self.assertIn("--force", refused.stderr)
         self.assertEqual(set(self.rex_state()["blocks"]), blocks_before)
         self.assertFalse((self.lanes / "lane-2/.meta/lane.json").exists())
-        # --force lifts the cap: started, reported, recorded in the history.
+        # --force lifts the cap: started, reported, recorded in the usage log.
         forced = self.lane("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd", "--force",
                            FAKE_AGENT_MODE="idle")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("at the cap, started with --force", forced.stdout)
-        self.assertIn("force", json.dumps(self.history("lane-2")).lower())
+        self.assertIn("force", json.dumps(usage_rows(self.lanes, "lane-2")).lower())
         # Under the cap, whatever the load: admitted.
         self.set_budget(3, load=9.5)
         admitted = self.lane("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""lane status (with the caller's own pane), history, read and checkpoint."""
+"""lane status (with the caller's own pane), the usage log's jq recipe, read and checkpoint."""
 from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -14,12 +16,23 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from gate_python import system_path
 from loomatic_testkit.constants import constants
-from test_lane_core import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, TOOL, no_auto_prune, usage_rows  # noqa: E402
+
+RECIPE_DOC = ROOT / "docs/orchestration-coordination.md"
+
+
+def usage_recipe() -> str:
+    """The usage-log jq recipe (#234 C1): RECIPE_DOC's one `sh` block defining lane_timeline and lane_starts."""
+    blocks = re.findall(r"^```sh\n(.*?)^```$", RECIPE_DOC.read_text(encoding="utf-8"), re.M | re.S)
+    found = [block for block in blocks if "lane_timeline() {" in block and "lane_starts() {" in block]
+    assert len(found) == 1, f"{len(found)} sh blocks of {RECIPE_DOC.name} define lane_timeline and lane_starts"
+    return found[0]
 
 
 class LifecycleStatusTests(LifecycleTestCase):
-    """status, history, read, checkpoint."""
+    """status, the usage log's jq recipe, read, checkpoint."""
 
     def test_status_names_your_own_pane_by_session_not_the_inherited_pane_id(self) -> None:
         """#234: `status` names the caller's own pane (the retired `whoami`'s): its agent session's pane, never the
@@ -231,59 +244,72 @@ class LifecycleStatusTests(LifecycleTestCase):
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertEqual((row["situation"], row["owed"]), ("settled", []))
 
-    def test_history_prints_the_lanes_usage_log_rows(self) -> None:
-        """Re-pinned from the per-lane .events (#234 B5): `lane history` prints the usage log's rows about the lane
-        (start, send, waits armed, delivered outcomes, close), never a body; from its last start, all of them with --all."""
+    def recipe(self, script: str, drop: str | None = None) -> subprocess.CompletedProcess[str]:
+        """`script` after docs/orchestration-coordination.md's usage-log jq recipe (its `sh` block; without its lines
+        holding `drop`), run by `sh` in this test's environment: its state directory, jq on PATH."""
+        jq = shutil.which("jq")
+        self.assertIsNotNone(jq, "the usage-log recipe needs jq on PATH")
+        recipe = "\n".join(line for line in usage_recipe().splitlines() if drop is None or drop not in line)
+        env = {**self.env, "PATH": system_path(Path(jq).parent), "LC_ALL": "C"}
+        return subprocess.run(["sh", "-c", f"{recipe}\n{script}"], env=env, capture_output=True, text=True,
+                              check=False, timeout=60)
+
+    def test_the_documented_jq_recipe_shows_a_lanes_timeline_and_a_days_starts(self) -> None:
+        """#234 C1: `lane history` retired; the usage log's rows about a lane (start, send, wait armed, delivered
+        outcome, close: never a body) are read by the documented jq recipe, here on the log these commands wrote:
+        a lane's timeline since its last start (every lane of that name without the rindex line), the rotation
+        first and a line that is not JSON skipped, and a day's starts (today by default)."""
+        lanes = self.base / "xdg/lane"
         self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
-        result = self.result_file("secret body line\nRESULT: done\n")
-        self.run_tool("send", "lane-y", "the prompt body", "--no-wait", "--until-file", str(result))
+        sent = self.run_tool("send", "lane-y", "the prompt body", "--no-wait", "--new-result")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        result = Path(json.loads((lanes / "lane-y/.meta/assignment.json").read_text())["result_path"])
         time.sleep(0.01)
-        result.write_text("secret body, rewritten\nRESULT: done\n")  # the lane's new result
-        self.run_tool("wait", "lane-y", "--until-file", str(result), "--timeout-min", "0.5")
-        shown = self.run_tool("history", "lane-y")
-        self.assertEqual(shown.returncode, 0, shown.stderr)
-        rows = shown.stdout.splitlines()
-        self.assertEqual([row.split("  ")[1] for row in rows], ["start", "send", "arm", "deliver"])  # arm: the wait
-        self.assertRegex(rows[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z  start  claude herdr  \(caller w1:p1\)$")
-        self.assertRegex(rows[1], r"  send  \w+ --no-wait  \(send [^,]+, caller w9:p9\)$")
+        result.write_text("secret body line\nRESULT: done\n")  # the lane's result
+        waited = self.run_tool("wait", "lane-y", "--timeout-min", "0.5")
+        self.assertIn("RESULT: done", waited.stdout, waited.stdout + waited.stderr)
         sha = hashlib.sha256(result.read_bytes()).hexdigest()
-        self.assertRegex(rows[3], rf"  deliver  result result {sha[:12]} [\d.]+ s after it was written  "
-                                  r"\(send [^,]+, caller w9:p9\)$")
+        rows = usage_rows(lanes, "lane-y")
+        self.assertEqual([row["ev"] for row in rows], ["start", "send", "arm", "deliver"])  # arm: the wait
+        self.assertEqual((rows[0]["kind"], rows[0]["backend"], rows[0]["caller"]), ("claude", "herdr", "w1:p1"))
+        self.assertEqual((rows[1]["caller"], rows[1]["armed"]), ("w9:p9", False))
+        self.assertEqual((rows[3]["outcome"], rows[3].get("result_sha256"), rows[3]["caller"]), ("result", sha, "w9:p9"))
         for text in ("secret body", "the prompt body"):
-            self.assertNotIn(text, shown.stdout)
-            self.assertNotIn(text, (self.base / "xdg/lane/events.jsonl").read_text())
-        raw = json.loads(self.run_tool("history", "lane-y", "--json", "--lines", "1").stdout)
-        self.assertEqual([(row["ev"], row["outcome"], row["result_sha256"]) for row in raw], [("deliver", "result", sha)])
-        self.assertIn("[... 3 earlier events; --lines N shows more]", self.run_tool("history", "lane-y", "--lines", "1").stdout)
-        # A second lane of that name: its own history, the first one's with --all.
+            self.assertNotIn(text, (lanes / "events.jsonl").read_text())
+        timeline = self.recipe("lane_timeline lane-y")
+        self.assertEqual(timeline.returncode, 0, timeline.stderr)
+        shown = [line.split("\t") for line in timeline.stdout.splitlines()]
+        self.assertEqual([(when, ev) for when, ev, _ in shown], [(row["ts"], row["ev"]) for row in rows])
+        self.assertLessEqual({"kind=claude", "backend=herdr", "caller=w1:p1"}, set(shown[0][2].split(" ")))
+        self.assertLessEqual({"outcome=result", f"result_sha256={sha}", "caller=w9:p9"}, set(shown[3][2].split(" ")))
+        self.assertNotIn("machine=", timeline.stdout)
+        # The log rotated (events.jsonl.1), a line that is not JSON, a second lane of that name and another lane.
         self.run_tool("close", "lane-y")
+        (lanes / "events.jsonl").rename(lanes / "events.jsonl.1")
+        with (lanes / "events.jsonl.1").open("a") as log:
+            log.write("not json\n")
         self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
-        self.assertEqual([row.split("  ")[1] for row in self.run_tool("history", "lane-y").stdout.splitlines()], ["start"])
-        earlier = self.run_tool("history", "lane-y", "--all").stdout.splitlines()
-        self.assertEqual([row.split("  ")[1] for row in earlier], ["start", "send", "arm", "deliver", "close", "start"])
-        self.assertEqual(self.run_tool("history", "lane-y", "--lines", "0").returncode, 2)
-        none = self.run_tool("history", "lane-none")
-        self.assertIn("lane-none: no events in this machine's usage log", none.stdout)
-        self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
-        # A lane started here from another machine (forwarded here): its rows are here, where its start, sends and
-        # waits write them, so no row is no pointer to its coordinator's machine (#234 B5: the ledger kept them there).
-        (self.base / "xdg/lane/lane-m/.meta").mkdir(parents=True, exist_ok=True)
-        (self.base / "xdg/lane/lane-m/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p1",
-                                                                          "coordinator_machine": "box3"}))
-        inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
-        self.assertEqual(inside.returncode, 0, inside.stderr)
-        self.assertIn("lane-m: no events in this machine's usage log", inside.stdout)
-        self.assertNotIn("box3", inside.stdout)
-        # A lane on another machine (its pointer here): its rows are on the lane's machine.
-        (self.base / "xdg/lane/lane-f/.meta").mkdir(parents=True, exist_ok=True)
-        (self.base / "xdg/lane/lane-f/.meta/forward.json").write_text(json.dumps({"machine": "box4",
-                                                                             "pane_id": "block:09"}))
-        far = self.run_tool("history", "lane-f")
-        self.assertEqual(far.returncode, 0, far.stderr)
-        self.assertEqual(far.stdout.strip(), "lane-f: it runs on box4: its history is there: run lane history lane-f on box4")
-        far = self.run_tool("history", "lane-f", "--json")
-        self.assertEqual((far.stdout.strip(), far.stderr.strip()),
-                         ("[]", "lane-f: it runs on box4: its history is there: run lane history lane-f on box4"))
+        self.run_tool("start", "lane-z", "--kind", "codex", "--cwd", str(self.cwd), "--share-cwd", "--force")
+        rows = usage_rows(lanes, "lane-y")
+        self.assertEqual([row["ev"] for row in rows], ["start"])  # the earlier ones are in events.jsonl.1 now
+        timeline = self.recipe("lane_timeline lane-y")
+        self.assertEqual([line.split("\t")[:2] for line in timeline.stdout.splitlines()], [[rows[0]["ts"], "start"]])
+        whole = self.recipe("lane_timeline lane-y", drop="rindex")
+        self.assertEqual([line.split("\t")[1] for line in whole.stdout.splitlines()],
+                         ["start", "send", "arm", "deliver", "close", "start"], whole.stderr)
+        # A day's starts: the three, with harness, backend, caller and `forced` as their rows say; none on another day.
+        rotated = [json.loads(line) for line in (lanes / "events.jsonl.1").read_text().splitlines()[:-1]]
+        starts = [row for row in [*rotated, *usage_rows(lanes)] if row["ev"] == "start"]
+        day = starts[-1]["ts"][:10]
+        listed = self.recipe(f"lane_starts {day}")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stdout.splitlines(), [
+            "\t".join((row["ts"], row["target"], row["kind"], row["backend"], row["caller"],
+                       "forced" if row.get("forced") else "")) for row in starts if row["ts"].startswith(day)])
+        self.assertEqual([line.split("\t")[1] for line in listed.stdout.splitlines()], ["lane-y", "lane-y", "lane-z"])
+        self.assertEqual(self.recipe("lane_starts 1999-01-01").stdout, "")
+        self.assertEqual(self.recipe('[ "$(lane_starts)" = "$(lane_starts "$(date -u +%F)")" ] && echo same').stdout,
+                         "same\n")
 
     def test_read_prints_the_lanes_recent_screen(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), "--force")
