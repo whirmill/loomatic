@@ -28,7 +28,7 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_sub_coordinator_tree import (  # noqa: E402
     IN_HERDR_PANE_RUNNER, OTHER_HERDR_PANE, OTHER_HERDR_SESSION, HerdrSubTestCase, RemoteHerdrTestCase, set_pane_pid,
 )
-from test_lane_core import TOOL, no_auto_prune, watch_marker  # noqa: E402
+from test_lane_core import TOOL, no_auto_prune, usage_rows, watch_marker  # noqa: E402
 
 NO_AUTO_PRUNE = no_auto_prune()
 DEEPER = {"LANE_MAX_DEPTH": "2"}
@@ -249,7 +249,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         closes = self.calls_of("pane close")
         self.assertLess(closes.index(f"herdr pane close {working_rec['pane_id']}"),
                         closes.index(f"herdr pane close {forced_rec['pane_id']}"), closes)
-        forced_child = [json.loads(line) for line in (self.lanes / "child-f.events").read_text().splitlines()][-1]
+        forced_child = usage_rows(self.lanes, "child-f")[-1]  # the usage log (#234 B5: was the lane's .events)
         self.assertEqual((forced_child["ev"], forced_child.get("forced")), ("close", True))
 
     def test_a_lanes_question_wakes_its_coordinator_lane_at_each_level(self) -> None:

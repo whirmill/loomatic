@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
+from test_lane_core import assign, usage_rows  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase, ROOT  # noqa: E402
 
 
@@ -77,16 +78,21 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         return predicate()
 
     def sent(self, lane: str) -> dict:
-        path = self.lanes / f"{lane}.sent"
+        """The lane's assignment record, {} without one (#234 B5: was its send marker)."""
+        path = self.lanes / lane / ".meta" / "assignment.json"
         return json.loads(path.read_text()) if path.exists() else {}
 
-    def events(self, lane: str) -> list[dict]:
-        path = self.lanes / f"{lane}.events"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    def deliveries(self, lane: str) -> list[dict]:
+        """The usage log's delivery rows of the lane (#234 B5: were its .events result rows)."""
+        return [row for row in usage_rows(self.lanes, lane) if row["ev"] == "deliver"]
 
-    def claims_flushes(self) -> list[Path]:
-        claims = self.lanes / ".claims"
-        return sorted(claims.glob("flush-*.json")) if claims.is_dir() else []
+    def assigned(self, name: str, rpath: Path, sent_time: float, send_id: str | None = None) -> None:
+        """A started lane given a task (its assignment record) whose result file is `rpath`."""
+        rec = self.record(name)
+        rec["result_file"] = str(rpath)
+        (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
+        assign(self.lanes, name, sent=sent_time, result_file=rpath, send_id=send_id,
+               checkpoints={"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0})
 
     def test_rex_send_with_lock_held_errors_cleanly_and_submits_nothing(self) -> None:
         self.start("lane-rb")
@@ -104,43 +110,35 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
                     self.assertIn("not a lane result", res.stderr)
             after_calls = self.calls()[before:]
             self.assertFalse(any(call[:3] == ["api", "call", "block.event"] for call in after_calls), after_calls)
-            self.assertFalse((self.lanes / "lane-rb.sent").exists())
+            self.assertEqual(self.sent("lane-rb"), {})
         finally:
             self.release_holder(holder)
 
-    def test_rex_thirty_second_lock_holder_send_wait_watch_exit_under_12s_and_flusher_writes_once_in_order(self) -> None:
-        # 1) `wait` under a held lock (bounded flush timeout -> exits promptly and spawns detached flusher)
+    def test_rex_thirty_second_lock_holder_send_wait_watch_exit_promptly_and_the_next_wait_gives_it_again(self) -> None:
+        """Re-pinned from the flusher (#234 B5): under a 30 s lock holder a wait, a send and a watch print their outcome
+        and exit within the bounded lock wait; the record they could not write keeps the result undelivered, so the
+        next wait gives it again once the lock is free (nothing lost, nothing written twice)."""
+        bounded = {**constants({"mux_lane.config.LOCK_TIMEOUT_S": 0.5})}
+        # 1) `wait` under a held lock
         self.start("lane-rw")
         result_w = self.tmp / "rex-wait.md"
         sent_time = time.time() - 5.0
-        (self.lanes / "lane-rw.sent").write_text(json.dumps({"v": 2, "time": sent_time, "send": 1, "file": str(result_w)}))
+        self.assigned("lane-rw", result_w, sent_time)
         holder = self.start_lock_holder(30.0)
         result_w.write_text("RESULT: done\n")
         started = time.monotonic()
-        proc = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-rw", "--foreground",
-                                 "--until-file", str(result_w)],
-                                env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        out = proc.stdout.read()
-        err = proc.stderr.read()
-        proc.wait(timeout=15)
-        proc.stdout.close()
-        proc.stderr.close()
+        waited = self.lane("wait", "lane-rw", "--foreground", "--until-file", str(result_w), **bounded)
         elapsed = time.monotonic() - started
-        self.assertEqual(proc.returncode, 0, out + err)
-        self.assertIn("RESULT: done", out)
+        self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
+        self.assertIn("RESULT: done", waited.stdout)
         self.assertLessEqual(elapsed, 12.0, f"Rex wait took {elapsed:.2f}s (> 12s)")
         self.assertIsNone(holder.poll())
-        flushes = self.claims_flushes()
-        self.assertEqual(len(flushes), 1, flushes)
-        self.assertEqual(stat.S_IMODE(flushes[0].stat().st_mode), 0o600)
-        payload = json.loads(flushes[0].read_text())
-        self.assertEqual(payload["v"], 1)
-        self.assertTrue(payload["by"])
         self.release_holder(holder)
-        self.assertTrue(self.wait_until(lambda: bool(self.sent("lane-rw").get("delivered")) and not self.claims_flushes()),
-                        "detached flusher did not flush Rex wait outcome")
-        self.assertEqual(len([row for row in self.events("lane-rw") if row["ev"] == "result"]), 1)
+        self.assertIsNone(self.sent("lane-rw")["delivered"], "the busy lock kept the record unwritten")
+        again = self.lane("wait", "lane-rw", "--foreground", "--until-file", str(result_w), "--timeout-min", "0.2")
+        self.assertIn("RESULT: done", again.stdout, again.stdout + again.stderr)
+        self.assertEqual(self.sent("lane-rw")["delivered"], hashlib.sha256(result_w.read_bytes()).hexdigest())
+        self.assertEqual(len(self.deliveries("lane-rw")), 1)
 
         # 2) `send` where the 30 s lock holder starts before the result is written
         self.start("lane-rs")
@@ -148,90 +146,68 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         proc_s = subprocess.Popen(
             [sys.executable, str(LANE), "send", "lane-rs", f"work:0.3:{result_s}:RESULT: done",
              "--foreground", "--until-file", str(result_s), "--timeout-min", "1"],
-            env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=self.env(**bounded), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         # The caller's wait marker beside the lane's assignment record (wait-<caller>.pid: #234 B4).
         self.assertTrue(self.wait_until(lambda: any((self.lanes / "lane-rs" / ".meta").glob("wait-*.pid"))),
                         "Rex send did not arm")
         holder_s = self.start_lock_holder(30.0)
         started_s = time.monotonic()
-        out_s = proc_s.stdout.read()
-        err_s = proc_s.stderr.read()
-        proc_s.wait(timeout=15)
-        proc_s.stdout.close()
-        proc_s.stderr.close()
+        out_s, err_s = proc_s.communicate(timeout=15)
         elapsed_s = time.monotonic() - started_s
         self.assertEqual(proc_s.returncode, 0, out_s + err_s)
         self.assertIn("RESULT: done", out_s)
         self.assertLessEqual(elapsed_s, 12.0)
         self.assertIsNone(holder_s.poll())
         self.release_holder(holder_s)
-        self.assertTrue(self.wait_until(lambda: bool(self.sent("lane-rs").get("delivered")) and not self.claims_flushes()),
-                        "detached flusher did not flush Rex send outcome")
-        evs_s = [row["ev"] for row in self.events("lane-rs") if row["ev"] in ("send", "result")]
-        self.assertEqual(evs_s, ["send", "result"])
+        self.assertEqual([row["outcome"] for row in usage_rows(self.lanes, "lane-rs") if row["ev"] == "send"],
+                         ["working"])  # its submission, written before the lock holder
+        self.assertEqual(self.deliveries("lane-rs"), [])
+        again_s = self.lane("wait", "lane-rs", "--foreground", "--until-file", str(result_s), "--timeout-min", "0.2")
+        self.assertIn("RESULT: done", again_s.stdout, again_s.stdout + again_s.stderr)
+        self.assertEqual(len(self.deliveries("lane-rs")), 1)
 
         # 3) `watch` on 2 Rex lanes with a 30 s lock holder started before the results
         for name in ("lane-ra", "lane-rb2"):
             self.start(name)
             rpath = self.tmp / f"{name}.md"
-            rec = self.record(name)
-            rec["result_file"] = str(rpath)
-            (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
-            (self.lanes / f"{name}.sent").write_text(json.dumps({
-                "v": 2, "time": sent_time, "send": 1, "file": str(rpath),
-                "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
-            }))
+            self.assigned(name, rpath, sent_time)
             rpath.write_text("RESULT: done\n")
         holder_m = self.start_lock_holder(30.0)
         started_m = time.monotonic()
-        proc_m = subprocess.Popen(
-            [sys.executable, str(LANE), "watch", "lane-ra", "lane-rb2", "--foreground"],
-            env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        out_m = proc_m.stdout.read()
-        err_m = proc_m.stderr.read()
-        proc_m.wait(timeout=15)
-        proc_m.stdout.close()
-        proc_m.stderr.close()
+        watched = self.lane("watch", "lane-ra", "lane-rb2", "--foreground", **bounded)
         elapsed_m = time.monotonic() - started_m
-        self.assertEqual(proc_m.returncode, 0, out_m + err_m)
-        self.assertIn("lane-ra", out_m)
-        self.assertIn("lane-rb2", out_m)
+        self.assertEqual(watched.returncode, 0, watched.stdout + watched.stderr)
+        self.assertIn("lane-ra", watched.stdout)
+        self.assertIn("lane-rb2", watched.stdout)
         self.assertLessEqual(elapsed_m, 12.0)
         self.assertIsNone(holder_m.poll())
-        self.assertEqual(len(self.claims_flushes()), 1)
         self.release_holder(holder_m)
-        self.assertTrue(self.wait_until(lambda: (bool(self.sent("lane-ra").get("delivered"))
-                                                 and bool(self.sent("lane-rb2").get("delivered"))
-                                                 and not self.claims_flushes())),
-                        "detached flusher did not flush Rex watch batch")
+        again_m = self.lane("watch", "lane-ra", "lane-rb2", "--foreground", "--timeout-min", "0.2")
+        self.assertEqual(again_m.stdout.count("ends with 'RESULT: done'"), 2, again_m.stdout + again_m.stderr)
+        for name in ("lane-ra", "lane-rb2"):
+            self.assertTrue(self.sent(name)["delivered"], name)
+            self.assertEqual(len(self.deliveries(name)), 1, name)
 
-    def test_rex_watch_on_three_lanes_makes_one_lock_acquisition(self) -> None:
+    def test_rex_watch_on_three_lanes_writes_each_record_once(self) -> None:
+        """Re-pinned from the ledger's one flush per watch (#234 B5): a watch on three lanes that all finished writes
+        each lane's record once (one locked write each, no repeat) and one delivery row each."""
         lanes = ("lane-r1", "lane-r2", "lane-r3")
         sent_time = time.time() - 5.0
         for name in lanes:
             self.start(name)
             rpath = self.tmp / f"{name}.md"
-            rec = self.record(name)
-            rec["result_file"] = str(rpath)
-            (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
-            (self.lanes / f"{name}.sent").write_text(json.dumps({
-                "v": 2, "time": sent_time, "send": 1, "file": str(rpath),
-                "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
-            }))
+            self.assigned(name, rpath, sent_time)
             rpath.write_text("RESULT: done\n")
         trace = self.tmp / "rex-watch-trace.jsonl"
         res = self.lane("watch", *lanes, "--foreground", **constants({"mux_lane.state.LOCK_TRACE": str(trace)}))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         rows = [json.loads(line) for line in trace.read_text().splitlines()]
-        flush_rows = [row for row in rows if row["where"].startswith("ledger.flush")]
-        self.assertEqual(len(flush_rows), 1, rows)
+        writes = [row for row in rows if row["where"].startswith("assignments.deliver")]
+        self.assertEqual(len(writes), len(lanes), rows)
         for name in lanes:
             self.assertTrue(self.sent(name).get("delivered"), name)
-            self.assertEqual([row["ev"] for row in self.events(name) if row["ev"] == "result"], ["result"])
+            self.assertEqual([row["outcome"] for row in self.deliveries(name)], ["result"])
 
     def test_rex_sigterm_mid_flush_wait_and_watch_preserves_delivered_and_no_ended_stopped(self) -> None:
         sent_time = time.time() - 5.0
@@ -240,15 +216,10 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
                 name = f"lane-sig-{mode}"
                 self.start(name)
                 rpath = self.tmp / f"{name}.md"
-                rec = self.record(name)
-                rec["result_file"] = str(rpath)
-                (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
-                (self.lanes / f"{name}.sent").write_text(json.dumps({
-                    "v": 2, "time": sent_time, "send": 1, "file": str(rpath),
-                    "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
-                }))
+                self.assigned(name, rpath, sent_time)
                 rpath.write_text("RESULT: done\n")
-                # Hold lock so the process blocks mid-flush right after printing; send SIGTERM as soon as stdout arrives.
+                # Hold lock so the process blocks writing its record right after printing; send SIGTERM as soon as
+                # stdout arrives.
                 holder = self.start_lock_holder(30.0)
                 cmd = ([sys.executable, str(LANE), "wait", name, "--foreground", "--until-file", str(rpath)]
                        if mode == "wait" else [sys.executable, str(LANE), "watch", name, "--foreground"])
@@ -266,16 +237,14 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
                 proc.stderr.close()
                 self.assertEqual(proc.returncode, 0, line + rest + err)
                 self.assertTrue(self.wait_until(lambda: bool(self.sent(name).get("delivered"))),
-                                f"{mode}: delivered missing after mid-flush SIGTERM")
-                evs = self.events(name)
-                self.assertTrue(any(row["ev"] == "result" for row in evs), evs)
-                self.assertFalse(any(row["ev"] == "ended" and row.get("reason") == "stopped" for row in evs), evs)
+                                f"{mode}: delivered missing after a SIGTERM while writing it")
+                self.assertEqual([row["outcome"] for row in self.deliveries(name)], ["result"])
+                self.assertNotIn("stopped", (self.lanes / f"{name}.log").read_text().splitlines()[-1])
 
     def test_rex_codex_queue_timeout_records_not_delivered_and_falls_back_to_a_notice(self) -> None:
         self.start("lane-rcq")
         rpath = self.tmp / "rex-cq.md"
-        (self.lanes / "lane-rcq.sent").write_text(json.dumps({"v": 2, "time": time.time() - 5.0, "send": 1,
-                                                              "file": str(rpath)}))
+        self.assigned("lane-rcq", rpath, time.time() - 5.0)
         rpath.write_text("RESULT: done\n")
         slow_bin = self.tmp / "slow-codex-bin"
         slow_bin.mkdir()
@@ -291,9 +260,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         elapsed = time.monotonic() - started
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertLess(elapsed, 5.0, f"Rex codex queue did not time out promptly ({elapsed:.2f}s)")
-        evs = self.events("lane-rcq")
-        self.assertTrue(any(row["ev"] == "ended" and row.get("reason") == "not_delivered" for row in evs), evs)
-        self.assertNotIn("delivered", self.sent("lane-rcq"))
+        self.assertIsNone(self.sent("lane-rcq")["delivered"])  # not delivered: nothing written
+        self.assertEqual(self.deliveries("lane-rcq"), [])
         self.assertIn("notice: Lane lane-rcq needs its coordinator", res.stderr)
         self.assertFalse((self.lanes / "notices.jsonl").exists())  # no terminal: stderr and the log only
         # The wait's log says nobody got the notice, not that it fell back to one.
@@ -363,15 +331,11 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         rpath = self.tmp / "storm-result.md"
         printed_count = 0
         for idx in range(20):
-            sent_time = time.time() - 1.0
-            (self.lanes / "lane-storm.sent").write_text(json.dumps({
-                "v": 2, "time": sent_time, "send": idx + 1, "file": str(rpath),
-                "checkpoints": {"lane": "lane-storm", "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
-            }))
+            self.assigned("lane-storm", rpath, time.time() - 1.0, send_id=f"send-{idx}")
             rpath.write_text(f"iteration {idx}\nRESULT: done\n")
             proc = subprocess.Popen(
                 [sys.executable, str(LANE), "wait", "lane-storm", "--foreground", "--until-file", str(rpath)],
-                env=self.env(LANE_FLUSH_TIMEOUT_S="2"),
+                env=self.env(),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             # Jitter SIGTERM across startup, RexStream spawn, event stream, and delivery window.
@@ -389,13 +353,10 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             if "RESULT: done" in out:
                 printed_count += 1
                 self.assertTrue(
-                    self.wait_until(lambda: bool(self.sent("lane-storm").get("delivered")) and not self.claims_flushes(),
-                                    timeout=10.0),
+                    self.wait_until(lambda: bool(self.sent("lane-storm").get("delivered")), timeout=10.0),
                     f"iteration {idx}: printed RESULT: done but lost delivered entry",
                 )
-                evs = [row for row in self.events("lane-storm") if row.get("pid") == proc.pid]
-                self.assertFalse(any(row["ev"] == "ended" and row.get("reason") == "stopped" for row in evs),
-                                 f"iteration {idx}: ended stopped after delivery: {evs}")
+                self.assertIn(f"send-{idx}", [row.get("send_id") for row in self.deliveries("lane-storm")], idx)
         # Verify 0 orphan `rex events` processes left after the 20-iteration SIGTERM storm.
         def no_rex_events() -> bool:
             return not any("events --all --json" in cmd for cmd in hygiene.carrying(str(self.tmp)).values())

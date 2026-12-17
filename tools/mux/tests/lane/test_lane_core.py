@@ -11,6 +11,7 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import re
 import os
 import signal
 import subprocess
@@ -93,10 +94,49 @@ def watch_marker(lanes: Path, lane: str) -> Path:
     return found[0] if found else meta / "watch-none.pid"
 
 
-def lane_events(directory: Path, lane: str) -> list[dict]:
-    """A lane's event log (<lane>.events) in a state directory."""
-    path = directory / f"{lane}.events"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+def usage_rows(directory: Path, target: str | None = None) -> list[dict]:
+    """The usage log's rows (<state>/lane/events.jsonl, usage.py) in a state directory, a target's only when named."""
+    path = directory / "events.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [row for row in rows if target is None or row.get("target") == target]
+
+
+def assignment(directory: Path, lane: str) -> dict:
+    """A lane's assignment record (<state>/lane/<lane>/.meta/assignment.json), {} without one."""
+    path = directory / lane / ".meta" / "assignment.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def cursor(directory: Path, lane: str, who: str) -> dict:
+    """`who`'s cursor of the lane's current send (<state>/lane/<lane>/.meta/cursor-<who>), {} without one or for an
+    earlier send or send time (an addendum: what delivery.advance starts afresh)."""
+    path = directory / lane / ".meta" / f"cursor-{who}"
+    held = json.loads(path.read_text()) if path.exists() else {}
+    record = assignment(directory, lane)
+    same = held.get("send_id") and (held.get("send_id"), held.get("sent")) == (record.get("send_id"), record.get("sent"))
+    return held if same else {}
+
+
+def assign(directory: Path, lane: str, *, sent: float, result_file: Path | None = None,
+           checkpoints: dict | None = None, submitted: str | None = None, delivered: str | None = None,
+           send_id: str | None = None) -> dict:
+    """Write a lane's assignment record as a send's (assignments.begin, then submitted), keyed to the pane identity its
+    start record names: a server and an instance are added to the start record when it has none, so the lane engine
+    finds the record with no multiplexer call. `sent`: the send's time; `submitted`: what its submission showed."""
+    start_path = directory / f"{lane}.lane"
+    start = json.loads(start_path.read_text())
+    start.setdefault("server", "fake-server")
+    start.setdefault("instance", f"fake-instance-{lane}")
+    start_path.write_text(json.dumps(start))
+    record = {"v": 1, "target": lane, "provider": start.get("backend") or "herdr", "server": start["server"],
+              "pane": start["pane_id"], "instance": start["instance"], "send_id": send_id or f"send-{lane}",
+              "result_path": str(result_file) if result_file else None, "sent": sent, "submitted": submitted,
+              "checkpoints": checkpoints, "announced": None, "delivered": delivered, "failure": None,
+              "updated": time.time()}
+    meta = directory / lane / ".meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    (meta / "assignment.json").write_text(json.dumps(record))
+    return record
 
 
 def identity_calls(agent: str, pane: str = "w1:p1") -> list[str]:
@@ -119,7 +159,9 @@ class LaneTests(unittest.TestCase):
         self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(base / "codex-home"),
                     # No event bus: these tests cover the polling path (test_herdr_events covers events).
-                    "HERDR_SOCKET_PATH": str(base / "no-herdr.sock")}
+                    "HERDR_SOCKET_PATH": str(base / "no-herdr.sock"),
+                    # The caller: a coordinator pane keeps its own cursor (the shared "default" replays, #234 B4).
+                    "HERDR_PANE_ID": "w9:p9"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)
 
@@ -168,16 +210,28 @@ class LaneTests(unittest.TestCase):
         self.assertIn("agent_prompt_stalled", result.stdout)
         self.assertIn("inspect before resending", result.stdout)
 
-    # The send marker: what the submission showed, and the pre-wait for work it lets a later wait skip.
+    # The assignment record: what the submission showed, and the pre-wait for work it lets a later wait skip.
 
-    def sent(self, lane: str) -> dict:
-        return json.loads((self.state / f"lane/{lane}.sent").read_text())
+    def record_path(self, target: str) -> Path | None:
+        """Where the target's assignment record is (a bare agent's under .pane/, a lane's in its directory)."""
+        for path in sorted((self.state / "lane").glob("**/assignment.json")):
+            if json.loads(path.read_text()).get("target") == target:
+                return path
+        return None
+
+    def record(self, target: str) -> dict:
+        path = self.record_path(target)
+        return json.loads(path.read_text()) if path is not None else {}
+
+    def wait_pids(self) -> list[Path]:
+        """Every caller's armed-wait marker in the state directory (assignments.wait_marker)."""
+        return sorted((self.state / "lane").glob("**/wait-*.pid"))
 
     def test_a_confirmed_submission_lets_a_rearmed_wait_skip_the_pre_wait(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
         sent = self.run_tool("send", "lane-c", "x", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        self.assertEqual(self.sent("lane-c")["submitted"], "working")
+        self.assertEqual(self.record("lane-c")["submitted"], "working")
         self.calls.unlink()
         began = time.monotonic()
         # The lane is idle (agent get) and never resumes (a pre-wait for work would time out): a re-armed wait
@@ -207,19 +261,23 @@ class LaneTests(unittest.TestCase):
         resume = "herdr agent wait lane-u --until working --timeout 20000"
         sent = self.run_tool("send", "lane-u", "x", "--no-wait", FAKE_SUBMIT="stalled")
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        self.assertEqual(self.sent("lane-u")["submitted"], "unconfirmed")
+        self.assertEqual(self.record("lane-u")["submitted"], "unconfirmed")
         self.calls.unlink()
         self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "1")
         self.assertEqual(self.lines()[:3], [*identity_calls("lane-u"), resume])  # after its record's key (B4)
-        # A marker written before `submitted`; a submission that stopped on a dialog, and a confirmed one whose
-        # last outcome told was a dialog (the coordinator answered it): the lane resumes first.
-        for change in ({"submitted": None, "last": None}, {"submitted": "blocked", "last": None},
-                       {"submitted": "working", "last": {"event": 9, "kind": "blocked", "via": "wait"}}):
-            with self.subTest(change=change):
-                marker = {**self.sent("lane-u"), **change}
-                for key in [key for key, value in change.items() if value is None]:
-                    marker.pop(key)
-                (self.state / "lane/lane-u.sent").write_text(json.dumps(marker))
+        # A record with no `submitted`; a submission that stopped on a dialog, and a confirmed one whose last outcome
+        # given to this caller (its cursor) was a dialog (the coordinator answered it): the lane resumes first.
+        path = self.record_path("lane-u")
+        assert path is not None
+        for submitted, last in ((None, None), ("blocked", None), ("working", "blocked")):
+            with self.subTest(submitted=submitted, last=last):
+                record = {**json.loads(path.read_text()), "submitted": submitted}
+                path.write_text(json.dumps(record))
+                cursor = path.with_name("cursor-w9:p9")
+                cursor.unlink(missing_ok=True)
+                if last:
+                    cursor.write_text(json.dumps({"caller": "w9:p9", "send_id": record["send_id"],
+                                                  "sent": record["sent"], "kind": last}))
                 self.calls.unlink()
                 self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "1")
                 self.assertEqual(self.lines()[:3], [*identity_calls("lane-u"), resume])
@@ -228,7 +286,7 @@ class LaneTests(unittest.TestCase):
         result_file = Path(self.tmp.name) / "result.md"
         sent = self.run_tool("send", "lane-n", "x", "--no-wait", "--until-file", str(result_file))
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        self.assertEqual(self.sent("lane-n")["submitted"], "working")
+        self.assertEqual(self.record("lane-n")["submitted"], "working")
         # The wait skips the pre-wait and finds the lane idle at each look (FAKE_STATUS) before its result:
         # idle is no end (no settle, no quiet: the grace is minutes), only the result written on the second
         # poll ends it.
@@ -243,31 +301,30 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(len(polls), 2, self.lines())  # it was idle through the first poll and did not end there
         self.assertNotIn("herdr agent wait lane-n --until working --timeout 20000", self.lines())
 
-    def events(self, lane: str) -> list[dict]:
-        path = self.state / f"lane/{lane}.events"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-
-    def test_a_send_is_a_new_delivery_record_with_its_event(self) -> None:
+    def test_a_send_writes_its_assignment_record_and_a_usage_row(self) -> None:
+        """Re-pinned from the delivery record (`.sent`) and event log (#234 B5): a send keeps its assignment record
+        (the result path, the file's content then, what the submission showed) and one usage-log row (no body); a send
+        that never went in is a `failed` row and leaves the record's send as it was."""
         result_file = Path(self.tmp.name) / "result.md"
         result_file.write_text("old\nRESULT: done\n")
         sent = self.run_tool("send", "lane-s", "the prompt text", "--no-wait", "--until-file", str(result_file),
                              HERDR_PANE_ID="w1:p7")
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        record = json.loads((self.state / "lane/lane-s.sent").read_text())
-        # The keys an older reader (laneguard, the lane's machine) judges by keep their meaning; `submitted`
-        # (what the submission showed) is added after the prompt went in.
-        self.assertEqual(set(record), {"time", "file", "sha256", "checkpoints", "v", "send", "by", "submitted"})
-        self.assertEqual(record["submitted"], "working")
-        self.assertEqual((record["file"], record["v"], record["send"], record["by"]), (str(result_file), 2, 1, "w1:p7"))
-        [event] = self.events("lane-s")
-        self.assertEqual((event["ev"], event["seq"], event["by"], event["file"], event["sha256"], event["stale"],
-                          event["no_wait"]), ("send", 1, "w1:p7", str(result_file), record["sha256"], True, True))
-        self.assertNotIn("the prompt text", (self.state / "lane/lane-s.events").read_text())
+        self.assertIn("already ends with 'RESULT: done' from before this send", sent.stdout)
+        record = self.record("lane-s")
+        self.assertEqual((record["submitted"], record["result_path"]), ("working", str(result_file)))
+        self.assertEqual(record["prior_result"], {"file": str(result_file),
+                                                  "sha256": hashlib.sha256(result_file.read_bytes()).hexdigest()})
+        self.assertFalse((self.state / "lane/lane-s.sent").exists())
+        self.assertFalse((self.state / "lane/lane-s.events").exists())
+        [row] = usage_rows(self.state / "lane", "lane-s")
+        self.assertEqual((row["ev"], row["send_id"], row["caller"], row["outcome"], row["armed"]),
+                         ("send", record["send_id"], "w1:p7", "working", False))
+        self.assertNotIn("the prompt text", (self.state / "lane/events.jsonl").read_text())
         failed = self.run_tool("send", "lane-s", "x", "--no-wait", FAKE_SUBMIT="blocked", HERDR_PANE_ID="w1:p7")
         self.assertEqual(failed.returncode, 1)
-        self.assertEqual([(row["ev"], row.get("send")) for row in self.events("lane-s")][1:],
-                         [("send", None), ("send-failed", 2)])
-        self.assertIn("dialog", self.events("lane-s")[-1]["failure"])
+        self.assertEqual(usage_rows(self.state / "lane", "lane-s")[-1]["outcome"], "failed")
+        self.assertEqual(self.record("lane-s")["send_id"], record["send_id"])  # not sent: the prior send kept
 
     def test_a_lane_on_a_dialog_gets_nothing_and_no_wait(self) -> None:
         result = self.run_tool("send", "lane-d", "x", "--foreground", FAKE_SUBMIT="blocked")
@@ -297,7 +354,6 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(self.lines()[:2], identity_calls("lane-g"))  # a bare agent's record key, first (B4)
         self.assertEqual(len(self.lines()), 4)
         self.assertIn("its pane exited or was closed", self.lines()[-1])
-        self.assertEqual(lane_events(self.state / "lane", "lane-g")[-1]["ev"], "gone")
 
     def test_a_settled_wait_on_a_harness_error_is_failed(self) -> None:
         # As Rex's wait_state reports Pi's error: a lane idle on a harness error marker settled on that error.
@@ -312,7 +368,6 @@ class LaneTests(unittest.TestCase):
         out = self.run_tool("wait", "lane-e", "--foreground", FAKE_WAIT="idle")
         self.assertIn("settled on a harness error: '■ stream error: unexpected status 401 Unauthorized'", out.stdout)
         self.assertIn("herdr agent read lane-e --source recent-unwrapped", self.lines())
-        self.assertEqual(lane_events(self.state / "lane", "lane-e")[-1]["ev"], "failed")
 
     def test_until_file_ignores_idle_and_ends_at_the_final_result_line(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
@@ -339,13 +394,15 @@ class LaneTests(unittest.TestCase):
 
     def test_a_complete_result_file_only_waits_for_the_turn_to_end(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
+        sent = self.run_tool("send", "lane-z", "go", "--no-wait", "--until-file", str(result_file))
+        self.assertEqual(sent.returncode, 0, sent.stderr)
         result_file.write_text("RESULT: done\n")
+        self.calls.unlink()
         result = self.run_tool("wait", "lane-z", "--foreground", "--until-file", str(result_file))
         self.assertIn("ends with 'RESULT: done'. The lane is done.", result.stdout)
-        # Marked as delivered, so laneguard never calls it unread after this wait is gone.
-        import hashlib
-        self.assertEqual((self.state / "lane/lane-z.seen").read_text(),
-                         hashlib.sha256(result_file.read_bytes()).hexdigest())
+        # Marked as delivered (the assignment record's `delivered`, #234 B5: was `.seen`), so laneguard never calls
+        # it unread after this wait is gone.
+        self.assertEqual(self.record("lane-z")["delivered"], hashlib.sha256(result_file.read_bytes()).hexdigest())
         self.assertEqual(self.lines(), [*identity_calls("lane-z"), "herdr agent wait lane-z --until idle --until done "
                                         "--until blocked --until unknown --timeout 300000"])
 
@@ -365,8 +422,7 @@ class LaneTests(unittest.TestCase):
                                "--until-file", str(result_file),
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("the 0.05-minute wait timed out", result.stdout)
-        marker = json.loads((self.state / "lane/lane-t.sent").read_text())
-        self.assertEqual(marker["file"], str(result_file))
+        self.assertEqual(self.record("lane-t")["prior_result"]["file"], str(result_file))
 
     def test_until_file_ends_at_blocked_a_failure_or_the_timeout(self) -> None:
         missing = str(Path(self.tmp.name) / "missing.md")
@@ -375,7 +431,6 @@ class LaneTests(unittest.TestCase):
         self.assertIn("goes to the user with your question tool", blocked.stdout)
         gone = self.run_tool("wait", "lane-v", "--foreground", "--until-file", missing, FAKE_BLOCKED="missing")
         self.assertIn(f"its pane exited or was closed before {missing} ended with a RESULT: line", gone.stdout)
-        self.assertEqual(lane_events(self.state / "lane", "lane-v")[-1]["ev"], "gone")
         late = self.run_tool("wait", "lane-w", "--foreground", "--timeout-min", "0.02", "--until-file", missing)
         self.assertIn("the 0.02-minute wait timed out", late.stdout)
         self.assertIn(f"re-arm with lane wait lane-w --until-file {missing}", late.stdout)
@@ -402,37 +457,35 @@ class LaneTests(unittest.TestCase):
         first = self.run_tool("wait", "lane-i", "--thread", "t", FAKE_HOLD=str(release))
         try:
             self.assertEqual(first.returncode, 0, first.stderr)
-            pid_file = self.state / "lane/lane-i.pid"
-            self.wait_for(pid_file.exists)
+            self.wait_for(lambda: bool(self.wait_pids()))
+            [pid_file] = self.wait_pids()
             old = json.loads(pid_file.read_text())["pid"]
             second = self.run_tool("wait", "lane-i", "--thread", "t")
             self.assertEqual(second.returncode, 0, second.stderr)
             self.wait_for(lambda: any(line.startswith("codex queue") for line in self.lines()))
-            self.wait_for(lambda: any(row.get("ev") == "ended" and row.get("pid") == old
-                                      for row in self.events("lane-i")))
+            self.wait_for(lambda: "stopped by SIGTERM" in self.log("lane-i"))
         finally:
             release.touch()
-        # Both waits are detached: each writes its ledger and log after the events above, so tearDown removes
+        # Both waits are detached: each writes its record and log after the events above, so tearDown removes
         # the state directory only once both are gone.
-        waits = {row["pid"] for row in self.events("lane-i") if row["ev"] == "armed"}
+        waits = {int(pid) for pid in re.findall(r"armed lane=lane-i .*?pid=(\d+)", self.log("lane-i"))}
+        self.assertEqual(len(waits), 2, self.log("lane-i"))
         self.wait_for(lambda: not any(pid_alive(pid) for pid in waits))
         self.assertFalse([pid for pid in waits if pid_alive(pid)], "both waits exit")
         queues = [line for line in self.lines() if line.startswith("codex queue")]
         self.assertEqual(len(queues), 1, self.lines())
         self.assertIn(f"replaced the earlier wait pid={old}", self.log("lane-i"))
-        ended = [row for row in self.events("lane-i") if row["ev"] == "ended"]
-        self.assertEqual([(row.get("reason"), row.get("pid"), row.get("replaced_by")) for row in ended],
-                         [("replaced", old, "lane wait")])
+        self.assertIn("replaced by a newer `lane wait`", self.log("lane-i"))
 
     def test_a_herdr_call_stopped_before_its_wait_is_the_wait_stopped_not_a_failure(self) -> None:
         """A replacement writes the wait's marker before any signal: a herdr call that died of SIGTERM while that
         marker names its wait was stopped with it, never reported as the wait failing (exit -15)."""
-        result = self.run_tool("wait", "lane-replaced", "--foreground", FAKE_STOP="replaced")
+        # No pane identity (FAKE_SHELL_PID ""): the wait keeps the flat <lane>.pid the fake's marker sits beside.
+        result = self.run_tool("wait", "lane-replaced", "--foreground", FAKE_STOP="replaced", FAKE_SHELL_PID="")
         self.assertEqual(result.returncode, 5, result.stdout + result.stderr)  # REPLACED_EXIT
         self.assertIn("replaced by a newer `lane wait`", result.stdout)
         self.assertNotIn("the wait failed", result.stdout + self.log("lane-replaced"))
-        self.assertEqual([(row["ev"], row.get("reason"), row.get("signal")) for row in self.events("lane-replaced")],
-                         [("armed", None, None), ("ended", "replaced", "SIGTERM")])
+        self.assertIn("stopped by SIGTERM", self.log("lane-replaced"))
         self.assertFalse((self.state / "lane/lane-replaced.pid").exists())
 
     def test_an_agent_get_stopped_by_a_replacement_is_the_wait_stopped(self) -> None:
@@ -448,10 +501,11 @@ class LaneTests(unittest.TestCase):
                          f'exec "{real}" "$@"\n')
         herdr.chmod(0o755)
         missing = str(Path(self.tmp.name) / "missing.md")
-        result = self.run_tool("wait", "lane-g", "--foreground", "--until-file", missing, FAKE_GET_STOP="1")
+        result = self.run_tool("wait", "lane-g", "--foreground", "--until-file", missing, FAKE_GET_STOP="1",
+                               FAKE_SHELL_PID="")  # no pane identity: the flat marker the fake writes
         self.assertEqual(result.returncode, 5, result.stdout + result.stderr)  # REPLACED_EXIT
         self.assertIn("replaced by a newer `lane wait`", result.stdout)
-        self.assertEqual(self.events("lane-g")[-1].get("reason"), "replaced")
+        self.assertIn("stopped by SIGTERM", self.log("lane-g"))
         # Every herdr call runs with no stdin: over SSH a remote op's stdin is its coordinator's session.
         probe = Path(self.tmp.name) / "stdin-probe"
         subprocess.run([sys.executable, str(TOOL), "wait", "lane-p", "--foreground", "--timeout-min", "0.01",
@@ -466,12 +520,10 @@ class LaneTests(unittest.TestCase):
         for mode in ("alone", "other"):
             with self.subTest(mode=mode):
                 lane = f"lane-{mode}"
-                result = self.run_tool("wait", lane, "--foreground", FAKE_STOP=mode)
+                result = self.run_tool("wait", lane, "--foreground", FAKE_STOP=mode, FAKE_SHELL_PID="")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"Herdr lane {lane}: the wait failed (exit -15)", result.stdout)
                 self.assertNotIn("stopped", result.stdout + self.log(lane))
-                self.assertEqual([(row["ev"], row.get("reason"), row.get("detail")) for row in self.events(lane)],
-                                 [("armed", None, None), ("ended", "error", "exit -15")])
 
     def test_a_second_stop_signal_during_the_stop_is_the_same_stop(self) -> None:
         """The replacement's own SIGTERM reaching the wait while it already stops (its herdr call died first)
@@ -479,14 +531,15 @@ class LaneTests(unittest.TestCase):
         import fcntl
         release = Path(self.tmp.name) / "release"
         wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "lane-n", "--foreground"],
-                                env={**self.env, "FAKE_HOLD": str(release), "FAKE_STOP": "replaced"},
+                                env={**self.env, "FAKE_HOLD": str(release), "FAKE_STOP": "replaced",
+                                     "FAKE_SHELL_PID": ""},  # no pane identity: the flat marker the fake writes
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(wait.kill)
         self.wait_for(lambda: any(line.endswith("--timeout 3600000") for line in self.lines()))  # holding
-        self.assertEqual([row["ev"] for row in self.events("lane-n")], ["armed"])
+        self.assertTrue((self.state / "lane/lane-n.pid").exists())  # armed
         lock = os.open(self.state / "lane", os.O_RDONLY)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # the stop's ledger flush waits here, after its log line
+            fcntl.flock(lock, fcntl.LOCK_EX)  # held while the stop runs, after its log line
             release.touch()  # the herdr call dies of SIGTERM: the wait stops, as replaced
             self.wait_for(lambda: "replaced by a newer" in self.log("lane-n"))
             with contextlib.suppress(ProcessLookupError):
@@ -497,9 +550,7 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(wait.returncode, 5, out + err)  # REPLACED_EXIT
         self.assertIn("replaced by a newer `lane wait`", out)
         self.assertNotIn("this wait was stopped", self.log("lane-n"))
-        self.wait_for(lambda: len(self.events("lane-n")) > 1)  # a flush past its bound is a detached flusher's
-        self.assertEqual([(row["ev"], row.get("reason")) for row in self.events("lane-n")],
-                         [("armed", None), ("ended", "replaced")])
+        self.assertEqual(self.log("lane-n").count("stopped by"), 1)  # one stop, run once
 
     def test_a_stopped_foreground_wait_says_so_and_ends_its_herdr_call(self) -> None:
         child = subprocess.Popen([sys.executable, str(TOOL), "wait", "lane-k", "--foreground"],
@@ -514,9 +565,7 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(sleeping.strip(), "")
         # Logged, and its pid file gone: nobody counts it as armed (Claude Code's TaskStop sends SIGTERM).
         self.assertIn("stopped by SIGTERM: Herdr lane lane-k: this wait was stopped", self.log("lane-k"))
-        self.assertFalse((self.state / "lane/lane-k.pid").exists())
-        self.assertEqual([(row["ev"], row.get("reason"), row.get("signal")) for row in self.events("lane-k")],
-                         [("armed", None, None), ("ended", "stopped", "SIGTERM")])
+        self.assertEqual(self.wait_pids(), [])
 
     def test_a_stale_pid_file_is_no_armed_wait_and_is_removed(self) -> None:
         sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "lane", "wait", "lane-p2"])
@@ -524,7 +573,8 @@ class LaneTests(unittest.TestCase):
             pid_file = self.state / "lane/lane-p.pid"
             pid_file.parent.mkdir(parents=True, exist_ok=True)
             pid_file.write_text(json.dumps({"pid": sleeper.pid, "until_file": None}))  # a reused pid: another lane's
-            result = self.run_tool("wait", "lane-p", "--foreground", "--timeout-min", "0.02")
+            # No pane identity (FAKE_SHELL_PID ""): the wait's marker is that flat <lane>.pid.
+            result = self.run_tool("wait", "lane-p", "--foreground", "--timeout-min", "0.02", FAKE_SHELL_PID="")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIsNone(sleeper.poll(), "a wait on another lane must never be stopped")
             self.assertNotIn("replaced the earlier wait", self.log("lane-p"))
@@ -588,12 +638,10 @@ class LaneTests(unittest.TestCase):
     def test_failed_wake_falls_back_to_a_herdr_notification(self) -> None:
         self.run_tool("wait", "lane-c", "--thread", "t", "--no-detach", FAKE_CODEX_EXIT="1")
         self.assertTrue(self.lines()[-1].startswith("herdr notification show Lane lane-c needs its coordinator"))
-        # The coordinator never had it: logged as not delivered, the record tells nothing (still owed).
-        self.assertEqual([(row["ev"], row.get("reason"), row.get("kind")) for row in self.events("lane-c")],
-                         [("armed", None, None), ("ended", "not_delivered", "settled")])
-        self.assertNotIn("last", json.loads((self.state / "lane/lane-c.sent").read_text()))
+        # The coordinator never had it: the next wait tells it again.
         self.run_tool("wait", "lane-c", "--thread", "t", "--no-detach")
-        self.assertEqual(self.events("lane-c")[-1]["ev"], "settled")
+        self.assertTrue(self.lines()[-1].startswith("codex queue --thread t --message Herdr lane lane-c settled"),
+                        self.lines()[-1])
 
     def test_without_thread_or_foreground_points_to_the_wakers(self) -> None:
         result = self.run_tool("wait", "lane-d")
@@ -610,15 +658,15 @@ class LaneTests(unittest.TestCase):
             result = self.run_tool("send", "lane-e", "go", "--thread", "t", FAKE_HOLD=str(release))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("armed: lane send lane-e", result.stdout)
-            self.wait_for(lambda: any(row["ev"] == "armed" for row in self.events("lane-e")))
-            waits = {row["pid"] for row in self.events("lane-e") if row["ev"] == "armed"}
+            self.wait_for(lambda: bool(self.wait_pids()))
+            waits = {json.loads(path.read_text())["pid"] for path in self.wait_pids()}
             self.assertTrue(waits and all(pid_alive(pid) for pid in waits), "the detached wait still holds")
             self.assertFalse(any(line.startswith("codex") for line in self.lines()))
         finally:
             release.touch()
         self.wait_for(lambda: any(line.startswith("codex queue") for line in self.lines()))
         self.assertTrue(any(line.startswith("codex queue --thread t") for line in self.lines()), self.lines())
-        # After waking Codex the detached wait still writes its log, ledger and send record: tearDown removes
+        # After waking Codex the detached wait still writes its log, record and cursor: tearDown removes
         # the state directory only once it is gone (else "Directory not empty", or a state directory
         # recreated after it).
         self.wait_for(lambda: not any(pid_alive(pid) for pid in waits))
@@ -634,14 +682,6 @@ class LaneTests(unittest.TestCase):
     def armed(self, lane: str) -> bool:
         path = self.state / f"lane/{lane}.log"
         return path.exists() and "armed" in path.read_text()
-
-    def checkpoint_baseline(self, lane: str, pattern: str) -> bool:
-        """The lane's send marker keeps a checkpoint baseline counted for this pattern (a wait saved it)."""
-        try:
-            marker = json.loads((self.state / f"lane/{lane}.sent").read_text())
-        except (OSError, ValueError):
-            return False
-        return (marker.get("checkpoints") or {}).get("pattern") == pattern
 
     def background(self, *args: str, **env: str) -> subprocess.Popen[str]:
         return subprocess.Popen([sys.executable, str(TOOL), *args], env={**self.env, **env},
@@ -676,22 +716,21 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ends with 'RESULT: done'", done.stdout)
         self.assertIn("Checkpoints since the send: fourth.", done.stdout)
-        record = json.loads((self.state / "lane/lane-k.sent").read_text())
-        self.assertEqual(record["checkpoints"]["log"], 5)
-        # Each outcome told once, by the wait that told it; the record keeps the result told for this send.
-        rows = self.events("lane-k")
-        told = [row for row in rows if row["ev"] in ("checkpoint", "result")]
-        self.assertEqual([(row["ev"], row["via"], row.get("texts")) for row in told],
-                         [("checkpoint", "wait", ["night lanes may be released"]),
-                          ("checkpoint", "wait", ["second decision", "third decision"]),
-                          ("result", "wait", ["fourth"])])
-        self.assertTrue(all(isinstance(row["pid"], int) and row["send"] == 1 for row in told))
-        self.assertIn(("ended", "timeout"), [(row["ev"], row.get("reason")) for row in rows])
-        self.assertEqual(len([row for row in rows if row["ev"] == "armed"]), 4)
-        self.assertEqual((record["delivered"]["line"], record["delivered"]["sha256"], record["delivered"]["event"]),
-                         ("RESULT: done", told[-1]["sha256"], told[-1]["seq"]))
-        self.assertEqual(record["delivered"]["sha256"], hashlib.sha256(b"RESULT: done\n").hexdigest())
-        self.assertEqual(record["last"]["kind"], "result")
+        # Re-pinned from the delivery record and event log (#234 B5): this caller's cursor consumed every checkpoint
+        # and holds the result; each outcome was delivered once (the usage log's rows), the result's digest in the
+        # record's `delivered`.
+        path = self.record_path("lane-k")
+        assert path is not None
+        record, cursor = json.loads(path.read_text()), json.loads(path.with_name("cursor-w9:p9").read_text())
+        self.assertEqual(cursor["checkpoints"]["log"], 5)
+        self.assertEqual((cursor["kind"], cursor["result"], cursor["line"]),
+                         ("result", hashlib.sha256(b"RESULT: done\n").hexdigest(), "RESULT: done"))
+        self.assertEqual(record["delivered"], hashlib.sha256(b"RESULT: done\n").hexdigest())
+        told = [row for row in usage_rows(self.state / "lane") if row["ev"] == "deliver"]
+        self.assertEqual([(row["outcome"], row["caller"], row["send_id"]) for row in told],
+                         [("checkpoint", "w9:p9", record["send_id"]), ("checkpoint", "w9:p9", record["send_id"]),
+                          ("result", "w9:p9", record["send_id"])])
+        self.assertEqual(len([row for row in usage_rows(self.state / "lane") if row["ev"] == "arm"]), 4)
 
     def test_a_checkpoint_wakes_codex_with_the_outcome(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"

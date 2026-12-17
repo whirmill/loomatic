@@ -31,7 +31,7 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import ledger
+from .assignments import META, WAIT_PREFIX, WATCH_PREFIX
 from .config import LANE_NAME
 from .state import read_json, records_locked, state_dir, state_path
 
@@ -293,9 +293,25 @@ class HoldsCache:
     files: dict[str, tuple[StatKey, list[tuple[str, str]]]] = field(default_factory=dict)
 
 
+def meta_waits(directory: Path, found: Holds) -> None:
+    """The waits and watches armed on a lane per caller (assignments.wait_marker, watch_marker: <lane>/.meta/
+    wait-<caller>.pid, watch-<caller>.pid) whose process lives: each holds its lane directory."""
+    with contextlib.suppress(OSError):
+        markers = sorted([*directory.glob(f"*/{META}/{WAIT_PREFIX}*.pid"),
+                          *directory.glob(f"*/{META}/{WATCH_PREFIX}*.pid")])
+        for path in markers:
+            name = path.parent.parent.name
+            if name.startswith(".") or not path.is_file():
+                continue
+            data = read_json(path)
+            if isinstance(data, dict) and alive(data.get("pid")):
+                found.waited.setdefault(name, str(path.relative_to(directory)))
+
+
 def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None) -> Holds:
     """Read flat files only (no records lock; also called under records_locked in remove_all).
-    Records (.lane, .forward) of every lane, delivery records (.sent) and pid files of live waits;
+    Records (.lane, .forward) of every lane, legacy send markers (.sent) and pid files of live waits (flat, and each
+    caller's in a lane's metadata directory);
     an unreadable file names nothing. Indexes cross-lane references only (never self-references)."""
     found = Holds()
     directory = state_dir()
@@ -315,6 +331,7 @@ def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None)
                 if suffix in PID_SUFFIXES or suffix in REF_SUFFIXES:
                     entries.append((filename, name, suffix, item))
     entries.sort(key=lambda row: row[0])
+    meta_waits(directory, found)
     for filename, name, suffix, item in entries:
         try:
             meta = item.stat(follow_symlinks=True)
@@ -352,14 +369,27 @@ def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None)
     return found
 
 
+def legacy_starts(name: str) -> list[dict]:
+    """The `start` rows of the lane's per-lane event log here (<lane>.events), which lanes wrote before the usage log
+    replaced it (stage 13 B5): read, never written."""
+    rows = []
+    with contextlib.suppress(OSError):
+        for line in state_path(name, ".events").read_text(encoding="utf-8", errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                if isinstance(row := json.loads(line), dict) and row.get("ev") == "start":
+                    rows.append(row)
+    return rows
+
+
 def reused(name: str, proof: dict) -> str:
-    """Why the name was used again since its release, from its event log here ("" when it was not)."""
-    starts = [row for row in ledger.events(name) if row.get("ev") == "start"]
+    """Why the name was used again since its release, from its legacy event log here ("" when it was not; a later
+    start keeps a start record, and a later close writes new release evidence)."""
+    starts = legacy_starts(name)
     if not starts:
         return ""
     last = starts[-1]
     generation, when = last.get("generation"), last.get("t")
-    # The generation decides when the start names one: its event time is rounded (ledger) and the clock may
+    # The generation decides when the start names one: its event time is rounded and the clock may
     # step. Only a start without a generation falls back to its time.
     if isinstance(generation, str) and generation:
         later = generation != proof["generation"]

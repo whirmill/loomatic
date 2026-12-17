@@ -19,6 +19,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_rex import CALLER, ROOT, SESSION  # noqa: E402
+from test_lane_core import assign  # noqa: E402
 
 
 def rex_line(block: str, name: str, payload: dict) -> str:
@@ -426,9 +427,9 @@ class FewerCallsWatchRexTest(unittest.TestCase):
             if str(lib) not in sys.path:
                 sys.path.insert(0, str(lib))
         sys.dont_write_bytecode = True
-        from mux_lane import backend, backend_rex, ctx, engine, events, following, ledger, results, state, watching
+        from mux_lane import backend, backend_rex, ctx, engine, events, following, results, state, watching
         self.m = mock.Mock(backend=backend, rex=backend_rex, ctx=ctx, engine=engine, events=events,
-                           following=following, ledger=ledger, results=results, state=state, watching=watching)
+                           following=following, results=results, state=state, watching=watching)
         self.tmp = hygiene.mkdtemp("lane rex ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.state_dir = self.tmp / "state" / "lane"
@@ -444,7 +445,7 @@ class FewerCallsWatchRexTest(unittest.TestCase):
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.tmp / "state"), "LANE_REX": "/usr/bin/true"}),
             mock.patch.object(ctx, "LAUNCHER_BACKEND", "rex"), mock.patch.object(ctx, "TOOL", "lane"),
             mock.patch.object(ctx, "BACKEND", None),
-            mock.patch.object(ctx, "TOLD", None), mock.patch.object(ctx, "SEEN", []),
+            mock.patch.object(ctx, "DELIVERY", []),
             mock.patch.object(backend_rex, "rex_json", side_effect=self.answer),
             mock.patch.object(backend_rex, "rex_run", side_effect=self.run_rex),
             mock.patch.object(backend_rex.RexBackend, "events", autospec=True, side_effect=self.subscribe),
@@ -539,9 +540,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         result.write_text("Working on it.\n")  # no RESULT: line yet
 
     def send(self, lane: str, when: float) -> None:
-        """A send marker as `send` writes it (a new send: a new tracker)."""
-        result = self.tmp / f"result-{lane}.md"
-        self.m.state.write_json(self.state_dir / f"{lane}.sent", {"time": when, "file": str(result), "sha256": None})
+        """An assignment record as `send` writes it (a new send: a new tracker; #234 B5, was the send marker)."""
+        assign(self.state_dir, lane, sent=when, result_file=self.tmp / f"result-{lane}.md", send_id=f"send-{when:g}")
 
     def report(self, lane: str, state: str):
         """An action: the lane's harness reports `state` (a root report)."""
@@ -574,9 +574,9 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         self.assertEqual(len(self.opened), 1)
         first, last = marks["first"], marks["last"]
         during = {kind: last.get(kind, 0) - first.get(kind, 0) for kind in set(first) | set(last)}
-        # 84 working -> working reports over 28 s: no `.sent` or `.lane` read at all, each result file and
-        # checkpoint log only at the checkpoint backstop (CHECKPOINT_BACKSTOP_S, 15 s), no rex call either.
-        self.assertEqual(during.get(".sent", 0), 0, during)
+        # 84 working -> working reports over 28 s: no assignment record (.json) or `.lane` read at all, each result
+        # file and checkpoint log only at the checkpoint backstop (CHECKPOINT_BACKSTOP_S, 15 s), no rex call either.
+        self.assertEqual(during.get(".json", 0), 0, during)
         self.assertEqual(during.get(".lane", 0), 0, during)
         backstops = math.ceil(28 / self.m.following.CHECKPOINT_BACKSTOP_S)
         self.assertLessEqual(during.get("result", 0), len(self.LANES) * backstops, during)
@@ -592,17 +592,16 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         for second in range(1, 30):
             self.script.at(self.start_at + second, self.report("lane-b", "working"))
         self.script.at(self.start_at + 3.5, lambda: result.write_text("Done.\nRESULT: done\n") and None)
-        self.m.ledger.stage()
         stack, spies = self.counting_reads()
         with stack:
             for spy in spies:
                 stack.enter_context(spy)
             _, (message, _) = self.watch(self.LANES, 0.5)
         self.assertIn("ends with 'RESULT: done'", message)
-        self.assertLess(self.clock.now - self.start_at, 4 + self.m.following.COALESCE_S + 0.01,
+        self.assertLess(self.clock.now - self.start_at, 4 + 0.01,
                         "at the working report after the write (4 s), not at the 15 s backstop")
         # The working -> working reports before the write read nothing: the result files are read at the start,
-        # by lane-b's judge once its stat changed (with its digest), by the coalescing re-read and the message.
+        # by lane-b's judge once its stat changed (with its digest), by the others' re-read and the message.
         self.assertLessEqual(self.reads.get("result", 0), 8, self.reads)  # measured: 8
 
     def test_a_watch_across_three_sends_keeps_one_stream(self) -> None:
@@ -695,15 +694,15 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         self.assertIn("Summary (2 events):\n", message)
         for lane in ("lane-a", "lane-b"):
             self.assertIn(f"result-{lane}.md ends with 'RESULT: done'", message)
-        self.assertLessEqual(self.clock.now - self.start_at, by + 1e-6, "within the coalescing second")
+        self.assertLessEqual(self.clock.now - self.start_at, by + 1e-6, "at the wake, waiting for nothing more")
 
     def test_a_polled_watch_reports_two_lanes_that_finish_in_the_same_second(self) -> None:
-        """Without an event stream a poll can fall between two lanes' results of the same second
-        (lane-a at 4.9 s, lane-b at 5.4 s, the poll at 5 s); it waits COALESCE_S for the others as a wake on
-        the stream does, and one watch reports both."""
+        """Without an event stream the poll that finds lane-a's result (4.9 s, the poll at 5 s) judges the other
+        lanes once more: lane-b's (4.95 s) is in the same watch, at once; nothing more is waited for (#234 B5: a wake
+        no longer waits a coalescing second for later news)."""
         timetable = Script(self.clock)  # no stream: self.script stays None, so subscribe refuses (polled)
         timetable.at(self.start_at + 4.9, self.finishes("lane-a"))
-        timetable.at(self.start_at + 5.4, self.finishes("lane-b"))
+        timetable.at(self.start_at + 4.95, self.finishes("lane-b"))
 
         def sleep(seconds: float) -> None:
             self.run_due(seconds, timetable)
@@ -711,38 +710,11 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         def waits(_waker, timeout: float) -> bool:  # the polled watch's pause, on the fake clock
             sleep(timeout)
             return False
-        self.m.ledger.stage()
         with mock.patch.object(self.clock, "sleep", side_effect=sleep), \
                 mock.patch.object(self.m.events.Waker, "wait", autospec=True, side_effect=waits):
             _, (message, _) = self.watch(["lane-a", "lane-b"], 0.5)
         self.assertEqual(self.opened, [], "polled")
-        self.assert_both_in_one_watch(message, 5 + self.m.following.COALESCE_S)
-
-    def test_a_wake_within_the_coalescing_second_does_not_cut_it_short(self) -> None:
-        """A next() woken early within the second a wake on lane-a waits for the others (a
-        machine's news) waits on: lane-b's result 0.6 s later is in the same watch."""
-        self.script = Script(self.clock)
-        self.script.at(self.start_at + 2, self.finishes("lane-a"))
-        self.script.at(self.start_at + 2.3, lambda: None)  # woken: next() returns no event
-        self.script.at(self.start_at + 2.6, self.finishes("lane-b"))
-        self.m.ledger.stage()
-        _, (message, _) = self.watch(["lane-a", "lane-b"], 0.5)
-        self.assert_both_in_one_watch(message, 2 + self.m.following.COALESCE_S)
-
-    def test_a_stream_that_ends_within_the_coalescing_second_sleeps_the_rest(self) -> None:
-        """The stream ending within that second does not end it: the rest is slept, then lane-b,
-        whose result came 0.6 s after lane-a's, is read again and reported with it."""
-        self.script = Script(self.clock)
-        self.script.at(self.start_at + 2, self.finishes("lane-a"))
-
-        def ends():
-            raise self.m.events.EventsUnavailable("rex events ended (the server went away?)")
-        self.script.at(self.start_at + 2.3, ends)
-        self.script.at(self.start_at + 2.6, self.finishes("lane-b"))
-        self.m.ledger.stage()
-        with mock.patch.object(self.clock, "sleep", side_effect=self.run_due):
-            _, (message, _) = self.watch(["lane-a", "lane-b"], 0.5)
-        self.assert_both_in_one_watch(message, 2 + self.m.following.COALESCE_S)
+        self.assert_both_in_one_watch(message, 5)
 
     def test_a_watch_across_three_sends_keeps_one_live_rex_stream_woken_by_its_lines(self) -> None:
         """The held-stream reuse on a real RexStream (its reader's pipe, follow, wake_on and next on the watch's
@@ -778,7 +750,6 @@ class FewerCallsWatchRexTest(unittest.TestCase):
             (self.tmp / "result-lane-a.md").write_text("Done.\nRESULT: done\n")
             self.states[block] = "idle"
             push("idle", 20)
-        self.m.ledger.stage()
         self.script = stream
         worker = threading.Thread(target=lane_works, daemon=True)
         began = time.monotonic()

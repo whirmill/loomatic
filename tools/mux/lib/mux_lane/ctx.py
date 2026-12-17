@@ -44,27 +44,18 @@ def _names_this_process(marker: Path) -> bool:
 # `.meta/wait-<caller>.replaced`, `.meta/watch-<caller>.replaced`), set where its stop
 # handler is installed: stopped_with reads them.
 REPLACED_MARKERS: list[Path] = []
-# this watch's batch window (--coalesce-s, LANE_WATCH_COALESCE_S); None: 30 s over 2+ lanes, else 1 s
-WATCH_COALESCE_S: float | None = None
-WATCH_REARM = ""  # this watch's options repeated in its re-arm command (an explicit --coalesce-s)
 CHECKPOINTED = False  # this wait ended on a non-settling event (exit 4): a checkpoint or a job notice
 NOTICE = False  # ...the job notice (the Codex wake's title)
 # The once-per-send outcomes reported after the last wait (engine.ONCE), for its send marker;
 # None when unknown (a plain `herdr agent wait`, an answer that is an error).
 REPORTED: list[str] | None = None
-# What this wait or watch told the coordinator, staged until it has the outcome (ledger.stage/flush);
-# None: events are written at once.
-TOLD: list[tuple] | None = None
 # The outcomes this wait or watch gives its caller, written to the assignment record and the caller's cursor once it
 # has them (delivery.stage, delivery.commit).
 DELIVERY: list = []
 CALLER = "default"  # who reads this watch's outcomes (assignments.caller): the cursors it judges by and advances
-# Pending result-seen marks staged while building an outcome, executed in exact delivery order:
-# local: print -> mark_seen() (lock-free) -> ledger.flush(True);
-SEEN: list[tuple[str, Path, dict | None]] = []
-# True from just before printing/waking an outcome until after its flush (or detached flusher handoff)
-# completes and stop signals are unblocked: stopped() is a no-op while True so a late SIGTERM never
-# overwrites a delivered outcome with "ended stopped".
+# True from just before printing/waking an outcome until its record and cursor are written (delivery.commit)
+# and stop signals are unblocked: stopped() is a no-op while True so a late SIGTERM never adds a "stopped"
+# line after a delivered outcome or cuts its record's write short.
 DELIVERING = False
 # True once a stop handler (sending/watching stopped()) runs: a second stop signal meanwhile (a replacement
 # signals the wait, then its group; a re-raise by stopped_with; a tree stop beside a replacement) is the same
@@ -88,8 +79,8 @@ SUB: Sub | None = None
 # for a command typed here. Set before the command parses: its coordinator, the caller's session label, its trust
 # decision and the parent lane it runs for come from it, never from this machine's pane variables.
 FORWARDED: object | None = None
-# The scratch directory a forwarded command keeps the delivery records in (state.OVERLAY_SUFFIXES, the quota
-# markers): seeded with the caller's cursors, sent back in the trailer, never this machine's own (forwarded.py).
+# The scratch directory a forwarded command keeps its wait markers (state.OVERLAY_SUFFIXES) and quota markers in,
+# never this machine's own (forwarded.py).
 OVERLAY: Path | None = None
 # What a forwarded command adds to its trailer beyond its records (forwarded.py): set while it runs, else None.
 FORWARD_RESULT: dict | None = None

@@ -24,7 +24,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import LifecycleTestCase, lane_events, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_sub_coordinator_tree import COORDINATOR_ROUTES, clean_lane_env  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase  # noqa: E402
 
@@ -86,10 +86,10 @@ class HerdrCoordinatorExplicitRouteTests(LifecycleTestCase):
             start_call = self.calls_of("agent start")[-1]
             self.assertIn(f"--kind {kind}", start_call)
             self.assertTrue(start_call.endswith(expected_tail), start_call)
-            start_events = [ev for ev in lane_events(self.base / "xdg/lane", name) if ev.get("ev") == "start"]
+            # Its start row in the usage log (#234 B5: was the lane's .events); role and model are the record's.
+            start_events = [ev for ev in usage_rows(self.base / "xdg/lane", name) if ev.get("ev") == "start"]
             self.assertTrue(start_events, name)
-            self.assertEqual((start_events[-1].get("role"), start_events[-1].get("kind"),
-                              start_events[-1].get("model")), ("coordinator", kind, model))
+            self.assertEqual(start_events[-1].get("kind"), kind)
 
     def test_coordinator_with_route_unchanged_and_mismatched_kind_only_allowed_without_route(self) -> None:
         with_route = self.routing(COORDINATOR_ROUTES)

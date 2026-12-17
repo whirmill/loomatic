@@ -777,6 +777,11 @@ case "$1 $2" in
           *) echo "{\\"result\\":{\\"agent\\":{\\"agent_status\\":\\"$FAKE_WAIT\\"}}}" ;;
         esac ;;
     esac ;;
+  # The pane's identity (a send's assignment record): the shell PID FAKE_SHELL_PID names (the run's stand-in,
+  # tools/mux/tests/conftest.py); without one Herdr cannot tell (a send is refused).
+  "pane process-info")
+    if [ -n "${FAKE_SHELL_PID:-}" ]; then echo "{\\"result\\":{\\"process_info\\":{\\"pane_id\\":\\"$4\\",\\"shell_pid\\":$FAKE_SHELL_PID}}}"
+    else echo '{"error":{"code":"unexpected","message":"no shell pid"}}' >&2; exit 1; fi ;;
 esac
 """
 

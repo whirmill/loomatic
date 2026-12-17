@@ -734,12 +734,9 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertIn("lane-1", a_err)
 
     def test_history_renders_admission_events_and_records_by(self) -> None:
-        # `lane history` plain text must render `admission` events (not blank), `ledger.EVENTS` must include
-        # `"admission"`, and the event must carry `by` (the coordinator).
-        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
-        from mux_lane import ledger
-        self.assertIn("admission", ledger.EVENTS)
-
+        # Re-pinned to the usage log (#234 B5: the per-lane `admission` event is retired with .events): a start the cap
+        # would have refused is its start row with `forced`, carrying the coordinator as its caller; `lane history`
+        # renders it (not blank) with both.
         self.assertEqual(self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
                                        FAKE_BUDGET="5").returncode, 0)
         within = self.run_tool("start", "lane-within", "--kind", "claude", "--cwd", str(self.cwd),
@@ -750,20 +747,18 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("at the cap, started with --force", forced.stdout)
 
-        # Only a start the cap would have refused records an admission event.
-        self.assertEqual([ev for ev in self.history("lane-within") if ev.get("ev") == "admission"], [])
-        adm_events = [ev for ev in self.history("lane-force") if ev.get("ev") == "admission"]
-        self.assertEqual(len(adm_events), 1, self.history("lane-force"))
-        self.assertEqual(adm_events[0].get("by"), "w1:p1", adm_events[0])
-        self.assertEqual((adm_events[0].get("budget"), adm_events[0].get("live"), adm_events[0].get("forced")),
-                         (2, {"lanes": 2}, "--force"), adm_events[0])
+        # Only a start the cap would have refused is marked forced.
+        [plain] = [ev for ev in self.history("lane-within") if ev.get("ev") == "start"]
+        self.assertNotIn("forced", plain)
+        [start] = [ev for ev in self.history("lane-force") if ev.get("ev") == "start"]
+        self.assertEqual((start.get("forced"), start.get("caller")), (True, "w1:p1"), start)
 
         force_text = self.run_tool("history", "lane-force")
         self.assertEqual(force_text.returncode, 0, force_text.stderr)
-        force_lines = [line for line in force_text.stdout.splitlines() if "admission" in line]
+        force_lines = [line for line in force_text.stdout.splitlines() if "  start  " in line]
         self.assertEqual(len(force_lines), 1, force_text.stdout)
-        self.assertIn("--force", force_lines[0], f"admission history line is missing --force: {force_lines[0]!r}")
-        self.assertIn("w1:p1", force_lines[0], f"admission history line is missing coordinator `by`: {force_lines[0]!r}")
+        self.assertIn("--force", force_lines[0], f"start history line is missing --force: {force_lines[0]!r}")
+        self.assertIn("w1:p1", force_lines[0], f"start history line is missing the coordinator: {force_lines[0]!r}")
 
     def test_sigkilled_in_flight_swept_and_corrupt_pid_does_not_crash(self) -> None:
         # A SIGKILLed in-flight start drops its lock, stops counting, and its stale flight file is swept on the

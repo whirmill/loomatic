@@ -389,10 +389,9 @@ class NeutralEnvNameTests(unittest.TestCase):
                 self.assertEqual(lane_module("config", **env).CALL_S, float(value))
 
     def test_runtime_readers_take_the_neutral_name_first(self) -> None:
-        processes, autoprune, state, ledger = (lane_module("processes"), lane_module("autoprune"),
-                                               lane_module("state"), lane_module("ledger"))
-        readers = (("CODEX_QUEUE_TIMEOUT_S", processes.codex_queue_timeout),
-                   ("FLUSH_TIMEOUT_S", ledger.flush_timeout), ("FLUSHER_TIMEOUT_S", ledger.flusher_timeout))
+        processes, autoprune, state = lane_module("processes"), lane_module("autoprune"), lane_module("state")
+        # FLUSH_TIMEOUT_S and FLUSHER_TIMEOUT_S were the ledger's flush bounds: retired with it (#234 B5).
+        readers = (("CODEX_QUEUE_TIMEOUT_S", processes.codex_queue_timeout),)
         # The state lock's bound is a module constant: its former LANE_LOCK_TIMEOUT_S is ignored, the seam is read.
         self.only({"LANE_LOCK_TIMEOUT_S": "7"})
         self.assertEqual(state.lock_timeout(), 10.0)

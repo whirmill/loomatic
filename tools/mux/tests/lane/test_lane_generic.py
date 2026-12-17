@@ -164,8 +164,9 @@ def test_send_submits_the_prompt_to_the_lanes_agent_and_records_it(engine: Engin
     assert code == 0, (out, err)
     assert engine.fake.table[pane].prompts == ["do the task"]
     assert ("submit", "lane-a") in engine.fake.calls
-    marker = json.loads(engine.state.state_path("lane-a", ".sent").read_text())
-    assert marker["time"] > 0
+    record, _ = assignment(engine, pane, "lane-a")  # #234 B5: the assignment record, no send marker beside it
+    assert record is not None and record["sent"] > 0
+    assert not engine.state.state_path("lane-a", ".sent").exists()
 
 
 def test_send_to_an_agent_on_a_dialog_sends_nothing(engine: Engine) -> None:
@@ -446,13 +447,11 @@ def test_an_already_used_result_path_is_refused(engine: Engine) -> None:
     current, _ = assignment(engine, pane)
     assert current is not None and current["result_path"] == str(fresh)
     engine.fake.table[pane].agent = "idle"
-    marker = engine.state.state_path(pane, ".sent").read_text()
     code, out, err = engine.run("send", pane, "task 3", "--no-wait", "--until-file", str(used))
     assert code == 2, (out, err)
     assert f"{used} is already used" in err and "send --new-result" in err
     assert engine.fake.table[pane].prompts == ["task 1", "task 2"]
     assert assignment(engine, pane)[0] == current
-    assert engine.state.state_path(pane, ".sent").read_text() == marker
 
 
 def test_an_addendum_keeps_the_assignment(engine: Engine) -> None:
@@ -562,10 +561,11 @@ def test_a_submission_failing_once_input_may_have_entered_keeps_the_new_assignme
     assert engine.fake.table[pane].prompts == ["task 1", "task 2"]
 
 
-def test_a_provider_that_cannot_tell_the_pane_keeps_no_record_and_sends_as_before(engine: Engine) -> None:
-    """Best effort (#234 B3 review): a provider error from server_id or pane_instance neither fails a start (its record
-    keeps no identity) nor a send to that lane or to a bare pane (the prompt goes in, no assignment record is kept,
-    and the target's log says why)."""
+def test_a_send_whose_pane_instance_the_provider_cannot_tell_is_refused(engine: Engine) -> None:
+    """Fail closed (#234 B5, the coordinator's decision; B3 sent without a record): a provider error from server_id or
+    pane_instance does not fail a start (its record keeps no identity), but a send to that lane or to a bare pane is
+    refused before anything is typed (exit 1), naming the reason and the fix, with no assignment record: a wait without
+    one could take an old result file ending with RESULT: as this send's."""
     store = engine.modules["assignments"]
     lane_error = engine.modules["errors"].LaneError
     work = engine.base / "work"
@@ -583,16 +583,22 @@ def test_a_provider_that_cannot_tell_the_pane_keeps_no_record_and_sends_as_befor
             pane = engine.fake.named_agent(lane)
             assert pane is not None
             engine.fake.table[pane].agent = "idle"
+            before = list(engine.fake.table[pane].prompts)
             code, out, err = engine.run("send", lane, "task", "--no-wait")
-            assert code == 0, (failing, out, err)
-            assert engine.fake.table[pane].prompts[-1] == "task"
+            assert code == 1, (failing, out, err)
+            assert engine.fake.table[pane].prompts == before, failing  # nothing typed into the pane
+            assert ("submit", lane) not in engine.fake.calls, failing
+            assert (f"lane {lane}: refused: its assignment record cannot be kept (cannot tell ({failing})), so a wait "
+                    "could not tell its result from an older one; nothing was sent.") in err, (failing, err)
+            assert "send again once it names the pane's instance" in err, err
             assert not (store.lane_meta(lane) / store.RECORD).exists()
-            assert f"no assignment record: cannot tell ({failing})" in engine.state.state_path(lane, ".log").read_text()
+            assert (f"send refused: no assignment record: cannot tell ({failing})"
+                    in engine.state.state_path(lane, ".log").read_text())
             bare = engine.fake.add_pane(f"editor-{n}", agent="idle")
             code, out, err = engine.run("send", bare, "hello", "--no-wait")
-            assert code == 0, (failing, out, err)
-            assert engine.fake.table[bare].prompts == ["hello"]
-            assert f"no assignment record: cannot tell ({failing})" in engine.state.state_path(bare, ".log").read_text()
+            assert code == 1, (failing, out, err)
+            assert engine.fake.table[bare].prompts == [], failing
+            assert f"lane {bare}: refused: its assignment record cannot be kept" in err, (failing, err)
     assert not (engine.base / "state" / "lane" / store.PANES).exists()
 
 

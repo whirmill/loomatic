@@ -86,7 +86,11 @@ class SubmissionResumeRexTest(LaneRexTestCase):
         return rows
 
     def sent(self, lane: str) -> dict:
-        return json.loads((self.lanes / f"{lane}.sent").read_text())
+        """The lane's assignment record (#234 B5: was its send marker)."""
+        return json.loads(self.record_path(lane).read_text())
+
+    def record_path(self, lane: str) -> Path:
+        return self.lanes / lane / ".meta" / "assignment.json"
 
     def test_a_confirmed_submission_lets_a_rearmed_wait_skip_the_pre_wait(self) -> None:
         self.start("lane-c")
@@ -115,8 +119,8 @@ class SubmissionResumeRexTest(LaneRexTestCase):
         self.lane("wait", "lane-d", "--foreground", "--timeout-min", "0.02", tool=script)
         self.assertEqual(self.spied(spy)[0].get("until"), ["working"])
         marker = self.sent("lane-d")
-        del marker["submitted"]  # a marker written before `submitted`
-        (self.lanes / "lane-d.sent").write_text(json.dumps(marker))
+        marker["submitted"] = None  # a record whose submission showed nothing yet
+        self.record_path("lane-d").write_text(json.dumps(marker))
         self.lane("wait", "lane-d", "--foreground", "--timeout-min", "0.02", tool=script)
         self.assertEqual(self.spied(spy)[0].get("until"), ["working"])
 

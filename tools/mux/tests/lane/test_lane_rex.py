@@ -119,7 +119,9 @@ class LaneRexTestCase(unittest.TestCase):
                "SHELL": str(self.bin / "ksh"), "CLAUDE_CODE_SESSION_ID": "coordinator-session",
                **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05,
                             "mux_lane.api.HEAVY_BIN": str(self.heavy)}),
-               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", **hygiene.env()}
+               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", **hygiene.env(),
+               # A Herdr pane's shell beside Rex (conftest's stand-in): a send keys its record to its start time.
+               **({"FAKE_SHELL_PID": os.environ["FAKE_SHELL_PID"]} if os.environ.get("FAKE_SHELL_PID") else {})}
         return merged(env, extra)
 
     def lane(self, *args: str, tool: Path = LANE, timeout: float = 90, **env: str) -> subprocess.CompletedProcess[str]:

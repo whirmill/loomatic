@@ -655,20 +655,21 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
             self.assertLess(closes.index(f"herdr pane close {child_rec['pane_id']}"),
                             closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
 
-        # send --close-on-done with a working child: write the result only after the send marker exists
-        # so the send contract sees a fresh result, then verify close-on-done refuses and never orphans.
+        # send --close-on-done with a working child: write the result only after the send's assignment record exists
+        # (#234 B5: was its send marker) so the send contract sees a fresh result, then verify close-on-done refuses
+        # and never orphans.
         sub_b_rec, sub_b_env = self.start_sub("sub-b")
         self.start_child(sub_b_env, "child-w")
         self.set_status("child-w", "working")
         res_file_b = self.cwd / "sub-b-result.md"
-        sent_marker = self.lanes / "sub-b.sent"
+        sent_marker = self.lanes / "sub-b" / ".meta" / "assignment.json"
         stop = threading.Event()
 
         def finish_sub_b() -> None:
             while not stop.is_set():
                 if sent_marker.exists():
                     try:
-                        marker_time = float(json.loads(sent_marker.read_text()).get("time") or 0)
+                        marker_time = float(json.loads(sent_marker.read_text()).get("sent") or 0)
                     except (OSError, ValueError):
                         stop.wait(0.02)
                         continue

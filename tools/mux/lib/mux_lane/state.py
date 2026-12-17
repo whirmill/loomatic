@@ -40,9 +40,9 @@ def state_dir() -> Path:
     return mux_shared.lane_state_dir()
 
 
-# The delivery records and wait markers a forwarded command keeps in its scratch directory (ctx.OVERLAY): the
-# caller's cursors, never this machine's own (forwarded.py).
-OVERLAY_SUFFIXES = frozenset({".sent", ".events", ".seen", ".pid", ".replaced", ".watch", ".watch.replaced"})
+# The wait markers a forwarded command keeps in its scratch directory (ctx.OVERLAY), never this machine's own
+# (forwarded.py).
+OVERLAY_SUFFIXES = frozenset({".pid", ".replaced", ".watch", ".watch.replaced"})
 
 
 def state_path(lane: str, suffix: str) -> Path:
@@ -64,8 +64,7 @@ _LOCK = threading.local()  # this thread's depth in records_locked
 def records_locked(timeout: float | None = None, *, create: bool = True) -> Iterator[None]:
     """Hold this machine's lock on the lane state directory (flock, released when the process exits).
 
-    Use it for record updates, reservation/publication, removal and name-keyed release effects, and for
-    numbering ledger events. Never hold it over a Herdr or SSH call. Re-entrant within a thread: a second
+    Use it for record updates, reservation/publication, removal and name-keyed release effects. Never hold it over a Herdr or SSH call. Re-entrant within a thread: a second
     flock on a new descriptor of the directory from the same process would block on the first (macOS and Linux).
 
     When `timeout` is given (seconds), polls non-blockingly until the lock is acquired or raises StateLockBusy
@@ -382,32 +381,6 @@ def digest(path: Path) -> str | None:
         return None
 
 
-def sent_marker(lane: str) -> dict:
-    """The last `send`: its time and, when it named a result file, that file's content digest then."""
-    try:
-        raw = state_path(lane, ".sent").read_text()
-    except OSError:
-        return {"time": 0.0}
-    try:
-        marker = json.loads(raw)
-    except ValueError:
-        marker = None
-    if isinstance(marker, dict):
-        return marker
-    with contextlib.suppress(ValueError):  # a bare timestamp, written before digests
-        return {"time": float(raw)}
-    return {"time": 0.0}
-
-
-def mark_seen(lane: str, path: Path) -> None:
-    """Record that a wait delivered this result (its digest, in <lane>.seen on the result file's
-    machine): laneguard there never announces it as unread, even when the wait is gone by the
-    time its hook looks."""
-    if (found := digest(path)) is not None:
-        with contextlib.suppress(OSError):
-            replace_file(state_path(lane, ".seen"), found)
-
-
 def lane_record(lane: str) -> dict:
     """The lane's start record here; {} without one (a lane on another machine has a pointer here instead)."""
     return read_json(state_path(lane, ".lane")) or {}
@@ -427,26 +400,6 @@ def use_record(record: dict) -> None:
 
 def rearm_command(lane: str, until_file: Path | None) -> str:
     return f"{ctx.TOOL} wait {lane}" + (f" --until-file {until_file}" if until_file else "")
-
-
-def save_checkpoints(lane: str, spec: dict | None) -> None:
-    """Keep the checkpoint baseline in the send marker, so a re-armed wait counts only later ones.
-
-    Best-effort pre-outcome save (try_locked): never blocks a wait or watch when the state lock is busy; a
-    `send` meanwhile keeps its new marker."""
-    with contextlib.suppress(OSError):
-        current = sent_marker(lane)
-        if (current.get("checkpoints") == spec) if spec else ("checkpoints" not in current):
-            return
-        with try_locked() as locked:
-            if not locked:
-                return
-            marker = sent_marker(lane)
-            if spec:
-                marker["checkpoints"] = spec
-            else:
-                marker.pop("checkpoints", None)
-            write_json(state_path(lane, ".sent"), marker)
 
 
 def last_line(path: Path) -> str:

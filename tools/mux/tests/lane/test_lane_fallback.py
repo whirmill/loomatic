@@ -26,7 +26,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
-from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, assignment, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
 # The review chain: a Pi subscription route first, Antigravity on its own subscription second.
@@ -595,7 +595,8 @@ class ChainStartTests(LifecycleTestCase):
         return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
 
     def events(self, name: str) -> list[dict]:
-        return [json.loads(line) for line in (self.base / f"xdg/lane/{name}.events").read_text().splitlines()]
+        """The lane's rows in the usage log (#234 B5: were its .events)."""
+        return usage_rows(self.base / "xdg/lane", name)
 
     def mark(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return self.run_tool("quota", *args, **{**self.table, **env})
@@ -631,11 +632,12 @@ class ChainStartTests(LifecycleTestCase):
         [skip] = record["route"]["skipped"]
         self.assertEqual(skip["route"], {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon", "effort": "high"})
         self.assertIn("login check failed", skip["reason"])
+        # The usage log's start row names the harness that started; the route stays in the start record (above) and
+        # status (#234 B5: the per-lane history row that repeated it is gone with .events).
         [started] = [row for row in self.events("rev-a") if row["ev"] == "start"]
-        self.assertEqual((started["role"], started["route"]["skipped"][0]["route"]["kind"]), ("review", "pi"))
+        self.assertEqual(started["kind"], "agy")
         shown = ("FALLBACK of role review: route 2/2, skipped pi / google-ai-ultra/gemini-4-neon / high (login check "
                  "failed")
-        self.assertIn(shown, self.run_tool("history", "rev-a").stdout)
         status = self.run_tool("status", "--all")
         self.assertIn(f"  route: {shown}", status.stdout, status.stderr)
         rows = json.loads(self.run_tool("status", "--all", "--json").stdout)
@@ -933,10 +935,11 @@ class QuotaWaitRexTests(LaneRexTestCase):
         [marker] = self.markers()
         self.assertEqual((marker["key"], marker["source"], marker["lane"]), (self.KEY, "wait", "rev-p"))
         self.assertAlmostEqual(marker["until"], time.time() + 5 * 3600 + 18 * 60, delta=120)
-        events = [json.loads(line) for line in (self.lanes / "rev-p.events").read_text().splitlines()]
-        [failed] = [row for row in events if row["ev"] == "failed"]
-        self.assertEqual(failed["quota"]["key"], self.KEY)
-        self.assertIn(f"QUOTA marker {self.KEY}", self.lane("history", "rev-p").stdout)
+        # The failure in the lane's assignment record, which reroute reads (#234 B5: was a .events row).
+        failure = assignment(self.lanes, "rev-p")["failure"]
+        self.assertEqual(failure["quota"]["key"], self.KEY)
+        self.assertEqual([row["outcome"] for row in usage_rows(self.lanes, "rev-p") if row["ev"] == "deliver"],
+                         ["failed"])
         # The next start of the role skips to entry 2, without checking the marked primary.
         nxt = self.lane("start", "rev-q", "--role", "review", "--cwd", str(self.cwd), "--share-cwd",
                         FAKE_AGENT_MODE="idle")
@@ -990,7 +993,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
         self.assertIn("QUOTA: pi reports Google AI Ultra allowance; no marker set", done.stdout, done.stderr)
         self.assertNotIn("quota clear pi ", done.stdout)
         self.assertEqual(self.markers(), [])
-        self.assertIn("QUOTA, no marker (no model recorded)", self.lane("history", "rev-m").stdout)
+        self.assertEqual(assignment(self.lanes, "rev-m")["failure"]["quota"], {"key": None, "error": "no model recorded"})
 
     def test_a_watch_on_a_quota_error_sets_the_marker_and_another_error_none(self) -> None:
         self.quota_lane("rev-w")

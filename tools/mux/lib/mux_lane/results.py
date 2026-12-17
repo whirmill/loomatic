@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import re
-import sys
 from pathlib import Path
 
-from . import ctx, ledger
+from . import ctx
 from .config import DONE_LINE, RESULT_LINE, RESULT_TEXT_MAX
 from .errors import LaneError
-from .state import digest, known_result_file, mark_seen, sent_marker, use_lane_record
+from .state import digest, known_result_file, use_lane_record
 
 
 def result_line(path: Path, marker: dict) -> str | None:
@@ -80,10 +78,13 @@ def route_text(role: object, route: dict) -> str:
 
 def show_result(lane: str, path: Path | None, lines: int) -> int:
     """`lane result`: the lane's result file read on its machine, with whether it is complete."""
+    from . import delivery  # its record and this caller's cursor (delivery imports this module)
+
     record = use_lane_record(lane)
-    marker = sent_marker(lane)
-    # The start record's file, else the one its last delivery named (an agent `start` did not record).
-    path = path or known_result_file(lane, marker)
+    found = delivery.view(lane, delivery.caller(), record or None)
+    marker = found.marker()
+    # The current assignment's result path, else the start record's file.
+    path = path or found.result_path() or known_result_file(lane, marker)
     if path is None:
         raise LaneError(f"lane {lane} has no recorded result file (send --until-file or --new-result records "
                         "it): pass --file PATH")
@@ -107,15 +108,8 @@ def show_result(lane: str, path: Path | None, lines: int) -> int:
         rows = rows[-lines:]
     if rows:
         print("\n".join(rows))
-    if seen.get("line"):  # read: laneguard need not announce it, and the coordinator has it (ledger)
-        sha = digest(path)
-        ledger.told(lane, "read", float(marker.get("time") or 0), via="result", pid=os.getpid(), line=seen["line"],
-                    sha256=sha, file=str(path), machine=record.get("machine_label") if where else None,
-                    delivered={"line": seen["line"], "sha256": sha}, only_undelivered=True)
-        try:  # read: watch and wait arm again
-            ledger.acknowledge(lane, via="result", sha256=sha, strict=True)
-        except (OSError, LaneError) as error:
-            print(f"{lane}: its result was read but not acknowledged ({error}): run {ctx.TOOL} result {lane} again.",
-                  file=sys.stderr)
-        mark_seen(lane, path)
+    if seen.get("line") and (sha := digest(path)) is not None:
+        # Read: its record's `delivered` and this caller's cursor (laneguard need not announce it, status counts it
+        # read, this caller's next wait does not give it again).
+        delivery.read(found, sha, seen["line"], path)
     return 0

@@ -173,14 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--forge", metavar="TEXT", help="the Git and forge authority it carries")
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
-    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them")
+    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them, at once")
     watcher.add_argument("lanes", nargs="+")
     watcher.add_argument("--timeout-min", type=float, default=60, help="bound (default 60)")
-    watcher.add_argument("--coalesce-s", type=float, metavar="N",
-                         help="batch window: summary checkpoints are held up to N s (a finite number >= 0) and "
-                              "reported together in one wake; any other event wakes at once "
-                              "(default LANE_WATCH_COALESCE_S, else 30 over two or more lanes, 1 over one; "
-                              "0 disables)")
     watcher.add_argument("--as", dest="as_name", metavar="NAME",
                          help="who reads the outcomes, outside a pane (default: your pane, else \"default\")")
     watch_mode = watcher.add_mutually_exclusive_group()

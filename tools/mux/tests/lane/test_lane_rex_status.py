@@ -23,11 +23,11 @@ class LaneRexStatusTest(LaneRexTestCase):
 
     def test_the_coordinator_pane_is_found_from_either_launcher(self) -> None:
         # A Rex coordinator running lane (or a Herdr one running lane on Rex): its own pane, by the other
-        # multiplexer's variable, so a watch replacement and the unacked results keep to its own lanes.
+        # multiplexer's variable, so a watch replacement keeps to its own lanes.
         from unittest import mock
         from test_lane_core import lane_module
-        ledger = lane_module("ledger")
-        ctx = sys.modules["mux_lane.ctx"]
+        lane_module("cli")
+        forwarded, ctx = sys.modules["mux_lane.forwarded"], sys.modules["mux_lane.ctx"]  # moved from the ledger (#234 B5)
         for default, env, expected in (
                 ("herdr", {"REX_BLOCK": CALLER}, CALLER),
                 ("rex", {"HERDR_PANE_ID": HERDR_COORDINATOR}, HERDR_COORDINATOR),
@@ -37,22 +37,7 @@ class LaneRexStatusTest(LaneRexTestCase):
             clean = {key: value for key, value in os.environ.items() if key not in ("REX_BLOCK", "HERDR_PANE_ID")}
             with mock.patch.dict(os.environ, {**clean, **env}, clear=True), \
                     mock.patch.object(ctx, "LAUNCHER_BACKEND", default):
-                self.assertEqual(ledger.coordinator_pane(), expected, (default, env))
-
-    def test_lane_from_a_rex_coordinator_lists_only_its_own_unacked_results(self) -> None:
-        from unittest import mock
-        from test_lane_core import lane_module
-        acks = lane_module("acks")
-        ctx = sys.modules["mux_lane.ctx"]
-        records = [("mine", {"coordinator": CALLER}), ("theirs", {"coordinator": "block:99-other"})]
-        with mock.patch.dict(os.environ, {"REX_BLOCK": CALLER}), mock.patch.dict(os.environ, {}, clear=False) as env, \
-                mock.patch.object(ctx, "LAUNCHER_BACKEND", "herdr"), \
-                mock.patch.object(acks, "lane_records", return_value=records), \
-                mock.patch.object(acks, "sent_marker", return_value={}), \
-                mock.patch.object(acks.ledger, "unacked", return_value={"line": "RESULT: done"}), \
-                mock.patch.object(acks, "owed_line", side_effect=lambda lane, *_: lane):
-            env.pop("HERDR_PANE_ID", None)
-            self.assertEqual(acks.pending(set()), ["mine"])
+                self.assertEqual(forwarded.coordinator_pane(), expected, (default, env))
 
     def test_one_watch_follows_a_rex_lane_and_a_herdr_backend_lane_by_polling(self) -> None:
         # Lanes on both multiplexers in one watch: no single event stream covers them, so the watch polls each on

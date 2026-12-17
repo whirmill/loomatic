@@ -82,13 +82,14 @@ class Assigning:
     snapshot: dict | None = None
     before: dict | None = None
 
-    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None) -> dict:
+    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None,
+              prior_result: dict | None = None) -> dict:
         """The snapshot, before the submission: a new assignment for `result_path` when rotating (or when the target
-        has none yet), else the current one with this send's time (`sent`: the send marker's, so both name one
-        send); `checkpoints`, this send's checkpoint baseline."""
+        has none yet), else the current one with this send's time (`sent`); `checkpoints`, this send's checkpoint
+        baseline; `prior_result`, the result file it names and its digest now."""
         self.before, self.snapshot = assignments.begin(self.directory, self.where, self.target, rotating=self.rotating,
                                                        result_path=str(result_path) if result_path else None,
-                                                       checkpoints=checkpoints, sent=sent)
+                                                       checkpoints=checkpoints, sent=sent, prior_result=prior_result)
         return self.snapshot
 
     def submitted(self, failure: str | None, shown: str | None) -> str:

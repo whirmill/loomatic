@@ -539,7 +539,7 @@ def test_a_watch_over_machines_rearms_in_one_line_only_when_every_reporting_grou
                 time.sleep(0.3)  # the local group answers first
             return answers[command.lanes[0]]
         monkeypatch.setattr(forwarding, "call", call)
-        text, _, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
+        text, _, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0)
         return [line for line in text.splitlines() if line.startswith("Re-arm:")]
     answer = forwarding.Answer
     told = answer(4, "CHECKPOINT here-a\nRe-arm: lane watch here-a --timeout-min 1\n", {"rearm": ["here-a"]})
@@ -556,7 +556,7 @@ def test_a_watch_over_machines_rearms_in_one_line_only_when_every_reporting_grou
             time.sleep(0.3)
         return {"here-a": local, "far-b": refused}[command.lanes[0]]
     monkeypatch.setattr(forwarding, "call", call_refused_first)
-    text, code, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
+    text, code, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0)
     assert code == 1 and "lane watch on box2" in text, text
     assert not [line for line in text.splitlines() if line.startswith("Re-arm:")], text
 
@@ -584,7 +584,7 @@ def test_a_watch_on_a_lane_of_another_machine_is_told_its_replacement_apart_from
     watching, state = engine.modules["watching"], engine.state
     seen: list[list[Path]] = []
 
-    def fan_out(lanes: list[str], minutes: float, coalesce: str) -> tuple[str, int, list]:
+    def fan_out(lanes: list[str], minutes: float) -> tuple[str, int, list]:
         seen.append(list(engine.modules["ctx"].REPLACED_MARKERS))
         return "lane watch: no event", 0, []
     monkeypatch.setattr(watching, "pointer", lambda lane: {"machine": "box2"})
