@@ -106,7 +106,8 @@ to choose (`install --yes --mux-backend rex|herdr`). A backend the home already 
 `--components` (a pinned selection excepted: the pin says what the machine has), so a sync uninstalls nothing: the
 development machines keep Herdr installed (and stopped) beside Rex for live smokes. `installer/sync.py verify` probes
 only the backends the home has (the record's components, or its profile's `mux_backend`; with no record, the command
-on `PATH`) and skips the other, never failing for it.
+on `PATH`) and skips the other, never failing for it; a backend's probe skips its `~/.local/lib/mux` checks where the
+record lists no `mux` component (`access-only`'s manual Rex).
 
 Every pin is a package list's (`installer/mise.toml`, `installer/uv-tools.toml`): `mise outdated` and uv report
 them; the `pins` command, which compared the manifest's own pins (Worktrunk's last) with upstream, retired with them
