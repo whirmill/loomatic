@@ -6,9 +6,10 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
 
 ## What the script does
 
-1. Selects the Darwin defaults: `zsh`, `rex`, `git`,
-   `herdr`, `mux`, the AI harnesses (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces
-   (`orchestration`, `engram-memory`, `worktrunk`). Rex is the terminal; the
+1. Selects the Darwin defaults: `zsh`, `git`, `mux`, the AI harnesses (`codex`, `pi`, `claude`, `antigravity`)
+   and their shared pieces (`orchestration`, `engram-memory`, `worktrunk`), with the machine's one multiplexer
+   backend, `rex` or `herdr`, from its choice (`--mux-backend`; none when nothing chose one:
+   [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). The
    former Ghostty config and tmux profile are retired
    ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
    `nvim` and `ssh` are opt-in (a home that already has them keeps them); the overlay's
