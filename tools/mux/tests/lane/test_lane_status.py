@@ -258,7 +258,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         """#234 C1: `lane history` retired; the usage log's rows about a lane (start, send, wait armed, delivered
         outcome, close: never a body) are read by the documented jq recipe, here on the log these commands wrote:
         a lane's timeline since its last start (every lane of that name without the rindex line), the rotation
-        first and a line that is not JSON skipped, and a day's starts (today by default)."""
+        first and a line that is not JSON skipped, and a day's starts (today by default; `forced` for a start over the
+        cap; a start row without a string time skipped). The log alone, before its first rotation, is no error."""
         lanes = self.base / "xdg/lane"
         self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
         sent = self.run_tool("send", "lane-y", "the prompt body", "--no-wait", "--new-result")
@@ -283,13 +284,19 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertLessEqual({"kind=claude", "backend=herdr", "caller=w1:p1"}, set(shown[0][2].split(" ")))
         self.assertLessEqual({"outcome=result", f"result_sha256={sha}", "caller=w9:p9"}, set(shown[3][2].split(" ")))
         self.assertNotIn("machine=", timeline.stdout)
-        # The log rotated (events.jsonl.1), a line that is not JSON, a second lane of that name and another lane.
+        # No rotation yet (no events.jsonl.1): the recipe's reader still succeeds.
+        self.assertFalse((lanes / "events.jsonl.1").exists())
+        self.assertEqual(self.recipe("usage_log > /dev/null && echo read").stdout, "read\n")
+        # The log rotated (events.jsonl.1), a line that is not JSON, start rows without a string time, a second lane
+        # of that name and another lane, started over the cap (lane-y live, a budget of 1) with --force.
         self.run_tool("close", "lane-y")
         (lanes / "events.jsonl").rename(lanes / "events.jsonl.1")
         with (lanes / "events.jsonl.1").open("a") as log:
-            log.write("not json\n")
+            log.write('not json\n{"ev": "start"}\n{"ev": "start", "ts": 5, "target": {"x": 1}}\n')
         self.run_tool("start", "lane-y", "--kind", "claude", "--cwd", str(self.cwd), "--force")
-        self.run_tool("start", "lane-z", "--kind", "codex", "--cwd", str(self.cwd), "--share-cwd", "--force")
+        over = self.run_tool("start", "lane-z", "--kind", "codex", "--cwd", str(self.cwd), "--share-cwd", "--force",
+                             FAKE_BUDGET="1")
+        self.assertIn("at the cap, started with --force", over.stdout, over.stdout + over.stderr)
         rows = usage_rows(lanes, "lane-y")
         self.assertEqual([row["ev"] for row in rows], ["start"])  # the earlier ones are in events.jsonl.1 now
         timeline = self.recipe("lane_timeline lane-y")
@@ -297,17 +304,22 @@ class LifecycleStatusTests(LifecycleTestCase):
         whole = self.recipe("lane_timeline lane-y", drop="rindex")
         self.assertEqual([line.split("\t")[1] for line in whole.stdout.splitlines()],
                          ["start", "send", "arm", "deliver", "close", "start"], whole.stderr)
-        # A day's starts: the three, with harness, backend, caller and `forced` as their rows say; none on another day.
-        rotated = [json.loads(line) for line in (lanes / "events.jsonl.1").read_text().splitlines()[:-1]]
+        # A day's starts: the three, with harness, backend, caller and `forced` as their rows say (each day they fall
+        # on, should the test cross a UTC midnight); none on another day.
+        rotated = [json.loads(line) for line in (lanes / "events.jsonl.1").read_text().splitlines()[:-3]]
         starts = [row for row in [*rotated, *usage_rows(lanes)] if row["ev"] == "start"]
-        day = starts[-1]["ts"][:10]
-        listed = self.recipe(f"lane_starts {day}")
-        self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertEqual(listed.stdout.splitlines(), [
-            "\t".join((row["ts"], row["target"], row["kind"], row["backend"], row["caller"],
-                       "forced" if row.get("forced") else "")) for row in starts if row["ts"].startswith(day)])
-        self.assertEqual([line.split("\t")[1] for line in listed.stdout.splitlines()], ["lane-y", "lane-y", "lane-z"])
-        self.assertEqual(self.recipe("lane_starts 1999-01-01").stdout, "")
+        self.assertEqual([(row["target"], bool(row.get("forced"))) for row in starts],
+                         [("lane-y", False), ("lane-y", False), ("lane-z", True)])
+        listed: list[str] = []
+        for day in sorted({row["ts"][:10] for row in starts}):
+            done = self.recipe(f"lane_starts {day}")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            listed += done.stdout.splitlines()
+        self.assertEqual(listed, ["\t".join((row["ts"], row["target"], row["kind"], row["backend"], row["caller"],
+                                             "forced" if row.get("forced") else "")) for row in starts])
+        self.assertEqual([line.split("\t")[-1] for line in listed], ["", "", "forced"])
+        none = self.recipe("lane_starts 1999-01-01")
+        self.assertEqual((none.returncode, none.stdout), (0, ""), none.stderr)
         self.assertEqual(self.recipe('[ "$(lane_starts)" = "$(lane_starts "$(date -u +%F)")" ] && echo same').stdout,
                          "same\n")
 

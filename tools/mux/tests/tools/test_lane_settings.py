@@ -1,5 +1,5 @@
-"""The lane tools read only the documented LANE_* settings (#234, stage 13c): ten LANE_* and three LANE_HEAVY_*, no
-transitional one left (C1 emptied that allowlist and removed it). Every other bound is a module
+"""The lane tools read only the documented LANE_* settings (#234, stage 13c): ten LANE_* and three LANE_HEAVY_*; the
+transitional allowlist is empty since C1 (asserted). Every other bound is a module
 constant (mux_shared.constant) that only the test kit's seam changes (no document names the seam nor a former
 setting: tests/repo/test_lane_settings_docs.py)."""
 from __future__ import annotations
@@ -28,6 +28,8 @@ DOCUMENTED = frozenset({
     "LANE_FORWARD_TIMEOUT_S", "LANE_ASYNC_OK", "LANE_FILE_BACKSTOP_S", "LANE_JOB_NOTICE_S", "LANE_GUARD_SETTLE_S",
 })
 HEAVY = frozenset({"LANE_HEAVY_DIR", "LANE_HEAVY_MAX", "LANE_HEAVY_LANE_BUDGET"})
+# A name still read until the #234 entry named retires its mechanism: none left since C1 (asserted empty below).
+TRANSITIONAL: dict[str, str] = {}
 # Not settings: what lane-heavy exports to the command it runs (mux_heavy.SLOT_ENV, THREADS_ENV), and the variables
 # that locate a multiplexer CLI (mux_shared.SEAMS), like MUX_JOB_REX and MUX_SERVICE_REX do for their tools.
 EXPORTED = frozenset({"LANE_HEAVY_SLOT", "LANE_HEAVY_THREADS"})
@@ -69,11 +71,12 @@ def lane_sources() -> list[Path]:
 
 def test_lane_reads_only_the_documented_settings() -> None:
     assert (len(DOCUMENTED), len(HEAVY)) == (10, 3)
+    assert TRANSITIONAL == {}
     read: dict[str, list[str]] = {}
     for path in lane_sources():
         for name in names_read(path):
             read.setdefault(name, []).append(str(path.relative_to(ROOT)))
-    allowed = DOCUMENTED | HEAVY | EXPORTED | LOCATORS
+    allowed = DOCUMENTED | HEAVY | set(TRANSITIONAL) | EXPORTED | LOCATORS
     assert {name: where for name, where in read.items() if name not in allowed} == {}
     # Each allowed name is still read: a retired one leaves this list with its mechanism.
     assert sorted(allowed - set(read)) == []
