@@ -315,6 +315,8 @@ def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None)
                 if filename.startswith("."):
                     continue
                 if LANE_NAME.fullmatch(filename):  # a lane directory: its records and markers in its .meta
+                    if not item.is_dir(follow_symlinks=False):  # a symlink (or a file) of a lane's name: never followed
+                        continue
                     for suffix in (*REF_SUFFIXES, *PID_SUFFIXES):
                         if suffix in mux_shared.LANE_FILES:
                             path = state_path(filename, suffix)
@@ -493,9 +495,9 @@ def scan(root: Path, cutoff: float, released_at: float, *, full: bool = False) -
                 rows.append((item.path, meta))
         for raw, meta in rows:
             result.size += getattr(meta, "st_blocks", 0) * 512 or meta.st_size
-            result.newest = max(result.newest, meta.st_mtime)
             if raw == engine or raw.startswith(engine + os.sep):
-                continue  # sized, never fresh
+                continue  # sized, never fresh nor the newest of the lane's own files
+            result.newest = max(result.newest, meta.st_mtime)
             if not result.fresh and (meta.st_mtime >= cutoff or meta.st_mtime > released_at):
                 where = os.path.relpath(raw, root.parent)
                 when = time.strftime("%Y-%m-%d %H:%M", time.localtime(meta.st_mtime))

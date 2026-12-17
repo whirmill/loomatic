@@ -203,6 +203,19 @@ class PruneTests(PruneFixture):
         self.assertFalse([path for path in self.dir.iterdir() if path.name.startswith(".prune-")])
         self.assertEqual(self.rows("prune", "--dry-run").keys(), dry.keys() - {"done-a"})
 
+    def test_a_symlink_with_a_lanes_name_is_never_followed_for_its_records(self) -> None:
+        """#234 (13d): a lane's records are in its directory's .meta; a symlink in the state directory with a lane's
+        name is never entered for them, so a start record or a live wait outside the state directory holds nothing."""
+        self.lane("done-a")
+        foreign = self.outside / "foreign"
+        (foreign / ".meta").mkdir(parents=True)
+        (foreign / ".meta/lane.json").write_text(json.dumps({"pane_id": "w1:p9", "cwd": str(self.dir / "done-a/wt")}))
+        (foreign / ".meta/pid").write_text(json.dumps({"pid": os.getpid(), "file": str(self.dir / "done-a/brief.md")}))
+        (self.dir / "link-x").symlink_to(foreign, target_is_directory=True)
+        row = self.rows("prune", "--dry-run")["done-a"]
+        self.assertTrue(row["prunable"], row)
+        self.assertNotIn("link-x", row["reason"])
+
     def test_prune_and_its_dry_run_work_inside_a_lane(self) -> None:
         """#167: prune works from any lane, its dry run changing nothing there either."""
         self.lane("done-a")
@@ -332,6 +345,7 @@ class PruneTests(PruneFixture):
         (directory / ".meta/assignment.json").write_text("{}")
         row = self.rows("prune", "--dry-run")["done-a"]
         self.assertTrue(row["prunable"], row)
+        self.assertLess(row["newest"], time.time() - 20 * 86_400, row)  # the lane's own files', never .meta's
         (directory / "late.md").write_text("the lane's own")
         row = self.rows("prune", "--dry-run")["done-a"]
         self.assertFalse(row["prunable"], row)
