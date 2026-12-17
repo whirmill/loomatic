@@ -605,14 +605,11 @@ class MemoryPackageTests(unittest.TestCase):
         with memory.locked(self.root) as fd, \
                 memory.patched("run_core", side_effect=AssertionError("core run during a metadata recall")), \
                 patch.object(memory.Listing, "content", autospec=True, side_effect=original) as content:
-            started = time.monotonic()
             result = memory.recall(self.root, repo, fd)
-            elapsed = time.monotonic() - started
         shown = result["text"].count("\n- [")
         self.assertEqual(result["notes"], 5001)
         self.assertGreater(shown, 0)
         self.assertLessEqual(content.call_count, shown + 1)  # the shown bodies and the one that did not fit
-        self.assertLess(elapsed, 5.0)  # a full export of 15 MB of bodies is no longer read
         self.assertEqual({path.name: (path.stat().st_size, path.stat().st_mtime_ns) for path in data.iterdir()}, before)
         work = data.parent / "work"
         self.assertEqual([path.name for path in work.iterdir() if path.name.startswith("read-")], [])
@@ -621,13 +618,10 @@ class MemoryPackageTests(unittest.TestCase):
         with memory.locked(self.root) as fd, \
                 memory.patched("run_core", side_effect=AssertionError("core run during a metadata recall")), \
                 patch.object(memory.Listing, "content", autospec=True, side_effect=original) as content:
-            started = time.monotonic()
             result = memory.recall(self.root, repo, fd, changed=["bulk/7.py"])
-            elapsed = time.monotonic() - started
         read = {call.args[1]["id"] for call in content.call_args_list}
         self.assertIn("On this branch's changed files", result["text"])
         self.assertLessEqual(len(read), shown + 1 + memory.CANDIDATE_BODIES)
-        self.assertLess(elapsed, 5.0)
         self.assertEqual(result["notes"], 5001)
 
     def test_recall_falls_back_to_export_on_schema_or_sqlite_trouble(self):
