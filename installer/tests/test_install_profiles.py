@@ -160,6 +160,24 @@ class AccessOnlyProfileTests(InstallerHome):
         self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
         self.assertEqual(self.record()["components"], ["bash-login", "zsh"])
 
+    def test_a_stale_access_only_record_is_rewritten_then_left_alone(self) -> None:
+        # umbrel's state (#239): the record already names access-only and this checkout, with a former full
+        # install's components and dependencies beside it. The next install rewrites it to what the profile syncs;
+        # the one after leaves it byte-identical.
+        record = self.home / RECORD
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"format": 1, "profile": "access-only", "repo": str(ROOT), "time": "earlier",
+                                      "dependencies": ["git"],
+                                      "components": ["agent-shell", "bash-login", "herdr", "mux", "pi", "rex",
+                                                     "zsh"]}))
+        done = self.install("--yes")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        self.assertEqual((self.record()["components"], self.record()["dependencies"]), (["bash-login", "zsh"], []))
+        written = record.read_bytes()
+        again = self.install("--yes")
+        self.assertEqual(again.returncode, 0, (again.stdout + again.stderr)[-4000:])
+        self.assertEqual(record.read_bytes(), written)
+
     def test_a_pre_existing_bash_profile_is_kept_in_the_run_backup_and_restores_from_it(self) -> None:
         # The machine's own ~/.bash_profile (its login lines) is never lost: the install replaces it with the managed
         # one and keeps the original, bytes and mode, in this run's backup, from which copying it back restores it;

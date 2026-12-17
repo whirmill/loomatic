@@ -236,6 +236,7 @@ class SelectionMixin:
         if self.runner.dry_run:
             return
         previous = self.read_install_record()
+        on_disk = previous  # what the unchanged check compares with: previous is narrowed below (pin, profile)
         repinned = bool(self.pinned_record)
         if repinned:
             # A new pin starts the record afresh: it lists what the pinned selection brought, so a component or
@@ -268,7 +269,7 @@ class SelectionMixin:
         if pinned:
             record[PINNED_COMPONENTS] = pinned  # what later installs without --components select
         target = self.install_record_path()
-        if target.exists() and {**previous, "time": None} == {**record, "time": None}:
+        if target.exists() and {**on_disk, "time": None} == {**record, "time": None}:
             return  # unchanged: a repeat install leaves the home byte-identical
         target.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(target, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode(), mode=0o644)
