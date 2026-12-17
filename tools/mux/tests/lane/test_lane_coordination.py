@@ -227,11 +227,13 @@ class CoordinationTests(unittest.TestCase):
                     self.assertLessEqual(len(text.encode("utf-8")), 1600)
 
     def test_each_lane_help_topic_links_to_an_orchestration_heading(self) -> None:
-        """#139: topic help points readers to a real heading in the canonical orchestration guide."""
+        """#139: topic help points readers to a real heading in the canonical orchestration guide, and every
+        orchestration link a command's help carries resolves too (headings outside fenced code only)."""
         document = (Path(__file__).parents[4] / "docs/orchestration.md").read_text()
+        prose = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", document, flags=re.MULTILINE | re.DOTALL)
         anchors = {
             re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-")
-            for heading in re.findall(r"^#{1,6} +(.+?) *$", document, re.MULTILINE)
+            for heading in re.findall(r"^#{1,6} +(.+?) *$", prose, re.MULTILINE)
         }
         texts = lane_module("texts")
         for name, text in texts.TOPICS.items():
@@ -239,6 +241,10 @@ class CoordinationTests(unittest.TestCase):
                 links = re.findall(r"docs/orchestration\.md#([a-z0-9-]+)", text)
                 self.assertTrue(links, "topic help must link to docs/orchestration.md#<heading>")
                 for anchor in links:
+                    self.assertIn(anchor, anchors)
+        for name, text in texts.COMMAND_HELP.items():
+            with self.subTest(command=name):
+                for anchor in re.findall(r"docs/orchestration\.md#([a-z0-9-]+)", text):
                     self.assertIn(anchor, anchors)
 
     def test_a_removed_command_is_argparses_invalid_choice(self) -> None:

@@ -85,7 +85,8 @@ submission was confirmed), then one bounded wait for idle, done or blocked. It w
 assignment's result file (none: it ends when the lane settles). A new wait of the same caller
 (your pane, else --as NAME, else "default") on the same lane replaces the running one, which
 exits 5: not an event, ignore it. Exit 4: a checkpoint or job notice, the lane still working.
-A result already given is given again, marked "already delivered before". --close-on-done
+A result already in your cursor is not given again; one given only to another caller is, marked "already
+delivered before". --close-on-done
 closes the lane at `RESULT: done` once idle (it needs a result file).
 
 Details: docs/orchestration.md#4-sending-waiting-and-watching, docs/orchestration.md#outcomes.""",
