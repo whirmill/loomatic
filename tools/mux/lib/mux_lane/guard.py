@@ -7,9 +7,10 @@ closed (`pane.exited`, `pane.closed`). The handler decides what is news and says
 
 - a lane with no armed wait (its `.meta/pid` or `.meta/watch` here, or a forwarded wait's `.meta/remote-pid`, names a live lane wait on
   that lane) that turns `blocked` (an approval or question dialog): the lane and the commands to read and re-arm it;
-  or (a lane started here) that settles (`idle`, `done`) with a fresh final RESULT: line in its current result file
+  or that settles (`idle`, `done`) with a fresh final RESULT: line in its current result file
   (the assignment record's result path, else the start record's; written after the last send; a lane forwarded here
-  is the coordinator's to judge: its delivery record is there): "a result nobody is waiting for", once per result
+  too, its assignment record being here, the notice naming its coordinator's machine): "a result nobody is waiting
+  for", once per result
   (the record's `announced` keeps its digest, never `delivered`, which says a wait or watch delivered it to the
   coordinator: a notification reaches the user, not the coordinator, so the next wait still returns it). Both only
   after a settle re-check (LANE_GUARD_SETTLE_S, default 3 s, at most 5): a quick lane may settle before its send armed
@@ -19,7 +20,7 @@ closed (`pane.exited`, `pane.closed`). The handler decides what is news and says
   wait that is `working` or `blocked`, or settled with a fresh RESULT: line no wait or watch delivered (the record's
   `delivered` is not its digest: announced only, it is still unread); a lane on another machine is asked nothing (its
   state lives there) and is named as "state not known here" unless a wait delivered its result since the last send
-  (its delivery record here). After the settle, silent when the coordinator works again; then once per idle spell
+  (its cursor kept here). After the settle, silent when the coordinator works again; then once per idle spell
   (`.laneguard-idle-<pane>` records it, removed when the pane works again or a check finds nothing to tell);
 - a coordinator pane that is gone with open lanes: their names, once (`.coordinator-gone-<pane>`: both events fire
   for one pane).
@@ -311,8 +312,8 @@ class Guard:
         if now is not None and (now != "blocked" if status == "blocked" else now not in SETTLED):
             return
         if status != "blocked":
-            if not mirror:  # forwarded here: its delivery record (and so what is unread) is its coordinator's
-                self.unread_result(lane, record, mirror)
+            # A lane forwarded here too: its assignment record is here, and a wait forwarded here writes it (#234 B7).
+            self.unread_result(lane, record, mirror)
             return
         where, read = self.commands(lane, record, mirror)
         tool = ctx.TOOL

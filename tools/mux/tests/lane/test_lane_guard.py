@@ -190,14 +190,25 @@ def test_a_lane_forwarded_from_another_machine_is_found_by_its_start_record(scen
     assert len(scene.fire("w3:p2", "blocked")) == 1  # a pid that is no forwarded command does not arm it
     scene.arm("fix-db", ".remote-pid", "lane", "forwarded", "--interface", "1")
     assert scene.fire("w3:p2", "blocked") == []  # the coordinator's wait, forwarded here, arms it
-    # A result there is the coordinator's to judge (its delivery record is on its machine, a forwarded wait never
-    # marks it seen here): settling with one is no "result nobody is waiting for" here.
+    # Its assignment record is here, on the lane's machine (#234 B7), and a wait forwarded here writes its `delivered`
+    # here: a fresh result nobody was given is told here, naming the coordinator's machine; once a forwarded wait
+    # delivered it, the lane is silent.
     for suffix in (".remote-pid",):
         scene.file("fix-db", suffix).unlink()
     result = scene.base / "fix-db-result.md"
-    result.write_text("RESULT: done\n")
     scene.record("fix-db", lane="fix-db", pane_id="w3:p2", machine_label="box2", coordinator="w9:p1",
                  coordinator_machine="mac", result_file=str(result))
+    scene.pane("w3:p2", "fix-db")
+    scene.assign("fix-db", result, sent=time.time() - 60)
+    result.write_text("RESULT: done\n")
+    notices = scene.fire("w3:p2", "idle")
+    assert len(notices) == 1, notices
+    [(title, body)] = notices
+    assert title == "Lane fix-db has a result nobody is waiting for"
+    assert body.startswith(f"{result} on box2 (coordinator: mac) ends with 'RESULT: done'"), body
+    assert scene.told("fix-db") == (digest(result), None)
+    result.write_text("RESULT: done, again\n")
+    scene.deliver("fix-db", result)  # a wait forwarded here delivered it
     assert scene.fire("w3:p2", "idle") == []
 
 
