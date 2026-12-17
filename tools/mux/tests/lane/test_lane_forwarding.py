@@ -1069,6 +1069,20 @@ class ForwardedSendFailureTests(ForwardTestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("not the lane your pointer binds", refused.stdout + refused.stderr)
 
+    def test_a_send_refused_there_for_its_assignment_record_exits_1_also_with_foreground(self) -> None:
+        # #234 B5 review: Herdr there cannot tell the pane's instance (no shell PID), so the send there is refused
+        # before anything is typed; here it exits 1 as a local refusal does, --foreground included (a failed
+        # submission keeps exit 0 with --foreground), and arms no wait.
+        unkeyed = {"FAKE_SHELL_PID": ""}
+        self.start(**unkeyed)
+        for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.1")):
+            refused = self.run_tool("send", "fix-x", "go", *mode, **unkeyed)
+            self.assertEqual(refused.returncode, 1, (mode, refused.stdout + refused.stderr))
+            told = refused.stdout + refused.stderr
+            self.assertEqual(told.count("lane fix-x: refused: its assignment record cannot be kept"), 1, (mode, told))
+            self.assertEqual([line for line in self.peer_calls() if "agent prompt fix-x" in line], [], mode)
+        self.assertFalse((self.peer / "fix-x/.meta/assignment.json").exists())
+
 
 class ForwardedWaitTests(ForwardTestCase):
 

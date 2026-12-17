@@ -41,6 +41,14 @@ from .waiting import wait_message
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
+def not_sent() -> int:
+    """A send refused before anything was sent: exit 1, also with --foreground; a command another machine forwarded
+    here says so in its trailer (`send_refused`), so that machine exits 1 too rather than as for a failed submission."""
+    if ctx.FORWARD_RESULT is not None:
+        ctx.FORWARD_RESULT["send_refused"] = True
+    return 1
+
+
 def unrecorded(lane: str, error: object) -> int:
     """A send that cannot keep its target's assignment record: refused, nothing sent (exit 1), the reason in the
     target's log and on stderr with the fix."""
@@ -48,7 +56,7 @@ def unrecorded(lane: str, error: object) -> int:
     print(f"{mux_label()} lane {lane}: refused: its assignment record cannot be kept ({error}), so a wait could not tell "
           f"its result from an older one; nothing was sent. Check {mux_label()} ({server_status_command(None)}) and "
           "send again once it names the pane's instance.", file=sys.stderr)
-    return 1
+    return not_sent()
 
 
 def no_pane(lane: str) -> int:
@@ -57,7 +65,7 @@ def no_pane(lane: str) -> int:
     log(state_path(lane, ".log"), "send refused: no pane instance to key its assignment record to (agent_not_found)")
     print(f"{mux_label()} lane {lane}: refused: no live pane to key its assignment record to (agent_not_found: its pane "
           "is gone, or no agent has the name); nothing was sent. Inspect the lane and its pane.", file=sys.stderr)
-    return 1
+    return not_sent()
 
 
 def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -190,10 +198,13 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if submitted.code != 0:
             failure = (submitted.stdout + submitted.stderr).strip() or f"send on {remote['machine']} failed"
             log(path, f"sent to {args.lane} on {remote['machine']}: {failure[:300]}")
-            print(failure, file=None if args.foreground else sys.stderr)
-            # A refusal there (a stale pointer: the name is another lane's) sent nothing and arms nothing: exit 1, as
-            # a forwarded wait's; a failed submission keeps the local send's exit (0 with --foreground).
-            return 1 if submitted.refused or not args.foreground else 0
+            refused_there = bool((submitted.trailer or {}).get("send_refused"))  # sending.not_sent there
+            if not refused_there:  # a refused send's reason reached stderr already (forwarding.call relays it)
+                print(failure, file=None if args.foreground else sys.stderr)
+            # A refusal there (a stale pointer: the name is another lane's; a send that could not keep its assignment
+            # record) sent nothing and arms nothing: exit 1, as a forwarded wait's and a local refusal's; a failed
+            # submission keeps the local send's exit (0 with --foreground).
+            return 1 if submitted.refused or refused_there or not args.foreground else 0
         log(path, f"sent to {args.lane} on {remote['machine']}")
         delivery.drop_kept_cursor(args.lane, who)  # stale now: the record there holds this send
         if no_wait:
@@ -208,7 +219,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             args.until_file = new_result_file(args.lane)
         except (LaneError, OSError) as error:
             print(f"{mux_label()} lane {args.lane}: no result file allocated ({error}); nothing was sent.", file=sys.stderr)
-            return 1
+            return not_sent()
         args.text += (f"\n\nWrite your whole result to {args.until_file}, in English; its last line is "
                       "`RESULT: done` or `RESULT: BLOCKED <reason>`, with nothing after it.")
         note = f" New result file {args.until_file}."
@@ -239,7 +250,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         except StateLockBusy:
             print(f"{mux_label()} lane {args.lane}: state lock busy: nothing was sent (not a lane result).",
                   file=sys.stderr)
-            return 1
+            return not_sent()
         if plan is not None:  # the snapshot, before the prompt goes in
             try:
                 plan.begin(args.until_file, spec, float(marker["time"]),
@@ -247,7 +258,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             except StateLockBusy:
                 print(f"{mux_label()} lane {args.lane}: state lock busy: nothing was sent (not a lane result).",
                       file=sys.stderr)
-                return 1
+                return not_sent()
             except OSError as error:
                 return unrecorded(args.lane, error)
         failure, submitted_note, submitted = submit(args.lane, args.text)
