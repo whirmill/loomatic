@@ -400,6 +400,7 @@ export const Type = {
   Array: (i, o) => ({ i, o }),
   String: (o) => o,
   Number: (o) => o,
+  Boolean: (o) => o,
   Optional: (x) => x,
 };`;
 const agentStub = `export const defineTool = (x) => x;`;

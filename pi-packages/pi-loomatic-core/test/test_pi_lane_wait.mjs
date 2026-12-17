@@ -9,7 +9,9 @@
 //   state, and shutting down one instance does not disturb the other).
 // - session_shutdown kills every live child (including older waits on a lane) and silences
 //   late closes across session generations.
-// - Plain lane_wait surface (no new tool or option) and dedup/re-arm behavior stay unchanged.
+// - The lane_wait surface (its brief/new_result options aside) and dedup/re-arm behavior stay unchanged.
+// - brief / new_result (#234) map to `lane send --brief` / `--new-result`; conflicting combinations are refused
+//   before anything runs.
 //
 // Deterministic synchronization: fake `lane` and `mux-job` CLIs block on per-invocation control
 // files (atomic ready.json / release.json / exited-cleanly.json / signaled.txt), with no sleeps
@@ -43,6 +45,7 @@ export const Type = {
 	Array: (items, options) => ({ items, options }),
 	String: (options) => ({ type: "string", ...(options ?? {}) }),
 	Number: (options) => ({ type: "number", ...(options ?? {}) }),
+	Boolean: (options) => ({ type: "boolean", ...(options ?? {}) }),
 	Optional: (schema) => ({ optional: true, schema }),
 };`;
 const agentStub = `export const defineTool = (tool) => tool;`;
@@ -619,13 +622,13 @@ try {
 		assert.equal(inst.sent[0].message.content, "Lane zeta: gen2 outcome");
 	});
 
-	// 7. Plain lane_wait surface (no new tool or option) and dedup/re-arm behavior otherwise unchanged.
+	// 7. The lane_wait surface (its brief/new_result options aside) and dedup/re-arm behavior otherwise unchanged.
 	await runCase("7. plain lane_wait surface and behavior otherwise unchanged", async ({ ctrlDir, track }) => {
 		const inst = track();
 		assert.deepEqual([...inst.tools.keys()].sort(), ["job_wait", "lane_wait"], "no new tool registered");
 		assert.deepEqual(
 			Object.keys(inst.tools.get("lane_wait").parameters).sort(),
-			["lane", "prompt", "result_file", "timeout_minutes"],
+			["brief", "lane", "new_result", "prompt", "result_file", "timeout_minutes"],
 			"lane_wait exposes only the supported parameters",
 		);
 
@@ -710,6 +713,68 @@ try {
 		assert.equal(call.args.includes("--checkpoint-pattern"), false);
 		releaseCall(call, { exitCode: 0, stdout: "Lane theta: settled\n" });
 		await waitReaped(call);
+	});
+
+	// 10. brief and new_result (#234) run `lane send --brief` and `lane send <prompt> --new-result`.
+	await runCase("10. brief and new_result map to lane send --brief and --new-result", async ({ ctrlDir, track }) => {
+		const inst = track();
+
+		const briefed = await inst.laneWait({ lane: "iota", brief: true, timeout_minutes: 1 });
+		assert.equal(briefed.terminate, true);
+		assert.match(briefed.content[0].text, /^Armed:/);
+		const c1 = await waitReady(ctrlDir, "lane", 1);
+		assert.deepEqual(c1.args, ["send", "iota", "--brief", "--timeout-min", "1", "--foreground"]);
+		assert.deepEqual(inst.waitEvents.at(-1), { active: true, lane: "iota", label: "Waiting for iota (result)" });
+
+		// brief is a send: on an armed lane it runs again rather than reporting "Already armed".
+		const again = await inst.laneWait({ lane: "iota", brief: true, timeout_minutes: 1 });
+		assert.match(again.content[0].text, /^Armed:/);
+		const c2 = await waitReady(ctrlDir, "lane", 2);
+		assert.deepEqual(c2.args, ["send", "iota", "--brief", "--timeout-min", "1", "--foreground"]);
+
+		await inst.laneWait({ lane: "kappa", prompt: "next task", new_result: true, timeout_minutes: 2 });
+		const c3 = await waitReady(ctrlDir, "lane", 3);
+		assert.deepEqual(c3.args, ["send", "kappa", "next task", "--new-result", "--timeout-min", "2", "--foreground"]);
+		assert.deepEqual(inst.waitEvents.at(-1), { active: true, lane: "kappa", label: "Waiting for kappa (result)" });
+
+		// false is the same as leaving them out.
+		await inst.laneWait({ lane: "lambda", prompt: "go", brief: false, new_result: false, timeout_minutes: 1 });
+		const c4 = await waitReady(ctrlDir, "lane", 4);
+		assert.deepEqual(c4.args, ["send", "lambda", "go", "--timeout-min", "1", "--foreground"]);
+
+		releaseCall(c1, { exitCode: 5 });
+		releaseCall(c2, { exitCode: 0, stdout: "Lane iota: result.md ends with 'RESULT: done'.\n" });
+		releaseCall(c3, { exitCode: 0, stdout: "Lane kappa: result ends with 'RESULT: done'.\n" });
+		releaseCall(c4, { exitCode: 0, stdout: "Lane lambda settled: done.\n" });
+		for (const call of [c1, c2, c3, c4]) await waitReaped(call);
+		await until(() => inst.sent.length === 3, "the three outcomes");
+		assert.deepEqual(inst.sent.map((s) => s.message.content).sort(), [
+			"Lane iota: result.md ends with 'RESULT: done'.",
+			"Lane kappa: result ends with 'RESULT: done'.",
+			"Lane lambda settled: done.",
+		]);
+	});
+
+	// 11. brief excludes prompt, new_result and result_file; new_result needs prompt and excludes result_file. A
+	// refused call runs nothing and arms nothing.
+	await runCase("11. conflicting brief, new_result, prompt and result_file are refused", async ({ ctrlDir, track }) => {
+		const inst = track();
+		const resultFile = path.join(ctrlDir, "result.md");
+		for (const params of [
+			{ prompt: "do it", brief: true },
+			{ brief: true, new_result: true },
+			{ brief: true, result_file: resultFile },
+		]) {
+			await assert.rejects(inst.laneWait({ lane: "mu", timeout_minutes: 1, ...params }), /brief .*excludes prompt, new_result and result_file/);
+		}
+		await assert.rejects(inst.laneWait({ lane: "mu", new_result: true, timeout_minutes: 1 }), /new_result .*needs prompt/);
+		await assert.rejects(
+			inst.laneWait({ lane: "mu", prompt: "do it", new_result: true, result_file: resultFile, timeout_minutes: 1 }),
+			/new_result .*excludes result_file/,
+		);
+		await sleep(100);
+		assert.deepEqual(readdirSync(ctrlDir).filter((entry) => entry.startsWith("lane-")), [], "a refused call runs no lane");
+		assert.deepEqual(inst.waitEvents, [], "a refused call arms nothing");
 	});
 
 	const passed = results.filter((r) => r.ok).length;

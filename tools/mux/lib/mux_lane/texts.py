@@ -389,10 +389,10 @@ Objective and one headed Acceptance, plus context, evidence and constraints)
 between the fields below and the standing rules every lane gets beyond its root
 contract (write scope, paid runs and model changes, lane-heavy, questions,
 checkpoints, the result file and its RESULT: line). It is stored in the lane's directory on its machine, with a new
-result file name, and `lane send <lane> --brief` submits the kickoff
-prompt and waits on that file (until then `status` and `watch` keep the
-previous task's). `brief` prints both paths and the prompt (Pi: lane_wait's
-`prompt` and `result_file`). Run it again for a follow-up task on a kept lane.
+result file name, and `lane send <lane> --brief` (Pi: lane_wait with `brief`)
+submits the kickoff prompt and waits on that file (until then `status` and
+`watch` keep the previous task's). `brief` prints both paths and the prompt.
+Run it again for a follow-up task on a kept lane.
 
 --writes names what the lane may change (paths, an app, a database; repeat it);
 --read-only: nothing but its result file. --branch defaults to the --wt-branch
