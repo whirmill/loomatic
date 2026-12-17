@@ -31,7 +31,9 @@ from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
 from .forwarding import checked_lane, forward_wait, last_error
 from .forwarding import send as forward_send
-from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
+from .processes import (
+    NOTIFIED, QUEUED, async_list, detach, own_group, replace_running, running_wait, stopped_message, wake,
+)
 from .results import result_line
 from .state import (
     digest, lane_record, lock_timeout, log, mark_seen, notify, rearm_command, recorded_result_file, records_locked,
@@ -352,6 +354,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     ctx.DELIVERING = True
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
+        announced = False
         if args.foreground:
             delivered = False
             try:
@@ -363,13 +366,15 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             if remote is not None and forwarded_code not in (0, CHECKPOINT_EXIT):
                 exit_code = forwarded_code
         else:
-            delivered = wake(args.lane, args.thread, message, path,
-                             ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
+            woken = wake(args.lane, args.thread, message, path,
+                         ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
+            delivered, announced = woken == QUEUED, woken == NOTIFIED
             exit_code = 0
         if delivered:
             for seen_lane, seen_path, _ in seen_pending:
                 mark_seen(seen_lane, seen_path)
-        delivery.commit(delivered)  # the record's `delivered` and this caller's cursor, now that it has the outcome
+        # The record's `delivered` and this caller's cursor, now that it has the outcome (only `announced`: a notice).
+        delivery.commit(delivered, announced=announced)
         ledger.flush(delivered, by=flush_by)
         if delivered and pending is not None:  # the target's records of the delivered outcome, here
             pending.take()

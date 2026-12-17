@@ -682,6 +682,13 @@ class Pending:
             if lane in records and records[lane] is None and self.record is not None:
                 drop_pointer(lane, self.record)  # closed there (close-on-done)
 
+    def announce(self) -> None:
+        """The outcome was not delivered: this process's Codex wake fell back to a notification. A watch's local
+        child's results are kept `announced` here (delivery.apply), still unread; another machine's lanes keep theirs
+        there, and this caller's cursors stay where they were."""
+        if self.local:
+            delivery.apply((self.answer.trailer or {}).get("deliveries"), announced=True)
+
 
 def forward_wait(args: argparse.Namespace, record: dict) -> tuple[str, int, Pending | None]:
     """A forwarded lane's wait: `wait --foreground` there (held: it stops when this side goes away), against this

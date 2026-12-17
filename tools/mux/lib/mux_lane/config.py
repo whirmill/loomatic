@@ -67,7 +67,8 @@ FLUSH_LOCK_TIMEOUT_S = float(lane_env("FLUSH_TIMEOUT_S") or LOCK_TIMEOUT_S)
 FLUSHER_TIMEOUT_S = lane_env_float("FLUSHER_TIMEOUT_S", 120)
 STOPPED_FLUSH_TIMEOUT_S = 2.0
 FLUSH_SWEEP_AGE_S = 86_400.0  # autoprune sweeps/replays .claims/flush-*.json older than 1 day
-CODEX_QUEUE_TIMEOUT_S = lane_env_float("CODEX_QUEUE_TIMEOUT_S", 30)
+# The bound on `codex queue` (processes.wake): past it the Codex wake falls back to a notification.
+CODEX_QUEUE_TIMEOUT_S = constant("mux_lane.config.CODEX_QUEUE_TIMEOUT_S", 30.0)
 PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
 REMOTE_BACKSTOP_S = 10  # a follow with an `alive` check asks it this often
 RESULT_TEXT_MAX = 1_000_000
