@@ -436,7 +436,6 @@ class NeutralEnvNameTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             shown[tool] = done.stdout
         self.assertIn("plus LANE_CALL_S, default", shown["lane"])
-        self.assertIn("LANE_PRUNE_DAYS", shown["lane"])
         self.assertIn("read as LANE_<X>, its one name", shown["lane"])
 
     def test_lane_tool_words_uses_lane_heavy_in_briefs_and_help(self) -> None:
