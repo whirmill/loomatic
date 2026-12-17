@@ -240,7 +240,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 log(path, f"no assignment record: {error}")
         failure, submitted_note, submitted = submit(args.lane, args.text)
         note += submitted_note
-        if submitted:
+        if submitted and not failure:  # a failed send arms no wait: its marker stays as the old engine knows it
             record_submitted(args.lane, seq, submitted)
         if plan is not None and plan.snapshot is not None:
             try:

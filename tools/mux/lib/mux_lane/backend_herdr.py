@@ -308,8 +308,8 @@ class HerdrBackend(herdr_provider.HerdrProvider):
 
     def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]:
         """Submit; return (blocking message or None, note for the outcome, what the submission showed:
-        working or blocked as `herdr agent prompt --wait` saw it, unconfirmed on a stall or timeout; None when
-        nothing was sent)."""
+        working or blocked as `herdr agent prompt --wait` saw it, unconfirmed on a stall or timeout, and with the
+        failure when the call was killed past its bound (herdr_unresponsive); None when nothing was sent)."""
         state, error = herdr("agent", "prompt", lane, text, "--wait", "--until", "working",
                              "--until", "blocked", "--timeout", str(SUBMIT_MS))
         if state:
@@ -319,6 +319,9 @@ class HerdrBackend(herdr_provider.HerdrProvider):
                     "before resending.", "unconfirmed")
         if error == "agent_blocked":
             return f"Herdr lane {lane} is waiting on a dialog, nothing was sent. Read the dialog in full.", "", None
+        if error == "herdr_unresponsive":  # killed past its bound, its prompt maybe in: unconfirmed, never "not sent"
+            return (f"Herdr lane {lane}: the prompt failed ({error}) with no answer from Herdr; it may still have been "
+                    "delivered: inspect the lane before resending.", "", "unconfirmed")
         return f"Herdr lane {lane}: the prompt failed ({error}). Inspect the lane and its pane.", "", None
 
     def screen_lines(self, name: str) -> list[str] | None:

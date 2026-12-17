@@ -31,7 +31,8 @@ UNNAMED_LANE = mux_shared.UNNAMED_LANE  # a lane whose name is gone
 
 def submit(lane: str, text: str) -> tuple[str | None, str, str | None]:
     """Submit; return (blocking message or None, note for the outcome, what the submission showed:
-    working, blocked, exited or unconfirmed; None when nothing was sent)."""
+    working, blocked, exited or unconfirmed; None only when nothing was sent). A blocking message with
+    `unconfirmed`: the call failed once the prompt may have gone in."""
     return current().submit(lane, text)
 
 

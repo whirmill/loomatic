@@ -90,12 +90,13 @@ class Assigning:
         return self.snapshot
 
     def submitted(self, failure: str | None, shown: str | None) -> str:
-        """After the submission: a failure (the provider's contract: nothing was sent) puts the record before this send
-        back, its send, path and cursors intact; else what the submission showed (`unconfirmed`: it may have gone in,
-        never retried) is kept, and a new assignment's earlier cursors go. What happened, for the log."""
+        """After the submission: a failure before any input (nothing shown: the provider's contract, nothing was sent)
+        puts the record before this send back, its send, path and cursors intact; else what the submission showed is
+        kept (`unconfirmed`: it may have gone in, never retried; a failure once input may have entered is that too),
+        and a new assignment's earlier cursors go. What happened, for the log."""
         if self.snapshot is None:
             return "no snapshot"
-        if failure is not None:
+        if failure is not None and shown is None:
             kept = assignments.restore(self.directory, self.where, self.before, self.snapshot)
             return "not sent: the prior assignment restored" if kept else "not sent: a later send's record kept"
         assignments.submitted(self.directory, self.where, self.snapshot, shown,

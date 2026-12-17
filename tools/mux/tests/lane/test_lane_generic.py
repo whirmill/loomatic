@@ -511,6 +511,36 @@ def test_an_unconfirmed_submission_is_reported_and_never_retried(engine: Engine)
     assert record is not None and (record["result_path"], record["submitted"]) == (str(path), "unconfirmed")
 
 
+def test_a_submission_failing_once_input_may_have_entered_keeps_the_new_assignment(engine: Engine) -> None:
+    """#234 B3 review: a provider error once the prompt may have gone in (the failure with `unconfirmed`) never puts the
+    prior assignment back: the new one stays, marked unconfirmed, its earlier cursors gone; the failure is reported and
+    the prompt submitted once."""
+    store = engine.modules["assignments"]
+    pane = engine.fake.add_pane("editor", agent="idle")
+    first_path = engine.base / "first.md"
+    assert engine.run("send", pane, "task 1", "--no-wait", "--until-file", str(first_path))[0] == 0
+    first, directory = assignment(engine, pane)
+    assert first is not None
+    store.write_cursor(directory, "block:01", first["send_id"], checkpoint=1)
+    engine.fake.table[pane].agent = "idle"
+    submit = engine.fake.submit
+
+    def failed_late(lane: str, text: str) -> Any:
+        submit(lane, text)
+        return ("lane: the prompt failed (unresponsive) once its text was going in; it may still have been delivered",
+                "", "unconfirmed")
+
+    engine.fake.submit = failed_late  # type: ignore[method-assign]
+    second_path = engine.base / "second.md"
+    code, out, err = engine.run("send", pane, "task 2", "--no-wait", "--until-file", str(second_path))
+    assert code == 1 and "it may still have been delivered" in err, (out, err)
+    record, _ = assignment(engine, pane)
+    assert record is not None and (record["result_path"], record["submitted"]) == (str(second_path), "unconfirmed")
+    assert record["send_id"] != first["send_id"]
+    assert store.read_cursor(directory, "block:01", first["send_id"]) == {}
+    assert engine.fake.table[pane].prompts == ["task 1", "task 2"]
+
+
 def test_close_still_refuses_a_bare_pane(engine: Engine) -> None:
     """A bare pane's assignment record is no start record: close refuses the pane, leaves it open and its record."""
     pane = engine.fake.add_pane("editor", agent="idle")

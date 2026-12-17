@@ -898,6 +898,24 @@ def no_auto_prune() -> Any:
     return unittest.mock.patch.dict(os.environ, {"LANE_AUTO_PRUNE": "0", **owner_env()})
 
 
+class HerdrSubmitTests(unittest.TestCase):
+    """HerdrBackend.submit's answer once its one `herdr agent prompt --wait` call fails (#234 B3 review)."""
+
+    def test_a_prompt_call_killed_past_its_bound_is_unconfirmed_and_a_refusal_sent_nothing(self) -> None:
+        backend_herdr = lane_module("backend_herdr")
+        backend = backend_herdr.HerdrBackend()
+        with unittest.mock.patch.object(backend_herdr, "herdr", return_value=(None, "herdr_unresponsive")):
+            failure, note, shown = backend.submit("lane-a", "do it")
+        self.assertEqual((note, shown), ("", "unconfirmed"))
+        self.assertIn("(herdr_unresponsive)", failure or "")
+        self.assertIn("it may still have been delivered", failure or "")
+        for refused in ("agent_not_found", "agent_blocked"):  # Herdr's own answer: the prompt never went in
+            with unittest.mock.patch.object(backend_herdr, "herdr", return_value=(None, refused)):
+                failure, _, shown = backend.submit("lane-a", "do it")
+            self.assertIsNone(shown, refused)
+            self.assertTrue(failure, refused)
+
+
 NO_AUTO_PRUNE = no_auto_prune()
 
 
