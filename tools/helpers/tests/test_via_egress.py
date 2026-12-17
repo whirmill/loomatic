@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""via-mac-egress checks the reverse SOCKS forward, then sets the proxy for one command only; a local fake forward."""
+"""via-egress checks the reverse SOCKS forward, then proxies one command only; a local fake forward."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-TOOL = ROOT / "tools/helpers/bin/via-mac-egress"
+TOOL = ROOT / "tools/helpers/bin/via-egress"
+LEGACY_TOOL = ROOT / "tools/helpers/bin/via-mac-egress"
 
 
 class FakeForward:
@@ -50,46 +51,66 @@ def closed_port(test: unittest.TestCase) -> int:
     return holder.getsockname()[1]
 
 
-class ViaMacEgressTests(unittest.TestCase):
-    def run_tool(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+class ViaEgressTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep the base failure an assertion: the renamed public executable is the behavior under test.
+        self.assertTrue(TOOL.is_file(), f"missing renamed executable: {TOOL}")
+
+    def run_tool(self, *args: str, tool: Path = TOOL, **env: str) -> subprocess.CompletedProcess[str]:
         base = {key: value for key, value in os.environ.items()
-                if key.lower() not in ("https_proxy", "all_proxy") and not key.startswith("VIA_MAC_EGRESS_")}
-        return subprocess.run([sys.executable, str(TOOL), *args], env={**base, **env}, capture_output=True,
+                if key.lower() not in ("https_proxy", "all_proxy")
+                and not key.startswith(("VIA_EGRESS_", "VIA_MAC_EGRESS_"))}
+        return subprocess.run([sys.executable, str(tool), *args], env={**base, **env}, capture_output=True,
                               text=True, timeout=30)
 
     def test_up_sets_the_proxy_for_that_command_only(self) -> None:
         forward = FakeForward()
         self.addCleanup(forward.close)
         result = self.run_tool("sh", "-c", 'printf "%s|%s|%s|%s|%s\\n" "$HTTPS_PROXY" "$https_proxy" "$ALL_PROXY" '
-                               '"$all_proxy" "${HTTP_PROXY:-none}"', VIA_MAC_EGRESS_PORT=str(forward.port))
+                               '"$all_proxy" "${HTTP_PROXY:-none}"', VIA_EGRESS_PORT=str(forward.port))
         self.assertEqual(result.returncode, 0, result.stderr)
         proxy = f"socks5h://127.0.0.1:{forward.port}"
         self.assertEqual(result.stdout, f"{proxy}|{proxy}|{proxy}|{proxy}|none\n")
-        self.assertEqual(self.run_tool("sh", "-c", "exit 7", VIA_MAC_EGRESS_PORT=str(forward.port)).returncode, 7)
-        check = self.run_tool("--check", VIA_MAC_EGRESS_PORT=str(forward.port), VIA_MAC_EGRESS_SERVICE="egress-x")
+        self.assertEqual(self.run_tool("sh", "-c", "exit 7", VIA_EGRESS_PORT=str(forward.port)).returncode, 7)
+        check = self.run_tool("--check", VIA_EGRESS_PORT=str(forward.port), VIA_EGRESS_SERVICE="egress-x")
         self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual(check.stdout, f"via-mac-egress: forward up on 127.0.0.1:{forward.port} "
-                                       "(mux-service egress-x on the Mac)\n")
-        missing = self.run_tool("no-such-command-xyz", VIA_MAC_EGRESS_PORT=str(forward.port))
+        self.assertEqual(check.stdout, f"via-egress: forward up on 127.0.0.1:{forward.port} "
+                                       "(mux-service egress-x on the egress machine)\n")
+        missing = self.run_tool("no-such-command-xyz", VIA_EGRESS_PORT=str(forward.port))
         self.assertEqual(missing.returncode, 127)
         self.assertIn("cannot run no-such-command-xyz", missing.stderr)
 
-    def test_down_names_the_restart_on_the_coordinators_machine_and_runs_nothing(self) -> None:
+    def test_legacy_shim_and_variables_remain_compatible_but_new_values_win(self) -> None:
+        forward = FakeForward()
+        self.addCleanup(forward.close)
+        legacy_port = closed_port(self)
+        # New values take precedence even when the release-compatibility values disagree.
+        preferred = self.run_tool("--check", VIA_EGRESS_PORT=str(forward.port), VIA_MAC_EGRESS_PORT=str(legacy_port))
+        self.assertEqual(preferred.returncode, 0, preferred.stderr)
+        self.assertIn(f"127.0.0.1:{forward.port}", preferred.stdout)
+        # The retired command remains a forwarding entry point and accepts its former variables for one release.
+        legacy = self.run_tool("--check", tool=LEGACY_TOOL, VIA_MAC_EGRESS_PORT=str(forward.port),
+                               VIA_MAC_EGRESS_SERVICE="egress-x")
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertEqual(legacy.stdout, f"via-egress: forward up on 127.0.0.1:{forward.port} "
+                                        "(mux-service egress-x on the egress machine)\n")
+
+    def test_down_names_the_restart_on_the_egress_machine_and_runs_nothing(self) -> None:
         port = closed_port(self)
-        marker = Path(os.environ.get("TMPDIR", "/tmp")) / f"via-mac-egress-ran-{os.getpid()}"
-        result = self.run_tool("touch", str(marker), VIA_MAC_EGRESS_PORT=str(port),
-                               VIA_MAC_EGRESS_SERVICE="egress-socks-box")
+        marker = Path(os.environ.get("TMPDIR", "/tmp")) / f"via-egress-ran-{os.getpid()}"
+        result = self.run_tool("touch", str(marker), VIA_EGRESS_PORT=str(port), VIA_EGRESS_SERVICE="egress-socks-box")
         self.assertEqual(result.returncode, 69)
         self.assertIn(f"forward on 127.0.0.1:{port} is down", result.stderr)
-        self.assertIn("Ask the coordinator to bring it back on its machine (the Mac): "
+        self.assertIn("Ask the coordinator to bring it back on the egress machine: "
                       "`mux-service restart egress-socks-box` if `mux-service list` there still shows it", result.stderr)
-        self.assertIn("else start the forward again as it was set up on that machine (a reverse SOCKS forward kept "
+        self.assertIn("else start the forward again as it was set up on the egress machine (a reverse SOCKS forward kept "
                       'by a mux-service there; its setup is machine-local, see docs/orchestration.md, "Borrowed '
                       'network egress")', result.stderr)
         self.assertNotIn("herdr-service", result.stderr)
+        self.assertNotIn("Mac", result.stderr)
         self.assertFalse(marker.exists())
-        # Without VIA_MAC_EGRESS_SERVICE the name is never guessed from this host's name.
-        default = self.run_tool("--check", VIA_MAC_EGRESS_PORT=str(port))
+        # Without VIA_EGRESS_SERVICE the name is never guessed from this host's name.
+        default = self.run_tool("--check", VIA_EGRESS_PORT=str(port))
         self.assertEqual(default.returncode, 69)
         self.assertIn("`mux-service restart <the service forwarding this port (mux-service list there)>`", default.stderr)
 
@@ -100,7 +121,7 @@ class ViaMacEgressTests(unittest.TestCase):
             port = closed_port(self)
             (state / "egress-x.json").write_text(json.dumps({"stopped_at": 1, "command": [
                 "ssh", "-N", "-R", f"127.0.0.1:{port}", "box"]}))
-            result = self.run_tool("--check", XDG_STATE_HOME=tmp, VIA_MAC_EGRESS_PORT=str(port), VIA_MAC_EGRESS_SERVICE="egress-x")
+            result = self.run_tool("--check", XDG_STATE_HOME=tmp, VIA_EGRESS_PORT=str(port), VIA_EGRESS_SERVICE="egress-x")
             self.assertEqual(result.returncode, 69, result)
             self.assertIn("`mux-service restart egress-x` if `mux-service list` there still shows it "
                           "(including stopped or gone)", result.stderr)
@@ -108,16 +129,17 @@ class ViaMacEgressTests(unittest.TestCase):
     def test_a_listener_that_is_not_socks5_is_down(self) -> None:
         forward = FakeForward(answer=b"HTTP/1.1 400\r\n")
         self.addCleanup(forward.close)
-        result = self.run_tool("--check", VIA_MAC_EGRESS_PORT=str(forward.port))
+        result = self.run_tool("--check", VIA_EGRESS_PORT=str(forward.port))
         self.assertEqual(result.returncode, 69)
         self.assertIn("is not a SOCKS5 forward", result.stderr)
 
     def test_usage(self) -> None:
         self.assertEqual(self.run_tool().returncode, 2)
         help_text = self.run_tool("--help").stdout
-        self.assertIn("via-mac-egress <command>", help_text)
+        self.assertIn("via-egress <command>", help_text)
         self.assertIn("including stopped or\ngone", help_text)
-        self.assertNotEqual(self.run_tool("--check", VIA_MAC_EGRESS_PORT="nope").returncode, 0)
+        self.assertNotIn("Mac", help_text)
+        self.assertNotEqual(self.run_tool("--check", VIA_EGRESS_PORT="nope").returncode, 0)
 
 
 if __name__ == "__main__":
