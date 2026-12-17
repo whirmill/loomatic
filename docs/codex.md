@@ -230,7 +230,7 @@ python3 installer/lib/loomatic_installer/codex_source_inventory.py   # runtime s
 
 ## MCP
 
-The baseline defines no global MCP server (`check_codex_plugins.py` fails on any
+The baseline defines no global MCP server (`tests/repo/test_codex_plugins.py` fails on any
 `[mcp_servers]` entry or plugin `mcp_servers` override). The formerly agent-scoped servers
 (ClickUp, Context7, Figma, Medusa, Notion, 1Password, Railway, Sentry, shadcn)
 retired with the agent catalog. Use an
@@ -263,16 +263,20 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 ## Verification
 
 ```sh
+uv run pytest tests/repo/test_codex_agents.py tests/repo/test_codex_skills.py tests/repo/test_codex_plugins.py
+uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
 python3 tests/repo/check_codex_agents.py
 python3 tests/repo/check_codex_skills.py
 python3 tests/repo/check_codex_plugins.py
-uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
 ```
 
-All of them also run as `tests/repo/test_gate_scripts.py` cases (pr-gate), where `check_codex_skills`
-and `check_codex_plugins` use `--source-only`. Run directly, those two also inspect
-the installed runtime (`--strict-prompt-discovery` makes missing plugin skills
-fail; with `features.plugins` off, `check_codex_plugins` requires that no plugin
-is loaded, and `check_codex_skills` that no skill the installed config turns off
-by name is advertised); `check_codex_agents.py --runtime-models` checks the configured models
+The pytest suites check the repository source and run in pr-gate with `tests/repo`.
+The three `check_codex_*.py` scripts remain for installed-runtime inspection until
+`verify --live` takes it over; each repeats the source checks first, and
+`--source-only` stops `check_codex_skills` and `check_codex_plugins` there. Run
+without it, those two inspect the installed runtime (`--strict-prompt-discovery`
+makes missing plugin skills fail; with `features.plugins` off, `check_codex_plugins`
+requires that no plugin is loaded, and `check_codex_skills` that no skill the
+installed config turns off by name is advertised); `check_codex_agents.py
+--runtime-models` checks the configured models
 against the installed CLI. None performs model inference.

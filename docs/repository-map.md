@@ -79,7 +79,7 @@ An install never removes a file, settings entry or plugin link it no longer mana
 | Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [orchestration](orchestration.md) |
 | Codex model, features, plugins | `dotfiles/codex/.codex/config.toml` |
 | Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`installer/lib/loomatic_installer/skill_selection.py`; a file may come from a tool's sources under `tools/`, as `forge-pr-workflow`'s scripts from `tools/forge/lib`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
-| Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `tests/repo/check_third_party.py` |
+| Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `tests/repo/test_third_party.py` |
 | Pi packages | `dotfiles/pi/.pi/agent/settings.json`; `pi-packages/`; tool rendering in `pi-packages/pi-render`; Rex OSC 7501 status in `pi-packages/pi-loomatic-core/rex-status.ts` |
 | Claude settings | `dotfiles/claude/.claude/settings.json` |
 | Memory | `tools/engram/`, `skills/engram-memory/`, the Pi package `pi-packages/pi-engram-memory` |
