@@ -210,12 +210,13 @@ def submitted(directory: Path, where: Instance, snapshot: Mapping[str, Any], sho
               rotated: bool) -> dict | None:
     """The submission of `snapshot`'s prompt returned with no failure (`shown`: kinds.Submitted's value, `unconfirmed`
     when nothing showed): note it in the record, and for a new assignment drop every cursor of an earlier send. The
-    record written; None when a later send replaced the snapshot meanwhile (then only the cursors are judged)."""
+    record written; None when a later send replaced the snapshot meanwhile (then only the cursors are judged: those of
+    the send the record holds now are kept, never dropped as this one's earlier ones)."""
     with records_locked(timeout=lock_timeout()):
         record = current(directory, where)
         written = write(directory, {**record, "submitted": shown}) if record and ours(record, snapshot) else None
         if rotated:
-            drop_cursors(directory, keep=snapshot.get("send_id"))
+            drop_cursors(directory, keep=(record or snapshot).get("send_id"))
         return written
 
 
