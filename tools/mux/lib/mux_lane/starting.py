@@ -26,7 +26,6 @@ from . import forwarding
 from .errors import LaneError, LoginFailed, StartupError, StartupQuota
 from .forwarded import forwarded, parent_fields
 from .ledger import coordinator_pane
-from .guards import guard_mode
 from .results import lane_result
 from .routing import Route, check_billing, take
 from .sessions import resume_argv
@@ -295,74 +294,39 @@ def existing_lane(name: str) -> str | None:
 
 @dataclass
 class Admission:
-    """A start's admission: the load line to print, the lane_admission warning (mode warn) and the event its
-    lane history records (a warning, or a refusal passed with --force); `refused`: why it is refused (refusal()
-    raises it, outside the admission lock), with the live lanes there its hint looks at."""
+    """A start's admission: the cap line to print and the event its lane history records (the cap passed with
+    --force); `refused`: why it is refused (refusal() raises it, outside the admission lock), with the live lanes
+    there its hint looks at."""
     line: str
-    warning: str | None = None
     event: dict | None = None
     refused: str | None = None
     live: list[tuple[str, dict]] = field(default_factory=list)
-    down: frozenset[str] = frozenset()  # the multiplexers the count could not ask (admission.Panes.down)
+    down: frozenset[str] = frozenset()  # the multiplexers the count could not ask (admission.Listing.down)
 
 
 def admission_check(name: str, force: bool, report: dict | None = None) -> Admission:
-    """The target machine's lane-heavy budget, under admission.locked() when it starts a lane: refused over it
-    unless --force (Admission.refused; refusal() raises it once the lock is released).
-
-    Over budget (always refused): the load rule of lane-heavy's report (mux_heavy.load_verdict: measured CPU busy at
-    or above LANE_HEAVY_MAX_CPU_PCT, or a 1-minute load above the cores and rising; the load average alone when the
-    CPU was not sampled), or this machine's live lanes there (in-flight starts included) at lane-heavy's lane budget
-    (about cores/1.5). Gated by the `lane_admission` guard
-    (guards.guard_mode; warn by default, enforce refuses, off is silent): the live count there, its lanes, their
-    distinct live coordinators (admission.Live), at that budget. `report`: this machine's lane-heavy report, asked
-    before the admission lock. A start forwarded here is admitted here, as one typed here.
-    """
-    where = "this machine"
-    if report is None:
-        try:
-            report = heavy_report(cpu=True)
-        except LaneError as error:
-            return Admission(f"load on {where}: not checked ({error})")
-    if not report or not report.get("load") or not report.get("cores"):
-        return Admission(f"load on {where}: not checked (lane-heavy status unavailable there)")
-    cores = int(report["cores"])
-    load_text, load_over, fallback = mux_heavy.load_verdict(report)
-    budget = int(report.get("lane_budget") or max(1, round(cores / 1.5)))
-    panes = admission.Panes()
-    counted: admission.Live | None
-    counted, live = admission.count(name, panes)
-    lanes = counted.lanes
-    origin = report.get("lane_budget_source")
-    source = f" from {origin}" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
-    line = (f"load on {where}: {load_text}, {lanes} live lane(s) of this machine there "
-            f"(budget {budget}{source}); lane-heavy slots "
-            f"{sum(1 for slot in report.get('slots') or [] if slot.get('busy'))}/{report.get('max')} busy; "
-            + f"live there: {counted.text()}"
-            + (f"; {fallback}" if fallback else ""))
-    over = load_over + ([f"{lanes} lanes reach the budget of {budget}"] if lanes >= budget else [])
-    mode = None
-    gated = f"{counted.text()} reach the budget of {budget}" if counted and counted.total >= budget else None
-    if gated and lanes < budget:  # the lanes alone at the budget: refused above, whatever the mode
-        mode = guard_mode(admission.GUARD)
-        if mode == "enforce":
-            over.append(f"{gated} ({admission.GUARD} = enforce)")
-    if over and not force:
-        return Admission(line, refused=f"{where} is busy: {'; '.join(over)} ({line})",
-                         live=live if lanes >= budget else [], down=frozenset(panes.down))
-    warning = None
-    if mode == "warn":
-        warning = (f"warning: {admission.GUARD} would have refused this start on {where}: {gated}; started anyway "
-                   f"(mode warn). Enforce it with [guards] {admission.GUARD} = \"enforce\" in "
-                   f"${{XDG_CONFIG_HOME:-~/.config}}/mux/config.toml or {admission.GUARD_ENV}=enforce for one call")
-    event = None
-    if mode in ("warn", "enforce") or over:
-        event = {"budget": budget, "over": over + ([gated] if mode == "warn" else []),
-                 **({"live": counted.fields()} if counted else {}),
-                 **({"guard": admission.GUARD, "mode": mode} if mode in ("warn", "enforce") else {}),
-                 **({"forced": "--force"} if over else {})}
-    return Admission(line + (f"; over budget ({'; '.join(over)}), started with --force" if over else ""), warning,
-                     event, down=frozenset(panes.down))
+    """The cap, under admission.locked() when it starts a lane: this machine's lanes (live ones and starts in flight,
+    admission.count) against lane-heavy's lane budget, refused at it unless --force (Admission.refused; refusal()
+    raises it once the lock is released). The only admission rule: no load, CPU or coordinator count. `report`:
+    this machine's lane-heavy report, asked before the admission lock; without one (lane-heavy unavailable) the
+    budget is read here (mux_heavy.lane_budget_info), so the cap always holds. A start forwarded here is admitted
+    here, as one typed here."""
+    budget, origin = (report or {}).get("lane_budget"), (report or {}).get("lane_budget_source")
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
+        budget, origin, _ = mux_heavy.lane_budget_info()
+    source = " from LANE_HEAVY_LANE_BUDGET" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
+    here = admission.Listing()
+    lanes, live = admission.count(name, here)
+    line = (f"lanes on this machine: {lanes} (starts in flight included) of its cap {budget} (lane-heavy's lane "
+            f"budget{source})")
+    down = frozenset(here.down)
+    if lanes < budget:
+        return Admission(line, down=down)
+    over = f"{lanes} lane(s) reach the cap of {budget}"
+    if not force:
+        return Admission(line, refused=f"this machine is at its lane cap: {over} ({line})", live=live, down=down)
+    return Admission(f"{line}; at the cap, started with --force",
+                     {"budget": budget, "over": [over], "live": {"lanes": lanes}, "forced": "--force"}, down=down)
 
 
 def refusal(verdict: Admission) -> LaneError:
@@ -385,13 +349,12 @@ def refusal(verdict: Admission) -> LaneError:
                      f"--force.{hint}")
 
 
-def load_check(name: str, force: bool, report: dict | None = None) -> str:
-    """admission_check's lines to print (the load line, and the lane_admission warning in mode warn); its
-    refusal's LaneError."""
+def cap_check(name: str, force: bool, report: dict | None = None) -> str:
+    """admission_check's line to print; its refusal's LaneError."""
     verdict = admission_check(name, force, report)
     if verdict.refused:
         raise refusal(verdict)
-    return "\n".join(text for text in (verdict.line, verdict.warning) if text)
+    return verdict.line
 
 
 def lane_depth(role: str | None) -> dict:
@@ -464,11 +427,7 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
                    coordinator: str | None, coordinator_workspace: str | None) -> int:
     if reason := existing_lane(args.name):
         raise LaneError(reason)
-    unchecked = heavy = None
-    try:  # asked before the admission lock: a start holds it only to count and reserve
-        heavy = heavy_report(cpu=True) or {}
-    except LaneError as error:
-        unchecked = f"load on this machine: not checked ({error})"
+    heavy = heavy_report()  # asked before the admission lock: a start holds it only to count and reserve
     # Atomic admission: the count (this machine's starts in flight included) and this start's in-flight entry
     # under this machine's lock, so concurrent starts against K free places admit at most K.
     label = None
@@ -476,17 +435,12 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
         if admission.duplicate(args.name):  # its own attempt holds the name: lane_claim would refuse it as well
             raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded "
                             "it: pick another name")
-        verdict = (admission_check(args.name, args.force, heavy) if unchecked is None
-                   else Admission(unchecked))
-        # A forwarded start's coordinator is on the caller's machine: no coordinator of this one.
-        flight = (None if verdict.refused
-                  else admission.reserve(args.name, None if ctx.FORWARDED else coordinator, label))
+        verdict = admission_check(args.name, args.force, heavy)
+        flight = None if verdict.refused else admission.reserve(args.name, label)
     if flight is None:
         raise refusal(verdict)
     try:
         print(verdict.line, flush=True)
-        if verdict.warning:
-            print(verdict.warning, flush=True)
         args.admission_event = verdict.event
         args.admission_down = verdict.down
         with lane_claim(args.name) as claimed:
@@ -637,7 +591,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                           model=args.model, by=coordinator,
                           role=getattr(args, "role", None), route=getattr(args, "route_taken", None),
                           **({"resumed": True} if resume else {}), **identity_fields(data))
-            if event := getattr(args, "admission_event", None):  # a lane_admission warning, or --force over budget
+            if event := getattr(args, "admission_event", None):  # the cap passed with --force
                 ledger.append(args.name, "admission", by=coordinator, **event)
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" for {envelope.machine}" if envelope is not None else "")

@@ -393,11 +393,11 @@ def event_line(row: dict) -> str:
         parts.append(f"{row.get('command')} took it over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
     elif ev == "send-failed":
         parts.append(str(row.get("failure") or ""))
-    elif ev == "admission":  # a lane_admission warning, or a refusal passed with --force
+    elif ev == "admission":  # the cap passed with --force (an older history: a lane_admission warning too)
         if row.get("guard"):
             parts.append(f"{row['guard']} {row.get('mode')}")
         parts.append("; ".join(str(reason) for reason in row.get("over") or []) or "within budget")
-        if isinstance(row.get("live"), dict) and "total" in row["live"]:
+        if isinstance(row.get("live"), dict) and "total" in row["live"]:  # an event before the one cap (#234)
             live = row["live"]
             mirrored = f" + {live['mirrors']} mirrored" if "mirrors" in live else ""  # an event before #220
             parts.append(f"(live {live.get('lanes')} lane(s) + {live.get('coordinators')} coordinator(s)"

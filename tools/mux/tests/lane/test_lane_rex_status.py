@@ -248,7 +248,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         done = self.lane("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
                          LANE_HEAVY_BIN=str(heavy), **herdr)
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("1 lanes reach the budget of 1", done.stderr)
+        self.assertIn("1 lane(s) reach the cap of 1", done.stderr)
         self.assertIn("herdr-w (idle", done.stderr)
         done = self.lane("start", "lane-w", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
                          **herdr)

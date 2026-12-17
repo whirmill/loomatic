@@ -336,24 +336,57 @@ class ForwardedStartTests(ForwardTestCase):
 
     def test_a_start_is_admitted_there_against_that_machines_lanes_never_its_callers_coordinator(self) -> None:
         # box2's lane-heavy budget, here's is never asked; a lane forwarded there counts as one of its lanes, and its
-        # coordinator (this machine's pane w9:p1, a pane ID box2's server may know too) as none of its coordinators.
+        # coordinator (this machine's pane w9:p1, a pane ID box2's server may know too) as nothing: the count is lanes.
         heavy = self.base / "peer-heavy.py"
         heavy.write_text("import json, os\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [0.5] * 3, "
                          "'lane_budget': int(os.environ['FAKE_PEER_BUDGET']) if os.environ.get('FAKE_ON_PEER') "
                          "else 0}))\n")
-        enforce = {"LANE_HEAVY_BIN": str(heavy), "MUX_GUARD_LANE_ADMISSION": "enforce", "FAKE_PEER_ALSO": "w9:p1"}
-        self.start("fix-a", FAKE_PEER_BUDGET="5", **enforce)
+        there = {"LANE_HEAVY_BIN": str(heavy), "FAKE_PEER_ALSO": "w9:p1"}
+        self.start("fix-a", FAKE_PEER_BUDGET="5", **there)
         self.assertEqual(self.peer_record("fix-a")["coordinator"], "w9:p1")
         refused = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
-                                "--share-cwd", FAKE_PEER_BUDGET="1", **enforce)
+                                "--share-cwd", FAKE_PEER_BUDGET="1", **there)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("1 live lane(s) + 0 coordinator(s) = 1", refused.stdout + refused.stderr)
+        self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", refused.stdout + refused.stderr)
         self.assertFalse((self.lanes / "fix-b.forward").exists())
         self.assertFalse((self.peer / "fix-b.lane").exists())
         admitted = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
-                                 "box2", "--share-cwd", FAKE_PEER_BUDGET="2", **enforce)
+                                 "box2", "--share-cwd", FAKE_PEER_BUDGET="2", **there)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("lanes on this machine: 1 (starts in flight included) of its cap 2", admitted.stdout)
         self.assertTrue((self.lanes / "fix-b.forward").exists())
+
+    def test_a_forwarded_and_a_local_start_racing_for_one_slot_there_get_one(self) -> None:
+        # #234: a start forwarded to box2 is counted and admitted there, against box2's own starts in flight. box2 has
+        # one free slot (budget 1) and a load and CPU a load rule would refuse: of a forwarded start and one made on
+        # box2 itself, each held 4 s after its admission (creating its workspace or tab), exactly one is admitted.
+        heavy = self.base / "peer-heavy.py"
+        heavy.write_text("import json\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [99.0, 40.0, "
+                         "20.0], 'cpu_busy_pct': 99.0, 'cpu_sample_s': 1.0, 'cpu_max_pct': 90.0, "
+                         "'load_rise_pct': 10.0, 'lane_budget': 1}))\n")
+        loaded = {"LANE_HEAVY_BIN": str(heavy), "FAKE_CREATE_DELAY": "4"}
+        on_box2 = {"XDG_STATE_HOME": str(self.peer.parent), "HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
+                   "HERDR_PANE_ID": ""}
+        answers: dict[str, subprocess.CompletedProcess[str]] = {}
+        runs = [threading.Thread(target=lambda: answers.__setitem__("forwarded", self.run_tool(
+                    "start", "fix-f", "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd", "--machine",
+                    "box2", **loaded))),
+                threading.Thread(target=lambda: answers.__setitem__("local", self.run_tool(
+                    "start", "fix-l", "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd", "--workspace",
+                    "w1", **loaded, **on_box2)))]
+        for run in runs:
+            run.start()
+        for run in runs:
+            run.join()
+        shown = {key: (answer.returncode, answer.stdout + answer.stderr) for key, answer in answers.items()}
+        started = sorted(key for key, answer in answers.items() if answer.returncode == 0)
+        self.assertEqual(len(started), 1, shown)
+        loser = next(key for key in answers if key not in started)
+        self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", shown[loser][1])
+        recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}.lane").exists()]
+        self.assertEqual(recorded, ["fix-f" if started == ["forwarded"] else "fix-l"], shown)
+        self.assertEqual((self.lanes / "fix-f.forward").exists(), started == ["forwarded"], shown)
+        self.assertEqual(sorted((self.peer / ".admission").glob("*.json")), [], "a start left its in-flight entry")
 
 
 class ForwardedWriterTests(ForwardTestCase):

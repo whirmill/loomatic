@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Issue #105: atomic lane start admission, expanded counts (lanes + coordinators), lane-heavy breakdown and gated modes.
+"""Issues #105 and #234: lane start's one cap, atomic: this machine's lanes (live ones and starts in flight, each once)
+against lane-heavy's lane budget, and lane-heavy status's count of them.
 
-A lane another machine forwarded here (#220) counts as a lane, never its coordinator (on that machine); a --machine
-start is admitted there (test_lane_forwarding.py). Hermetic tests against fake Herdr, fake Rex and temporary LANE_HEAVY_DIR /
-XDG_STATE_HOME / XDG_CONFIG_HOME / HOME. Never touches real lanes, panes, slots or user config.
+The cap is the only admission rule (#234, stage 13a): no load or CPU refusal, no coordinator count, no lane_admission
+guard; --force lifts only the cap (a taken name and a taken worktree stay refused, test_lane_coordination.py). A lane
+another machine forwarded here (#220) counts as one of its lanes; a --machine start is admitted there
+(test_lane_forwarding.py). Hermetic tests against fake Herdr, fake Rex and temporary LANE_HEAVY_DIR / XDG_STATE_HOME /
+XDG_CONFIG_HOME / HOME. Never touches real lanes, panes, slots or user config.
 """
 from __future__ import annotations
 
 import concurrent.futures
+import fcntl
 import importlib
+import os
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -28,8 +32,8 @@ from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_modul
 from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
 
 HEAVY_TOOL = ROOT / "tools/mux/bin/lane-heavy"
-GUARD_KEY = "lane_admission"
-GUARD_ENV = "MUX_GUARD_LANE_ADMISSION"
+# A machine a load or CPU rule would call busy: the cap alone admits on it (#234).
+LOADED = {"FAKE_LOAD": "9.5", "FAKE_CPU": "97"}
 
 
 # Wrapper around a real `herdr` fake script: serializes state.json reads/writes with an exclusive flock so
@@ -145,110 +149,16 @@ real = Path(__file__).with_name("claude-real")
 os.execv(str(real), [str(real), *args])
 """
 
-# Runs the real `lane-heavy status --json` in a subprocess (so real breakdown logic executes against the
-# target machine's XDG_STATE_HOME and fake multiplexer), then pins `load` and `cores` so the test
-# workstation's real load average never causes flakes; it never samples the real CPU (LANE_HEAVY_CPU_SAMPLE_S=0:
-# the load-average rule on the pinned load).
-PINNED_REAL_HEAVY = f"""#!/usr/bin/env python3
-import json, os, subprocess, sys
-
-env = dict(os.environ)
-env.pop("LANE_HEAVY_BIN", None)
-env["LANE_HEAVY_CPU_SAMPLE_S"] = "0"
-done = subprocess.run([sys.executable, {str(HEAVY_TOOL)!r}, "status", "--json"],
-                      env=env, capture_output=True, text=True, timeout=30)
-if done.returncode != 0:
-    sys.stderr.write(done.stderr)
-    sys.exit(done.returncode)
-report = json.loads(done.stdout)
-report["load"] = [float(os.environ.get("FAKE_LOAD", "0.1"))] * 3
-report["cores"] = int(os.environ.get("FAKE_CORES", "8"))
-print(json.dumps(report))
-"""
+def assert_lane_count_text(case: unittest.TestCase, text: str, *, lanes: int) -> None:
+    """Assert `text` (a start's cap line, lane-heavy status) shows the lane count, and no coordinator count."""
+    case.assertRegex(text, rf"(?:lanes on this machine: {lanes} |live: {lanes} lane\(s\))", text)
+    case.assertNotIn("coordinator", text.lower(), text)
+    case.assertNotIn("mirror", text.lower(), text)
 
 
-def write_guard_config(config_root: Path, mode: str | None) -> Path:
-    """Write `${config_root}/mux/config.toml` with `[guards] lane_admission = mode` (None removes the file)."""
-    path = config_root / "mux/config.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if mode is None:
-        path.unlink(missing_ok=True)
-    else:
-        path.write_text(f'[guards]\n{GUARD_KEY} = "{mode}"\n')
-    return path
-
-
-def collect_int_fields(obj: object) -> list[tuple[str, int]]:
-    """Every `(key.lower(), int_value)` pair in a JSON structure (bools excluded)."""
-    found: list[tuple[str, int]] = []
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if type(value) is int:
-                found.append((str(key).lower(), value))
-            else:
-                found.extend(collect_int_fields(value))
-    elif isinstance(obj, list):
-        for item in obj:
-            found.extend(collect_int_fields(item))
-    return found
-
-
-def assert_breakdown_text(case: unittest.TestCase, text: str, *, lanes: int, coordinators: int) -> None:
-    """Assert `text` shows the live breakdown (live lanes, live coordinators; no mirrored lanes since #220)."""
-    coord_pat = re.compile(
-        rf"(?:\b{coordinators}\b[^\n\d]{{0,24}}coordinator|coordinator[^\n\d]{{0,16}}\b{coordinators}\b)", re.I,
-    )
-    lane_pat = re.compile(
-        rf"(?:\b{lanes}\b[^\n\d]{{0,24}}(?:local\s+|live\s+)?lanes?\b(?!-heavy|_budget)"
-        rf"|(?:local\s+|live\s+)?lanes?\b(?!-heavy|_budget)[^\n\d]{{0,16}}\b{lanes}\b)",
-        re.I,
-    )
-    case.assertRegex(text, coord_pat, f"missing coordinator count {coordinators} in:\n{text}")
-    case.assertNotIn("mirror", text.lower(), f"a mirrored-lane count in:\n{text}")
-    case.assertRegex(text, lane_pat, f"missing local lane count {lanes} in:\n{text}")
-
-
-def assert_breakdown_json(case: unittest.TestCase, report: dict, *, lanes: int, coordinators: int) -> None:
-    """Assert `lane-heavy status --json` carries structured integer counts for lanes and coordinators."""
-    pairs = collect_int_fields(report)
-    coord_vals = [val for key, val in pairs if "coordinator" in key]
-    lane_vals = [val for key, val in pairs if "lane" in key and "budget" not in key]
-    case.assertIn(coordinators, coord_vals, f"expected coordinator count {coordinators} in JSON fields {pairs}")
-    case.assertEqual([key for key, _ in pairs if "mirror" in key], [], f"mirror fields in {pairs}")
-    case.assertIn(lanes, lane_vals, f"expected local lane count {lanes} in JSON fields {pairs}")
-
-
-def assert_guard_warn_output(case: unittest.TestCase, stdout: str, stderr: str) -> None:
-    """Assert a single warning line naming what would have been refused and how to enforce it."""
-    combined = stdout + "\n" + stderr
-    matches = [
-        line for line in combined.splitlines()
-        if "enforce" in line.lower() and (GUARD_KEY in line or GUARD_ENV in line)
-    ]
-    case.assertTrue(matches, f"expected a warning line naming {GUARD_KEY}/{GUARD_ENV} and enforce:\n{combined}")
-    case.assertTrue(any("budget" in line.lower() for line in matches),
-                    f"expected warning line to name the budget refusal:\n{matches}")
-
-
-def assert_guard_silent(case: unittest.TestCase, stdout: str, stderr: str) -> None:
-    """Assert `off` mode emits no guard warning about `lane_admission`."""
-    combined = (stdout + "\n" + stderr).lower()
-    case.assertNotIn(GUARD_KEY, combined, f"off mode must be silent, got:\n{stdout}\n{stderr}")
-    case.assertNotIn(GUARD_ENV.lower(), combined, f"off mode must be silent, got:\n{stdout}\n{stderr}")
-    case.assertNotIn("would have been refused", combined, f"off mode must be silent, got:\n{stdout}\n{stderr}")
-
-
-def assert_history_records_guard_warn(case: unittest.TestCase, events: list[dict]) -> None:
-    """Assert lane history records the `lane_admission` warning event."""
-    blob = json.dumps(events).lower()
-    case.assertIn(GUARD_KEY, blob, f"expected {GUARD_KEY} recorded in lane history: {events}")
-    case.assertIn("warn", blob, f"expected warn mode recorded in lane history: {events}")
-
-
-def assert_history_records_force(case: unittest.TestCase, events: list[dict]) -> None:
-    """Assert lane history records the `--force` way-through override."""
-    blob = json.dumps(events).lower()
-    case.assertIn("force", blob, f"expected --force override recorded in lane history: {events}")
+def assert_lane_count_json(case: unittest.TestCase, report: dict, *, lanes: int) -> None:
+    """Assert `lane-heavy status --json`'s `live` object is the lane count alone."""
+    case.assertEqual(report.get("live"), {"lanes": lanes}, report.get("live"))
 
 
 def wait_for_file(path: Path, timeout_s: float = 10.0) -> bool:
@@ -308,7 +218,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.env["PATH"] = system_path(self.bin_dir)
         self.env["XDG_CONFIG_HOME"] = str(self.config_home)
         # The caller's lane markers (a delegated lane's pane exports them) are not this test's.
-        for key in (GUARD_ENV, "LANE_REX", "MUX_SERVICE_REX", "LANE_CALL_S", "MUX_CALL_S", "REX_BLOCK",
+        for key in ("LANE_REX", "MUX_SERVICE_REX", "LANE_CALL_S", "MUX_CALL_S", "REX_BLOCK",
                     "LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SHIMS"):
             self.env.pop(key, None)
         self.env.update(hygiene.env())
@@ -333,116 +243,22 @@ class HerdrAdmissionTests(LifecycleTestCase):
                   "allow": [], "started": time.time(), "generation": f"gen-{name}", **extra}
         (self.lanes / f"{name}.lane").write_text(json.dumps(record))
 
-    def test_guard_modes_config_and_env_override(self) -> None:
-        # 1 live local lane + 1 live coordinator (w1:p1) = 2. Against budget 2, local count (1) < 2,
-        # while expanded count (2) >= 2: governed by [guards] lane_admission / MUX_GUARD_LANE_ADMISSION.
-        first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="5")
+    def admission_entries(self) -> list[Path]:
+        return sorted((self.lanes / ".admission").glob("*.json"))
+
+    def test_the_count_is_live_lanes_only_never_their_coordinators(self) -> None:
+        # #234: lanes only. A live lane counts whatever its coordinator (live, gone, or another one), a lane whose pane
+        # is gone counts nothing, and no coordinator pane counts (the caller w1:p1 and w1:p99 are live).
+        first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="1")
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertNotIn(GUARD_KEY, json.dumps(self.history("lane-1")).lower())
-        self.assertNotIn("force", json.dumps(self.history("lane-1")).lower())
-
-        # Default (no config.toml, no env -> warn): proceeds, prints one warning line, records in history.
-        warned = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", FAKE_BUDGET="2")
-        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
-        assert_guard_warn_output(self, warned.stdout, warned.stderr)
-        assert_history_records_guard_warn(self, self.history("lane-2"))
-
-        # Config `enforce`: 2 lanes + 1 coord = 3 >= budget 3 -> refused, naming --force, creating nothing.
-        write_guard_config(self.config_home, "enforce")
-        before_panes = len(self.panes())
-        refused = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd),
-                                "--share-cwd", FAKE_BUDGET="3")
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("--force", refused.stderr)
-        self.assertEqual(len(self.panes()), before_panes)
-        self.assertFalse((self.lanes / "lane-3.lane").exists())
-
-        # Way through (`--force` under `enforce`): proceeds, reports --force, and records it in lane history.
-        forced = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", "--force", FAKE_BUDGET="3")
-        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
-        self.assertIn("--force", forced.stdout)
-        assert_history_records_force(self, self.history("lane-3"))
-
-        # Config `off`: 3 lanes + 1 coord = 4 >= budget 4 -> proceeds silently, no guard warning in history.
-        write_guard_config(self.config_home, "off")
-        silent = self.run_tool("start", "lane-4", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", FAKE_BUDGET="4")
-        self.assertEqual(silent.returncode, 0, silent.stdout + silent.stderr)
-        assert_guard_silent(self, silent.stdout, silent.stderr)
-        self.assertNotIn(GUARD_KEY, json.dumps(self.history("lane-4")).lower())
-
-        # Per-call env override: config=off overridden by env=enforce -> refuses.
-        env_enforce = self.run_tool("start", "lane-5", "--kind", "claude", "--cwd", str(self.cwd),
-                                    "--share-cwd", FAKE_BUDGET="5", **{GUARD_ENV: "enforce"})
-        self.assertEqual(env_enforce.returncode, 1, env_enforce.stdout + env_enforce.stderr)
-        self.assertIn("--force", env_enforce.stderr)
-        self.assertFalse((self.lanes / "lane-5.lane").exists())
-
-        # Per-call env override: config=enforce overridden by env=off -> proceeds silently.
-        write_guard_config(self.config_home, "enforce")
-        env_off = self.run_tool("start", "lane-5", "--kind", "claude", "--cwd", str(self.cwd),
-                                "--share-cwd", FAKE_BUDGET="5", **{GUARD_ENV: "off"})
-        self.assertEqual(env_off.returncode, 0, env_off.stdout + env_off.stderr)
-        assert_guard_silent(self, env_off.stdout, env_off.stderr)
-
-        # Per-call env override: config=enforce overridden by env=warn -> proceeds with warning + history.
-        env_warn = self.run_tool("start", "lane-6", "--kind", "claude", "--cwd", str(self.cwd),
-                                 "--share-cwd", FAKE_BUDGET="6", **{GUARD_ENV: "warn"})
-        self.assertEqual(env_warn.returncode, 0, env_warn.stdout + env_warn.stderr)
-        assert_guard_warn_output(self, env_warn.stdout, env_warn.stderr)
-        assert_history_records_guard_warn(self, self.history("lane-6"))
-
-        # Existing guards stay enforced even when `lane_admission = "off"` (local lanes >= budget; load > cores).
-        existing_lanes = self.run_tool("start", "lane-ex1", "--kind", "claude", "--cwd", str(self.cwd),
-                                       "--share-cwd", FAKE_BUDGET="5", **{GUARD_ENV: "off"})
-        self.assertEqual(existing_lanes.returncode, 1, existing_lanes.stdout + existing_lanes.stderr)
-        existing_load = self.run_tool("start", "lane-ex2", "--kind", "claude", "--cwd", str(self.cwd),
-                                      "--share-cwd", FAKE_BUDGET="20", FAKE_LOAD="9.5", **{GUARD_ENV: "off"})
-        self.assertEqual(existing_load.returncode, 1, existing_load.stdout + existing_load.stderr)
-
-        # Fallback to ~/.config/mux/config.toml when XDG_CONFIG_HOME is unset.
-        home_cfg = Path(self.env["HOME"]) / ".config"
-        write_guard_config(home_cfg, "enforce")
-        env_no_xdg = {key: val for key, val in self.env.items() if key != "XDG_CONFIG_HOME"}
-        env_no_xdg["FAKE_BUDGET"] = "7"  # 6 lanes + 1 coord = 7 >= 7
-        fallback = subprocess.run([sys.executable, str(TOOL), "start", "lane-fb", "--kind", "claude",
-                                   "--cwd", str(self.cwd), "--share-cwd"],
-                                  env=env_no_xdg, capture_output=True, text=True, timeout=30)
-        self.assertEqual(fallback.returncode, 1, fallback.stdout + fallback.stderr)
-        self.assertIn("--force", fallback.stderr)
-
-    def test_coordinator_counting_distinct_orphaned_and_zero_lanes(self) -> None:
-        # 0 live lanes -> 0 coordinators: budget 1 allows the very first lane even under enforce.
-        first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
-                              FAKE_BUDGET="1", **{GUARD_ENV: "enforce"})
-        self.assertEqual(first.returncode, 0, first.stderr)
-
-        # 1 live lane + 1 live coordinator (w1:p1) = 2: refused at budget 2, allowed at budget 3.
-        refused = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd),
-                                "--share-cwd", FAKE_BUDGET="2", **{GUARD_ENV: "enforce"})
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        allowed = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd),
-                                "--share-cwd", FAKE_BUDGET="3", **{GUARD_ENV: "enforce"})
-        self.assertEqual(allowed.returncode, 0, allowed.stderr)
-
-        # 2 live lanes owned by the SAME coordinator (w1:p1) -> still 1 coordinator (total = 3).
-        same_coord_refused = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd),
-                                           "--share-cwd", FAKE_BUDGET="3", **{GUARD_ENV: "enforce"})
-        self.assertEqual(same_coord_refused.returncode, 1, same_coord_refused.stdout + same_coord_refused.stderr)
-
-        # Second distinct live coordinator pane (w1:p99) starts a lane -> 3 lanes + 2 coords = 5.
+        assert_lane_count_text(self, first.stdout, lanes=0)
         self.add_pane({"pane_id": "w1:p99", "tab_id": "w1:t99", "workspace_id": "w1", "label": "coordinator-2",
                        "agent_session": {"value": "coord-2-session"}})
         coord2 = self.run_tool("start", "lane-c2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                               FAKE_BUDGET="4", CLAUDE_CODE_SESSION_ID="coord-2-session", **{GUARD_ENV: "enforce"})
-        self.assertEqual(coord2.returncode, 0, coord2.stderr)
-        two_coords_refused = self.run_tool("start", "lane-4", "--kind", "claude", "--cwd", str(self.cwd),
-                                           "--share-cwd", FAKE_BUDGET="5", **{GUARD_ENV: "enforce"})
-        self.assertEqual(two_coords_refused.returncode, 1, two_coords_refused.stdout + two_coords_refused.stderr)
-
-        # Orphaned live lane (live pane w1:p60, dead coordinator w1:p404): counts as +1 lane, +0 coordinators (total = 6).
+                               FAKE_BUDGET="2", CLAUDE_CODE_SESSION_ID="coord-2-session")
+        self.assertEqual(coord2.returncode, 0, coord2.stdout + coord2.stderr)
+        assert_lane_count_text(self, coord2.stdout, lanes=1)
+        # Orphaned live lane (live pane w1:p60, dead coordinator w1:p404): one more lane.
         self.add_pane({"pane_id": "w1:p60", "tab_id": "w1:t60", "workspace_id": "w1", "label": "orphan-1",
                        "agent": "orphan-1", "status": "idle"})
         (self.lanes / "orphan-1.lane").write_text(json.dumps({
@@ -450,7 +266,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
             "coordinator": "w1:p404", "coordinator_workspace": "w1", "allow": [], "started": time.time(),
             "generation": "gen-orphan",
         }))
-        # Stale lane (dead pane w1:p505, live coordinator w1:p88): counts as +0 lanes, +0 coordinators.
+        # Stale lane (dead pane w1:p505, live coordinator w1:p88): nothing.
         self.add_pane({"pane_id": "w1:p88", "tab_id": "w1:t88", "workspace_id": "w1", "label": "idle-coord",
                        "agent_session": {"value": "idle-coord-session"}})
         (self.lanes / "stale-1.lane").write_text(json.dumps({
@@ -458,18 +274,20 @@ class HerdrAdmissionTests(LifecycleTestCase):
             "coordinator": "w1:p88", "coordinator_workspace": "w1", "allow": [], "started": time.time(),
             "generation": "gen-stale",
         }))
-        # Total is now 4 live lanes + 2 live coordinators = 6 (neither dead coordinator nor stale lane's coordinator counts).
-        at_six = self.run_tool("start", "lane-at6", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", FAKE_BUDGET="6", **{GUARD_ENV: "enforce"})
-        self.assertEqual(at_six.returncode, 1, at_six.stdout + at_six.stderr)
-        at_seven = self.run_tool("start", "lane-at7", "--kind", "claude", "--cwd", str(self.cwd),
-                                 "--share-cwd", FAKE_BUDGET="7", **{GUARD_ENV: "enforce"})
-        self.assertEqual(at_seven.returncode, 0, at_seven.stderr)
-        assert_breakdown_text(self, at_seven.stdout, lanes=4, coordinators=2)
+        at_three = self.run_tool("start", "lane-at3", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                 FAKE_BUDGET="3")
+        self.assertEqual(at_three.returncode, 1, at_three.stdout + at_three.stderr)
+        self.assertIn("this machine is at its lane cap: 3 lane(s) reach the cap of 3", at_three.stderr)
+        self.assertIn("--force", at_three.stderr)
+        self.assertFalse((self.lanes / "lane-at3.lane").exists())
+        at_four = self.run_tool("start", "lane-at4", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                FAKE_BUDGET="4")
+        self.assertEqual(at_four.returncode, 0, at_four.stdout + at_four.stderr)
+        assert_lane_count_text(self, at_four.stdout, lanes=3)
 
     def test_forwarded_lanes_live_vs_stale_count_as_lanes_never_their_coordinator(self) -> None:
-        # 1 live local lane (coord w1:p1) + 1 live forwarded lane (pane w1:p50) + 1 stale one (dead pane w1:p51) = 3
-        # live: the forwarded lanes' coordinator w1:p88 is another machine's pane, though this server has a w1:p88.
+        # 1 live local lane + 1 live forwarded lane (pane w1:p50) + 1 stale one (dead pane w1:p51) = 2 lanes: the
+        # forwarded lanes' coordinator w1:p88 is another machine's pane (this server has a w1:p88: it does not count).
         self.assertEqual(self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
                                        FAKE_BUDGET="5").returncode, 0)
         self.add_pane({"pane_id": "w1:p50", "tab_id": "w1:t50", "workspace_id": "w1", "label": "fwd-live",
@@ -478,28 +296,18 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.write_forwarded("fwd-live", "w1:p50")
         self.write_forwarded("fwd-stale", "w1:p51")
 
-        # Under enforce: total 3 reaches budget 3 -> refused.
-        refused = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd),
-                                "--share-cwd", FAKE_BUDGET="3", **{GUARD_ENV: "enforce"})
+        refused = self.run_tool("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                FAKE_BUDGET="2")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("--force", refused.stderr)
+        self.assertIn("2 lane(s) reach the cap of 2", refused.stderr)
         self.assertFalse((self.lanes / "lane-2.lane").exists())
-
-        # Under default warn: total 3 reaches budget 3 -> warns and proceeds, recording in history.
-        warned = self.run_tool("start", "lane-warn", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", FAKE_BUDGET="3")
-        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
-        assert_guard_warn_output(self, warned.stdout, warned.stderr)
-        assert_history_records_guard_warn(self, self.history("lane-warn"))
-
-        # Under enforce with budget 5 (now 3 lanes + 1 coord = 4 < 5): succeeds and prints breakdown.
-        admitted = self.run_tool("start", "lane-ok", "--kind", "claude", "--cwd", str(self.cwd),
-                                 "--share-cwd", FAKE_BUDGET="5", **{GUARD_ENV: "enforce"})
+        admitted = self.run_tool("start", "lane-ok", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                 FAKE_BUDGET="3")
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=3, coordinators=1)
+        assert_lane_count_text(self, admitted.stdout, lanes=2)
 
-    def test_herdr_counts_cross_backend_rex_lanes_and_coordinators(self) -> None:
-        # A live Rex lane (+ its live Rex coordinator) and a live Rex lane forwarded here count when starting on Herdr.
+    def test_herdr_counts_cross_backend_rex_lanes(self) -> None:
+        # A live Rex lane and a live Rex lane forwarded here count when starting on Herdr; their coordinators do not.
         write_fakes(self.bin_dir, {"rex": FAKE_REX})
         rex_state = self.base / "rex-state.json"
         rex_log = self.base / "rex-calls.jsonl"
@@ -526,15 +334,75 @@ class HerdrAdmissionTests(LifecycleTestCase):
             "backend": "rex", "allow": [], "started": now, "generation": "gen-rexm1",
         }))
         rex_env = {"FAKE_REX_STATE": str(rex_state), "LANE_REX": str(self.bin_dir / "rex")}
-        # 2 Rex lanes (one forwarded here) + 1 Rex coord = 3: refused at budget 3 under enforce, allowed at budget 4.
         refused = self.run_tool("start", "herdr-new", "--kind", "claude", "--cwd", str(self.cwd),
-                                FAKE_BUDGET="3", **{GUARD_ENV: "enforce"}, **rex_env)
+                                FAKE_BUDGET="2", **rex_env)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("--force", refused.stderr)
+        self.assertIn("2 lane(s) reach the cap of 2", refused.stderr)
         admitted = self.run_tool("start", "herdr-new", "--kind", "claude", "--cwd", str(self.cwd),
-                                 FAKE_BUDGET="4", **{GUARD_ENV: "enforce"}, **rex_env)
+                                 FAKE_BUDGET="3", **rex_env)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=2, coordinators=1)
+        assert_lane_count_text(self, admitted.stdout, lanes=2)
+
+    def test_two_concurrent_starts_for_one_free_slot_admit_exactly_one_however_loaded_the_machine(self) -> None:
+        # #234: the cap is the only rule. One live lane, budget 2 (one free slot), a machine a load or CPU rule would
+        # call busy and a live coordinator: two starts racing for the slot admit exactly one.
+        install_concurrency_wrappers(self.bin_dir, "herdr")
+        first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="2",
+                              **LOADED)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        barrier = self.base / "barrier-one-slot"
+        names = ["slot-a", "slot-b"]
+
+        def launch(name: str) -> subprocess.CompletedProcess[str]:
+            return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                 FAKE_BUDGET="2", FAKE_TAB_DELAY_S="0.25", FAKE_BARRIER_DIR=str(barrier),
+                                 FAKE_BARRIER_N=str(len(names)), **LOADED)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
+            results = dict(zip(names, pool.map(launch, names)))
+        shown = {name: (res.returncode, res.stdout + res.stderr) for name, res in results.items()}
+        admitted = [name for name, res in results.items() if res.returncode == 0]
+        self.assertEqual(len(admitted), 1, shown)
+        refused = next(name for name in names if name not in admitted)
+        self.assertEqual(results[refused].returncode, 1, shown)
+        self.assertIn("this machine is at its lane cap: 2 lane(s) reach the cap of 2", results[refused].stderr)
+        self.assertFalse((self.lanes / f"{refused}.lane").exists())
+        self.assertEqual(sorted(p["label"] for p in self.panes() if p["label"] in names), admitted)
+        self.assertEqual(self.admission_entries(), [], "a finished start left its in-flight entry")
+
+    def test_a_failed_start_releases_its_reservation(self) -> None:
+        # #234: a start counts while in flight (held at its tab creation: another start is refused at budget 1), and
+        # once it fails (its agent never launches) its entry is gone and its place free: the next start is admitted,
+        # on a machine a load or CPU rule would call busy.
+        install_concurrency_wrappers(self.bin_dir, "herdr")
+        held, release = self.base / "broken-held", self.base / "broken-release"
+        broken = subprocess.Popen(
+            [sys.executable, str(TOOL), "start", "broken-1", "--kind", "claude", "--cwd", str(self.cwd)],
+            env={**self.env, "FAKE_BUDGET": "1", "FAKE_START": "broken", **LOADED,
+                 "FAKE_TAB_GATE_DONE": str(held), "FAKE_TAB_GATE_RELEASE": str(release)},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            if not wait_for_file(held):
+                broken.kill()
+                out, err = broken.communicate(timeout=15)
+                self.fail(f"the broken start never reached its tab creation:\n{out}\n{err}")
+            self.assertEqual(len(self.admission_entries()), 1, "the start in flight holds no entry")
+            counted = self.run_tool("start", "while-held", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                    FAKE_BUDGET="1", **LOADED)
+            self.assertEqual(counted.returncode, 1, counted.stdout + counted.stderr)
+            self.assertIn("1 lane(s) reach the cap of 1", counted.stderr)
+        finally:
+            release.write_text("go")
+            out, err = broken.communicate(timeout=30)
+        self.assertNotEqual(broken.returncode, 0, out + err)
+        self.assertIn("agent_launch_failed", out + err)
+        self.assertFalse((self.lanes / "broken-1.lane").exists())
+        self.assertEqual(self.admission_entries(), [], "the failed start left its in-flight entry")
+        recovered = self.run_tool("start", "after-broken", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                                  FAKE_BUDGET="1", **LOADED)
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        assert_lane_count_text(self, recovered.stdout, lanes=0)
 
     def test_atomic_concurrent_starts_local_budget_always_enforced(self) -> None:
         install_concurrency_wrappers(self.bin_dir, "herdr")
@@ -568,63 +436,12 @@ class HerdrAdmissionTests(LifecycleTestCase):
         def launch_force(name: str) -> subprocess.CompletedProcess[str]:
             return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd", "--force",
                                  FAKE_BUDGET="1", FAKE_TAB_DELAY_S="0.15",
-                                 FAKE_BARRIER_DIR=str(force_barrier), FAKE_BARRIER_N=str(len(force_names)),
-                                 **{GUARD_ENV: "enforce"})
+                                 FAKE_BARRIER_DIR=str(force_barrier), FAKE_BARRIER_N=str(len(force_names)))
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(force_names)) as pool:
             forced_results = dict(zip(force_names, pool.map(launch_force, force_names)))
         for name, res in forced_results.items():
             self.assertEqual(res.returncode, 0, f"{name}: {res.stdout}\n{res.stderr}")
-
-    def test_atomic_concurrent_starts_enforced_with_in_flight_coordinator(self) -> None:
-        install_concurrency_wrappers(self.bin_dir, "herdr")
-        # 0 existing lanes, budget 2, enforce: the first reservation claims 1 in-flight lane + 1 live coordinator = 2,
-        # so at most 1 of 3 concurrent starts is admitted.
-        barrier = self.base / "barrier-enforce-zero"
-        names = [f"enf0-{i}" for i in range(1, 4)]
-
-        def launch(name: str) -> subprocess.CompletedProcess[str]:
-            return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                                 FAKE_BUDGET="2", FAKE_TAB_DELAY_S="0.25",
-                                 FAKE_BARRIER_DIR=str(barrier), FAKE_BARRIER_N=str(len(names)),
-                                 **{GUARD_ENV: "enforce"})
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
-            results = dict(zip(names, pool.map(launch, names)))
-
-        admitted = [name for name, res in results.items() if res.returncode == 0]
-        refused = [name for name, res in results.items() if res.returncode != 0]
-        self.assertEqual(len(admitted), 1, f"expected 1 admitted (1 lane + 1 in-flight coord = budget 2), got {admitted}")
-        self.assertEqual(len(refused), 2)
-        for name in refused:
-            self.assertEqual(results[name].returncode, 1, results[name].stderr)
-            self.assertIn("--force", results[name].stderr)
-            self.assertFalse((self.lanes / f"{name}.lane").exists())
-
-        # Now 1 live lane + 1 live coord = 2; against budget 3 (K=1 free place), 3 concurrent starts admit exactly 1.
-        barrier2 = self.base / "barrier-enforce-one"
-        names2 = [f"enf1-{i}" for i in range(1, 4)]
-
-        def launch2(name: str) -> subprocess.CompletedProcess[str]:
-            return self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                                 FAKE_BUDGET="3", FAKE_TAB_DELAY_S="0.25",
-                                 FAKE_BARRIER_DIR=str(barrier2), FAKE_BARRIER_N=str(len(names2)),
-                                 **{GUARD_ENV: "enforce"})
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names2)) as pool:
-            results2 = dict(zip(names2, pool.map(launch2, names2)))
-
-        admitted2 = [name for name, res in results2.items() if res.returncode == 0]
-        self.assertEqual(len(admitted2), 1, f"expected 1 admitted against K=1 free place, got {admitted2}")
-
-        # A failed start rolls back its reservation so it does not consume budget afterwards.
-        broken = self.run_tool("start", "broken-1", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                               FAKE_BUDGET="4", FAKE_START="broken", **{GUARD_ENV: "enforce"})
-        self.assertEqual(broken.returncode, 1)
-        self.assertFalse((self.lanes / "broken-1.lane").exists())
-        recovered = self.run_tool("start", "after-broken", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                                  FAKE_BUDGET="4", **{GUARD_ENV: "enforce"})
-        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
 
     def seed_rex_records(self, *, lanes: int, forwarded: int) -> None:
         self.lanes.mkdir(parents=True, exist_ok=True)
@@ -657,7 +474,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         heavy_res = subprocess.run([sys.executable, str(HEAVY_TOOL), "status", "--json"], env=down_env,
                                    capture_output=True, text=True, timeout=30)
         self.assertEqual(heavy_res.returncode, 0, heavy_res.stderr)
-        assert_breakdown_json(self, json.loads(heavy_res.stdout), lanes=0, coordinators=0)
+        assert_lane_count_json(self, json.loads(heavy_res.stdout), lanes=0)
         heavy_calls = calls_log.read_text().splitlines()
         self.assertLessEqual(len(heavy_calls), 1, f"expected <=1 failing rex call, got {len(heavy_calls)}: {heavy_calls}")
 
@@ -673,7 +490,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         missing_heavy = subprocess.run([sys.executable, str(HEAVY_TOOL), "status", "--json"], env=missing_env,
                                        capture_output=True, text=True, timeout=30)
         self.assertEqual(missing_heavy.returncode, 0, missing_heavy.stderr)
-        assert_breakdown_json(self, json.loads(missing_heavy.stdout), lanes=1, coordinators=1)
+        assert_lane_count_json(self, json.loads(missing_heavy.stdout), lanes=1)
         missing_start = self.run_tool("start", "herdr-missing", "--kind", "claude", "--cwd", str(self.cwd),
                                       "--share-cwd", FAKE_BUDGET="5")
         self.assertEqual(missing_start.returncode, 0, missing_start.stdout + missing_start.stderr)
@@ -847,25 +664,21 @@ class HerdrAdmissionTests(LifecycleTestCase):
 
         self.assertEqual(self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
                                        FAKE_BUDGET="5").returncode, 0)
-        warned = self.run_tool("start", "lane-warn", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", FAKE_BUDGET="2")
-        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+        within = self.run_tool("start", "lane-within", "--kind", "claude", "--cwd", str(self.cwd),
+                               "--share-cwd", FAKE_BUDGET="5")
+        self.assertEqual(within.returncode, 0, within.stdout + within.stderr)
         forced = self.run_tool("start", "lane-force", "--kind", "claude", "--cwd", str(self.cwd),
-                               "--share-cwd", "--force", FAKE_BUDGET="3", **{GUARD_ENV: "enforce"})
+                               "--share-cwd", "--force", FAKE_BUDGET="2")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("at the cap, started with --force", forced.stdout)
 
-        for lane_name in ("lane-warn", "lane-force"):
-            adm_events = [ev for ev in self.history(lane_name) if ev.get("ev") == "admission"]
-            self.assertEqual(len(adm_events), 1, self.history(lane_name))
-            self.assertEqual(adm_events[0].get("by"), "w1:p1", adm_events[0])
-
-        warn_text = self.run_tool("history", "lane-warn")
-        self.assertEqual(warn_text.returncode, 0, warn_text.stderr)
-        warn_lines = [line for line in warn_text.stdout.splitlines() if "admission" in line]
-        self.assertEqual(len(warn_lines), 1, warn_text.stdout)
-        self.assertIn(GUARD_KEY, warn_lines[0], f"admission history line is missing guard detail: {warn_lines[0]!r}")
-        self.assertIn("warn", warn_lines[0], f"admission history line is missing mode: {warn_lines[0]!r}")
-        self.assertIn("w1:p1", warn_lines[0], f"admission history line is missing coordinator `by`: {warn_lines[0]!r}")
+        # Only a start the cap would have refused records an admission event.
+        self.assertEqual([ev for ev in self.history("lane-within") if ev.get("ev") == "admission"], [])
+        adm_events = [ev for ev in self.history("lane-force") if ev.get("ev") == "admission"]
+        self.assertEqual(len(adm_events), 1, self.history("lane-force"))
+        self.assertEqual(adm_events[0].get("by"), "w1:p1", adm_events[0])
+        self.assertEqual((adm_events[0].get("budget"), adm_events[0].get("live"), adm_events[0].get("forced")),
+                         (2, {"lanes": 2}, "--force"), adm_events[0])
 
         force_text = self.run_tool("history", "lane-force")
         self.assertEqual(force_text.returncode, 0, force_text.stderr)
@@ -909,7 +722,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
 
 
 class RexAdmissionTests(LaneRexTestCase):
-    """Atomic admission, coordinator/cross-backend counts and gated modes on Rex."""
+    """The cap on Rex: atomic, lanes only (cross-backend and forwarded ones included), --force lifting it."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -918,7 +731,6 @@ class RexAdmissionTests(LaneRexTestCase):
 
     def env(self, **extra: str) -> dict[str, str]:
         base = super().env(XDG_CONFIG_HOME=str(self.config_home))
-        base.pop(GUARD_ENV, None)
         return {**base, **extra}
 
     def set_budget(self, budget: int, load: float = 0.1) -> None:
@@ -940,65 +752,35 @@ class RexAdmissionTests(LaneRexTestCase):
                   "backend": "rex", "allow": [], "started": time.time(), "generation": f"gen-{name}"}
         (self.lanes / f"{name}.lane").write_text(json.dumps(record))
 
-    def test_rex_guard_modes_config_env_and_force_way_through(self) -> None:
+    def test_rex_cap_refuses_without_leaking_and_force_lifts_it(self) -> None:
         self.set_budget(5)
         self.start("lane-1")
-
-        # 1 Rex lane + 1 live coordinator (CALLER) = 2; budget 2 triggers the new gate.
-        self.set_budget(2)
-        warned = self.lane("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                           FAKE_AGENT_MODE="idle")
-        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
-        assert_guard_warn_output(self, warned.stdout, warned.stderr)
-        assert_history_records_guard_warn(self, self.history("lane-2"))
-
-        # Config enforce: 2 lanes + 1 coord = 3 >= budget 3 -> refused, no block/record leaked.
-        write_guard_config(self.config_home, "enforce")
-        self.set_budget(3)
+        # 1 Rex lane against budget 1, a load a load rule would refuse: refused by the cap, no block or record leaked.
+        self.set_budget(1, load=9.5)
         blocks_before = set(self.rex_state()["blocks"])
-        refused = self.lane("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+        refused = self.lane("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
                             FAKE_AGENT_MODE="idle")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", refused.stderr)
         self.assertIn("--force", refused.stderr)
         self.assertEqual(set(self.rex_state()["blocks"]), blocks_before)
-        self.assertFalse((self.lanes / "lane-3.lane").exists())
-
-        # --force way through under enforce: succeeds, reports --force, records in history.
-        forced = self.lane("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd", "--force",
+        self.assertFalse((self.lanes / "lane-2.lane").exists())
+        # --force lifts the cap: started, reported, recorded in the history.
+        forced = self.lane("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd", "--force",
                            FAKE_AGENT_MODE="idle")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
-        self.assertIn("--force", forced.stdout)
-        assert_history_records_force(self, self.history("lane-3"))
+        self.assertIn("at the cap, started with --force", forced.stdout)
+        self.assertIn("force", json.dumps(self.history("lane-2")).lower())
+        # Under the cap, whatever the load: admitted.
+        self.set_budget(3, load=9.5)
+        admitted = self.lane("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
+                             FAKE_AGENT_MODE="idle")
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        assert_lane_count_text(self, admitted.stdout, lanes=2)
 
-        # Config off: 3 lanes + 1 coord = 4 >= budget 4 -> silent.
-        write_guard_config(self.config_home, "off")
-        self.set_budget(4)
-        silent = self.lane("start", "lane-4", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                           FAKE_AGENT_MODE="idle")
-        self.assertEqual(silent.returncode, 0, silent.stdout + silent.stderr)
-        assert_guard_silent(self, silent.stdout, silent.stderr)
-        self.assertNotIn(GUARD_KEY, json.dumps(self.history("lane-4")).lower())
-
-        # Env override: off -> enforce refuses; enforce -> off is silent.
-        self.set_budget(5)
-        env_refused = self.lane("start", "lane-5", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                                FAKE_AGENT_MODE="idle", **{GUARD_ENV: "enforce"})
-        self.assertEqual(env_refused.returncode, 1, env_refused.stdout + env_refused.stderr)
-        write_guard_config(self.config_home, "enforce")
-        env_silent = self.lane("start", "lane-5", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                               FAKE_AGENT_MODE="idle", **{GUARD_ENV: "off"})
-        self.assertEqual(env_silent.returncode, 0, env_silent.stdout + env_silent.stderr)
-        assert_guard_silent(self, env_silent.stdout, env_silent.stderr)
-
-        # Existing local-lanes guard still refuses even with lane_admission=off.
-        self.set_budget(5)  # 5 local live lanes already exist
-        existing = self.lane("start", "lane-ex", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                             FAKE_AGENT_MODE="idle", **{GUARD_ENV: "off"})
-        self.assertEqual(existing.returncode, 1, existing.stdout + existing.stderr)
-
-    def test_rex_coordinators_forwarded_lanes_cross_backend_and_breakdown(self) -> None:
+    def test_rex_counts_forwarded_and_cross_backend_lanes_never_coordinators(self) -> None:
         # 1 live Rex lane (coord CALLER) + 1 live Herdr lane (coord HERDR_COORDINATOR) + lanes forwarded here: 1 live
-        # Rex, 1 stale Rex, 1 live Herdr = 4 lanes + 2 coords = 6 (the forwarded ones' coordinators are elsewhere).
+        # Rex, 1 stale Rex, 1 live Herdr = 4 lanes (no coordinator counts).
         self.set_budget(10)
         self.start("rex-1")
         herdr = self.with_herdr(coordinator_alive=True, lanes=("herdr-1", "herdr-mir"))
@@ -1012,22 +794,22 @@ class RexAdmissionTests(LaneRexTestCase):
         self.write_rex_forwarded("rex-mir", "block:80-mir")
         self.write_rex_forwarded("rex-stale-mir", "block:81-dead")
 
-        self.set_budget(6)
+        self.set_budget(4)
         refused = self.lane("start", "rex-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                            FAKE_AGENT_MODE="idle", **{GUARD_ENV: "enforce"}, **herdr)
+                            FAKE_AGENT_MODE="idle", **herdr)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("--force", refused.stderr)
+        self.assertIn("4 lane(s) reach the cap of 4", refused.stderr)
         self.assertFalse((self.lanes / "rex-2.lane").exists())
 
-        self.set_budget(7)
+        self.set_budget(5)
         admitted = self.lane("start", "rex-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                             FAKE_AGENT_MODE="idle", **{GUARD_ENV: "enforce"}, **herdr)
+                             FAKE_AGENT_MODE="idle", **herdr)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
-        assert_breakdown_text(self, admitted.stdout, lanes=4, coordinators=2)
+        assert_lane_count_text(self, admitted.stdout, lanes=4)
 
     def test_rex_atomic_concurrent_starts(self) -> None:
         install_concurrency_wrappers(self.bin, "rex")
-        # Default warn: local lane budget (2) is always enforced atomically -> 2 of 4 admitted.
+        # The cap (2) is enforced atomically -> 2 of 4 admitted.
         self.set_budget(2)
         barrier = self.tmp / "rex-barrier-local"
         names = [f"rconc-{i}" for i in range(1, 5)]
@@ -1051,30 +833,14 @@ class RexAdmissionTests(LaneRexTestCase):
         blocks = {b["label"] for b in self.rex_state()["blocks"].values() if b["label"] in names}
         self.assertEqual(blocks, set(admitted))
 
-        # Enforce mode: currently 2 live lanes + 1 live coordinator = 3; budget 4 leaves K = 1 free place.
-        self.set_budget(4)
-        barrier2 = self.tmp / "rex-barrier-enforce"
-        names2 = [f"renf-{i}" for i in range(1, 4)]
 
-        def launch2(name: str) -> subprocess.CompletedProcess[str]:
-            return self.lane("start", name, "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                             FAKE_AGENT_MODE="idle", FAKE_WINDOW_DELAY_S="0.25",
-                             FAKE_BARRIER_DIR=str(barrier2), FAKE_BARRIER_N=str(len(names2)),
-                             **{GUARD_ENV: "enforce"})
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names2)) as pool:
-            results2 = dict(zip(names2, pool.map(launch2, names2)))
-
-        admitted2 = [name for name, res in results2.items() if res.returncode == 0]
-        self.assertEqual(len(admitted2), 1, f"expected 1 admitted on Rex against K=1 free place, got {admitted2}")
-
-
-class AdmissionPanesDownTests(unittest.TestCase):
+class AdmissionListingDownTests(unittest.TestCase):
     """Review nit (#220): a count's `down` holds the multiplexers whose server failed, never one that only timed out
-    (its panes may be alive: the one-writer check asks it again)."""
+    (its panes may be alive: the one-writer check asks it again). The count lists through the provider interface
+    (#234): admission.Listing."""
 
     def test_a_failed_server_is_down_and_a_timed_out_one_is_not(self) -> None:
-        admission = lane_module("admission")
+        admission = lane_module("admission", LANE_CALL_S="1")
         backend_herdr = importlib.import_module("mux_lane.backend_herdr")
         backend_rex = importlib.import_module("mux_lane.backend_rex")
         with tempfile.TemporaryDirectory() as raw:
@@ -1088,15 +854,15 @@ class AdmissionPanesDownTests(unittest.TestCase):
             for name, script, down in (("herdr", hang, False), ("herdr", fail, True),
                                        ("rex", hang, False), ("rex", fail, True)):
                 with self.subTest(backend=name, script=script.name):
-                    panes = admission.Panes(budget=1.0)
+                    listing = admission.Listing()
                     with (unittest.mock.patch.object(backend_herdr, "herdr_argv", lambda args, s=script: [str(s), *args]),
                           unittest.mock.patch.object(backend_rex, "rex_bin", lambda s=script: str(s))):
-                        self.assertIsNone(panes.live(name))
-                    self.assertEqual(name in panes.down, down, panes.down)
+                        self.assertIsNone(listing.live(name))
+                    self.assertEqual(name in listing.down, down, listing.down)
 
 
 class LaneHeavyStatusBreakdownTests(unittest.TestCase):
-    """Real `lane-heavy status` (text and --json) reports the live lanes and coordinators breakdown."""
+    """Real `lane-heavy status` (text and --json) reports the count lane start holds against its cap: lanes only."""
 
     def setUp(self) -> None:
         self.tmp = hygiene.mkdtemp("heavy-bd-")
@@ -1134,7 +900,7 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(HEAVY_TOOL), *args], env=env,
                               capture_output=True, text=True, timeout=30)
 
-    def test_lane_heavy_status_shows_breakdown_on_herdr(self) -> None:
+    def test_lane_heavy_status_counts_lanes_on_herdr(self) -> None:
         write_fakes(self.bin, {"herdr": FAKE_HERDR_JSON})
         panes = [
             {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "label": "coord-1"},
@@ -1151,8 +917,8 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
             ("lane-a", "w1:p2", "w1:p1"),
             ("lane-b", "w1:p3", "w1:p1"),
             ("lane-c", "w1:p10", "w1:p9"),
-            ("lane-orphan", "w1:p11", "w1:p404"),  # dead coordinator -> 0 coord
-            ("lane-dead", "w1:p505", "w1:p1"),     # dead lane -> 0 lane
+            ("lane-orphan", "w1:p11", "w1:p404"),  # dead coordinator: still a lane
+            ("lane-dead", "w1:p505", "w1:p1"),     # dead lane: none
         ):
             (self.lanes / f"{name}.lane").write_text(json.dumps({
                 "pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1", "kind": "claude",
@@ -1168,13 +934,13 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
         env = self.base_env(self.bin, FAKE_HERDR_STATE=str(self.herdr_state))
         text_res = self.run_heavy("status", env=env)
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=5, coordinators=2)
+        assert_lane_count_text(self, text_res.stdout, lanes=5)
 
         json_res = self.run_heavy("status", "--json", env=env)
         self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=5, coordinators=2)
+        assert_lane_count_json(self, json.loads(json_res.stdout), lanes=5)
 
-    def test_lane_heavy_status_shows_breakdown_on_rex_and_cross_backend(self) -> None:
+    def test_lane_heavy_status_counts_lanes_on_rex_and_cross_backend(self) -> None:
         write_fakes(self.bin, {"rex": FAKE_REX})
         self.rex_state.write_text(json.dumps({
             "session": SESSION, "serial": 0, "windows": [], "pids": [], "dir": str(self.tmp),
@@ -1210,12 +976,12 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
         rex_env = self.base_env(self.bin, FAKE_REX_STATE=str(self.rex_state), LANE_REX=str(self.bin / "rex"))
         text_res = self.run_heavy("status", env=rex_env)
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=2, coordinators=1)
+        assert_lane_count_text(self, text_res.stdout, lanes=2)
         json_res = self.run_heavy("status", "--json", env=rex_env)
         self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=2, coordinators=1)
+        assert_lane_count_json(self, json.loads(json_res.stdout), lanes=2)
 
-        # Cross-backend: add a live Herdr lane + live Herdr coordinator alongside Rex -> (3 lanes, 2 coords).
+        # Cross-backend: add a live Herdr lane (and its live Herdr coordinator, not counted) alongside Rex -> 3 lanes.
         write_fakes(self.bin, {"herdr": FAKE_HERDR_JSON})
         self.herdr_state.write_text(json.dumps({
             "panes": [
@@ -1233,20 +999,48 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
                                  FAKE_HERDR_STATE=str(self.herdr_state))
         both_text = self.run_heavy("status", env=both_env)
         self.assertEqual(both_text.returncode, 0, both_text.stderr)
-        assert_breakdown_text(self, both_text.stdout, lanes=3, coordinators=2)
+        assert_lane_count_text(self, both_text.stdout, lanes=3)
         both_json = self.run_heavy("status", "--json", env=both_env)
         self.assertEqual(both_json.returncode, 0, both_json.stderr)
-        assert_breakdown_json(self, json.loads(both_json.stdout), lanes=3, coordinators=2)
+        assert_lane_count_json(self, json.loads(both_json.stdout), lanes=3)
+
+    def test_a_start_whose_pane_lives_and_whose_entry_is_held_counts_once(self) -> None:
+        # #234: a live lane whose start is still in flight (its in-flight entry held, as reserve() leaves it) is one
+        # lane, not two; a start only in flight (no pane yet) is one more; their live coordinator counts nothing.
+        write_fakes(self.bin, {"herdr": FAKE_HERDR_JSON})
+        self.herdr_state.write_text(json.dumps({"panes": [
+            {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "label": "coord"},
+            {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "label": "lane-a"},
+        ], "agents": [], "log": str(self.herdr_log)}))
+        (self.lanes / "lane-a.lane").write_text(json.dumps({
+            "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": str(self.tmp),
+            "coordinator": "w1:p1", "allow": [], "started": time.time(), "generation": "g-lane-a"}))
+        flights = self.lanes / ".admission"
+        flights.mkdir()
+        for lane in ("lane-a", "lane-b"):
+            entry = flights / f"{lane}.{os.getpid()}.0001.json"
+            fd = os.open(entry, os.O_RDWR | os.O_CREAT, 0o644)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)  # held by this attempt, as reserve() holds it until release()
+            os.write(fd, json.dumps({"lane": lane, "pid": os.getpid(), "coordinator": "w1:p1", "machine": None,
+                                     "t": time.time()}).encode())
+        env = self.base_env(self.bin, FAKE_HERDR_STATE=str(self.herdr_state))
+        done = self.run_heavy("status", "--json", env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        assert_lane_count_json(self, json.loads(done.stdout), lanes=2)
+        text = self.run_heavy("status", env=env)
+        self.assertEqual(text.returncode, 0, text.stderr)
+        assert_lane_count_text(self, text.stdout, lanes=2)
 
     def test_lane_heavy_status_empty_state_degrades_gracefully(self) -> None:
-        # No records and no multiplexer on PATH: status succeeds with a 0/0 breakdown.
+        # No records and no multiplexer on PATH: status succeeds with 0 lanes.
         env = self.base_env()
         text_res = self.run_heavy("status", env=env)
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
-        assert_breakdown_text(self, text_res.stdout, lanes=0, coordinators=0)
+        assert_lane_count_text(self, text_res.stdout, lanes=0)
         json_res = self.run_heavy("status", "--json", env=env)
         self.assertEqual(json_res.returncode, 0, json_res.stderr)
-        assert_breakdown_json(self, json.loads(json_res.stdout), lanes=0, coordinators=0)
+        assert_lane_count_json(self, json.loads(json_res.stdout), lanes=0)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

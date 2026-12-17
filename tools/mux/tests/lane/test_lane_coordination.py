@@ -460,6 +460,32 @@ class CoordinationTests(unittest.TestCase):
         bad = self.run_tool("start", "lane-t4", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "-x", **env)
         self.assertNotEqual(bad.returncode, 0)
 
+    def test_force_lifts_only_the_cap_never_a_taken_name_or_worktree(self) -> None:
+        # #234: --force lifts the lane cap and nothing else: a recorded lane's name and the worktree another live lane
+        # writes in stay refused, with nothing created, even at a cap that would admit the start.
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo", None)
+        env = {"FAKE_WT_DIR": str(self.base)}
+        first = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        tree = self.base / "wt-feat-x"
+        tabs = len(self.calls_of("tab create"))
+        same_name = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(self.cwd), "--force", **env)
+        self.assertEqual(same_name.returncode, 1, same_name.stdout + same_name.stderr)
+        self.assertIn("a lane named lane-t is already recorded", same_name.stderr)
+        same_tree = self.run_tool("start", "lane-t2", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                                  "--force", **env)
+        self.assertEqual(same_tree.returncode, 1, same_tree.stdout + same_tree.stderr)
+        self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", same_tree.stderr)
+        self.assertFalse((self.xdg / "lane-t2.lane").exists())
+        self.assertEqual(len(self.calls_of("tab create")), tabs, "a refused start created a tab")
+        # --force does lift the cap: at budget 1 (lane-t is live) a start of another name and worktree is admitted.
+        other = self.run_tool("start", "lane-o", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/y",
+                              "--force", FAKE_BUDGET="1", **env)
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        self.assertIn("at the cap, started with --force", other.stdout)
+
     def test_a_writer_checked_before_another_writers_pane_existed_is_refused_after_its_claim(self) -> None:
         # B passes admission (its pane listing taken then: another lane's record makes it list them) and is held in
         # `wt`; A starts in the same worktree meanwhile and releases the worktree claim once its record names it.
