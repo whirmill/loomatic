@@ -1,0 +1,13 @@
+#!/bin/sh
+# A fixture stand-in for the rex component's shim tools/helpers/bin/rex (installer/tests/fixture_tree.py, #244): as
+# the real one does inside a Rex terminal it runs $REX_BIN_DIR/rex, and without a Rex CLI it exits 127. It never
+# looks for Rex.app, so a suite never runs the machine's real Rex.
+
+candidate="${REX_BIN_DIR:-}/rex"
+# shellcheck disable=SC3013 # -ef is supported by every sh this runs under
+if [ -n "${REX_BIN_DIR:-}" ] && [ -x "$candidate" ] && ! [ "$candidate" -ef "$0" ]; then
+  exec "$candidate" "$@"
+fi
+
+echo "rex: no Rex CLI found (fixture shim)" >&2
+exit 127
