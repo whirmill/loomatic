@@ -64,7 +64,8 @@ and where each rule is enforced are in [principles](docs/principles.md).
 | macOS (Apple Silicon) | primary | the author's workstation; every change is gated there |
 | Linux (glibc x64/ARM64; apt, dnf, pacman or yay) | secondary | bootstraps and runs the toolkit; Linux-only issues are fixed when observed |
 
-Windows is not supported. CI runs on Linux, and nightly on macOS and Linux too ([validation](#validation)).
+Windows is not supported. CI runs the hermetic gate on Linux for ready pull requests into main, and on both macOS
+and Linux nightly ([validation](#validation)).
 
 ## Quick start
 
@@ -88,11 +89,13 @@ components, install behaviour and pins; the platform runbooks ([macOS](docs/maco
 
 ## Local overlays
 
-Machine-specific and secret settings live in local files that are never committed: `~/.config/zsh/secrets.zsh`
-(0600: shell secrets and API keys), `~/.gitconfig.local`, `~/.ssh/config.local`, `~/.codex/config.local.toml` and,
-optional, `~/.config/loomatic/profile.toml` and `~/.config/mux/routing.toml` (below). Auth, sessions, logs, caches and
-runtime state stay local too. Which files the bootstrap seeds from their examples, and how to keep them in a private
-repository of your own installed with `--overlay` (never secrets or logins):
+Machine-specific and secret settings live in local files that are never committed. The bootstrap seeds three from
+their examples when missing (with the `zsh`, `git` and `ssh` components) and never overwrites them:
+`~/.config/zsh/secrets.zsh` (0600: shell secrets and API keys), `~/.gitconfig.local` and `~/.ssh/config.local`. The
+others exist only once you copy them from their examples or install them with `--overlay`: `~/.codex/config.local.toml`
+(from `~/.codex/config.local.example.toml`) and, optional, `~/.config/loomatic/profile.toml` and
+`~/.config/mux/routing.toml` (below). Auth, sessions, logs, caches and runtime state stay local too. To keep them in a
+private repository of your own (never secrets or logins):
 [Overlay](docs/bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own). Signing and GitHub SSH:
 [GitHub keys](docs/github-keys.md).
 
