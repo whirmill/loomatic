@@ -47,11 +47,7 @@ Fallbacks when packages are missing or too old:
   ([Pinned harnesses](#pinned-harnesses)). Other architectures and libcs are not
   covered.
 - `gh`: `aqua:cli/cli` from `installer/mise.toml` (#249), linked into `~/.local/bin/gh`.
-- `lazygit` with apt (Ubuntu 24.04 and Debian 12 have no package) or no supported
-  package manager: the pinned lazygit 0.67.0 release, SHA-256 verified against its
-  `checksums.txt`, under `~/.local/share/lazygit/0.67.0`, linked from
-  `~/.local/bin/lazygit`; dnf, pacman and yay install their package. An installed
-  lazygit of any version is kept.
+- `lazygit`: `aqua:jesseduffield/lazygit` from `installer/mise.toml` (#249), linked into `~/.local/bin/lazygit`.
 - npm packages (Pi, the Playwright CLI, the npm language servers) are never installed with `npm install -g` any more:
   they are `npm:` keys of `installer/mise.toml`, locked through aube, and a system npm's prefix does not matter. A
   former `~/.local/lib/node_modules/@earendil-works/pi-coding-agent` or `@playwright/cli` (the earlier

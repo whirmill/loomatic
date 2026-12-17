@@ -926,8 +926,9 @@ Each group's pull request adds its own former names to the table (one line per k
 
 kubelogin is Azure/kubelogin (the AKS credential plugin; its `--login azurecli` uses az), never int128's OIDC plugin
 of the same name, which is what a bare `kubelogin` names in mise's registry, Homebrew core and the AUR (F11, pinned by
-`installer/tests/test_package_lists.py`). `~/.local/bin` must come first on `PATH`: a Homebrew or distro copy of a
-tool stays installed and shadowed, and a different `~/.local/bin/<command>` moves to the run's backup (a former
+`installer/tests/test_package_lists.py`). `~/.local/bin` must come before the system and Homebrew directories on
+`PATH`: a Homebrew or distro copy of a tool stays installed and shadowed, and a different `~/.local/bin/<command>`
+moves to the run's backup (a former
 archive install's link included; its `~/.local/share/<tool>/<version>` directory stays, unused: remove it by hand). k9s,
 stern and argocd write no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login`
 is yours to run. Nothing logs in or touches a kubeconfig: `az login`, `~/.azure` and `~/.kube` stay user-owned.
@@ -1138,7 +1139,8 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
 - **Exact versions:** dotted numbers, or the full date of a project that names its releases by date (marksman's
   `2026-02-08`); never a prefix, a range or `latest`.
 - **taplo 0.10.0** (F10) has four per-platform `checksum` values in `mise.toml`: its release assets publish no
-  digest. **ast-grep** on Linux has `filter_bins = ["ast-grep"]`, so its `sg` alias never shadows `/usr/bin/sg`.
+  digest. **ast-grep** has `filter_bins = ["ast-grep"]` (every platform), so its `sg` alias never shadows Linux's
+  `/usr/bin/sg`.
 - **Explicit backends, never a registry short name** that resolves to another upstream or to an unaudited first
   backend: `aqua:Azure/kubelogin`, never bare `kubelogin` (int128's OIDC plugin, as Homebrew core's `kubelogin` is;
   F11, pinned by a test); `aqua:max-sixty/worktrunk` (the registry's first backend is `packslip:`).
@@ -1155,10 +1157,13 @@ The tools #249 moved to mise may still be installed from Homebrew or the distrib
 The installer never removes them: after linking a moved tool into `~/.local/bin`, an explicit install logs each copy
 of its executables on `PATH` outside the home, with the command that removes its package when it can tell (Homebrew's
 formula from its `Cellar` path, the `1password-cli` cask from its `Caskroom`, pacman's owner from `pacman -Qqo`, a
-read-only query); it runs none of them. The zsh configuration puts `~/.local/bin` ahead of the system and Homebrew
-directories in every login and interactive shell, also when an inherited `PATH` has it behind them (a nested login
-shell after macOS's `path_helper` or `brew shellenv`), so mise's copy wins. `ssh host cmd` is the exception: it
-appends `~/.local/bin` after the system directories (see `.zshenv`).
+read-only query); it runs none of them. The zsh configuration puts `~/.local/bin` just ahead of the first system or
+Homebrew directory in every login and interactive shell, whether the inherited `PATH` lacks it or has it behind them
+(a nested login shell after `brew shellenv`), so mise's copy wins while the entries the caller put in front (a lane's
+guard shims, a virtualenv) stay there. A login shell also undoes macOS's `path_helper` (`/etc/zprofile`), which moves
+the system directories ahead of an inherited `PATH`: `.zshenv` remembers the inherited order and `env.zsh` puts the
+entries that preceded the first system directory back in front (none on a plain login, whose `PATH` starts with one).
+`ssh host cmd` is the exception: it appends `~/.local/bin` after the system directories (see `.zshenv`).
 
 Once an explicit install has linked them (`ls -l ~/.local/bin`), the former copies can go, each only if nothing else
 of yours needs it (both package managers refuse to remove a package another one requires):
