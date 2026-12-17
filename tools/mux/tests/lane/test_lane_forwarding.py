@@ -966,6 +966,31 @@ class ForwardedSendFailureTests(ForwardTestCase):
             self.assertIn("fix-x: both a lane here and a pointer to box2", out.stderr, args)
             self.assertFalse(any("ssh " in line for line in self.lines()[started:]), args)  # never forwarded
 
+    def test_a_herdr_peer_that_tells_its_pane_keeps_the_record_there_and_a_second_brief_exits_2_here(self) -> None:
+        # #234 B3 review: with the pane's identity there (FAKE_SHELL_PID), the start record there keeps it, the lane's
+        # assignment record is kept there, and a second `send --brief` is refused there: exit 2 here, nothing sent.
+        identity = {"FAKE_SHELL_PID": str(os.getpid())}
+        self.start(**identity)
+        record = self.peer_record()
+        self.assertTrue(record.get("server") and record.get("instance"), record)
+        task = self.base / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        briefed = self.run_tool("brief", "fix-x", "--task", str(task), "--read-only", **identity)
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        result = self.peer_record()["brief_result"]
+        sent = self.run_tool("send", "fix-x", "--brief", "--no-wait", **identity)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        assignment = json.loads((self.peer / "fix-x/.meta/assignment.json").read_text())
+        self.assertEqual((assignment["target"], assignment["result_path"]), ("fix-x", result))
+        prompts = len([line for line in self.peer_calls() if "agent prompt fix-x" in line])
+        for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.2"), ("--thread", "thread-1")):
+            again = self.run_tool("send", "fix-x", "--brief", *mode, **identity)
+            self.assertEqual(again.returncode, 2, (mode, again.stdout + again.stderr))
+            self.assertEqual(again.stderr.count("--brief: the brief was sent already"), 1, (mode, again.stderr))
+            self.assertEqual(len([line for line in self.peer_calls() if "agent prompt fix-x" in line]), prompts, mode)
+        self.assertEqual(json.loads((self.peer / "fix-x/.meta/assignment.json").read_text()), assignment)
+        self.assertFalse((self.base / "codex.log").exists())  # nothing was armed
+
     def test_a_stale_pointer_refuses_a_foreground_send_with_exit_1(self) -> None:
         self.start()
         record = self.peer_record()
@@ -1400,7 +1425,8 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual((record["kind"], record["model"], record["route"]["index"]), ("pi", "openai-codex/gpt-x", 2))
         self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
                          (there["brief"], there["brief_result"], True))
-        # `send --brief` runs there, on that record.
+        # `send --brief` runs there, on that record. (box2 here cannot tell its pane, no FAKE_SHELL_PID: no assignment
+        # record is kept there, so this --brief after the reroute's kickoff is not judged as a second one.)
         resent = self.run_tool("send", "fix-x", "--brief", "--no-wait")
         self.assertEqual(resent.returncode, 0, resent.stdout + resent.stderr)
         prompts = [line for line in self.peer_calls() if "agent prompt fix-x" in line]

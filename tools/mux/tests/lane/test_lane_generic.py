@@ -413,6 +413,25 @@ def test_brief_is_consumed_once(engine: Engine) -> None:
     assert assignment(engine, pane, "lane-a")[0] == first
 
 
+def test_a_brief_whose_result_file_is_there_is_refused_before_any_record(engine: Engine) -> None:
+    """#234 B3 review: a brief never answers a task sent before records existed: with no assignment record yet, a
+    --brief whose result file is already there is refused (exit 2), nothing sent or recorded."""
+    pane = engine.lane("lane-a")
+    brief = engine.base / "brief.md"
+    brief.write_text("# Assignment\n")
+    result = engine.base / "state" / "lane" / "lane-a" / "result-brief.md"
+    result.parent.mkdir(parents=True, exist_ok=True)
+    result.write_text("old\nRESULT: done\n")
+    engine.state.update_record(engine.state.state_path("lane-a", ".lane"), lambda data: data.update(
+        brief=str(brief), brief_result=str(result)))
+    assert assignment(engine, pane, "lane-a")[0] is None
+    code, out, err = engine.run("send", "lane-a", "--brief", "--no-wait")
+    assert code == 2, (out, err)
+    assert f"{result} is already used" in err
+    assert engine.fake.table[pane].prompts == []
+    assert assignment(engine, pane, "lane-a")[0] is None
+
+
 def test_an_already_used_result_path_is_refused(engine: Engine) -> None:
     """A new assignment never takes a result path used before (its file there: the old content would read as this
     send's result): refused (exit 2) before anything is sent or recorded, the current assignment kept."""
@@ -539,6 +558,40 @@ def test_a_submission_failing_once_input_may_have_entered_keeps_the_new_assignme
     assert record["send_id"] != first["send_id"]
     assert store.read_cursor(directory, "block:01", first["send_id"]) == {}
     assert engine.fake.table[pane].prompts == ["task 1", "task 2"]
+
+
+def test_a_provider_that_cannot_tell_the_pane_keeps_no_record_and_sends_as_before(engine: Engine) -> None:
+    """Best effort (#234 B3 review): a provider error from server_id or pane_instance neither fails a start (its record
+    keeps no identity) nor a send to that lane or to a bare pane (the prompt goes in, no assignment record is kept,
+    and the target's log says why)."""
+    store = engine.modules["assignments"]
+    lane_error = engine.modules["errors"].LaneError
+    work = engine.base / "work"
+    work.mkdir()
+    for n, failing in enumerate(("server_id", "pane_instance")):
+        def refuse(*_: object, failing: str = failing) -> Any:
+            raise lane_error(f"cannot tell ({failing})")
+
+        with mock.patch.object(engine.fake, failing, side_effect=refuse):
+            lane = f"lane-{n}"
+            code, out, err = engine.run("start", lane, "--kind", "claude", "--cwd", str(work), "--workspace", "ws1")
+            assert code == 0, (failing, out, err)
+            record = engine.state.start_record(lane)
+            assert "server" not in record and "instance" not in record, (failing, record)
+            pane = engine.fake.named_agent(lane)
+            assert pane is not None
+            engine.fake.table[pane].agent = "idle"
+            code, out, err = engine.run("send", lane, "task", "--no-wait")
+            assert code == 0, (failing, out, err)
+            assert engine.fake.table[pane].prompts[-1] == "task"
+            assert not (store.lane_meta(lane) / store.RECORD).exists()
+            assert f"no assignment record: cannot tell ({failing})" in engine.state.state_path(lane, ".log").read_text()
+            bare = engine.fake.add_pane(f"editor-{n}", agent="idle")
+            code, out, err = engine.run("send", bare, "hello", "--no-wait")
+            assert code == 0, (failing, out, err)
+            assert engine.fake.table[bare].prompts == ["hello"]
+            assert f"no assignment record: cannot tell ({failing})" in engine.state.state_path(bare, ".log").read_text()
+    assert not (engine.base / "state" / "lane" / store.PANES).exists()
 
 
 def test_close_still_refuses_a_bare_pane(engine: Engine) -> None:

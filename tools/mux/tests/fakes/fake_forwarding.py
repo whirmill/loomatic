@@ -1,7 +1,8 @@
 """Fakes of lanes on other machines (forwarding, #220): a Herdr that answers as this machine or as the saved
 machine box2 (FAKE_ON_PEER), an ssh that runs the command here as box2 would (its own state, config and home; none of
 the caller's pane or lane variables, as sshd forwards none), its login zsh and a logged-in claude. FAKE_CREATE_DELAY:
-seconds each workspace or tab creation takes (a start held after its checks, for races).
+seconds each workspace or tab creation takes (a start held after its checks, for races); FAKE_SHELL_PID: the shell PID
+`pane process-info` names (the pane's identity; without it Herdr cannot tell, and no assignment record is kept).
 
 Moved from test_lane_machines.py (FAKE_HERDR, FAKE_CLAUDE) unchanged, for the suites that outlive it.
 """
@@ -127,6 +128,8 @@ elif cmd == "agent prompt":
 elif cmd == "session list" and not os.environ.get("FAKE_NO_SESSIONS"):  # this Herdr's sockets (a route)
     print(json.dumps({"sessions": [{"name": name, "default": name == "default", "running": True,
                                     "socket_path": f"/fake/{where}/{name}.sock"} for name in ("default", "review")]}))
+elif cmd == "pane process-info" and os.environ.get("FAKE_SHELL_PID"):  # the pane's identity (assignment records)
+    out({"process_info": {"shell_pid": int(os.environ["FAKE_SHELL_PID"])}})
 else:
     fail("unexpected")
 '''

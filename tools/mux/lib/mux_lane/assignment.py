@@ -152,20 +152,24 @@ def assigning(target: str, record: Mapping[str, Any] | None, *, brief: Path | No
 
 def assignment_refusal(plan: Assigning, *, brief: Path | None, named: Path | None) -> str | None:
     """Why this send is refused, judged before anything changes; None when it is not. Against the target's current
-    assignment only (with none recorded yet, as one sent before records existed, nothing is refused): a brief is sent
-    once per assignment (its result path the current one: the brief went already), and a new assignment never takes a
-    result path already used (a file there already: its content would read as this send's result)."""
+    assignment only (with none recorded yet, as one sent before records existed, only a brief whose result file is
+    there already is refused: a brief never answers a task sent before): a brief is sent once per assignment (its
+    result path the current one: the brief went already), and a new assignment never takes a result path already used
+    (a file there already: its content would read as this send's result)."""
     if plan.prior is None:
-        return None
+        return used(brief) if brief is not None and os.path.lexists(brief) else None
     current_path = plan.prior.get("result_path")
     if brief is not None and str(brief) == current_path:
         return (f"--brief: the brief was sent already (send {plan.prior['send_id']}, result {brief}): send an addendum "
                 f"without --brief, or `{ctx.TOOL} brief` a new task")
     path = brief if brief is not None else named if plan.rotating else None
-    if path is not None and os.path.lexists(path):
-        return (f"{path} is already used (the file is there: its content would read as this send's result): name a new "
-                "file, or send --new-result")
-    return None
+    return used(path) if path is not None and os.path.lexists(path) else None
+
+
+def used(path: Path) -> str:
+    """The refusal of a result path already used."""
+    return (f"{path} is already used (the file is there: its content would read as this send's result): name a new "
+            "file, or send --new-result")
 
 
 def kickoff(record: dict) -> str:

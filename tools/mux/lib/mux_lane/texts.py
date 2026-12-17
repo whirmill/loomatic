@@ -210,8 +210,9 @@ never meets the previous task's line. A send whose result file already ends
 with a RESULT: line says that only a rewrite counts. Each send writes its target's
 assignment record on its machine (a lane's, or a bare pane's): `--new-result`,
 `--brief` or an --until-file other than the current one starts a new assignment
-and, once there is a record, is refused when that file is already there; `--brief` goes once per
-assignment; plain contact and an addendum keep it. `--file PATH` (on this machine, for a remote lane too)
+and, once there is a record (`--brief`: always), is refused (exit 2) when that file
+is already there; `--brief` goes once per assignment; plain contact and an
+addendum keep it. `--file PATH` (on this machine, for a remote lane too)
 submits the file's text instead, so shell quoting never breaks a prompt.
 Without --until-file, `send` waits on the lane's recorded result file (the last
 --until-file named) and says so. Use

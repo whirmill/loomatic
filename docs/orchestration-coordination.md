@@ -209,9 +209,11 @@ that line, at `blocked` or at the timeout, never at idle or done.
   bare pane's under `.pane/`; keyed to the pane instance, so a pane ID given out again starts blank) before the prompt
   goes in: its send ID, result path and time. `--new-result`, `--brief` or an `--until-file` other than the current
   one starts a new assignment (both result digests and every caller's cursor cleared) and, once the target has a
-  record, is refused (exit 2) when that file is already there (used before); `--brief` goes once per assignment;
-  plain contact and an addendum (no path, or the current one) keep it. A prompt that was not sent puts the previous record back; an unconfirmed submission keeps the
-  new one, marked `unconfirmed`, and is never resent. `lane start` asks the pane's server and instance once and keeps
+  record (`--brief`: always), is refused (exit 2) when that file is already there (used before); `--brief` goes once
+  per assignment; plain contact and an addendum (no path, or the current one) keep it. A forwarded send is judged
+  there and its refusal exits 2 here too. A prompt that was not sent puts the previous record back; a submission that
+  failed once the prompt may have gone in, and an unconfirmed one, keep the new one, marked `unconfirmed`, and are
+  never resent. `lane start` asks the pane's server and instance once and keeps
   them in the start record (`server`, `instance`), so a lane's send asks the multiplexer nothing for its key; a bare
   pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send goes
   on without a record (its log says so). The wait does not read the record yet (stage 13, #234).
