@@ -321,6 +321,22 @@ class PruneTests(PruneFixture):
             "pid": os.getpid(), "lane": "other", "file": str(self.dir / "done-ab/result.md")}))  # a sibling prefix
         self.assertTrue(self.rows("prune", "--dry-run")["done-a"]["prunable"])
 
+    def test_the_lanes_own_metadata_written_after_its_release_never_holds_its_directory(self) -> None:
+        """#234 (13d): the lane's metadata directory (.meta: its log, which its close writes after the release, its
+        assignment record and cursors) is the engine's, never the lane's content: written after the release it holds
+        nothing, while a file of the lane's own written then still does."""
+        directory = self.lane("done-a")
+        (directory / ".meta").mkdir()
+        self.age(directory)
+        (directory / ".meta/log").write_text("closed pane w1:p2\n")  # now: after the release
+        (directory / ".meta/assignment.json").write_text("{}")
+        row = self.rows("prune", "--dry-run")["done-a"]
+        self.assertTrue(row["prunable"], row)
+        (directory / "late.md").write_text("the lane's own")
+        row = self.rows("prune", "--dry-run")["done-a"]
+        self.assertFalse(row["prunable"], row)
+        self.assertIn("was written after its release", row["reason"])  # done-a itself (its new entry) or late.md
+
     def test_an_unreadable_directory_inside_keeps_the_lane_and_nothing_crashes(self) -> None:
         directory = self.lane("done-a")
         (directory / "nested/sealed").mkdir()

@@ -31,7 +31,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("empty or unreadable", self.run_tool("close", "lane-r").stdout)
         self.assertEqual(path.read_bytes(), b"")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse(path.with_suffix(".released").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
 
     def test_close_only_recorded_idle_lanes_and_verify_release(self) -> None:
         self.run_tool("start", "lane-c", "--kind", "claude", "--cwd", str(self.cwd))

@@ -331,6 +331,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("pane close"), ["herdr pane close w1:p2"])
         self.assertEqual([p["pane_id"] for p in self.panes()], ["w1:p1"])
         self.assertFalse((self.base / "xdg/lane/lane-n/.meta/lane.json").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-n").exists())  # nor the lane directory it made (#234, 13d)
 
     def test_a_failed_screen_read_is_unreadable_and_falls_back_to_the_recorded_pane(self) -> None:
         # herdr agent read answering an error (JSON on stdout, exit 1) is no screen: as Rex's capture_lines, the
@@ -364,7 +365,7 @@ class LifecycleStartTests(LifecycleTestCase):
         refused = self.run_tool("start", "lane-d", "--kind", "codex", "--cwd", str(file))
         self.assertIn("is not a directory on this machine", refused.stderr)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/lane-d/.meta/lane.json").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-d").exists())  # not even its lane directory (#234, 13d)
 
     def test_the_export_line_quotes_values(self) -> None:
         backend = lane_module("backend_herdr")
