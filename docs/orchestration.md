@@ -274,8 +274,11 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   count and the start's in-flight entry hold the target machine's lock (`.admission/` in the lane state directory), so
   N concurrent starts against K free places admit at most K; an entry is flock-ed while its start runs and removed
   when it ends either way, so a failed or killed start stops counting, and a second concurrent start of the same name
-  is refused as a duplicate. A missing or down multiplexer counts no live pane (each listed once per count, its calls
-  bounded). Without a lane-heavy report the budget is read in the start itself (`LANE_HEAVY_LANE_BUDGET`, else
+  is refused as a duplicate. Each multiplexer is listed once per count, every call of the count within one 20 s
+  bound (`panes(timeout=...)` of the provider interface), so a slow server never holds the lock long. A multiplexer
+  it could not ask is named on the start's line (`not asked: rex (timed out, 6 lane(s) not counted)`): a missing or
+  down one counts no live pane; a slow or wedged one (timed out, or left out of the 20 s) may still run its lanes, so
+  when they and the counted lanes reach the cap the start is refused unless `--force`. Without a lane-heavy report the budget is read in the start itself (`LANE_HEAVY_LANE_BUDGET`, else
   `int(cores / 1.5)`): the cap is never skipped. `--force` lifts only the cap and is recorded as an `admission`
   event; a taken name and a `--wt-branch` worktree another lane or mux-job works in are refused with `--force` too.
   A start on another machine is admitted there, by that machine's `lane`, against its own count and lane budget
