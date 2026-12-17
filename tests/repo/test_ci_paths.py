@@ -349,9 +349,12 @@ LANE_SHARDS = ("mux-lane-a", "mux-lane-b")
 
 
 def lane_shards(file: str) -> dict[str, list[str]]:
-    """The mux lane shards of a workflow: each job's id and its explicit pytest paths."""
+    """The mux lane shards of a workflow: each job's id and its explicit pytest paths, one line (a folded >- value: one
+    pytest invocation per shard; a literal block would run one per line)."""
     found = jobs((WORKFLOWS / file).read_text(encoding="utf-8"), file)
-    return {job.id: job.inputs.get("pytest-paths", "").split() for job in found if job.id.startswith("mux-lane")}
+    shards = {job.id: job.inputs.get("pytest-paths", "") for job in found if job.id.startswith("mux-lane")}
+    assert [shard for shard, paths in shards.items() if "\n" in paths.strip()] == [], f"{file}: a shard's paths span lines"
+    return {shard: paths.split() for shard, paths in shards.items()}
 
 
 def test_every_lane_test_file_is_in_exactly_one_mux_lane_shard() -> None:
