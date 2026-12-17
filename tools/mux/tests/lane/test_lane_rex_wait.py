@@ -11,6 +11,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import lane_module  # noqa: E402
 from test_lane_rex import CALLER, LANE, LaneRexTestCase, ROOT  # noqa: E402
 
@@ -153,7 +154,7 @@ class LaneRexWaitTest(LaneRexTestCase):
 
     def test_a_prompt_that_shows_nothing_is_reported_as_a_timeout(self) -> None:
         self.start("lane-d", mode="deaf")
-        sent = self.lane("send", "lane-d", "hello", "--no-wait", LANE_REX_SUBMIT_S="0.4")
+        sent = self.lane("send", "lane-d", "hello", "--no-wait", **constants({"mux_lane.backend_rex.SUBMIT_S": 0.4}))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("showed no activity (timeout)", sent.stdout)
 
@@ -211,7 +212,7 @@ class LaneRexWaitTest(LaneRexTestCase):
             expected_reason="rex events carried nothing",
             max_elapsed=40,
             FAKE_REX_EVENTS_HANG="1",
-            LANE_REX_STREAM_READY_S="0.6",
+            **constants({"mux_rex.provider.STREAM_READY_S": 0.6}),
         )
 
     def test_an_event_stream_that_ends_mid_wait_falls_back_to_polling(self) -> None:

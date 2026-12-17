@@ -5,7 +5,7 @@
 `lane start` opens the window with this command and the lane's environment (LOOMATIC_LANE, the harness
 defaults), then writes the lane's start record. The runner:
 
-1. waits up to LANE_START_READY_S (30 s) for that record: this lane's name, this block (REX_BLOCK) and
+1. waits up to START_READY_S (30 s) for that record: this lane's name, this block (REX_BLOCK) and
    this generation. Without it (the start failed or was replaced) it exits 1 and the window closes, so a
    failed start never leaves a harness behind (a start another machine forwarded here writes it here too).
    With --cwd it also exits 1 unless it runs in DIR: Rex starts a terminal in the
@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 POLL_S = 0.1
+START_READY_S = 30.0  # how long the runner waits for the lane's start record (start_ready_s)
 CLEAR = "\x1b]7501;state=clear\x1b\\"
 
 
@@ -39,6 +40,15 @@ def state_dir() -> Path:
     """The lane state directory, as mux_shared.lane_state_dir names it (the runner imports nothing of the
     library)."""
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "lane"
+
+
+def start_ready_s() -> float:
+    """START_READY_S, or the test kit's override: the seam of mux_shared.constant ("mux_rex.lane_runner.START_READY_S"
+    in LOOMATIC_TEST_CONSTANTS while its marker, LOOMATIC_TEST_HOME, is set), read by hand like state_dir."""
+    raw = os.environ.get("LOOMATIC_TEST_CONSTANTS")
+    if not raw or not os.environ.get("LOOMATIC_TEST_HOME"):
+        return START_READY_S
+    return float(json.loads(raw).get("mux_rex.lane_runner.START_READY_S", START_READY_S))
 
 
 def record_path(name: str) -> Path:
@@ -154,7 +164,7 @@ def main(argv: list[str]) -> int:
               file=sys.stderr)
         return 1
     block = os.environ.get("REX_BLOCK")
-    deadline = time.monotonic() + float(os.environ.get("LANE_START_READY_S") or 30)
+    deadline = time.monotonic() + start_ready_s()
     while not own_record(name, generation, block):
         if time.monotonic() >= deadline:
             print(f"lane {name}: no start record of this lane (generation {generation}) appeared; nothing started",

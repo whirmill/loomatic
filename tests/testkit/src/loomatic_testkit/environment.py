@@ -2,7 +2,7 @@
 
 source_environment() sets what a source check needs (no bytecode, no global Git config, no Rex or Herdr agent setup,
 no terminal notice); hermetic_env() then drops what a caller would leak into it (lane markers, XDG base directories,
-the heavy-slot directory, the caller's multiplexer session and harness homes).
+the heavy-slot directory, the caller's multiplexer session and harness homes, the test kit's constants).
 """
 from __future__ import annotations
 
@@ -46,7 +46,10 @@ def hermetic_env(env: dict[str, str]) -> dict[str, str]:
     # No test touches the real heavy slots: a caller's LANE_HEAVY_DIR goes and LANE_HEAVY_DIR_REQUIRED=1 refuses the
     # shared default; LANE_HEAVY_CPU_SAMPLE_S=0: no test samples the machine's real CPU (lane start's admission
     # then applies the load-average rule; the CPU tests inject their sample). The caller's multiplexer pane and the
-    # harness homes go too: a test must not reach the caller's Rex or Herdr session or real config.
-    dropped = ("LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_CPU_SAMPLE_S", *CALLER_VARIABLES)
+    # harness homes go too: a test must not reach the caller's Rex or Herdr session or real config. So does a
+    # caller's LOOMATIC_TEST_CONSTANTS (constants.TEST_CONSTANTS): the plugin sets the marker that makes it live, so an
+    # inherited one would change module constants across the whole run; a test sets its own.
+    dropped = ("LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_CPU_SAMPLE_S", "LOOMATIC_TEST_CONSTANTS",
+               *CALLER_VARIABLES)
     return {key: value for key, value in env.items() if key not in dropped} | {"LANE_HEAVY_DIR_REQUIRED": "1",
                                                                                "LANE_HEAVY_CPU_SAMPLE_S": "0"}
