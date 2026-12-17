@@ -47,10 +47,11 @@ SHFMT_SOURCES = (":(glob)**/Makefile", ":(glob)**/package.json", ":(glob)**/.pre
                  ":(glob)**/lefthook.y*ml", ":(glob)**/*justfile", ":(glob)**/Taskfile.y*ml",
                  ":(glob)**/mise.toml", ":(glob)**/.mise.toml", ":(glob).github/workflows/*", ".gitlab-ci.yml")
 # Dockerfile, Containerfile and name.Dockerfile always; Dockerfile.<variant> only when it starts with an instruction
-# and its variant is no document or code suffix (Dockerfile.md, dockerfile.py and Dockerfile.dockerignore are not one).
+# and its last suffix is no document or code one (Dockerfile.md, Dockerfile.dev.md, dockerfile.py and
+# Dockerfile.dockerignore are not Dockerfiles).
 CONTAINERFILE = re.compile(r"(?:Dockerfile|Containerfile)|[^/]+\.(?:Dockerfile|Containerfile)", re.IGNORECASE)
-CONTAINERFILE_VARIANT = re.compile(r"(?:Dockerfile|Containerfile)\.(?!(?:md|markdown|rst|txt|json|py|dockerignore)$)"
-                                   r"[^/]+", re.IGNORECASE)
+CONTAINERFILE_VARIANT = re.compile(r"(?:Dockerfile|Containerfile)\.[^/]+", re.IGNORECASE)
+NOT_CONTAINERFILE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".json", ".py", ".dockerignore"}
 FIRST_INSTRUCTION = re.compile(rb"(?:[ \t]*(?:#[^\n]*)?\r?\n)*[ \t]*(?:FROM|ARG)[ \t]", re.IGNORECASE)
 SEMGREP_RULES = ".semgrep"
 TIMEOUT_S = 120
@@ -146,7 +147,8 @@ def toml_check(path: str, text: bytes) -> Outcome:
 
 def is_containerfile(name: str, text: bytes) -> bool:
     return bool(CONTAINERFILE.fullmatch(name)
-                or (CONTAINERFILE_VARIANT.fullmatch(name) and FIRST_INSTRUCTION.match(text)))
+                or (CONTAINERFILE_VARIANT.fullmatch(name) and Path(name).suffix.lower() not in NOT_CONTAINERFILE_SUFFIXES
+                    and FIRST_INSTRUCTION.match(text)))
 
 
 def semgrep_check(paths: list[str], root: Path) -> list[Outcome]:

@@ -120,13 +120,15 @@ class FocusedChecksTests(unittest.TestCase):
         self.write("Dockerfile.dev", "# syntax=docker/dockerfile:1\n\nARG BASE=alpine:3\nFROM $BASE\n")
         self.write("Dockerfile.md", "# Notes\n\nFROM here on, prose.\n")
         self.write("dockerfile.py", "import os\n")
+        self.write("Dockerfile.dev.md", "FROM alpine:3 is the base image.\n")
         result = self.run_tool()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         calls = self.calls()
         for path in ("Dockerfile", "Containerfile", "build/app.Dockerfile", "Dockerfile.dev"):
             self.assertIn(f"hadolint --no-color -- {path}\n", calls)
         self.assertEqual(calls.count("hadolint"), 4, calls)
-        self.assertIn("no generic check (use the project's own): Dockerfile.md, dockerfile.py", result.stdout)
+        self.assertIn("no generic check (use the project's own): Dockerfile.dev.md, Dockerfile.md, dockerfile.py",
+                      result.stdout)
         self.write("bad.Dockerfile", "FROM alpine:3\n")
         failed = self.run_tool("bad.Dockerfile")
         self.assertEqual(failed.returncode, 1)
