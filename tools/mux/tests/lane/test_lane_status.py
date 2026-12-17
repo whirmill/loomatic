@@ -318,8 +318,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         for args in ((), ("x", "--file", "y"), ("  ",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool("checkpoint", *args).returncode, 2)
-        self.assertFalse((self.base / "xdg/lane").exists() and
-                         list((self.base / "xdg/lane").glob("*.checkpoints")))
+        # No checkpoints file anywhere: a lane's (<lane>/.meta/checkpoints, #234) nor a flat one.
+        self.assertEqual(list((self.base / "xdg/lane").rglob("*checkpoints*")), [])
         self.assertEqual(self.calls_of("notification"), [])
 
     def test_send_without_until_file_waits_on_the_recorded_result_file(self) -> None:

@@ -273,6 +273,15 @@ class CoordinationTests(unittest.TestCase):
         again = self.run_tool("put", "lane-p", str(brief), "--name", "brief-2.md")
         self.assertTrue((self.xdg / "lane-p/brief-2.md").exists(), again.stderr)
         self.assertEqual(self.run_tool("put", "lane-p", str(brief), "--name", "../x").returncode, 1)
+        # The engine's own files are in .meta (#234, 13d): no put name reaches it or anything inside it.
+        record = (self.xdg / "lane-p/.meta/lane.json").read_text()
+        for name in (".meta", ".meta/lane.json"):
+            with self.subTest(name=name):
+                self.assertEqual(self.run_tool("put", "lane-p", str(brief), "--name", name).returncode, 1)
+        same_name = self.run_tool("put", "lane-p", str(brief), "--name", "lane.json")
+        self.assertEqual(same_name.returncode, 0, same_name.stderr)
+        self.assertEqual((self.xdg / "lane-p/lane.json").read_text(), "the brief\n")
+        self.assertEqual((self.xdg / "lane-p/.meta/lane.json").read_text(), record)
         self.assertEqual(self.run_tool("put", "nolane", str(brief)).returncode, 1)
         inside = self.run_tool("put", "lane-p", str(brief), "--name", "from-a-lane.md", LOOMATIC_LANE="lane-r")
         self.assertEqual(inside.returncode, 0, inside.stderr)  # from any lane (#167)
