@@ -23,7 +23,6 @@ REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
-# SINGLE with a dependencies table, so a recorded dependency is a known name the record keeps.
 
 
 def ensure(condition: bool, message: str) -> None:
