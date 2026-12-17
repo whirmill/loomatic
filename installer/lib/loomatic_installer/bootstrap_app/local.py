@@ -65,17 +65,27 @@ def antidote_state(root: Path) -> str | None:
     return None
 
 
-def mise_antidote_state(link: Path, installs: Path, version: str) -> str | None:
-    """None when link is a symlink to mise's install of antidote at version (a directory named version under installs,
-    holding antidote.zsh as a regular file), else what is wrong."""
-    if not link.is_symlink():
-        return "is not a link to mise's install" if os.path.lexists(link) else "is missing"
-    target = Path(os.path.realpath(link))
-    if target.name != version or not target.is_relative_to(os.path.realpath(installs)):
+def mise_antidote_install(path: Path, installs: Path, version: str) -> str | None:
+    """None when path, resolved, is mise's install of antidote at version: exactly <installs>/<tool>/<version> with
+    installs resolved too (never installs itself, a tool's directory or anything deeper, which would bring other
+    tools' installs along), holding antidote.zsh as a regular file, not a link; else what is wrong."""
+    installs_real = Path(os.path.realpath(installs))
+    target = Path(os.path.realpath(path))
+    if (not version or target.name != version or not target.is_relative_to(installs_real)
+            or len(target.relative_to(installs_real).parts) != 2):
         return f"does not point to mise's antidote {version} (under {installs})"
-    if not (target / "antidote.zsh").is_file():
+    script = target / "antidote.zsh"
+    if script.is_symlink() or not script.is_file():
         return f"points to {target}, which holds no antidote.zsh"
     return None
+
+
+def mise_antidote_state(link: Path, installs: Path, version: str) -> str | None:
+    """None when link is a symlink to mise's install of antidote at version (mise_antidote_install), else what is
+    wrong."""
+    if not link.is_symlink():
+        return "is not a link to mise's install" if os.path.lexists(link) else "is missing"
+    return mise_antidote_install(link, installs, version)
 
 
 class LocalMixin:
@@ -101,8 +111,13 @@ class LocalMixin:
             version = self.package_lists().mise.get(MISE_ANTIDOTE, {}).get("version", "")
             problem = mise_antidote_state(self.home / ANTIDOTE_LINK, self.mise_installs(self.mise_data_env()), version)
             if problem is not None:
-                fallback = ("~/.zshrc sources the pinned checkout ~/.antidote until then"
-                            if antidote_state(self.home / ANTIDOTE) is None else "the managed zsh loads no plugins until then")
+                checkout = antidote_state(self.home / ANTIDOTE)
+                if checkout is None:
+                    fallback = "~/.zshrc sources the pinned checkout ~/.antidote until then"
+                elif checkout != "is missing":
+                    fallback = f"~/.zshrc sources ~/{ANTIDOTE} until then, which {checkout}"
+                else:
+                    fallback = "the managed zsh loads no plugins until then"
                 self.runner.log(f"antidote (~/{ANTIDOTE_LINK}) {problem}; an explicit install installs {MISE_ANTIDOTE} "
                                 f"{version} from mise and links it there ({fallback}): {EXPLICIT_INSTALL}")
         else:
@@ -114,26 +129,37 @@ class LocalMixin:
 
     def link_mise_antidote(self, mise: str, env: dict[str, str], cwd: Path) -> None:
         """Link ANTIDOTE_LINK to mise's install of MISE_ANTIDOTE (`mise where`), replacing a link to another of
-        mise's installs and moving anything else there into this run's backup. antidote has no executable to link
-        into ~/.local/bin; when `mise where` shows no antidote.zsh nothing is linked and check_antidote names it."""
+        mise's installs and backing up anything else there into this run's backup. The link is created only when
+        `mise where` shows an absolute path without `..` that resolves to mise's install of installer/mise.toml's
+        version (mise_antidote_install); otherwise ANTIDOTE_LINK is left as it is, the refusal is logged and
+        check_antidote names it. The new link is staged beside ANTIDOTE_LINK and renamed over it, so a starting shell
+        never finds it absent. antidote has no executable to link into ~/.local/bin."""
         link = self.home / ANTIDOTE_LINK
         if self.runner.dry_run:
             self.runner.log(f"Would link {link} to mise's install of {MISE_ANTIDOTE}")
             return
+        version = self.package_lists().mise.get(MISE_ANTIDOTE, {}).get("version", "")
+        installs = self.mise_installs(env)
         result = self.runner.run([mise, "where", MISE_ANTIDOTE], cwd=cwd, env=env, capture_output=True)
         where = result.stdout.strip() if result.stdout else ""
-        install = Path(where) if where else None
-        if install is None or not install.is_absolute() or not (install / "antidote.zsh").is_file():
-            self.runner.log(f"mise installed {MISE_ANTIDOTE} but `mise where` shows no antidote.zsh; {link} is not linked")
+        install = Path(where)
+        if not where or not install.is_absolute() or ".." in install.parts:
+            problem = "is not an absolute path without `..`"
+        else:
+            problem = mise_antidote_install(install, installs, version)
+        if problem is not None:
+            shown = repr(where) if where else "nothing"
+            self.runner.log(f"{link} is left as it is: `mise where {MISE_ANTIDOTE}` shows {shown}, which {problem}")
             return
         if link.is_symlink() and os.readlink(link) == str(install):
             return
         self.ensure_directory(link.parent)
-        if link.is_symlink() and lies_under(link, self.mise_installs(env)):
-            link.unlink()  # a link to another mise version of it: replaced, not backed up
-        else:
-            self.backup_path(link)
-        link.symlink_to(install)
+        if not (link.is_symlink() and lies_under(link, installs)):  # a link to another mise version: not backed up
+            self.backup_before_replace(link)
+        staged = link.with_name(f".{link.name}.{os.getpid()}")
+        staged.unlink(missing_ok=True)
+        staged.symlink_to(install)
+        os.replace(staged, link)
         self.runner.log(f"{MISE_ANTIDOTE}: linked {link} to {install}")
 
     def zsh_audited_directories(self) -> list[Path]:
@@ -151,7 +177,7 @@ class LocalMixin:
         trees += [(relative, True) for relative in ZSH_FPATH_ENTRIES]
         link = self.home / ANTIDOTE_LINK
         if link.is_symlink():
-            version = Path(os.path.realpath(link)).name
+            version = self.package_lists().mise.get(MISE_ANTIDOTE, {}).get("version", "")
             if mise_antidote_state(link, self.mise_installs(self.mise_data_env()), version) is None:
                 trees.append((os.path.realpath(link), False))
         found: list[Path] = []

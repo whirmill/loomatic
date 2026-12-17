@@ -467,7 +467,8 @@ NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy
 # environment at install ($FAKE_LOG.env) and what its configuration directory holds ($FAKE_LOG.config-dir). It installs
 # under $MISE_DATA_DIR/installs, as mise does: a key of EXECUTABLES as its release does (<name>/<version>), any other
 # key as one executable named after the key's last segment, in a directory named after the key; antidote (no
-# executable) as its source tree, antidote.zsh and functions/, answering `mise where`. Its uv is the fake uv
+# executable) as its source tree, antidote.zsh and functions/, answering `mise where` ($FAKE_ANTIDOTE_WHERE when set). Its uv
+# is the fake uv
 # (in fake-uv beside its directory, off PATH: no system uv unless a test puts one there), so the uv tool installs run
 # through the mise-installed uv are recorded too.
 # The npm: keys whose ~/.local/bin commands are managed shims onto mise's node: the executable and script their
@@ -486,7 +487,7 @@ tool() {
 }
 """ + f'node_dir="$installs/node/{version(MISE[NODE])}/bin"\n' + f'antidote_dir="$installs/http-antidote/{version(MISE[ANTIDOTE_KEY])}"\n' + """where() {
   case "$1" in
-    http:antidote) echo "$antidote_dir" ;;
+    http:antidote) echo "${FAKE_ANTIDOTE_WHERE-$antidote_dir}" ;;
 """ + "".join(f'    {key}) echo "$installs/{key[4:].lstrip("@").replace("/", "-")}/{version(MISE[key])}" ;;\n'
               for key in NPM_BINS) + """  esac
 }
@@ -1288,6 +1289,98 @@ class PackageStepTests(unittest.TestCase):
                                 for path in self.backups("antidote")), ["# mine\n", str(mine)])
         self.assertFalse(os.path.lexists(self.home / ".local/bin/antidote"))
         self.assertEqual(self.calls("mise bin-paths"), [])
+
+    def test_antidote_is_linked_only_to_mises_pinned_install(self) -> None:
+        # #262 review: `mise where http:antidote` is trusted only when it shows an absolute path without `..` that
+        # resolves to exactly <installs>/<tool>/2.4.0 (installer/mise.toml's version) holding antidote.zsh as a regular
+        # file; anything else leaves ~/.local/share/antidote as it is (no backup), logs why, and the check names it.
+        link = self.home / ".local/share/antidote"
+        link.parent.mkdir(parents=True)
+        mine = self.root / "my-antidote"
+        mine.mkdir()
+        link.symlink_to(mine)  # replaced by each case's own, so one case's outcome never carries into the next
+        pinned = self.installs / "http-antidote/2.4.0"
+        outside = self.root / "outside"
+
+        def antidote(directory: Path) -> str:
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "antidote.zsh").write_text("# antidote\n")
+            return str(directory)
+
+        def escape() -> str:
+            antidote(outside / "2.4.0")
+            self.installs.mkdir(parents=True, exist_ok=True)
+            (self.installs / "escape").symlink_to(outside)
+            return str(self.installs / "escape/2.4.0")
+
+        def linked_script() -> None:
+            antidote(outside)
+            pinned.mkdir(parents=True)
+            (pinned / "antidote.zsh").symlink_to(outside / "antidote.zsh")
+
+        cases: dict[str, Any] = {
+            "another version": lambda: antidote(self.installs / "http-antidote/2.3.0"),
+            "outside mise's installs": lambda: antidote(outside / "2.4.0"),
+            "a path with ..": lambda: (antidote(self.installs / "http-antidote/2.3.0"),
+                                       f"{self.installs}/http-antidote/2.3.0/../2.4.0")[1],
+            "a link escaping the installs": escape,
+            "the installs themselves": lambda: antidote(self.installs),
+            "a tool's directory": lambda: antidote(self.installs / "2.4.0"),
+            "deeper than a version": lambda: antidote(pinned / "2.4.0"),
+            "a relative path": lambda: "http-antidote/2.4.0",
+            "nothing": lambda: "",
+            "antidote.zsh a link": linked_script,
+        }
+        for case, prepare in cases.items():
+            with self.subTest(case):
+                self.log.write_text("")
+                link.unlink()
+                link.symlink_to(mine)
+                for directory in (self.installs, outside):
+                    if directory.exists():
+                        shutil.rmtree(directory)
+                where = prepare()
+                code, output = self.install(self.linux(), "zsh",
+                                            environ={} if where is None else {"FAKE_ANTIDOTE_WHERE": where})
+                self.assertEqual(code, 0, output[-3000:])
+                self.assertEqual(self.calls("mise "), [f"mise install --locked {ANTIDOTE_KEY}",
+                                                       f"mise where {ANTIDOTE_KEY}"])
+                self.assertEqual(os.readlink(link), str(mine), output[-3000:])
+                self.assertIn(f"{link} is left as it is: `mise where {ANTIDOTE_KEY}` shows ", output)
+                self.assertNotIn(f"{ANTIDOTE_KEY}: linked", output)
+                self.assertNotIn(f"Backing up {link}", output)
+                self.assertIn("antidote (~/.local/share/antidote) does not point to mise's antidote 2.4.0", output)
+        self.assertEqual(self.backups("antidote"), [])
+
+    def test_replacing_the_antidote_link_never_leaves_it_absent(self) -> None:
+        # #262 review: the new link is staged beside ~/.local/share/antidote and renamed over it, so a starting shell
+        # never finds it missing, whether it replaces a link to another mise version or a link of the user's (backed
+        # up as a copy first).
+        link = self.home / ".local/share/antidote"
+        link.parent.mkdir(parents=True)
+        mine = self.root / "my-antidote"
+        mine.mkdir()
+        symlink_to = Path.symlink_to
+        present: list[bool] = []
+
+        def spy(path: Path, target: Any, target_is_directory: bool = False) -> None:
+            if path.parent == link.parent:
+                present.append(os.path.lexists(link))
+            symlink_to(path, target, target_is_directory)
+
+        for case, place in (("another mise version", self.installs / "http-antidote/2.3.0"), ("a link of the user's", mine)):
+            with self.subTest(case):
+                if os.path.lexists(link):
+                    link.unlink()
+                link.symlink_to(place)
+                present.clear()
+                with mock.patch.object(Path, "symlink_to", spy):
+                    code, output = self.install(self.linux(), "zsh")
+                self.assertEqual(code, 0, output[-3000:])
+                self.assert_antidote_linked(output)
+                self.assertEqual(present, [True], output[-3000:])
+        self.assertEqual([os.readlink(path) for path in self.backups("antidote")], [str(mine)])
+        self.assertEqual([path.name for path in link.parent.iterdir() if path.name.startswith(".antidote")], [])
 
     def test_a_dry_run_links_no_antidote(self) -> None:
         code, output = self.install(self.linux(), "zsh", extra=("--dry-run",))

@@ -11,6 +11,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -463,6 +464,52 @@ class MiseAntidoteCheckTests(InstallerHome):
                 self.assertTrue(named[0].endswith(": installer/sync.py install --yes"), named[0])
                 self.assertIn("the managed zsh loads no plugins until then", named[0])
                 self.assertEqual(self.package_calls(), "")
+
+    def test_only_the_pinned_versions_directory_under_mises_installs_is_accepted(self) -> None:
+        # #262 review: the link must resolve to exactly <installs>/<tool>/2.4.0, never the installs themselves, a
+        # tool's directory or anything deeper (all named 2.4.0 where they can be), and its antidote.zsh must be a
+        # regular file, not a link.
+        installs = self.home / ".local/share/mise/installs"
+        script = self.root / "antidote.zsh"
+        script.write_text("# antidote\n")
+        linked = installs / "http-antidote/2.4.0"
+        for case, target, problem in (
+                ("the installs themselves", installs, "does not point to mise's antidote 2.4.0"),
+                ("a tool's directory", installs / "2.4.0", "does not point to mise's antidote 2.4.0"),
+                ("the versions' directory", installs / "http-antidote", "does not point to mise's antidote 2.4.0"),
+                ("deeper than a version", installs / "http-antidote/2.4.0/2.4.0",
+                 "does not point to mise's antidote 2.4.0"),
+                ("antidote.zsh a link", linked, f"points to {linked}, which holds no antidote.zsh")):
+            with self.subTest(case):
+                link = self.home / ".local/share/antidote"
+                if link.is_symlink():
+                    link.unlink()
+                if installs.exists():
+                    shutil.rmtree(installs)
+                target.mkdir(parents=True)
+                if target == linked:
+                    (target / "antidote.zsh").symlink_to(script)
+                else:
+                    (target / "antidote.zsh").write_text("# antidote\n")
+                self.link(target)
+                done = self.sync()
+                named = self.check_lines(done.stdout)
+                self.assertEqual(len(named), 1, done.stdout[-4000:])
+                self.assertIn(f"antidote (~/.local/share/antidote) {problem}", named[0])
+
+    def test_a_checkout_off_the_pin_is_named_as_what_zshrc_sources(self) -> None:
+        # #262 review: ~/.zshrc sources ~/.antidote/antidote.zsh whatever its HEAD, so a checkout off the pin is named
+        # as what the shell loads meanwhile, not as no plugins at all.
+        root = self.home / ".antidote"
+        (root / ".git").mkdir(parents=True)
+        (root / "antidote.zsh").write_text("# antidote\n")
+        (root / ".git/HEAD").write_text("ref: refs/heads/main\n")
+        done = self.sync()
+        named = self.check_lines(done.stdout)
+        self.assertEqual(len(named), 1, done.stdout[-4000:])
+        self.assertIn("antidote (~/.local/share/antidote) is missing", named[0])
+        self.assertIn("(~/.zshrc sources ~/.antidote until then, which is not checked out at v2.4.0", named[0])
+        self.assertNotIn("loads no plugins", named[0])
 
     def test_the_pinned_checkout_alone_is_named_as_the_fallback(self) -> None:
         root = self.home / ".antidote"

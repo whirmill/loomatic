@@ -298,6 +298,30 @@ class ZshPluginPermissionsTests(unittest.TestCase):
                     self.assertEqual((mode_of(target), mode_of(functions)), (0o775, 0o775), case)
                     self.assertIn("antidote (~/.local/share/antidote) does not point to mise's antidote 2.4.0", output)
 
+    def test_a_link_to_mises_installs_or_a_tools_directory_hardens_no_other_tool(self) -> None:
+        # #262 review: only the pinned version's directory (<installs>/<tool>/2.4.0) is followed; a link to the installs
+        # themselves, a tool's directory or anything deeper, holding antidote.zsh, is reported and hardens nothing of
+        # mise's (another tool's install keeps its mode).
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-mise-depth-") as raw:
+            home = make_dir(Path(raw).resolve() / "home", 0o755)
+            installs = make_dir(home / ".local/share/mise/installs", 0o775)
+            other = make_dir(make_dir(installs / "other-tool", 0o775) / "1.0", 0o775)
+            install = mise_antidote(home, 0o775)
+            os.chmod(install.parent, 0o775)
+            link = home / ".local/share/antidote"
+            for case, target in (("the installs themselves", installs), ("a tool's directory", install.parent),
+                                 ("a directory named for the version", make_dir(installs / "2.4.0", 0o775)),
+                                 ("deeper than a version", make_dir(install / "2.4.0", 0o775))):
+                with self.subTest(case):
+                    (target / "antidote.zsh").write_text("# fixture\n", encoding="utf-8")
+                    link.unlink()
+                    link.symlink_to(target, target_is_directory=True)
+                    with process_umask(0o002):
+                        output = run_zsh_sync(home)
+                    self.assertEqual((mode_of(installs), mode_of(other), mode_of(other.parent), mode_of(install),
+                                      mode_of(target)), (0o775,) * 5, case)
+                    self.assertIn("antidote (~/.local/share/antidote) does not point to mise's antidote 2.4.0", output)
+
     def test_sync_never_touches_directories_outside_home_including_symlinks(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zsh-antidote-outside-") as raw:
             root = Path(raw).resolve()
