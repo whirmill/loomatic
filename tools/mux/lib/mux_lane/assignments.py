@@ -1,0 +1,213 @@
+"""The assignment record store: what a target (a lane, or a bare pane) was last sent to do, and each caller's cursor.
+
+One record per target on the target's machine, keyed by the provider, its server and the pane instance
+(mux_provider.Provider.server_id and pane_instance: the pane ID plus the creation identity where the provider reuses
+IDs), so a record left by a pane that is gone never speaks for the next pane given its ID (stale):
+
+- a lane's: <state>/<lane>/.meta/assignment.json, in the lane's own directory;
+- a bare pane's (a pane with no start record here): <state>/.pane/<provider>-<server hash>-<pane>/assignment.json.
+
+Both are dot names: `lane put` cannot write one (config.PUT_NAME) and prune's survey of the state directory skips them.
+Beside the record, one cursor per caller (cursor-<caller>): the caller is the terminal it runs in (REX_BLOCK, or
+HERDR_PANE_ID in a Herdr pane), else its --as NAME, else "default" (caller). A cursor belongs to one send: read for
+another send, it is empty.
+
+The record (RECORD_V): target, provider, server, pane, instance; send_id and result_path (the current assignment);
+announced and delivered (the result digests a notice announced and a wait delivered); failure (the last failed
+outcome's detail, for `lane reroute`); updated. A new assignment (rotate) clears both digests and the failure and drops
+every cursor. Nothing reads the store yet except result-path allocation (assignment.new_result_file): the send and the
+wait engine move onto it later in stage 13 (#234).
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import mux_shared
+from mux_shared import read_json
+
+from .config import LANE_NAME
+from .errors import LaneError
+from .state import lane_dir, lock_timeout, records_locked, state_dir
+
+RECORD_V = 1
+RECORD = "assignment.json"
+META = ".meta"  # a lane's metadata directory, in its lane directory
+PANES = ".pane"  # the bare panes' metadata directories, in the state directory
+CURSOR_PREFIX = "cursor-"
+DEFAULT_CALLER = "default"
+CALLER = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}")  # a caller's name as a cursor file keeps it
+SERVER_HASH_LEN = 12  # hex digits of the server's hash in a bare pane's directory name
+FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "announced",
+                    "delivered", "failure", "updated"})
+
+
+class Identifies(Protocol):
+    """What the store asks of a provider (mux_provider.Provider's identity members)."""
+
+    name: str
+
+    def server_id(self) -> str: ...
+
+    def pane_instance(self, pane: str) -> str | None: ...
+
+
+@dataclass(frozen=True)
+class Instance:
+    """One pane for its whole life: its provider, server, pane ID and instance (Provider.pane_instance)."""
+
+    provider: str
+    server: str
+    pane: str
+    instance: str
+
+    def matches(self, record: Mapping[str, Any]) -> bool:
+        """Whether `record` was written for this pane: the same provider, server and instance. The pane ID may
+        differ (a Herdr pane herdr-layout moved keeps its instance under a new ID)."""
+        return (record.get("provider"), record.get("server"), record.get("instance")) == (
+            self.provider, self.server, self.instance)
+
+
+def instance_of(provider: Identifies, pane: str) -> Instance | None:
+    """The pane holding the ID `pane` now (None once it is gone); the provider's error when it cannot tell."""
+    instance = provider.pane_instance(pane)
+    return None if instance is None else Instance(provider.name, provider.server_id(), pane, instance)
+
+
+# Where records live ------------------------------------------------------------------------------------------------
+
+def safe_name(text: str) -> str:
+    """`text` as one path component: what is not [A-Za-z0-9_.-] becomes `_` (`block:01ab` -> `block_01ab`)."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", text)
+
+
+def lane_meta(lane: str) -> Path:
+    """A lane's metadata directory: <state>/<lane>/.meta."""
+    if not LANE_NAME.fullmatch(lane):
+        raise LaneError(f"{lane!r} is no lane name")
+    return lane_dir(lane) / META
+
+
+def pane_meta(where: Instance) -> Path:
+    """A bare pane's metadata directory: <state>/.pane/<provider>-<server hash>-<pane>. Its instance is in the record,
+    not the name, so the pane that next holds the ID finds the record and judges it stale."""
+    server = hashlib.sha256(where.server.encode()).hexdigest()[:SERVER_HASH_LEN]
+    return state_dir() / PANES / f"{safe_name(where.provider)}-{server}-{safe_name(where.pane)}"
+
+
+# The record --------------------------------------------------------------------------------------------------------
+
+def read(directory: Path) -> dict | None:
+    """The record in `directory` as written (None: none, unreadable, or not one this version writes)."""
+    record = read_json(directory / RECORD)
+    return record if record is not None and record.get("v") == RECORD_V else None
+
+
+def stale(record: Mapping[str, Any], where: Instance) -> bool:
+    """Whether `record` belongs to another pane than `where` (another provider, server or instance)."""
+    return not where.matches(record)
+
+
+def current(directory: Path, where: Instance) -> dict | None:
+    """The record in `directory` when it is `where`'s; None when there is none or it is stale."""
+    record = read(directory)
+    return record if record is not None and not stale(record, where) else None
+
+
+def write(directory: Path, record: Mapping[str, Any]) -> dict:
+    """Write `record` (its known fields only, stamped with the version and the time) atomically, readable by this user
+    only: what it wrote."""
+    unknown = set(record) - FIELDS
+    if unknown:
+        raise ValueError(f"unknown assignment record fields: {sorted(unknown)}")
+    data = {**record, "v": RECORD_V, "updated": time.time()}
+    directory.mkdir(parents=True, exist_ok=True)
+    mux_shared.write_private(directory / RECORD, json.dumps(data, sort_keys=True))
+    return data
+
+
+def update(directory: Path, where: Instance, change: Callable[[dict], None], target: str | None = None) -> dict:
+    """Read, change and write `where`'s record under the state directory's lock (one read-modify-write); a stale or
+    missing record starts empty, keyed to `where`, for `target` (a lane name; default the pane ID)."""
+    with records_locked(timeout=lock_timeout()):
+        record = current(directory, where) or blank(where, target)
+        change(record)
+        return write(directory, {**record, **keyed(where)})
+
+
+def keyed(where: Instance) -> dict[str, str]:
+    return {"provider": where.provider, "server": where.server, "pane": where.pane, "instance": where.instance}
+
+
+def blank(where: Instance, target: str | None = None) -> dict:
+    """A record with no assignment yet."""
+    return {"target": target or where.pane, **keyed(where), "send_id": None, "result_path": None, "announced": None,
+            "delivered": None, "failure": None}
+
+
+def new_send_id() -> str:
+    """A send's ID: the time it was made and a random tail (sorts by time; never reused)."""
+    return f"{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}-{secrets.token_hex(6)}"
+
+
+def rotate(directory: Path, where: Instance, target: str, result_path: str | None,
+           send_id: str | None = None) -> dict:
+    """A new assignment for `target` (a lane name or the pane ID): a new send_id and result path, both digests and
+    the failure cleared, every caller's cursor dropped. The written record."""
+    with records_locked(timeout=lock_timeout()):
+        record = {**blank(where, target), "send_id": send_id or new_send_id(), "result_path": result_path}
+        drop_cursors(directory)
+        return write(directory, record)
+
+
+# Cursors -----------------------------------------------------------------------------------------------------------
+
+def caller(env: Mapping[str, str] | None = None, as_name: str | None = None) -> str:
+    """Who reads a target's outcomes: the terminal it runs in (REX_BLOCK, unless it is a Herdr pane nested in a Rex
+    terminal: HERDR_PANE_ID), else `as_name` (--as NAME), else "default". LaneError for a name a cursor cannot keep."""
+    env = os.environ if env is None else env
+    rex, herdr = env.get("REX_BLOCK") or "", env.get("HERDR_PANE_ID") or ""
+    found = (herdr if env.get("HERDR_ENV") == "1" and herdr else rex or herdr) or as_name or DEFAULT_CALLER
+    if not CALLER.fullmatch(found):
+        raise LaneError(f"caller {found!r} must match {CALLER.pattern}")
+    return found
+
+
+def cursor_path(directory: Path, who: str) -> Path:
+    if not CALLER.fullmatch(who):
+        raise LaneError(f"caller {who!r} must match {CALLER.pattern}")
+    return directory / f"{CURSOR_PREFIX}{who}"
+
+
+def read_cursor(directory: Path, who: str, send_id: str | None) -> dict:
+    """`who`'s cursor for the send `send_id`; {} when it has none, or one for another send."""
+    data = read_json(cursor_path(directory, who))
+    return data if data is not None and send_id is not None and data.get("send_id") == send_id else {}
+
+
+def write_cursor(directory: Path, who: str, send_id: str, **fields: Any) -> dict:
+    """Set `who`'s cursor for the send `send_id` to `fields` (atomic, this user only): what it wrote."""
+    data = {**fields, "caller": who, "send_id": send_id, "updated": time.time()}
+    directory.mkdir(parents=True, exist_ok=True)
+    mux_shared.write_private(cursor_path(directory, who), json.dumps(data, sort_keys=True))
+    return data
+
+
+def drop_cursors(directory: Path) -> int:
+    """Remove every caller's cursor in `directory`: how many."""
+    dropped = 0
+    with contextlib.suppress(OSError):
+        for path in directory.glob(f"{CURSOR_PREFIX}*"):
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+                dropped += 1
+    return dropped

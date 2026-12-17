@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
+import os
 import re
 import subprocess
 import sys
@@ -36,12 +38,21 @@ def put_data(lane: str, name: str, data: bytes) -> tuple[str, bool]:
 
 
 def new_result_file(lane: str) -> Path:
-    """A result file name for a new task, in the lane's directory (here, where the lane runs)."""
+    """A new task's result file in the lane's directory (here, where the lane runs): result-<time>-<seq>.md, created
+    empty with O_EXCL, so two allocated in the same second (or by two processes) are never the same file."""
     if not LANE_NAME.fullmatch(lane):
         raise LaneError("a new result file needs the lane's name, not a pane ID")
     directory = lane_dir(lane)
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"result-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    for seq in itertools.count(1):
+        path = directory / f"result-{stamp}-{seq}.md"
+        try:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644))
+        except FileExistsError:
+            continue
+        return path
+    raise AssertionError("unreachable")
 
 
 def kickoff(record: dict) -> str:
