@@ -48,3 +48,10 @@ package = "semgrep==1.186.0"
 python = "3.13"
 # The day after 1.186.0 reached PyPI (2026-11-18T00:22Z); the former manifest pin resolved its dependencies unbounded.
 exclude-newer = "2026-11-19T00:00:00Z"
+
+# A standalone system monitor (the toolkit's, #249: in place of btop); nothing in Loomatic runs it. The day after 5.0.0
+# reached PyPI (2026-12-05T10:09Z).
+[tools.glances]
+package = "glances==5.0.0"
+python = "3.13"
+exclude-newer = "2026-12-06T00:00:00Z"

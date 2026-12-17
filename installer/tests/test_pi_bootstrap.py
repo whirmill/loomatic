@@ -763,15 +763,19 @@ class PiBootstrapTests(unittest.TestCase):
 
     def test_shell_tools_check_accepts_the_floor_or_newer(self) -> None:
         # check_agent_shell_tools keeps the floors the former manifest dependencies had (#171, 8a: the agent-shell
-        # component's package lists install the tools now); on Linux the pinned mise keys sit exactly at them.
+        # component's package lists install the tools now); the pinned mise keys sit exactly at them, on macOS and
+        # Linux alike (#249).
         from check_agent_shell_tools import TOOLS, accepted_version
         floors = {"uv": "0.13.9", "yq": "4.54.3", "shellcheck": "0.11.0", "shfmt": "3.14.1", "actionlint": "1.7.12",
                   "ast-grep": "0.51.3", "glab": "1.131.0", "semgrep": "1.186.0"}
         self.assertEqual({name: config["minimum_version"] for name, config in TOOLS.items()}, floors)
         mise = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]
         for name, key in (("uv", "aqua:astral-sh/uv"), ("yq", "aqua:mikefarah/yq"), ("ast-grep", "github:ast-grep/ast-grep"),
-                          ("glab", "aqua:gitlab.com/gitlab-org/cli")):
-            self.assertEqual(mise[key]["version"], floors[name], key)
+                          ("glab", "aqua:gitlab.com/gitlab-org/cli"), ("shellcheck", "aqua:koalaman/shellcheck"),
+                          ("shfmt", "aqua:mvdan/sh"), ("actionlint", "aqua:rhysd/actionlint")):
+            self.assertIn(key, mise, f"installer/mise.toml does not pin {name}")
+            pinned = mise[key]["version"] if isinstance(mise[key], dict) else mise[key]
+            self.assertEqual(pinned, floors[name], key)
         uv_tools = tomllib.loads((REPO / "installer/uv-tools.toml").read_text())["tools"]
         self.assertEqual(uv_tools["semgrep"]["package"], f"semgrep=={floors['semgrep']}")
         # Each tool accepts its floor or newer, in its own output format (Homebrew's, the distro's, the release's).

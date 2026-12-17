@@ -328,9 +328,8 @@ class SyncEntryTests(unittest.TestCase):
                               "github:herdrdev/herdr"):
                     self.assertIn(entry, lists)
                 # So are the agent toolbelt's (the agent-shell component the harnesses imply) and semgrep's.
-                for entry in ("shellcheck", "yamllint", "semgrep"):
+                for entry in ("aqua:koalaman/shellcheck", "yamllint", "semgrep", "aqua:astral-sh/uv"):
                     self.assertIn(f" {entry}", lists)
-                self.assertEqual("aqua:astral-sh/uv" in lists, sys.platform.startswith("linux"), lists)
                 # So are the harness CLIs' (rows 1, 4, 5 and 18, Pi with the node it runs on), while their harnesses'
                 # configuration syncs.
                 for entry in ("aqua:anthropics/claude-code", "aqua:openai/codex", "http:antigravity-cli", "node",
@@ -343,10 +342,11 @@ class SyncEntryTests(unittest.TestCase):
                     self.assertTrue((home / relative).is_file(), relative)
                 # The Rex server's entry is Linux's only (macOS has Rex.app).
                 self.assertEqual("http:rex" in lists, sys.platform.startswith("linux"), lists)
-                # So are the editor toolchain's and ruff (nvim's, from Brewfile.optional or the distro list, and
-                # uv-tools.toml): the C compiler is base-devel on Linux, a manual step on macOS (whose tar is gnu-tar).
+                # So are the editor toolchain's and ruff (nvim's, from mise (#249), Brewfile.optional or the distro
+                # list, and uv-tools.toml): the C compiler is base-devel on Linux, a manual step on macOS (whose tar is
+                # gnu-tar).
                 platform_only = ("gnu-tar", "base-devel") if sys.platform == "darwin" else ("base-devel", "gnu-tar")
-                for entry in ("neovim", "tree-sitter-cli", platform_only[0], "ruff"):
+                for entry in ("aqua:neovim/neovim", "aqua:tree-sitter/tree-sitter", platform_only[0], "ruff"):
                     self.assertIn(f" {entry},", lists)
                 self.assertNotIn(f" {platform_only[1]},", lists)
                 # Without a recorded Python the PATH python3 (3.9) runs it: one line naming the fix, nothing else.
@@ -396,9 +396,8 @@ class SyncEntryTests(unittest.TestCase):
                        home, path, extra=NO_NETWORK)
         self.assertIn("mise install --locked aqua:gitleaks/gitleaks",
                       calls.read_text() if calls.exists() else "", (explicit.stdout + explicit.stderr)[-4000:])
-        # And the agent toolbelt's (the agent-shell component): the distro check and its pinned mise keys on Linux (the
-        # fake mise links nothing, which stops the run there), the Brewfile and then yamllint from uv-tools.toml on
-        # macOS.
+        # And the agent toolbelt's (the agent-shell component): coreutils from the distro check on Linux or the Brewfile
+        # on macOS, then its pinned mise keys on both (#249; the fake mise links nothing, which stops the run there).
         calls.unlink(missing_ok=True)
         explicit = run(["zsh", "-f", "-c", POST_MERGE.replace("--skip-dependency-install",
                                                               "--components agent-shell --dependencies none")],
@@ -406,13 +405,12 @@ class SyncEntryTests(unittest.TestCase):
         made = calls.read_text() if calls.exists() else ""
         output = (explicit.stdout + explicit.stderr)[-4000:]
         if sys.platform.startswith("linux"):
-            self.assertIn("pacman -T shellcheck shfmt actionlint ripgrep fd fzf jq github-cli coreutils", made, output)
-            self.assertIn("mise install --locked aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "
-                          "aqua:gitlab.com/gitlab-org/cli", made, output)
+            self.assertIn("pacman -T coreutils", made, output)
         else:
             self.assertIn("brew bundle install --no-upgrade", made, output)
-            self.assertIn("tool install --no-progress --python 3.13 --exclude-newer 2026-01-14T00:00:00Z "
-                          "yamllint==1.38.0", made, output)
+        self.assertIn("mise install --locked aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "
+                      "aqua:gitlab.com/gitlab-org/cli aqua:koalaman/shellcheck aqua:mvdan/sh aqua:rhysd/actionlint "
+                      "aqua:BurntSushi/ripgrep aqua:sharkdp/fd aqua:junegunn/fzf aqua:jqlang/jq aqua:cli/cli", made, output)
 
 
 if __name__ == "__main__":

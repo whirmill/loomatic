@@ -60,15 +60,15 @@ HARNESS_CLI_PACKAGES = {
 }
 
 # A few of nvim's package-list entries: an install that does not select nvim names none of them.
-NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "marksman", "lua-language-server",
-                        "tree-sitter-cli", "base-devel")
-# nvim's package lists (#171, 8a): the editor toolchain, lazygit, the default language servers, StyLua and ruff.
+NVIM_PACKAGE_ENTRIES = ("npm:basedpyright", "github:JohnnyMorganz/StyLua", "aqua:artempyanykh/marksman",
+                        "aqua:LuaLS/lua-language-server", "aqua:neovim/neovim", "base-devel")
+# nvim's package lists (#171, 8a; #249): the editor toolchain, lazygit, the default language servers, StyLua and ruff.
 NVIM_PACKAGES = {
-    "brew": ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server",
-             "marksman", "mise", "ripgrep", "fd", "uv"],
-    "distro": ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit",
-               "lua-language-server", "marksman", "mise", "ripgrep", "fd"],
-    "mise": ["node", "npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server",
+    "brew": ["make", "unzip", "gnu-tar", "curl", "mise"],
+    "distro": ["base-devel", "make", "unzip", "tar", "curl", "mise"],
+    "mise": ["node", "aqua:neovim/neovim", "aqua:tree-sitter/tree-sitter", "aqua:jesseduffield/lazygit",
+             "aqua:LuaLS/lua-language-server", "aqua:artempyanykh/marksman", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd",
+             "npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server",
              "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs",
              "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo",
              "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"],
@@ -418,9 +418,10 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
 
     # Criterion 9
     def test_fresh_home_install_dry_run_selects_minimal_defaults_and_toolbelts(self) -> None:
-        # The toolbelt's pinned Linux keys (macOS: the Brewfile): the agent-shell component the harnesses imply.
-        toolbelt_keys = {"darwin": [], "linux": ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep",
-                                                 "aqua:gitlab.com/gitlab-org/cli"]}
+        # The toolbelt's mise keys, on both platforms (#249): the agent-shell component the harnesses imply.
+        toolbelt = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli",
+            "aqua:koalaman/shellcheck", "aqua:mvdan/sh", "aqua:rhysd/actionlint", "aqua:BurntSushi/ripgrep",
+            "aqua:sharkdp/fd", "aqua:junegunn/fzf", "aqua:jqlang/jq", "aqua:cli/cli"]
         for key in ("darwin", "linux"):
             with tempfile.TemporaryDirectory() as raw:
                 home = Path(raw).resolve() / "home"
@@ -447,7 +448,7 @@ class MinimalDefaultsBootstrapTests(unittest.TestCase):
                     self.assertTrue(set(DEFAULT_SYSTEM_PACKAGES) <= set(check.split()), check)
                 else:
                     self.assertIn("brew bundle install --no-upgrade", output)
-                self.assertEqual([entry for entry in toolbelt_keys["linux"] if entry in defaults_line], toolbelt_keys[key],
+                self.assertEqual([entry for entry in toolbelt if entry in defaults_line], toolbelt,
                                  f"fresh home toolbelt entries on {key}: {defaults_line}")
                 missed = [entry for keys in HARNESS_CLI_PACKAGES.values() for entry in keys if entry not in defaults_line]
                 self.assertEqual(missed, [], f"fresh home on {key} missed the harness CLIs' package-list entries")

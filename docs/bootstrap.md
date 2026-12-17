@@ -674,8 +674,8 @@ alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
 - the `nvim` component brings, from the package lists, the editor's toolchain, `lazygit`, the default language
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
-- the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
-  from the [package lists](#package-sources);
+- the `toolkit` component is the people tools (`bat glances watch direnv tree pv lazygit gitleaks`), from the
+  [package lists](#package-sources);
 - `full` and `base`, the former aliases, are retired names now ([Retired dependency
   names](#retired-dependency-names)): naming `full` selects the `agent-shell`, `browser-debug`, `git`, `herdr`,
   `nvim`, `toolkit` and `zsh` components, which carry its former git, zsh, agent toolbelt, Playwright CLI, Herdr TUI,
@@ -718,37 +718,37 @@ manager. Notable install paths:
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`.
-- The `toolkit` component's tools come from the [package lists](#package-sources): `bat`, `btop` (a resource
-  monitor), `watch`, `direnv`, `tree`, `pv` and `lazygit` (`nvim`'s too) unpinned, from
-  `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the distribution
-  on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75); `gitleaks`
-  8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or `gitleaks dir` before a commit)
-  from `installer/mise.toml`, locked in `installer/mise.lock`, linked from `~/.local/bin/gitleaks`. The bootstrap
-  installs only the CLIs and adds no hook or CI job. A former archive install's `~/.local/bin` link moves to the run's
+- The `toolkit` component's tools come from the [package lists](#package-sources): `bat` 0.27.0, `direnv` 2.38.2,
+  `lazygit` 0.68.0 (`nvim`'s too) and `gitleaks` 8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git
+  --staged` or `gitleaks dir` before a commit) from `installer/mise.toml`, locked in `installer/mise.lock`, linked from
+  `~/.local/bin`; `glances` 5.0.0, a standalone system monitor nothing in Loomatic runs, from `installer/uv-tools.toml`
+  (#249: it replaces `btop`, which no list names any more; an installed `btop` stays); `watch`, `tree` and `pv`
+  unpinned, from `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the
+  distribution on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75).
+  The bootstrap installs only the CLIs and adds no hook or CI job. A former archive install's `~/.local/bin` link moves to the run's
   backup; its `~/.local/share/<tool>/<version>` directory is left for manual removal.
 - The `agent-shell` component's toolbelt comes from the [package lists](#package-sources) (rows 29, 30, 32-34, 39,
-  65-70, 73 and 74): on macOS every tool from `installer/Brewfile` (`brew bundle --no-upgrade`, so Homebrew keeps
-  upgrading them; `timeout` is `coreutils`); on Linux `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli
-  coreutils` from the distribution (checked, a missing one named with its `sudo pacman -S` and exit 75), and uv
-  0.13.9, yq 4.54.3, ast-grep 0.51.3 and glab 1.131.0 from `installer/mise.toml` (the Arch packages lag those floors,
-  and Arch's `yq` is another implementation, F12), linked from `~/.local/bin`; ast-grep without its `sg` alias, which
-  collides with the Linux `sg` command (F10; Homebrew links `sg` on macOS, where nothing collides). The versions
-  `check_agent_shell_tools.py` probes are floors. The checksum-verified archive installs and the `gh` release
-  fallback retired: on Linux mise replaces a former archive link of uv, yq, ast-grep or glab (moved to the run's
-  backup); any other former link (`~/.local/bin/<tool>` into `~/.local/share/<tool>/<version>`, from a run without
-  Homebrew or the gh fallback) stays and shadows the package-list copy until you remove it: `ls -l ~/.local/bin`,
-  then `rm ~/.local/bin/<tool>` and `rm -r ~/.local/share/<tool>` for each.
+  65-70, 73 and 74), the same pins on macOS and Linux (#249): uv 0.13.9, yq 4.54.3, ast-grep 0.51.3, glab 1.131.0,
+  shellcheck 0.11.0, shfmt 3.14.1, actionlint 1.7.12, ripgrep 16.0.0, fd 10.5.2, fzf 0.76.0, jq 1.8.2 and gh 2.107.0
+  from `installer/mise.toml`, linked from `~/.local/bin`; `timeout` is `coreutils`, from `installer/Brewfile` on macOS
+  and the distribution on Linux (checked, a missing one named with its `sudo pacman -S` and exit 75). ast-grep links
+  without its `sg` alias, which collides with the Linux `sg` command (F10). `check_agent_shell_tools.py` probes the
+  pins as floors, so a newer copy of your own first on `PATH` passes too. A Homebrew or distribution copy installed
+  before #249 stays: see [Copies from Homebrew or the distribution](#copies-from-homebrew-or-the-distribution). The
+  checksum-verified archive installs and the `gh` release fallback retired: mise replaces a former archive link of a
+  toolbelt tool (moved to the run's backup).
 - `ruff` comes with the `nvim` component from `installer/uv-tools.toml` (row 71): `uv tool install ruff==0.17.7` on
   Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and linked from `~/.local/bin/ruff`. The
   bootstrap installs the CLI only and configures no project for it.
 - `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) comes with the `agent-shell`
   component from `installer/uv-tools.toml` (row 73): an exact uv tool (`--exclude-newer 2026-01-14T00:00:00Z`), linked
-  from `~/.local/bin/yamllint`; uv itself is the Brewfile's on macOS and mise's on Linux, and runs before it in the same
-  install. The opt-in `semgrep` component's Semgrep 1.186.0 likewise (row 83, `--exclude-newer 2026-11-19T00:00:00Z`).
-- The `nvim` component's Neovim and tree-sitter CLI are unpinned (rows 23 and 24: `Brewfile.optional`, the distro);
-  the Neovim config's health check and `setup_nvim.py` require Neovim `0.12+` and tree-sitter CLI `0.26.1+`. The
-  checksum-verified Linux archive fallbacks retired (F9): where the distribution ships older ones, see [apt and dnf
-  hosts](#apt-and-dnf-hosts).
+  from `~/.local/bin/yamllint`; uv itself is mise's (#249), and runs before it in the same install. The opt-in `semgrep` component's Semgrep 1.186.0 likewise (row 83, `--exclude-newer 2026-11-19T00:00:00Z`).
+- The `nvim` component's Neovim and tree-sitter CLI are mise pins (rows 23 and 24, #249): `aqua:neovim/neovim` 0.12.7
+  and `aqua:tree-sitter/tree-sitter` 0.26.13, on the minor lines the Neovim config's health check and `setup_nvim.py`
+  require (`0.12+`, `0.26.1+`) and its parser pins were checked with; a minor bump is a change of its own
+  ([nvim-treesitter notes](nvim-treesitter-bootstrap-notes.md)). The tree-sitter release is a single binary, so
+  `~/.local/bin` also gets its platform-named file (`tree-sitter-linux-x64`, `tree-sitter-macos-arm64`, ...) beside
+  the `tree-sitter` link.
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
   locked npm package, on mise's Node).
@@ -767,8 +767,8 @@ on the `node` on `PATH`: mise's Node 24.24.0, which `nvim` and `lsp-extra` insta
 |---|---|---|
 | `basedpyright` (types, hover) | mise `npm:basedpyright` 1.39.9 | `nvim` |
 | `ruff` (lint, format, imports) | uv `ruff==0.17.7` (`installer/uv-tools.toml`) | `nvim` |
-| `lua_ls` | `Brewfile.optional` / distro `lua-language-server` | `nvim` |
-| `marksman` | `Brewfile.optional` / distro `marksman` | `nvim` |
+| `lua_ls` | mise `aqua:LuaLS/lua-language-server` 3.19.4 | `nvim` |
+| `marksman` | mise `aqua:artempyanykh/marksman` 2026-02-08 (its releases are named by date) | `nvim` |
 | `ts_ls` | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | `nvim` |
 | `html`, `cssls`, `eslint`, `jsonls` | mise `npm:vscode-langservers-extracted` 4.10.0 (one package for the four) | `nvim` |
 | `bashls` (ShellCheck diagnostics) | mise `npm:bash-language-server` 5.8.1 | `nvim` |
@@ -816,7 +816,7 @@ the distribution (`installer/linux-packages.txt`, checked, never installed with 
 
 | Component | Tool | macOS | Linux |
 |---|---|---|---|
-| `pandoc` | document converter; no LaTeX engine | Homebrew `pandoc` | distro `pandoc-cli` |
+| `pandoc` | document converter; no LaTeX engine | mise `github:jgm/pandoc` 3.14 | same |
 | `act` | GitHub Actions run locally in Docker (needs a running Docker) | mise `aqua:nektos/act` 0.2.99 | same |
 | `psql` | PostgreSQL client for databases outside Docker | Homebrew `libpq` (keg-only, put on `PATH` by `env.zsh`) | distro `postgresql-libs` |
 | `redis-cli` | Redis/Valkey client for servers outside Docker | Homebrew `redis` (not started) | distro `valkey` (`valkey-cli`, and its `redis-cli` link) |
@@ -824,7 +824,7 @@ the distribution (`installer/linux-packages.txt`, checked, never installed with 
 | `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`exclude-newer 2026-12-11T00:00:00Z`) | same |
 | `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash` | nothing (the distribution's bash) |
 | `tfswitch` | Terraform version switcher | mise `github:warrensbox/terraform-switcher` 1.21.0 | same |
-| `1password-cli` | 1Password CLI `op` | Homebrew cask `1password-cli` | manual: 1Password's documented Linux install ([Bootstrap order](#full-profile-arch-family-linux)) |
+| `1password-cli` | 1Password CLI `op` | mise `http:1password-cli` 2.43.0 ([1password-cli](#1password-cli)) | same |
 | `dive` | Docker image layer explorer, beside `lazydocker` | mise `aqua:wagoodman/dive` 0.13.1 | same |
 
 Loomatic never runs `op`: nothing probes it, signs in or reads a secret with it. The stack-specific language servers
@@ -887,7 +887,7 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 
 | Former name | Now selects |
 |---|---|
-| `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
+| `toolkit`, `bat`, `btop` (glances in its place, #249), `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
 | `full`, `base` (the former aliases) | the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components (`full` also `browser-debug`) |
 | `agent-shell`, `agent-search`, `agent-checks` (the former aliases), `uv`, `yq`, `shellcheck`, `shfmt`, `actionlint`, `ast-grep`, `glab`, `ripgrep`, `fd`, `fzf`, `jq`, `gh`, `timeout`, `yamllint` | the `agent-shell` component (which every harness also implies) |
 | `semgrep` | the `semgrep` component |
@@ -926,8 +926,9 @@ Each group's pull request adds its own former names to the table (one line per k
 
 kubelogin is Azure/kubelogin (the AKS credential plugin; its `--login azurecli` uses az), never int128's OIDC plugin
 of the same name, which is what a bare `kubelogin` names in mise's registry, Homebrew core and the AUR (F11, pinned by
-`installer/tests/test_package_lists.py`). `~/.local/bin` must come first on `PATH`: a Homebrew or distro copy of a
-tool stays installed and shadowed, and a different `~/.local/bin/<command>` moves to the run's backup (a former
+`installer/tests/test_package_lists.py`). `~/.local/bin` must come before the system and Homebrew directories on
+`PATH`: a Homebrew or distro copy of a tool stays installed and shadowed, and a different `~/.local/bin/<command>`
+moves to the run's backup (a former
 archive install's link included; its `~/.local/share/<tool>/<version>` directory stays, unused: remove it by hand). k9s,
 stern and argocd write no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login`
 is yours to run. Nothing logs in or touches a kubeconfig: `az login`, `~/.azure` and `~/.kube` stay user-owned.
@@ -1032,7 +1033,10 @@ with the git and zsh components; the rex-app cask, row 41, with `rex`; Worktrunk
 `aqua:max-sixty/worktrunk` with the `worktrunk` component and every harness), the package-manager and `sudo` steps,
 the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. Antigen (row 38), the
 manifest's last dependency, became the manual step F5 names in stage 8f, and the `download-file` method left with it:
-no dependency has an installer any more, and the manifest refuses one. This section
+no dependency has an installer any more, and the manifest refuses one. #249 then moved the command-line tools
+Homebrew or the distribution still supplied to mise wherever a checksummed release exists (the agent toolbelt, the
+editor's tools, the toolkit's bat, direnv and lazygit, pandoc, the 1Password CLI, and uv on macOS), so macOS and Linux
+get the same pins without `sudo`, and replaced btop with glances. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1049,9 +1053,13 @@ Each row has exactly one source per platform:
    (opt-in) on macOS, and from a **distro package** listed in **`installer/linux-packages.txt`** on Linux. The
    installer never runs `sudo`: it checks the list, prints the exact install command for what is missing and exits
    75.
-3. **Linux exceptions:** where the Arch package is below the manifest's minimum, the item comes from mise on Linux
-   (uv, yq, ast-grep, glab; F12). Where aqua publishes no checksum but the distro package meets the minimum, the
-   distro package wins (shellcheck).
+3. **Command-line tools from mise wherever a checksummed release exists** (#249): an aqua, github or `http:` key
+   whose lock entry has a sha256 for every platform, even when the item has no minimum (ripgrep, jq, pandoc). What
+   stays a system package: mise itself; git, zsh, bash, curl, coreutils, tar, make, unzip, tree, procps-ng (watch),
+   pv and the C compiler (`base-devel`), the system's own tools other packages and the installer's prerequisites
+   build on; the database clients `libpq`/`postgresql-libs` and `redis`/`valkey` (the owner keeps them as they are);
+   and the casks (Rex.app, the Herdr app). The installer itself needs only Python, git (the checkout) and, for its
+   package steps, Homebrew or pacman and then mise, all before `mise install`; none of the moved tools runs earlier.
 4. **A tool's own install command** (`az extension add`, `rustup component add`), a self-updating vendor build or
    an item with no verified source is a **documented manual prerequisite** (F3, F5, F8): the installer runs no
    tool's installer and downloads nothing itself.
@@ -1097,6 +1105,10 @@ in this order:
    `installer/uv-tools.toml`, into `~/.local/share/uv/tools`, linked from `~/.local/bin`; without `--force`, so a
    `~/.local/bin` executable uv does not manage stops the run instead of being replaced.
 
+After linking a tool that #249 moved off Homebrew or the distribution, the install names each copy of its
+executables still on `PATH` outside the home ([Copies from Homebrew or the
+distribution](#copies-from-homebrew-or-the-distribution)); it removes none.
+
 The configuration-only sync (`--skip-dependency-install`, the post-merge) runs none of them and says so in one
 `Configuration only: package lists skipped` line; a dry run logs the commands and checks nothing. The preflight
 refuses a selection whose lists disagree with the manifest or `mise.lock` (an entry missing, an entry no component
@@ -1122,10 +1134,13 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   whole dependency graph with an sha512 per tarball, and `--locked` replays it without resolving again. Each `npm:`
   key has a `minimum_release_age` equal to the manifest's former `npm install --before` date: it gates the whole
   transitive graph at lock time, exact pins included. This replaces `npm --before`.
-- **`http:` keys** (F4: antigravity-cli and the Linux Rex server) carry a `url` and a `checksum = "sha256:…"` per
-  platform, kept by hand at each pin bump (the manifest's sha256 today).
+- **`http:` keys** (F4: antigravity-cli, the Linux Rex server and, since #249, the 1Password CLI) carry a `url` and a
+  `checksum = "sha256:…"` per platform, kept by hand at each pin bump (the manifest's sha256 today).
+- **Exact versions:** dotted numbers, or the full date of a project that names its releases by date (marksman's
+  `2026-02-08`); never a prefix, a range or `latest`.
 - **taplo 0.10.0** (F10) has four per-platform `checksum` values in `mise.toml`: its release assets publish no
-  digest. **ast-grep** on Linux has `filter_bins = ["ast-grep"]`, so its `sg` alias never shadows `/usr/bin/sg`.
+  digest. **ast-grep** has `filter_bins = ["ast-grep"]` (every platform), so its `sg` alias never shadows Linux's
+  `/usr/bin/sg`.
 - **Explicit backends, never a registry short name** that resolves to another upstream or to an unaudited first
   backend: `aqua:Azure/kubelogin`, never bare `kubelogin` (int128's OIDC plugin, as Homebrew core's `kubelogin` is;
   F11, pinned by a test); `aqua:max-sixty/worktrunk` (the registry's first backend is `packslip:`).
@@ -1135,6 +1150,36 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
 - **glab**'s aqua spec lists no versions: its exact pin is bumped by hand (`mise lock --bump` and `mise outdated`
   skip it). **gopls** builds with the host's Go and the Go checksum database; Go itself is the user's.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.
+
+### Copies from Homebrew or the distribution
+
+The tools #249 moved to mise may still be installed from Homebrew or the distribution on a machine set up before it.
+The installer never removes them: after linking a moved tool into `~/.local/bin`, an explicit install logs each copy
+of its executables on `PATH` outside the home, with the command that removes its package when it can tell (Homebrew's
+formula from its `Cellar` path, the `1password-cli` cask from its `Caskroom`, pacman's owner from `pacman -Qqo`, a
+read-only query); it runs none of them. The zsh configuration puts `~/.local/bin` just ahead of the first system or
+Homebrew directory in every login and interactive shell, whether the inherited `PATH` lacks it or has it behind them
+(a nested login shell after `brew shellenv`), so mise's copy wins while the entries the caller put in front (a lane's
+guard shims, a virtualenv) stay there. A login shell also undoes macOS's `path_helper` (`/etc/zprofile`), which moves
+the system directories ahead of an inherited `PATH`: `.zshenv` remembers the inherited order and `env.zsh` puts the
+entries that preceded the first system directory back in front (none on a plain login, whose `PATH` starts with one).
+`ssh host cmd` is the exception: it appends `~/.local/bin` after the system directories (see `.zshenv`).
+
+Once an explicit install has linked them (`ls -l ~/.local/bin`), the former copies can go, each only if nothing else
+of yours needs it (both package managers refuse to remove a package another one requires):
+
+```sh
+# macOS (Homebrew)
+brew uninstall actionlint ast-grep bat btop direnv fd fzf gh glab jq lazygit lua-language-server marksman neovim \
+  pandoc ripgrep shellcheck shfmt tree-sitter-cli uv yq
+brew uninstall --cask 1password-cli
+# Arch-family Linux (pacman); uv, yq, ast-grep and glab were mise's there already
+sudo pacman -Rs actionlint bat btop direnv fd fzf github-cli jq lazygit lua-language-server marksman neovim \
+  pandoc-cli ripgrep shellcheck shfmt tree-sitter-cli
+```
+
+Leave out any name your package manager says is not installed. Nothing in Loomatic runs btop any more; glances, the
+`toolkit` component's uv tool, is a standalone monitor in its place.
 
 ### Inventory
 
@@ -1164,34 +1209,34 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 20 | git | default | BF `git` | distro `git` | manual | Needed for the checkout itself |
 | 21 | zsh | default | BF `zsh` | distro `zsh` | manual (F2) | mise has no zsh; see [access-only](#access-only-a-no-root-linux-host) |
 | 22 | curl | opt-in (nvim) | BFO `curl` | distro `curl` | — | macOS also ships `/usr/bin/curl` |
-| 23 | neovim | opt-in (nvim) | BFO `neovim` | distro `neovim` (≥ 0.12.0) | — | F9: the upstream-tarball fallback retires |
-| 24 | tree-sitter | opt-in (nvim) | BFO `tree-sitter-cli` | distro `tree-sitter-cli` (≥ 0.26.1) | — | Brew `tree-sitter` is the library, not the CLI; F9: the archive fallback retires |
+| 23 | neovim | opt-in (nvim) | mise `aqua:neovim/neovim` 0.12.7 | same | — | Lock sha256; the 0.12 line the config needs (#249) |
+| 24 | tree-sitter | opt-in (nvim) | mise `aqua:tree-sitter/tree-sitter` 0.26.13 | same | — | aqua checksum; the 0.26 line the parser pins were checked with (#249) |
 | 25 | c-compiler | opt-in (nvim) | manual (F8) | distro `base-devel` | — | Xcode Command Line Tools |
 | 26 | make | opt-in (nvim) | BFO `make` | distro `make` | — | |
 | 27 | unzip | opt-in (nvim) | BFO `unzip` | distro `unzip` | — | |
 | 28 | tar | opt-in (nvim) | BFO `gnu-tar` | distro `tar` | — | |
-| 29 | ripgrep | default (agent-shell) | BF `ripgrep` | distro `ripgrep` | — | |
-| 30 | fd | default (agent-shell) | BF `fd` | distro `fd` | — | apt names it `fd-find` |
-| 31 | bat | opt-in (toolkit) | BFO `bat` | distro `bat` | — | |
-| 32 | fzf | default (agent-shell) | BF `fzf` | distro `fzf` | — | |
-| 33 | jq | default (agent-shell) | BF `jq` | distro `jq` | — | |
+| 29 | ripgrep | default (agent-shell) | mise `aqua:BurntSushi/ripgrep` 16.0.0 | same | — | Lock sha256 (#249) |
+| 30 | fd | default (agent-shell) | mise `aqua:sharkdp/fd` 10.5.2 | same | — | aqua checksum (#249) |
+| 31 | bat | opt-in (toolkit) | mise `aqua:sharkdp/bat` 0.27.0 | same | — | Lock sha256 (#249) |
+| 32 | fzf | default (agent-shell) | mise `aqua:junegunn/fzf` 0.76.0 | same | — | Lock sha256 (#249) |
+| 33 | jq | default (agent-shell) | mise `aqua:jqlang/jq` 1.8.2 | same | — | aqua checksum (#249) |
 | 34 | timeout | default (agent-shell) | BF `coreutils` | distro `coreutils` | — | |
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
-| 36 | direnv | opt-in (toolkit) | BFO `direnv` | distro `direnv` | — | |
+| 36 | direnv | opt-in (toolkit) | mise `aqua:direnv/direnv` 2.38.2 | same | — | Lock sha256 (#249) |
 | 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
 | 38 | antigen | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit and sha256 |
-| 39 | gh | default (agent-shell) | BF `gh` | distro `github-cli` | — | F9: the `gh-release` fallback retired |
+| 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.107.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
 | 40 | herdr | backend (herdr) | mise `github:herdrdev/herdr` 0.9.5 | same | — | GitHub attestations at lock; access-only is Rex only (#239) |
 | 41 | rex-app | backend (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
 | 42 | rex | backend (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
-| 43 | lazygit | opt-in (toolkit, nvim) | BFO `lazygit` | distro `lazygit` | — | F9: the archive fallback retires |
-| 44 | btop | opt-in (toolkit) | BFO `btop` | distro `btop` | — | |
+| 43 | lazygit | opt-in (toolkit, nvim) | mise `aqua:jesseduffield/lazygit` 0.68.0 | same | — | Lock sha256 (#249) |
+| 44 | btop → glances | opt-in (toolkit) | uv `glances==5.0.0` | same | — | PyPI, cutoff 2026-12-06; btop retired (#249), a standalone monitor nothing runs |
 | 45 | tree | opt-in (toolkit) | BFO `tree` | distro `tree` | — | |
 | 46 | pv | opt-in (toolkit) | BFO `pv` | distro `pv` | — | |
-| 47 | lsp-markdown | opt-in (nvim) | BFO `marksman` | distro `marksman` | — | F9: the `download-binary` fallback retires |
+| 47 | lsp-markdown | opt-in (nvim) | mise `aqua:artempyanykh/marksman` 2026-02-08 | same | — | Lock sha256 (#249); releases named by date |
 | 48 | lsp-web | opt-in (nvim) | mise `npm:vscode-langservers-extracted` 4.10.0 | same | — | F6 sidecar; cutoff 2024-05-09 |
 | 49 | lsp-js-ts | opt-in (nvim) | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | same | — | F6 sidecars; cutoff 2026-07-09 |
-| 50 | lsp-lua | opt-in (nvim) | BFO `lua-language-server` | distro `lua-language-server` | — | F9: the archive fallback retires |
+| 50 | lsp-lua | opt-in (nvim) | mise `aqua:LuaLS/lua-language-server` 3.19.4 | same | — | Lock sha256 (#249) |
 | 51 | lsp-rust | opt-in (lsp-extra) | manual (F8) | manual (F8) | — | Follows the user's rustup toolchain |
 | 52 | lsp-python | opt-in (nvim) | mise `npm:basedpyright` 1.39.9 | same | — | F6 sidecar; cutoff 2026-06-28 |
 | 53 | lsp-bash | opt-in (nvim) | mise `npm:bash-language-server` 5.8.1 | same | — | F6 sidecar; cutoff 2026-09-20 |
@@ -1206,42 +1251,42 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 62 | tfswitch | opt-in (tfswitch) | mise `github:warrensbox/terraform-switcher` 1.21.0 | same | — | Lock sha256 |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
 | 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.84.0 | same | — | aqua checksum; cosign or attestations at lock |
-| 65 | uv | default (agent-shell) | BF `uv` | mise `aqua:astral-sh/uv` 0.13.9 (F12) | — | GitHub attestations at lock; a distro uv may lag the minimum |
-| 66 | yq | default (agent-shell) | BF `yq` | mise `aqua:mikefarah/yq` 4.54.3 | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
-| 67 | shellcheck | default (agent-shell) | BF `shellcheck` | distro `shellcheck` | — | aqua publishes no checksum for it |
-| 68 | shfmt | default (agent-shell) | BF `shfmt` | distro `shfmt` | — | |
-| 69 | actionlint | default (agent-shell) | BF `actionlint` | distro `actionlint` | — | |
-| 70 | ast-grep | default (agent-shell) | BF `ast-grep` | mise `github:ast-grep/ast-grep` 0.51.3, `filter_bins = ["ast-grep"]` | — | F10; Lock sha256 |
+| 65 | uv | default (agent-shell) | mise `aqua:astral-sh/uv` 0.13.9 | same | — | GitHub attestations at lock; F12, macOS too since #249 |
+| 66 | yq | default (agent-shell) | mise `aqua:mikefarah/yq` 4.54.3 | same | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
+| 67 | shellcheck | default (agent-shell) | mise `aqua:koalaman/shellcheck` 0.11.0 | same | — | Lock sha256 (#249: aqua publishes none, mise's versions host does) |
+| 68 | shfmt | default (agent-shell) | mise `aqua:mvdan/sh` 3.14.1 | same | — | Lock sha256 (#249) |
+| 69 | actionlint | default (agent-shell) | mise `aqua:rhysd/actionlint` 1.7.12 | same | — | aqua checksum (#249) |
+| 70 | ast-grep | default (agent-shell) | mise `github:ast-grep/ast-grep` 0.51.3, `filter_bins = ["ast-grep"]` | same | — | F10; Lock sha256 |
 | 71 | ruff | opt-in (nvim) | uv `ruff==0.17.7` | same | — | PyPI |
 | 72 | gitleaks | opt-in (toolkit) | mise `aqua:gitleaks/gitleaks` 8.30.1 | same | — | Lock sha256 |
 | 73 | yamllint | default (agent-shell) | uv `yamllint==1.38.0` | same | — | PyPI |
-| 74 | glab | default (agent-shell) | BF `glab` | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | — | aqua checksum; bumped by hand |
-| 75 | pandoc | opt-in (pandoc) | BFO `pandoc` | distro `pandoc-cli` | — | |
+| 74 | glab | default (agent-shell) | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | same | — | aqua checksum; bumped by hand |
+| 75 | pandoc | opt-in (pandoc) | mise `github:jgm/pandoc` 3.14 | same | — | GitHub's asset digest at lock (#249) |
 | 76 | act | opt-in (act) | mise `aqua:nektos/act` 0.2.99 | same | — | Lock sha256 |
 | 77 | psql | opt-in (psql) | BFO `libpq` | distro `postgresql-libs` | — | |
 | 78 | redis-cli | opt-in (redis-cli) | BFO `redis` | distro `valkey` | — | |
 | 79 | hadolint | opt-in (hadolint) | mise `aqua:hadolint/hadolint` 2.16.1 | same | — | GitHub attestations at lock |
 | 80 | ty | opt-in (ty) | uv `ty==1.4.0` | same | — | PyPI |
 | 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
-| 82 | 1password-cli | opt-in (1password-cli) | BFO cask `1password-cli` | manual (F8) | — | 1Password publishes signatures, no checksum |
+| 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 39 keys: 34 on every platform (`node`, a mise core tool, the one
-key without a backend prefix), plus five Linux-only keys (`os = ["linux"]`: uv, yq, glab, ast-grep and rex).
+which is not a manifest row. `installer/mise.toml` has 56 keys: 55 on every platform (`node`, a mise core tool, the one
+key without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
 
 Rows by source (counted from the table):
 
 | Source | macOS (full) | Linux (full) | access-only |
 |---|---|---|---|
-| Brewfile (`BF`) | 16 | — | — |
-| `Brewfile.optional` (`BFO`) | 21 | — | — |
-| mise | 33 | 38 | — |
-| `uv-tools.toml` | 7 | 7 | — |
-| distro (`linux-packages.txt`) | — | 30 | — |
-| manual | 4 | 5 | 4 |
+| Brewfile (`BF`) | 4 | — | — |
+| `Brewfile.optional` (`BFO`) | 11 | — | — |
+| mise | 54 | 55 | — |
+| `uv-tools.toml` | 8 | 8 | — |
+| distro (`linux-packages.txt`) | — | 13 | — |
+| manual | 4 | 4 | 4 |
 | n/a | 2 | 3 | 3 |
 | outside the profile (`—`) | — | — | 76 |
 | **Total** | **83** | **83** | **83** |
@@ -1250,22 +1295,25 @@ Rows by source (counted from the table):
 
 The owner's decisions on the inventory (#171), all as recommended by the cross-vendor review:
 
-- **F1** Every pinned item comes from mise on both platforms; Brewfiles hold only unpinned items, `mise` and the
-  macOS `uv`.
+- **F1** Every pinned item comes from mise on both platforms; Brewfiles hold only unpinned items and `mise` (#249:
+  uv too comes from mise on macOS).
 - **F2** access-only zsh: the host's zsh when it has one, else `romkatv/zsh-bin` at a pinned commit with its sha256,
   installed in `~/.local` ([access-only](#access-only-a-no-root-linux-host)).
 - **F3, F5, F8** Manual prerequisites: herdr-core (F3); antigen, with a sha256 check (F5); az-log-analytics, lsp-rust,
-  1password-cli on Linux and the macOS C compiler (F8).
+  the macOS C compiler (F8; 1password-cli on Linux was one until #249 put it on mise).
 - **F4** mise `http:` with a sha256 per platform for antigravity-cli and the Linux Rex server.
 - **F6** mise's npm backend through aube, with the `mise.lock` sidecars, a per-tool `minimum_release_age` and
   `mise install --locked`, in place of `npm install --before`.
 - **F7** nvm is dropped; mise `node` replaces it.
-- **F9** The apt and dnf fallbacks retire (the archive, `download-binary` and `gh-release` installers); their mise
-  equivalents are [documented](#apt-and-dnf-hosts).
+- **F9** The apt and dnf fallbacks retire (the archive, `download-binary` and `gh-release` installers); their tools
+  are `installer/mise.toml` keys since #249 ([apt and dnf hosts](#apt-and-dnf-hosts)).
 - **F10** `mise install --locked` is mandatory; taplo has explicit checksums; ast-grep has `filter_bins`.
 - **F11** `aqua:Azure/kubelogin`, pinned by a test.
-- **F12** On Linux, uv comes from mise (`aqua:astral-sh/uv`).
-- The Brewfile names `tree-sitter-cli`: Homebrew's `tree-sitter` is the parsing library.
+- **F12** On Linux, uv comes from mise (`aqua:astral-sh/uv`); since #249 on macOS too.
+- **#249** (2026-12-17) The command-line tools Homebrew or the distribution supplied move to mise wherever a
+  checksummed release exists ([Source rules](#source-rules), rule 3); btop is replaced by glances, a uv tool nothing in
+  Loomatic runs; the 1Password CLI comes from 1Password's own archives through an `http:` key; existing system copies
+  stay and the install log names them.
 
 ### Bootstrap order
 
@@ -1281,7 +1329,7 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
    run the installer with `/opt/homebrew/bin/python3`.
 4. antigen (F5): see [antigen](#antigen).
 5. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
-   opt-ins), which brings `mise` and `uv`; `mise install --locked`, with `node` before the `npm:` tools;
+   opt-ins), which brings `mise`; `mise install --locked`, with `node` before the `npm:` tools, which brings `uv`;
    `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
 6. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, row 51, with your own rustup;
    the installer no longer runs it), the [az-log-analytics](#az-log-analytics) step, and Go for gopls (before the
@@ -1297,26 +1345,16 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
    `hc update` to update it.
 3. The first explicit install runs, in order: the distro-package check (a missing package exits 75 with the exact
    command); `mise install --locked`, which brings uv and `node`; `uv tool install`; `uv python install`.
-4. Opt-in manual steps as on macOS, plus 1password-cli from 1Password's documented Linux install (its signed
-   package).
+4. Opt-in manual steps as on macOS.
 
 #### apt and dnf hosts
 
 The archive, `download-binary` and `gh-release` fallbacks that covered missing or old apt and dnf packages retire
-(F9), and no apt or dnf package list is shipped untested. On such a host, add the mise equivalents of the items your
-distribution lacks or ships below the minimum to your own mise configuration, at the version you choose:
-
-| Item | mise backend |
-|---|---|
-| neovim | `aqua:neovim/neovim` |
-| tree-sitter-cli | `aqua:tree-sitter/tree-sitter` |
-| gh | `aqua:cli/cli` |
-| lazygit | `aqua:jesseduffield/lazygit` |
-| marksman | `aqua:artempyanykh/marksman` |
-| lua-language-server | `aqua:LuaLS/lua-language-server` |
-
-These backends are the ones mise's registry names (checked with `mise registry`); they have not been locked or
-installed on an apt or dnf host.
+(F9), and no apt or dnf package list is shipped untested. Since #249 the tools those fallbacks covered (Neovim, the
+tree-sitter CLI, gh, lazygit, marksman, lua-language-server) are `installer/mise.toml` keys, installed by `mise install
+--locked` on any Linux with mise; what such a host still maps by hand to its own package names is the rest of
+`installer/linux-packages.txt` (git, zsh, curl, make, unzip, tar, tree, pv, procps, a C compiler, the database
+clients), which the installer names when pacman is missing.
 
 #### access-only (a no-root Linux host)
 
@@ -1367,6 +1405,24 @@ The log-analytics 1.0.0b3 wheel, checked, then added from the file (needs azure-
 ```sh
 d=$(mktemp -d) && w="$d/log_analytics-1.0.0b3-py2.py3-none-any.whl" && curl -fsSL -o "$w" https://azcliprod.blob.core.windows.net/cli-extensions/log_analytics-1.0.0b3-py2.py3-none-any.whl && echo "d35a34b5d1a1e9823fd99e770f9f8653b8cb4783a5a961e25b3fd1e62436f7a9  $w" | shasum -a 256 -c - && az extension add --source "$w" --yes
 ```
+
+#### 1password-cli
+
+`op` comes from the `1password-cli` component's `http:1password-cli` key (#249): 1Password's own archives on
+`cache.agilebits.com`, the host its documentation and the Homebrew cask download from, with a url and sha256 per
+platform in `installer/mise.toml` and `installer/mise.lock` (1Password publishes no checksum file; each archive's `op`
+was checked against its `op.sig` with 1Password's code-signing key `3FEF9748469ADBE15DA7CA80AC2D62742012EA22` when the
+pin moved, and a pin bump repeats that check). On macOS the archive's `op` carries AgileBits' Developer ID signature
+as shipped, and 1Password's desktop-app integration (biometric unlock) needs `op` in `/usr/local/bin` only for
+1Password for Mac 8.10.12 or earlier, so the mise copy in `~/.local/bin` works with it. On Linux, 1Password's
+documented install also puts `op` in the `onepassword-cli` group with setgid, which the app integration may need; that
+is a `sudo` step Loomatic never runs:
+
+```sh
+op_real=$(readlink -f ~/.local/bin/op) && sudo groupadd -f onepassword-cli && sudo chgrp onepassword-cli "$op_real" && sudo chmod g+s "$op_real"
+```
+
+Repeat it after each pin bump (a new version is a new file). Loomatic never runs `op`.
 
 ## Git and SSH
 
