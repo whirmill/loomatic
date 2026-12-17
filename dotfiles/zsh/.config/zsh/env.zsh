@@ -18,6 +18,33 @@ append_path() {
   esac
 }
 
+# Puts dir first on PATH, as prepend_path does; when PATH already has it behind a system or Homebrew directory (an
+# inherited PATH that macOS's path_helper or `brew shellenv` reordered in a nested login shell), moves it just ahead
+# of the first such directory instead, so the entries already in front of it (a lane's guard shims) keep their place.
+# ~/.local/bin holds mise's links to the pinned tools (#249), which must win over a Homebrew or distro copy.
+prefer_path() {
+  emulate -L zsh
+  local dir="$1" entry
+  [[ -d "$dir" ]] || return
+  local -i at=${path[(ie)$dir]} index
+  if (( at > ${#path} )); then
+    path=("$dir" "${path[@]}")
+    export PATH
+    return
+  fi
+  local -a system=(/usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin /opt/homebrew/bin /opt/homebrew/sbin
+    /home/linuxbrew/.linuxbrew/bin /home/linuxbrew/.linuxbrew/sbin)
+  [[ -n "${HOMEBREW_PREFIX:-}" ]] && system+=("$HOMEBREW_PREFIX/bin" "$HOMEBREW_PREFIX/sbin")
+  for (( index = 1; index < at; index++ )); do
+    entry="${path[index]}"
+    if (( ${system[(Ie)$entry]} )); then
+      path=("${(@)path[1,index-1]}" "$dir" "${(@)${(@)path[index,-1]}:#$dir}")
+      export PATH
+      return
+    fi
+  done
+}
+
 prepend_fpath() {
   emulate -L zsh
   local dir="$1"
@@ -240,7 +267,7 @@ fi
 
 zsh_env_reapply_paths() {
   emulate -L zsh
-  prepend_path "$HOME/.local/bin"
+  prefer_path "$HOME/.local/bin"
   prepend_path "$HOME/go/bin"
 
   if [[ -n "${ANDROID_HOME:-}" ]]; then

@@ -539,6 +539,32 @@ class ZshStartupTests(unittest.TestCase):
                 assert entries.index(str(keg)) < entries.index(str(cargo_bin)), (mode, entries)
                 assert entries.count(str(keg)) == 1, (mode, entries)
 
+    def test_local_bin_wins_over_system_and_homebrew_copies_of_an_inherited_path(self) -> None:
+        # mise links the pinned tools into ~/.local/bin (#249) while a Homebrew or distro copy may stay: a login or
+        # interactive shell puts ~/.local/bin ahead of every system and Homebrew directory even when the inherited
+        # PATH has it behind them (a nested login shell after macOS's path_helper or brew shellenv), and the entries
+        # already in front of it (a lane's guard shims) keep their place.
+        with tempfile.TemporaryDirectory(prefix="zsh-prefer-local-bin-") as raw:
+            home = Path(raw)
+            env = fixture(home)
+            local_bin, shims, brew_bin = home / ".local/bin", home / "shims", home / "brew/bin"
+            shims.mkdir()
+            brew_bin.mkdir(parents=True)
+            system = system_path().split(os.pathsep)
+            env["HOMEBREW_PREFIX"] = str(home / "brew")
+            env["PATH"] = os.pathsep.join([str(shims), str(brew_bin), *system, str(local_bin)])
+            for mode in ("-lc", "-ic"):
+                entries = run_zsh([mode, "print -rl -- $path"], env).splitlines()
+                assert entries.count(str(local_bin)) == 1, (mode, entries)
+                at = entries.index(str(local_bin))
+                assert entries.index(str(shims)) < at < entries.index(str(brew_bin)), (mode, entries)
+                assert all(at < entries.index(entry) for entry in system if entry in entries), (mode, entries)
+            # Absent from the inherited PATH, it is prepended as before.
+            env["PATH"] = os.pathsep.join(system)
+            entries = run_zsh(["-lc", "print -rl -- $path"], env).splitlines()
+            assert entries.count(str(local_bin)) == 1, entries
+            assert all(entries.index(str(local_bin)) < entries.index(entry) for entry in system if entry in entries)
+
     def test_remote_command_finds_local_bin_without_reordering(self) -> None:
         # `ssh host cmd` runs `zsh -c` on sshd's system PATH and reads only ~/.zshenv.
         with tempfile.TemporaryDirectory(prefix="zsh-local-bin-") as raw:
