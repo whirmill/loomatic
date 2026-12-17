@@ -10,7 +10,7 @@ Your root contract sets the limits (root-only, Worktrunk, authority); this is th
 `lane <command> --help` and `lane help <topic>` the mechanics; each outcome prints its next step. Reference for every rule
 below: Loomatic's `docs/orchestration.md` and the topic documents it lists. The `rex` skill and `herdr --skill` cover
 anything else, but where their defaults differ (sibling pane, plain `--wait`, no result file) this procedure wins.
-`lane`, `lane-heavy`, `mux-layout` and `mux-service` are backend-neutral; a lane's start record names its backend and
+`lane`, `lane-heavy` and `mux-service` are backend-neutral; a lane's start record names its backend and
 every command on it goes there.
 
 ## Start
@@ -25,7 +25,7 @@ every command on it goes there.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`
   makes it; add `--base origin/develop` where the repository's PRs target a develop branch); worktrees still share refs, databases and ports. A read-only review gets its own pinned worktree
   (`--wt-branch <branch> --base <sha>`: `--base` alone is ignored; a branch others wrote: at the default branch, read with `git diff`/`show`, never
-  run). Never split, move or re-layout panes (`mux-layout` is the user's) or reuse a user's session.
+  run). Arrange panes only when the user asks, never taking focus; never reuse a user's session.
 - `start` refuses a taken name, a taken `--wt-branch` worktree, and a machine at its lane cap (`--force` lifts only the cap). Only a
   `--role coordinator` lane starts lanes, on its own lanes, as deep as `LANE_MAX_DEPTH`
   allows (default 1: its lanes start none). `lane-heavy status` shows slots

@@ -9,8 +9,7 @@ verify runs it as the herdr probe), and the provider contract suite (tools/mux/t
 holds what each primitive does against the fakes.
 
 --provider herdr. After every Herdr bump: the helpers call only the CLI commands, flags and JSON fields listed here
-(git-ff-default reads pane list's cwds too), herdr-layout the socket methods below, and lane the event
-subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
+(git-ff-default reads pane list's cwds too), and lane the event subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
 herdr-service waited on before its generic runner, #211). It reads `--help`, then makes read-only calls and opens one
 event subscription on the Herdr server: inside Herdr its own (the current pane), outside Herdr (a Rex pane, a plain
 terminal) the one `herdr status server --json` finds running (HERDR_SOCKET_PATH, else ~/.config/herdr/herdr.sock; its
@@ -110,10 +109,6 @@ VALUES = {("pane", "read", "--source"): ("recent",),
           ("agent", "wait", "--until"): ("idle", "working", "blocked", "done", "unknown"),
           ("agent", "read", "--source"): ("recent-unwrapped",),
           ("agent", "start", "--kind"): ("claude", "codex", "pi", "agy")}
-# Read-only socket methods herdr-layout uses; pane.move, pane.zoom, pane.focus,
-# layout.set_split_ratio and its presets' tab.create, pane.split, pane.rename and
-# pane.send_input mutate and are covered by its fake-server tests.
-READ_METHODS = ("pane.layout", "layout.export", "tab.list", "pane.list")
 # events.subscribe subscriptions herdr_events documents (pane-scoped ones take the current pane).
 SUBSCRIPTIONS = ("pane.agent_status_changed", "pane.exited", "pane.closed", "pane.moved", "pane.updated",
                  "pane.output_matched")
@@ -307,11 +302,6 @@ def herdr_smoke() -> tuple[list[str], list[str]]:
         if unset:
             checked.append(f"{', '.join(unset)} not checked (no row has one)")
         if socket_path:
-            layout = rpc(socket_path, "pane.layout", pane_id=current["pane_id"])["layout"]
-            rpc(socket_path, "layout.export", tab_id=layout["tab_id"])
-            rpc(socket_path, "tab.list", workspace_id=layout["workspace_id"])
-            rpc(socket_path, "pane.list", workspace_id=layout["workspace_id"])
-            checked.append("socket " + ", ".join(READ_METHODS))
             subscribe(socket_path, current["pane_id"])
             checked.append("events.subscribe " + ", ".join(SUBSCRIPTIONS))
         checked.append("read-only JSON")

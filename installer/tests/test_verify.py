@@ -64,7 +64,7 @@ def test_runtime_selection() -> None:
     assert verify.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
     assert verify.selected({"scripts/test_x.py"}, "") == []
     # A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
-    for shared in ("tools/mux/lib/mux_dispatch/core.py", "tools/mux/lib/mux_layout_presets.py",
+    for shared in ("tools/mux/lib/mux_dispatch/core.py", "tools/mux/lib/mux_provider.py",
                    "tools/mux/lib/mux_notify.py", "tools/mux/bin/mux", "tools/mux/lib/mux_lane/state.py"):
         assert {"herdr", "rex"} <= set(verify.selected({shared}, "")), shared
     assert "herdr" in verify.selected({"tools/mux/lib/mux_herdr/job.py"}, "")
@@ -117,11 +117,11 @@ def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None
     for path in ("tools/mux/bin/lane", "tools/mux/bin/lane-heavy", "tools/mux/bin/mux-job",
                  "tools/mux/lib/mux_lane/state.py", "tools/mux/lib/mux_job/core.py"):
         assert verify.selected({path}, "") == ["pi", "herdr", "rex"], path
-    for path in ("tools/mux/bin/mux", "tools/mux/bin/mux-layout", "tools/mux/bin/mux-service",
-                 "tools/mux/lib/mux_notify.py", "tools/mux/lib/mux_rex/layout.py"):
+    for path in ("tools/mux/bin/mux", "tools/mux/bin/mux-service",
+                 "tools/mux/lib/mux_notify.py", "tools/mux/lib/mux_rex/provider.py"):
         assert verify.selected({path}, "") == ["herdr", "rex"], path
     assert verify.selected({"tools/mux/bin/herdr-job"}, "") == ["pi", "herdr"]
-    for path in ("tools/mux/bin/herdr-layout", "tools/mux/bin/herdr-service",
+    for path in ("tools/mux/bin/herdr-service",
                  "tools/mux/herdr-plugins/laneguard/laneguard.py", "tools/mux/herdr-plugins/autoname/autoname.py"):
         assert verify.selected({path}, "") == ["herdr"], path
     assert verify.selected({"skills/orchestration/SKILL.md"}, "") == ["pi", "claude", "herdr", "antigravity", "rex"]

@@ -304,8 +304,8 @@ class InstallMixin:
                          "`azure-llm init-key` (docs/azure-llm.md); nothing was rented")
         if "mux" in selected_components and not self.runner.dry_run and configured_mux_backend(self.home) is None:
             steps.append(f"Choose {MUX_BACKEND_MEANING}: {MUX_BACKEND_CHOICE}; {MUX_BACKEND_LINUX}. There is no "
-                         "built-in one: until then, outside a session, lane start, mux-job run, mux-service start and "
-                         "mux-layout stop with this hint")
+                         "built-in one: until then, outside a session, lane start, mux-job run and mux-service start "
+                         "stop with this hint")
         if "bash-login" in selected_components:
             steps.append("Log in again: ~/.bash_profile starts zsh for interactive login shells")
         elif "zsh" in selected_components:

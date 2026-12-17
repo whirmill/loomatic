@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Multiplexer-neutral launcher: lane, mux-layout, mux-service, mux-job and mux are this same file (docs/mux.md).
+"""Multiplexer-neutral launcher: lane, lane-heavy, mux-service, mux-job and mux are this same file (docs/mux.md).
 
 Its file name picks the tool. lane and lane-heavy run in-process on both backends. On the Herdr backend the others
-run herdr-layout, herdr-service or herdr-job unchanged; on the Rex backend the tool's mux_rex module. `mux backend`
+run herdr-service or herdr-job unchanged; on the Rex backend the tool's mux_rex module. `mux backend`
 says which and why.
 """
 from __future__ import annotations
