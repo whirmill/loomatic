@@ -253,13 +253,28 @@ setting has one neutral name on both backends, which the Herdr tools read themse
 
 A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read it themselves
 (`mux_shared.lane_env`), whichever launcher runs (`lane`, `mux-job` and `herdr-job`) and on either backend:
-`LANE_ASYNC_OK=1 mux-job wait` works the same on both backends. This covers the lane engine's tuning
-(`LANE_IDLE_GRACE_S`, `LANE_PRUNE_DAYS`, `LANE_AUTO_PRUNE`, `LANE_LOCK_TIMEOUT_S`...), the Rex backend's
-(`LANE_REX`, `LANE_REX_PASTE_SETTLE_S`, `LANE_REX_QUIET_READY_S`,
-`LANE_REX_SUBMIT_S`, `LANE_REX_STREAM_READY_S` (3: how long a new `rex events` stream may stay silent before
-the wait polls instead), `LANE_REX_NO_EVENTS_POLL_S` (1: that poll's interval), `LANE_REX_RUNNER`,
-`LANE_START_READY_S`), Herdr laneguard's `LANE_GUARD_SETTLE_S` and `LANE_ASYNC_OK`. `lane help` names them by
-these names on either backend.
+`LANE_ASYNC_OK=1 mux-job wait` works the same on both backends. There are ten, each named where it acts:
+
+| Setting | Default | What it bounds |
+|---|---|---|
+| `LANE_MAX_DEPTH` | 1 | how deep coordinator lanes nest (below) |
+| `LANE_CALL_S` (then `MUX_CALL_S`) | 60 s | one multiplexer call (below) |
+| `LANE_IDLE_GRACE_S` | 300 s | an idle lane without its result line before a wait reports it quiet |
+| `LANE_FILE_BACKSTOP_S` | 60 s | a wait's re-read of the result file and the lane's state without an event |
+| `LANE_JOB_NOTICE_S` | 1200 s | an idle lane on its own background job before the job notice |
+| `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
+| `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
+| `LANE_PRUNE_DAYS` | 14 | the retention of released lanes' files |
+| `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
+| `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
+
+`lane-heavy` reads its own `LANE_HEAVY_*` (`LANE_HEAVY_DIR`, `LANE_HEAVY_MAX`, `LANE_HEAVY_LANE_BUDGET` and,
+until #234 reduces them, its other tuning). `LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
+mechanisms retire (#234). `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
+`MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
+backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
+polling and checkpoint backstop, the state lock's timeout, the own-job thresholds) is a module constant.
+`lane help` names the settings on either backend.
 
 `LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
 are depth 1 and a coordinator lane's lanes one deeper; a coordinator lane at depth d starts lanes when
@@ -793,7 +808,7 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   lane's environment with `rex window new --env`: `LOOMATIC_LANE`,
   `LOOMATIC_LANE_GENERATION` and the harness defaults (a lean Claude lane). The window runs
   `mux_rex/lane_runner.py` through your interactive login shell. The runner waits for the lane's start
-  record with its generation (`LANE_START_READY_S`, 30 s; without it, it exits and the window closes),
+  record with its generation (30 s; without it, it exits and the window closes),
   runs the harness (the CLI the login check ran) as the terminal's foreground job, and when it exits
   clears the block's program status and execs your login shell: the block stays, like a Herdr pane, and
   a harness restarted there is still the lane (its marker stays).
@@ -811,7 +826,7 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   report, the runner's shell in front (or no process left in a block Rex keeps open) means the harness
   exited (`gone`), Claude's trust dialog or a Codex startup dialog on the screen (not the scrollback)
   means `blocked`, else `unknown`. A harness that reports nothing at startup is ready once its screen is
-  still for `LANE_REX_QUIET_READY_S` (3 s); one that exits at startup fails the start at once. Each round
+  still for 3 s; one that exits at startup fails the start at once. Each round
   of the start (an event of the block, at least every half second) asks `program_status` and, while
   nothing reports, one `process` and one `capture`.
 
@@ -829,8 +844,8 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   a harness with no report is looked at from that record on, with its processes and screen), the session
   from the start record (no `block inspect`), the stream's readiness probe (`whoami`) kept.
   A prompt is pasted (`block.event` paste, so a multi-line brief stays one input), then Enter
-  after `LANE_REX_PASTE_SETTLE_S` (0.3 s; enough for Claude Code, Codex and Pi live), then the send waits
-  up to `LANE_REX_SUBMIT_S` (60 s) for the harness to report work, stop on a dialog or exit on the prompt:
+  after 0.3 s (enough for Claude Code, Codex and Pi live), then the send waits
+  up to 60 s for the harness to report work, stop on a dialog or exit on the prompt:
   on the stream that report decides with no rex call (a look every 5 s of silence; another root report
   counts only when strictly newer than the one read before the paste). What it showed is the
   send record's `submitted` (`working`, `blocked`, `exited`, else `unconfirmed`); a confirmed one lets a
@@ -843,7 +858,7 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   its event bus. A watch keeps one `rex events` across its rounds and the sends to its lanes,
   judges a lane (its result file and checkpoints) only when what is seen of it changes, those files' stats
   changed, or a backstop or grace falls due (a working lane reported working again costs no read), checks its lanes' records by
-  their stats every `LANE_WATCH_TICK_S` (10 s) and at each event, and wakes at once on another
+  their stats every 10 s and at each event, and wakes at once on another
   machine's news (a pipe its threads write to), not at the tick; polling, it opens no stream at all.
   `--coalesce-s` batches summary checkpoints the same way on Rex and Herdr, streamed or polled.
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
