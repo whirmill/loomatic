@@ -159,7 +159,7 @@ with pytest-xdist, one worker per CPU (`.github/workflows/`,
 ## Tests and review
 
 Every behavioral change ships a test that fails without the change
-([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)).
+([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)).
 
 - **The implementer writes the tests.** It runs the new test on the base (it fails by assertion, not an import
   or collection error) and on the head (it passes), and names it in the PR's `Test:` line
@@ -449,7 +449,7 @@ A root coordinator may delegate a whole project to a *coordinator lane* (a
 sub-coordinator), which runs that project's lanes and reports up. Delegation
 nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one level
 below the root) and never broadens authority
-([principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)).
+([principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers)).
 
 - **Start.** From a root (or from a coordinator lane, when `LANE_MAX_DEPTH`
   allows: below): `lane start <sub> --role coordinator --cwd ...

@@ -7,7 +7,8 @@ principles intact (the rules for them are in this repository's [AGENTS.md](../AG
 Each principle says what it is, why, what was considered and rejected, and where it is enforced: the contract
 text in `contracts/`, a check script or a test. Where a principle is only written down and not yet enforced
 by code, or where the code still disagrees with it, the text says so and marks it as a **goal**, with the
-issue that tracks it when there is one.
+issue that tracks it when there is one. Older documents number thirteen principles; the table under
+[Changing a principle](#changing-a-principle) maps them to these eight.
 
 ## A few words first
 
@@ -37,7 +38,7 @@ same in Claude Code, Codex, Pi and Antigravity.
 **Why.** Whichever harness you start, it behaves under the same limits, and a rule changes in one place. The
 contracts are also always loaded, so they are kept small: every rendered contract must stay under 6,400 bytes.
 The same care for always-on context shows elsewhere: the claude.ai connectors and Codex's plugins and apps are
-off ([principle 4](#4-plain-clis-over-mcp-servers-and-plugins)), and Claude Code denies a few built-in tools no one
+off ([principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis)), and Claude Code denies a few built-in tools no one
 uses here ([lean tools](claude-code.md#lean-tools)).
 
 **Rejected.** Editing a rendered file by hand: the next render would overwrite it, and the tests refuse a
@@ -52,17 +53,18 @@ by the tests, because they add always-on context.
 - `AGENTS.md` (this repository): edit `contracts/`, then run `python3 installer/sync.py render-contracts --write`;
   never edit the rendered copies.
 
-## 2. Shell first, with bounded output
+## 2. Lean tools: shell first, nothing extra, plain CLIs
 
-**What.** Agents use plain shell tools before anything else, and ask them for small answers: list matching
-files (`rg -l`), count (`rg -c`), stop after a few matches (`-m N`), cut with `| head`, use quiet or
-porcelain flags. The contract names the tools: `rg` and `fd` to search, `fzf --filter Q` for fuzzy names
-(abbreviations and typos that fd cannot match), `jq` and `yq` for
-JSON, YAML and TOML, `ast-grep` for structural search and rewrites, `uv` honoring the lockfile, and
-ShellCheck, `shfmt -d` and actionlint on changed shell scripts and workflows. Any static analyzer runs only
-with local rules, never a remote rule registry or `--config auto`: the rule is tool-neutral, so it holds
-wherever an analyzer comes from. Example: to find where a setting is read, `rg -l 'routing.toml' tools/mux/` prints
-a few file names instead of hundreds of matching lines.
+**What.** Three rules keep the agents' tools few, plain and visible.
+
+*Shell first, with bounded output.* Agents use plain shell tools before anything else, and ask them for small
+answers: list matching files (`rg -l`), count (`rg -c`), stop after a few matches (`-m N`), cut with `| head`,
+use quiet or porcelain flags. The contract names the tools: `rg` and `fd` to search, `fzf --filter Q` for fuzzy
+names (abbreviations and typos that fd cannot match), `jq` and `yq` for JSON, YAML and TOML, `ast-grep` for
+structural search and rewrites, `uv` honoring the lockfile, and ShellCheck, `shfmt -d` and actionlint on changed
+shell scripts and workflows. Any static analyzer runs only with local rules, never a remote rule registry or
+`--config auto`: the rule is tool-neutral, so it holds wherever an analyzer comes from. Example: to find where a
+setting is read, `rg -l 'routing.toml' tools/mux/` prints a few file names instead of hundreds of matching lines.
 
 No TUIs (#264): a full-screen or interactive program (fzf without `--filter`, k9s, lazydocker, harlequin, posting,
 a pager, `watch`, bare `dive`) waits for a keypress no one sends or never exits, so an agent uses the tool's batch
@@ -81,17 +83,29 @@ rules (`.semgrep/`) on the changed files, each reported as not run where the too
 Every harness component installs the same toolbelt: it implies the `agent-shell` component (`implies` in
 `installer/manifest.toml`), whose package lists carry the search tools (ripgrep, fd, jq, fzf, gh), the shell tools
 (uv, yq, shellcheck, shfmt, actionlint, ast-grep, glab) and the implementation skill's focused checks (timeout,
-yamllint), the former `agent-search`, `agent-shell` and `agent-checks` groups. The defaults
-stay minimal (no default dependency: the default git and zsh components bring git and zsh, the herdr component the
-Herdr TUI, and on Linux the rex component the Rex server, from the package lists): tools mainly for people are opt-in
-(the `nvim` and `toolkit` components, which the retired `full` name selects; where the toolkit is installed, the shared
-skills have agents run gitleaks and glances non-interactively).
+yamllint). The defaults stay minimal (no default dependency: the default git and zsh components bring git and zsh,
+the herdr component the Herdr TUI, and on Linux the rex component the Rex server, from the package lists): tools
+mainly for people are opt-in (the `nvim` and `toolkit` components, which the retired `full` name selects; where the
+toolkit is installed, the shared skills have agents run gitleaks and glances non-interactively).
+
+*Nothing extra without an identified gap.* No extra or updated tool, skill, MCP server, plugin or hook is added
+without a gap that the existing tools cannot fill, and an explicit decision by the user. Service tooling (a
+database client, a cloud CLI) stays in the project that needs it.
+
+*Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
+non-interactive output (`gh`, `glab`, `kubectl`, `docker exec`) rather than an MCP server or a plugin. Example:
+`gh pr view 12 --json state` instead of a GitHub MCP server.
 
 **Why.** These tools work the same in every harness and need no server, index or account, and the agent's
 commands and their output stay visible in the transcript. Bounded output keeps the agent's context for the
-work instead of for scrolling.
+work instead of for scrolling. Every addition costs: context the model reads at every start, one more thing to
+install and update on every machine, and one more component that can act on its own; the contracts treat a new
+tool as a decision, not a convenience. An MCP server adds tool descriptions to every session's context and a
+process that has to start with it: the Claude Code runbook measured the claude.ai connectors at about 2.4k tokens
+of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP starts have their own
+[troubleshooting page](codex-mcp-startup-latency.md).
 
-**Rejected** (evaluated on 2026-11-12, not adopted):
+**Rejected.**
 - **fff**, a fast file finder: it ships as an MCP server and a Pi extension, with no plain CLI; the only
   benchmarks were the author's, with mixed results; and it needs a resident index and a global MCP server. To
   be reconsidered only for repositories of Chromium's size.
@@ -99,14 +113,18 @@ work instead of for scrolling.
   agent no longer sees what actually ran.
 - **sd, universal-ctags, tokei or scc, difftastic, delta and bat (for agents), repomix, jc, gron and
   dasel** were evaluated in the same review (an internal note, not public) and not adopted, with no separate
-  reason recorded for each; the general rule of [principle 3](#3-nothing-extra-without-an-identified-gap)
-  applies. bat is still available for people (opt-in, in the `toolkit` component); the agents do not rely
-  on it. delta was an optional component for people until it was retired (docs/bootstrap.md).
+  reason recorded for each; the general rule, nothing extra without an identified gap, applies. bat is still
+  available for people (opt-in, in the `toolkit` component); the agents do not rely on it.
+- **MCP servers in the baseline:** the Codex MCP servers once configured per agent (ClickUp, Context7, Figma,
+  Medusa, Notion, 1Password, Railway, Sentry, shadcn), retired with the agent catalog ([Codex MCP](codex.md#mcp)),
+  and the Chrome DevTools MCP server.
 
 **Enforced.**
 - `contracts/common/tools.md` (the text). `INVARIANTS` in `tests/repo/test_root_contracts.py` pins the
-  bounded-output sentence, `fzf --filter`, "no TUIs", `ast-grep`, `shfmt -d` and the local-rules-only
-  analyzer rule; the other tool names are contract text only.
+  bounded-output sentence, `fzf --filter`, "no TUIs", `ast-grep`, `shfmt -d`, the local-rules-only
+  analyzer rule and "explicit authorization"; the other tool names are contract text only. The nothing-extra
+  rule itself is a contract rule: no script detects a newly added tool. The MCP and plugin baselines below are
+  checked.
 - `tests/repo/test_focused_checks.py`: hadolint on Dockerfiles (not on look-alikes such as `Dockerfile.md`) and one
   scan with the project's `.semgrep/` rules, each not run where the tool is missing. Loomatic's own rules
   (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
@@ -131,41 +149,6 @@ work instead of for scrolling.
   `docker` (no vendor or service CLI), not that each allowed subcommand only reads. That matters only under an
   approval policy that asks: the shipped baseline sets `approval_policy = "never"`, so nothing prompts unless
   you tighten it locally.
-
-## 3. Nothing extra without an identified gap
-
-**What.** No extra or updated tool, skill, MCP server, plugin or hook is added without a gap that the existing
-tools cannot fill, and an explicit decision by the user. Service tooling (a database client, a cloud CLI)
-stays in the project that needs it.
-
-**Why.** Every addition costs: context the model reads at every start, one more thing to install and update
-on every machine, and one more component that can act on its own. The contracts treat a new tool as a
-decision, not a convenience.
-
-**Rejected.** The tools listed under [principle 2](#2-shell-first-with-bounded-output), and the MCP servers
-retired under [principle 4](#4-plain-clis-over-mcp-servers-and-plugins).
-
-**Enforced.** `contracts/common/tools.md` ("explicit authorization" is an invariant in
-`tests/repo/test_root_contracts.py`). The rule itself is a contract rule: no script detects a newly added tool.
-The concrete baselines below (principle 4) are checked.
-
-## 4. Plain CLIs over MCP servers and plugins
-
-**What.** For a service, agents use its own command-line client with JSON or non-interactive output (`gh`,
-`glab`, `kubectl`, `docker exec`) rather than an MCP server or a plugin. Example: `gh pr view 12 --json
-state` instead of a GitHub MCP server.
-
-**Why.** A CLI call is visible in the transcript and runs the same in every harness. An MCP server adds tool descriptions to every
-session's context and a process that has to start with it: the Claude Code runbook measured the claude.ai
-connectors at about 2.4k tokens of a session's start ([lean context](claude-code.md#lean-context)), and slow
-MCP starts have their own [troubleshooting page](codex-mcp-startup-latency.md).
-
-**Rejected.** The Codex MCP servers once configured per agent (ClickUp, Context7, Figma, Medusa, Notion,
-1Password, Railway, Sentry, shadcn) retired with the agent catalog ([Codex MCP](codex.md#mcp)); the Chrome
-DevTools MCP server had been retired earlier, and the census that listed them was removed with
-`check_codex_mcp.py`.
-
-**Enforced.**
 - `tests/repo/check_codex_plugins.py` fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
   plugin `mcp_servers` override, so the portable baseline launches no global MCP server; a deliberate
   machine-wide one belongs in `~/.codex/config.local.toml`.
@@ -179,13 +162,13 @@ DevTools MCP server had been retired earlier, and the census that listed them wa
   gap" and "connectors grant no external write" (`contracts/common/tools.md`). Pi and Antigravity have no
   automated check of an MCP baseline.
 
-## 5. Root-only orchestration; the coordinator owns authority and acceptance
+## 3. Root sessions only; Rex and Herdr are peers
 
-**What.** An agent does coherent work itself. When work is delegated, it goes to a *separate root session* of
-any harness, started by `lane start` in its own pane of Rex or Herdr and in its own Worktrunk worktree, with a
-written brief, a result file and a final `RESULT: done` or `RESULT: BLOCKED <reason>` line. Native subagents,
-agent teams, custom schedulers and API bridges are off. The coordinator keeps the user's authority: it decides
-what a lane may do, answers its questions or asks the user, verifies the result and integrates it. A lane
+**What: root sessions.** An agent does coherent work itself. When work is delegated, it goes to a *separate root
+session* of any harness, started by `lane start` in its own pane of Rex or Herdr and in its own Worktrunk worktree,
+with a written brief, a result file and a final `RESULT: done` or `RESULT: BLOCKED <reason>` line. Native
+subagents, agent teams, custom schedulers and API bridges are off. The coordinator keeps the user's authority: it
+decides what a lane may do, answers its questions or asks the user, verifies the result and integrates it. A lane
 never starts lanes of its own, with one exception: a *coordinator lane* (a sub-coordinator), started as such by a
 root coordinator (`lane start --role coordinator`), may start, brief, drive, wait on and close lanes of its own.
 Delegation nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1): by default that is one level
@@ -195,31 +178,74 @@ while d + 1 <= `LANE_MAX_DEPTH`. Authority only narrows at each level: a brief g
 coordinator holds, and a coordinator lane drives only the lanes it started. Example: a coordinator in
 Claude Code can give a review to a Codex lane; the review runs in a pane you can watch, on Codex's own login, and
 its findings come back as a file the coordinator checks; a behavioral or risky change gets such a read-only
-reviewer of another vendor ([principle 13](#13-tested-changes-and-cross-vendor-review)).
+reviewer of another vendor ([principle 8](#8-tested-changes-and-cross-vendor-review)).
+
+**What: Rex and Herdr as peers.** **Goal, partly in place** (owner decision, narrowed to code parity with one
+backend per machine, #239): the root-session rules above hold today; this half does not fully match the code yet
+(see Status). Code parity, not install parity. Orchestration works the same on both multiplexers: `lane`,
+`mux-job`, `mux-service`, `lane-heavy` and notifications, through one provider interface, with capabilities and
+contract tests on both fakes. A change to one of them lands on both in the same change. Where a multiplexer
+simply has a feature the other lacks (for example Rex's status display of any program, or Herdr's local interface
+on Linux), it is to be a declared capability: a command that needs it exits 69 on the other backend and names the
+gap, instead of a poor imitation. Neither backend is preferred, and there is no built-in default one. Each machine
+installs and runs only the backend it chose (`install --mux-backend`, the overlay's or the home's
+`~/.config/mux/config.toml` from `mux backend set`); the other is an opt-in component. Told nothing, an
+interactive install asks which backend, and a non-interactive one (`--yes`) installs none and says how to
+choose, without failing the rest of the install. A profile may name its backend (`access-only`: Rex): a profile
+is the owner's selection, not a built-in default. A backend a machine already has stays: an install never
+uninstalls one (the development machines keep Herdr installed and stopped beside Rex for live smokes), and
+`installer/sync.py verify` probes only the backends a machine has.
 
 **Why.** A root session is the harness as you use it yourself: it owns its login, tools, instructions,
 memory and permissions, it does not inherit the coordinator's conversation, it runs in a pane you can look at,
 and it writes in a worktree no other writer touches ([three owners](orchestration.md#three-distinct-owners),
-[principle 10](#10-one-writer-per-worktree)). Any harness can take any lane, so a Claude Code coordinator can
-ask Codex for a review. Authority stays in one place: a lane's brief can only narrow what the user allowed,
-never widen it. One coordinator lane per project lets one person steer several projects without one coordinator
-being flooded by the events of every lane, and without giving a delegate more than the owner wrote down.
+[principle 7](#7-one-writer-per-worktree-owned-processes-one-memory)). Any harness can take any lane, so a Claude
+Code coordinator can ask Codex for a review. Authority stays in one place: a lane's brief can only narrow what the
+user allowed, never widen it. One coordinator lane per project lets one person steer several projects without one
+coordinator being flooded by the events of every lane, and without giving a delegate more than the owner wrote
+down. You choose the terminal you like, per machine, and lose nothing in orchestration. One shared core
+(`mux_lane`, `mux_job.core`, `mux_service.core` under `tools/mux/lib/`) keeps the two multiplexers from drifting.
+Installing and running one backend per machine keeps each machine simple (one server, one set of integrations);
+parity lives in the code and its tests on both fakes, not in what every machine installs.
 
-**Rejected.** Native subagents and agent teams in every harness, custom schedulers and API bridges between
-harnesses (named in the contract). The written record keeps the rule and the reasons above, not a separate
-comparison with each native feature. Promoting a running lane to coordinator in place is refused too: a new
-root takes over instead ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)). For
-sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable, and
-outside every lane record), and a fixed depth in code (each level adds latency and dilutes
-who answered what, so the default stays one level, which covers a project per sub-coordinator; the owner may
-raise `LANE_MAX_DEPTH` where a deeper tree pays off).
+**Rejected.**
+- Native subagents and agent teams in every harness, custom schedulers and API bridges between harnesses (named
+  in the contract). The written record keeps the rule and the reasons above, not a separate comparison with each
+  native feature.
+- Promoting a running lane to coordinator in place: a new root takes over instead
+  ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)).
+- For sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable,
+  and outside every lane record), and a fixed depth in code (each level adds latency and dilutes who answered
+  what, so the default stays one level, which covers a project per sub-coordinator; the owner may raise
+  `LANE_MAX_DEPTH` where a deeper tree pays off).
+- Emulating a missing native feature badly on the other backend; a built-in default backend (in the mux commands
+  or in the installer's defaults: neither `rex` nor `herdr` is a default component); install parity, the default
+  install bringing both backends to every machine, which ran a second server and its integrations on machines that
+  never used them.
+
+**Status (Rex and Herdr).** The rule and the table of capability differences are in
+[`docs/mux.md`](mux.md#parity-between-rex-and-herdr). Until the tracking issues close:
+- there is no built-in default backend: when nothing selects one (no session, no `MUX_BACKEND`,
+  no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
+  that create something (`lane start`, `mux-job run`, `mux-service start`) exit 2 naming
+  `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
+  backend;
+- the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
+  Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
+  so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in
+  `tools/mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
+- known gaps between the backends are tracked as bugs in issue #141;
+- one backend per machine (#239) is in the installer: `installer/manifest.toml`'s `[defaults.components]` names no
+  backend, the machine's choice selects one (`installer/tests/test_one_backend_per_machine.py`), the `access-only`
+  profile names Rex (`installer/profiles/access-only.toml`, `mux_backend`), and `verify` skips a backend the home
+  does not have (`installer/tests/test_verify.py`).
 
 **Enforced.**
 - `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
   broadens authority" and "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)" are
-  invariants in
-  `tests/repo/test_root_contracts.py`, which also keeps the retired "delegation never broadens authority or nests"
-  out.
+  invariants in `tests/repo/test_root_contracts.py`, which also keeps the retired "delegation never broadens
+  authority or nests" out; so is `contracts/common/processes.md`'s "Rex or Herdr, one per machine, owns terminals
+  and notifications".
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `installer/tests/test_claude_bootstrap.py` checks all three.
@@ -230,8 +256,8 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
   native workflows' (`run_workflow`), with a grouped, anchored matcher (`installer/lib/loomatic_installer/antigravity_config.py`, checked in
   `installer/tests/test_antigravity_bootstrap.py`); `/swarm` itself, a slash command, is refused by the contract text, and
-  the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open (see
-  principle 6, "Still open"), so this hook is friction too.
+  the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open
+  ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
 - The start role check, `start_role()` in `tools/mux/lib/mux_lane/api.py`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
   the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`coordinator_lane()`).
@@ -247,50 +273,17 @@ raise `LANE_MAX_DEPTH` where a deeper tree pays off).
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
   guard and its capabilities are retired, the contract and the owner's review are the controls).
+- Rex and Herdr, today: the shared core above (the service lifecycle included: `mux_service.core`, with thin backend
+  adapters), the lane provider Protocol (`LaneProvider` in
+  `tools/mux/lib/mux_provider.py`, `LaneBackend` in `tools/mux/lib/mux_lane/backend.py`, checked by
+  `tools/mux/tests/check_lane_types.py`), the generic suites that run each tool's core once in process against the
+  in-memory fake provider (for example `tools/mux/tests/tools/test_mux_job_generic.py`), and one provider contract suite,
+  `tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and capability parameterized over the Rex
+  and Herdr providers on their fakes (with the capability table against
+  `docs/mux.md` and the seams of `mux_shared.SEAMS`); each provider's own forms in its suite
+  (`test_mux_herdr_provider.py`, `tests/lane/test_lane_rex*.py`).
 
-## 6. Fail closed where a mistake is expensive
-
-**What.** Where an action is hard to undo, the tooling refuses what it cannot verify instead of guessing, and
-the rest needs the owner's approval. The costly mistakes are three:
-- **Billing settings.** `lane start --role` refuses an unknown role, a missing route, an unknown key, `xhigh` or
-  `max` effort and a metered route the machine's `[billing]` does not allow, before it creates anything
-  ([principle 7](#7-your-subscriptions-no-surprise-bills-no-silent-fallback)); login, account, credential and
-  billing changes belong to the user.
-- **Secrets.** Any refused overlay file stops the install with nothing changed, and a profile with a key it does
-  not define, or one that is a link rather than a regular file, stops it before any write
-  ([principle 9](#9-machine-local-and-secret-data-stays-on-the-machine)); credentials are never exposed.
-- **Irreversible forge actions.** Merge, ready promotion, deploy, release, tags, force, reset and branch deletion
-  need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
-  required checks), and by the owner's approval elsewhere.
-
-The managed hooks run on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`), never on the first
-`python3` on PATH; a hook that refuses (Engram's) refuses when that Python is missing, with one line naming the fix.
-
-**Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
-
-**Rejected.** A lane authority guard (retired, owner decision D1, #167): a text guard on every shell command, exec
-time shims for `git`, `gh`, `glab`, `kubectl`, `helm` and `direnv`, a pre-push hook and per-lane capabilities
-granted with `lane start --allow`. It was friction against mistakes, never a security boundary, and cost every lane
-command a check; the owner accepted the risks without it (a lane that ignores its brief could merge a green pull
-request, force-push or delete the default branch of a private repository without server rules, reach production
-through the environment it inherits, push to a non-owning remote, run `forge-task ready`/`finish` or background
-with `&`). The contract text and the owner's review are the controls. For one release an always-allow stub stays
-at the guard's installed path in `~/.local/lib/mux` for the sessions started before the sync, which still run its
-hook.
-
-**Limits.** The harnesses run with broad permissions (Claude Code's baseline uses `bypassPermissions`, Codex's
-`approval_policy = "never"` with `sandbox_mode = "danger-full-access"`, and `lane start` launches every harness
-with its full-access flags), so the contracts, server rules and the owner's review, not permission prompts, keep a
-session in scope; the real guarantee is a credential a session does not have.
-
-**Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
-their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 6);
-`tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`); `installer/tests/test_bootstrap_overlay.py`;
-`installer/sync.py render-contracts` with `tests/repo/test_root_contracts.py`
-(`test_a_bad_profile_stops_the_install_before_any_write`); `installer/lib/loomatic_installer/harness_config.py` (`HOOK_PYTHON`) with
-`installer/tests/test_python_hygiene.py` and `tests/repo/test_python_hygiene.py`.
-
-## 7. Your subscriptions, no surprise bills, no silent fallback
+## 4. Your subscriptions, no surprise bills, no silent fallback
 
 **What.** Each harness runs on the account you signed in to, with the model and effort you chose. Nothing turns
 on API billing, extra usage, fast mode, Pay As You Go, AI credits or the most expensive effort levels (`xhigh`,
@@ -308,17 +301,17 @@ without anyone noticing: a review done by a weaker model is not the review you a
 **The one exception: a declared route chain.** A role in your machine-local routing table
 (`~/.config/mux/routing.toml`) may declare an ordered route chain, `[[roles.<role>.routes]]` (entry 1 its primary,
 the others its fallbacks, at most 6), and your table entry is the decision that lets `lane start --role` walk it
-for a *new* lane ([route chain](orchestration-routing.md#route-chain-and-quota-markers)). A fallback entry on a
+for a *new* lane ([route chain](orchestration-routing.md#route-chain-and-quota-markers)); an ordered chain with
+listed metered entries is your decision (#221), so routine quota walls need no table edit. A fallback entry on a
 pay-per-use (metered) route is allowed only when you listed it for that role in `[[billing.listed]]`: the listing is
 your consent to that route being taken by itself, an unlisted one refuses the whole table when it loads, and
 `metered = "deny"` still stops a start that reaches it. `start` walks the chain from entry 1 and skips an entry
 only when an unexpired quota marker names it, its login check gives a positive "not logged in" answer, or its
 harness comes up on its own quota or credit error before any prompt is sent (that start rolls back first: no prompt
-was sent, so no running lane moves; owner decision 4 of the stage 11 redesign, issue #221); anything
+was sent, so no running lane moves; the owner's decision, #221); anything
 else (a billing refusal, a missing CLI, a timeout, a crash or a network error) stops the start, and so does every
 entry skipped. `--route N` starts entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume`
-pin entry 1. (Until issue #221 a role had one fallback, on a subscription provider only; you decided to allow an
-ordered chain with listed metered entries, so routine quota walls need no table edit.) Quota markers come only from the very error that failed a lane
+pin entry 1. Quota markers come only from the very error that failed a lane
 (or that a start's harness came up on before any prompt), matched against that harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
 line at the bottom of its screen (`config.ERROR_LINE`), which must start with the harness's glyph (agy's `⚠`,
 Codex's `■`, Claude's `⎿`), so never the lane's prose or the indented lines of its tools' output; or from
@@ -333,9 +326,9 @@ bound: that screen already makes the lane FAILED without any marker, and the mar
 `lane quota clear claude`. A test names it as the known residual, so a change to it is a deliberate one. A marker holds
 until the reset time the message gives (at most 35 days), else for its class: a usage window 5 h, a monthly
 allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
-`lane quota` shows each marker's source and the exact line. (Until issue #221 markers never came from the screen;
-you decided to allow its error line, since a false marker only moves a start to a route you declared, and says
-so.) A start on any entry but 1 prints one `FALLBACK:` line naming every skip and the route taken once it runs
+`lane quota` shows each marker's source and the exact line. Markers may come from the screen's error line by your
+decision (#221), since a false marker only moves a start to a route you declared, and says so. A start on any entry
+but 1 prints one `FALLBACK:` line naming every skip and the route taken once it runs
 (none for an entry rolled back on its startup quota error), then the `billing:` line of a metered route, and is
 recorded (`route`: the entry and every skip with its reason). A running
 lane is never moved: a lane that hit its quota after its first prompt stops, it closes without `--force` (a FAILED
@@ -402,64 +395,7 @@ rent GPUs. They are not default components and spend money only when you start t
 - The bootstrap and the test gate never log in, buy usage or run paid prompts or model inference
   ([bootstrap](bootstrap.md)); this is a property of the code, not a separate check.
 
-## 8. Rex and Herdr are peers
-
-**Goal, partly in place.** This principle is an owner decision of 2026-12-11, narrowed on 2026-12-16 to code parity
-(one backend per machine, #239); the code does not fully match it yet (see Status).
-
-**What.** Code parity, not install parity. Orchestration works the same on both multiplexers: `lane`, `mux-job`,
-`mux-service`, `lane-heavy` and notifications, through one provider interface, with capabilities and
-contract tests on both fakes. A change to one of them
-lands on both in the same change. Where a multiplexer simply has a feature the other lacks (for example Rex's
-status display of any program, or Herdr's local interface on Linux), it is to be a declared capability: a
-command that needs it exits 69 on the other backend and names the gap, instead of a poor imitation. Neither
-backend is preferred, and there is no built-in default one. Each machine installs and runs only the backend it
-chose (`install --mux-backend`, the overlay's or the home's `~/.config/mux/config.toml` from `mux backend set`); the
-other is an opt-in component. Told nothing, an interactive install asks which backend, and a non-interactive one
-(`--yes`) installs none and says how to choose, without failing the rest of the install. A profile may name its
-backend (`access-only`: Rex): a profile is the owner's selection, not a built-in default. A backend a machine
-already has stays: an install never uninstalls one (the development machines keep Herdr installed and stopped
-beside Rex for live smokes), and `installer/sync.py verify` probes only the backends a machine has.
-
-**Why.** You choose the terminal you like, per machine, and lose nothing in orchestration. One shared core
-(`mux_lane`, `mux_job.core`, `mux_service.core` under `tools/mux/lib/`) keeps the two from
-drifting. Installing and running one backend per machine keeps each machine simple (one server, one set of
-integrations); parity lives in the code and its tests on both fakes, not in what every machine installs.
-
-**Rejected.** Emulating a missing native feature badly on the other backend; a built-in default backend (in the
-mux commands or in the installer's defaults: neither `rex` nor `herdr` is a default component); install parity,
-the default install bringing both backends to every machine (the rule until 2026-12-16), which ran a second server
-and its integrations on machines that never used them.
-
-**Status.** The rule and the table of capability differences are in
-[`docs/mux.md`](mux.md#parity-between-rex-and-herdr). Until the tracking issues close:
-- there is no built-in default backend: when nothing selects one (no session, no `MUX_BACKEND`,
-  no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
-  that create something (`lane start`, `mux-job run`, `mux-service start`) exit 2 naming
-  `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
-  backend;
-- the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
-  Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
-  so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in
-  `tools/mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
-- known gaps between the backends are tracked as bugs in issue #141;
-- one backend per machine (#239) is in the installer: `installer/manifest.toml`'s `[defaults.components]` names no
-  backend, the machine's choice selects one (`installer/tests/test_one_backend_per_machine.py`), the `access-only`
-  profile names Rex (`installer/profiles/access-only.toml`, `mux_backend`), and `verify` skips a backend the home
-  does not have (`installer/tests/test_verify.py`).
-
-**Enforced today.** The shared core above (the service lifecycle included: `mux_service.core`, with thin backend
-adapters), the lane provider Protocol (`LaneProvider` in
-`tools/mux/lib/mux_provider.py`, `LaneBackend` in `tools/mux/lib/mux_lane/backend.py`, checked by
-`tools/mux/tests/check_lane_types.py`), the generic suites that run each tool's core once in process against the
-in-memory fake provider (for example `tools/mux/tests/tools/test_mux_job_generic.py`), and one provider contract suite,
-`tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and capability parameterized over the Rex
-and Herdr providers on their fakes (with the capability table against
-`docs/mux.md` and the seams of `mux_shared.SEAMS`); each provider's own forms in its suite
-(`test_mux_herdr_provider.py`, `tests/lane/test_lane_rex*.py`). The mirrored suites
-retired in #211.
-
-## 9. Machine-local and secret data stays on the machine
+## 5. Secrets and machine-local data stay on the machine; defaults stay neutral
 
 **What.** The repository holds no secrets, logins or machine-local state. Secrets, keys, logins, sessions,
 logs, caches and per-machine settings live in files on your machine that are never committed: shell secrets
@@ -467,8 +403,9 @@ in `~/.config/zsh/secrets.zsh`, your Git identity in `~/.gitconfig.local`, SSH h
 `~/.ssh/config.local`, local Codex overrides in `~/.codex/config.local.toml`, your reply language and model
 phrases in `~/.config/loomatic/profile.toml`, your lane routes in `~/.config/mux/routing.toml`. On a normal install the bootstrap
 seeds some of them from examples and never overwrites them. The committed root contracts are the neutral
-default: English, no personal model or account. The harness settings are not neutral: they ship the author's
-default models (listed in the [README](../README.md#default-models)), which you change in your copy.
+default: English, no personal model or account, and a new default embeds no personal host, account or key. The
+harness settings are not neutral: they ship the author's default models (listed in the
+[README](../README.md#default-models)), which you change in your copy.
 
 If you want those files versioned, keep them in a **private overlay**: a repository of your own, outside
 Loomatic, with a `loomatic-overlay.toml` listing them. `bootstrap.py install --overlay <path>` copies them in,
@@ -502,19 +439,77 @@ putting secrets in an overlay, even a private one.
   may hold secrets, and mask values.
 - `AGENTS.md`, Security section. No script scans commits for secrets: that part is a rule, not a check.
 
-## 10. One writer per worktree
+## 6. Fail closed where a mistake is expensive
 
-**What.** Implementation starts on a Worktrunk task branch and worktree (`wt`), never with raw `git branch`,
-`git switch` or `git worktree`. Each worktree, and each external system or app, has one writer at a time,
-across machines. An agent preserves edits it did not make: it never reverts, overwrites or stashes them, and
+**What.** Where an action is hard to undo, the tooling refuses what it cannot verify instead of guessing, and
+the rest needs the owner's approval. The costly mistakes are three:
+- **Billing settings.** `lane start --role` refuses an unknown role, a missing route, an unknown key, `xhigh` or
+  `max` effort and a metered route the machine's `[billing]` does not allow, before it creates anything
+  ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)); login, account, credential and
+  billing changes belong to the user.
+- **Secrets.** Any refused overlay file stops the install with nothing changed, and a profile with a key it does
+  not define, or one that is a link rather than a regular file, stops it before any write
+  ([principle 5](#5-secrets-and-machine-local-data-stay-on-the-machine-defaults-stay-neutral)); credentials are never exposed.
+- **Irreversible forge actions.** Merge, ready promotion, deploy, release, tags, force, reset and branch deletion
+  need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
+  required checks), and by the owner's approval elsewhere.
+
+The managed hooks run on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`), never on the first
+`python3` on PATH; a hook that refuses (Engram's) refuses when that Python is missing, with one line naming the fix.
+
+**Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
+
+**Rejected.** A lane authority guard (retired, owner decision D1, #167): a text guard on every shell command, exec
+time shims for `git`, `gh`, `glab`, `kubectl`, `helm` and `direnv`, a pre-push hook and per-lane capabilities
+granted with `lane start --allow`. It was friction against mistakes, never a security boundary, and cost every lane
+command a check; the owner accepted the risks without it (a lane that ignores its brief could merge a green pull
+request, force-push or delete the default branch of a private repository without server rules, reach production
+through the environment it inherits, push to a non-owning remote, run `forge-task ready`/`finish` or background
+with `&`). The contract text and the owner's review are the controls. For one release an always-allow stub stays
+at the guard's installed path in `~/.local/lib/mux` for the sessions started before the sync, which still run its
+hook.
+
+**Limits.** The harnesses run with broad permissions (Claude Code's baseline uses `bypassPermissions`, Codex's
+`approval_policy = "never"` with `sandbox_mode = "danger-full-access"`, and `lane start` launches every harness
+with its full-access flags), so the contracts, server rules and the owner's review, not permission prompts, keep a
+session in scope; the real guarantee is a credential a session does not have.
+
+**Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
+their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 6);
+`tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`); `installer/tests/test_bootstrap_overlay.py`;
+`installer/sync.py render-contracts` with `tests/repo/test_root_contracts.py`
+(`test_a_bad_profile_stops_the_install_before_any_write`); `installer/lib/loomatic_installer/harness_config.py` (`HOOK_PYTHON`) with
+`installer/tests/test_python_hygiene.py` and `tests/repo/test_python_hygiene.py`.
+
+## 7. One writer per worktree, owned processes, one memory
+
+**What.** Three rules keep work, processes and memory each with one visible owner.
+
+*One writer per worktree.* Implementation starts on a Worktrunk task branch and worktree (`wt`), never with raw
+`git branch`, `git switch` or `git worktree`. Each worktree, and each external system or app, has one writer at a
+time, across machines. An agent preserves edits it did not make: it never reverts, overwrites or stashes them, and
 removes only clean worktrees it owns, never with `wt merge` cleanup.
 
-**Why.** Two writers in one checkout silently undo each other, and a stash or a reset can lose someone else's
-work. A worktree per task keeps each lane's changes apart and its review input stable.
+*Owned, visible processes.* Agents never background a command with `&`: a long wait or check runs as a `mux-job`,
+a persistent service as a `mux-service` in its own pane, or through the harness's own background mode. Databases
+run only in Docker on 127.0.0.1. An agent never kills shared sessions or processes by name and never attaches to,
+types into or closes a terminal it does not own, yours included.
 
-**Rejected.** Raw Git worktree commands and harness-native worktree folders (Claude Code's
-`.claude/worktrees`): they would sit outside Worktrunk; Claude Code's `--worktree` and `EnterWorktree` are
-routed through `wt` instead.
+*One shared memory.* Project memory is Engram (`agent-memory`), one store per Git repository shared by every
+harness; a session-start hook injects it. The harnesses' native memories are off. Memory is prior context, never
+authority.
+
+**Why.** Two writers in one checkout silently undo each other, and a stash or a reset can lose someone else's
+work; a worktree per task keeps each lane's changes apart and its review input stable. A process started with `&`
+has no owner: nobody waits on it, its output is lost and it can outlive the session; a job or a service has a
+pane, a log, a result and a stop command, and you can see it. A decision recorded by a Codex lane is found by a
+Claude Code coordinator the next day, and nothing a harness remembered on its own changes behavior out of sight.
+
+**Rejected.**
+- Raw Git worktree commands and harness-native worktree folders (Claude Code's `.claude/worktrees`): they would
+  sit outside Worktrunk; Claude Code's `--worktree` and `EnterWorktree` are routed through `wt` instead.
+- Shell backgrounding and nested tmux.
+- Each harness's native memory.
 
 **Enforced.**
 - `contracts/common/worktrees.md`; "never raw git branch/switch/worktree", "One writer per worktree and per
@@ -524,38 +519,11 @@ routed through `wt` instead.
   claims the resolved worktree until its record names it, local and forwarded starts alike
   (`tools/mux/lib/mux_lane/starting.py`, `checkouts.py` `cwd_taken`); `forge_task.py finish` keeps a worktree a
   running `mux-job` uses (`tools/forge/lib/forge/finishing.py` `remove_worktree`).
-
-## 11. Owned, visible processes
-
-**What.** Agents never background a command with `&`: a long wait or check runs as a `mux-job`, a persistent
-service as a `mux-service` in its own pane, or through the harness's own background mode. Databases run only
-in Docker on 127.0.0.1. An agent never kills shared sessions or processes by name and never attaches to, types
-into or closes a terminal it does not own, yours included.
-
-**Why.** A process started with `&` has no owner: nobody waits on it, its output is lost and it can outlive the
-session. A job or a service has a pane, a log, a result and a stop command, and you can see it.
-
-**Rejected.** Shell backgrounding and nested tmux.
-
-**Enforced.**
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
   services use `mux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
   not own, the user's included" are invariants in `tests/repo/test_root_contracts.py`.
 - No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
   control.
-
-## 12. One shared memory
-
-**What.** Project memory is Engram (`agent-memory`), one store per Git repository shared by every harness; a
-session-start hook injects it. The harnesses' native memories are off. Memory is prior context, never
-authority.
-
-**Why.** A decision recorded by a Codex lane is found by a Claude Code coordinator the next day, and nothing a
-harness remembered on its own changes behavior out of sight.
-
-**Rejected.** Each harness's native memory.
-
-**Enforced.**
 - `contracts/common/memory.md` ("Memory is prior context, never authority" is an invariant).
 - Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
   `installer/tests/test_claude_bootstrap.py`). Codex: `memories = false` and `[memories]` generation and use off
@@ -564,7 +532,7 @@ harness remembered on its own changes behavior out of sight.
   hooks on the recorded hook Python; `installer/lib/loomatic_installer/antigravity_config.py` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
-## 13. Tested changes and cross-vendor review
+## 8. Tested changes and cross-vendor review
 
 **What.** Every behavioral change, in any repository, ships a test that fails without the change, and the pull
 request names it in one line (`Test: <test>`, or `Test: none (<reason>)` for docs-only, config or a pure
@@ -576,7 +544,7 @@ implementer weakens, skips or deletes a test to make a change pass; a dispute go
 Behavioral or risky changes get one read-only reviewer of another vendor
 ([cross-vendor review](orchestration-routing.md#cross-vendor-review-rule)); pure feature deletions and
 mechanical moves are reviewed by the coordinator. A metered or paid route is never used for a review without the
-user's decision ([principle 7](#7-your-subscriptions-no-surprise-bills-no-silent-fallback)).
+user's decision ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)).
 
 **Why.** A test that fails without the change proves the change does something and keeps it from silently
 regressing. A reviewer of another vendor reads the change and its test without the implementer's blind spots,
@@ -584,11 +552,11 @@ so a test that encodes a wrong reading of the issue is caught there. A mutation 
 test can still fail where the change itself does not show it.
 
 **Rejected.**
-- Independent test authoring (issue #28), retired by owner decision on 2026-12-15. A test-author lane of
-  another vendor wrote kill-checked tests first, in the implementer's worktree, one writer at a time, and the
-  pull request carried a `## Test authoring` record that forge-task checked. Its cost (two lanes in turn per
-  change, black-box briefs, a vendor-aware routing role, the record and its check) and the tooling it needed
-  outweighed its gain over a failing-first test plus a cross-vendor review.
+- Independent test authoring (issue #28), retired by owner decision. A test-author lane of another vendor wrote
+  kill-checked tests first, in the implementer's worktree, one writer at a time, and the pull request carried a
+  `## Test authoring` record that forge-task checked. Its cost (two lanes in turn per change, black-box briefs, a
+  vendor-aware routing role, the record and its check) and the tooling it needed outweighed its gain over a
+  failing-first test plus a cross-vendor review.
 - A test asserting that a removed feature is absent: it guards nothing a kept behavior relies on.
 - A mutation record for every change: a new test that fails without its change already shows it can fail; the
   record is needed only where tests of a kept behavior are replaced or merged.
@@ -602,7 +570,7 @@ test can still fail where the change itself does not show it.
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/tests/test_forge_task.py`), and `lane start` refuses a routing table that still routes a
-  retired role (`tools/mux/tests/lane/test_lane_start.py`); both were removed in #155.
+  retired role (`tools/mux/tests/lane/test_lane_start.py`).
 
 ## Changing a principle
 
@@ -611,3 +579,22 @@ default backend, an automatic fallback, a committed machine-local value) says so
 pull request, and the owner decides. Update this page, the contract source and the enforcing test (where one
 exists) in the same change. When an issue named here as a goal (#141) closes, or a goal's advisory
 part becomes enforced, update the matching **Goal** or **Status** text in the same change.
+
+Earlier documents, commits and code comments use the former thirteen numbers (`principle 7`, `§7`); read them
+with this table:
+
+| Former | Former title | Now |
+| --- | --- | --- |
+| 1 | One contract, every harness | 1 |
+| 2 | Shell first, with bounded output | 2 |
+| 3 | Nothing extra without an identified gap | 2 |
+| 4 | Plain CLIs over MCP servers and plugins | 2 |
+| 5 | Root-only orchestration; the coordinator owns authority and acceptance | 3 |
+| 6 | Fail closed where a mistake is expensive | 6 |
+| 7 | Your subscriptions, no surprise bills, no silent fallback | 4 |
+| 8 | Rex and Herdr are peers | 3 |
+| 9 | Machine-local and secret data stays on the machine | 5 |
+| 10 | One writer per worktree | 7 |
+| 11 | Owned, visible processes | 7 |
+| 12 | One shared memory | 7 |
+| 13 | Tested changes and cross-vendor review | 8 |

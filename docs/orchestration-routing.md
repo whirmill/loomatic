@@ -305,7 +305,7 @@ effort = "high"
   result's first line after the same `⎿`, so a tool whose first output line starts with Claude's text, on the last
   lines of a settled screen, sets a marker; the lane is FAILED anyway, the marker only moves the next `--role`
   start past that route along the declared chain with a `FALLBACK:` line, and `lane quota clear claude` lifts it:
-  [principles](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)), never a per-minute or
+  [principles](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)), never a per-minute or
   per-second limit (a throttle), never by `lane status`; a Pi lane started without `--model` sets none (no role's
   route names it). A marker holds until the reset time
   the message gives (`Resets in 5h 18m`, `Resets in 34h46m5s`, `Try again in ~42 min`), exactly, within
