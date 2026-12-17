@@ -28,7 +28,7 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_sub_coordinator_tree import (  # noqa: E402
     IN_HERDR_PANE_RUNNER, OTHER_HERDR_PANE, OTHER_HERDR_SESSION, HerdrSubTestCase, RemoteHerdrTestCase, set_pane_pid,
 )
-from test_lane_core import TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, no_auto_prune, watch_marker  # noqa: E402
 
 NO_AUTO_PRUNE = no_auto_prune()
 DEEPER = {"LANE_MAX_DEPTH": "2"}
@@ -264,7 +264,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                                          stderr=subprocess.PIPE, text=True, start_new_session=True)
                 self.addCleanup(hygiene.end_group, watch)
                 deadline = time.monotonic() + 15
-                while not (self.lanes / f"{lane}.watch").exists() and watch.poll() is None:
+                while not watch_marker(self.lanes, lane).exists() and watch.poll() is None:
                     self.assertLess(time.monotonic(), deadline, f"the watch on {lane} never armed")
                     time.sleep(0.03)
                 asked = self.run_tool("checkpoint", "--kind", "question", question, **lane_env)
@@ -358,7 +358,7 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
                                  start_new_session=True)
         self.addCleanup(hygiene.end_group, watch)
         deadline = time.monotonic() + 15
-        while not (self.peer / "child-c.watch").exists() and watch.poll() is None:
+        while not watch_marker(self.peer, "child-c").exists() and watch.poll() is None:
             self.assertLess(time.monotonic(), deadline, "the watch on child-c never armed")
             time.sleep(0.03)
         asked = self.run_in_pane(child["pane_id"], "checkpoint", "--kind", "question", "remote question?",

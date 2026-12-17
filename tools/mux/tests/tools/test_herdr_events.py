@@ -29,6 +29,13 @@ events = importlib.util.module_from_spec(spec)
 sys.modules["herdr_events"] = events  # dataclasses and typing resolve it there
 spec.loader.exec_module(events)
 from fake_mux_fixtures import FAKE_HERDR_EVENTS, temporary_directory  # noqa: E402
+
+
+def watch_marker(lanes: Path, lane: str) -> Path:
+    """Where a running `lane watch` marks `lane` (#234 B4; test_lane_core.watch_marker): a caller's
+    `.meta/watch-<caller>.pid`, else a path that never exists."""
+    found = sorted((lanes / lane / ".meta").glob("watch-*.pid"))
+    return found[0] if found else lanes / lane / ".meta" / "watch-none.pid"
 from loomatic_testkit.constants import constants  # noqa: E402
 
 
@@ -612,7 +619,7 @@ class WatchEventTests(Base):
         out = self.finish(process)
         self.assertIn("Herdr lane lane-a:", out)
         self.assertNotIn("lane-b:", out)
-        self.assertFalse((self.states / "lane-b.watch").exists())  # nothing waits on lane-b now
+        self.assertFalse(watch_marker(self.states, "lane-b").exists())  # nothing waits on lane-b now
         self.file("lane-b").write_text("RESULT: done\n")
         (self.base / "status-lane-b").write_text("idle")
         event = {"event": "pane_agent_status_changed",

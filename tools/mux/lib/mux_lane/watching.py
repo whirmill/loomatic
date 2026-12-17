@@ -27,7 +27,7 @@ from . import backend_herdr, backend_rex  # noqa: F401
 from .errors import LaneError
 from .events import EventsUnavailable, Waker
 from .following import COALESCE_S, MULTI_LANE_COALESCE_S, Held, follow_events, reconcile
-from .forwarding import any_forwarded, checked_lane, fan_out_watch
+from .forwarding import any_forwarded, checked_lane, fan_out_watch, pointer
 from .engine import (
     ONCE, SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of, save_reported,
 )
@@ -525,13 +525,25 @@ def watch_refusal(lanes: list[str], minutes: float) -> str | None:
 
 
 def watch_owner(thread: str | None = None) -> str | None:
-    """Coordinator identity for watch replacement: its pane (HERDR_PANE_ID / REX_BLOCK), else Codex thread."""
-    return ledger.coordinator_pane() or (f"thread:{thread}" if thread else None)
+    """Coordinator identity for watch replacement: its pane (HERDR_PANE_ID / REX_BLOCK), else its --as NAME (the
+    caller, ctx.CALLER), else Codex thread. The shared "default" caller owns no watch."""
+    named = ctx.CALLER if ctx.CALLER != delivery.assignments.DEFAULT_CALLER else None
+    return ledger.coordinator_pane() or named or (f"thread:{thread}" if thread else None)
+
+
+def watch_marker(lane: str) -> Path:
+    """Where this caller's watch on `lane` keeps its pid: watch-<caller>.pid in the lane's metadata directory; a watch
+    another machine forwarded here, and one on a lane of another machine (its pointer here), keep the legacy
+    `<lane>.watch` (no lane directory here for it)."""
+    if ctx.FORWARDED is not None or pointer(lane) is not None:
+        return state_path(lane, ".watch")
+    return delivery.assignments.watch_marker(delivery.assignments.lane_meta(lane), ctx.CALLER)
 
 
 def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """`lane watch` in the caller's mode: foreground (Claude Code, Pi, Antigravity) or detached
-    with a Codex wake, like `wait`. Each lane's <lane>.watch names it while it runs (status, laneguard)."""
+    with a Codex wake, like `wait`. Each lane's watch marker (this caller's: watch_marker) names it while it runs
+    (status, laneguard)."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
     ctx.DELIVERY = []
@@ -569,7 +581,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     same_watches: dict[int, list[str]] = {}
     foreign_lanes: set[str] = set()
     for lane in lanes:
-        running = running_watch(state_path(lane, ".watch"), lane)
+        running = running_watch(watch_marker(lane), lane)
         if not running or running["pid"] == os.getpid():
             continue
         other_by = running.get("by")
@@ -595,7 +607,8 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         own_group()
     replacement_cmd = f"{ctx.TOOL} watch {' '.join(lanes)}"
     for old_pid, old_lanes in same_watches.items():
-        if replace_watch(old_pid, old_lanes, replacement_cmd):
+        if replace_watch(old_pid, old_lanes, replacement_cmd,
+                         markers=[watch_marker(lane).with_suffix(".replaced") for lane in old_lanes]):
             for lane in old_lanes:
                 log(state_path(lane, ".log"), f"watch replaced pid={old_pid} by pid={os.getpid()}")
     if not args.foreground and not detach():
@@ -603,7 +616,8 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
               f"{args.timeout_min:g} min; log {log_path}.")
         return 0
     owned_lanes = [lane for lane in lanes if lane not in foreign_lanes]
-    pid_files = [state_path(lane, ".watch") for lane in owned_lanes]
+    pid_files = [watch_marker(lane) for lane in owned_lanes]
+    replaced_markers = [watch_marker(lane).with_suffix(".replaced") for lane in lanes]
 
     def release() -> None:
         for pid_file in pid_files:
@@ -618,7 +632,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         for call in list(CURRENT):
             with contextlib.suppress(OSError):
                 call.terminate()
-        replaced_by = watch_replaced_by(lanes)
+        replaced_by = watch_replaced_by(lanes, replaced_markers)
         release()
         if ctx.TOLD is None:
             ledger.stage()
@@ -638,7 +652,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         ctx.run_at_stop()
         os._exit(REPLACED_EXIT if replaced_by else 0)
 
-    ctx.REPLACED_MARKERS = [state_path(lane, ".watch.replaced") for lane in lanes]
+    ctx.REPLACED_MARKERS = replaced_markers
     old_handlers = {signum: signal.signal(signum, stopped) for signum in STOP_SIGNALS}
     for lane, pid_file in zip(owned_lanes, pid_files):
         with contextlib.suppress(OSError):

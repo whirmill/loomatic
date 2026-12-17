@@ -116,11 +116,11 @@ def lane_for(pane_id: str, label: str | None) -> tuple[str, dict, bool] | None:
 def wait_armed(lane: str) -> bool:
     """A pid file here (a caller's wait, beside the lane's assignment record or in its legacy place, `lane watch`, or
     a wait another machine forwarded here) names a live wait on this lane."""
-    from .assignments import lane_meta, wait_markers  # the wait machinery, only once a lane is in question
+    from .assignments import WATCH_PREFIX, lane_meta, wait_markers  # the wait machinery, only once a lane is in question
     from .processes import waits_on
 
     paths = [state.state_dir() / f"{lane}{suffix}" for suffix in (".pid", ".watch", ".remote-pid")]
-    for path in paths + wait_markers(lane_meta(lane)):
+    for path in paths + wait_markers(lane_meta(lane)) + wait_markers(lane_meta(lane), WATCH_PREFIX):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):

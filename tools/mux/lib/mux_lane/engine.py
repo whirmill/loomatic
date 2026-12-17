@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .api import lane_look, lane_screen
+from .api import lane_look, lane_screen, look_time
 from .backend import lane_backend, using
 from .checkpoints import checkpoint_counts, checkpoint_news
 from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_TAIL
@@ -198,13 +198,17 @@ class Tracker:
         """Ask Herdr for the lane's pane and state now."""
         with self.on_backend():
             pane, state, error, note = lane_look(self.lane)
-        self.see(state, error, pane, note=note)
+            at = look_time(pane)  # when the report it read was made (Rex), so a pre-submit idle is told apart
+        self.see(state, error, pane, note=note, at=at)
 
     def see(self, state: str | None, error: str | None = None, pane: str | None = None,
             now: float | None = None, note: str | None = None, at: float | None = None) -> None:
         """Take one observed state. `at`: when its multiplexer stamped the report (a Unix epoch; None when it keeps
         no time): a settled state stamped before the send (`since`) is the pre-submit idle, ignored."""
         if at is not None and state in SETTLED_STATES and at < self.since:
+            if pane and pane != self.pane:  # where it is still counts (a follower subscribes to its pane)
+                self.pane, self.fresh = pane, True
+            self.sighted = True
             return
         now = time.monotonic() if now is None else now
         if (state, error, note) != (self.state, self.error, self.note) or (pane and pane != self.pane):

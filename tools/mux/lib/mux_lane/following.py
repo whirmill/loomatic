@@ -8,10 +8,11 @@ from collections.abc import Callable
 
 from mux_provider import EventStream
 
-from .api import lane_look
+from .api import lane_look, look_time
 from .backend import named, using
 from .config import CHECKPOINT_BACKSTOP_S, FILE_BACKSTOP_S, REMOTE_BACKSTOP_S
 from .engine import Tracker, Verdict
+from .kinds import Outcome
 from .events import EventsUnavailable, Waker
 
 # How long a wake that ends a watch of several lanes waits for the others' news before it reports: the default
@@ -131,7 +132,7 @@ def follow_on(mux, trackers: list[Tracker], deadline: float, alive: Callable[[],
         for tracker in trackers:
             tracker.refresh()
         if strict and trackers[0].error:
-            return [], trackers[0].error
+            return ahead(trackers[0])
         panes = sorted({tracker.pane for tracker in trackers if tracker.pane})
         try:
             found = follow_round(mux, trackers, panes, deadline, alive, strict, stop, tick, held, linger, files)
@@ -143,6 +144,15 @@ def follow_on(mux, trackers: list[Tracker], deadline: float, alive: Callable[[],
         if found is not None:
             return found
     return [], "the lane pane kept moving"
+
+
+def ahead(tracker: Tracker) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
+    """A single-lane wait whose lane errs (gone, or its multiplexer cannot tell): its result or checkpoint, written
+    before, is the outcome first (a lane writes its result, then exits); else that error."""
+    verdict = tracker.judge()
+    if verdict.ends and verdict.kind in (Outcome.RESULT, Outcome.CHECKPOINT):
+        return [(tracker, verdict)], None
+    return [], tracker.error
 
 
 class Dropped(Exception):
@@ -163,7 +173,7 @@ def follow_round(mux, trackers: list[Tracker], panes: list[str], deadline: float
                 tracker.refresh()
                 tracker.fresh = True  # judged again too (a reconnect: a result written while the stream was down)
         if strict and trackers[0].error and trackers[0].error != "agent_not_found":
-            return [], trackers[0].error
+            return ahead(trackers[0])
         # alive() and stop() are asked at least this often
         ask = min(REMOTE_BACKSTOP_S if alive else math.inf, (held.tick(tick) if held else tick) or math.inf)
         read = judged = time.monotonic()
@@ -214,7 +224,7 @@ def take(event, trackers: list[Tracker]) -> bool:
             if found_pane and found_pane != tracker.pane:
                 moved = True  # same agent, new pane ID
             if found_pane or (error == "agent_not_found" and not event.moved):
-                tracker.see(state, error, found_pane, note=note)
+                tracker.see(state, error, found_pane, note=note, at=look_time(found_pane))
         return moved
     at = event.updated_at.timestamp() if event.updated_at is not None else None
     for tracker in trackers:

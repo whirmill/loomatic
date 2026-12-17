@@ -85,6 +85,14 @@ def lane_module(name: str, **env: str):
         sys.dont_write_bytecode = written
 
 
+def watch_marker(lanes: Path, lane: str) -> Path:
+    """Where a running `lane watch` marks `lane` (#234 B4): its caller's `.meta/watch-<caller>.pid` beside the lane's
+    record (the first, by name, when several callers watch it); a path that never exists while none does."""
+    meta = lanes / lane / ".meta"
+    found = sorted(meta.glob("watch-*.pid"))
+    return found[0] if found else meta / "watch-none.pid"
+
+
 def lane_events(directory: Path, lane: str) -> list[dict]:
     """A lane's event log (<lane>.events) in a state directory."""
     path = directory / f"{lane}.events"

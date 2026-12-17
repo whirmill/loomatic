@@ -232,7 +232,8 @@ waits on the target's current result file (its assignment record's: it never
 allocates one). A new wait of the same caller (your pane, else --as NAME, else
 "default") on the same lane replaces the running one, a `send` to a working lane
 included (not `send --no-wait`); another caller's wait keeps running, and each
-caller gets each outcome once (its cursor). A `send` without
+caller gets each outcome once (its cursor; "default" keeps none: its waits
+replay the send's outcomes rather than lose one to another "default" waiter). A `send` without
 --until-file keeps the --until-file of the wait it replaces and says so. A
 replaced --foreground wait prints one line naming the command that replaced it
 and exits 5: not an event, ignore it (Pi's lane_wait stays silent on it). A wait
@@ -271,7 +272,9 @@ a job notice end the hold at once, with everything held, and the watch's
 --timeout-min ends it too. 0 reports at once; a wake always waits at most
 1 s for the other lanes' news. A lane with no start record (closed) is dropped with a
 note; when none is left the watch ends. It never replaces a lane's wait; while
-it runs, <lane>.watch names it (and <lane>.remote-pid on a lane's machine), so `status` and
+it runs, its caller's marker (.meta/watch-<caller>.pid, the caller as for wait,
+--as NAME included; <lane>.watch for a lane on another machine, <lane>.remote-pid
+on that machine) names it, so `status` and
 laneguard count the lane as armed. Modes as for `wait` (Claude Code: one
 run_in_background command).
 

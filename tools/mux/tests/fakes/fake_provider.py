@@ -51,6 +51,7 @@ class FakePane:
     pid: int = 4242  # its harness's PID (shell_pid)
     busy: bool = False  # a program, not the pane's shell, holds its foreground
     instance: int = 0  # which pane holds the ID (pane_instance): a new one for an ID given out again (reuse)
+    stamp: float | None = None  # when its agent made the report a look reads (look_time); None: no time kept
 
 
 class FakeStream:
@@ -335,6 +336,10 @@ class FakeProvider:
         if pane is None:
             return None, None, "agent_not_found", None
         return pane.pane_id, pane.agent or "unknown", None, pane.note
+
+    def look_time(self, pane: str) -> float | None:
+        found = self.table.get(pane)
+        return found.stamp if found is not None else None
 
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         return False

@@ -56,6 +56,7 @@ DEFAULT_CALLER = "default"
 CALLER = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}")  # a caller's name as a cursor file keeps it
 SERVER_HASH_LEN = 12  # hex digits of the server's hash in a bare pane's directory name
 WAIT_PREFIX = "wait-"  # a caller's armed wait: wait-<caller>.pid
+WATCH_PREFIX = "watch-"  # a caller's armed watch: watch-<caller>.pid
 FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "sent",
                     "submitted", "checkpoints", "announced", "delivered", "failure", "updated"})
 
@@ -292,15 +293,18 @@ def drop_cursors(directory: Path, keep: str | None = None) -> int:
 
 # The outcome a wait delivered ----------------------------------------------------------------------------------------
 
-def deliver(directory: Path, where: Instance, send_id: str, change: Mapping[str, Any]) -> dict | None:
-    """Apply `change` (delivered, failure) to `where`'s record when it still holds the send `send_id` (a later send's
-    record is never touched): the record written, else None. Written once the outcome was printed."""
+def deliver(directory: Path, where: Instance, send_id: str, change: Mapping[str, Any],
+            sent: float | None = None) -> dict | None:
+    """Apply `change` (delivered, failure) to `where`'s record when it still holds the send `send_id` (and, given,
+    the send time `sent`: an addendum since is a later send, whose failure is not this one's): the record written,
+    else None (a later send's record, or another pane instance's, is never touched). Written once the outcome was
+    printed."""
     unknown = set(change) - {"delivered", "failure"}
     if unknown:
         raise ValueError(f"a delivery changes only delivered and failure, not {sorted(unknown)}")
     with records_locked(timeout=lock_timeout()):
         record = current(directory, where)
-        if record is None or record.get("send_id") != send_id:
+        if record is None or record.get("send_id") != send_id or (sent is not None and record.get("sent") != sent):
             return None
         return write(directory, {**record, **change})
 
@@ -315,8 +319,18 @@ def wait_marker(directory: Path, who: str) -> Path:
     return directory / f"{WAIT_PREFIX}{who}.pid"
 
 
-def wait_markers(directory: Path) -> list[Path]:
-    """Every caller's wait marker in `directory` (stale ones included: processes.running_wait judges them)."""
+def wait_markers(directory: Path, prefix: str = WAIT_PREFIX) -> list[Path]:
+    """Every caller's wait marker in `directory` (`prefix` WATCH_PREFIX: watch markers); stale ones included:
+    processes.running_wait and running_watch judge them."""
     with contextlib.suppress(OSError):
-        return sorted(directory.glob(f"{WAIT_PREFIX}*.pid"))
+        return sorted(directory.glob(f"{prefix}*.pid"))
     return []
+
+
+def watch_marker(directory: Path, who: str) -> Path:
+    """Where `who`'s armed `lane watch` keeps its pid for a lane it watches: watch-<caller>.pid in the lane's metadata
+    directory. One per caller: another caller's watch keeps its own, and its own covering replacement only replaces
+    it."""
+    if not CALLER.fullmatch(who):
+        raise LaneError(f"caller {who!r} must match {CALLER.pattern}")
+    return directory / f"{WATCH_PREFIX}{who}.pid"

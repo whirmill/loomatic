@@ -17,7 +17,7 @@ from .checkpoints import checkpoint_news
 from .config import SCREEN_TAIL
 from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
 from .errors import LaneError
-from .jobs import Job, ProcessListing, own_job
+from .jobs import Job, ProcessListing, own_job, own_mux_job
 from .assignments import DEFAULT_CALLER
 from .delivery import view as assignment_view
 from .processes import any_wait
@@ -358,7 +358,7 @@ def lane_situation(lane: str, pane: str | None, state: str | None, error: str | 
             found = None
             if state in SETTLED_STATES and pane:
                 with contextlib.suppress(LaneError):
-                    found = own_job(pane, since, listing)
+                    found = own_job(pane, since, listing) or own_mux_job(lane, pane, since)
             job.append(found)
         return job[0]
 

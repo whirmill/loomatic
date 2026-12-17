@@ -1903,6 +1903,36 @@ class ForwardedRexTests(RemoteRexTestCase):
                          "RESULT: done")
         self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
 
+    def test_a_watch_over_machines_delivers_a_lane_here_by_its_assignment_record(self) -> None:
+        # #234 B4 review: a watch over a lane there and one here runs this machine's lane in a local child; what it
+        # tells of it is still written to that lane's assignment record and this caller's cursor once delivered, so
+        # status counts it read and a later failure is kept for reroute.
+        started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        local = self.lane("start", "here-q", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
+        meta = lanes / "here-q/.meta"
+        result = self.tmp / "here.md"
+        sent = self.lane("send", "here-q", f"work:1:{result}:RESULT: done", "--no-wait", "--until-file", str(result))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0")
+        self.assertEqual(watched.returncode, 0, watched.stdout + watched.stderr)
+        self.assertIn("ends with 'RESULT: done'", watched.stdout)
+        record = json.loads((meta / "assignment.json").read_text())
+        self.assertEqual(record["delivered"], hashlib.sha256(result.read_bytes()).hexdigest())
+        cursor = json.loads((meta / f"cursor-{self.env()['REX_BLOCK']}").read_text())
+        self.assertEqual((cursor["send_id"], cursor["result"]), (record["send_id"], record["delivered"]))
+        status = self.lane("status", "--json")
+        rows = {row["lane"]: row for row in json.loads(status.stdout)}
+        self.assertNotIn("result unread", json.dumps(rows["here-q"]), rows["here-q"])
+        failed = self.lane("send", "here-q", "error:the model is overloaded", "--no-wait")
+        self.assertEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+        watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5", "--coalesce-s", "0")
+        self.assertIn("here-q", watched.stdout, watched.stderr)
+        record = json.loads((meta / "assignment.json").read_text())
+        self.assertEqual((record.get("failure") or {}).get("line"), "the model is overloaded", watched.stdout)
+
     def test_a_send_refused_there_by_its_assignment_record_exits_2_here_as_a_local_one(self) -> None:
         # #234 B3 review: the target judges the send against its own record; its refusal (argparse's exit 2) comes
         # back with the same code and message, once, in every mode, and nothing is sent or armed.

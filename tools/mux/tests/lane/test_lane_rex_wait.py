@@ -12,7 +12,7 @@ import unittest
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import lane_module  # noqa: E402
+from test_lane_core import lane_module, watch_marker  # noqa: E402
 from test_lane_rex import CALLER, LANE, LaneRexTestCase, ROOT  # noqa: E402
 
 
@@ -340,7 +340,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertNotIn("lane-x:", refused.stdout)
         self.assertRegex(refused.stdout, r"Then re-arm: lane watch (lane-y )?lane-w --timeout-min 1\n")
         self.assertEqual(self.calls()[before:], [], "the preflight asks Rex nothing (#167: no in-lane check either)")
-        self.assertFalse((self.lanes / "lane-w.watch").exists())
+        self.assertFalse(watch_marker(self.lanes, "lane-w").exists())
         rows = {row["lane"]: row for row in json.loads(self.lane("status", "--json").stdout)}
         self.assertIn("RESULT UNACKED", rows["lane-y"]["marks"])
         self.assertNotIn("RESULT UNACKED", rows["lane-x"]["marks"])
@@ -439,7 +439,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         second = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-gap", "--foreground", "--timeout-min", "0.5"],
                                   env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(hygiene.end_group, second)
-        self.assertTrue(self.wait_until(lambda: (self.lanes / "lane-gap.watch").exists()))
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.lanes, "lane-gap").exists()))
         time.sleep(0.2)
         self.assertIsNone(second.poll(), "watch should wait while lane-gap is still working")
         gate1.write_text("settle")
@@ -514,8 +514,8 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         w1 = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "--foreground", "--timeout-min", "1"],
                               env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(hygiene.end_group, w1)
-        self.assertTrue(self.wait_until(lambda: (self.lanes / "lane-a.watch").exists()))
-        rec1 = json.loads((self.lanes / "lane-a.watch").read_text())
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.lanes, "lane-a").exists()))
+        rec1 = json.loads(watch_marker(self.lanes, "lane-a").read_text())
         self.assertEqual((rec1["pid"], rec1["lanes"], rec1["by"]), (w1.pid, ["lane-a"], CALLER))
         # Superset re-arm on lane-a + lane-b -> replaces w1 cleanly, exactly 1 rex events stream left
         w2 = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
@@ -525,8 +525,8 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         out1, err1 = w1.communicate(timeout=15)
         self.assertEqual(w1.returncode, 5, out1 + err1)  # REPLACED_EXIT
         self.assertIn("not a lane result", out1.lower())
-        self.assertTrue(self.wait_until(lambda: (self.lanes / "lane-a.watch").exists()
-                                        and json.loads((self.lanes / "lane-a.watch").read_text())["pid"] == w2.pid))
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.lanes, "lane-a").exists()
+                                        and json.loads(watch_marker(self.lanes, "lane-a").read_text())["pid"] == w2.pid))
         def one_stream() -> bool:
             streams = [cmd for cmd in hygiene.carrying(str(self.tmp)).values() if "events --all --json" in cmd]
             return len(streams) == 1

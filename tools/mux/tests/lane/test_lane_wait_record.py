@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import shutil
 import time
 import unittest.mock as mock
@@ -24,7 +25,7 @@ import pytest
 import fake_rex_hygiene as hygiene
 import mux_shared
 from mux_provider import Event
-from test_lane_core import no_auto_prune
+from test_lane_core import lane_module, no_auto_prune
 from test_lane_generic import PANE_ENV, Engine
 
 
@@ -181,22 +182,77 @@ def test_two_callers_keep_their_own_checkpoint_cursors(engine: Engine, monkeypat
 
 
 def test_the_shared_default_caller_replays_rather_than_loses(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A caller whose cursor never had a result (the shared "default", or any other) is given it again, marked as
-    delivered before, rather than never: a duplicate at worst, never a loss."""
+    """The shared "default" caller (no terminal, no --as: anyone may be it) keeps no cursor: each of its waits is given
+    the send's result and checkpoints again, rather than one "default" caller taking them from another; a result
+    delivered before is marked so."""
+    as_caller(monkeypatch, engine, None)
+    pane = plain_lane(engine, "lane-d")
+    assert engine.run("send", "lane-d", "task", "--no-wait")[0] == 0
+    checkpoint(engine, "lane-d", "half way")
+    for _ in range(2):
+        code, out, err = engine.run("wait", "lane-d", "--foreground", "--timeout-min", "0.02")
+        assert code == 4 and "CHECKPOINT half way" in out, (out, err)  # 4: a checkpoint, the lane still works
+    target = engine.fake.add_pane("editor", agent="idle")
+    path = engine.base / "task.md"
+    assert engine.run("send", target, "task", "--no-wait", "--until-file", str(path))[0] == 0
+    engine.fake.table[target].agent = "idle"
+    path.write_text(RESULT)
+    code, out, err = engine.run("wait", target, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "ends with 'RESULT: done'" in out and "already delivered" not in out, (out, err)
+    code, out, err = engine.run("wait", target, "--foreground", "--timeout-min", "0.02")
+    assert code == 0, (out, err)
+    assert "ends with 'RESULT: done' (already delivered before: given again)" in out, out
+    record, directory = record_of(engine, target)
+    assert record is not None and record["delivered"] == digest(path)
+    assert not engine.modules["assignments"].cursor_path(directory, "default").exists()
+    assert engine.fake.table[pane].agent == "working"
+
+
+def test_an_addendum_rewriting_the_same_result_is_given_again(engine: Engine) -> None:
+    """A result delivered, an addendum (the same assignment, sent again) and the lane writing the very same content
+    after it: that rewrite is the addendum's answer, given again, never taken for the result read before."""
     pane = engine.fake.add_pane("editor", agent="idle")
     path = engine.base / "task.md"
     assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
-    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
-    assert "ends with 'RESULT: done'" in out and "already delivered" not in out, (out, err)
-    as_caller(monkeypatch, engine, None)
-    code, out, err = engine.run("wait", pane, "--foreground", "--until-file", str(path), "--timeout-min", "0.02")
-    assert code == 0, (out, err)
-    assert "ends with 'RESULT: done' (already delivered before, not to this caller: given again)" in out, out
-    record, directory = record_of(engine, pane)
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "ends with 'RESULT: done'" in out, (out, err)
+    assert engine.run("send", pane, "also this", "--no-wait")[0] == 0
+    record, _ = record_of(engine, pane)
     assert record is not None
-    assert engine.modules["assignments"].read_cursor(directory, "default", record["send_id"])["result"] == digest(path)
+    path.write_text(RESULT)  # the same content, written after the addendum
+    os.utime(path, (record["sent"] + 1, record["sent"] + 1))
+    assert engine.fake.table[pane].agent == "working"
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0, (out, err)
+    assert "ends with 'RESULT: done'" in out, out
+
+
+def test_a_cursor_is_written_only_while_the_record_holds_the_judged_send(engine: Engine) -> None:
+    """An older wait committing late never overwrites the cursor its caller keeps for what the record holds now: a
+    later send (a new assignment), an addendum (the same one sent again) or a new pane instance holding the ID."""
+    delivery, store = engine.modules["delivery"], engine.modules["assignments"]
+    own = engine.fake.own
+
+    def later(first: list[str], then: list[str], *, reuse: bool = False) -> None:
+        pane = engine.fake.add_pane("editor", agent="idle")
+        assert engine.run("send", pane, *first, "--no-wait")[0] == 0, first
+        old = delivery.view(pane, own)
+        if reuse:
+            engine.fake.reuse(pane, "editor again", agent="idle")
+        assert engine.run("send", pane, *then, "--no-wait")[0] == 0, then
+        new = delivery.view(pane, own)
+        assert new.record is not None and (new.where, new.send_id, new.record_sent()) != (
+            old.where, old.send_id, old.record_sent())
+        delivery.advance(new, checkpoints={"log": 7, "lines": 0})
+        delivery.advance(old, result="0" * 64, line="RESULT: done", state="idle")
+        kept = store.read_cursor(new.directory, own, new.send_id)
+        assert kept.get("checkpoints") == {"log": 7, "lines": 0} and "result" not in kept, (first, then, reuse, kept)
+    one, two = engine.base / "one.md", engine.base / "two.md"
+    later(["task", "--until-file", str(one)], ["next", "--until-file", str(two)])  # a later send
+    later(["task", "--until-file", str(one)], ["also this"])  # an addendum
+    later(["task", "--until-file", str(one)], ["task", "--until-file", str(two)], reuse=True)  # a new pane instance
 
 
 def test_delivered_and_the_cursor_are_written_only_once_the_outcome_is_printed(engine: Engine) -> None:
@@ -300,3 +356,136 @@ def test_a_quota_failure_is_kept_for_reroute_in_the_assignment_record(engine: En
     record, _ = record_of(engine, pane, "lane-q")
     assert record is not None and record["failure"] is None
     assert rerouting.quota_failure("lane-q") is None
+
+
+def test_a_pre_submit_idle_read_by_a_look_never_settles_the_wait(engine: Engine) -> None:
+    """The idle a look reads (arming, a reconnect, a change) whose report its multiplexer made before the send is the
+    pre-submit idle, ignored as a stream's is: the wait ends on the later state, not on it."""
+    pane = plain_lane(engine, "lane-l")
+    engine.fake.table[pane].steps = ["idle"]  # the prompt went in, the agent has not reported since
+    assert engine.run("send", "lane-l", "task", "--no-wait")[0] == 0
+    record, _ = record_of(engine, pane, "lane-l")
+    assert record is not None and engine.fake.table[pane].agent == "idle"
+    engine.fake.table[pane].stamp = record["sent"] - 2
+    sent = datetime.datetime.fromtimestamp(record["sent"], datetime.timezone.utc)
+    engine.fake.pending = [Event("state", {pane}, "blocked", note="pick one",
+                                 updated_at=sent + datetime.timedelta(seconds=1))]
+    code, out, err = engine.run("wait", "lane-l", "--foreground", "--timeout-min", "0.05")
+    assert code == 0, (out, err)
+    assert "settled: blocked" in out and "pick one" in out, out
+    assert "settled: idle" not in out
+
+
+def wrote_then_exited(engine: Engine, pane: str, path: Path) -> None:
+    path.write_text(RESULT)
+    engine.fake.vanish(pane)
+
+
+def test_a_result_written_before_the_lane_exits_outranks_gone(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lane writes its result, then exits: the wait gives the result, never "gone", wherever it learns of the exit
+    (a stream down meanwhile, the pre-wait for work, the polling round)."""
+    fake = engine.fake
+
+    def waited(*how: str, setup: Any) -> None:
+        pane = fake.add_pane("editor", agent="idle")
+        path = engine.base / f"{pane.replace(':', '-')}.md"
+        assert engine.run("send", pane, "task", "--no-wait", "--until-file", str(path))[0] == 0
+        setup(pane, path)
+        code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.05")
+        assert code == 0 and f"{path} ends with 'RESULT: done'" in out, (how, out, err)
+        assert "its pane exited or was closed" not in out, (how, out)
+
+    def reconnect(pane: str, path: Path) -> None:
+        fake.drops, fake.on_drop = 1, lambda: wrote_then_exited(engine, pane, path)
+    waited("a reconnect", setup=reconnect)
+
+    real = fake.wait_state
+
+    def prewait(pane: str, path: Path) -> None:
+        store = engine.modules["assignments"]
+        record, directory = record_of(engine, pane)
+        where = store.instance_of(fake, pane)
+        store.update(directory, where, lambda data: data.update(submitted="unconfirmed"))
+        assert record is not None
+
+        def wait_state(target: str, until: tuple[str, ...] | None, timeout_ms: int) -> tuple[str | None, str | None]:
+            if until == ("working",):  # the pre-wait for work: it writes its result and exits meanwhile
+                wrote_then_exited(engine, pane, path)
+            return real(target, until, timeout_ms)
+        monkeypatch.setattr(fake, "wait_state", wait_state)
+    waited("the pre-wait", setup=prewait)
+    monkeypatch.setattr(fake, "wait_state", real)
+
+    def polling(pane: str, path: Path) -> None:
+        fake.streams = False
+
+        def wait_state(target: str, until: tuple[str, ...] | None, timeout_ms: int) -> tuple[str | None, str | None]:
+            if until == ("blocked",):  # a polling round: it writes its result and exits meanwhile
+                wrote_then_exited(engine, pane, path)
+            return real(target, until, timeout_ms)
+        monkeypatch.setattr(fake, "wait_state", wait_state)
+    waited("the polling round", setup=polling)
+
+
+def test_an_unnamed_bare_pane_with_no_result_file_is_judged_by_the_engine(engine: Engine) -> None:
+    """A wait on a bare pane naming no result file still runs the engine: its own mux-job (by its pane, as a bare pane
+    has no lane) keeps an idle pane from settling, as a lane's does."""
+    pane = engine.fake.add_pane("editor", agent="idle")
+    assert engine.run("send", pane, "task", "--no-wait")[0] == 0
+    record, _ = record_of(engine, pane)
+    assert record is not None and record["result_path"] is None
+    engine.fake.table[pane].agent = "idle"
+    rows = [{"name": "build", "owner_pane": pane, "state": "running", "duration_s": 5.0}]
+    with mock.patch.object(engine.modules["checkouts"], "job_rows", return_value=rows), \
+            mock.patch.object(engine.modules["engine"], "own_job", return_value=None):
+        code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.005")
+    assert code == 0 and "wait timed out" in out, (out, err)
+
+
+def test_a_bare_pane_named_like_a_lane_filters_mux_jobs_by_its_pane() -> None:
+    """A bare pane named like a lane (no lane of that name was started here) is no lane: its own mux-job is the one its
+    pane runs, never one a lane of that name owns."""
+    jobs = lane_module("jobs")
+    rows = [{"name": "theirs", "owner_lane": "editor", "owner_generation": "g1", "state": "running"},
+            {"name": "mine", "owner_pane": "ws1:p9", "state": "running", "duration_s": 3.0}]
+    with mock.patch.object(jobs.checkouts, "job_rows", return_value=rows), \
+            mock.patch.object(jobs, "start_record", return_value=None):
+        found = jobs.own_mux_job("editor", "ws1:p9", 1.0)
+    assert found is not None and found.command == "mine", found
+
+
+def test_a_watch_over_machines_rearms_in_one_line_only_when_every_reporting_group_names_its_lanes(
+        engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fan-out's re-arm: one line naming every lane without an ending outcome once every group that reported
+    named its lanes; each group's own line kept when one (an older lane there) names none; no re-arm line when no
+    group reported (the first one refused: a stale pointer is never re-armed)."""
+    forwarding = engine.modules["forwarding"]
+    remote = {"machine": "box2", "backend": "herdr", "target": "box2"}
+    monkeypatch.setattr(forwarding, "pointer", lambda lane: remote if lane.startswith("far") else None)
+
+    def watched(answers: dict[str, Any]) -> list[str]:
+        def call(target: Any, command: Any, **_: Any) -> Any:
+            if not target.local:
+                time.sleep(0.3)  # the local group answers first
+            return answers[command.lanes[0]]
+        monkeypatch.setattr(forwarding, "call", call)
+        text, _, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
+        return [line for line in text.splitlines() if line.startswith("Re-arm:")]
+    answer = forwarding.Answer
+    told = answer(4, "CHECKPOINT here-a\nRe-arm: lane watch here-a --timeout-min 1\n", {"rearm": ["here-a"]})
+    older = answer(4, "CHECKPOINT far-b\nRe-arm: lane watch far-b --timeout-min 1\n", {})
+    assert watched({"here-a": told, "far-b": older}) == ["Re-arm: lane watch here-a --timeout-min 1",
+                                                         "Re-arm: lane watch far-b --timeout-min 1"]
+    newer = answer(4, "CHECKPOINT far-b\nRe-arm: lane watch far-b --timeout-min 1\n", {"rearm": ["far-b"]})
+    assert watched({"here-a": told, "far-b": newer}) == ["Re-arm: lane watch here-a far-b --timeout-min 1"]
+    refused = answer(3, "", {"error": "stale", "message": "far-b: not the lane started"})
+    local = answer(0, "", None)  # stopped by the first outcome: it told nothing
+
+    def call_refused_first(target: Any, command: Any, **_: Any) -> Any:
+        if target.local:
+            time.sleep(0.3)
+        return {"here-a": local, "far-b": refused}[command.lanes[0]]
+    monkeypatch.setattr(forwarding, "call", call_refused_first)
+    text, code, _ = forwarding.fan_out_watch(["here-a", "far-b"], 1.0, "")
+    assert code == 1 and "lane watch on box2" in text, text
+    assert not [line for line in text.splitlines() if line.startswith("Re-arm:")], text

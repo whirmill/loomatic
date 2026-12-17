@@ -119,8 +119,9 @@ def own_mux_job(target: str, pane: str | None, since: float) -> Job | None:
     no send, none running, or when mux-job cannot tell (its rows are read only once a lane sits idle)."""
     if not since or not target:
         return None
-    lane = target if LANE_NAME.fullmatch(target) else None
-    generation = (start_record(lane) or {}).get("generation") if lane else None
+    record = start_record(target) if LANE_NAME.fullmatch(target) else None
+    lane = target if record else None  # a lane started here; else a bare pane, even one with an agent name
+    generation = (record or {}).get("generation")
     try:
         rows = checkouts.job_rows()
     except (LaneError, OSError, ValueError):

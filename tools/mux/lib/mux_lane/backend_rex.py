@@ -407,6 +407,11 @@ class RexBackend(RexProvider):
             return block, "idle", None, failure
         return block, "unknown", None, None
 
+    def look_time(self, pane: str) -> float | None:
+        """The `updated_at` of the root report the block's last look read (LOOKED), as a Unix epoch."""
+        stamp = LOOKED.get(pane)
+        return stamp.timestamp() if stamp is not None else None
+
     def restore_identity(self, lane: str, record: dict | None = None) -> bool:
         return False  # the block ID is the identity: nothing to give back
 

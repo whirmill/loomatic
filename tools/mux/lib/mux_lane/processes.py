@@ -15,9 +15,8 @@ import mux_shared
 # At module level, not in the functions: stopped_message runs in a wait's stop handler.
 from .api import mux_label, notify_failure
 from .backend import current_name
-from .config import CODEX_QUEUE_TIMEOUT_S, REPLACED_EXIT
-from .assignments import lane_meta, wait_markers
-from .config import LANE_NAME
+from .assignments import WATCH_PREFIX, lane_meta, wait_markers
+from .config import CODEX_QUEUE_TIMEOUT_S, LANE_NAME, REPLACED_EXIT
 from .state import log, rearm_command, state_path, write_json
 
 
@@ -97,7 +96,7 @@ def any_wait(lane: str) -> tuple[int, str | None] | None:
     assignment record (wait-<caller>.pid), its watch, or a wait another machine forwarded here (`.remote-pid`)."""
     paths = [state_path(lane, ".pid")]
     if LANE_NAME.fullmatch(lane):
-        paths += wait_markers(lane_meta(lane))
+        paths += wait_markers(lane_meta(lane)) + wait_markers(lane_meta(lane), WATCH_PREFIX)
     paths += [state_path(lane, ".watch"), state_path(lane, ".remote-pid")]
     for path in paths:
         if found := running_wait(path, lane):
@@ -154,10 +153,12 @@ def _pid_exited(pid: int) -> bool:
     return not stat_out or stat_out.startswith("Z")
 
 
-def replace_watch(old_pid: int, old_lanes: list[str], by: str, *, wait_s: float = 5.0) -> int | None:
-    """Stop an earlier watch by the same coordinator (its process group), marking `.watch.replaced`, and wait
+def replace_watch(old_pid: int, old_lanes: list[str], by: str, *, wait_s: float = 5.0,
+                  markers: list[Path] | None = None) -> int | None:
+    """Stop an earlier watch by the same coordinator (its process group), marking it replaced (`markers`: its
+    per-caller watch markers' `.replaced` beside them; default each lane's `.watch.replaced`), and wait
     briefly for it to finish flushing and exit so only one stream remains and any staged result stays owed."""
-    markers = [state_path(lane, ".watch.replaced") for lane in old_lanes]
+    markers = markers if markers is not None else [state_path(lane, ".watch.replaced") for lane in old_lanes]
     for marker in markers:
         with contextlib.suppress(OSError):
             marker.parent.mkdir(parents=True, exist_ok=True)
@@ -178,11 +179,11 @@ def replace_watch(old_pid: int, old_lanes: list[str], by: str, *, wait_s: float 
     return old_pid
 
 
-def watch_replaced_by(lanes: list[str]) -> str | None:
-    """If this watch process was replaced by a newer watch, return what replaced it and clean its markers."""
+def watch_replaced_by(lanes: list[str], markers: list[Path] | None = None) -> str | None:
+    """If this watch process was replaced by a newer watch, return what replaced it and clean its markers (`markers`,
+    default each lane's `.watch.replaced`)."""
     found: str | None = None
-    for lane in lanes:
-        marker = state_path(lane, ".watch.replaced")
+    for marker in markers if markers is not None else [state_path(lane, ".watch.replaced") for lane in lanes]:
         try:
             record = json.loads(marker.read_text())
         except (OSError, ValueError):

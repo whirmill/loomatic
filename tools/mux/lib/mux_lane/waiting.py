@@ -137,7 +137,10 @@ def file_wait(lane: str, path: Path | None, marker: dict, timeout: int,
             if left <= 0:
                 return None, "timeout"
             state, error = wait_state(lane, ("blocked",), min(FILE_POLL_MS, left))
-            if state or error != "timeout":
+            if state or error != "timeout":  # blocked or gone: a result or checkpoint written before outranks it
+                tracker.refresh()
+                if (verdict := tracker.judge()).ends and verdict.kind in (Outcome.RESULT, Outcome.CHECKPOINT):
+                    return outcome(tracker, verdict)
                 return state, error
     finally:
         ctx.REPORTED = sorted(tracker.reported)
@@ -177,7 +180,7 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
                  f"{ctx.TOOL} close {lane} --wait.")
     else:
         after = f" The lane state is unknown ({error})."
-    again = " (already delivered before, not to this caller: given again)" if view.delivered_elsewhere(
+    again = " (already delivered before: given again)" if view.delivered_elsewhere(
         digest(path)) else ""
     message = (f"{mux_label()} lane {lane}: {path} ends with {line[:160]!r}{again}.{after}{note} "
                f"{result_step(lane, line, close_on_done)}")
@@ -247,10 +250,16 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
         marker.pop("checkpoints", None)
     marker["notice"] = True  # the job notice
     prior = marker.get("delivered")
-    if until_file and (seen := lane_result(until_file, marker))["line"] and not (
-            isinstance(prior, dict) and prior.get("sha256") == digest(until_file) if view.assigned else prior):
+
+    def unread() -> dict | None:
+        """The result file's answer when it holds a fresh result this caller was not given yet."""
+        if until_file and (seen := lane_result(until_file, marker))["line"] and not (
+                isinstance(prior, dict) and prior.get("sha256") == digest(until_file) if view.assigned else prior):
+            return seen
+        return None
+    if (seen := unread()) is not None:
         # A fresh result this caller was not given yet: at once (a re-armed wait over it returns it again).
-        return finished(view, lane, until_file, marker, note, close_on_done, snapshot=snapshot, seen=seen)
+        return finished(view, lane, cast(Path, until_file), marker, note, close_on_done, snapshot=snapshot, seen=seen)
     error: Any  # the wait's detail (WaitAnswer), a string or an object by state
     if (prior and not view.assigned) or submission_confirmed(marker):
         resumed, error = None, None
@@ -263,7 +272,7 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
         marker.pop("idle_reported", None)
     reported = None
     if error in (None, "timeout"):
-        if until_file or spec:
+        if until_file or spec or view.assigned:  # the engine: a target with a record too (a bare pane, no file)
             state, error = file_wait(lane, until_file, marker, timeout)
             if ctx.REPORTED is not None:
                 # The outcome this wait reports once is saved with the event, once its coordinator has it.
@@ -276,7 +285,7 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
                 # A checkpoint is the outcome of a watched spec only.
                 tell(view, lane, "checkpoint", marker, texts=list(error.get("texts") or []), state=error.get("state"),
                      checkpoints={**cast(dict, spec), "log": error.get("log", 0), "lines": error.get("lines", 0)},
-                     reported=reported)
+                     reported=reported, kinds=error.get("kinds"))
                 return checkpoint_message(lane, until_file, error, note)
         else:
             state, error = wait_state(lane, None, timeout)
@@ -308,6 +317,8 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
                         f"({ctx.TOOL} read {lane}): {DIALOG_RULE}. Then re-arm with {rearm}.")
             tell(view, lane, "settled", marker, state=state, **told)
             return f"{mux_label()} lane {lane} settled: {state}.{note} {tool_words(READ_RESULT).format(lane=lane)}"
+    if error == "pane_gone" and (seen := unread()) is not None:  # it wrote its result, then exited (the pre-wait)
+        return finished(view, lane, cast(Path, until_file), marker, note, close_on_done, snapshot=snapshot, seen=seen)
     if error == "pane_gone":
         tell(view, lane, "gone", marker)
     elif error in ("timeout", "coordinator_gone"):
