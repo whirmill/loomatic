@@ -10,7 +10,8 @@ It checks, in this home ($HOME):
 - ~/.local/lib/mux/mux_rex (the mux component's Rex backends) and mux_job (mux-job's core, which the Rex backend
   imports) are installed and match tools/mux/lib; the other shared tools/mux/lib modules the Rex backends run with
   (mux_service, mux_lane, mux_dispatch, ...) are a warning when missing or different (check_provider_smoke.py
-  judges mux_herdr);
+  judges mux_herdr). Skipped where the home's install record lists no mux component (the access-only profile's
+  manual Rex: no lane or mux tool there, #239);
 - `rex skill status --json` reports Rex's skill and hook as current for Claude Code, Codex and Pi when
   detected: a warning only, since approving Codex's hook trust is the user's.
 
@@ -36,6 +37,7 @@ INIT_SOURCE = ROOT / "dotfiles/rex/.config/rex/init.lua"
 SHIM_SOURCE = ROOT / "tools/helpers/bin/rex"
 MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 INIT = ".config/rex/init.lua"
+INSTALL_RECORD = ".local/state/loomatic/installed.json"  # loomatic_paths.INSTALL_RECORD (this probe runs standalone)
 SHIM = ".local/bin/rex"
 MUX_LIB = ".local/lib/mux"
 # The tools/mux/lib entries this check fails on when missing or stale (the Rex backends, the mux-job core and the
@@ -208,7 +210,19 @@ def check_shared(home: Path, warnings: list[str]) -> int:
     return matched
 
 
+def mux_component_absent(home: Path) -> bool:
+    """Whether the home's install record exists and lists no mux component (an access-only home, whose Rex is a manual
+    step): its ~/.local/lib/mux checks do not apply. No readable record: they do, as before."""
+    try:
+        record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("format") == 1 and "mux" not in (record.get("components") or [])
+
+
 def check_mux_rex(home: Path, warnings: list[str]) -> str:
+    if mux_component_absent(home):
+        return f"skipped: the install record ({INSTALL_RECORD}) lists no mux component"
     count = 0
     for package in OWN:
         installed = home / MUX_LIB / package

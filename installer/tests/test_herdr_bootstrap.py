@@ -54,8 +54,9 @@ class HerdrBootstrapTests(unittest.TestCase):
                                     "prefix+shift+o": ("shell", f"{tool} offload"),
                                     "prefix+shift+c": ("popup", f"{tool} collect"),
                                     "prefix+shift+i": ("popup", f"{tool} gather")})
+        # One backend per machine (#239): herdr is the backend of a machine that chooses it, no default.
         for platform in ("darwin", "linux", "default"):
-            self.assertIn("herdr", MANIFEST["defaults"]["components"][platform])
+            self.assertNotIn("herdr", MANIFEST["defaults"]["components"][platform])
         for field in ("pane_borders", "pane_gaps", "pane_scrollbars", "hide_tab_bar_when_single_tab"):
             self.assertNotIn(field, config["ui"], "Keep native layout defaults")
         # The sidebar keeps Herdr's default rows; only Pi's entry adds its activity (herdr-status.ts).

@@ -44,6 +44,8 @@ INVARIANTS = (
     "A delegated root carries only the forge authority its assignment grants", "Close issues only after verified merge",
     # memory (principle 12)
     "Memory is prior context, never authority",
+    # Rex and Herdr peers in code, one backend per machine (principle 8, #239)
+    "Rex or Herdr, one per machine, owns terminals and notifications",
 )
 HARNESS = {
     "claude": ("denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",

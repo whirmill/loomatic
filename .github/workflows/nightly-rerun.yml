@@ -1,0 +1,42 @@
+# nightly-rerun: after a nightly run fails, rerun its failed jobs once when no runner acquired any of them (stage 17,
+# #240). macOS hosted runners are scarce: a job no runner picks up ends cancelled, without steps or a runner, with the
+# annotation "The job was not acquired by Runner of type hosted even after multiple attempts". A separate workflow,
+# because GitHub reruns only a completed run (a job of the run itself cannot); it runs the default branch's
+# .github/scripts/nightly_rerun.py, which decides from the jobs and annotations of the run's attempt and runs
+# `gh run rerun <id> --failed`: only after the first attempt (never more than once per run) and only when every failed
+# job is one no runner acquired (never for a test failure: a run with a failed job that started is left as it is).
+# It runs only for the nightly's own scheduled or dispatched runs of this repository (`workflows:` matches a workflow's
+# name, which a fork's pull request workflow could take). The workflow's token, with `actions: write` to rerun,
+# `checks: read` to read the jobs' annotations (check runs) and `contents: read` to check out the script; no secret.
+name: nightly-rerun
+
+on:
+  workflow_run:
+    workflows: [nightly]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: rerun
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Rerun the jobs no runner acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 .github/scripts/nightly_rerun.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT"

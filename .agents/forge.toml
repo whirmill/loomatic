@@ -137,7 +137,7 @@ paths = [
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-mux.yml"
-jobs = ["mux-lane / pytest", "mux-tools / pytest"]
+jobs = ["mux-lane-a / pytest", "mux-lane-b / pytest", "mux-tools / pytest"]
 paths = [
     ".github/workflows/_python-unit.yml",
     ".github/workflows/unit-mux.yml",

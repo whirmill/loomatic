@@ -2,8 +2,10 @@
 
 full selects the manifest's platform defaults and runs the package steps on explicit installs; a profile with a
 components list (access-only) syncs exactly those, runs no package step (no package list, dependency install, fetch
-or root command) and names its manual prerequisites. The install record keeps the profile, so later installs without
---profile reapply it."""
+or root command) and names its manual prerequisites. A profile may name its multiplexer backend (mux_backend: the
+owner's selection for its machines, not a built-in default; access-only: rex): an install it selects defaults for
+brings that backend's component when nothing else tells the machine one, and `sync.py verify` probes only that backend
+on its homes. The install record keeps the profile, so later installs without --profile reapply it."""
 from __future__ import annotations
 
 import os
@@ -18,7 +20,8 @@ PROFILES = "installer/profiles"
 DEFAULT_PROFILE = "full"
 RECORD_KEY = "profile"
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
-_KEYS = {"description", "components", "package_steps", "manual"}
+_KEYS = {"description", "components", "package_steps", "manual", "mux_backend"}
+MUX_BACKENDS = ("rex", "herdr")  # the backends a profile may name: overlay.MUX_BACKENDS, each a component's name
 _MANUAL_KEYS = {"name", "commands", "step"}
 
 
@@ -37,6 +40,7 @@ class Profile:
     components: tuple[str, ...] | None  # None: the manifest's platform defaults, any component selectable
     package_steps: bool                 # False: no package list, dependency install, fetch or root command
     manual: tuple[ManualStep, ...] = ()
+    mux_backend: str | None = None      # its machines' multiplexer backend (rex or herdr); None: the machine's choice
 
     @property
     def restricted(self) -> bool:
@@ -103,7 +107,14 @@ def parse_profile(name: str, data: dict[str, Any], manifest: dict[str, Any], whe
                 and all(isinstance(c, str) and c and "/" not in c for c in commands)):
             raise ValueError(f"{where}: [[manual]] {entry.get('name')!r}: name, step and command names (no path)")
         steps.append(ManualStep(entry["name"], tuple(commands), entry["step"]))
-    return Profile(name, description.strip(), components, package_steps, tuple(steps))
+    mux_backend = data.get("mux_backend")
+    if mux_backend is not None and (mux_backend not in MUX_BACKENDS or mux_backend not in manifest.get("components", {})):
+        raise ValueError(f"{where}: mux_backend must be one of {', '.join(MUX_BACKENDS)} (a manifest component)")
+    if mux_backend is not None and (other := [step.name for step in steps for backend in MUX_BACKENDS
+                                              if backend != mux_backend and backend in step.commands]):
+        raise ValueError(f"{where}: mux_backend is {mux_backend}, but [[manual]] {', '.join(other)} names the other "
+                         "backend (one backend per machine)")
+    return Profile(name, description.strip(), components, package_steps, tuple(steps), mux_backend)
 
 
 def missing_manual_steps(profile: Profile, home: Path) -> list[ManualStep]:

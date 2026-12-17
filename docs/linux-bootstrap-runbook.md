@@ -14,7 +14,8 @@ change made there.
    their `sudo pacman -S` named when missing; uv, yq, ast-grep and glab from `installer/mise.toml`, the Arch packages
    lagging their floors; yamllint from `installer/uv-tools.toml`) and Worktrunk (`wt`, from `installer/mise.toml`).
    The Herdr TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) come from
-   `installer/mise.toml` too, with the default `herdr` and `rex` components. The opt-in `nvim` component adds, from the package
+   `installer/mise.toml` too, with the `herdr` or `rex` component: the machine's one backend
+   ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). The opt-in `nvim` component adds, from the package
    lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
    Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), a C compiler (`base-devel`), `make`, archive
    tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks lazygit`, from the
@@ -23,7 +24,7 @@ change made there.
    is not antigen itself; it never fetches it. Node (24.24.0) comes from `installer/mise.toml` with the
    components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
    (F7), and an existing `~/.nvm` is left for you to remove.
-3. Syncs the default components as real files: `zsh`, `git`, `herdr`, `mux`, the AI harnesses
+3. Syncs the default components as real files: `zsh`, `git`, `mux`, the machine's backend (`herdr`, or `rex`), the AI harnesses
    (`codex`, `pi`, `claude`, `antigravity`) and their shared pieces (`orchestration`,
    `engram-memory`, `worktrunk`); `rex` syncs no file on Linux and runs
    `rex skill setup` once the `rex` binary is there; `nvim` and `ssh` are opt-in (kept where a home already
@@ -78,8 +79,9 @@ release, addressed by its commit, with its url and SHA-256 per platform there an
 `mise.lock`; an explicit install runs `mise install --locked` and links it from
 `~/.local/bin/rex` (the configuration-only sync installs nothing). macOS has no installer for it: there `~/.local/bin/rex` is the
 `rex` component's shim (a darwin-only sync root), so the two never write the same
-path. The `rex` component is a Linux default too: it syncs no file there, and
-after the binary is installed runs `rex skill setup` for Claude Code, Codex and
+path. The `rex` component is the backend component of a Linux machine that chooses Rex (`install --mux-backend rex`
+or `mux backend set rex`; [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)): it syncs no
+file there but its marker, and after the binary is installed runs `rex skill setup` for Claude Code, Codex and
 Pi, as on macOS ([Rex](rex.md)). The bootstrap never writes, enables or restarts the systemd units: set up the
 server once from the machine that runs Rex.app with `rex server install --label HOST ssh://USER@HOST`
 (no sudo; it writes `~/.config/systemd/user/rex.service` and `rex.socket`, whose

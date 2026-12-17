@@ -66,7 +66,7 @@ class RootOrchestrationTests(unittest.TestCase):
         self.assertEqual(sync_order(["pi", "claude", "herdr", "orchestration", "mux", "codex"])[0], "mux")
         self.assertEqual(sync_order(["pi", "claude"]), ["pi", "claude"])
         for platform, names in MANIFEST["defaults"]["components"].items():
-            for hooked in ("codex", "pi", "claude", "herdr", "orchestration"):
+            for hooked in ("codex", "pi", "claude", "orchestration"):  # herdr: a backend, no default (#239)
                 self.assertLess(names.index("mux"), names.index(hooked), (platform, hooked))
 
     def test_shared_sync_dry_run_writes_nothing(self) -> None:
