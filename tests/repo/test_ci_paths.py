@@ -10,7 +10,11 @@ Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one
 use, failing on any other form; no YAML dependency), that closure and the unit's [[expected_jobs]] entry of
 .agents/forge.toml (forge-task finish's expected-jobs check) must be equal, and every unit workflow has an entry. The
 workflows also run every test of their unit, pr-gate always runs, a change to a doc no unit reads runs no unit, and
-no pull request workflow names macOS (nightly.yml runs every unit on Ubuntu and macOS, each job on both).
+no pull request workflow names macOS. unit-mux's lane shards (lane-a, lane-b; stage 17, #240) list every
+tools/mux/tests/lane/test_*.py exactly once, the same in nightly.yml. nightly.yml runs every unit on Ubuntu (one job per
+unit, each mux shard its own) and on macOS (the mux shards and verify as their own jobs, the small Python units in one
+job, one pytest invocation per unit, and the Node packages in one job, each timeout the sum of its parts'); ruff on
+Ubuntu only.
 """
 from __future__ import annotations
 
@@ -75,7 +79,7 @@ def units() -> dict[str, Unit]:
         found[short] = Unit(short, "python", relative, (relative,),
                             [*workspace_dev_deps(project, names), *loomatic["uses"]], list(loomatic.get("reads", [])))
     root = toml(ROOT / "pyproject.toml")
-    # Missing, the declaration fails test_the_twelve_units_and_sixteen_workflow_files rather than the collection.
+    # Missing, the declaration fails test_the_twelve_units_and_seventeen_workflow_files rather than the collection.
     dotfiles = root["tool"].get("loomatic", {}).get("dotfiles", {})
     tests = dotfiles.get("tests", "tests/dotfiles")
     found["dotfiles"] = Unit("dotfiles", "python", tests, (tests,),
@@ -207,12 +211,16 @@ class Job:
 
 def jobs(text: str, name: str) -> list[Job]:
     """The jobs of a workflow: `  <id>:` with its `    name:`, `    uses:`, `    if:`, `    runs-on:`, the
-    `        os:` of its matrix and `    with:` / `      <input>: <value>`."""
+    `        os:` of its matrix and `    with:` / `      <input>: <value>`, a value on its line or a block scalar
+    (`>-` folded: its lines joined by spaces, as GitHub does; `|` literal: by newlines) on the more indented lines."""
     lines = text.splitlines()
     assert "jobs:" in lines, f"{name}: no jobs"
     found: list[Job] = []
     within = False
-    for line in lines[lines.index("jobs:") + 1:]:
+    rest = iter(lines[lines.index("jobs:") + 1:])
+    pending: str | None = None
+    while (line := pending if pending is not None else next(rest, None)) is not None:
+        pending = None
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if match := re.match(r"^  ([\w-]+):$", line):
@@ -227,7 +235,13 @@ def jobs(text: str, name: str) -> list[Job]:
         elif line == "    with:":
             within = True
         elif within and (match := re.match(r"^      ([\w-]+): (.+)$", line)):
-            found[-1].inputs[match.group(1)] = match.group(2).strip().strip('"')
+            value = match.group(2).strip()
+            if value in (">-", "|"):
+                block: list[str] = []
+                while (pending := next(rest, None)) is not None and (pending.startswith("        ") or not pending.strip()):
+                    block.append(pending.strip())
+                value = (" " if value == ">-" else "\n").join(item for item in block if item)
+            found[-1].inputs[match.group(1)] = value.strip('"')
         elif not line.startswith("     "):
             within = False
     return found
@@ -258,14 +272,14 @@ def matches(path: str, patterns: list[str]) -> bool:
 UNITS = units()
 
 
-def test_the_twelve_units_and_sixteen_workflow_files() -> None:
+def test_the_twelve_units_and_seventeen_workflow_files() -> None:
     assert toml(ROOT / "pyproject.toml")["tool"].get("loomatic", {}).get("dotfiles", {}).get("tests") == "tests/dotfiles"
     assert sorted(UNITS) == ["discord", "dotfiles", "engram", "forge", "gpu", "helpers", "installer", "mux",
                              "pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"]
     files = sorted(path.name for path in WORKFLOWS.iterdir())
-    assert files == sorted([PYTHON_UNIT, NODE_UNIT, "pr-gate.yml", "nightly.yml",
+    assert files == sorted([PYTHON_UNIT, NODE_UNIT, "pr-gate.yml", "nightly.yml", "nightly-rerun.yml",
                             *(f"unit-{name}.yml" for name in UNITS)])
-    assert len(files) == 16
+    assert len(files) == 17
 
 
 @pytest.mark.parametrize("name", sorted(UNITS))
@@ -331,30 +345,123 @@ def test_pr_gate_always_runs_on_ready_pull_requests_into_main() -> None:
         assert step in text, step
 
 
-def test_nightly_runs_every_unit_on_ubuntu_and_macos() -> None:
+LANE_SHARDS = ("mux-lane-a", "mux-lane-b")
+
+
+def lane_shards(file: str) -> dict[str, list[str]]:
+    """The mux lane shards of a workflow: each job's id and its explicit pytest paths, one line (a folded >- value: one
+    pytest invocation per shard; a literal block would run one per line)."""
+    found = jobs((WORKFLOWS / file).read_text(encoding="utf-8"), file)
+    shards = {job.id: job.inputs.get("pytest-paths", "") for job in found if job.id.startswith("mux-lane")}
+    assert [shard for shard, paths in shards.items() if "\n" in paths.strip()] == [], f"{file}: a shard's paths span lines"
+    return {shard: paths.split() for shard, paths in shards.items()}
+
+
+def test_every_lane_test_file_is_in_exactly_one_mux_lane_shard() -> None:
+    # The shards are explicit file lists (stage 17, #240): a new tools/mux/tests/lane/test_*.py must be added to one, a
+    # file listed twice or a stale name fails, and nightly.yml runs the same split.
+    lane = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "tools/mux/tests/lane").rglob("test_*.py"))
+    assert lane
+    shards = lane_shards("unit-mux.yml")
+    assert sorted(shards) == list(LANE_SHARDS), "unit-mux.yml: the lane runs as two shards, mux-lane-a and mux-lane-b"
+    listed = [path for paths in shards.values() for path in paths]
+    assert all(path.endswith(".py") and (ROOT / path).is_file() for path in listed), "a shard lists its test files"
+    assert sorted(set(listed) - set(lane)) == [], "a shard lists a file that is no lane test"
+    assert sorted(set(lane) - set(listed)) == [], "add these lane test files to one shard of unit-mux.yml"
+    assert sorted(path for path in set(listed) if listed.count(path) > 1) == [], "a lane test file in two shards"
+    assert all(shards.values()), "an empty shard"
+    assert lane_shards("nightly.yml") == shards, "nightly.yml's mux-lane shards differ from unit-mux.yml's"
+
+
+def job_oses(job: Job) -> list[str]:
+    """The runners a job runs on: its matrix's or its one `os` input or `runs-on`."""
+    if job.matrix_os:
+        assert job.inputs.get("os") == "${{ matrix.os }}" or job.runs_on == "${{ matrix.os }}", job.id
+        return [item.strip() for item in job.matrix_os.strip("[]").split(",")]
+    return [job.inputs.get("os") or job.runs_on]
+
+
+def reusable_timeout(file: str) -> int:
+    match = re.search(r"^      timeout-minutes:\n(?:        .+\n)*?        default: (\d+)$",
+                      (WORKFLOWS / file).read_text(encoding="utf-8"), re.MULTILINE)
+    assert match, f"{file}: no timeout-minutes input with a default"
+    return int(match.group(1))
+
+
+def node_checks(job: Job) -> dict[str, set[str]]:
+    """A Node job's packages, each with the checks it runs: its line's words and the job-wide flags."""
+    wide = {flag for flag in ("node-tests", "python-tests") if job.inputs.get(flag) == "true"}
+    found: dict[str, set[str]] = {}
+    for line in job.inputs["package"].splitlines():
+        package, *words = line.split()
+        assert set(words) <= {"node-tests", "python-tests"}, (job.id, line)
+        found[package] = wide | set(words)
+    return found
+
+
+def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs() -> None:
     text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
     assert "pull_request" not in text
     called = jobs(text, "nightly.yml")
+    on: dict[str, list[Job]] = {"ubuntu-latest": [], "macos-latest": []}
     for job in called:
-        assert job.matrix_os == "[ubuntu-latest, macos-latest]", f"{job.id}: nightly runs it on Ubuntu and macOS"
         assert job.uses or job.runs_on == "${{ matrix.os }}", job.id
-    python = {path for job in called for path in job.inputs.get("pytest-paths", "").split()}
-    node = {job.inputs["package"] for job in called if "package" in job.inputs}
-    for unit in UNITS.values():
-        if unit.kind == "python":
-            for root in unit.tests:
-                assert any((ROOT / root).is_relative_to(ROOT / path) or (ROOT / path).is_relative_to(ROOT / root)
-                           for path in python), unit.name
-        else:
-            assert unit.directory in node, unit.name
-    assert {"tests/repo", "tests/testkit", "tests/pi-testkit"} <= python and "tests/pi-testkit" in node
-    for job in called:
-        assert job.uses and job.inputs.get("os") == "${{ matrix.os }}" or job.id in {"verify", "ruff"}, job.id
-        if job.inputs.get("package"):  # a Node test that runs python3 gets the pinned one, not macOS's 3.9
-            assert spawns_python(job.inputs["package"]) <= (job.inputs.get("python") == "true"), job.id
+        for runner in job_oses(job):
+            on[runner].append(job)
+    # macOS runners are scarce (stage 17, #240): the mux shards and verify as their own jobs, the rest in two; no ruff.
+    assert sorted(job.id for job in on["macos-latest"]) == sorted([*LANE_SHARDS, "mux-tools", "verify",
+                                                                   "python-units-macos", "node-units-macos"])
+    assert [job.id for job in called if job.id == "ruff"] == ["ruff"] and job_oses(
+        next(job for job in called if job.id == "ruff")) == ["ubuntu-latest"]
+    roots = {name: unit.tests for name, unit in UNITS.items() if unit.kind == "python"}
+
+    def units_of(paths: list[str]) -> set[str]:
+        return {name for name, tests in roots.items() for root in tests for path in paths
+                if (ROOT / root).is_relative_to(ROOT / path) or (ROOT / path).is_relative_to(ROOT / root)}
+
+    for runner, runs in on.items():
+        invocations = [line.split() for job in runs for line in job.inputs.get("pytest-paths", "").splitlines()]
+        # Each invocation is one unit's (its own configuration) or the repository suites' (the root's).
+        assert all(len(units_of(paths)) <= 1 for paths in invocations), runner
+        for name in roots:
+            assert any(units_of(paths) == {name} for paths in invocations), (runner, name)
+        assert ["tests/repo", "tests/testkit", "tests/pi-testkit"] in invocations, runner
+        packages = {package for job in runs if "package" in job.inputs for package in node_checks(job)}
+        assert {unit.directory for unit in UNITS.values() if unit.kind == "node"} | {"tests/pi-testkit"} <= packages
+        for job in runs:
+            if job.inputs.get("package"):  # a Node test that runs python3 gets the pinned one, not macOS's 3.9
+                assert any(spawns_python(package) for package in node_checks(job)) <= (
+                    job.inputs.get("python") == "true"), job.id
     assert spawns_python("tests/pi-testkit")
-    assert "installer/sync.py verify" in text
-    assert "uv run --locked ruff check" in text, "nightly lints as ci.yml's full-gate did"
+    # Ubuntu: one job per unit, as the pull request workflows run them (each mux shard its own).
+    for job in on["ubuntu-latest"]:
+        if "pytest-paths" in job.inputs:
+            assert "\n" not in job.inputs["pytest-paths"] and len(units_of(job.inputs["pytest-paths"].split())) <= 1
+        if "package" in job.inputs:
+            assert len(node_checks(job)) == 1, job.id
+    # macOS: the same checks per package as its Ubuntu job, and the job's timeout the sum of its parts'.
+    ubuntu_checks = {package: checks for job in on["ubuntu-latest"] if "package" in job.inputs
+                     for package, checks in node_checks(job).items()}
+    [python_group] = [job for job in on["macos-latest"] if job.id == "python-units-macos"]
+    [node_group] = [job for job in on["macos-latest"] if job.id == "node-units-macos"]
+    assert node_checks(node_group) == ubuntu_checks
+    assert any(job.inputs.get("python") == "true" for job in on["ubuntu-latest"] if "package" in job.inputs) <= (
+        node_group.inputs.get("python") == "true")
+    lines = python_group.inputs["pytest-paths"].splitlines()
+    assert int(python_group.inputs["timeout-minutes"]) == len(lines) * reusable_timeout(PYTHON_UNIT)
+    assert int(node_group.inputs["timeout-minutes"]) == len(node_checks(node_group)) * reusable_timeout(NODE_UNIT)
+    assert python_group.inputs.get("zsh") == "true"
+    steps = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))  # not the comments
+    assert "python3 installer/sync.py verify" in steps
+    assert "uv run --locked ruff check" in steps, "nightly lints as ci.yml's full-gate did"
+
+
+def test_the_jobs_reader_reads_block_scalar_inputs() -> None:
+    text = ("jobs:\n  a:\n    uses: x\n    with:\n      paths: >-\n        one\n        two\n      list: |\n"
+            "        p q\n\n        r\n      flag: true\n  b:\n    uses: y\n")
+    first, second = jobs(text, "x.yml")
+    assert first.inputs == {"paths": "one two", "list": "p q\nr", "flag": "true"}
+    assert (second.id, second.uses) == ("b", "y")
 
 
 SPAWNS_PYTHON = re.compile(r"""\b(?:execFileSync|execFile|spawnSync|spawn)\(\s*["']python3["']""")

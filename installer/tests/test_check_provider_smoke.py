@@ -284,6 +284,22 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertNotIn("mux_rex", result.stderr)
         self.assertIn("passed with 1 warning", result.stdout)
 
+    def test_a_home_whose_install_record_has_no_mux_component_skips_the_installed_helpers(self) -> None:
+        # One backend per machine (#239): a profile without lanes or mux tools has no ~/.local/lib/mux to check.
+        self.status(running=False)
+        shutil.rmtree(self.home / ".local/lib/mux")
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"format": 1, "profile": "access-only", "components": ["bash-login", "zsh"]}))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("installed helpers skipped: the install record", result.stdout)
+        # With the mux component recorded, the missing helpers fail as before.
+        record.write_text(json.dumps({"format": 1, "components": ["herdr", "mux"]}))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is missing: install the mux and herdr components", result.stderr)
+
     def test_a_plugin_not_linked_is_reported_beside_a_linked_one(self) -> None:
         # The former-id check (dotfiles.*) left in stage 8c (#171): docs/cleanup.md names the unlink command.
         self.answer("plugin_list_json", {"result": {"plugins": [{"plugin_id": "loomatic.laneguard"}]}})

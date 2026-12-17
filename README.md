@@ -49,9 +49,10 @@ and where each rule is enforced are in [principles](docs/principles.md).
 - **Your accounts, no surprises:** no paid usage, highest effort levels
   (`xhigh`/`max`) or model/provider fallback without your decision; the one
   fallback is a subscription route you declare for a role, always reported.
-- **Rex and Herdr are peers** (a goal, not yet complete): orchestration is to
+- **Rex and Herdr are peers in code** (a goal, not yet complete): orchestration is to
   work the same on both multiplexers, and neither is a built-in default: each
-  machine chooses with `mux backend set rex|herdr`
+  machine chooses one with `install --mux-backend rex|herdr` or `mux backend set rex|herdr`
+  and installs only that one, the other opt-in
   ([details](docs/principles.md#8-rex-and-herdr-are-peers)).
 - **Your data stays yours:** secrets, logins and per-machine settings live in
   local files, never in the repository; a private overlay can version the

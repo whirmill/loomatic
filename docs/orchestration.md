@@ -143,7 +143,11 @@ gate runs once, where it can:
   install command for each machine it synced, which the owner runs there. A machine whose install record names
   the access-only profile is skipped by name (`[post_merge.skip]`; [Profiles](bootstrap.md#profiles)).
 - `nightly` runs every unit on macOS and Ubuntu nightly and on demand
-  (`workflow_dispatch`).
+  (`workflow_dispatch`): Ubuntu one job per unit; macOS the three mux shards
+  and verify as their own jobs, the small Python units in one job and the Node
+  packages in one job; ruff on Ubuntu only. `nightly-rerun` reruns a failed
+  nightly's failed jobs once when no runner acquired them, never after a test
+  failure ([validation](bootstrap.md#validation)).
 - After each promotion merges, the runtime probes run on `main`: `python3
   installer/sync.py verify --changed`. A failure there stops the next promotion
   until it is fixed.

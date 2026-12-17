@@ -1,5 +1,6 @@
 # One Node unit's checks (stage 7f, #174): a Pi package (pi-packages/<name>) or the Node test kit (tests/pi-testkit),
-# called by the unit-<name>.yml pull request workflows (Ubuntu) and by nightly.yml (Ubuntu and macOS). `npm ci` installs
+# called by the unit-<name>.yml pull request workflows (Ubuntu) and by nightly.yml (Ubuntu and macOS; on macOS every
+# package in one job, one `package` line each, with its own `node-tests`/`python-tests` words). `npm ci` installs
 # the root lock (package-lock.json, the npm workspace of package.json); a Pi package's manifest check packs it without
 # writing it; `node --test` runs its hermetic test_*.mjs (no installed Pi SDK) when `node-tests` is on, so no workflow
 # runs an empty `node --test`; `python-tests` runs a package's Python-driven tests (pi-gpu). No secret, login or model
@@ -10,16 +11,24 @@ on:
   workflow_call:
     inputs:
       package:
-        description: "The package directory (pi-packages/<name>, tests/pi-testkit)"
+        description: >-
+          The package directory (pi-packages/<name>, tests/pi-testkit); several packages: one line each, the directory
+          followed by the words node-tests and python-tests that apply to it alone; every package's checks run, and
+          the job fails if any did
         required: true
         type: string
+      timeout-minutes:
+        description: "The job's timeout: 30 per package (a job of several packages, their sum)"
+        required: false
+        type: number
+        default: 30
       os:
         description: "The runner (pull request workflows: ubuntu-latest only)"
         required: false
         type: string
         default: ubuntu-latest
       node-tests:
-        description: "Run the package's test_*.mjs with node --test"
+        description: "Run every package's test_*.mjs with node --test"
         required: false
         type: boolean
         default: false
@@ -29,7 +38,7 @@ on:
         type: boolean
         default: false
       python-tests:
-        description: "Run the package's Python-driven tests (its test_*.py) with pytest, the locked dev group"
+        description: "Run every package's Python-driven tests (its test_*.py) with pytest, the locked dev group"
         required: false
         type: boolean
         default: false
@@ -41,7 +50,7 @@ jobs:
   node:
     name: node
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,18 +64,18 @@ jobs:
 
       # uv's managed CPython at the repository's pin (.python-version), as on the workstations.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: ${{ inputs.python || inputs.python-tests }}
+        if: ${{ inputs.python || inputs.python-tests || contains(inputs.package, 'python-tests') }}
         with:
           version: "0.13.9" # installer/manifest.toml [dependencies.uv]
           enable-cache: false
       - name: Install the pinned Python (.python-version) as python3
-        if: ${{ inputs.python || inputs.python-tests }}
+        if: ${{ inputs.python || inputs.python-tests || contains(inputs.package, 'python-tests') }}
         run: |
           uv python install --default
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install tools (macOS)
-        if: ${{ runner.os == 'macOS' && inputs.python-tests }}
+        if: ${{ runner.os == 'macOS' && (inputs.python-tests || contains(inputs.package, 'python-tests')) }}
         # The kits' job shell targets bash 4+ and coreutils' timeout, as a workstation with Homebrew has them.
         run: |
           brew install bash coreutils
@@ -80,31 +89,76 @@ jobs:
           if command -v python3 >/dev/null; then python3 --version; fi
 
       - name: Install the workspace (npm ci)
+        id: workspace
         run: npm ci --no-audit --no-fund
+
+      # Each package's checks below run even when another package's failed (the step fails at the end); portable to
+      # macOS's /bin/bash 3.2 (no mapfile); the package and test paths hold no whitespace.
 
       # A Pi package's manifest: npm reads and packs it (its files) without writing the tarball.
       - name: Manifest
-        if: ${{ startsWith(inputs.package, 'pi-packages/') }}
+        if: ${{ contains(inputs.package, 'pi-packages/') }}
         env:
-          PACKAGE: ${{ inputs.package }}
-        run: npm pack --dry-run --workspace "$PACKAGE"
-
-      - name: Node tests
-        if: ${{ inputs.node-tests }}
-        env:
-          PACKAGE: ${{ inputs.package }}
-        # Portable to macOS's /bin/bash 3.2 (no mapfile); the test paths hold no whitespace.
+          PACKAGES: ${{ inputs.package }}
         run: |
-          find "$PACKAGE" -name 'test_*.mjs' -not -path '*/node_modules/*' | sort > "$RUNNER_TEMP/node-tests"
-          if [ ! -s "$RUNNER_TEMP/node-tests" ]; then echo "no test_*.mjs under $PACKAGE" >&2; exit 1; fi
-          tr '\n' '\0' < "$RUNNER_TEMP/node-tests" | xargs -0 node --test
+          status=0
+          while read -r package _; do
+            case "$package" in
+              pi-packages/*) npm pack --dry-run --workspace "$package" || status=1 ;;
+            esac
+          done <<< "$PACKAGES"
+          exit "$status"
+
+      # Every package the node-tests input or its own line's word names must have test_*.mjs: no empty node --test.
+      - name: Node tests
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' && (inputs.node-tests || contains(inputs.package, 'node-tests')) }}
+        env:
+          PACKAGES: ${{ inputs.package }}
+          NODE_TESTS: ${{ inputs.node-tests }}
+        run: |
+          status=0
+          while read -r package words; do
+            [ -n "$package" ] || continue
+            case " $words " in *" node-tests "*) ;; *) [ "$NODE_TESTS" = true ] || continue ;; esac
+            find "$package" -name 'test_*.mjs' -not -path '*/node_modules/*' | sort > "$RUNNER_TEMP/node-tests"
+            if [ ! -s "$RUNNER_TEMP/node-tests" ]; then
+              echo "::error title=node tests::no test_*.mjs under $package"
+              status=1
+              continue
+            fi
+            echo "::group::node --test $package"
+            rc=0
+            tr '\n' '\0' < "$RUNNER_TEMP/node-tests" | xargs -0 node --test || rc=$?
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              status=1
+              echo "::error title=node tests failed (exit $rc)::$package"
+            fi
+          done <<< "$PACKAGES"
+          exit "$status"
 
       - name: Install the dev group
-        if: ${{ inputs.python-tests }}
+        id: devgroup
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' && (inputs.python-tests || contains(inputs.package, 'python-tests')) }}
         run: uv sync --locked
 
       - name: Python tests
-        if: ${{ inputs.python-tests }}
+        if: ${{ !cancelled() && steps.devgroup.outcome == 'success' }}
         env:
-          PACKAGE: ${{ inputs.package }}
-        run: uv run --locked pytest "$PACKAGE" -n auto -ra
+          PACKAGES: ${{ inputs.package }}
+          PYTHON_TESTS: ${{ inputs.python-tests }}
+        run: |
+          status=0
+          while read -r package words; do
+            [ -n "$package" ] || continue
+            case " $words " in *" python-tests "*) ;; *) [ "$PYTHON_TESTS" = true ] || continue ;; esac
+            echo "::group::pytest $package"
+            rc=0
+            uv run --locked pytest "$package" -n auto -ra || rc=$?
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              status=1
+              echo "::error title=python tests failed (exit $rc)::$package"
+            fi
+          done <<< "$PACKAGES"
+          exit "$status"

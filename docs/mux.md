@@ -24,7 +24,7 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
 
 ## Parity between Rex and Herdr
 
-**Rex and Herdr are peers.** The rule:
+**Rex and Herdr are peers in code, not in installs.** The rule:
 
 - **Core orchestration moves in lockstep.** `lane` (start, send, wait, watch, read, result, checkpoints,
   close, prune, remote machines), `mux-job`, `mux-service`, `mux-layout`, `lane-heavy` and
@@ -44,6 +44,12 @@ them have landed. A tool with no Herdr backend would exit 69 on the Herdr backen
   change runs, Herdr's laneguard plugin) needs `pane-state-hook`: on Rex it exits 69 naming the gap.
 - **No backend is preferred.** Rex-first or Herdr-first wording, ordering or defaults are bugs. There is no
   built-in default backend (see [Backend choice](#backend-choice)).
+- **One backend per machine** (owner decision of 2026-12-16, #239). Each machine installs and runs only the backend it
+  chose; the other is an opt-in component, kept where a machine already has it (the development machines keep Herdr
+  installed and stopped beside Rex for live smokes). The install's default selection brings the chosen backend's
+  component and none when nothing chose one ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine));
+  `installer/sync.py verify` probes only the backends a machine has. A profile may name its backend as the owner's
+  selection (`access-only`: Rex only).
 
 Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
 to fix, not capabilities.
@@ -130,7 +136,7 @@ Not gaps; listed so nobody "fixes" them:
   Pi report a resume record and Codex and agy are captured by `lane_session.py` hooks.
 - **App install:** both apps come from their vendors' Homebrew casks with `--adopt` (an app installed by hand
   is adopted, not reinstalled) and update themselves; the bootstrap never upgrades either. Rex.app
-  (`rex-app`) comes with the default `rex` component on macOS ([rex.md](rex.md#install)); the Herdr desktop
+  (`rex-app`) comes with the `rex` component (a machine's backend) on macOS ([rex.md](rex.md#install)); the Herdr desktop
   app (`herdr-app`) with the optional `herdr-app` component, never the lanes' TUI (herdr-core on Linux is a manual
   step: [herdr.md](herdr.md#herdr-app-and-herdr-core)).
 - **Agent skill and hooks:** both run from the bootstrap: `rex skill setup` from the `rex` component, and
@@ -167,12 +173,13 @@ The first match wins:
 4. `backend = "rex"` or `"herdr"` in `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml`: this machine's choice.
    The file is machine-local; set it with `mux backend set rex|herdr` (an atomic write that keeps the file's
    other keys and comments), `bootstrap.py install --mux-backend rex|herdr` (or the interactive selector's `m`
-   while none is set), or the [overlay](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own)
+   while nothing tells the machine one), or the [overlay](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own)
    (`~/.config/mux/config.toml` is an allowed target, checked for a valid `backend`). The bootstrap writes it
-   only when asked. On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.
+   only when asked, and its default selection installs that backend's component only
+   ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.
 
 Nothing else: there is no built-in default backend, and
-both backends stay installed. With no choice (outside a session, no `MUX_BACKEND`, no config):
+a machine installs only the backend it chose (the other is opt-in). With no choice (outside a session, no `MUX_BACKEND`, no config):
 
 - `mux backend` prints `none (...)` and exits 0 (`--json`: `"backend": null`).
 - Commands that create something exit 2 with the fix (`mux backend set rex|herdr`, or `MUX_BACKEND`) and run

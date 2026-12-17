@@ -314,7 +314,7 @@ herdr-core (`hc`) is a separate program from the `herdr` TUI this page is about:
 desktop and mobile apps, with its own terminals and server. It does not see Rex or Herdr TUI lanes, panes or
 sessions, and nothing in the `herdr`, `mux` or orchestration components talks to it. The optional `herdr-app`
 component installs the desktop app on macOS, apart from the `herdr` component (the TUI, pinned in
-`installer/mise.toml` and in the defaults), which it leaves unchanged:
+`installer/mise.toml`, the backend component of a machine that chooses Herdr), which it leaves unchanged:
 
 | Platform | What `herdr-app` installs | Updates |
 |---|---|---|
@@ -329,7 +329,7 @@ python3 installer/sync.py install --yes --components herdr-app --dependencies no
 
 An explicit install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with
 `--skip-dependency-install`), so the post-merge configuration-only sync keeps the component where it is installed.
-Rex.app comes from its `rex-app` cask with `--adopt` too, but with the default `rex` component
+Rex.app comes from its `rex-app` cask with `--adopt` too, but with the `rex` component (a machine's backend)
 ([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
 Hermetic tests: `installer/tests/test_package_lists.py`.
 

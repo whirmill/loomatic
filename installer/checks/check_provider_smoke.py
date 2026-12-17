@@ -22,7 +22,8 @@ Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr conf
 ~/.local/lib/mux/mux_herdr (the Herdr provider and mux-job's entry), mux_job (mux-job's core) and the Herdr library
 (herdr_shared.py and herdr_events.py, beside them) and the provider interface (mux_provider.py) are installed and
 match the repository; the other shared tools/mux/lib modules (mux_service, mux_lane, mux_dispatch, ...) are a warning
-when missing or different (check_rex_runtime.py judges mux_rex).
+when missing or different (check_rex_runtime.py judges mux_rex). Those installed-helper checks are skipped where the
+home's install record lists no mux component (a profile without lanes or mux tools, #239).
 
 --provider rex. The Rex provider's read-only primitives against the server `rex whoami` reaches (never autostarted):
 list_hosts, and in a Rex terminal own_workspace, list_panes, describe and capture of its own block; with no server reachable
@@ -185,8 +186,24 @@ def differing(installed: dict[str, bytes], source: dict[str, bytes], name: str) 
     return sorted(item or name for item in installed.keys() | source.keys() if installed.get(item) != source.get(item))
 
 
+INSTALL_RECORD = ".local/state/loomatic/installed.json"  # loomatic_paths.INSTALL_RECORD (this probe runs standalone)
+
+
+def mux_component_absent(home: Path) -> bool:
+    """Whether the home's install record exists and lists no mux component (a profile without lanes or mux tools, such
+    as access-only, #239): the installed-helper checks do not apply. No readable record: they do, as before."""
+    try:
+        record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("format") == 1 and "mux" not in (record.get("components") or [])
+
+
 def check_installed(home: Path, warnings: list[str]) -> str:
-    """The Herdr helpers' installed copies: the own ones must match (else fail), the shared ones should (warning)."""
+    """The Herdr helpers' installed copies: the own ones must match (else fail), the shared ones should (warning);
+    skipped where the install record lists no mux component."""
+    if mux_component_absent(home):
+        return f"installed helpers skipped: the install record ({INSTALL_RECORD}) lists no mux component"
     for target, source in OWN.items():
         installed, expected = files(home / target), files(ROOT / source) or {}
         if installed is None:
