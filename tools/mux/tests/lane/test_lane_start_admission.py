@@ -28,6 +28,7 @@ sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  # noqa: E402
 from fake_provider import FakeProvider  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
@@ -189,16 +190,14 @@ def wait_for_file(path: Path, timeout_s: float = 10.0) -> bool:
     return path.exists()
 
 
-def run_lane_with_lock_wait(env: dict[str, str], lock_wait_s: float, *args: str, probe_s: float | None = None,
+def run_lane_with_lock_wait(env: dict[str, str], lock_wait_s: float, *args: str,
                             timeout: float = 30.0) -> subprocess.CompletedProcess[str]:
-    """Run the real `lane` launcher with a shortened `mux_lane.admission.LOCK_WAIT_S` for lock-starvation tests (and
-    `probe_s`: a shortened PROBE_S, the bound of one count's multiplexer calls)."""
+    """Run the real `lane` launcher with a shortened `mux_lane.admission.LOCK_WAIT_S` for lock-starvation tests."""
     code = (
         "import sys; from pathlib import Path; "
         f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); "
         "import mux_lane.admission as _adm; "
         f"_adm.LOCK_WAIT_S = {lock_wait_s!r}; "
-        + (f"_adm.PROBE_S = {probe_s!r}; " if probe_s is not None else "") +
         "from mux_dispatch.core import main; "
         f"sys.exit(main('lane', sys.argv[1:], Path({str(ROOT / 'tools/mux/bin')!r})))"
     )
@@ -629,9 +628,10 @@ class HerdrAdmissionTests(LifecycleTestCase):
         names = ["herdr-sess-1", "herdr-sess-2"]
 
         def launch(name: str) -> subprocess.CompletedProcess[str]:
-            env = {**common, "FAKE_BARRIER_DIR": str(barrier), "FAKE_BARRIER_N": str(len(names))}
+            env = {**common, "FAKE_BARRIER_DIR": str(barrier), "FAKE_BARRIER_N": str(len(names)),
+                   **constants({"mux_lane.admission.PROBE_S": 2.5}, common)}
             return run_lane_with_lock_wait(env, 6.0, "start", name, "--kind", "claude", "--cwd", str(self.cwd),
-                                           "--share-cwd", probe_s=2.5)
+                                           "--share-cwd")
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
             results = dict(zip(names, pool.map(launch, names)))

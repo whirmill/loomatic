@@ -33,13 +33,16 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import mux_shared
+
 from .api import live_lanes
 from .backend import LocalPanes, named, pane_ids, record_backend
 from .errors import LaneError
 from .state import lane_records, read_json, state_dir
 
 LOCK_WAIT_S = 120.0  # holders list each multiplexer once (bounded by PROBE_S) and write one small file
-PROBE_S = 20.0  # every multiplexer call of one count together, well below LOCK_WAIT_S
+# every multiplexer call of one count together, well below LOCK_WAIT_S (a module constant: no setting)
+PROBE_S = mux_shared.constant("mux_lane.admission.PROBE_S", 20.0)
 
 
 def flights_dir() -> Path:
