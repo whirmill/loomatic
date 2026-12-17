@@ -58,6 +58,60 @@ for release in delta/0.23.0 glow/3.1.0 gh-dash/4.27.0 yazi/26.9.1 elixir-ls/v0.3
 done
 ```
 
+### Antigen (zsh component)
+
+antidote replaced antigen as the zsh plugin manager (#256, [antidote](bootstrap.md#antidote)): the managed `~/.zshrc`
+no longer reads anything of antigen's. Once antidote loads your plugins (install it first), remove antigen's directory:
+`antigen.zsh`, its bundle clones, its cache `init.zsh` with `init.zsh.zwc`, its `.zcompdump`, `debug.log` and
+`revert-info`. A file of yours kept there goes with it, so look first.
+
+```sh
+rm -r -- "$HOME/.antigen"
+brew uninstall antigen   # only if you installed it from Homebrew (an older ~/.zshrc read its copy)
+```
+
+Earlier syncs moved stale antigen caches into the run backups (`.antigen/init.zsh` beneath a backup directory); the
+backup rotation removes them with their run.
+
+### antidote checkout (zsh component, full profile)
+
+On the full profile antidote comes from mise since #262 ([antidote](bootstrap.md#antidote)): an explicit install links
+`~/.local/share/antidote` to mise's install, and `~/.zshrc` sources it ahead of a `~/.antidote` checkout made by hand
+for #256, which it keeps only as a fallback. Once the link exists and its last check named nothing
+(`ls -l ~/.local/share/antidote` shows it pointing into mise's installs), remove the checkout. Keep it on an access-only
+home, where it is the one source.
+
+```sh
+[ -r "$HOME/.local/share/antidote/antidote.zsh" ] && rm -rf -- "$HOME/.antidote"
+```
+
+### Runtime managers the runtime policy replaced (tfswitch component, zsh component)
+
+The opt-in `tfswitch` component is gone and the managed `~/.zshrc` no longer loads SDKMAN (#255, docs/bootstrap.md,
+"Runtime policy" and "Retired: tfswitch"): Terraform and Java come from mise, per project. Move a runtime's projects to
+mise first (`mise.toml` or `mise.local.toml`, then `mise install`), and keep a renamed copy (`mv ~/.sdkman
+~/.sdkman.bak`) until they work. The tfswitch marker, its mise install and its `~/.local/bin` link, removed only while
+it points into that install (a `tfswitch` of the same name elsewhere, Homebrew's or yours, stays):
+
+```sh
+rm -f -- "$HOME/.local/state/loomatic/tfswitch.installed"
+link="$HOME/.local/bin/tfswitch"
+case $(readlink -- "$link") in */mise/installs/github-warrensbox-terraform-switcher/*) rm -- "$link";; esac
+mise uninstall github:warrensbox/terraform-switcher@1.21.0
+```
+
+What tfswitch and SDKMAN wrote themselves, never Loomatic's (check that a link is tfswitch's before removing it):
+
+```sh
+ls -l /usr/local/bin/terraform "$HOME/bin/terraform"   # tfswitch's terraform link: into ~/.terraform.versions
+rm -r -- "$HOME/.terraform.versions"                   # the Terraform versions tfswitch downloaded
+rm -- "$HOME/.tfswitch.toml"                           # tfswitch's own settings, if you wrote one
+rm -r -- "$HOME/.sdkman"                               # SDKMAN, its candidates and its init script
+```
+
+A Homebrew `tfswitch` (`brew uninstall tfswitch`) is never Loomatic's either. SDKMAN's installer also appends its init
+lines to `~/.bashrc` (and `~/.bash_profile` or `~/.profile`): remove them there with `~/.sdkman`.
+
 ### Orchestration (mux and herdr components)
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,

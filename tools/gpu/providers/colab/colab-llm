@@ -86,6 +86,7 @@ idle_watch_start() {
   idle_watch_stop
   [ "$minutes" -gt 0 ] || { say 'idle watch: off (COLAB_LLM_IDLE_MIN=0)'; return 0; }
   # nohup: survives the end of the Pi job (its mux-job window closing); `stop` (from anywhere) ends it.
+  # nosemgrep: shell-background-ampersand -- detached on purpose, owned by its pid file ($IDLE_PID).
   nohup "$0" idle-watch "$minutes" >"$RUNTIME/idle-$S.log" 2>&1 </dev/null &
   say "idle watch: stops the VM after $minutes min without requests (while this computer is awake)"
 }

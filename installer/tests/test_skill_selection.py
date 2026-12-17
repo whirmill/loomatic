@@ -55,7 +55,7 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertEqual(config["kind"], "dependencies")
             # Its former dependency, now a package-list entry (#171, 8a): semgrep's uv-tools.toml entry, browser-debug's
             # mise.toml npm: key (playwright-cli, which [retired.dependencies] maps to it).
-            self.assertEqual(config["packages"], {"semgrep": {"brew": ["uv"], "distro": ["mise"],
+            self.assertEqual(config["packages"], {"semgrep": {"brew": ["mise"], "distro": ["mise"],
                                                               "mise": ["aqua:astral-sh/uv"], "uv": ["semgrep"]},
                                                   "browser-debug": {"brew": ["mise"], "distro": ["mise"],
                                                                     "mise": ["node", "npm:@playwright/cli"]}}[name])
@@ -65,7 +65,7 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertIn("browser-debug", MANIFEST["retired"]["dependencies"]["full"])
 
     def test_no_shared_text_names_an_optional_tool_conditionally(self) -> None:
-        # A machine without the component has no instructions about its tool.
+        # A machine without the component has no instructions about its skill-bound tool (principle 2).
         texts = {path: path.read_text() for path in [*REPO.glob("contracts/**/*.md"),
                                                      *(REPO / "skills" / name / "SKILL.md"
                                                        for name in skill_selection.load(REPO).skills)]}

@@ -74,7 +74,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                               "installs without --profile reapply it (default: the recorded one, else full). full: "
                               "every component, the platform defaults. access-only: a home-only host without root, "
                               "the zsh configuration started from ~/.bash_profile and nothing else (no package step, "
-                              "fetch or root command); zsh, antigen, Rex and Herdr are manual steps (docs/bootstrap.md).")
+                              "fetch or root command); zsh, antidote, Rex and Herdr are manual steps (docs/bootstrap.md).")
     install.add_argument("--dry-run", action="store_true",
                          help="Log planned actions; planning still reads local files and can run commands. "
                               "Use preview for a metadata-only view.")

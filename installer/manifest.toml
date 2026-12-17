@@ -10,11 +10,13 @@ default = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory"
 # Former dependency names and aliases (#171, stage 8a) -> the components that now carry them (an empty list: a documented
 # manual step, docs/bootstrap.md "Package sources"). The dependency engine is retired (#239): a --dependencies or
 # overlay [selection] dependencies entry may name only these, with a deprecation line; any other name fails closed.
-# Every former default dependency comes from the package lists with a default component, and antigen is a manual
-# prerequisite the zsh component checks. One line per key, kept sorted.
+# Every former default dependency comes from the package lists with a default component; antigen is retired (#256):
+# antidote, a manual prerequisite the zsh component checks, replaced it. One line per key, kept sorted.
 # nvm maps to pi, the component that needed it most: no component is Node alone (mise's node comes with pi, nvim,
 # lsp-extra and browser-debug), so a selection naming nvm without pi (`--components zsh,git --dependencies nvm`) gets
 # the whole pi harness, which its deprecation line names; full and base bring Node through nvim instead.
+# tfswitch maps to nothing: its component retired (#255, docs/bootstrap.md "Retired: tfswitch"; Terraform comes from a
+# project's mise files), and an overlay still naming it keeps loading, with a line saying to drop it.
 [retired.dependencies]
 1password-cli = ["1password-cli"]
 act = ["act"]
@@ -93,7 +95,7 @@ shfmt = ["agent-shell"]
 stern = ["kubernetes-azure"]
 stylua = ["nvim"]
 tar = ["nvim"]
-tfswitch = ["tfswitch"]
+tfswitch = []
 timeout = ["agent-shell"]
 toolkit = ["toolkit"]
 tree = ["toolkit"]
@@ -111,11 +113,12 @@ zsh = ["zsh"]
 kind = "sync"
 group = "shell"
 description = "Shell profile, environment wiring, prompt config, and shared interactive defaults."
-# zsh itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command).
-packages = { brew = ["zsh"], distro = ["zsh"] }
-consequences = ["On an explicit install, zsh from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Antigen is a manual prerequisite (docs/bootstrap.md, antigen: its pinned bin/antigen.zsh checked against its sha256): every install, explicit or configuration-only, checks that ~/.antigen/antigen.zsh is the real antigen (it defines the antigen function, which the 84-byte loader of the repository root does not) and otherwise names that command; it never fetches antigen itself.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves the Antigen bundle cache (~/.antigen/init.zsh and .zwc) into the run's backup when ~/.zshrc changes or the cache records other bundles than the managed .zshrc, so Antigen rebuilds it at the next shell.", "Removes group and other write from the real directories under ~/.antigen and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; symlinks are not followed and nothing outside the home is touched."]
-targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh"]
-backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
+# zsh itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command);
+# antidote from mise (#262), linked at ~/.local/share/antidote.
+packages = { brew = ["zsh", "mise"], distro = ["zsh", "mise"], mise = ["http:antidote"] }
+consequences = ["On an explicit install, zsh (and mise) from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of zsh and mise, a missing one reported with its sudo command (exit 75), never running sudo; then antidote, installer/mise.toml's http:antidote, with mise install --locked, linked at ~/.local/share/antidote (a former link into mise's installs is replaced, anything else there moves into the run's backup). The configuration-only sync installs nothing.", "Backs up conflicting shell dotfiles before replacing them; ~/.config/zsh/secrets.zsh stays machine-local (only example/template files are seeded).", "Checks antidote on every install, explicit or configuration-only (docs/bootstrap.md, antidote): on the full profile that ~/.local/share/antidote points to mise's install of http:antidote at its pinned version, otherwise naming the explicit install; on access-only, where it is a manual prerequisite, that ~/.antidote holds antidote.zsh with its git HEAD detached at v2.4.0's pinned commit, otherwise naming the command that checks it out, and never fetching it. ~/.zshrc sources ~/.local/share/antidote, else ~/.antidote. antidote clones the plugins ~/.zsh_plugins.txt lists at the first interactive shell.", "Clears stale zsh caches after sync so the new config starts from a clean runtime state.", "Moves antidote's static bundle (~/.zsh_plugins.zsh and .zwc) into the run's backup when the sync changes ~/.zsh_plugins.txt, so antidote rebuilds it from the new list at the next shell.", "Removes group and other write from the real directories under ~/.antidote, under mise's antidote install that ~/.local/share/antidote points to (inside the home), antidote's bundle home (~/Library/Caches/antidote on macOS, ~/.cache/antidote elsewhere) and the managed zsh fpath directories under the home (~/.docker/completions and its parent), so compinit never reports them as insecure under a umask of 002; no other symlink is followed and nothing outside the home is touched."]
+targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.zsh_plugins.txt", "~/.p10k.zsh", "~/.config/zsh"]
+backup_targets = ["~/.zprofile", "~/.zshenv", "~/.zshrc", "~/.zsh_plugins.txt", "~/.p10k.zsh", "~/.config/zsh/env.zsh", "~/.config/zsh/secrets.zsh.example", "~/.zshrc.local.example"]
 
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zprofile"
@@ -132,6 +135,12 @@ backup = true
 [[components.zsh.sync_roots]]
 source = "dotfiles/zsh/.zshrc"
 target = "~/.zshrc"
+type = "file"
+backup = true
+
+[[components.zsh.sync_roots]]
+source = "dotfiles/zsh/.zsh_plugins.txt"
+target = "~/.zsh_plugins.txt"
 type = "file"
 backup = true
 
@@ -227,15 +236,14 @@ group = "editor"
 # Opt-in since the minimal defaults; former_default keeps it synced where a home already has it.
 installed_marker = "~/.local/state/loomatic/nvim.installed"
 former_default = true
-# The editor toolchain (Neovim, the tree-sitter CLI, make, unzip, tar, curl; the C compiler on Linux, the Xcode Command
-# Line Tools a manual step on macOS), lazygit, marksman and lua-language-server from Brewfile.optional (macOS) or the
-# distro (Linux); the other language servers and StyLua from installer/mise.toml (npm: through aube, locked); ruff from
-# installer/uv-tools.toml. Homebrew's tree-sitter is the parsing library: the CLI is tree-sitter-cli. ripgrep and fd from
-# the Brewfile or the distro, uv (it runs ruff) from the Brewfile on macOS and installer/mise.toml on Linux. Node from
-# installer/mise.toml, linked into ~/.local/bin: the npm language servers run on it.
-packages = { brew = ["neovim", "tree-sitter-cli", "make", "unzip", "gnu-tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd", "uv"], distro = ["neovim", "tree-sitter-cli", "base-devel", "make", "unzip", "tar", "curl", "lazygit", "lua-language-server", "marksman", "mise", "ripgrep", "fd"], mise = ["node", "npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"], uv = ["ruff"] }
+# Neovim, the tree-sitter CLI, lazygit, lua-language-server, marksman, ripgrep, fd, uv (it runs ruff), Node (the npm
+# language servers run on it), the other language servers and StyLua from installer/mise.toml (npm: through aube,
+# locked; #249), linked into ~/.local/bin; make, unzip, tar and curl from Brewfile.optional (macOS) or the distro
+# (Linux, with base-devel for the C compiler; the Xcode Command Line Tools a manual step on macOS); ruff from
+# installer/uv-tools.toml.
+packages = { brew = ["make", "unzip", "gnu-tar", "curl", "mise"], distro = ["base-devel", "make", "unzip", "tar", "curl", "mise"], mise = ["node", "aqua:neovim/neovim", "aqua:tree-sitter/tree-sitter", "aqua:jesseduffield/lazygit", "aqua:LuaLS/lua-language-server", "aqua:artempyanykh/marksman", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd", "npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server", "npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs", "npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo", "github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"], uv = ["ruff"] }
 description = "Opt-in Neovim config snapshot, plugin spec, and editor defaults under ~/.config/nvim, with the editor's toolchain."
-consequences = ["On an explicit install, the editor toolchain, ripgrep, fd, lazygit, Node 24.24.0 (the node its npm language servers run on, linked from ~/.local/bin), the ten default language servers, StyLua and ruff from the package lists: Neovim, the tree-sitter CLI, make, unzip, tar, curl, lazygit, marksman, lua-language-server, ripgrep and fd with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), Node, the other servers and StyLua with mise install --locked from installer/mise.toml, ruff 0.17.7 with uv tool install from installer/uv-tools.toml (uv itself from the Brewfile on macOS, installer/mise.toml on Linux), linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
+consequences = ["On an explicit install, the editor toolchain, ripgrep, fd, lazygit, Node 24.24.0 (the node its npm language servers run on, linked from ~/.local/bin), the ten default language servers, StyLua and ruff from the package lists: Neovim 0.12.7, the tree-sitter CLI 0.26.13, lazygit, marksman, lua-language-server, ripgrep, fd, uv, Node, the other servers and StyLua with mise install --locked from installer/mise.toml (checked against installer/mise.lock), make, unzip, tar and curl with brew bundle --no-upgrade (macOS; the C compiler is the Xcode Command Line Tools, a manual step) or the distro-package check (Linux, with base-devel for the C compiler; a missing one reported with its sudo command, exit 75), ruff 0.17.7 with uv tool install from installer/uv-tools.toml, linked from ~/.local/bin. The configuration-only sync installs none of them.", "Uses a managed directory sync into ~/.config/nvim.", "Removes stale managed files inside the Neovim tree so the repo snapshot stays authoritative.", "Leaves Neovim runtime state outside ~/.config/nvim untouched while keeping the config tree reproducible."]
 targets = ["~/.config/nvim"]
 backup_targets = []
 
@@ -263,15 +271,15 @@ kind = "dependencies"
 group = "shell"
 label = "Agent toolbelt"
 description = "The agent toolbelt every harness component (pi, claude, codex, antigravity) implies: uv, yq, shellcheck, shfmt, actionlint, ast-grep and glab (version-checked by check_agent_shell_tools), the search tools the root contracts name (ripgrep, fd, fzf, jq, gh) and the focused checks of the implementation skill (timeout, yamllint 1.38.0)."
-# Unpinned tools from the Brewfile (macOS) and the distro (Linux, coreutils brings timeout); on Linux uv, yq, ast-grep
-# and glab come from installer/mise.toml instead (the Arch packages lag the floors or are another yq, F12; ast-grep
-# without its sg alias, F10), mise itself from the distro; yamllint from installer/uv-tools.toml.
-packages = { brew = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "ripgrep", "fd", "fzf", "jq", "gh", "coreutils"], distro = ["mise", "shellcheck", "shfmt", "actionlint", "ripgrep", "fd", "fzf", "jq", "github-cli", "coreutils"], mise = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli"], uv = ["yamllint"] }
+# Every tool from installer/mise.toml on macOS and Linux alike (#249; ast-grep without its sg alias, F10), mise itself
+# from the Brewfile or the distro; coreutils (timeout) from the Brewfile or the distro; yamllint from
+# installer/uv-tools.toml.
+packages = { brew = ["mise", "coreutils"], distro = ["mise", "coreutils"], mise = ["aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli", "aqua:koalaman/shellcheck", "aqua:mvdan/sh", "aqua:rhysd/actionlint", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd", "aqua:junegunn/fzf", "aqua:jqlang/jq", "aqua:cli/cli"], uv = ["yamllint"] }
 # A home whose install record lists the former toolbelt dependencies has this component.
 adopts_dependencies = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "ripgrep", "fd", "fzf", "jq", "gh", "timeout", "yamllint"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/agent-shell.installed"
-consequences = ["On an explicit install: on macOS brew bundle --no-upgrade installs uv, yq, shellcheck, shfmt, actionlint, ast-grep, glab, ripgrep, fd, fzf, jq, gh and coreutils (timeout) from installer/Brewfile, keeping any installed version; on Linux it checks the distro packages shellcheck, shfmt, actionlint, ripgrep, fd, fzf, jq, github-cli and coreutils and reports a missing one with its sudo command (exit 75), never running sudo, and installs uv 0.13.9, yq 4.54.3, ast-grep 0.51.3 (ast-grep only, not its sg alias) and glab 1.131.0 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin.", "Installs yamllint 1.38.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/yamllint. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config, and never logs in to gh or glab."]
+consequences = ["On an explicit install, on macOS and Linux alike: uv 0.13.9, yq 4.54.3, ast-grep 0.51.3 (ast-grep only, not its sg alias), glab 1.131.0, shellcheck 0.11.0, shfmt 3.14.1, actionlint 1.7.12, ripgrep, fd, fzf, jq and gh with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin, which comes first on PATH; coreutils (timeout) and mise itself with brew bundle --no-upgrade from installer/Brewfile on macOS, or on Linux the distro-package check, a missing one reported with its sudo command (exit 75), never running sudo. A copy of one of these tools that Homebrew or the distro installed earlier is never removed: the install log names it with the command that removes it.", "Installs yamllint 1.38.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/yamllint. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config, and never logs in to gh or glab."]
 targets = ["~/.local/state/loomatic/agent-shell.installed"]
 backup_targets = []
 
@@ -646,8 +654,8 @@ group = "ai"
 label = "Semgrep (local rules)"
 description = "Opt-in isolated Semgrep CLI, with the shared semgrep skill: scans with the project's own local rules only, never the registry, uploads or metrics."
 # uv runs installer/uv-tools.toml; semgrep's pin and cutoff are there.
-# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
-packages = { uv = ["semgrep"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
+# uv from installer/mise.toml (#249), mise itself from the Brewfile on macOS and the distro on Linux.
+packages = { uv = ["semgrep"], brew = ["mise"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 # A home that installed semgrep as a plain dependency (--dependencies semgrep, a former name) has this component.
 adopts_dependencies = ["semgrep"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
@@ -664,8 +672,8 @@ label = "Posting (API client TUI)"
 installed_marker = "~/.local/state/loomatic/posting.installed"
 description = "Opt-in Posting 2.11.1 (darvid/posting) terminal API client: requests saved as one YAML file per request in a collection directory, environments in .env files, curl/Postman/OpenAPI import; Dracula theme, see docs/posting.md."
 # uv runs installer/uv-tools.toml; posting's pin and cutoff are there.
-# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
-packages = { uv = ["posting"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
+# uv from installer/mise.toml (#249), mise itself from the Brewfile on macOS and the distro on Linux.
+packages = { uv = ["posting"], brew = ["mise"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 consequences = ["Installs posting 2.11.1 from installer/uv-tools.toml (uv tool install: exact pin and resolution cutoff, in ~/.local/share/uv/tools/posting, linked from ~/.local/bin/posting) on an explicit install; the configuration-only sync installs nothing.", "Syncs the managed config.yaml as a real file to ~/.config/posting/config.yaml on macOS and Linux (Posting reads XDG paths on both); a conflicting local config is backed up first.", "Collections, .env files and Posting's response history (~/.local/share/posting) stay user-owned and are never synced; Posting contacts only the hosts its requests name."]
 targets = ["~/.config/posting/config.yaml"]
 backup_targets = ["~/.config/posting/config.yaml"]
@@ -693,14 +701,16 @@ backup_targets = []
 kind = "dependencies"
 group = "terminal"
 label = "Toolkit (people tools)"
-description = "Opt-in people tools, none needed by an agent or the contracts: bat, btop, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1."
-# Unpinned tools from the Brewfile.optional (macOS) and the distro (Linux); gitleaks pinned in installer/mise.toml.
-packages = { brew = ["mise", "bat", "btop", "watch", "direnv", "tree", "pv", "lazygit"], distro = ["mise", "bat", "btop", "procps-ng", "direnv", "tree", "pv", "lazygit"], mise = ["aqua:gitleaks/gitleaks"] }
+description = "Opt-in people tools, none needed by the contracts: bat, glances, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1; where installed, agents run gitleaks before a commit and glances once in JSON (the shared skills)."
+# bat, direnv, lazygit and gitleaks pinned in installer/mise.toml (#249), glances (a standalone system monitor in place
+# of btop, #249; no Loomatic code depends on it, agents read it once in JSON) in installer/uv-tools.toml, uv to install it from installer/mise.toml;
+# watch, tree and pv unpinned from the Brewfile.optional (macOS) and the distro (Linux).
+packages = { brew = ["mise", "watch", "tree", "pv"], distro = ["mise", "procps-ng", "tree", "pv"], mise = ["aqua:gitleaks/gitleaks", "aqua:sharkdp/bat", "aqua:direnv/direnv", "aqua:jesseduffield/lazygit", "aqua:astral-sh/uv"], uv = ["glances"] }
 # A home that installed the former dependencies (their names in the install record) has this component.
 adopts_dependencies = ["bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/toolkit.installed"
-consequences = ["Installs bat, btop, watch, direnv, tree, pv and lazygit unpinned from installer/Brewfile.optional on macOS (brew bundle --no-upgrade keeps any installed version); on Linux checks their distro packages (watch is procps-ng) and reports a missing one with its sudo command (exit 75), never running sudo.", "Installs gitleaks 8.30.1 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin/gitleaks; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config (direnv's direnvrc and direnv.toml come only from your overlay)."]
+consequences = ["Installs watch, tree and pv unpinned from installer/Brewfile.optional on macOS (brew bundle --no-upgrade keeps any installed version); on Linux checks their distro packages (watch is procps-ng) and reports a missing one with its sudo command (exit 75), never running sudo.", "Installs gitleaks 8.30.1, bat 0.27.0, direnv 2.38.2, lazygit 0.68.0 and uv with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin, and glances 5.0.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/glances; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). btop is no longer installed (glances, a standalone tool no Loomatic code depends on, takes its place) and an installed one is never removed. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config (direnv's direnvrc and direnv.toml come only from your overlay)."]
 targets = ["~/.local/state/loomatic/toolkit.installed"]
 backup_targets = []
 
@@ -724,12 +734,13 @@ kind = "dependencies"
 group = "shell"
 label = "pandoc (document converter)"
 description = "Opt-in pandoc, the document converter (Markdown, HTML, DOCX, PDF through a LaTeX engine)."
-packages = { brew = ["pandoc"], distro = ["pandoc-cli"] }
+# pandoc from installer/mise.toml (#249: jgm's release archives); mise itself from the Brewfile or the distro.
+packages = { mise = ["github:jgm/pandoc"], brew = ["mise"], distro = ["mise"] }
 # A home that installed the former dependencies (their names in the install record) has this component.
 adopts_dependencies = ["pandoc"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/pandoc.installed"
-consequences = ["Installs pandoc unpinned from installer/Brewfile.optional on macOS; on Linux checks the pandoc-cli distro package and reports it with its sudo command when missing (exit 75). The configuration-only sync installs nothing.", "No LaTeX engine is installed: PDF output needs one of your own."]
+consequences = ["Installs pandoc 3.14 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin (pandoc, pandoc-lua and pandoc-server); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "No LaTeX engine is installed: PDF output needs one of your own."]
 targets = ["~/.local/state/loomatic/pandoc.installed"]
 backup_targets = []
 
@@ -795,8 +806,8 @@ group = "shell"
 label = "ty (Python type checker)"
 description = "Opt-in ty 1.4.0, Astral's Python type checker (projects usually pin their own in their dev dependencies)."
 # uv runs installer/uv-tools.toml; ty's pin and cutoff are there.
-# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
-packages = { uv = ["ty"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
+# uv from installer/mise.toml (#249), mise itself from the Brewfile on macOS and the distro on Linux.
+packages = { uv = ["ty"], brew = ["mise"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 # A home that installed the former dependencies (their names in the install record) has this component.
 adopts_dependencies = ["ty"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
@@ -819,31 +830,19 @@ consequences = ["Installs Homebrew bash from installer/Brewfile.optional on macO
 targets = ["~/.local/state/loomatic/bash.installed"]
 backup_targets = []
 
-[components.tfswitch]
-kind = "dependencies"
-group = "cloud"
-label = "tfswitch (Terraform version switcher)"
-description = "Opt-in tfswitch 1.21.0 (warrensbox/terraform-switcher), which installs and switches the Terraform version a project asks for."
-packages = { mise = ["github:warrensbox/terraform-switcher"], brew = ["mise"], distro = ["mise"] }
-# A home that installed the former dependencies (their names in the install record) has this component.
-adopts_dependencies = ["tfswitch"]
-# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
-installed_marker = "~/.local/state/loomatic/tfswitch.installed"
-consequences = ["Installs tfswitch 1.21.0 with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin/tfswitch; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing."]
-targets = ["~/.local/state/loomatic/tfswitch.installed"]
-backup_targets = []
-
 [components.1password-cli]
 kind = "dependencies"
 group = "shell"
 label = "1Password CLI (op)"
 description = "Opt-in 1Password CLI (op), installed only: Loomatic never runs it, signs in or reads a secret with it."
-packages = { brew = ["1password-cli"] }
+# op from 1Password's own archives through installer/mise.toml's http: key (#249: url and sha256 per platform, on macOS and
+# Linux alike); mise itself from the Brewfile or the distro.
+packages = { mise = ["http:1password-cli"], brew = ["mise"], distro = ["mise"] }
 # A home that installed the former dependencies (their names in the install record) has this component.
 adopts_dependencies = ["1password-cli"]
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/1password-cli.installed"
-consequences = ["Installs Homebrew's 1password-cli cask on macOS (1Password's own signed build, kept current by Homebrew); on Linux it installs nothing: the CLI is a manual step (docs/bootstrap.md, \"Bootstrap order\").", "Loomatic never runs op: no version probe, no sign-in, no secret read."]
+consequences = ["Installs op 2.43.0 with mise install --locked from 1Password's own archives on cache.agilebits.com (checked against the sha256 in installer/mise.toml and installer/mise.lock; the macOS op keeps AgileBits' Developer ID signature, which the desktop app's integration checks), linked from ~/.local/bin/op; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). On Linux the desktop app's integration also wants op in the onepassword-cli group with setgid, a sudo step Loomatic never runs (docs/bootstrap.md, \"1password-cli\"). An installed Homebrew cask is never removed. The configuration-only sync installs nothing.", "Loomatic never runs op: no version probe, no sign-in, no secret read."]
 targets = ["~/.local/state/loomatic/1password-cli.installed"]
 backup_targets = []
 
@@ -855,8 +854,8 @@ label = "Harlequin (SQL TUI)"
 installed_marker = "~/.local/state/loomatic/harlequin.installed"
 description = "Opt-in Harlequin 2.18.0 (tconbeer/harlequin) terminal SQL IDE with its PostgreSQL adapter (harlequin-postgres 1.6.0) for the Docker-only databases on 127.0.0.1; Dracula theme, see docs/lazydocker-harlequin.md."
 # uv runs installer/uv-tools.toml; harlequin's pin, its adapter's pin and the cutoff are there.
-# uv from the Brewfile on macOS and installer/mise.toml on Linux (the distro's may lag, F12; mise from the distro).
-packages = { uv = ["harlequin"], brew = ["uv"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
+# uv from installer/mise.toml (#249), mise itself from the Brewfile on macOS and the distro on Linux.
+packages = { uv = ["harlequin"], brew = ["mise"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
 consequences = ["Installs harlequin 2.18.0 with harlequin-postgres 1.6.0 from installer/uv-tools.toml on an explicit install (the configuration-only sync installs nothing) and syncs the managed config.toml as a real file to Harlequin's per-platform user config path, backing up a conflicting one.", "The managed default profile names postgres on 127.0.0.1 with no user, password or connection string; credentials come from libpq or the command line, and query history, the catalog cache and project .harlequin.toml files stay user-owned."]
 targets = ["~/Library/Application Support/harlequin/config.toml", "~/.config/harlequin/config.toml"]
 backup_targets = ["~/Library/Application Support/harlequin/config.toml", "~/.config/harlequin/config.toml"]
@@ -881,9 +880,9 @@ group = "cloud"
 label = "Kubernetes on Azure (AKS)"
 description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, stern 1.35.0, argocd 3.6.6 and azure-cli 2.94.1; its log-analytics extension 1.0.0b3 is a documented manual step (docs/bootstrap.md, \"az-log-analytics\")."
 # kubectl, helm, kubelogin, k9s, stern and argocd come from installer/mise.toml (locked in mise.lock), mise from the
-# Brewfile on macOS and the distro on Linux; uv runs installer/uv-tools.toml, where azure-cli's pin and cutoff are (uv
-# from the Brewfile on macOS and installer/mise.toml on Linux).
-packages = { mise = ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin", "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd", "aqua:astral-sh/uv"], uv = ["azure-cli"], brew = ["mise", "uv"], distro = ["mise"] }
+# Brewfile on macOS and the distro on Linux; uv (from installer/mise.toml too, #249) runs installer/uv-tools.toml, where
+# azure-cli's pin and cutoff are.
+packages = { mise = ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin", "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd", "aqua:astral-sh/uv"], uv = ["azure-cli"], brew = ["mise"], distro = ["mise"] }
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/kubernetes-azure.installed"
 consequences = ["Installs kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, stern and argocd with mise install --locked (the official release artifacts, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Installs azure-cli 2.94.1 from installer/uv-tools.toml (uv tool install on Python 3.13 with pip, resolved with --exclude-newer 2026-12-09T00:00:00Z), linked from ~/.local/bin/az. The az log-analytics extension is a manual step (docs/bootstrap.md, \"az-log-analytics\").", "Syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure; az login, ~/.azure and ~/.kube stay user-owned."]

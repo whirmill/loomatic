@@ -6,6 +6,7 @@ backups/
 .omo/
 dotfiles/zsh/.zshrc.local
 dotfiles/zsh/.zcompdump*
+dotfiles/zsh/.zsh_plugins.zsh*
 dotfiles/zsh/.config/zsh/secrets.zsh
 dotfiles/git/.gitconfig.local
 dotfiles/ssh/.ssh/config.local

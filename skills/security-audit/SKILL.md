@@ -34,4 +34,10 @@ examined, hardening separate from vulnerabilities, and coverage unknowns. JSON
 (`findings`, `rejected`, `hardening`, `unknowns`) only when the assignment requests
 it. Never present the report as proof of absence of vulnerabilities.
 
-Validate each scanner result against source before reporting it.
+Scanners run only with the project's own local rules. Secrets in a tree or
+history, where gitleaks is installed: `gitleaks dir <flags> <path>` or `gitleaks
+git --log-opts=<range> <flags> .`, the flags before the path: `--redact
+--no-banner --no-color --timeout 60 --exit-code 3 -f json -r <report>` into a
+`mktemp` report, removed after; report `RuleID`, `File` and `StartLine`, never
+the secret. Validate each scanner result
+against source before reporting it.

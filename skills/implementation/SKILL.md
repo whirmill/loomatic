@@ -32,14 +32,29 @@ frontend-design); skills do not load each other automatically.
 ## Focused checks
 
 `python3 <skill-dir>/scripts/focused_checks.py` runs the generic checks of the
-changed files (shell, YAML, TOML, workflows; `--help`) and lists passed, failed
-and not run. Add the project's own: Python's uv workflow (`uv run --locked ...`
+changed files (shell, YAML, TOML, workflows, Dockerfiles, and the project's own
+local analyzer rules where it ships them; `--help`) and lists passed, failed and
+not run. Add the project's own: Python's uv workflow (`uv run --locked ...`
 when uv.lock exists, no implicit dependency updates), the consumer's validation
 of a config, build and tests. A repeated structural edit: list the sites with `ast-grep run -p '<pattern>' -l <lang>
 --files-with-matches`, then without that flag (it cannot be combined with
 `-U`) preview with `-r '<fix>'` and apply with `-r '<fix>' -U`; review the
 diff. Do not install extra scanners, dependencies or paid services just to
 polish a patch.
+
+Where installed: run a workflow with `act` only when the user or the assignment
+asks, with Docker up (`docker info`): first `act -n -W <file> -j <job> -P
+<label>=<image> --secret-file /dev/null --env-file /dev/null --var-file
+/dev/null --container-daemon-socket - </dev/null`, then the same without `-n`
+and with `--rm` (`--pull=false` for a local image, `--container-architecture`
+matching it) as a `mux-job`; never real secrets, deploy, publish or release
+jobs. Image size or layers, for a local image (`docker image inspect <image>`
+succeeds, or `--source docker-archive <tar>`): `dive <image> -j <file>` into a
+`mktemp` file, read with `jq '{image: .image | {sizeBytes, inefficientBytes,
+efficiencyScore}, layer: [.layer[] | {index, sizeBytes, command}]}'`, then
+removed; or `--ci` (fails below 0.9 efficiency or above 10% wasted); never bare
+`dive` (a TUI). A document conversion the user asks for: `pandoc --sandbox -s -o
+<out> <in>`; PDF output needs a LaTeX engine, so check for one first.
 
 ## Output
 

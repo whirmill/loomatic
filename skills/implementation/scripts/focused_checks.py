@@ -12,6 +12,12 @@ the remote's default branch), uncommitted and untracked ones included.
         its relaxed preset, errors only); Go-templated YAML is not run
   TOML  Python's tomllib (parses)
   .github/workflows/*.yml  actionlint as well
+  Dockerfile, Containerfile, *.Dockerfile, and Dockerfile.<variant> (no document
+        or code suffix) that starts with FROM or ARG  hadolint (the project's
+        .hadolint.yaml applies)
+  any changed file, where the project ships Semgrep rules in .semgrep/  one
+        semgrep scan with those rules only (no registry, metrics or version check;
+        the files in .semgrep/ are its fixtures and are left out)
 
 One line per check: passed, failed (with its diagnostics) or not run (with the
 reason); a check that was not run never counts as passing. Read-only: nothing is
@@ -40,6 +46,14 @@ YAMLLINT_CONFIGS = (".yamllint", ".yamllint.yaml", ".yamllint.yml")
 SHFMT_SOURCES = (":(glob)**/Makefile", ":(glob)**/package.json", ":(glob)**/.pre-commit-config.yaml",
                  ":(glob)**/lefthook.y*ml", ":(glob)**/*justfile", ":(glob)**/Taskfile.y*ml",
                  ":(glob)**/mise.toml", ":(glob)**/.mise.toml", ":(glob).github/workflows/*", ".gitlab-ci.yml")
+# Dockerfile, Containerfile and name.Dockerfile always; Dockerfile.<variant> only when it starts with an instruction
+# and its last suffix is no document or code one (Dockerfile.md, Dockerfile.dev.md, dockerfile.py and
+# Dockerfile.dockerignore are not Dockerfiles).
+CONTAINERFILE = re.compile(r"(?:Dockerfile|Containerfile)|[^/]+\.(?:Dockerfile|Containerfile)", re.IGNORECASE)
+CONTAINERFILE_VARIANT = re.compile(r"(?:Dockerfile|Containerfile)\.[^/]+", re.IGNORECASE)
+NOT_CONTAINERFILE_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".json", ".py", ".dockerignore"}
+FIRST_INSTRUCTION = re.compile(rb"(?:[ \t]*(?:#[^\n]*)?\r?\n)*[ \t]*(?:FROM|ARG)[ \t]", re.IGNORECASE)
+SEMGREP_RULES = ".semgrep"
 TIMEOUT_S = 120
 OUTPUT_LINES = 40
 
@@ -131,15 +145,35 @@ def toml_check(path: str, text: bytes) -> Outcome:
     return Outcome("passed", "tomllib", path)
 
 
+def is_containerfile(name: str, text: bytes) -> bool:
+    return bool(CONTAINERFILE.fullmatch(name)
+                or (CONTAINERFILE_VARIANT.fullmatch(name) and Path(name).suffix.lower() not in NOT_CONTAINERFILE_SUFFIXES
+                    and FIRST_INSTRUCTION.match(text)))
+
+
+def semgrep_check(paths: list[str], root: Path) -> list[Outcome]:
+    """One scan of the changed files with the project's own rules, where it ships them."""
+    if not (root / SEMGREP_RULES).is_dir():
+        return []
+    targets = [path for path in paths if Path(path).parts[0] != SEMGREP_RULES]
+    if not targets:
+        return []
+    command = ["semgrep", "scan", "--config", SEMGREP_RULES, "--error", "--metrics", "off", "--disable-version-check",
+               "--quiet", "--emacs", "--", *targets]
+    return [run("semgrep", command, f"{SEMGREP_RULES}/ rules on {len(targets)} file(s)", root)]
+
+
 def check(files: list[Path], root: Path, shfmt: bool) -> tuple[list[Outcome], list[str]]:
     """Every outcome, and the files that no generic check covers."""
     outcomes: list[Outcome] = []
     uncovered: list[str] = []
     yq = mikefarah_yq()
+    scanned: list[str] = []
     for file in files:
         path = file.relative_to(root).as_posix()
         if file.is_symlink() or not file.is_file():  # a link, a submodule or a removed file
             continue
+        scanned.append(path)
         text = file.read_bytes()
         suffix = file.suffix.lower()
         first = text.split(b"\n", 1)[0]
@@ -151,8 +185,11 @@ def check(files: list[Path], root: Path, shfmt: bool) -> tuple[list[Outcome], li
             outcomes += yaml_checks(path, root, text, yq)
         elif suffix == ".toml":
             outcomes.append(toml_check(path, text))
+        elif is_containerfile(file.name, text):
+            outcomes.append(run("hadolint", ["hadolint", "--no-color", "--", path], path, root))
         else:
             uncovered.append(path)
+    outcomes += semgrep_check(scanned, root)
     return outcomes, uncovered
 
 

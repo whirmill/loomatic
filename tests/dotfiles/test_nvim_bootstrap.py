@@ -358,15 +358,20 @@ vim.cmd 'qall!'
             ensure(toolchain[name][1] == ".".join(minimum.groups()), f"{name} minimum drifted from config.lua")
         ensure((toolchain["neovim"][1], toolchain["tree-sitter"][1]) == ("0.12.0", "0.26.1"), "toolchain minimums drifted")
         # Each toolchain entry is one of the nvim component's package-list entries on both platforms (the macOS C
-        # compiler is the Xcode Command Line Tools, a manual step; Homebrew's CLI formula is tree-sitter-cli).
+        # compiler is the Xcode Command Line Tools, a manual step): Neovim and the tree-sitter CLI are mise keys on both
+        # (#249), pinned at or above the minimums, the rest Brewfile.optional and distro entries.
         manifest = tomllib.loads((root / "installer/manifest.toml").read_text())
         packages = manifest["components"]["nvim"]["packages"]
-        brew = {"neovim": "neovim", "tree-sitter": "tree-sitter-cli", "make": "make", "unzip": "unzip", "tar": "gnu-tar",
-                "curl": "curl"}
+        mise = {"neovim": "aqua:neovim/neovim", "tree-sitter": "aqua:tree-sitter/tree-sitter"}
+        brew = {"make": "make", "unzip": "unzip", "tar": "gnu-tar", "curl": "curl"}
         distro = {**brew, "tar": "tar", "c-compiler": "base-devel"}
-        ensure(set(distro) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
+        ensure(set(distro) | set(mise) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
+        ensure(set(mise.values()) <= set(packages["mise"]), f"mise: {packages['mise']}")
         ensure(set(brew.values()) <= set(packages["brew"]), f"brew: {packages['brew']}")
         ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
+        pins = tomllib.loads((root / "installer/mise.toml").read_text())["tools"]
+        for name, key in mise.items():
+            ensure(version_at_least(pins[key], toolchain[name][1]), f"{key} {pins[key]} is below {toolchain[name][1]}")
         for name in toolchain:  # curl too, since nvm (its last other reason) retired; no dependency table is left
             ensure(manifest["retired"]["dependencies"].get(name) == ["nvim"], f"{name} does not select nvim")
         # Its consequences name the package-list tools with the explicit install, not as dependencies the

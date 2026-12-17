@@ -25,8 +25,23 @@ CASK_ALTERNATIVES = {"rex-app": ("rex-app@snapshot",)}
 # Distro entries a command satisfies too (local_command): mise may come from its documented installer instead of the
 # distro, into ~/.local/bin.
 SATISFIED_BY_COMMAND = {"mise": "mise"}
-# The mise.toml key of uv on Linux: the uv tool installs run on it (uv_tools_install).
+# The mise.toml key of uv: the uv tool installs run on it (uv_tools_install).
 MISE_UV = "aqua:astral-sh/uv"
+# The mise.toml key of antidote (the zsh component's, #262): no executable, so link_mise_tool links its install at
+# ~/.local/share/antidote instead (link_mise_antidote).
+MISE_ANTIDOTE = "http:antidote"
+# The mise.toml keys whose tools came from Homebrew or the distro before #249: a copy of their executables that a
+# package manager installed stays (the installer never removes one), and the install log names it with the command
+# that would (report_system_copies). Their ~/.local/bin links come ahead of the system and Homebrew directories on the
+# zsh configuration's PATH.
+FORMER_SYSTEM_KEYS = frozenset({
+    "aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli",
+    "aqua:koalaman/shellcheck", "aqua:mvdan/sh", "aqua:rhysd/actionlint", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd",
+    "aqua:junegunn/fzf", "aqua:jqlang/jq", "aqua:cli/cli", "aqua:neovim/neovim", "aqua:tree-sitter/tree-sitter",
+    "aqua:jesseduffield/lazygit", "aqua:LuaLS/lua-language-server", "aqua:artempyanykh/marksman", "aqua:sharkdp/bat",
+    "aqua:direnv/direnv", "github:jgm/pandoc", "http:1password-cli"})
+# Executables a Homebrew cask installed outside the Homebrew prefix (1password-cli's pkg puts op in /usr/local/bin).
+CASK_EXECUTABLES = {"op": "1password-cli"}
 STEPS = "brew bundle, the distro-package check, mise install --locked, uv tool install"
 # Inherited mise variables that would add configuration to installer/mise.toml's (mise_environment drops them).
 MISE_INHERITED = ("MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES",
@@ -219,7 +234,9 @@ class PackagesMixin:
             cwd.mkdir()
             self.runner.run([mise, "install", "--locked", *keys], cwd=cwd, env=env)
             for key in keys:
-                self.link_mise_tool(mise, key, env, cwd)
+                linked = self.link_mise_tool(mise, key, env, cwd)
+                if key in FORMER_SYSTEM_KEYS:
+                    self.report_system_copies(linked, env)
             self.prune_mise_links(env)
 
     def mise_installs(self, env: dict[str, str]) -> Path:
@@ -239,16 +256,19 @@ class PackagesMixin:
                 self.runner.log(f"Removing {link}: it points to a version mise no longer has")
                 link.unlink()
 
-    def link_mise_tool(self, mise: str, key: str, env: dict[str, str], cwd: Path) -> None:
+    def link_mise_tool(self, mise: str, key: str, env: dict[str, str], cwd: Path) -> list[str]:
         """Link each executable of key's installed version into ~/.local/bin, moving any other file there (a former
-        archive install's link included) into this run's backup. A NODE_SHIMS key gets managed shims onto mise's Node
-        instead (write_node_shims)."""
+        archive install's link included) into this run's backup; the names linked. A NODE_SHIMS key gets managed
+        shims onto mise's Node instead (write_node_shims), MISE_ANTIDOTE its directory link (link_mise_antidote)."""
         if key in NODE_SHIMS:
             self.write_node_shims(mise, key, env, cwd)
-            return
+            return []
+        if key == MISE_ANTIDOTE:
+            self.link_mise_antidote(mise, env, cwd)
+            return []
         if self.runner.dry_run:
             self.runner.log(f"Would link the executables of {key} into {self.home / '.local/bin'}")
-            return
+            return []
         result = self.runner.run([mise, "bin-paths", key], cwd=cwd, env=env, capture_output=True)
         bin_dir = self.home / ".local/bin"
         installs = self.mise_installs(env)
@@ -274,6 +294,49 @@ class PackagesMixin:
         if not linked:
             raise BootstrapError(f"mise installed {key} but `mise bin-paths {key}` shows no executable to link")
         self.runner.log(f"{key}: linked {', '.join(linked)} into {bin_dir}")
+        return linked
+
+    def report_system_copies(self, names: Iterable[str], env: dict[str, str]) -> None:
+        """One line per copy of a linked executable that a package manager installed, on PATH outside the home: it
+        stays (the installer never removes one) behind mise's ~/.local/bin link, named with the command that removes
+        it where the package is known (Homebrew's Cellar or Caskroom, pacman -Qqo). Runs no package change."""
+        local_bin = os.path.realpath(self.home / ".local/bin")
+        # The target home and, for a --home other than this user's, this user's own home too.
+        homes = {Path(os.path.realpath(self.home)), Path(os.path.realpath(Path.home()))}
+        installs = os.path.realpath(self.mise_installs(env))
+        for name in names:
+            for copy in self.command_copies(name):
+                # Its directory resolved too: a home's own link to a file outside it (reached through a symlinked
+                # home or not) is the user's, as a file under a home is.
+                real, directory = Path(os.path.realpath(copy)), Path(os.path.realpath(Path(copy).parent))
+                if (str(directory) == local_bin or real.is_relative_to(installs)
+                        or any(directory.is_relative_to(home) or real.is_relative_to(home) for home in homes)):
+                    continue  # mise's own link, or a copy of the user's under a home: no package's
+                removal = self.system_copy_removal(name, Path(copy))
+                self.runner.log(f"{name}: a system copy stays at {copy} (the installer never removes it; the zsh "
+                                f"configuration puts mise's ~/.local/bin/{name} ahead of it on PATH); "
+                                + (f"if nothing else of yours needs it, remove it with: {removal}" if removal else
+                                   "remove it with the package manager that installed it if nothing else needs it"))
+
+    def system_copy_removal(self, name: str, copy: Path) -> str | None:
+        """The command that removes the package owning copy: a Homebrew formula or cask by the path it resolves to
+        (or by CASK_EXECUTABLES for a cask that installs outside the prefix), else pacman's owner of the file; None
+        when unknown."""
+        parts = Path(os.path.realpath(copy)).parts
+        for directory, command in (("Cellar", "brew uninstall {}"), ("Caskroom", "brew uninstall --cask {}")):
+            if directory in parts[:-2]:
+                return command.format(parts[parts.index(directory) + 1])
+        brew = shutil.which("brew")
+        cask = CASK_EXECUTABLES.get(name)
+        if brew and cask and (Path(brew).parent.parent / "Caskroom" / cask).is_dir():
+            return f"brew uninstall --cask {cask}"
+        pacman = shutil.which("pacman") if self.platform.key == "linux" else None
+        if pacman is None:
+            return None
+        result = self.runner.run([pacman, "-Qqo", str(copy)], capture_output=True, check=False, probe=True)
+        if isinstance(result, RunResult) or result.returncode != 0 or not result.stdout.split():
+            return None
+        return f"sudo pacman -Rs {result.stdout.split()[0]}"
 
     def uv_tools_install(self, names: list[str]) -> None:
         """uv tool install for each selected uv-tools.toml entry, at its pin, Python, cutoff and extra pins. Without
@@ -283,7 +346,7 @@ class PackagesMixin:
         uv = self.local_command("uv")
         if uv is None:
             if not self.runner.dry_run and MISE_UV in self.deferred_mise_keys:
-                # Linux's uv comes from mise (mise_install runs first): with mise pending, so are these.
+                # uv comes from mise (mise_install runs first): with mise pending, so are these.
                 self.runner.log(f"Not installing {', '.join(names)} now: uv is missing (pending above with mise)")
                 self.deferred_uv_tools.extend(names)
                 return
