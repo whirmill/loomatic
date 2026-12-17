@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase, ROOT  # noqa: E402
 
 
@@ -95,7 +96,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             for extra in (("--foreground",), ("--no-wait",)):
                 with self.subTest(extra=extra):
                     started = time.monotonic()
-                    res = self.lane("send", "lane-rb", "hello", *extra, LANE_LOCK_TIMEOUT_S="0.3")
+                    res = self.lane("send", "lane-rb", "hello", *extra,
+                                    **constants({"mux_lane.config.LOCK_TIMEOUT_S": 0.3}))
                     self.assertLess(time.monotonic() - started, 5.0)
                     self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
                     self.assertIn("state lock busy: nothing was sent", res.stderr)
@@ -220,7 +222,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             }))
             rpath.write_text("RESULT: done\n")
         trace = self.tmp / "rex-watch-trace.jsonl"
-        res = self.lane("watch", *lanes, "--foreground", LANE_LOCK_TRACE=str(trace))
+        res = self.lane("watch", *lanes, "--foreground", **constants({"mux_lane.state.LOCK_TRACE": str(trace)}))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         rows = [json.loads(line) for line in trace.read_text().splitlines()]
         flush_rows = [row for row in rows if row["where"].startswith("ledger.flush")]

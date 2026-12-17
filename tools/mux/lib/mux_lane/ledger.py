@@ -75,9 +75,10 @@ FLUSHER_CHILD = (
 
 
 def flush_timeout() -> float:
-    """Shared bounded wait (seconds) for a post-outcome flush batch (LANE_FLUSH_TIMEOUT_S, default 10)."""
-    raw = mux_shared.lane_env("FLUSH_TIMEOUT_S") or mux_shared.lane_env("LOCK_TIMEOUT_S")
-    return float(raw) if raw else FLUSH_LOCK_TIMEOUT_S
+    """Shared bounded wait (seconds) for a post-outcome flush batch (LANE_FLUSH_TIMEOUT_S, else the state lock's
+    config.LOCK_TIMEOUT_S, 10)."""
+    raw = mux_shared.lane_env("FLUSH_TIMEOUT_S")
+    return float(raw) if raw else mux_shared.constant("mux_lane.config.LOCK_TIMEOUT_S", FLUSH_LOCK_TIMEOUT_S)
 
 
 def flusher_timeout() -> float:

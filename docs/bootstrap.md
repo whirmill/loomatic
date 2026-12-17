@@ -1384,7 +1384,10 @@ install from a fixture repository (`installer/tests/fixture_tree.py`, #228: the
 unit, the runtime code of the members it `uses` and the small stand-ins of
 `installer/tests/fixtures/tree`), never from the checkout's dotfiles, skills,
 contracts, tools or Pi packages, so a change to those runs pr-gate and not the
-installer's unit. What they assert about the real trees is pr-gate's: the checks
+installer's unit. Every executable it copies keeps an interpreter line and its
+mode (a stub of one is a `/bin/sh` script that exits 1; the rex shim's stand-in
+runs `$REX_BIN_DIR/rex`, else exits 127), checked by
+`installer/tests/test_fixture_tree.py` (#244). What they assert about the real trees is pr-gate's: the checks
 of the real sources (`tests/repo/test_installer_sources.py`,
 `tests/repo/test_python_hygiene.py`, `tests/repo/test_codex_rules_seed.py`) and
 the suites whose assertions name the real baselines, rerun on the checkout

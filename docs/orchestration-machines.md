@@ -48,8 +48,8 @@ side as `zsh -lc '…'`.
 ## How it works
 
 A `--machine` command is forwarded at its entry to the target's own `lane` (#220): the coordinator's `lane` runs
-`ssh <target> zsh -lc 'lane forwarded --interface 1'` (`LANE_REMOTE_TOOL` replaces the words `lane` there, for a
-checkout under test) and writes one JSON line on its stdin, the envelope: the command's words as typed (spaces and shell
+`ssh <target> zsh -lc 'lane forwarded --interface 1'`
+and writes one JSON line on its stdin, the envelope: the command's words as typed (spaces and shell
 words never cross a shell), the launcher's backend, the caller (its machine label, its pane, its lane for a coordinator
 lane, the target label), the local files the command reads (`--task`, `--file`, put's source) inline, the caller's
 cursors (below) and, for `start`, the route resolved here. The command runs there as a local one and prints its output;

@@ -29,6 +29,7 @@ events = importlib.util.module_from_spec(spec)
 sys.modules["herdr_events"] = events  # dataclasses and typing resolve it there
 spec.loader.exec_module(events)
 from fake_mux_fixtures import FAKE_HERDR_EVENTS, temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 
 
 class FakeServer:
@@ -212,7 +213,7 @@ class LaneEventTests(Base):
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "FAKE_WAIT": "done"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S", "LANE_IDLE_GRACE_S",
-                    "LANE_CHECKPOINT_BACKSTOP_S", "LOOMATIC_LANE"):
+                    "LOOMATIC_LANE"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
 
@@ -240,7 +241,7 @@ class LaneEventTests(Base):
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="done")
         out = self.finish(process)
         self.assertIn(f"{self.result} ends with 'RESULT: done'. The lane is done.", out)
-        # On the lane's own change, not on the checkpoint backstop (15 s, LANE_CHECKPOINT_BACKSTOP_S).
+        # On the lane's own change, not on the checkpoint backstop (15 s, config.CHECKPOINT_BACKSTOP_S).
         self.assertLess(time.monotonic() - written, 10)
         self.assertFalse([line for line in self.lines() if "--until blocked --timeout 5000" in line], self.lines())
 
@@ -349,8 +350,8 @@ class LaneEventTests(Base):
         (self.base / "screen").write_text("⏺ gh pr checks --watch running in the background\n> \n")
         self.sent_now()
         tree = self.pane_tree()  # started after the send: this turn's job
-        process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="0",
-                             LANE_HARNESS_GRACE_S="1")
+        process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5",
+                             **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1}))
         time.sleep(2.5)  # five grace periods
         self.assertIsNone(process.poll())
         log = (self.base / "state/lane/lane-e.log").read_text()
@@ -371,8 +372,8 @@ class LaneEventTests(Base):
         (self.base / "screen").write_text("⏺ npm run dev running in the background\n> \n")
         self.sent_now()
         tree = self.pane_tree()
-        env = {"FAKE_AGENT_STATUS": "idle", "LANE_IDLE_GRACE_S": "0.5", "LANE_JOB_MIN_S": "0",
-               "LANE_HARNESS_GRACE_S": "1", "LANE_JOB_NOTICE_S": "1"}
+        env = {"FAKE_AGENT_STATUS": "idle", "LANE_IDLE_GRACE_S": "0.5", "LANE_JOB_NOTICE_S": "1",
+               **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1})}
         process = self.start(**env)
         out, err = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 4, out + err)
@@ -395,7 +396,7 @@ class LaneEventTests(Base):
         tree = self.pane_tree()
         process = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5"],
                                    env={**self.env, "FAKE_AGENT_STATUS": "idle", "LANE_IDLE_GRACE_S": "0.5",
-                                        "LANE_JOB_MIN_S": "0", "LANE_HARNESS_GRACE_S": "1"},
+                                        **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1})},
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(2.5)
         self.assertIsNone(process.poll())
@@ -409,16 +410,16 @@ class LaneEventTests(Base):
         self.sent_now()
         started = time.monotonic()
         self.assertIn("has been idle for", self.finish(self.start(
-            FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="0",
-            LANE_HARNESS_GRACE_S="1")))
+            FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5",
+            **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1}))))
         self.assertLess(time.monotonic() - started, 10)
         os.killpg(tree.pid, signal.SIGKILL)
         tree.wait()
-        # Started later but younger than LANE_JOB_MIN_S (a status line, a hook): no job either.
+        # Started later but younger than config.JOB_MIN_S (a status line, a hook): no job either.
         self.pane_tree()
         self.assertIn("has been idle for", self.finish(self.start(
-            FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="600",
-            LANE_HARNESS_GRACE_S="1")))
+            FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5",
+            **constants({"mux_lane.config.JOB_MIN_S": 600, "mux_lane.config.HARNESS_GRACE_S": 1}))))
 
     def test_a_job_started_before_the_last_send_still_counts(self) -> None:
         """A lane starts its watch, the coordinator sends an addendum; the watch is still its job."""
@@ -426,8 +427,8 @@ class LaneEventTests(Base):
         time.sleep(1.1)
         (self.base / "state/lane").mkdir(parents=True, exist_ok=True)
         (self.base / "state/lane/lane-e.sent").write_text(json.dumps({"time": time.time()}))  # after the job
-        process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5", LANE_JOB_MIN_S="0",
-                             LANE_HARNESS_GRACE_S="1")
+        process = self.start(FAKE_AGENT_STATUS="idle", LANE_IDLE_GRACE_S="0.5",
+                             **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1}))
         time.sleep(2)
         self.assertIsNone(process.poll())
         self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e.log").read_text())
@@ -466,7 +467,7 @@ class LaneEventTests(Base):
 
     def test_without_a_result_file_a_checkpoint_ends_the_wait_and_the_lane_works_on(self) -> None:
         self.checkpoint("before this wait")
-        process = self.plain(LANE_CHECKPOINT_BACKSTOP_S="0.2")
+        process = self.plain(**constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.2}))
         self.server.wait_subscribers(1)
         time.sleep(0.5)
         self.assertIsNone(process.poll())  # the earlier checkpoint is the baseline
@@ -488,7 +489,7 @@ class LaneEventTests(Base):
         self.assertIn("settled: done", self.finish(self.plain(FAKE_AGENT_STATUS="done")))
 
     def test_a_checkpoint_is_also_read_on_a_state_change(self) -> None:
-        process = self.start(LANE_CHECKPOINT_BACKSTOP_S="60")
+        process = self.start(**constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 60}))
         self.server.wait_subscribers(1)
         self.checkpoint("pick a port")
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="working")
@@ -523,7 +524,7 @@ class WatchEventTests(Base):
         self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "LANE_IDLE_GRACE_S": "600"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S",                     "LANE_CHECKPOINT_BACKSTOP_S", "LOOMATIC_LANE", "LANE_WATCH_POLL_S"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S",                     "LOOMATIC_LANE"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
         for lane, pane in (("lane-a", "w1:p1"), ("lane-b", "w1:p2")):
@@ -618,7 +619,8 @@ class WatchEventTests(Base):
                  "data": {"pane_id": "w1:p2", "workspace_id": "w1", "agent_status": "idle"}}
         guard = subprocess.run([sys.executable, str(LANEGUARD)], capture_output=True, text=True, timeout=30,
                                env={**self.env, "HERDR_BIN_PATH": str(self.base / "bin/herdr"),
-                                    "LANE_BIN": str(LANE), "HERDR_PLUGIN_STATE_DIR": str(self.base / "plugin"),
+                                    **constants({"laneguard.LAUNCHER": str(LANE)}),
+                                    "HERDR_PLUGIN_STATE_DIR": str(self.base / "plugin"),
                                     "LANE_GUARD_SETTLE_S": "0", "HERDR_PLUGIN_EVENT_JSON": json.dumps(event)})
         self.assertEqual(guard.returncode, 0, guard.stderr)
         self.assertTrue(any("notification show Lane lane-b has a result nobody is waiting for" in line
@@ -635,7 +637,7 @@ class WatchEventTests(Base):
 
     def test_the_backstop_finds_a_result_and_a_checkpoint_without_an_event(self) -> None:
         # No batch window: two lanes hold a summary checkpoint 30 s by default (#131), which this test does not pin.
-        process = self.watch(LANE_CHECKPOINT_BACKSTOP_S="0.3", LANE_WATCH_COALESCE_S="0")
+        process = self.watch(LANE_WATCH_COALESCE_S="0", **constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.3}))
         self.server.wait_subscribers(1)
         with (self.states / "lane-a.checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": "pick a port"}) + "\n")
@@ -689,7 +691,7 @@ class WatchEventTests(Base):
         (self.base / "shell_pid").write_text(str(tree.pid))
         time.sleep(1.5)
         (self.base / "status-lane-a").write_text("idle")
-        env = {"LANE_JOB_MIN_S": "0", "LANE_HARNESS_GRACE_S": "1", "LANE_JOB_NOTICE_S": "1"}
+        env = {"LANE_JOB_NOTICE_S": "1", **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1})}
         out = self.finish(self.watch(**env), 4)  # only a notice: the lanes keep going, like a checkpoint
         self.assertRegex(out, r"Herdr lane lane-a: JOB NOTICE: idle for 0 min on its own background job pid \d+ "
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
@@ -703,7 +705,7 @@ class WatchEventTests(Base):
         self.server.close()
         self.sock.unlink()
         self.server = FakeServer(self.sock, refuse="unknown_method")
-        process = self.watch(LANE_WATCH_POLL_S="0.2")
+        process = self.watch(**constants({"mux_lane.config.WATCH_POLL_S": 0.2}))
         self.wait_for(lambda: self.agent_gets() >= 6)  # polled
         self.file("lane-a").write_text("RESULT: done\n")
         self.assertIn("ends with 'RESULT: done'", self.finish(process))
