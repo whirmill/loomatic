@@ -38,7 +38,6 @@ def _hygiene() -> Iterator[None]:
 def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     """The lane engine in process on one backend name, the fake provider standing in for it (test_lane_generic)."""
     base = hygiene.mkdtemp("lane codex wake ")
-    monkeypatch.delenv("LANE_CODEX_QUEUE_TIMEOUT_S", raising=False)
     try:
         yield Engine(request.param, base, monkeypatch)
     finally:
@@ -147,24 +146,43 @@ def test_a_watch_whose_codex_wake_falls_back_leaves_the_result_unread(engine: En
     assert after is not None and after["delivered"] == digest(path)
 
 
+def queue_calls(calls: Path) -> list[str]:
+    """The `codex queue` calls the fake logged (a message's further lines are not calls)."""
+    return [line for line in calls.read_text().splitlines() if line.startswith("queue --thread ")]
+
+
 def test_only_a_queue_that_exits_0_delivers_and_an_unshown_notice_records_nothing(
         engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed `codex queue` whose notification was not shown either records neither digest (nobody was told); one
-    that exits 0 writes `delivered` and the caller's cursor, and a re-armed wait then stays silent on the result."""
-    fake_codex(engine, "exit 1")
-    monkeypatch.setattr(engine.fake, "notice", lambda *_args, **_kwargs: "no terminal took it")
+    that exits 0 writes `delivered` and the caller's cursor and shows no notification (one wake, never two), and a
+    re-armed wait then stays silent on the result."""
+    calls = fake_codex(engine, "exit 1")
+    asked: list[str] = []
+
+    def unshown(title: str, _body: str, **_kwargs: object) -> str:
+        asked.append(title)
+        return "no terminal took it"
+    monkeypatch.setattr(engine.fake, "notice", unshown)
     pane, path = finished_pane(engine)
     code, out, err = engine.run("wait", pane, "--thread", "t-3", "--no-detach", "--timeout-min", "0.05")
     assert code == 0, (out, err)
+    assert len(queue_calls(calls)) == 1 and asked == [f"Lane {pane} needs its coordinator"], (calls.read_text(), asked)
     record, cursor = record_and_cursor(engine, pane)
     assert (record["announced"], record["delivered"]) == (None, None)
     assert "result" not in cursor, cursor
     assert "notification not shown: no terminal took it" in engine.state.state_path(pane, ".log").read_text()
+    # The wake that succeeds: a fresh call log and no notice asked for, so both below are this wait's alone.
+    calls.unlink()
+    asked.clear()
     calls = fake_codex(engine, "exit 0")
     code, out, err = engine.run("wait", pane, "--thread", "t-3", "--no-detach", "--timeout-min", "0.05")
     assert code == 0, (out, err)
+    queued = queue_calls(calls)
+    assert len(queued) == 1 and queued[0].startswith("queue --thread t-3 --message "), calls.read_text()
     assert "RESULT: done" in calls.read_text()
+    assert asked == [] and engine.fake.notices == [], (asked, engine.fake.notices)
     record, cursor = record_and_cursor(engine, pane)
     assert (record["announced"], record["delivered"], cursor["result"]) == (None, digest(path), digest(path))
     code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.005")
     assert code == 0 and "wait timed out" in out and "RESULT: done" not in out, (out, err)
+
