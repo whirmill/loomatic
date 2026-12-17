@@ -463,6 +463,18 @@ The pane arranger is gone (owner decision, #251): panes are arranged in the Rex 
 (`mux_layout_plan.py`, `mux_layout_presets.py`, `mux_rex/layout.py` and `mux_herdr/layout.py` under
 `~/.local/lib/mux`) stay until removed by hand: [cleanup.md](cleanup.md).
 
+### Retired: tfswitch
+
+The opt-in `tfswitch` component (Terraform version switcher, mise `github:warrensbox/terraform-switcher` 1.21.0) is
+gone (#255): Terraform comes from mise, per project ([Runtime policy](#runtime-policy)). tfswitch was a version manager
+installed by a version manager, and its one global `terraform` link let a pane or lane switch the version under another.
+What it installed is removed by hand ([cleanup.md](cleanup.md)): the `tfswitch.installed` marker, its mise install with
+its `~/.local/bin/tfswitch` link, and the Terraform versions and `terraform` link tfswitch itself wrote; a Homebrew
+`tfswitch` stays too. Each install writes the install record without the name. A `--components` list, a pinned
+selection or an overlay `[selection]` `components` still naming `tfswitch` stops the install before anything is
+written, saying it was removed; the former dependency name `tfswitch` in an overlay's `dependencies` (or
+`--dependencies`) still loads, selects nothing and prints one deprecation line: drop it.
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -550,6 +562,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 | `~/.gitconfig.local` | 0644 | text |
 | `~/.config/direnv/direnvrc` | 0644 | text; under `$XDG_CONFIG_HOME/direnv/` when set. Your direnv helper functions, for example one that exports a per-project tool config directory, called by a one-line `.envrc`: paths only, no secrets |
 | `~/.config/direnv/direnv.toml` | 0644 | TOML; under `$XDG_CONFIG_HOME/direnv/` when set. direnv's `[global]` options. Avoid a `[whitelist]` prefix covering shared repository trees: any collaborator could then run code in your shell on `cd` |
+| `~/.config/mise/config.toml` | 0644 | TOML; under `$XDG_CONFIG_HOME/mise/` when set. mise's global config: your default runtime versions and settings ([Runtime policy](#runtime-policy)); Loomatic ships none |
 
 - **Never secrets.** `~/.config/zsh/secrets.zsh`, auth stores (`auth.json`,
   `~/.claude.json`, `~/.netrc`, `~/.git-credentials`), credentials directories
@@ -633,7 +646,7 @@ packages run each launcher job with `mux-job`, from the default `mux` component:
 `posting` ([API client](posting.md)),
 `lazydocker` and `harlequin` ([container and SQL TUIs](lazydocker-harlequin.md)),
 `toolkit` (the people tools, [above](#install-behavior) and in the [package lists](#package-sources)), `lsp-extra`
-(the opt-in language servers, [Language servers](#language-servers)), and the stack-specific tools `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli` and
+(the opt-in language servers, [Language servers](#language-servers)), and the stack-specific tools `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `1password-cli` and
 `dive` ([Opt-in tools](#opt-in-tools)).
 The configuration-only sync keeps an opt-in component current only where
 it is installed: the install record names it, or its installed marker exists.
@@ -823,7 +836,6 @@ the distribution (`installer/linux-packages.txt`, checked, never installed with 
 | `hadolint` | Dockerfile linter | mise `aqua:hadolint/hadolint` 2.16.1 | same |
 | `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`exclude-newer 2026-12-11T00:00:00Z`) | same |
 | `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash` | nothing (the distribution's bash) |
-| `tfswitch` | Terraform version switcher | mise `github:warrensbox/terraform-switcher` 1.21.0 | same |
 | `1password-cli` | 1Password CLI `op` | mise `http:1password-cli` 2.43.0 ([1password-cli](#1password-cli)) | same |
 | `dive` | Docker image layer explorer, beside `lazydocker` | mise `aqua:wagoodman/dive` 0.13.1 | same |
 
@@ -833,7 +845,7 @@ and `argocd`, through the `kubernetes-azure` component. Everything above at once
 
 ```sh
 python3 installer/sync.py install --yes --components \
-  kubernetes-azure,lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,tfswitch,1password-cli,dive
+  kubernetes-azure,lsp-extra,pandoc,act,psql,redis-cli,hadolint,ty,bash,1password-cli,dive
 ```
 
 The same set as an overlay selection:
@@ -841,7 +853,7 @@ The same set as an overlay selection:
 ```toml
 [selection]
 components = ["kubernetes-azure", "lsp-extra", "pandoc", "act", "psql", "redis-cli", "hadolint", "ty", "bash",
-              "tfswitch", "1password-cli", "dive"]
+              "1password-cli", "dive"]
 ```
 
 ### Retired dependency names
@@ -891,7 +903,8 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 | `full`, `base` (the former aliases) | the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components (`full` also `browser-debug`) |
 | `agent-shell`, `agent-search`, `agent-checks` (the former aliases), `uv`, `yq`, `shellcheck`, `shfmt`, `actionlint`, `ast-grep`, `glab`, `ripgrep`, `fd`, `fzf`, `jq`, `gh`, `timeout`, `yamllint` | the `agent-shell` component (which every harness also implies) |
 | `semgrep` | the `semgrep` component |
-| `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `tfswitch`, `1password-cli`, `dive` | the component of the same name |
+| `pandoc`, `act`, `psql`, `redis-cli`, `hadolint`, `ty`, `bash`, `1password-cli`, `dive` | the component of the same name |
+| `tfswitch` | nothing: its component retired, Terraform comes from mise per project ([Retired: tfswitch](#retired-tfswitch)) |
 | `kubernetes-azure`, `kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `azure-cli` | the `kubernetes-azure` component |
 | `az-log-analytics` | nothing: a manual step ([az-log-analytics](#az-log-analytics)) |
 | `lsp`, `lsp-markdown`, `lsp-web`, `lsp-js-ts`, `lsp-lua`, `lsp-python`, `lsp-bash`, `lsp-docker`, `lsp-compose`, `lsp-yaml`, `lsp-toml`, `stylua` | the `nvim` component |
@@ -1248,7 +1261,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 59 | lsp-tailwind | opt-in (lsp-extra) | mise `npm:@tailwindcss/language-server` 0.16.0 | same | — | F6 sidecar; cutoff 2026-07-18 |
 | 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the host's Go |
 | 61 | lsp-terraform | opt-in (lsp-extra) | mise `aqua:hashicorp/terraform-ls` 0.39.1 | same | — | aqua checksum |
-| 62 | tfswitch | opt-in (tfswitch) | mise `github:warrensbox/terraform-switcher` 1.21.0 | same | — | Lock sha256 |
+| 62 | tfswitch | retired (#255) | — | — | — | Terraform from mise per project ([Runtime policy](#runtime-policy)) |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
 | 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.84.0 | same | — | aqua checksum; cosign or attestations at lock |
 | 65 | uv | default (agent-shell) | mise `aqua:astral-sh/uv` 0.13.9 | same | — | GitHub attestations at lock; F12, macOS too since #249 |
@@ -1423,6 +1436,42 @@ op_real=$(readlink -f ~/.local/bin/op) && sudo groupadd -f onepassword-cli && su
 ```
 
 Repeat it after each pin bump (a new version is a new file). Loomatic never runs `op`.
+
+## Runtime policy
+
+One manager per language runtime on every machine (owner decision, #255); Loomatic's own tools do not depend on it
+(they are the pinned `installer/mise.toml` keys, linked into `~/.local/bin`):
+
+| Runtime | Manager | A project chooses its version in |
+|---|---|---|
+| Node (with npm, pnpm, yarn) | mise `node` | mise files |
+| Java, with Maven, Gradle and Kotlin | mise `java`, `maven`, `gradle`, `kotlin` (or the project's `./mvnw`, `./gradlew`) | mise files |
+| Ruby | mise `ruby` (precompiled builds) | mise files |
+| Go | mise `go` | mise files (`go.mod`'s `toolchain` line is Go's own) |
+| Terraform | mise `terraform` | mise files |
+| Python | uv (`uv python`, a project's `.venv`) | `.python-version`, `requires-python` |
+| Rust | rustup (`~/.cargo/bin`) | `rust-toolchain.toml` |
+
+- **Explicit mise files only.** An organization's `mise.toml` sits above its repositories (for example
+  `$SOURCES_ROOT/<org>/mise.toml`): mise reads every config file from the current directory up, so it covers each
+  repository and Worktrunk worktree below it. A repository's committed `mise.toml` refines it, and `mise.local.toml`
+  is the machine's own override (a Terraform version matching CI, for one). Git-ignore `mise.local.toml` globally,
+  in git's global excludes file (`~/.config/git/ignore` by default, which Loomatic does not manage). A file with
+  `[env]`, tasks or templates needs `mise trust` once (or `trusted_config_paths` in the global config); `[tools]`
+  alone does not.
+- **No idiomatic version files.** mise reads no `.nvmrc`, `.node-version`, `.java-version`, `.sdkmanrc`,
+  `.ruby-version`, `.go-version` or `.terraform-version`: leave `idiomatic_version_file_enable_tools` unset (mise's
+  default, none). A repository that has only such a file, or only Terraform's `required_version` constraint, gets
+  its version from a `mise.local.toml` beside it. uv's and rustup's own files above are theirs, not mise's.
+- **The global config comes from your overlay.** `~/.config/mise/config.toml` (default versions under `[tools]`,
+  `[settings]`) is an [overlay](#overlay-your-machine-local-files-from-a-repository-of-your-own) target, never a
+  file of this repository; `~/.config/mise/config.local.toml` stays machine-local.
+  Keep secrets out of it (no `[env]` tokens: the file is 0644 and the overlay checks only its syntax and a private-key
+  marker) and add no broad `trusted_config_paths` (a prefix over your source roots would run a cloned repository's own
+  `mise.toml` env, hooks and tasks on `cd`, the same hazard as a broad direnv whitelist).
+- The shell activates mise in every zsh but a plain `zsh -c` ([mise activation](#shell-editor-and-terminal-notes));
+  SDKMAN, tfswitch, nvm, rvm, rbenv, pyenv, jenv, goenv, nodenv and asdf are not used: the managed `.zshrc` loads none
+  of them and the prompt has no segment for them. What they left is in [cleanup.md](cleanup.md).
 
 ## Git and SSH
 
@@ -1680,7 +1729,7 @@ its head commit, and runs it again on the default branch after each promotion.
   but a plain `zsh -c` (which reads only `.zshenv`; `ssh host cmd` is one, and so is forge-task's `post_merge` in
   `zsh -f -c`, which needs none of it): `eval "$(mise activate zsh)"` when `mise` is on `PATH`, after the path
   priorities (interactive TTY shells after the plugins too), so the tools of your own mise configuration
-  (`~/.config/mise`, a project's `mise.toml`, `.tool-versions` or `.nvmrc` as mise reads them) come first and follow
+  (`~/.config/mise` and the explicit mise files of the [runtime policy](#runtime-policy)) come first and follow
   `cd` and each prompt. Without mise (an `access-only` home) it does nothing; `LOOMATIC_MISE_ACTIVATE=0` turns it
   off. Rex's CLI (`$REX_BIN_DIR`) stays first. The bootstrap's own tools (mise's Node among them) are links and shims
   in `~/.local/bin` and need no activation. It exports `MISE_ACTIVATE_SHIMS=false` unless you exported a value: mise

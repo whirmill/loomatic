@@ -232,7 +232,7 @@ class ZshAgentShellTests(unittest.TestCase):
             marked = {**env, "CLAUDECODE": "1"}
 
             # Probe stock options at the top (env.zsh), lower (compinit) and late (Worktrunk's eval'd init) parts
-            # of .zshrc, and in sdkman-init.sh when the lazy `sdk` loads it after .zshrc restored bash-compat.
+            # of .zshrc.
             probe_line = (
                 'print -r -- "PROBE:{tag}:$([[ -o shwordsplit ]] && echo on || echo off):'
                 '$([[ -o nomatch ]] && echo on || echo off)"\n'
@@ -242,16 +242,6 @@ class ZshAgentShellTests(unittest.TestCase):
                 probe_line.format(tag="top") + env_zsh.read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
-            sdkman = home / ".sdkman/bin/sdkman-init.sh"
-            sdkman.parent.mkdir(parents=True)
-            sdkman.write_text(
-                probe_line.format(tag="sdk-init")
-                + 'sdk() {{ print -r -- "SDK:$#:$1|$2"; {probe} }}\n'.format(probe=probe_line.format(tag="sdk").strip()),
-                encoding="utf-8",
-            )
-            candidate_bin = home / ".sdkman/candidates/java/21/bin"
-            candidate_bin.mkdir(parents=True)
-            (candidate_bin.parent.parent / "current").symlink_to("21")
             (home / "completion-fixture/compinit").write_text(
                 probe_line.format(tag="compinit") + "return 0\n",
                 encoding="utf-8",
@@ -268,35 +258,24 @@ class ZshAgentShellTests(unittest.TestCase):
             lines = result.stdout.splitlines()
             self.assertIn("PROBE:compinit:off:on", lines, lines)
             self.assertIn("PROBE:wt:off:on", lines, lines)
-            self.assertNotIn("PROBE:sdk-init:off:on", lines, lines)  # SDKMAN loads lazily, never at startup
             path_entries = [line for line in lines if not line.startswith("PROBE:")]
-            self.assertIn(str(home / ".sdkman/candidates/java/current/bin"), path_entries)
             self.assertEqual(path_entries[0], rex_bin, path_entries)
             self.assertEqual(path_entries.count(rex_bin), 1, path_entries)
             self.assertNotIn("/tmp/a", path_entries)
             self.assertNotIn("b/bin", path_entries)
 
-            # Verify options before, top (env.zsh sourced inside .zshrc), compinit, wt, restored after .zshrc, and
-            # inside a lazy `sdk` call made with the restored bash-compat options (word splitting on, $v unquoted).
+            # Verify options before, top (env.zsh sourced inside .zshrc), compinit, wt and restored after .zshrc.
             cmd = (
                 'unset ZSH_ENV_SOURCED_THIS_SHELL; '
                 'print -r -- "PROBE:before:$([[ -o shwordsplit ]] && echo on || echo off):'
                 '$([[ -o nomatch ]] && echo on || echo off)"; '
                 'source ~/.zshrc; '
                 'print -r -- "PROBE:after:$([[ -o shwordsplit ]] && echo on || echo off):'
-                '$([[ -o nomatch ]] && echo on || echo off)"; '
-                'v="use java"; sdk $v; sdk version; '
-                'print -r -- "PROBE:after-sdk:$([[ -o shwordsplit ]] && echo on || echo off):'
                 '$([[ -o nomatch ]] && echo on || echo off)"'
             )
             lifecycle = run_zsh(["-lc", cmd], marked)
             self.assertEqual(lifecycle.returncode, 0, lifecycle.stderr)
             probes = [line for line in lifecycle.stdout.splitlines() if line.startswith("PROBE:")]
-            self.assertEqual(
-                [line for line in lifecycle.stdout.splitlines() if line.startswith("SDK:")],
-                ["SDK:2:use|java", "SDK:1:version|"],
-                lifecycle.stdout,
-            )
             self.assertEqual(
                 probes,
                 [
@@ -306,10 +285,6 @@ class ZshAgentShellTests(unittest.TestCase):
                     "PROBE:compinit:off:on",  # lower .zshrc (compinit)
                     "PROBE:wt:off:on",      # late .zshrc (Worktrunk's eval'd shell init)
                     "PROBE:after:on:off",   # restored at the end of .zshrc
-                    "PROBE:sdk-init:off:on",  # first `sdk`: sdkman-init.sh sourced under stock options
-                    "PROBE:sdk:off:on",     # ... and the loaded `sdk` it delegates to
-                    "PROBE:sdk:on:off",     # a later `sdk` runs with the caller's options
-                    "PROBE:after-sdk:on:off",  # the caller's options survive the lazy load
                 ],
                 probes,
             )

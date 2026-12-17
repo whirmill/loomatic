@@ -47,7 +47,7 @@ shadowed. Versions, the managed paths and the self-updater settings:
 
 ## Opt-in tools
 
-Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, tfswitch, the 1Password CLI, dive, Homebrew bash 4+ and the
+Stack-specific tools (pandoc, act, psql, redis-cli, hadolint, ty, the 1Password CLI, dive, Homebrew bash 4+ and the
 opt-in language servers) install only on request: the list, how each installs and the command are in
 [Opt-in tools](bootstrap.md#opt-in-tools).
 
