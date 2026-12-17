@@ -538,8 +538,10 @@ Procedure (user-invoked):
    root loads the orchestration skill.
 4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
    the orphans of its own workspace or session). For each lane read
-   `lane result <name>`, its checkpoints and `lane history <name>` (what was
-   sent and delivered), and the brief in the lane's directory. Drive them
+   `lane result <name>`, its checkpoints, its usage-log timeline (what was
+   sent and delivered: the
+   [jq recipe](orchestration-coordination.md#reading-the-usage-log)) and the
+   brief in the lane's directory. Drive them
    from your pane as they are ([who drives a lane](#who-drives-a-lane)): their
    records keep the old coordinator pane, so they stay under `lane status --all`.
 5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait

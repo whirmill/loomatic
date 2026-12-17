@@ -87,7 +87,7 @@ def route_of(record: dict) -> dict | None:
 
 
 def route_text(role: object, route: dict) -> str:
-    """A record's route (route_of), as status, history and result say it."""
+    """A record's route (route_of), as status and result say it."""
     skipped = [item for item in route.get("skipped") or [] if isinstance(item, dict)]
     how = ("skipped " + "; ".join(
         f"{' / '.join(str(value) for value in (item.get('route') or {}).values() if value) or '?'} "

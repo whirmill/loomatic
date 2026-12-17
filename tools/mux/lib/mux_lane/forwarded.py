@@ -46,8 +46,7 @@ TRAILER = "\x1elane-forwarded "  # the trailer's prefix: a record separator no c
 FILE_MARK = "\x00file:"  # an argv word standing for the envelope's file N (no real argument holds a NUL)
 ENVELOPE_MAX = 8 << 20  # bytes of one envelope line: a brief, a prompt file or a `put` source (PUT_MAX) and cursors
 # The commands a caller forwards here (forwarding.FORWARDED_COMMANDS).
-COMMANDS = frozenset({"start", "brief", "send", "wait", "watch", "read", "result", "close", "status", "put",
-                      "history"})
+COMMANDS = frozenset({"start", "brief", "send", "wait", "watch", "read", "result", "close", "status", "put"})
 NONCE = re.compile(r"[0-9a-f]{32}")  # an envelope's per-call token (forwarding.call: secrets.token_hex(16))
 REFUSED_EXIT = 2  # an envelope refused before the command ran (interface, stale instance, invalid envelope)
 

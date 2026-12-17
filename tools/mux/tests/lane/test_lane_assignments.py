@@ -325,7 +325,6 @@ def lines(path: Path) -> list[dict]:
 
 def test_the_usage_log_appends_one_line_per_event_under_concurrency(state_home: Path) -> None:
     """Eight writers at once, 150 rows each: every row is one whole line of the log, none lost or interleaved."""
-    usage_log = usage()
     writers(state_home, 8, 150)
     log = state_home / "events.jsonl"
     found = lines(log)
@@ -334,7 +333,6 @@ def test_the_usage_log_appends_one_line_per_event_under_concurrency(state_home: 
     assert {(row["ev"], row["machine"], row["v"], row["armed"]) for row in found} == {("deliver", "box1", 1, True)}
     assert all(row["ts"].endswith("Z") for row in found)
     assert log.stat().st_mode & 0o777 == 0o600
-    assert usage_log.rows(log) == found
 
 
 def test_the_usage_log_rotates_once_at_its_bound(state_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -372,11 +370,10 @@ def test_a_usage_row_names_its_fields_and_never_a_body(state_home: Path) -> None
 
 def test_an_unwritable_usage_log_is_no_error(state_home: Path) -> None:
     """A usage log that cannot be written (here a directory in its place: refused even to root) never fails the
-    command: record returns False, raises nothing, and rows reads what there is."""
+    command: record returns False and raises nothing."""
     usage_log = usage()
     (state_home / "events.jsonl").mkdir(parents=True)
     assert usage_log.record("send", send_id="s1", caller="default") is False
-    assert usage_log.rows() == []
 
 
 def test_the_prune_keeps_the_usage_log(state_home: Path) -> None:

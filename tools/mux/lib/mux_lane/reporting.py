@@ -8,7 +8,7 @@ import math
 import sys
 from pathlib import Path
 
-from . import ctx, usage
+from . import ctx
 from .backend import LocalPanes, current_name, no_choice, pane_backend
 from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, mux_label, server_status_command
 from .checkpoints import checkpoint_news
@@ -21,7 +21,6 @@ from .processes import any_wait
 from .results import before_send, read_result, route_of, route_text
 from .scope import is_child
 from .state import flat_record_note, lane_records, last_line, state_path, use_record
-from .texts import engine
 
 
 def status(args: argparse.Namespace) -> int:
@@ -346,64 +345,3 @@ def lane_situation(lane: str, pane: str | None, state: str | None, error: str | 
     if verdict.job is None and state in SETTLED_STATES:
         verdict.job = own()
     return verdict
-
-
-def event_line(row: dict) -> str:
-    """One usage-log row as `history` prints it: time, event and what it says (never a body)."""
-    ev = str(row.get("ev") or "?")
-    parts: list[str] = []
-    if ev == "start":
-        parts.append(" ".join(str(row[key]) for key in ("kind", "backend") if row.get(key)))
-        if row.get("forced"):
-            parts.append("started with --force (over the lane cap)")
-    elif ev == "send":
-        parts.append({"failed": "not sent (the submission failed)"}.get(str(row.get("outcome")), str(row.get("outcome")
-                                                                                                    or "submitted")))
-        parts.append("wait armed" if row.get("armed") else "--no-wait")
-    elif row.get("outcome"):
-        parts.append(str(row["outcome"]) + (f" ({row['checkpoint_kind']})" if row.get("checkpoint_kind") else ""))
-    if ev == "close" and row.get("forced"):
-        parts.append("forced (--force)")
-    if row.get("result_sha256"):
-        parts.append(f"result {str(row['result_sha256'])[:12]}")
-    if isinstance(row.get("latency_s"), (int, float)):
-        parts.append(f"{row['latency_s']:g} s after it was written")
-    about = [f"send {row['send_id']}" if row.get("send_id") else "",
-             f"caller {row['caller']}" if row.get("caller") else ""]
-    tail = ", ".join(item for item in about if item)
-    return "  ".join(item for item in (str(row.get("ts") or "?"), ev, " ".join(part for part in parts if part),
-                                         f"({tail})" if tail else "") if item)
-
-
-def history(lane: str, every: bool, as_json: bool, lines: int) -> int:
-    """`lane history`: the usage log's rows about the lane on this machine (usage.py: its start, sends, waits armed,
-    outcomes delivered, close), from its last start on (`every`: all of them). A lane on another machine (its pointer
-    here): there, where its start, sends and waits write them; a lane forwarded here from another machine: here."""
-    from .forwarding import pointer
-    rows = [row for row in usage.rows() if row.get("target") == lane]
-    if not every:
-        starts = [index for index, row in enumerate(rows) if row.get("ev") == "start"]
-        rows = rows[starts[-1]:] if starts else rows
-    if (far := pointer(lane)) is not None and not every:
-        # Its rows are on its machine: an earlier lane of that name that ran here is --all's.
-        hint = f"{lane}: it runs on {far['machine']}: its history is there: run {ctx.TOOL} history {lane} on {far['machine']}"
-        print("[]" if as_json else hint)
-        if as_json:
-            print(hint, file=sys.stderr)
-        return 0
-    if not rows:
-        if as_json:
-            print("[]")
-            return 0
-        print(f"{lane}: no events in this machine's usage log ({usage.path()}); lanes before {engine()} kept only their "
-              f"log: {state_path(lane, '.log')}")
-        return 0
-    shown = rows[-lines:]
-    if as_json:
-        print(json.dumps(shown, indent=2, ensure_ascii=False))
-        return 0
-    if len(rows) > len(shown):
-        print(f"[... {len(rows) - len(shown)} earlier events; --lines N shows more]")
-    for row in shown:
-        print(event_line(row))
-    return 0

@@ -241,7 +241,6 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(len(self.archives()), 1)  # released as a normal close: its directory archived
         last = usage_rows(self.base / "xdg/lane", "lane-w")[-1]
         self.assertEqual((last["ev"], last["outcome"], last.get("forced")), ("close", "released", True))
-        self.assertIn("forced (--force)", self.run_tool("history", "lane-w").stdout)
         # A normal close records no `forced`.
         self.run_tool("start", "lane-i", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(self.run_tool("close", "lane-i").returncode, 0)

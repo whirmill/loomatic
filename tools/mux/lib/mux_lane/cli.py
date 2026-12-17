@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
                        + "; --cwd is a path on that machine")
     begin.add_argument("--force", action="store_true",
                        help="start even when the target machine's lanes reach its lane cap (lane-heavy's lane budget; "
-                            "recorded in the lane history); never lifts a taken name or worktree")
+                            "recorded in the usage log); never lifts a taken name or worktree")
     begin.add_argument("--wt-branch", metavar="BRANCH",
                        help="--cwd is the repository: start in BRANCH's Worktrunk worktree there, created when "
                             "missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "
@@ -123,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "then close it")
     end.add_argument("--force", action="store_true",
                      help="close a working or unknown lane too, stopping its harness (with --cascade, its "
-                          "lanes too; with --wait, once the wait times out); history records it as forced")
+                          "lanes too; with --wait, once the wait times out); the usage log records it as forced")
     end.add_argument("--timeout-min", type=float, default=CLOSE_WAIT_MIN,
                      help=f"bound for --wait (default {CLOSE_WAIT_MIN})")
     end.add_argument("--cascade", action="store_true",
@@ -148,11 +148,6 @@ def build_parser() -> argparse.ArgumentParser:
     shown.add_argument("--file", type=Path, metavar="PATH", help="another file there (default: the recorded one)")
     shown.add_argument("--lines", type=int, default=RESULT_LINES, metavar="N",
                        help=f"last N lines (default {RESULT_LINES})")
-    past = commands.add_parser("history", help="print a lane's rows of this machine's usage log")
-    past.add_argument("lane")
-    past.add_argument("--all", action="store_true", help="every lane of that name, not only since its last start")
-    past.add_argument("--json", action="store_true", help="print the raw events")
-    past.add_argument("--lines", type=int, default=50, metavar="N", help="last N events (default 50)")
     copier = commands.add_parser("put", help="copy a local file into the lane's directory on its machine")
     copier.add_argument("lane")
     copier.add_argument("source", type=Path, help="a file on this machine")
@@ -303,11 +298,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         if args.command == "put":
             from .assignment import put
             return put(args.lane, args.source, args.name)
-        if args.command == "history":
-            if args.lines <= 0:
-                parser.error("--lines must be positive")
-            from .reporting import history
-            return history(args.lane, args.all, args.json, args.lines)
         if args.command == "brief":
             if args.result and not args.result.is_absolute():
                 parser.error("--result must be an absolute path on the lane's machine")

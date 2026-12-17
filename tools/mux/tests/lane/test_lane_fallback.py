@@ -4,7 +4,7 @@
 The routing table's chain, [[roles.<role>.routes]] (and the deprecated [roles.<role>.fallback], read as a chain of
 two), its refusals, the route plan and its flags (--route N, --no-fallback, the retired --fallback), the walk that
 skips an entry on a failed login check (here and on --machine) or an unexpired quota marker and stops on anything
-else, its visibility (one FALLBACK: line, the start record's `route`, history, status, result), `lane route`, the
+else, its visibility (one FALLBACK: line, the start record's `route`, status, result), `lane route`, the
 quota markers a wait or watch sets from Pi's structured error on Rex, the recovery they name, and `lane quota`.
 Fakes only: the Herdr and Rex fakes of the other lane tests, fake harness CLIs; no live multiplexer, harness,
 provider or user state is touched.
