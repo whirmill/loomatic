@@ -351,21 +351,27 @@ class BoundedLockTests(unittest.TestCase):
                     threading.Thread(target=fire, daemon=True).start()
                     return real_commit(delivered, **kw)
 
-                with unittest.mock.patch.dict(os.environ, self.env):
+                class Stopped(Exception):
+                    """A stop the wait ran (its os._exit, which would end this test process silently)."""
+
+                code = None
+                with unittest.mock.patch.dict(os.environ, self.env), \
+                        unittest.mock.patch("os._exit", side_effect=Stopped):
                     if target.startswith("cli"):
                         args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath)])
                         main = sending.send_or_wait
                     else:
                         args = parser.parse_args(["watch", lane, "--foreground"])
                         main = watching.watch_main
-                    if target.endswith("between"):
-                        with unittest.mock.patch("builtins.print", side_effect=print_then_sigterm):
-                            code = main(args, parser)
-                    else:
-                        with unittest.mock.patch("builtins.print"), \
-                             unittest.mock.patch.object(delivery, "commit", side_effect=commit_with_mid_sigterm):
-                            code = main(args, parser)
-                self.assertEqual(code, 0)
+                    with contextlib.suppress(Stopped):
+                        if target.endswith("between"):
+                            with unittest.mock.patch("builtins.print", side_effect=print_then_sigterm):
+                                code = main(args, parser)
+                        else:
+                            with unittest.mock.patch("builtins.print"), \
+                                 unittest.mock.patch.object(delivery, "commit", side_effect=commit_with_mid_sigterm):
+                                code = main(args, parser)
+                self.assertEqual(code, 0, f"{target}: a stop signal after the outcome was printed stopped it")
                 record = json.loads((self.dir / lane / ".meta" / "assignment.json").read_text())
                 self.assertEqual(record.get("delivered"), hashlib.sha256(rpath.read_bytes()).hexdigest(), target)
                 self.assertNotIn("stopped by", (self.dir / f"{lane}/.meta/log").read_text(), target)
