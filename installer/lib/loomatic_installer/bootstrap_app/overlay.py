@@ -96,6 +96,8 @@ ALLOWED_TARGETS: dict[str, AllowedTarget] = {
     # direnv's user config: helper functions an .envrc calls (paths only, never secrets) and its [global] options.
     "~/.config/direnv/direnvrc": AllowedTarget(0o644, "text", xdg_config="direnv/direnvrc"),
     "~/.config/direnv/direnv.toml": AllowedTarget(0o644, "toml", xdg_config="direnv/direnv.toml"),
+    # mise's global config: the user's default runtime versions and settings (docs/bootstrap.md, "Runtime policy").
+    "~/.config/mise/config.toml": AllowedTarget(0o644, "toml", xdg_config="mise/config.toml"),
 }
 # Refused by name even if a future allow-list entry matched them: secrets stay outside any overlay.
 DENIED_TARGETS = (
