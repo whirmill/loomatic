@@ -367,15 +367,18 @@ class LaneTests(unittest.TestCase):
         self.assertIn("herdr agent read lane-e --source recent-unwrapped", self.lines())
 
     def test_a_result_file_wait_ignores_idle_and_ends_at_the_final_result_line(self) -> None:
-        """Re-pinned from --until-file (#234 B9): the wait on the result file a --new-result send allocated."""
+        """Re-pinned from --until-file (#234 B9): the wait on the result file a --new-result send allocated. Bounded
+        (0.25 min) below the subprocess timeout, so a wait that never sees the line fails by assertion."""
         result_file = self.new_task("lane-u", FAKE_SUBMIT="stalled")  # unconfirmed: the wait's pre-wait runs
         result_file.write_text("RESULT: an earlier draft\nstill working\n")
-        result = self.run_tool("wait", "lane-u", "--foreground",
+        result = self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "0.25",
                                FAKE_RESULT_FILE=str(result_file),
                                FAKE_RESULT_TEXT="```\nfindings\n**RESULT: done**, see above\n```\n")
         self.assertIn(f"{result_file} ends with '**RESULT: done**, see above'. The lane is done.", result.stdout)
         self.assertEqual(self.lines().count("herdr agent wait lane-u --until blocked --timeout 5000"), 2)
-        self.assertNotIn("herdr agent wait lane-u --until idle --until done --until blocked --until unknown --timeout 3600000", self.lines())
+        for bound in (3600000, 15000):  # never a plain state wait (the default bound's, or this wait's)
+            self.assertNotIn("herdr agent wait lane-u --until idle --until done --until blocked --until unknown "
+                             f"--timeout {bound}", self.lines())
         # The line alone does not end the wait: the lane gets to finish its turn first.
         self.assertEqual(self.lines()[-1], "herdr agent wait lane-u --until idle --until done --until blocked --until unknown --timeout 300000")
         self.assertIn(f"result={result_file}", self.log("lane-u"))

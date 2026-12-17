@@ -337,7 +337,6 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         for idx in range(20):
             self.assigned("lane-storm", rpath, time.time() - 1.0, send_id=f"send-{idx}")
             rpath.write_text(f"iteration {idx}\nRESULT: done\n")
-            self.name_result("lane-storm", rpath)
             proc = subprocess.Popen(
                 [sys.executable, str(LANE), "wait", "lane-storm", "--foreground"],
                 env=self.env(),

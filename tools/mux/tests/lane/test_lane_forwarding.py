@@ -1193,11 +1193,28 @@ class ForwardedWaitTests(ForwardTestCase):
         kept = self.lanes / "fix-x" / ".meta" / "cursor-w9:p1"
         self.assertTrue(kept.is_file(), "the addendum dropped the result this caller was given")
         cursor = json.loads(kept.read_text())
-        self.assertEqual(cursor.get("answered"), hashlib.sha256(result.read_bytes()).hexdigest(), cursor)
+        answered = hashlib.sha256(result.read_bytes()).hexdigest()
+        self.assertEqual(cursor.get("answered"), answered, cursor)
         self.assertNotIn("sent", cursor)
         waited = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05", FAKE_STATE="working")
         self.assertNotIn("RESULT: done", waited.stdout, waited.stdout + waited.stderr)
         self.assertIn("timed out", waited.stdout)
+        # A checkpoint of the addendum delivered meanwhile (keep_cursors: the addendum's send time) keeps that result
+        # `answered`: the next wait still does not end on it; the lane's rewrite is the addendum's answer.
+        time.sleep(1.1)  # a checkpoint counts once recorded after the send
+        with (self.peer / "fix-x" / ".meta" / "checkpoints").open("a") as log:
+            log.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": "p", "kind": "summary",
+                                  "text": "halfway there"}) + "\n")
+        checked = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.1", FAKE_STATE="working")
+        self.assertEqual(checked.returncode, 4, checked.stdout + checked.stderr)
+        self.assertIn("halfway there", checked.stdout)
+        cursor = json.loads(kept.read_text())
+        self.assertEqual((cursor.get("kind"), cursor.get("answered")), ("checkpoint", answered), cursor)
+        waited = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05", FAKE_STATE="working")
+        self.assertNotIn("RESULT: done", waited.stdout, waited.stdout + waited.stderr)
+        result.write_text("findings, amended\nRESULT: done\n")
+        answer = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.3")
+        self.assertIn("ends with 'RESULT: done'", answer.stdout, answer.stdout + answer.stderr)
 
     def test_a_forwarded_addendum_keeps_the_cursor_when_the_start_there_recorded_no_pane_identity(self) -> None:
         """#234 B9 review (should-fix 3): a start record there with no pane server or instance (an older start, or one
