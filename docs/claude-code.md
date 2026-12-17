@@ -342,7 +342,7 @@ allows no extra hook without an identified gap and explicit authorization.
 Claude Code runs tool commands in zsh with bash-like word splitting and no
 `nomatch` errors; `dotfiles/zsh/.zshrc` restores stock options while it is sourced, so
 Claude's shell snapshot keeps normal startup semantics. How and where this
-applies, and how to opt out: [agent tool shell](bootstrap.md#shell-editor-and-terminal-notes).
+applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-shell).
 
 ## Verification
 

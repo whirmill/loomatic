@@ -119,7 +119,7 @@ global `~/.agents/skills`, and its `skills.json` excludes never filter skills
 inherited from the user's environment (its bundled `json_configs.md`), so
 Loomatic cannot keep one out for agy as it does for Pi and Codex: Railway's
 `use-railway`, which the Railway CLI syncs there
-([Pi project resources](../pi/project-resources/README.md#railway-use-railway)),
+([Pi project resources](../skills/project-resources/README.md#railway-use-railway)),
 loads in every agy session while it is there. Permission mode (`toolPermission`,
 `agentMode`) stays at the CLI default for interactive sessions (Auto where the
 account has it, else Default, which asks before edits and commands); lanes set
@@ -280,7 +280,7 @@ inside `agy` fails closed with "signing key not found".
 On macOS `agy` runs tool commands in zsh with bash-like word splitting and no
 `nomatch` errors; on Linux it runs bash, as Pi does on both platforms. How and
 where this applies, and how to opt out:
-[agent tool shell](bootstrap.md#shell-editor-and-terminal-notes).
+[agent tool shell](shell-and-editor.md#agent-tool-shell).
 
 ## Checks
 

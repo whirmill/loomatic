@@ -3,7 +3,7 @@
 Pi, Claude Code, Codex and Antigravity (`agy`) delegate only to **root** sessions: every lane, same-harness work
 included, is a separate root CLI session in its own tab of the terminal multiplexer, Rex or Herdr (peers: the session
 decides, else the machine's [backend choice](mux.md#backend-choice)), driven by the same `lane` commands. No native
-subagents, agent teams, custom scheduler or API bridge. Why: [principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance).
+subagents, agent teams, custom scheduler or API bridge. Why: [principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers).
 
 This is the one orchestration document. The `orchestration` skill (`skills/orchestration/SKILL.md`) is the
 coordinator's procedure and points here; `lane --help`, `lane <command> --help` and `lane help <topic>` give the
@@ -294,7 +294,7 @@ For a harness or multiplexer upgrade, a restart or a reboot (zero running lanes)
 
 ### Tests and review
 
-Every behavioral change ships a test that fails without it ([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)).
+Every behavioral change ships a test that fails without it ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)).
 
 - **The implementer writes the tests,** runs the new one on the base (it fails by assertion, not an import or collection
   error) and the head, and names it in the PR's `Test:` line (`Test: none (<reason>)` for docs, config or a pure
@@ -335,7 +335,7 @@ Pending, skipped or failed CI is never passing.
 Which harness, model and effort a lane runs is the user's choice: each machine's routing table maps roles to routes,
 so briefs, skills and contracts name roles, never models. Explicit choices win; nothing switches model, provider or
 harness by itself except a new start walking a chain the user declared, always reported
-([principle 7](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)).
+([principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)).
 
 ### The routing table
 
@@ -457,7 +457,7 @@ effort = "high"
   Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
   limit`, Claude `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
   startup; never from prose, indented tool output or a throttle (one known residual, a Claude tool result shown after
-  the same `⎿`: [principle 7](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)). A marker holds until the reset the message names (5 min to 35
+  the same `⎿`: [principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)). A marker holds until the reset the message names (5 min to 35
   days), else 5 h (`LANE_QUOTA_HOURS`) for a window, 24 h monthly, until cleared for credit. `lane quota mark <role|key>
   [--hours N | --until <ISO> | --until-cleared]` and `lane quota clear [<role|key>]` set and lift one.
 - **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
