@@ -1004,6 +1004,15 @@ class AdmissionListingBoundTests(unittest.TestCase):
         self.assertEqual(listing.live("rex"), {"block:07"})
         self.assertEqual(self.backend.LocalPanes().live("rex"), {"block:07"})
 
+    def test_lane_heavy_status_counts_within_the_same_bound(self) -> None:
+        # lane-heavy status's count (asked by every start before its lock) lists within PROBE_S too: a Rex slower
+        # than it is not waited for, its lane not counted.
+        self.record("r-1", self.rex.add_pane("r-1"), backend="rex")
+        self.rex.listing_s = 1000.0  # past PROBE_S
+        self.assertEqual(self.admission.report_fields(), {"lanes": 0})
+        self.rex.listing_s = 0.0
+        self.assertEqual(self.admission.report_fields(), {"lanes": 1})
+
     def test_herdr_and_rex_listings_honor_the_bound_over_their_own_call_bound(self) -> None:
         admission = lane_module("admission", LANE_CALL_S="30")
         backend_herdr = importlib.import_module("mux_lane.backend_herdr")

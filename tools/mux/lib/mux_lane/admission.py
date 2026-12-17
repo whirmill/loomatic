@@ -230,9 +230,9 @@ def unknown_lanes(skip: str | None, here: Listing) -> dict[str, list[str]]:
 
 
 def report_fields() -> dict | None:
-    """lane-heavy status's `live` object for this machine (what lane start counts against the cap); None when it
-    cannot be counted."""
+    """lane-heavy status's `live` object for this machine (what lane start counts against the cap, its listings
+    within one PROBE_S as a start's); None when it cannot be counted."""
     try:
-        return {"lanes": count()[0]}
+        return {"lanes": count(None, Listing())[0]}
     except Exception:  # noqa: BLE001 - the report is advisory: lane-heavy status never fails on it
         return None
