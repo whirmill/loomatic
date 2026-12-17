@@ -147,8 +147,8 @@ hundreds of directories on a busy coordinator). Cleanup is per machine: explicit
 `lane prune`, and automatic at most once a day (below);
 `start` and `close` never scan a directory themselves. A bare pane's assignment record sits in
 `<state dir>/.pane/` and the machine's usage log in `<state dir>/events.jsonl` (bounded: one rotation to
-`events.jsonl.1`); prune never removes the usage log, its rotation or its rotation lock (stage 13, #234: the send
-and wait engine move onto the record in later steps).
+`events.jsonl.1`); prune never removes the usage log, its rotation or its rotation lock (stage 13, #234: `send`
+writes the record, the wait engine moves onto it in a later step).
 
 - `lane prune --dry-run [--days N] [--json]` lists every directory with its
   state: `active` (a `.lane` record or a `.forward` pointer exists, an empty

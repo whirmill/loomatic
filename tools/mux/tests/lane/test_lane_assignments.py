@@ -159,6 +159,28 @@ def test_a_new_assignment_clears_both_digests_and_drops_every_cursor(state_home:
     assert assignments.read_cursor(directory, "block:01", first["send_id"]) == {}
 
 
+def test_a_late_submission_never_drops_a_newer_sends_cursors(state_home: Path) -> None:
+    """#234 B3 review: a rotating send whose submission returns after a newer send replaced its snapshot (and a caller
+    wrote a cursor for it) drops only cursors older than the record now there: the newer send's cursor stays, as its
+    record does."""
+    assignments = store()
+    fake = FakeProvider()
+    pane = fake.add_pane("editor")
+    where = assignments.instance_of(fake, pane)
+    assert where is not None
+    directory = assignments.lane_meta("lane-a")
+    old = assignments.rotate(directory, where, "lane-a", "/r0.md")
+    assignments.write_cursor(directory, "block:00", old["send_id"], checkpoint=1)
+    _, first = assignments.begin(directory, where, "lane-a", rotating=True, result_path="/r1.md")
+    _, second = assignments.begin(directory, where, "lane-a", rotating=True, result_path="/r2.md")
+    assert assignments.submitted(directory, where, second, "working", rotated=True) is not None
+    assignments.write_cursor(directory, "block:01", second["send_id"], checkpoint=2)
+    assert assignments.submitted(directory, where, first, "working", rotated=True) is None  # replaced meanwhile
+    assert assignments.read_cursor(directory, "block:01", second["send_id"]).get("checkpoint") == 2
+    assert [path.name for path in directory.glob("cursor-*")] == ["cursor-block:01"]
+    assert assignments.read(directory)["send_id"] == second["send_id"]
+
+
 def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:
     assignments = store()
     assert assignments.caller({"REX_BLOCK": "block:01a"}, "coord") == "block:01a"

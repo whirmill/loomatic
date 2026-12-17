@@ -495,7 +495,7 @@ class RexBackend(RexProvider):
     def submit(self, lane: str, text: str) -> tuple[str | None, str, str | None]:
         """Paste the prompt into the harness, press Enter, and see it start working (or stop on a dialog):
         (blocking message or None, note for the outcome, what the submission showed: SUBMITTED, None when
-        nothing was sent)."""
+        nothing was sent; a failure from the paste on is unconfirmed: its text may have gone in)."""
         block, record = self.block_of(lane)
         if not block:
             return f"Rex lane {lane}: the prompt failed (agent_not_found). Inspect the lane and its pane.", "", None
@@ -520,16 +520,19 @@ class RexBackend(RexProvider):
                 stream = RexStream([block])
             except EventsUnavailable:
                 stream = None
-            try:
-                self.paste(block, text, session)
-                time.sleep(PASTE_SETTLE_S)
-                rex_run("send-key", "-b", block, "enter")
-                state = self.await_submitted(block, record, before, stream)
-            finally:
-                if stream is not None:
-                    stream.close()
         except RexError as failure:
             return f"Rex lane {lane}: the prompt failed ({failure.code}). Inspect the lane and its pane.", "", None
+        try:
+            self.paste(block, text, session)
+            time.sleep(PASTE_SETTLE_S)
+            rex_run("send-key", "-b", block, "enter")
+            state = self.await_submitted(block, record, before, stream)
+        except RexError as failure:  # from the paste on, its text may have gone in: unconfirmed, never "not sent"
+            return (f"Rex lane {lane}: the prompt failed ({failure.code}) once its text was going in; it may still "
+                    "have been delivered: inspect the lane before resending.", "", "unconfirmed")
+        finally:
+            if stream is not None:
+                stream.close()
         if state:
             return None, "", state
         return (None, " The submission showed no activity (timeout); it may still have been delivered: inspect "
