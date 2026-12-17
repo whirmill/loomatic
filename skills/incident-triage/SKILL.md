@@ -22,6 +22,16 @@ that are authenticated, for example:
 - a failed deploy workflow on GitHub Actions: `gh run view <id> --log-failed |
   tail -n 200` (PR/MR checks: forge-pr-workflow);
 - `docker logs`, `kubectl logs/describe` when those targets are in scope;
+- logs across a deployment's pods, where stern is installed: `set -o pipefail;
+  stern --context <c> -n <ns> -l <selector> --no-follow --since 30m --tail 50
+  --color never | tail -n 300` (`-o json` for jq), never without `--no-follow`
+  or with `-p`/`--prompt`;
+- local machine pressure, where glances is installed: `glances --stdout-json
+  cpu,mem,load,fs --stop-after 1`; never bare `glances`, `-s`, `-w`,
+  `--browser`, `--enable-mcp`, `--export` or without `--stop-after`;
+- k9s, lazydocker and `watch` are the user's screens: use kubectl or stern,
+  `docker ps --format '{{json .}}'` and `docker logs --tail`, and a bounded loop
+  or a `mux-job` instead, and suggest them to the user;
 - observability CLIs or project skills the repository documents (e.g. Sentry):
   service-specific tooling is project-scoped, not assumed.
 

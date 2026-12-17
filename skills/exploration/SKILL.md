@@ -18,12 +18,16 @@ Never report a negative result ("none", "not found", "absent") from a command
 without confirming its exit status: a failed glob, wrong path or syntax error
 can leave empty output without proving absence.
 
-Beyond the contract's search tools: `fzf --filter <query> --scheme=path`,
+Beyond the contract's search tools: `fd -t f | fzf --filter '<query>'
+--scheme=path | head -n 5` for a name known only roughly (abbreviations, typos),
 ast-grep `--json=compact` for definitions and call sites, yq `-o=json`; the
 harness's native search/read tools stay valid. uv can describe the project's
 existing Python environment; do not sync, install or change locks. For
 authorized remote inspection use gh (GitHub) or glab (GitLab) with explicit
-repository/host, JSON where supported, no interactive login.
+repository/host, JSON where supported, no interactive login. A DOCX, ODT, EPUB
+or RTF document to read, where pandoc is installed: `pandoc --sandbox -t gfm -o
+<tmp>.md <file>` (check its exit status), then read the result bounded (`head -c
+20000`).
 
 ## Documentation research
 

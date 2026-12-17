@@ -701,7 +701,7 @@ backup_targets = []
 kind = "dependencies"
 group = "terminal"
 label = "Toolkit (people tools)"
-description = "Opt-in people tools, none needed by an agent or the contracts: bat, glances, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1."
+description = "Opt-in people tools, none needed by the contracts: bat, glances, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1; where installed, agents run gitleaks before a commit and glances once in JSON (the shared skills)."
 # bat, direnv, lazygit and gitleaks pinned in installer/mise.toml (#249), glances (a standalone system monitor in place
 # of btop, #249; nothing in Loomatic runs it) in installer/uv-tools.toml, uv to install it from installer/mise.toml;
 # watch, tree and pv unpinned from the Brewfile.optional (macOS) and the distro (Linux).

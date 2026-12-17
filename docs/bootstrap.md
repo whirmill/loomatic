@@ -688,7 +688,8 @@ alone; everything else is opt-in, through the overlay's
 - the `nvim` component brings, from the package lists, the editor's toolchain, `lazygit`, the default language
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
 - the `toolkit` component is the people tools (`bat glances watch direnv tree pv lazygit gitleaks`), from the
-  [package lists](#package-sources);
+  [package lists](#package-sources); where it is installed, the shared skills have agents scan staged changes with
+  gitleaks and read glances once in JSON (#264), and leave the interactive ones to people;
 - `full` and `base`, the former aliases, are retired names now ([Retired dependency
   names](#retired-dependency-names)): naming `full` selects the `agent-shell`, `browser-debug`, `git`, `herdr`,
   `nvim`, `toolkit` and `zsh` components, which carry its former git, zsh, agent toolbelt, Playwright CLI, Herdr TUI,
@@ -711,8 +712,8 @@ shfmt actionlint ast-grep glab`) and the implementation skill's focused checks (
 sync (`--skip-dependency-install`) keeps an implied component the home already has (`Implied components: also
 keeping`) and installs, marks and records none it lacks (`Configuration only: implied components not installed`);
 their package-list entries are among the skipped ones. The contracts send
-agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fd | fzf
---filter` for uncertain names, ast-grep for structural search and rewrites;
+agents shell-first with bounded output (`rg -l/-c/-m`, `| head`), `fzf
+--filter` for fuzzy names, no TUIs, ast-grep for structural search and rewrites;
 fff (MCP search index) and RTK (output-rewriting hook) were evaluated and not
 adopted. Package-list dependencies install in one transaction per package
 manager. Notable install paths:

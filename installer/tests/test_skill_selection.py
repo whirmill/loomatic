@@ -65,7 +65,7 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertIn("browser-debug", MANIFEST["retired"]["dependencies"]["full"])
 
     def test_no_shared_text_names_an_optional_tool_conditionally(self) -> None:
-        # A machine without the component has no instructions about its tool.
+        # A machine without the component has no instructions about its skill-bound tool (principle 2).
         texts = {path: path.read_text() for path in [*REPO.glob("contracts/**/*.md"),
                                                      *(REPO / "skills" / name / "SKILL.md"
                                                        for name in skill_selection.load(REPO).skills)]}

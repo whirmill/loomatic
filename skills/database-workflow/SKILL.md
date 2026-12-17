@@ -19,6 +19,8 @@ stays a deliberate grant.
 
 - Use `psql -X -v ON_ERROR_STOP=1` with an explicit connection; prefer `-At` or
   `--csv` for parseable output and never echo connection strings with passwords.
+  A local Docker database: `docker exec <container> psql ...`. Harlequin is the
+  user's TUI: suggest it, never run it.
 - Plain `EXPLAIN` by default. `EXPLAIN ANALYZE` executes the statement, including
   invoked functions; use it only when execution is authorized and safe. A
   surrounding rollback does not undo sequence advances or external side effects.
