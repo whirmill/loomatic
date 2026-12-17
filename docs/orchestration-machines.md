@@ -168,9 +168,12 @@ previous version, or remove the file.
   for reading: `lane result <lane>` of a closed lane names the archive and, when its result file was in the lane's
   directory, the archived file to pass to `--file`. A forwarded `close` archives on the lane's machine, where the
   directory is. If the move fails, close still releases the lane (its start record is removed) and says the
-  directory stayed. A `wait --close-on-done` that closed the lane writes its outcome line into the archive's log;
-  nothing recreates the lane's directory after the move. The archive must be a real directory: a link there is
-  never followed (close leaves the lane's directory in place and says so; prune refuses, exit 1).
+  directory stayed. A `wait --close-on-done` that closed the lane writes its outcome line (or its stop, when a
+  signal ends it during close's prune) into the archive's log; nothing recreates the lane's directory after the
+  move. A `wait` or `watch` whose lane another process closes meanwhile writes no more of that lane's log: its late
+  lines go only into the directory it armed in while that is still the lane's, never into a recreated or reopened
+  one. The archive must be a real directory: a link there (dangling or not) or a file is never followed nor
+  replaced (close leaves the lane's directory in place and says so; prune refuses, exit 1).
 - Bounded prune at close: after the release, the same `close` removes at most 20 archives older than
   `LANE_PRUNE_DAYS` (default 14; a value that is not a finite number of at least one day removes none), oldest
   first, and starts none after 2 seconds. Its message says how many it removed and which failed; nothing runs in
