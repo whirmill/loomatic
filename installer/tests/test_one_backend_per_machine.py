@@ -134,14 +134,35 @@ class NewMachineTests(Home):
         synced, _ = self.select("--mux-backend", "rex")
         self.assertEqual(self.backends(synced), ["rex"])
 
-    def test_the_overlays_mux_config_tells_the_backend(self) -> None:
+    def overlay(self, backend: str) -> Path:
         overlay = self.root / "overlay"
-        overlay.mkdir()
-        (overlay / "mux.toml").write_text('backend = "rex"\n')
+        overlay.mkdir(exist_ok=True)
+        (overlay / "mux.toml").write_text(f'backend = "{backend}"\n')
         (overlay / "loomatic-overlay.toml").write_text('format = 1\n\n[files]\n"~/.config/mux/config.toml" = "mux.toml"\n')
-        synced, output = self.select("--overlay", str(overlay))
+        return overlay
+
+    def test_the_overlays_mux_config_tells_the_backend(self) -> None:
+        synced, output = self.select("--overlay", str(self.overlay("rex")))
         self.assertEqual(self.backends(synced), ["rex"])
         self.assertNotIn(NONE_LINE, output)
+
+    def test_the_overlays_mux_config_wins_over_the_homes(self) -> None:
+        # The overlay installs its file over the home's in this run: its backend is the one the machine is told.
+        config = self.home / MUX_CONFIG
+        config.parent.mkdir(parents=True)
+        config.write_text('backend = "herdr"\n')
+        synced, _ = self.select("--overlay", str(self.overlay("rex")))
+        self.assertEqual(self.backends(synced), ["rex"])
+
+    def test_the_homes_mux_config_wins_over_the_profiles_backend(self) -> None:
+        config = self.home / MUX_CONFIG
+        config.parent.mkdir(parents=True)
+        config.write_text('backend = "rex"\n')
+        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=MANIFEST, dry_run=True)
+        app.platform = platform_for("linux")
+        app.profile = Profile("owner", "An owner's profile.", None, True, (), "herdr")
+        self.assertEqual(app.machine_mux_backend(), "rex")
+        self.assertEqual([name for name in app.default_components() if name in BACKENDS], ["rex"])
 
     def test_a_profile_may_name_its_backend(self) -> None:
         self.assertIn("mux_backend", {field.name for field in dataclasses.fields(Profile)})
@@ -197,21 +218,54 @@ class InteractiveChoiceTests(Home):
         self.assertEqual(offers, [{"offer": False}])
         self.assertEqual(self.backends(synced), ["rex"])
 
-    def test_the_choice_selects_its_component_and_takes_back_the_one_it_selected(self) -> None:
-        items = [{"name": name, "section": "component", "group": "shell"} for name in ("herdr", "mux", "rex")]
+    def test_an_interactive_install_whose_overlay_tells_the_backend_does_not_ask(self) -> None:
+        overlay = self.root / "overlay"
+        overlay.mkdir()
+        (overlay / "mux.toml").write_text('backend = "herdr"\n')
+        (overlay / "loomatic-overlay.toml").write_text('format = 1\n\n[files]\n"~/.config/mux/config.toml" = "mux.toml"\n')
+        tui, offers = self.recording_tui(None)
+        synced, _ = self.select("--overlay", str(overlay), tui=tui)
+        self.assertEqual(offers, [{"offer": False}])
+        self.assertEqual(self.backends(synced), ["herdr"])
+
+    def press(self, keys: str, *, index: int = 0) -> BootstrapTUI:
+        """The selector after keys (then Enter), through its real key loop on a fake screen (no terminal)."""
+        items = [{"name": name, "display_name": name, "section": "component", "group": "shell", "description": "",
+                  "consequences": [], "targets": [], "backup_targets": [], "status": "", "strategy": "sync",
+                  "meta": [], "managed_sections": []} for name in ("herdr", "mux", "rex")]
         tui = BootstrapTUI(items=items, component_defaults=["mux"], dependency_defaults=[],
                            context={"os": "linux", "package_manager": "apt"}, offer_mux_backend=True)
-        seen = []
-        for _ in range(3):
-            tui.cycle_mux_backend()
-            seen.append((tui.mux_backend, sorted(tui.selected)))
-        self.assertEqual(seen, [("rex", ["mux", "rex"]), ("herdr", ["herdr", "mux"]), (None, ["mux"])])
-        # A backend selected by hand stays when the choice moves on.
-        tui.selected.add("herdr")
-        tui.cycle_mux_backend()
-        tui.cycle_mux_backend()
-        self.assertEqual((tui.mux_backend, sorted(tui.selected)), ("herdr", ["herdr", "mux"]))
+        tui.index = index
+        pending = [ord(key) for key in keys] + [10]
 
+        class Screen:
+            def getmaxyx(self) -> tuple[int, int]:
+                return 40, 120
+
+            def getch(self) -> int:
+                return pending.pop(0)
+
+            def __getattr__(self, name: str) -> Any:
+                return lambda *args, **kwargs: None  # drawing calls
+
+        with patch("bootstrap_tui.curses.curs_set"), patch("bootstrap_tui.curses.has_colors", return_value=False):
+            tui._run(Screen())
+        self.assertTrue(tui.applied)
+        return tui
+
+    def test_a_reset_key_that_drops_the_chosen_backend_drops_the_choice(self) -> None:
+        # m chose rex (selecting it); d/r, c, t or n then reset the selection without it: Enter must not write a
+        # backend the install does not bring.
+        self.assertEqual((self.press("m").mux_backend, sorted(self.press("m").selected)), ("rex", ["mux", "rex"]))
+        for key in "drctn":
+            with self.subTest(key=key):
+                tui = self.press("m" + key)
+                self.assertNotIn("rex", tui.selected)
+                self.assertIsNone(tui.mux_backend)
+        # a (all) keeps the chosen backend's component, so the choice stays; Space on it (index 2) drops both.
+        self.assertEqual(self.press("ma").mux_backend, "rex")
+        tui = self.press("ma ", index=2)
+        self.assertEqual((tui.mux_backend, "rex" in tui.selected), (None, False))
 
 class ExistingMachineTests(Home):
     def test_a_development_machine_keeps_both_backends(self) -> None:

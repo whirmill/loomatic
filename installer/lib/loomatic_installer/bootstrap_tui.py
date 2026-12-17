@@ -91,21 +91,9 @@ class BootstrapTUI:
                 self.index = min(len(self.items) - 1, self.index + 8)
             elif key in (curses.KEY_PPAGE,):
                 self.index = max(0, self.index - 8)
-            elif key in (ord("a"), ord("A")):
-                self.selected = {item["name"] for item in self.items}
-            elif key in (ord("n"), ord("N")):
-                self.selected.clear()
-            elif key in (ord("d"), ord("D"), ord("r"), ord("R")):
-                self.selected = set(self.component_defaults) | set(self.dependency_defaults)
-            elif key in (ord("c"), ord("C")):
-                self.selected = set(self.component_defaults)
-            elif key in (ord("t"), ord("T")):
-                self.selected = set(self.dependency_defaults)
-            elif key in (ord("m"), ord("M")):
-                self.cycle_mux_backend()
-            if key == ord(" "):
-                self._toggle_current()
-            elif key in (10, 13, curses.KEY_ENTER):
+            else:
+                self.select_key(key)
+            if key in (10, 13, curses.KEY_ENTER):
                 self.applied = True
                 return
             elif key in (ord("q"), ord("Q"), 27):
@@ -128,6 +116,38 @@ class BootstrapTUI:
         if self.use_colors:
             return curses.color_pair(color_id)
         return fallback
+
+    def select_key(self, key: int) -> None:
+        """The selection keys: a all, n none, d/r defaults, c components, t tools, m the mux backend, Space the current
+        item. A change that drops the chosen backend's component drops the choice too (reconcile_mux_backend)."""
+        if key in (ord("a"), ord("A")):
+            self.selected = {item["name"] for item in self.items}
+        elif key in (ord("n"), ord("N")):
+            self.selected.clear()
+        elif key in (ord("d"), ord("D"), ord("r"), ord("R")):
+            self.selected = set(self.component_defaults) | set(self.dependency_defaults)
+        elif key in (ord("c"), ord("C")):
+            self.selected = set(self.component_defaults)
+        elif key in (ord("t"), ord("T")):
+            self.selected = set(self.dependency_defaults)
+        elif key in (ord("m"), ord("M")):
+            self.cycle_mux_backend()
+            return
+        elif key == ord(" "):
+            self._toggle_current()
+        else:
+            return
+        self.reconcile_mux_backend()
+
+    def reconcile_mux_backend(self) -> None:
+        """After a selection change: a backend choice whose component left the selection (or with mux deselected) is
+        dropped, so Enter never writes a backend the install does not bring (one backend per machine, #239)."""
+        components = {item["name"] for item in self.items if item["section"] == "component"}
+        if self.mux_backend is not None and ("mux" not in self.selected
+                                             or (self.mux_backend in components and self.mux_backend not in self.selected)):
+            self.mux_backend = None
+        if self._backend_selected_by_choice not in self.selected:
+            self._backend_selected_by_choice = None
 
     def cycle_mux_backend(self) -> None:
         """m: not set, rex, herdr, then not set again; only when offered and the mux component is selected."""
