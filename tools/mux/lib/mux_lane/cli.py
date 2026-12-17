@@ -187,10 +187,10 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
                       help="summary (default: news a watch may batch), question (the coordinator must decide; you go on) or "
                            "alert (something broke or is at risk): a question or an alert wakes every watch at once")
-    pruner = commands.add_parser("prune", help="remove this machine's released lane directories")
+    pruner = commands.add_parser("prune", help="remove this machine's archives of closed lanes older than N days")
     pruner.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
-                        help=f"keep a directory with a file newer than N days (default {PRUNE_DAYS:g})")
-    pruner.add_argument("--dry-run", action="store_true", help="only list what it would remove and why")
+                        help=f"remove the archives closed more than N days ago (default {PRUNE_DAYS:g})")
+    pruner.add_argument("--dry-run", action="store_true", help="only list each archive and whether it would go")
     pruner.add_argument("--json", action="store_true", help="print the rows as JSON")
     routes = commands.add_parser("route", help="show each role's route chain and the entry a start takes now")
     routes.add_argument("role", nargs="?", choices=ROLES, help="one role (default: every role in the table)")

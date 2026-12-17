@@ -314,7 +314,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
         self.assertIn("lane-f: not started by lane start", self.run_tool("close", "lane-f").stdout)
-        self.assertFalse((self.base / "xdg/lane/lane-f.released").exists())
+        self.assertFalse((self.base / "xdg/lane/.archive").exists())
 
     def test_a_failed_pane_rename_closes_the_tab_it_created(self) -> None:
         # The tab exists once `tab create` answers: a step after it that fails closes it again, as Rex's
@@ -411,7 +411,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("agent_launch_failed", result.stderr)
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
+        self.assertFalse((self.base / "xdg/lane/.archive").exists())
 
     def test_a_startup_dialog_exits_3(self) -> None:
         result = self.run_tool("start", "lane-d", "--kind", "codex", "--cwd", str(self.cwd), FAKE_START="dialog")
@@ -667,27 +667,6 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("herdr agent rename w1:p2 lane-i", self.calls.read_text())
         self.assertFalse(any("unnamed" in p for p in self.panes()))
         self.assertIn("restored the agent name lane-i in pane w1:p2", (self.base / "xdg/lane/lane-i/.meta/log").read_text())
-
-    def test_state_of_released_lanes_is_pruned_after_the_retention(self) -> None:
-        directory = self.base / "xdg/lane"
-        directory.mkdir(parents=True, exist_ok=True)
-        old = time.time() - 30 * 86_400
-        for name in ("gone.log", "gone.sent", "gone.events", "gone.result.md", ".coordinator-gone-w1_p1", "kept.log",
-                     "fresh.log"):
-            (directory / name).write_text("x")
-            if name != "fresh.log":
-                os.utime(directory / name, (old, old))
-        (directory / "kept/.meta").mkdir(parents=True, exist_ok=True)
-        (directory / "kept/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p1"}))
-        os.utime(directory / "kept/.meta/lane.json", (old, old))
-        self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd))
-        left = sorted(path.name for path in directory.iterdir())
-        for name in ("gone.log", "gone.sent", "gone.events", "gone.result.md", ".coordinator-gone-w1_p1"):
-            self.assertNotIn(name, left)
-        for name in ("kept.log", "kept", "fresh.log", "lane-p"):  # kept.log: its lane's record is in kept/.meta
-            self.assertIn(name, left)
-        for name in ("kept", "lane-p"):
-            self.assertTrue((directory / name / ".meta/lane.json").is_file(), name)
 
     def test_names_follow_herdr_rules(self) -> None:
         self.assertEqual(self.run_tool("start", "Bad Name", "--kind", "pi", "--cwd", str(self.cwd)).returncode, 2)

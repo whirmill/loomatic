@@ -29,9 +29,7 @@ DOCUMENTED = frozenset({
 })
 HEAVY = frozenset({"LANE_HEAVY_DIR", "LANE_HEAVY_MAX", "LANE_HEAVY_LANE_BUDGET"})
 # Still read until the #234 entry named retires its mechanism; that entry removes the name here.
-TRANSITIONAL = {
-    "LANE_AUTO_PRUNE": "D2",
-}
+TRANSITIONAL: dict[str, str] = {}
 # Not settings: what lane-heavy exports to the command it runs (mux_heavy.SLOT_ENV, THREADS_ENV), and the variables
 # that locate a multiplexer CLI (mux_shared.SEAMS), like MUX_JOB_REX and MUX_SERVICE_REX do for their tools.
 EXPORTED = frozenset({"LANE_HEAVY_SLOT", "LANE_HEAVY_THREADS"})

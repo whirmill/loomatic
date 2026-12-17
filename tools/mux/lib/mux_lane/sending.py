@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ctx, delivery, usage
+from . import ctx, delivery, pruning, usage
 from .api import lane_agent, mux_label, server_status_command, submit
 from .assignment import assigning, assignment_refusal, kickoff, new_result_file
 from .backend import current
@@ -33,7 +33,7 @@ from .processes import (
 )
 from .results import result_line
 from .state import (
-    digest, lane_record, lock_timeout, log, notify, rearm_command, recorded_result_file, records_locked,
+    arm_live, digest, lane_record, lock_timeout, log, notify, rearm_command, recorded_result_file, records_locked,
     remember_result_file, use_record, start_record, state_path, write_json,
 )
 from .waiting import wait_message
@@ -73,6 +73,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
     ctx.DELIVERY, ctx.CHECKPOINTED, ctx.NOTICE = [], False, False  # this wait's own (one process may run several)
+    ctx.clear_call()
     try:  # who reads the outcome: its terminal, else --as NAME, else "default" (its cursor, its armed wait)
         who = delivery.assignments.caller(delivery.caller_env(), as_name=args.as_name)
     except LaneError as error:
@@ -296,9 +297,10 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     if replaced:
         log(path, f"replaced the earlier wait pid={replaced}")
     def release_pid() -> None:
+        marker = pruning.moved(pid_path)  # in the archive once --close-on-done archived the lane
         with contextlib.suppress(OSError, ValueError):
-            if json.loads(pid_path.read_text()).get("pid") == os.getpid():
-                pid_path.unlink()
+            if json.loads(marker.read_text()).get("pid") == os.getpid():
+                marker.unlink()
 
     def stopped(signum: int, _frame: object) -> None:
         if ctx.DELIVERING or ctx.STOPPING:
@@ -310,7 +312,8 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             with contextlib.suppress(OSError):
                 call.terminate()
         message = stopped_message(args.lane, pid_path, args.until_file)
-        log(path, f"stopped by {signal.Signals(signum).name}: {message}")
+        # Stopped once --close-on-done archived the lane (its prune runs on): logged in the archive, never recreated.
+        log(pruning.moved(path), f"stopped by {signal.Signals(signum).name}: {message}")
         ctx.DELIVERY = []  # nothing it staged reached its caller
         release_pid()
         if args.foreground:
@@ -330,6 +333,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     write_json(pid_path, {"pid": os.getpid(), "lane": args.lane,
                           "until_file": str(args.until_file) if args.until_file else None})
+    arm_live(args.lane)  # armed: a lane closed from now on by another process is never written into again
     if remote is None:  # what the wait judges: the record as this send (if any) left it
         view = delivery.reread(view)
         usage.record("arm", target=args.lane, send_id=view.send_id, caller=who, backend=current().name,
@@ -344,6 +348,10 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     else:
         message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints,
                                snapshot=snapshot, view=view)
+        # --close-on-done archived the lane: its log and pid marker are in the archive now, written there (never a
+        # recreated directory of its name, which its next start must find fresh).
+        path, pid_path = pruning.moved(path), pruning.moved(pid_path)
+        ctx.REPLACED_MARKERS = [pruning.moved(marker) for marker in ctx.REPLACED_MARKERS]
     log(path, message)
     release_pid()
     ctx.DELIVERING = True
@@ -377,4 +385,5 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         for signum, prev in old_handlers.items():
             signal.signal(signum, prev)
         ctx.DELIVERING = False
+        ctx.clear_call()  # its maps end with it: a later call of this process never inherits them
     return exit_code

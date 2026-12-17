@@ -134,8 +134,6 @@ def clean_env(home: Path, *bin_dirs: Path, **extra: str) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "LANE_AUTO_PRUNE": "0",
-        "HERDR_LANE_AUTO_PRUNE": "0",
         # The panes' shell (conftest's stand-in): a send keys its record to its start time (#234 B5: refused without).
         **({"FAKE_SHELL_PID": os.environ["FAKE_SHELL_PID"]} if os.environ.get("FAKE_SHELL_PID") else {}),
         **extra,

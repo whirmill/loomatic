@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ import mux_shared
 from mux_shared import read_json, replace_file, write_json
 
 from . import ctx
-from .config import LANE_NAME, LOCK_TIMEOUT_S, PRUNE_DAYS, PUT_MAX, PUT_NAME
+from .config import LANE_NAME, LOCK_TIMEOUT_S, PUT_MAX, PUT_NAME
 from .errors import LaneError, StateLockBusy
 
 
@@ -230,8 +231,8 @@ def _trace_lock(path: str, waited: float, held: float, frame: types.FrameType | 
 def lane_claim(lane: str) -> Iterator[bool]:
     """Nonblocking per-name start/close ownership; the kernel drops it even on SIGKILL.
 
-    Keep lock inodes stable across generations, outside the flat prune. The record directory lock is
-    only needed for each identity check and state change, not for the lifetime of this claim.
+    Keep lock inodes stable across generations, outside the lane's directory (close archives it). The record
+    directory lock is only needed for each identity check and state change, not for the lifetime of this claim.
     """
     directory = state_dir() / ".claims"
     directory.mkdir(parents=True, exist_ok=True)
@@ -353,41 +354,55 @@ def flat_record_note(lane: str | None = None) -> str:
 
 
 USAGE_LOG = "events.jsonl"  # this machine's usage log (usage.py), and its rotation (events.jsonl.1)
-USAGE_FILES = frozenset({USAGE_LOG, f"{USAGE_LOG}.1", f".{USAGE_LOG}.lock"})  # the log, its rotation, its lock
 
 
-def prune_state(days: float = PRUNE_DAYS) -> int:
-    """Remove state files of released lanes (no start record, no pointer to another machine) not touched for `days`.
+def identity(path: Path) -> tuple[int, int] | None:
+    """A real directory's identity (device, inode), kept across a rename; None when none is there (a link to one is
+    never followed)."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return None
+    return (found.st_dev, found.st_ino) if stat.S_ISDIR(found.st_mode) else None
 
-    Flat files only, never a lane directory (`lane prune` removes those), never the release
-    evidence (<lane>.released) of a lane directory still there: prune needs it, and never the usage log, its rotation
-    or its rotation lock (USAGE_FILES)."""
-    directory = state_dir()
-    cutoff = time.time() - days * 86_400
-    removed = 0
-    with contextlib.suppress(OSError):
-        for path in directory.iterdir():
-            base = path.name.lstrip(".").split(".", 1)[0]
-            if path.suffix in (".lane", ".forward") or not path.is_file() or path.name in USAGE_FILES:
-                continue
-            if path.name.endswith(".released") and os.path.lexists(directory / path.name.removesuffix(".released")):
-                continue
-            if not path.name.startswith(".") and (state_path(base, ".lane").exists()
-                                                  or state_path(base, ".forward").exists()):
-                continue
-            with contextlib.suppress(OSError):
-                if path.stat().st_mtime < cutoff:
-                    path.unlink()
-                    removed += 1
-    return removed
+
+def arm_live(lane: str) -> None:
+    """Record the lane's directory as this call's wait or watch finds it once armed (ctx.LIVE): its later logs go
+    only into that directory while it is still the lane's (log)."""
+    ctx.LIVE[lane_dir(lane)] = identity(lane_dir(lane))
+
+
+def append_live(directory: Path, armed: tuple[int, int] | None, relative: Path, line: str) -> None:
+    """Append `line` to `relative` in `directory` only while it is the one the call armed in (same identity), never
+    creating a directory: opened once and written through that handle, so a close that moves it meanwhile can never
+    have a fresh one of its name written into. Nothing when it is gone, replaced or was missing at arm."""
+    if armed is None:
+        return
+    handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        found = os.fstat(handle)
+        if (found.st_dev, found.st_ino) != armed:
+            return
+        out = os.open(relative, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666, dir_fd=handle)
+        with os.fdopen(out, "a") as stream:
+            stream.write(line)
+    finally:
+        os.close(handle)
 
 
 def log(path: Path, message: str) -> None:
-    """Append to a lane log; a log that cannot be written never stops a wait."""
+    """Append to a lane log; a log that cannot be written never stops a wait. A log in a lane directory this call's
+    wait or watch armed in (ctx.LIVE) is written only while that directory is still the lane's: a lane closed meanwhile
+    by another process never has its directory recreated (#234 D2)."""
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n"
     with contextlib.suppress(OSError):
+        for directory, armed in ctx.LIVE.items():
+            if path.is_relative_to(directory):
+                append_live(directory, armed, path.relative_to(directory), line)
+                return
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
-            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+            handle.write(line)
 
 
 def digest(path: Path) -> str | None:

@@ -65,7 +65,11 @@ CALL_S = float(call_s_env() or 60)
 LOCK_TIMEOUT_S = constant("mux_lane.config.LOCK_TIMEOUT_S", 10.0)
 # The bound on `codex queue` (processes.wake): past it the Codex wake falls back to a notification.
 CODEX_QUEUE_TIMEOUT_S = constant("mux_lane.config.CODEX_QUEUE_TIMEOUT_S", 30.0)
-PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
+# Archives of closed lanes older than this go (pruning.py): `lane prune`, and close, which removes at most PRUNE_AT_CLOSE
+# of them and starts none past PRUNE_BOUND_S.
+PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)
+PRUNE_AT_CLOSE = 20
+PRUNE_BOUND_S = 2.0
 REMOTE_BACKSTOP_S = 10  # a follow with an `alive` check asks it this often
 RESULT_TEXT_MAX = 1_000_000
 FRESH_MAIN_S = constant("mux_lane.config.FRESH_MAIN_S", 60.0)  # bound for git-ff-default

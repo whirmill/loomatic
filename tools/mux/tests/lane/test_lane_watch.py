@@ -73,7 +73,7 @@ else:
                     "FAKE_STATE_DIR": str(self.fake_states),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
                     **constants({"mux_lane.config.WATCH_POLL_S": 0.1}), "LANE_IDLE_GRACE_S": "600",
-                    "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
+                    "HERDR_PANE_ID": "w1:p7"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)
 
@@ -381,6 +381,121 @@ else:
                 self.assertEqual(sending.send_or_wait(args, parser), 0)
             self.assertEqual(order, ["print", "commit:True"])
             self.assertEqual(assignment(self.dir, lane)["delivered"], hashlib.sha256(rpath.read_bytes()).hexdigest())
+
+    def engine(self):
+        """The engine loaded in this process, with this test's state directory and caller (undone at cleanup), and
+        each call's maps and stop state cleared after it."""
+        patch = unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_PANE_ID": "w1:p7"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        cli = lane_module("cli")
+        ctx = sys.modules["mux_lane.ctx"]
+        handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+
+        def reset() -> None:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+            ctx.STOPPING = ctx.DELIVERING = False
+            ctx.ARCHIVED.clear()
+            getattr(ctx, "LIVE", {}).clear()
+        self.addCleanup(reset)
+        return cli, cli.build_parser(), sys.modules["mux_lane.sending"], sys.modules["mux_lane.watching"]
+
+    def closed_elsewhere(self, lane: str, *, reopen: bool = False) -> Path:
+        """Another process's `lane close`: the lane's directory renamed into the archive (this process records nothing
+        of it); with `reopen`, a later start's fresh directory of the name. The archive's path."""
+        archived = self.dir / ".archive" / f"{lane}-elsewhere"
+        archived.parent.mkdir(exist_ok=True)
+        os.rename(self.dir / lane, archived)
+        if reopen:
+            self.make_lane(lane, state="working")
+        return archived
+
+    def test_a_watch_never_writes_into_a_lane_another_process_closed_meanwhile(self) -> None:
+        """#234 D2 review 2: a lane closed by another process while a watch runs has no late log line of it: its
+        directory is never recreated, and a reopened lane's fresh directory gets no line of the earlier watch."""
+        _, parser, _, watching = self.engine()
+        self.make_lane("lane-a", state="working")
+        self.make_lane("lane-b", state="working")
+        archives: dict[str, Path] = {}
+
+        def watched(lanes: list[str], minutes: float) -> tuple[str, int]:
+            archives["lane-a"] = self.closed_elsewhere("lane-a")
+            archives["lane-b"] = self.closed_elsewhere("lane-b", reopen=True)
+            return "late watch outcome", 0
+        args = parser.parse_args(["watch", "lane-a", "lane-b", "--foreground", "--timeout-min", "0.1"])
+        with unittest.mock.patch.object(watching, "watch", side_effect=watched), \
+                unittest.mock.patch.object(watching, "own_group"):
+            self.assertEqual(watching.watch_main(args, parser), 0)
+        self.assertFalse(os.path.lexists(self.dir / "lane-a"), "a closed lane's directory was recreated")
+        reopened = self.dir / "lane-b/.meta/log"
+        self.assertNotIn("late watch outcome", reopened.read_text() if reopened.exists() else "")
+        for lane, archived in archives.items():  # what it wrote while it was live stays there
+            self.assertIn("watch armed lanes=lane-a,lane-b", (archived / ".meta/log").read_text(), lane)
+
+    def test_a_wait_never_writes_into_a_lane_another_process_closed_meanwhile(self) -> None:
+        """#234 D2 review 2: the same for `lane wait`: closed by another process meanwhile, its outcome line goes
+        nowhere (no recreated directory), and a reopened lane's fresh directory gets none of it."""
+        _, parser, sending, _ = self.engine()
+        for reopen in (False, True):
+            with self.subTest(reopen=reopen):
+                lane = f"lane-{'r' if reopen else 'c'}"
+                rpath = self.base / f"{lane}.md"
+                self.make_lane(lane, rpath, state="working")
+                args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath), "--timeout-min",
+                                          "0.1"])
+                with unittest.mock.patch.object(sending, "wait_message", side_effect=lambda *a, **kw: (
+                        self.closed_elsewhere(lane, reopen=reopen), "late wait outcome")[1]), \
+                        unittest.mock.patch.object(sending, "own_group"):
+                    self.assertEqual(sending.send_or_wait(args, parser), 0)
+                log = self.dir / lane / ".meta/log"
+                if reopen:
+                    self.assertNotIn("late wait outcome", log.read_text() if log.exists() else "")
+                else:
+                    self.assertFalse(os.path.lexists(self.dir / lane), "a closed lane's directory was recreated")
+
+    def test_a_wait_after_one_this_process_archived_writes_into_the_lane_reopened_since(self) -> None:
+        """#234 D2 review 2: the archive this process moved a lane to is that call's only: a later wait on the lane
+        reopened since logs its outcome in the live lane and releases its pid marker there, never in the archive."""
+        _, parser, sending, _ = self.engine()
+        pruning = sys.modules["mux_lane.pruning"]
+        self.make_lane("lane-x", state="working")
+        archived = pruning.archive("lane-x", "first")
+        self.make_lane("lane-x", state="working")
+        rpath = self.base / "lane-x.md"
+        args = parser.parse_args(["wait", "lane-x", "--foreground", "--until-file", str(rpath), "--timeout-min", "0.1"])
+        with unittest.mock.patch.object(sending, "wait_message", return_value="the reopened lane's outcome"), \
+                unittest.mock.patch.object(sending, "own_group"):
+            self.assertEqual(sending.send_or_wait(args, parser), 0)
+        self.assertIn("the reopened lane's outcome", (self.dir / "lane-x/.meta/log").read_text())
+        self.assertNotIn("the reopened lane's outcome", (archived / ".meta/log").read_text()
+                         if (archived / ".meta/log").exists() else "")
+        self.assertEqual(sorted(path.name for path in (self.dir / "lane-x/.meta").glob("wait-*.pid")), [])
+
+    def test_a_wait_stopped_after_its_close_on_done_archived_the_lane_stops_in_the_archive(self) -> None:
+        """#234 D2 review 2: a wait stopped (SIGTERM) once its --close-on-done archived the lane, while close's prune
+        still runs, logs the stop and releases its pid marker in the archive: nothing recreates the lane's directory."""
+        _, parser, sending, _ = self.engine()
+        pruning = sys.modules["mux_lane.pruning"]
+        rpath = self.base / "lane-s.md"
+        self.make_lane("lane-s", rpath, state="idle")
+        archives: list[Path] = []
+
+        def closed_then_stopped(*_args, **_kwargs) -> str:
+            archives.append(pruning.archive("lane-s", "stopped"))
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return "never reached"
+        args = parser.parse_args(["wait", "lane-s", "--foreground", "--until-file", str(rpath), "--timeout-min", "0.1",
+                                  "--close-on-done"])
+        with unittest.mock.patch.object(sending, "wait_message", side_effect=closed_then_stopped), \
+                unittest.mock.patch.object(sending, "own_group"), \
+                unittest.mock.patch.object(sending.os, "_exit", side_effect=SystemExit), \
+                self.assertRaises(SystemExit):
+            sending.send_or_wait(args, parser)
+        [archived] = archives
+        self.assertFalse(os.path.lexists(self.dir / "lane-s"), "the archived lane's directory was recreated")
+        self.assertIn("stopped by SIGTERM", (archived / ".meta/log").read_text())
+        self.assertEqual(sorted(path.name for path in (archived / ".meta").glob("wait-*.pid")), [])
 
     def test_two_lanes_ending_together_are_one_output_with_a_pruned_rearm(self) -> None:
         """Moved from ResultAckTests' incident test (#234 B5; its ack and refusal steps retired): two lanes that

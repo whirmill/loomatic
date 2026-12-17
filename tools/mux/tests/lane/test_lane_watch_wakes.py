@@ -108,7 +108,6 @@ class HerdrWatchWakeTests(unittest.TestCase):
             "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
             **constants({"mux_lane.config.WATCH_POLL_S": 0.1, "mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.1}),
             "LANE_IDLE_GRACE_S": "600",
-            "LANE_AUTO_PRUNE": "0",
         }
         for key in (
             "CODEX_THREAD_ID",

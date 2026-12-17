@@ -35,8 +35,8 @@ below and prints the model line from its screen. Every root inside Herdr also na
   A wait follows a moved pane on `pane.moved`, `pane.exited` or `pane.closed` (the payload names the new ID as
   `data.pane.pane_id` and the old one as `data.previous_pane_id`).
 - **Pid files and state.** A wait stopped by a signal logs it and removes its pid file; a pid file counts only while
-  it names a lane wait on that lane. A normal close logs and removes the lane's checkpoints; `start` and `close`
-  remove files of released lanes untouched for `LANE_PRUNE_DAYS` (default 14), never a lane directory
+  it names a lane wait on that lane. A normal close logs and moves the lane's directory (its checkpoints too) to the
+  archive, then removes a bounded number of archives older than `LANE_PRUNE_DAYS` (default 14)
   ([lane directories](orchestration-machines.md#lane-directories-prune)).
 - **Full access.** Delegated roots start in full access, directly in their task worktree, so they never stop for a
   person: Claude `--permission-mode bypassPermissions` (bypass warning pre-accepted by the managed settings) plus
