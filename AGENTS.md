@@ -30,10 +30,11 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 - No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the
   one exception is a fallback route the user declared for `lane start --role` (an entry of the role's route
   chain, metered only when listed in `[billing]`), always reported, never moving a running lane.
-- Rex and Herdr are peers (goal, #141; no built-in default backend): core orchestration
-  changes land on both; a native extra goes in `docs/mux.md`'s capability table, and a command needing it on
-  the other backend exits 69 naming the gap (in code for `mux-service closed`; the capability flags are in
-  `mux_shared.py`), never a poor emulation.
+- Rex and Herdr are peers in code, not in installs (goal, #141; no built-in default backend): core orchestration
+  changes land on both through the provider interface, tested on both fakes; a native extra goes in `docs/mux.md`'s
+  capability table, and a command needing it on the other backend exits 69 naming the gap (in code for
+  `mux-service closed`; the capability flags are in `mux_shared.py`), never a poor emulation. Each machine installs
+  and runs one backend, its choice (a profile may name it), the other opt-in; one a machine has is never uninstalled.
 - One writer per worktree, Worktrunk only; no `&` backgrounding (use `mux-job`/`mux-service`); Engram is
   the one memory, native memories stay off.
 - Tested changes and cross-vendor review: every behavioral change ships a test that fails without it, named in

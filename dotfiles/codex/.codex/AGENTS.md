@@ -74,10 +74,10 @@ background with `&`: use the harness's background mode or mux tools.
 
 ## Processes
 
-Rex or Herdr owns terminals and notifications; no nested tmux. Keep
+Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Keep
 user focus: owned panes get explicit IDs, no focus; never attach to, type into
 or close a terminal you do not own, the user's included. Persistent services
-use `mux-service` (`herdr-service` on Herdr); report any left running
+use `mux-service`; report any left running
 with its stop command. In Rex/Herdr run long waits/checks (CI watches,
 `forge_task.py finish`, full suites, heavy builds) via `mux-job run`.
 Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
