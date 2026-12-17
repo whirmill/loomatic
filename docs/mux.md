@@ -264,14 +264,14 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 | `LANE_JOB_NOTICE_S` | 1200 s | an idle lane on its own background job before the job notice |
 | `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
 | `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
-| `LANE_PRUNE_DAYS` | 14 | the retention of released lanes' files |
+| `LANE_PRUNE_DAYS` | 14 | the retention of closed lanes' archived directories (`lane prune`, `close`) |
 | `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
 | `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
 
 `lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
 ([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
-`LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
-mechanisms retire (#234), and so do two transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
+`LANE_WATCH_COALESCE_S` stays read until its
+mechanism retires (#234), and so do two transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
 `LANE_FLUSHER_TIMEOUT_S`.
 `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
 `MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
