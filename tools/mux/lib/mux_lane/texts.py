@@ -640,9 +640,11 @@ forwarded to another (`help machines`).
 <lane>.sent is the lane's delivery record and <lane>.events its event log, both on
 the coordinator's machine (`help history`);
 the quota markers in .quota/ there too (`quota --help`);
-on a lane's machine also <lane>.remote-pid, a forwarded wait's (`seen`: the digest of the last result
-a wait or watch delivered, which laneguard never announces as unread; `announced`: the
-last one laneguard told the user about, which the next watch still reports). laneguard
+on a lane's machine also <lane>.remote-pid, a forwarded wait's (`seen` and `announced`: a lane
+with no assignment record's; with one, laneguard reads the record's `delivered`, the
+digest of the last result a wait or watch delivered, which it never announces as unread,
+and writes its `announced`, the last one it told the user about, which the next wait
+still returns). laneguard
 keeps .laneguard-idle-<pane> while it has notified about a coordinator pane idle with
 lanes nobody waits on (removed when that pane works again). Files of released lanes
 untouched for LANE_PRUNE_DAYS (default 14) are removed by start and close.""",

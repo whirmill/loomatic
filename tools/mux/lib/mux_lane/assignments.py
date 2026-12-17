@@ -23,7 +23,10 @@ and the failure and drops every cursor.
 restore for a prompt that was definitely not sent); result-path allocation (assignment.new_result_file) reserves its
 names in a lane's .meta/reserved. The wait engine reads it (delivery.py): the result path, the send's time and
 baseline, and this caller's cursor; once a wait printed its outcome it writes `delivered` (deliver) and the caller's
-cursor (advance). Each caller's armed wait keeps its pid marker beside them (wait_marker).
+cursor (advance). Each caller's armed wait keeps its pid marker beside them (wait_marker). The lane guard (guard.py)
+reads it too: a fresh result whose digest is neither `announced` nor `delivered` is one nobody is waiting for, told to
+the user once and written `announced` (announce, which decides and writes under the lock: a run racing another,
+or a wait's delivery, stays silent); one that is not `delivered` is unread for its coordinator.
 """
 from __future__ import annotations
 
@@ -307,6 +310,22 @@ def deliver(directory: Path, where: Instance, send_id: str, change: Mapping[str,
         if record is None or record.get("send_id") != send_id or (sent is not None and record.get("sent") != sent):
             return None
         return write(directory, {**record, **change})
+
+
+def announce(directory: Path, where: Instance, send_id: str, digest: str, sent: float | None = None) -> dict | None:
+    """Claim the notice that tells the user about the result `digest` of the send `send_id` (the lane guard's "a
+    result nobody is waiting for"), deciding and writing under the records' lock in one step: keep it as `announced`
+    while the record still holds that send (and, given, the send time `sent`) and neither digest holds it yet, never
+    as `delivered`: the coordinator was told nothing, so its next wait still returns it. The record written, so the
+    caller notifies; else None, and it stays silent: a later send's record, or another pane instance's, is never
+    touched, a result a wait delivered meanwhile is no news, and one another run already announced is told once."""
+    with records_locked(timeout=lock_timeout()):
+        record = current(directory, where)
+        if record is None or record.get("send_id") != send_id or (sent is not None and record.get("sent") != sent):
+            return None
+        if digest in (record.get("announced"), record.get("delivered")):
+            return None
+        return write(directory, {**record, "announced": digest})
 
 
 # Armed waits -------------------------------------------------------------------------------------------------------
