@@ -767,7 +767,7 @@ class OverlayTests(unittest.TestCase):
                 self.assertNotIn("dependencies antigen added", synced.stdout)
                 self.assertIn("'antigen' is no longer a dependency: it is a documented manual step now", synced.stderr)
                 self.assertIn("Installed opt-in components: also syncing posting", synced.stdout)
-                self.assertIn("lazydocker syncs no files; its dependencies are skipped", synced.stdout)
+                self.assertIn("lazydocker syncs no files; its packages are skipped on a configuration-only run", synced.stdout)
                 self.assertNotIn("Would install", synced.stdout)
 
 

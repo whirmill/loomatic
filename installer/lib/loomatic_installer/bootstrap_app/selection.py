@@ -271,7 +271,6 @@ class SelectionMixin:
             raw,
             defaults=self.default_components(),
             names=list(self.components),
-            aliases={},
             kind="components",
         )
 
@@ -312,7 +311,6 @@ class SelectionMixin:
         *,
         defaults: list[str],
         names: list[str],
-        aliases: dict[str, list[str]],
         kind: str,
     ) -> list[str]:
         if raw is None:
@@ -331,9 +329,6 @@ class SelectionMixin:
                 continue
             if token == "all":
                 expanded.extend(names)
-                continue
-            if token in aliases:
-                expanded.extend(aliases[token])
                 continue
             if token not in names:
                 if removed := removed_names(kind, [token]):

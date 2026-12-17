@@ -335,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             components = [*components, *kept]
     if args.skip_dependency_install and not split_selector(packages_raw or ""):
         # Configuration only: the machine's recorded selection, every opt-in component it has included (those of
-        # the dependencies kind too, although their dependencies are skipped).
+        # the dependencies kind too, although their packages are skipped).
         if installed := [name for name in app.installed_opt_in_components() if name not in components]:
             app.runner.log(f"Installed opt-in components: also syncing {', '.join(installed)}")
             components = [*components, *installed]
