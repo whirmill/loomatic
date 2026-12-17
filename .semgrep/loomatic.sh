@@ -42,3 +42,11 @@ child() {
 	"$@" &
 	wait "$!"
 }
+owned() {
+	# ok: shell-background-ampersand
+	"$@" &
+	CHILD=$!
+	wait "$CHILD"
+}
+# ok: semgrep-remote-config
+# never run semgrep login or semgrep scan --config auto

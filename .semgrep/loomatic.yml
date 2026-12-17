@@ -1,7 +1,8 @@
 # Loomatic's local Semgrep rules (#264): the repository's own fail-closed rules, never a registry pack.
 # Scan: semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]
-# Test: semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.py .semgrep/loomatic.sh
-# (semgrep --test finds no tests in a dot directory given alone). A deliberate site carries
+# Test, one fixture per run (semgrep --test takes one target, and finds no tests in a dot directory given alone):
+#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.py
+#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.sh A deliberate site carries
 # "# nosemgrep: <rule-id>" with its reason on the line before.
 rules:
   - id: subprocess-shell-true
@@ -40,8 +41,9 @@ rules:
     severity: ERROR
     message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
     pattern-either:
-      - pattern-regex: semgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
-      - pattern-regex: \bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
+      # Not on a comment line (a note that forbids it is no use of it).
+      - pattern-regex: (?m)^[^#\n]*?\bsemgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
+      - pattern-regex: (?m)^[^#\n]*?\bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
     paths:
       exclude: ["*.md", "*.txt"]
   - id: secret-value-printed
@@ -57,11 +59,11 @@ rules:
               - metavariable-regex:
                   metavariable: $M
                   regex: ^(debug|info|warning|error|critical|exception|log)$
-      # A name or a string key (os.environ["API_KEY"]) that carries a secret; has_secret, masked_password,
-      # token_path and the like only describe one.
+      # A name, attribute or string key (os.environ["API_KEY"]) that carries a secret; has_secret,
+      # self.masked_password, secret_file_path and the like only describe one.
       - metavariable-regex:
           metavariable: $X
-          regex: (?i)^["']?(?!(?:has|is|no|redacted|masked|empty|missing)_)[\w.]*?(?:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer|_token)(?!s?_(?:path|file|name|names|len|count|present|exists|env|var|ref|id)\b)\w*["']?$
+          regex: (?i)^["']?(?:\w+\.)*(?!(?:has|is|no|redacted|masked|empty|missing)_)\w*?(?:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer|_token)(?!s?_(?:path|file|name|names|len|count|present|exists|env|var|ref|id)(?:_|\b))\w*["']?$
   - id: irreversible-git-in-code
     languages: [python]
     severity: WARNING

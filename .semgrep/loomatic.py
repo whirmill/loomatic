@@ -12,7 +12,8 @@ import yaml
 log = logging.getLogger(__name__)
 command = "make check"
 secret = auth_token = api_key_val = api_key = password = "x"
-has_secret = masked_password = token_path = "x"
+has_secret = masked_password = token_path = secret_file_path = "x"
+config = checker = path = None
 
 
 def git(*args):
@@ -54,6 +55,8 @@ subprocess.run(["semgrep", "scan", "--config", "auto", "."])
 subprocess.run(["semgrep", "login"])
 # ok: semgrep-remote-config
 subprocess.run(["semgrep", "scan", "--config", ".semgrep", "--metrics", "off", "."])
+# ok: semgrep-remote-config
+# never run semgrep login or semgrep scan --config auto
 
 # ruleid: secret-value-printed
 print(secret)
@@ -73,6 +76,12 @@ print(has_secret)
 print(masked_password)
 # ok: secret-value-printed
 print(token_path)
+# ok: secret-value-printed
+print(secret_file_path)
+# ok: secret-value-printed
+print(config.has_secret)
+# ruleid: secret-value-printed
+print(config.api_key)
 
 # ruleid: irreversible-git-in-code
 subprocess.run(["git", "push", "--force", "origin", "main"])
@@ -116,6 +125,8 @@ requests.get("https://example.com", verify=False)
 httpx.Client(verify=False)
 # ok: tls-verify-disabled
 context = ssl.create_default_context()
+# ok: tls-verify-disabled
+checker.run(path, verify=False)
 # ok: tls-verify-disabled
 log.log(logging.INFO, "checked", extra={"verify": False})
 
