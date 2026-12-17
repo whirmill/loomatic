@@ -160,14 +160,18 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   never through a remote shell). Pi's `lane_wait` passes `prompt` as an argument. A stalled submission is reported
   ("may still have been delivered") and still waited on; a lane already at a dialog gets nothing and no wait.
   `send --no-wait` submits only and leaves the armed wait running.
-- A new wait on the same lane replaces the running one (`<lane>.pid`); the replaced wait exits 5 with one line naming
-  its replacement: not an event, no re-arm (Pi's `lane_wait` stays silent on exit 5).
+- A new wait (or a send that waits) of the same caller on the same target replaces the running one; the replaced wait
+  exits 5 with one line naming its replacement: not an event, no re-arm (Pi's `lane_wait` stays silent on exit 5).
+  The caller is the terminal the wait runs in (`REX_BLOCK`, or `HERDR_PANE_ID` in a Herdr pane), else `--as NAME`,
+  else `default`; each caller's wait keeps its pid beside the target's assignment record (`.meta/wait-<caller>.pid`;
+  without a record, and for a lane on another machine, `<lane>.pid` here), so another caller's wait never replaces it.
 - Two phases: `herdr agent wait` matches the current state at once, so the wait first allows up to 20 s for the lane to
   resume (`--until working`), then the bounded settled wait; without the first phase a wait armed right after
   answering a dialog would end at once on the stale `blocked`. The first phase is skipped when the send's submission was
   confirmed (the send record's `submitted`: `working`, `blocked` or `exited`) and no dialog is known since; an
   `unconfirmed` submission or an older record keeps it.
-- Files in `~/.local/state/lane/<lane>.{log,pid,sent,events,lane,checkpoints}`. Every record there except the
+- Files in `~/.local/state/lane/<lane>.{log,pid,sent,events,lane,checkpoints}` and the lane's directory
+  `<lane>/.meta/` (its assignment record, each caller's cursor and wait marker). Every record there except the
   append-only logs and checkpoints is replaced atomically (temporary file, then `os.replace`), so
   laneguard, `forge-task` and `git-ff-default` read the old record or the new, never part of one; updates and
   `close`'s removal take a lock on that directory.
@@ -200,9 +204,9 @@ alone would end while the lane has not finished. Every result therefore goes to 
 path>` (Pi: `lane_wait` with `result_file`, which also replaces an armed plain wait): after the resume phase it ends at
 that line, at `blocked` or at the timeout, never at idle or done.
 
-- The line counts only when the file changed after the lane's last `send` (recorded in `<lane>.sent`) and its content
-  differs from the content at that `send` (a digest), so an answered `RESULT: BLOCKED` or a reused lane's previous
-  result never ends the next wait. A closing code fence and Markdown emphasis, heading or quote marks around it are tolerated.
+- The line counts only when the file changed after the target's last `send` (its assignment record's `sent`; without
+  a record, `<lane>.sent`, whose content digest at that `send` counts too), so an answered `RESULT: BLOCKED` or a
+  reused lane's previous result never ends the next wait. A closing code fence and Markdown emphasis, heading or quote marks around it are tolerated.
 - `send` takes `--until-file` too; without it, it keeps the one of the wait it replaces (a correction keeps it), else
   waits on the lane's recorded result file and says so, so a relayed answer never falls back to the plain settled wait.
 - Each `send` writes its target's assignment record on the target's machine (a lane's `.meta/assignment.json`, or a
@@ -216,7 +220,18 @@ that line, at `blocked` or at the timeout, never at idle or done.
   never resent. `lane start` asks the pane's server and instance once and keeps
   them in the start record (`server`, `instance`), so a lane's send asks the multiplexer nothing for its key; a bare
   pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send goes
-  on without a record (its log says so). The wait does not read the record yet (stage 13, #234).
+  on without a record (its log says so), and its waits judge by `<lane>.sent` as before.
+- A wait judges by that record (stage 13, #234): without `--until-file` it waits on the current assignment's result
+  path (a re-armed `lane wait <lane>` keeps it and never allocates one), and each caller has its own cursor beside the
+  record (`cursor-<caller>`: the result digest, checkpoint counts and once-per-send outcomes it was given), so two
+  callers each get every outcome once. A result is news to a caller until its cursor holds its digest: a result only
+  announced (laneguard's notice) is returned by the next wait, and one delivered to another caller (or to the shared
+  `default`) is given again, marked "already delivered before, not to this caller": a duplicate at worst, never a loss.
+  A re-armed wait of the same caller stays silent on a late idle or done of a result it was given. Only once the
+  outcome was printed (Codex: queued) does the wait write the record's `delivered` digest, its `failure` (a failed
+  outcome's line and quota detail, which `lane reroute` reads; every send and any later outcome clear it) and the
+  caller's cursor. A command forwarded from another machine keeps that machine's delivery records until the
+  forwarding interface moves onto the record (stage 13).
 - A lane writes its `RESULT:` line before its turn ends, so once the line is there the wait gives the lane up to 5 min
   to reach idle, done or blocked and reports that state (still working after that: stop it or `close --wait`).
   `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED
@@ -325,16 +340,28 @@ All of these work the same for local and remote lanes.
 `poll` and `lanes` ops and `status`: `judge` maps one observation to exactly one outcome by precedence result >
 checkpoint > blocked > gone > failed (harness error) > idle-on-job > settled (no result file) > quiet (idle past the
 grace, no own job) > idle, plus working and error (unseen); a `Tracker` follows one lane across events, backstops or
-polls and keeps its idle clock, the last sighting of its own job and the outcomes it reported. The result file with its
-marker stays the truth, the agent state a hint; nothing touches the lane.
+polls and keeps its idle clock, the last sighting of its own job and the outcomes it reported. The result file with the
+target's assignment record and the caller's cursor ([result files](#result-files)) stays the truth, the agent state a
+hint; nothing touches the lane.
+
+- A follower subscribes, then reads every lane again (a change before the subscription is never lost); a stream that
+  drops mid-wait is subscribed again (up to 3 times, then polled) and every lane is read again the same way. A settled
+  state its multiplexer stamped before the send's snapshot (Rex's `updated_at`; Herdr keeps no time) is the idle before
+  the prompt went in and never ends the wait.
+- Its own job is a background shell below the lane's harness, or a running mux-job it owns (`mux-job status`: its
+  owner lane and, when both recorded one, the lane's start generation; a bare pane's: its owner pane): an idle lane on
+  either is not settled.
 
 - `watch` follows this machine's lanes with one event-bus subscription for all their panes (moves and exits followed as
   `wait` does), file and checkpoint backstops of at most 15 s and state backstops of 60 s, and without the bus a 5 s poll,
   logged once. Each other machine gets one forwarded `watch` of its lanes there (held: it runs as long as the watch,
   with this machine's cursors); the first outcome on any machine ends the others. It writes `<lane>.remote-pid` there,
-  which laneguard there counts as waited on ([forwarding](orchestration-machines.md#how-it-works)).
+  which laneguard there counts as waited on ([forwarding](orchestration-machines.md#how-it-works)). Its one `Re-arm:`
+  line names every lane without an outcome that ends its work, on every machine: those stopped by the first outcome
+  elsewhere (still working, or holding a result nobody read) included, so it never says "nothing left to watch" while one
+  is left.
 - Failed (harness error), settled, quiet and the job notice are reported once per send in `wait` and `watch` alike (the
-  send marker's `reported`) and forgotten when the lane is seen working, so a re-armed wait on the same idle lane waits
+  caller's cursor, else the send marker's `reported`) and forgotten when the lane is seen working, so a re-armed wait on the same idle lane waits
   for its next change instead of repeating the outcome. Both count the idle grace from their own first idle sighting.
   `watch` lists a result's checkpoints in the result line.
 - **Batching.** Lanes that finish together: a wake that ends a watch of several lanes takes the events of the next
