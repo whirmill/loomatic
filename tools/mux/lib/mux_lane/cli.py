@@ -102,8 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
                            ctx.LAUNCHER_BACKEND, "a saved Herdr machine (herdr machine list): start the lane there")
                        + "; --cwd is a path on that machine")
     begin.add_argument("--force", action="store_true",
-                       help="start even when the target machine is over its CPU, load or lane budget (recorded in the "
-                            "lane history)")
+                       help="start even when the target machine's lanes reach its lane cap (lane-heavy's lane budget; "
+                            "recorded in the lane history); never lifts a taken name or worktree")
     begin.add_argument("--wt-branch", metavar="BRANCH",
                        help="--cwd is the repository: start in BRANCH's Worktrunk worktree there, created when "
                             "missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "

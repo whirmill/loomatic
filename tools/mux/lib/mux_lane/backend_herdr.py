@@ -10,11 +10,8 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import time
-from collections.abc import Iterator
-from contextvars import ContextVar
 from pathlib import Path
 
 from mux_herdr import provider as herdr_provider
@@ -31,65 +28,13 @@ from .state import lane_record, log, state_path
 # both.
 LANE_MARK_KEYS = ("LOOMATIC_LANE",)
 
-_PINNED_ROUTE: ContextVar[tuple[str, str | None] | None] = ContextVar("pinned_herdr_route", default=None)
-
-
-def herdr_session(value: object) -> str:
-    """Validate an explicit Herdr session (never interpret bad metadata as default)."""
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", value) or value in (".", ".."):
-        raise LaneError("missing or invalid Herdr session route")
-    return value
-
-
-@contextlib.contextmanager
-def pinned_herdr(session: str) -> Iterator[None]:
-    """The calls inside on this machine's Herdr session `session` (admission counts each session's panes)."""
-    token = _PINNED_ROUTE.set((herdr_session(session), None))
-    try:
-        yield
-    finally:
-        _PINNED_ROUTE.reset(token)
-
-
-_SESSION_SOCKETS: dict[str, Path | None] = {}
-
-
 def events_socket() -> Path | None:
-    """The socket of the Herdr event bus the current calls belong to: the pinned session's on this machine
-    (`herdr session list`), else the one this process runs in (HERDR_SOCKET_PATH, else the default)."""
-    route = _PINNED_ROUTE.get()
-    if route is None or route[1] is not None or EVENTS is None:
-        return EVENTS.socket_path() if EVENTS is not None else None
-    session = route[0]
-    if session not in _SESSION_SOCKETS:
-        _SESSION_SOCKETS[session] = session_socket(session)
-    return _SESSION_SOCKETS[session]
-
-
-SESSION_LIST_TIMEOUT_S = 10
-
-
-def session_socket(session: str) -> Path | None:
-    """The socket of Herdr session `session` on this machine (`herdr session list`, the herdr on PATH); None when
-    there is no such session, or no herdr, or the list fails."""
-    program = shutil.which("herdr")
-    if not program:
-        return None
-    try:
-        done = subprocess.run([program, "session", "list", "--json"], capture_output=True, text=True,
-                              timeout=SESSION_LIST_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL)
-        rows = json.loads(done.stdout).get("sessions") if done.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
-        return None
-    found = [row for row in rows or [] if isinstance(row, dict) and row.get("name") == session
-             and isinstance(row.get("socket_path"), str) and os.path.isabs(row["socket_path"])]
-    return Path(found[0]["socket_path"]) if len(found) == 1 else None
+    """The socket of the Herdr event bus this process runs in (HERDR_SOCKET_PATH, else the default)."""
+    return EVENTS.socket_path() if EVENTS is not None else None
 
 
 def herdr_argv(args: tuple[str, ...]) -> list[str]:
-    """This machine's herdr, on the pinned session when one is (pinned_herdr)."""
-    if route := _PINNED_ROUTE.get():
-        return ["herdr", "--session", route[0], *args]
+    """This machine's herdr."""
     return ["herdr", *args]
 
 
@@ -197,7 +142,7 @@ def until_args(until: tuple[str, ...] | None) -> list[str]:
 
 class HerdrStream(herdr_provider.HerdrStream):
     """The Herdr provider's event bus stream (mux_herdr.provider.HerdrStream) on the socket of the lane's Herdr
-    session (events_socket: the pinned session's, else this process's); its failures are EventsUnavailable."""
+    session (events_socket: this process's); its failures are EventsUnavailable."""
 
     error = staticmethod(provider_error)
     prefix = ""  # the follower's log names the Herdr events already: "no Herdr events (<reason>)"
@@ -253,8 +198,12 @@ class HerdrBackend(herdr_provider.HerdrProvider):
         rows = herdr_json("workspace", "list").get("workspaces") or []
         return pick_workspace(rows, target, "workspace_id", "Herdr workspace", "herdr workspace list")
 
-    def panes(self) -> list[dict]:
-        return herdr_json("pane", "list").get("panes") or []
+    def panes(self, timeout: float | None = None) -> list[dict]:
+        """The live panes; `timeout`: a tighter bound than CALL_S on its one call (herdr_unresponsive past it)."""
+        bound = None if timeout is None else min(call_bound(("pane", "list")), timeout)
+        if bound is not None and bound <= 0.05:  # spent: no call (herdr_json would take 0 as no bound)
+            raise LaneError("herdr pane list failed (herdr_unresponsive)")
+        return herdr_json("pane", "list", timeout=bound).get("panes") or []
 
     # agents -----------------------------------------------------------------------------------------
 

@@ -538,14 +538,14 @@ def test_lane_texts_and_help_contain_no_legacy_heavy_names() -> None:
         for token in FORBIDDEN_HEAVY_TOKENS:
             assert token not in status_proc.stdout, f"{token!r} in `lane status`: {status_proc.stdout!r}"
 
-        # 6. `lane start` load_check texts (normal, unavailable, and ignoring legacy source label).
+        # 6. `lane start` cap_check texts (normal, unavailable, and ignoring legacy source label).
         load_probe = (
             f"import json, sys; sys.path.insert(0, {str(REPO / 'tools/mux/lib')!r}); "
-            "from mux_lane.starting import load_check; "
-            "ok = load_check('demo', False, report={'load': [0.2], 'cores': 8, 'lane_budget': 5, "
+            "from mux_lane.starting import cap_check; "
+            "ok = cap_check('demo', False, report={'load': [0.2], 'cores': 8, 'lane_budget': 5, "
             "'lane_budget_source': 'LANE_HEAVY_LANE_BUDGET', 'slots': [], 'max': 2}); "
-            "unavail = load_check('demo', False, report={}); "
-            "legacy_src = load_check('demo', False, report={'load': [0.2], 'cores': 8, 'lane_budget': 5, "
+            "unavail = cap_check('demo', False, report={}); "
+            "legacy_src = cap_check('demo', False, report={'load': [0.2], 'cores': 8, 'lane_budget': 5, "
             "'lane_budget_source': 'HERDR_HEAVY_LANE_BUDGET', 'slots': [], 'max': 2}); "
             "print(json.dumps({'ok': ok, 'unavail': unavail, 'legacy_src': legacy_src}))"
         )
@@ -560,4 +560,4 @@ def test_lane_texts_and_help_contain_no_legacy_heavy_names() -> None:
         assert "lane-heavy" in lines["unavail"], lines
         for key, text in lines.items():
             for token in FORBIDDEN_HEAVY_TOKENS:
-                assert token not in text, f"{token!r} in load_check[{key}]: {text!r}"
+                assert token not in text, f"{token!r} in cap_check[{key}]: {text!r}"
