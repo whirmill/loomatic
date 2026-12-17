@@ -205,6 +205,18 @@ that line, at `blocked` or at the timeout, never at idle or done.
   result never ends the next wait. A closing code fence and Markdown emphasis, heading or quote marks around it are tolerated.
 - `send` takes `--until-file` too; without it, it keeps the one of the wait it replaces (a correction keeps it), else
   waits on the lane's recorded result file and says so, so a relayed answer never falls back to the plain settled wait.
+- Each `send` writes its target's assignment record on the target's machine (a lane's `.meta/assignment.json`, or a
+  bare pane's under `.pane/`; keyed to the pane instance, so a pane ID given out again starts blank) before the prompt
+  goes in: its send ID, result path and time. `--new-result`, `--brief` or an `--until-file` other than the current
+  one starts a new assignment (both result digests and every caller's cursor cleared) and, once the target has a
+  record (`--brief`: always), is refused (exit 2) when that file is already there (used before); `--brief` goes once
+  per assignment; plain contact and an addendum (no path, or the current one) keep it. A forwarded send is judged
+  there and its refusal exits 2 here too. A prompt that was not sent puts the previous record back; a submission that
+  failed once the prompt may have gone in, and an unconfirmed one, keep the new one, marked `unconfirmed`, and are
+  never resent. `lane start` asks the pane's server and instance once and keeps
+  them in the start record (`server`, `instance`), so a lane's send asks the multiplexer nothing for its key; a bare
+  pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send goes
+  on without a record (its log says so). The wait does not read the record yet (stage 13, #234).
 - A lane writes its `RESULT:` line before its turn ends, so once the line is there the wait gives the lane up to 5 min
   to reach idle, done or blocked and reports that state (still working after that: stop it or `close --wait`).
   `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED

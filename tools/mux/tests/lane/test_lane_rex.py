@@ -117,8 +117,9 @@ class LaneRexTestCase(unittest.TestCase):
         env = {"PATH": system_path(self.bin), "HOME": str(self.home), "XDG_STATE_HOME": str(self.state_home),
                "FAKE_REX_STATE": str(self.state), "REX_BLOCK": CALLER, "LANE_REX": str(self.bin / "rex"),
                "SHELL": str(self.bin / "ksh"), "CLAUDE_CODE_SESSION_ID": "coordinator-session",
-               **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05}),
-               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANE_HEAVY_BIN": str(self.heavy), **hygiene.env()}
+               **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05,
+                            "mux_lane.api.HEAVY_BIN": str(self.heavy)}),
+               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", **hygiene.env()}
         return merged(env, extra)
 
     def lane(self, *args: str, tool: Path = LANE, timeout: float = 90, **env: str) -> subprocess.CompletedProcess[str]:

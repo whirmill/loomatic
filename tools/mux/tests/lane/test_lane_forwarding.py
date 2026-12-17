@@ -181,9 +181,9 @@ class ForwardTestCase(unittest.TestCase):
                     "FAKE_PEER_STATE": str(self.peer.parent), "FAKE_PEER_HOME": str(self.peer_home),
                     "FAKE_SSH_ARGV": str(self.base / "ssh-argv.log"), "FAKE_PANE_LABEL": "coordinator",
                     "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
-                    "LANE_HEAVY_BIN": str(heavy), **constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})}
-        for key in [key for key in self.env if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_"))
-                    or (key.startswith("LANE_HEAVY_") and key != "LANE_HEAVY_BIN")]:
+                    **constants({"mux_lane.forwarding.MACHINE_LABEL": "mac", "mux_lane.api.HEAVY_BIN": str(heavy)})}
+        for key in [key for key in self.env if key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_",
+                                                               "LANE_HEAVY_"))]:
             del self.env[key]
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "REX_BLOCK", "HERDR_ENV"):
             self.env.pop(key, None)
@@ -343,7 +343,7 @@ class ForwardedStartTests(ForwardTestCase):
         heavy.write_text("import json, os\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [0.5] * 3, "
                          "'lane_budget': int(os.environ['FAKE_PEER_BUDGET']) if os.environ.get('FAKE_ON_PEER') "
                          "else 0}))\n")
-        there = {"LANE_HEAVY_BIN": str(heavy), "FAKE_PEER_ALSO": "w9:p1"}
+        there = {**constants({"mux_lane.api.HEAVY_BIN": str(heavy)}), "FAKE_PEER_ALSO": "w9:p1"}
         self.start("fix-a", FAKE_PEER_BUDGET="5", **there)
         self.assertEqual(self.peer_record("fix-a")["coordinator"], "w9:p1")
         refused = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
@@ -366,7 +366,7 @@ class ForwardedStartTests(ForwardTestCase):
         heavy.write_text("import json\nprint(json.dumps({'max': 4, 'slots': [], 'cores': 16, 'load': [99.0, 40.0, "
                          "20.0], 'cpu_busy_pct': 99.0, 'cpu_sample_s': 1.0, 'cpu_max_pct': 90.0, "
                          "'load_rise_pct': 10.0, 'lane_budget': 1}))\n")
-        loaded = {"LANE_HEAVY_BIN": str(heavy), "FAKE_CREATE_DELAY": "4"}
+        loaded = {**constants({"mux_lane.api.HEAVY_BIN": str(heavy)}), "FAKE_CREATE_DELAY": "4"}
         on_box2 = {"XDG_STATE_HOME": str(self.peer.parent), "HOME": str(self.peer_home), "FAKE_ON_PEER": "1",
                    "HERDR_PANE_ID": ""}
         answers: dict[str, subprocess.CompletedProcess[str]] = {}
@@ -966,6 +966,31 @@ class ForwardedSendFailureTests(ForwardTestCase):
             self.assertIn("fix-x: both a lane here and a pointer to box2", out.stderr, args)
             self.assertFalse(any("ssh " in line for line in self.lines()[started:]), args)  # never forwarded
 
+    def test_a_herdr_peer_that_tells_its_pane_keeps_the_record_there_and_a_second_brief_exits_2_here(self) -> None:
+        # #234 B3 review: with the pane's identity there (FAKE_SHELL_PID), the start record there keeps it, the lane's
+        # assignment record is kept there, and a second `send --brief` is refused there: exit 2 here, nothing sent.
+        identity = {"FAKE_SHELL_PID": str(os.getpid())}
+        self.start(**identity)
+        record = self.peer_record()
+        self.assertTrue(record.get("server") and record.get("instance"), record)
+        task = self.base / "task.md"
+        task.write_text("# Objective\nDo it.\n\n# Acceptance\nDone.\n")
+        briefed = self.run_tool("brief", "fix-x", "--task", str(task), "--read-only", **identity)
+        self.assertEqual(briefed.returncode, 0, briefed.stdout + briefed.stderr)
+        result = self.peer_record()["brief_result"]
+        sent = self.run_tool("send", "fix-x", "--brief", "--no-wait", **identity)
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        assignment = json.loads((self.peer / "fix-x/.meta/assignment.json").read_text())
+        self.assertEqual((assignment["target"], assignment["result_path"]), ("fix-x", result))
+        prompts = len([line for line in self.peer_calls() if "agent prompt fix-x" in line])
+        for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.2"), ("--thread", "thread-1")):
+            again = self.run_tool("send", "fix-x", "--brief", *mode, **identity)
+            self.assertEqual(again.returncode, 2, (mode, again.stdout + again.stderr))
+            self.assertEqual(again.stderr.count("--brief: the brief was sent already"), 1, (mode, again.stderr))
+            self.assertEqual(len([line for line in self.peer_calls() if "agent prompt fix-x" in line]), prompts, mode)
+        self.assertEqual(json.loads((self.peer / "fix-x/.meta/assignment.json").read_text()), assignment)
+        self.assertFalse((self.base / "codex.log").exists())  # nothing was armed
+
     def test_a_stale_pointer_refuses_a_foreground_send_with_exit_1(self) -> None:
         self.start()
         record = self.peer_record()
@@ -1400,7 +1425,8 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual((record["kind"], record["model"], record["route"]["index"]), ("pi", "openai-codex/gpt-x", 2))
         self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
                          (there["brief"], there["brief_result"], True))
-        # `send --brief` runs there, on that record.
+        # `send --brief` runs there, on that record. (box2 here cannot tell its pane, no FAKE_SHELL_PID: no assignment
+        # record is kept there, so this --brief after the reroute's kickoff is not judged as a second one.)
         resent = self.run_tool("send", "fix-x", "--brief", "--no-wait")
         self.assertEqual(resent.returncode, 0, resent.stdout + resent.stderr)
         prompts = [line for line in self.peer_calls() if "agent prompt fix-x" in line]
@@ -1852,6 +1878,29 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual(json.loads((lanes / "fwd-r.sent").read_text()).get("delivered", {}).get("line"),
                          "RESULT: done")
         self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
+
+    def test_a_send_refused_there_by_its_assignment_record_exits_2_here_as_a_local_one(self) -> None:
+        # #234 B3 review: the target judges the send against its own record; its refusal (argparse's exit 2) comes
+        # back with the same code and message, once, in every mode, and nothing is sent or armed.
+        started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        first, used = self.tmp / "first.md", self.tmp / "used.md"
+        sent = self.lane("send", "fwd-r", "task one", "--no-wait", "--until-file", str(first))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        record = json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text())
+        self.assertEqual(record["result_path"], str(first))
+        used.write_text("old\nRESULT: done\n")
+        lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
+        marker = (lanes / "fwd-r.sent").read_text()
+        for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.2"), ("--thread", "thread-1")):
+            refused = self.lane("send", "fwd-r", "task two", *mode, "--until-file", str(used))
+            self.assertEqual(refused.returncode, 2, (mode, refused.stdout + refused.stderr))
+            self.assertEqual(refused.stderr.count(f"{used} is already used"), 1, (mode, refused.stderr))
+            self.assertIn("send --new-result", refused.stderr, mode)
+            self.assertNotIn("already used", refused.stdout, mode)
+            self.assertNotIn("task two", self.peer_log.read_text(), mode)
+            self.assertEqual((lanes / "fwd-r.sent").read_text(), marker, mode)
+            self.assertEqual(json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text()), record, mode)
 
     def env(self, **extra: str) -> dict[str, str]:
         return merged(super().env(**constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})), extra)

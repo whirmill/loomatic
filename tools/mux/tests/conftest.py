@@ -5,6 +5,9 @@ One FAKE_REX_RUN id for the whole run, whose leftover fake-rex processes fakes/c
 the session ends (a leftover fails the run); a pytest run started inside a test gets its own. Loaded before the xdist
 workers start (tools/mux/tests is a testpath of the root and of this member), so they and every process a test starts
 inherit the id.
+
+The guard on the machine's real lane-heavy slot directory (heavy_guard.py, #234): a test whose setup or body reads or
+writes /tmp/lane-heavy-<uid> in process fails.
 """
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from heavy_guard import pytest_runtest_call, pytest_runtest_setup  # noqa: F401 (the guard's hooks)
 from loomatic_testkit import plugin
 
 ROOT = Path(__file__).resolve().parents[3]

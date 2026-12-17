@@ -237,7 +237,7 @@ is that limiter, made durable, with the same slots on Rex and Herdr:
 ```sh
 lane-heavy pnpm install
 lane-heavy --wait-min 10 pnpm -F api exec tsc --noEmit
-lane-heavy status          # busy slots, waiters in queue order, lanes, projects, load, lane budget
+lane-heavy status          # busy slots, waiters (oldest first), lanes, projects, load, lane budget
 lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 ```
 
@@ -247,27 +247,28 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   same for every session. A default directory that is a symlink, or any slot directory owned by another user, is
   refused; when the directory cannot be used the command does not run and the message points at `LANE_HEAVY_DIR`.
   `LANE_HEAVY_MAX` sets the count (default `max(2, round(cores / 4))`); export it in the shell so every lane sees
-  the same value. `LANE_HEAVY_DIR_REQUIRED=1` refuses the shared default directory (the pytest suite sets it, so a
-  test that forgets a temporary `LANE_HEAVY_DIR` fails instead of touching the real slots).
+  the same value. These three (`LANE_HEAVY_DIR`, `LANE_HEAVY_MAX`, `LANE_HEAVY_LANE_BUDGET`, below) are its only
+  settings. The pytest suite's test kit points `LANE_HEAVY_DIR` inside the run's temporary home, so no test touches
+  the real slots.
 - A command in a slot gets `LANE_HEAVY_SLOT` (a nested `lane-heavy` reads it as the slot already held, so nesting
   cannot deadlock) and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, an opt-in hint (`pytest -n
   "${LANE_HEAVY_THREADS:-auto}"`, `make -j"$LANE_HEAVY_THREADS"`); `lane-heavy` sets no runner variable.
 - A slot is a `flock(2)` held by the `lane-heavy` process, so the kernel frees a dead owner's slot at once, even after
   SIGKILL; the command itself does not inherit the lock. `status` only observes (no lock, nothing removed); a record or
   waiting marker left by a SIGKILLed process is shown as stale.
-- The command runs under `nice -n 10` (`LANE_HEAVY_NICE`); its output, exit code and death by signal are its own,
+- The command runs under `nice -n 10`; its output, exit code and death by signal are its own,
   except a crash signal (ABRT, SEGV, BUS, ILL, FPE, TRAP, SYS, QUIT): then `lane-heavy` exits 128 + signal instead of
   crashing itself (on macOS that would add a "Python quit unexpectedly" dialog). TERM and HUP are forwarded.
-- Without a free slot it waits up to `--wait-min` minutes (`LANE_HEAVY_WAIT_MIN`, default 30; 0 tries once, without
-  queueing), then names the holders and exits 75 without running the command. Waiters are served first come, first
-  served across lanes and projects: a waiter takes a numbered ticket (`waiting/<pid>.json`) under a short queue lock,
-  and a free slot goes to it only when the free slots outnumber the live waiters ahead of it; a new command, even
-  with `--wait-min 0`, never takes a slot ahead of one already waiting. Each waiter holds `flock(2)` on its ticket,
-  so one that dies leaves the queue at once.
+- Without a free slot it waits up to `--wait-min` minutes (default 30; 0 tries once, without a marker), trying the
+  slots every 2 s, then names the holders and exits 75 without running the command. Waiters are not queued: a freed
+  slot goes to the first live command that tries it, a waiter or a new one. A waiter records itself in
+  `waiting/<pid>.json` (for `status` and the queued notice) and removes it when it gets a slot or gives up, or when
+  TERM, HUP or Ctrl-C end its wait (it then dies of that signal); the next `lane-heavy` run removes the markers of dead
+  ones (SIGKILL).
 - Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose record names the Herdr pane or Rex block)
   and project (the Git repository holding the current directory, the main repository for a worktree).
-- `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters in queue
-  order (`--json`: `lane`, `project`, `seq`), the load average against the core count (`load`: 1, 5 and 15 minutes),
+- `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters, oldest
+  first (`--json`: `lane`, `project`), the load average against the core count (`load`: 1, 5 and 15 minutes),
   the measured CPU use (`cpu_busy_pct`, below) and the lane budget:
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1; `lane_budget_source`; an invalid value
   is ignored with a note, `lane_budget_note`), and the live count `lane start` holds against it (`live`).
@@ -288,15 +289,13 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   A start on another machine is admitted there, by that machine's `lane`, against its own count and lane budget
   ([forwarding](orchestration-machines.md#how-it-works)). `lane status` shows the slot a lane's pane holds and the
   busy count.
-- **CPU and load** (shown, never an admission rule). `lane-heavy status` samples the CPU use over
-  `LANE_HEAVY_CPU_SAMPLE_S` (default 1 s, at most 10, 0 turns it off): Linux reads `/proc/stat` twice (busy is the
-  total minus idle and iowait, so tasks waiting on I/O do not count); macOS runs `iostat -n 0 -c 2 -w N` (100 minus
-  the idle of the window's row, whole seconds; it costs about 1.0 s wall and no measurable CPU, where
+- **CPU and load** (shown, never an admission rule). `lane-heavy status` samples the CPU use over 1 s: Linux reads
+  `/proc/stat` twice (busy is the total minus idle and iowait, so tasks waiting on I/O do not count); macOS runs
+  `iostat -n 0 -c 2 -w 1` (100 minus the idle of the window's row; it costs about 1.0 s wall and no measurable CPU, where
   `top -l 2 -n 0 -s 1` took 1.4-1.5 s and about 0.35 s of system CPU walking every process, and prints malformed
   decimals). It and the load average are for the coordinator's judgment; `lane start` reads neither (the CPU and
   rising-load refusals, `LANE_HEAVY_MAX_CPU_PCT` and `LANE_HEAVY_LOAD_RISE_PCT`, are retired, #234). Busy
-  `lane-heavy` slots stay reported as the explicit signal of heavy work in flight. The gate's hermetic environment
-  sets `LANE_HEAVY_CPU_SAMPLE_S=0`, so no test samples the real machine.
+  `lane-heavy` slots stay reported as the explicit signal of heavy work in flight.
 
 Rules for lanes (skill and every assignment): heavy local commands, that is
 pnpm/npm install, tsc or typecheck, lint, prisma generate and local builds when

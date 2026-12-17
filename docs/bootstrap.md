@@ -1494,8 +1494,9 @@ registered through its `pytest11` entry point so pytest loads it once in any run
 of the workspace's environment: it gives every test, and every process a test
 starts, the hermetic environment (`loomatic_testkit.environment.hermetic_env`)
 and a temporary `HOME`: no bytecode written, no global Git config, no Rex agent
-setup or terminal notice, no lane markers, no XDG base directories,
-`LANE_HEAVY_DIR_REQUIRED=1`. The kit also ships, as top-level modules,
+setup or terminal notice, no lane markers, no XDG base directories, no
+caller `LANE_HEAVY_*` variable, and `LANE_HEAVY_DIR` inside the temporary
+home, so no test touches the real heavy slots. The kit also ships, as top-level modules,
 `gate_python`, `lane_markers` and `bytecode_snapshot` (their
 users import them by name), and `loomatic_testkit/check_gate_python.py`.
 `tools/mux/tests/conftest.py` keeps what only the mux suites need: one

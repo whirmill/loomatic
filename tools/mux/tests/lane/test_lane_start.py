@@ -420,8 +420,8 @@ class LifecycleStartTests(LifecycleTestCase):
 
     def test_start_honors_the_lane_budget_override_of_lane_heavy(self) -> None:
         # The real lane-heavy on the test's own slot directory (LANE_HEAVY_DIR, as LifecycleTestCase sets it).
-        real = {"LANE_HEAVY_BIN": str(TOOL.with_name("lane-heavy")), "LANE_HEAVY_LANE_BUDGET": "1",
-                "LANE_HEAVY_DIR": self.env["LANE_HEAVY_DIR"]}
+        lane_heavy = constants({"mux_lane.api.HEAVY_BIN": str(TOOL.with_name("lane-heavy")), "mux_heavy.CPU_SAMPLE_S": 0})
+        real = {**lane_heavy, "LANE_HEAVY_LANE_BUDGET": "1", "LANE_HEAVY_DIR": self.env["LANE_HEAVY_DIR"]}
         # --force: past the cap of 1, the later starts still run.
         first = self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd), "--force", **real)
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -431,7 +431,7 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("lanes on this machine: 1 (starts in flight included) of its cap 1 (lane-heavy's lane budget "
                       "from LANE_HEAVY_LANE_BUDGET); at the cap, started with --force", second.stdout)
         third = self.run_tool("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--force",
-                              LANE_HEAVY_BIN=real["LANE_HEAVY_BIN"], LANE_HEAVY_LANE_BUDGET="")
+                              **lane_heavy, LANE_HEAVY_LANE_BUDGET="")
         self.assertRegex(third.stdout, r"of its cap \d+ \(lane-heavy's lane budget\)")
 
     def test_start_backgrounded_with_amp_warns_that_it_arms_no_wait(self) -> None:
@@ -635,11 +635,11 @@ class LifecycleStartTests(LifecycleTestCase):
         broken = self.base / "broken-heavy.py"
         broken.write_text("import sys\nsys.exit(3)\n")
         first = self.run_tool("start", "lane-a", "--kind", "claude", "--cwd", str(self.cwd),
-                              LANE_HEAVY_BIN=str(broken), LANE_HEAVY_LANE_BUDGET="1")
+                              **constants({"mux_lane.api.HEAVY_BIN": str(broken)}), LANE_HEAVY_LANE_BUDGET="1")
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertIn("of its cap 1 (lane-heavy's lane budget from LANE_HEAVY_LANE_BUDGET)", first.stdout)
         refused = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
-                                LANE_HEAVY_BIN=str(broken), LANE_HEAVY_LANE_BUDGET="1")
+                                **constants({"mux_lane.api.HEAVY_BIN": str(broken)}), LANE_HEAVY_LANE_BUDGET="1")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("1 lane(s) reach the cap of 1", refused.stderr)
 

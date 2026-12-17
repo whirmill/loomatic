@@ -248,6 +248,34 @@ class RexStreamRulesTest(unittest.TestCase):
         self.assertEqual(self.backend.await_submitted(self.BLOCK, {}, before, exited), "exited")
         self.assertEqual(self.status_calls(), 1)
 
+    def test_a_rex_error_once_the_prompt_is_going_in_is_unconfirmed_and_one_before_it_is_not_sent(self) -> None:
+        # #234 B3 review: from the paste on, the prompt may be in the pane: the failure says so and the submission
+        # shows `unconfirmed` (its assignment is kept); an error before the paste sent nothing (None: restored).
+        self.records = [self.root("idle", at(1))]
+        run_rex = self.run_rex
+
+        def failing(step: tuple[str, ...]):
+            def run(*args: str, **kwargs: object) -> str:
+                if args[:len(step)] == step:
+                    self.calls.append(args)
+                    raise self.rex.RexError(f"rex {args[0]} failed (rex_unresponsive)", 1, "rex_unresponsive")
+                return run_rex(*args, **kwargs)
+            return run
+
+        unavailable = mock.patch.object(self.rex, "RexStream", side_effect=self.rex.EventsUnavailable("none"))
+        with unavailable, mock.patch.object(self.rex, "PASTE_SETTLE_S", 0):
+            for step in (("api", "call", "block.event"), ("send-key",)):
+                with self.subTest(step=step), mock.patch.object(self.rex, "rex_run", side_effect=failing(step)):
+                    failure, note, shown = self.backend.submit(self.BLOCK, "do it")
+                    self.assertEqual(shown, "unconfirmed")
+                    self.assertIn("(rex_unresponsive) once its text was going in", failure or "")
+                    self.assertIn("inspect the lane before resending", failure or "")
+            with mock.patch.object(self.backend, "status", side_effect=self.rex.RexError(
+                    "rex block call failed (rex_unresponsive)", 1, "rex_unresponsive")):
+                failure, _, shown = self.backend.submit(self.BLOCK, "do it")
+            self.assertIsNone(shown)
+            self.assertIn("the prompt failed (rex_unresponsive)", failure or "")
+
     def test_await_submitted_judges_an_equal_time_alike_on_the_stream_and_by_a_look(self) -> None:
         # `before` (idle) again, the same µs in other nanoseconds: no submission, as a look reading it would say.
         before = self.root("idle", at(1, 5))

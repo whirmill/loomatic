@@ -9,11 +9,15 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from . import ctx
+from . import assignments, ctx
 from .api import screen_text
-from .assignments import reserved_dir
+from .assignments import Instance, reserved_dir
+from .backend import current
 from .config import LANE_NAME, PUT_MAX, PUT_NAME
 from .errors import LaneError
 from .state import (
@@ -60,6 +64,112 @@ def new_result_file(lane: str) -> Path:
         if not os.path.lexists(path):  # nobody wrote it between the check and the reservation
             return path
     raise AssertionError("unreachable")
+
+
+@dataclass
+class Assigning:
+    """One `lane send`'s assignment record (assignments.py), on the target's machine: where it lives, the pane instance
+    it is keyed to, the record before this send (`prior`), and whether this send starts a new assignment (`rotating`):
+    a new result path (--new-result, --brief, or --until-file naming a path other than the current one) does; plain
+    contact (no path) and an addendum (the current path) keep the current one. begin() writes the snapshot before the
+    submission; submitted() or restore() after it."""
+
+    target: str
+    directory: Path
+    where: Instance
+    prior: dict | None
+    rotating: bool
+    snapshot: dict | None = None
+    before: dict | None = None
+
+    def begin(self, result_path: Path | None) -> dict:
+        """The snapshot, before the submission: a new assignment for `result_path` when rotating (or when the target
+        has none yet), else the current one with this send's time."""
+        self.before, self.snapshot = assignments.begin(self.directory, self.where, self.target, rotating=self.rotating,
+                                                       result_path=str(result_path) if result_path else None)
+        return self.snapshot
+
+    def submitted(self, failure: str | None, shown: str | None) -> str:
+        """After the submission: a failure before any input (nothing shown: the provider's contract, nothing was sent)
+        puts the record before this send back, its send, path and cursors intact; else what the submission showed is
+        kept (`unconfirmed`: it may have gone in, never retried; a failure once input may have entered is that too),
+        and a new assignment's earlier cursors go. What happened, for the log."""
+        if self.snapshot is None:
+            return "no snapshot"
+        if failure is not None and shown is None:
+            kept = assignments.restore(self.directory, self.where, self.before, self.snapshot)
+            return "not sent: the prior assignment restored" if kept else "not sent: a later send's record kept"
+        assignments.submitted(self.directory, self.where, self.snapshot, shown,
+                              rotated=self.snapshot.get("send_id") != (self.before or {}).get("send_id"))
+        return f"{shown or 'submitted'}: send {self.snapshot['send_id']}"
+
+
+def pane_identity(provider: assignments.Identifies, pane: str) -> dict[str, str]:
+    """The pane's server and instance for its start record ({"server", "instance"}), which a lane's sends key their
+    assignment record with; {} when the provider cannot tell (best effort: a start never fails for it)."""
+    try:
+        where = assignments.instance_of(provider, pane)
+    except (LaneError, OSError, ValueError):
+        return {}
+    return {"server": where.server, "instance": where.instance} if where is not None else {}
+
+
+def send_target(target: str, record: Mapping[str, Any] | None) -> tuple[Path, Instance] | None:
+    """Where `target`'s assignment record lives, and the pane instance it is keyed to: a lane's (a start record here)
+    in its lane directory, keyed to its recorded pane with the server and instance its start recorded (no multiplexer
+    call; a record without them, from an older start: asked as a bare pane's); a bare pane's (a pane ID, or an agent
+    name, with no start record: a hand-opened pane) under the state directory's .pane, its identity asked on each
+    send. None when the pane is gone or no agent has the name; the provider's error (LaneError) when it cannot tell
+    its server or the pane's instance."""
+    provider = current()
+    pane = (record or {}).get("pane_id")
+    if not record:
+        pane = provider.named_agent(target) if LANE_NAME.fullmatch(target) else target
+    if not isinstance(pane, str) or not pane:
+        return None
+    server, instance = (record or {}).get("server"), (record or {}).get("instance")
+    if isinstance(server, str) and server and isinstance(instance, str) and instance:
+        return assignments.lane_meta(target), Instance(provider.name, server, pane, instance)
+    where = assignments.instance_of(provider, pane)
+    if where is None:
+        return None
+    return (assignments.lane_meta(target) if record else assignments.pane_meta(where)), where
+
+
+def assigning(target: str, record: Mapping[str, Any] | None, *, brief: Path | None, named: Path | None,
+              new_result: bool) -> Assigning | None:
+    """This send's assignment record (None when its target has no pane instance: then no record is kept); a LaneError
+    from the provider when it cannot tell. `brief`: the --brief result path; `named`: the path --until-file named."""
+    found = send_target(target, record)
+    if found is None:
+        return None
+    directory, where = found
+    prior = assignments.current(directory, where)
+    current_path = (prior or {}).get("result_path")
+    rotating = new_result or brief is not None or (named is not None and str(named) != current_path)
+    return Assigning(target, directory, where, prior, rotating)
+
+
+def assignment_refusal(plan: Assigning, *, brief: Path | None, named: Path | None) -> str | None:
+    """Why this send is refused, judged before anything changes; None when it is not. Against the target's current
+    assignment only (with none recorded yet, as one sent before records existed, only a brief whose result file is
+    there already is refused: a brief never answers a task sent before): a brief is sent once per assignment (its
+    result path the current one: the brief went already), and a new assignment never takes a result path already used
+    (a file there already: its content would read as this send's result)."""
+    if plan.prior is None:
+        return used(brief) if brief is not None and os.path.lexists(brief) else None
+    current_path = plan.prior.get("result_path")
+    if brief is not None and str(brief) == current_path:
+        return (f"--brief: the brief was sent already (send {plan.prior['send_id']}, result {brief}): send an addendum "
+                f"without --brief, or `{ctx.TOOL} brief` a new task")
+    path = brief if brief is not None else named if plan.rotating else None
+    return used(path) if path is not None and os.path.lexists(path) else None
+
+
+def used(path: Path) -> str:
+    """The refusal of a result path already used."""
+    return (f"{path} is already used (the file is there: its content would read as this send's result): name a new "
+            "file, or send --new-result")
 
 
 def kickoff(record: dict) -> str:
