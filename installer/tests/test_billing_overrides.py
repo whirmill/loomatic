@@ -190,8 +190,7 @@ class BillingOverrideTests(unittest.TestCase):
         (self.home / ".codex").mkdir()
         (self.home / ".codex/config.local.toml").write_text('forced_login_method = "api"\n')
         with contextlib.redirect_stdout(io.StringIO()):
-            report = self.app().doctor(components=["claude", "antigravity", "codex"], dependencies=[],
-                                       probe_installers=False)
+            report = self.app().doctor(components=["claude", "antigravity", "codex"], probe_installers=False)
         billing = report.get("billing") or []
         self.assertIn("billing: Claude maxEffortLevel = 'xhigh' overrides the default 'high' "
                       "(~/.config/loomatic/billing.local.toml)", billing)
@@ -202,7 +201,7 @@ class BillingOverrideTests(unittest.TestCase):
         # An invalid override is the harness components' issue.
         self.billing('[claude]\nhooks = {}\n')
         with contextlib.redirect_stdout(io.StringIO()):
-            report = self.app().doctor(components=["claude"], dependencies=[], probe_installers=False)
+            report = self.app().doctor(components=["claude"], probe_installers=False)
         self.assertFalse(report["ok"])
         self.assertTrue(any("[claude] hooks is no billing setting" in issue for issue in report["issues"]))
 

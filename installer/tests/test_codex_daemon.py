@@ -191,7 +191,7 @@ class CodexDaemonPinTests(unittest.TestCase):
     def test_doctor_reports_the_daemon_package_next_to_the_codex_pin(self) -> None:
         self.daemon()
         with patch("shutil.which", return_value=None), contextlib.redirect_stdout(io.StringIO()):
-            report = self.app.doctor(components=["codex"], dependencies=[], probe_installers=False)
+            report = self.app.doctor(components=["codex"], probe_installers=False)
         daemon = report["components"]["codex"]["daemon"]
         self.assertEqual((daemon["version"], daemon["exact"]), ("0.170.0", False))
         from bootstrap import print_doctor

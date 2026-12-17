@@ -258,8 +258,8 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertEqual(kept["components"], sorted([*record["components"], "agent-shell"]))  # type: ignore[list-item]
                 # but not the AKS toolchain's, the language servers', the editor toolchain's, the harness CLIs', the
                 # agent toolbelt's, semgrep's, herdr's and rex's, git's, zsh's or Worktrunk's former dependency names:
-                # the manifest no longer has them.
-                self.assertEqual(kept["dependencies"], [])
+                # the record keeps no dependencies since the dependency engine retired (#239).
+                self.assertNotIn("dependencies", kept)
                 installed = next(line for line in done.stdout.splitlines() if "Installed opt-in components" in line)
                 self.assertIn(" agent-shell,", installed)
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())

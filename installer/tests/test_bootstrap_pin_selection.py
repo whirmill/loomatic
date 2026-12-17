@@ -130,7 +130,7 @@ class PinSelectionTests(unittest.TestCase):
         """
         target_home = home or self.home
         synced: list[str] = []
-        installed_deps: list[str] = []
+        packaged: list[str] = []  # the components whose package-list step ran (an explicit install only)
         clean_env = {
             key: value for key, value in os.environ.items()
             if not key.startswith(("LOOMATIC_", "XDG_", "GIT_CONFIG_"))
@@ -144,11 +144,10 @@ class PinSelectionTests(unittest.TestCase):
             mock.patch.dict(os.environ, clean_env, clear=True),
             mock.patch.object(bootstrap, "REPO_ROOT", self.repo),
             mock.patch.object(BootstrapApp, "doctor", return_value={"issues": []}),
-            mock.patch.object(BootstrapApp, "install_dependency", autospec=True,
-                              side_effect=lambda _self, name: installed_deps.append(name)),
             mock.patch.object(BootstrapApp, "sync_component", autospec=True,
                               side_effect=lambda _self, name: synced.append(name)),
-            mock.patch.object(BootstrapApp, "install_package_lists", return_value=None),
+            mock.patch.object(BootstrapApp, "install_package_lists", autospec=True,
+                              side_effect=lambda _self, selected: packaged.extend(sorted(selected))),
             mock.patch.object(BootstrapApp, "install_pi_extensions", return_value=None),
             mock.patch.object(BootstrapApp, "report_skipped_local_pi_dependencies", return_value=None),
             mock.patch.object(BootstrapApp, "check_antigen", return_value=None),
@@ -168,7 +167,7 @@ class PinSelectionTests(unittest.TestCase):
             except BootstrapError as error:
                 stderr_buf.write(f"bootstrap error: {error}\n")
                 code = 1
-        return code, synced, installed_deps, stdout_buf.getvalue(), stderr_buf.getvalue()
+        return code, synced, packaged, stdout_buf.getvalue(), stderr_buf.getvalue()
 
     def test_pin_selection_records_the_selection(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install(
@@ -239,34 +238,32 @@ class PinSelectionTests(unittest.TestCase):
         self.assertEqual(set(synced), {"zsh", "git"})
         self.assertNotIn("mux", synced)
 
-    def test_configuration_only_sync_uses_pinned_selection_and_an_explicit_install_its_dependencies(self) -> None:
+    def test_configuration_only_sync_uses_pinned_selection_and_an_explicit_install_its_packages(self) -> None:
         code, synced, _deps, out, err = self.run_cli_install(
             "--components", "zsh,git,mux,nvim", "--pin-selection",
         )
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
 
-        # The configuration-only sync syncs the pinned selection, never an unselected default, and installs no
-        # dependency.
+        # The configuration-only sync syncs the pinned selection, never an unselected default, and runs no package
+        # step.
         self.write_repo("dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
         self.write_repo("tools/mux/bin/lane", "#!/bin/sh\necho mux\n")
         self.write_repo("installer/lib/loomatic_installer/bootstrap_sync.py", "# changed\n")
         self.commit("claude, mux and installer core")
         for args in (("--skip-dependency-install",),):
             with self.subTest(args=args):
-                code, synced, deps, out, err = self.run_cli_install(*args)
+                code, synced, packaged, out, err = self.run_cli_install(*args)
                 self.assertEqual(code, 0, err + out)
                 self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-                self.assertEqual(deps, [])
+                self.assertEqual(packaged, [])
 
-        # An explicit install installs the pinned components' dependencies, never an unselected harness's.
-        code, synced, deps, out, err = self.run_cli_install()
+        # An explicit install runs the package step for the pinned components only, never an unselected harness's
+        # (nvim's toolchain and Node come from its own package-list entries).
+        code, synced, packaged, out, err = self.run_cli_install()
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git", "mux", "nvim"})
-        # nvim's toolchain and Node come from the package lists (no dependency of its own since nvm retired); no
-        # unselected harness's dependency (Worktrunk) joins.
-        self.assertNotIn("worktrunk", deps)
-        self.assertNotIn("claude-code", deps)
+        self.assertEqual(set(packaged), {"zsh", "git", "mux", "nvim"})
 
     def test_overlay_selection_adds_on_top_of_pinned_selection(self) -> None:
         overlay = self.root / "overlay"

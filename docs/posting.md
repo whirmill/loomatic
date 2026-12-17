@@ -10,13 +10,12 @@ a request file, with secrets only as variables.
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components posting --dependencies none
+python3 installer/sync.py install --yes --components posting
 ```
 
 The component brings uv (if missing) and installs Posting from the package list
 `installer/uv-tools.toml` ([package sources](bootstrap.md#package-sources)) on an
-explicit install; `--dependencies none` keeps the run from installing the default
-toolchain too, and the configuration-only sync (`--skip-dependency-install`, the
+explicit install, and the configuration-only sync (`--skip-dependency-install`, the
 post-merge) installs nothing.
 
 - It is `uv tool install --python 3.13 --exclude-newer 2026-12-01T00:00:00Z

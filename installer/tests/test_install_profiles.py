@@ -122,7 +122,7 @@ class AccessOnlyProfileTests(InstallerHome):
         record = self.record()
         self.assertEqual(record["profile"], "access-only")
         self.assertEqual(record["components"], ["bash-login", "zsh"])
-        self.assertEqual(record["dependencies"], [])
+        self.assertNotIn("dependencies", record)  # the record keeps no dependencies (#239)
         self.assertIn("[bootstrap] Profile access-only: no package step runs", done.stdout)
         self.assertNotIn("chsh", done.stdout)
         self.assertIn("Log in again: ~/.bash_profile starts zsh for interactive login shells", done.stdout)
@@ -188,7 +188,6 @@ class AccessOnlyProfileTests(InstallerHome):
         overlay.mkdir()
         for args, message in ((("--components", "zsh,git"), "syncs only zsh, bash-login, not git"),
                               (("--dependencies", "git"), "--dependencies is not available"),
-                              (("--deps-only",), "--deps-only is not available"),
                               (("--mux-backend", "rex"), "--mux-backend is not available"),
                               (("--components", "zsh", "--pin-selection"), "--pin-selection is not available"),
                               (("--overlay", str(overlay)), "--overlay is not available")):
@@ -216,15 +215,6 @@ class AccessOnlyProfileTests(InstallerHome):
         self.assertTrue((self.home / ".zshrc").is_file())
         self.assertFalse((self.home / ".bash_profile").exists())
         self.assertEqual(self.record()["profile"], "access-only")
-
-    def test_dependency_install_is_refused_on_an_access_only_home(self) -> None:
-        self.assertEqual(self.install("--yes", "--profile", "access-only").returncode, 0)
-        env = {"HOME": str(self.home), "PATH": self.path, "PYTHONDONTWRITEBYTECODE": "1", **NO_NETWORK}
-        done = subprocess.run([sys.executable, str(SYNC), "deps", "install", "--yes", "--dependencies", "git"], cwd=ROOT,
-                              env=env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("the access-only profile installs no dependency", done.stderr)
-        self.assertEqual(self.package_calls(), "")
 
 
 class ProfileFileTests(unittest.TestCase):
@@ -343,7 +333,6 @@ class AntigenManualStepTests(InstallerHome):
                       antigen_command("linux"))
         self.assertIn(f'echo "{ANTIGEN_SHA256}  $HOME/.antigen/antigen.zsh.new" | sha256sum -c - && ',
                       antigen_command("linux"))
-        self.assertNotIn("antigen", MANIFEST["dependencies"])
         self.assertEqual(MANIFEST["retired"]["dependencies"]["antigen"], [])
 
 if __name__ == "__main__":

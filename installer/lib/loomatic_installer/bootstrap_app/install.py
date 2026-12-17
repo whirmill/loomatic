@@ -9,7 +9,7 @@ import signal
 import site
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -21,7 +21,7 @@ from runner import BootstrapError
 import gpu_install
 import loomatic_paths
 
-from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, dedupe, sync_order
+from .core import CONFIGURATION_ONLY, CUSTOM_KINDS, EXPLICIT_INSTALL, sync_order
 from .profiles import missing_manual_steps
 from .npm import RETIRED_NODE_COMMANDS, RETIRED_NODE_PATHS
 from .overlay import MUX_BACKEND_LINUX, MUX_BACKEND_MEANING, configured_mux_backend
@@ -277,30 +277,6 @@ class InstallMixin:
                 }
             )
 
-        for name, config in self.dependencies.items():
-            meta = []
-            if config.get("requires"):
-                meta.append(f"Depends on: {', '.join(config['requires'])}")
-            if config.get("detect_commands"):
-                meta.append(f"Detects via: {', '.join(config['detect_commands'])}")
-            if config.get("detect_paths"):
-                meta.append(f"Detects paths: {', '.join(config['detect_paths'])}")
-            items.append(
-                {
-                    "name": name,
-                    "section": "dependency",
-                    "group": config.get("group", "core"),
-                    "display_name": name,
-                    "description": config.get("description", ""),
-                    "consequences": list(config.get("consequences", [])),
-                    "targets": [],
-                    "backup_targets": [],
-                    "status": "ready" if self.is_dependency_present(name, config) else "missing",
-                    "strategy": self.describe_dependency_method(name, config),
-                    "meta": meta,
-                    "managed_sections": [],
-                }
-            )
         return items
 
     def report_manual_steps(self) -> None:
@@ -355,26 +331,22 @@ class InstallMixin:
         if record_hook_python(self.home, target):
             self.runner.log(f"Recorded the hooks' Python: ~/{HOOK_PYTHON} -> {target}")
 
-    def apply_install(
-        self,
-        *,
-        components: list[str],
-        dependencies: list[str],
-        skip_dependency_install: bool,
-        deps_only: bool,
-    ) -> None:
+    def apply_install(self, *, components: list[str], skip_dependency_install: bool,
+                      dependencies: Sequence[str] = (), deps_only: bool = False) -> None:
         """Run one install. A real run holds the home's install lock throughout, and SIGTERM/SIGHUP stop it
         with 128 + the signal once its cleanups have run; a dry run takes no lock. A real run that fails or stops
-        once it began writing the configuration says how to recover (recovery_note): nothing is rolled back."""
+        once it began writing the configuration says how to recover (recovery_note): nothing is rolled back.
+        dependencies and deps_only belong to the retired dependency engine (#239): kept for the callers that still
+        pass them empty, any dependency or deps_only=True is a TypeError."""
+        if dependencies or deps_only:
+            raise TypeError("apply_install: the dependency engine is retired (#239): no dependencies, no deps_only")
         if self.runner.dry_run:
-            self._locked_apply_install(components=components, dependencies=dependencies,
-                                       skip_dependency_install=skip_dependency_install, deps_only=deps_only)
+            self._locked_apply_install(components=components, skip_dependency_install=skip_dependency_install)
             return
         self._configuration_started = False
         try:
             with signals_raise_termination(), install_lock(self.home, log=self.runner.log):
-                self._locked_apply_install(components=components, dependencies=dependencies,
-                                           skip_dependency_install=skip_dependency_install, deps_only=deps_only)
+                self._locked_apply_install(components=components, skip_dependency_install=skip_dependency_install)
         except InstallTerminated as stop:
             self.runner.log(f"Install stopped by {signal.Signals(stop.signum).name}")
             self.recovery_note()
@@ -393,119 +365,73 @@ class InstallMixin:
         self.runner.log(f"The install did not finish: the files it already synced were not rolled back{backups}; "
                         "fix the error and rerun installer/sync.py install")
 
-    def _locked_apply_install(
-        self,
-        *,
-        components: list[str],
-        dependencies: list[str],
-        skip_dependency_install: bool,
-        deps_only: bool,
-    ) -> None:
-        if not deps_only:
-            # A harness brings its toolbelt: the components the selection implies (`implies`) join it.
-            implied = self.implied_components(components)
-            added = [name for name in implied if name not in components]
-            # Configuration only, an implied component (dependencies-kind: validate_manifest) the home does not have
-            # installs nothing and stays unrecorded (effective_components); one it has is kept.
-            kept = self.effective_components(added, skip_dependency_install)
-            if kept and not skip_dependency_install:
-                self.runner.log(f"Implied components: also installing {', '.join(kept)}")
-            elif kept:
-                self.runner.log(f"Implied components: also keeping {', '.join(kept)} (the home has them)")
-            if missing := [name for name in added if name not in kept]:
-                self.runner.log(f"{CONFIGURATION_ONLY} implied components not installed: {', '.join(missing)}; an "
-                                f"explicit install adds them: {EXPLICIT_INSTALL}")
-            components = implied
+    def _locked_apply_install(self, *, components: list[str], skip_dependency_install: bool) -> None:
+        # A harness brings its toolbelt: the components the selection implies (`implies`) join it.
+        implied = self.implied_components(components)
+        added = [name for name in implied if name not in components]
+        # Configuration only, an implied component (dependencies-kind: validate_manifest) the home does not have
+        # installs nothing and stays unrecorded (effective_components); one it has is kept.
+        kept = self.effective_components(added, skip_dependency_install)
+        if kept and not skip_dependency_install:
+            self.runner.log(f"Implied components: also installing {', '.join(kept)}")
+        elif kept:
+            self.runner.log(f"Implied components: also keeping {', '.join(kept)} (the home has them)")
+        if missing := [name for name in added if name not in kept]:
+            self.runner.log(f"{CONFIGURATION_ONLY} implied components not installed: {', '.join(missing)}; an "
+                            f"explicit install adds them: {EXPLICIT_INSTALL}")
+        components = implied
         # Every kit takes the lock colab-llm pi-sync takes: Pi's agent directory may be shared beyond this home.
-        locking = bool(self.kit_components(components)) and not deps_only and not self.runner.dry_run
+        locking = bool(self.kit_components(components)) and not self.runner.dry_run
         try:
             lock = gpu_install.configuration_lock([self.home, gpu_install.agent_dir(self.home)]) if locking else contextlib.nullcontext()
             with lock:
-                installed = self._apply_install(components=components, dependencies=dependencies,
-                                                skip_dependency_install=skip_dependency_install, deps_only=deps_only)
+                self._apply_install(components=components, skip_dependency_install=skip_dependency_install)
         except ValueError as error:
             raise BootstrapError(str(error)) from error
         self.report_retired_elixir()
         self.report_retired_packages()
         self.report_retired_node(skip_dependency_install=skip_dependency_install)
         # A component whose package step is pending and that the home did not have (withheld_components) is not
-        # recorded as installed. A dependencies-kind component is nothing but its dependencies: a configuration-only run
+        # recorded as installed. A dependencies-kind component is nothing but its packages: a configuration-only run
         # records only one the home already has (effective_components).
-        recorded = [] if deps_only else [name for name in self.effective_components(components, skip_dependency_install)
-                                         if name not in self.withheld_components]
-        self.write_install_record(components=recorded, dependencies=installed)
+        recorded = [name for name in self.effective_components(components, skip_dependency_install)
+                    if name not in self.withheld_components]
+        self.write_install_record(components=recorded)
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,
                       log=self.runner.log)
         self.report_manual_steps()
         self.report_pending_packages()  # last, so it is the line a summary shows
 
-    def _apply_install(
-        self,
-        *,
-        components: list[str],
-        dependencies: list[str],
-        skip_dependency_install: bool,
-        deps_only: bool,
-    ) -> list[str]:
-        """Install, then sync; the dependencies installed (none when skipped)."""
+    def _apply_install(self, *, components: list[str], skip_dependency_install: bool) -> None:
+        """Install the selected components' packages (none when skipped), then sync."""
         # Files-only syncs never touch running services such as the Codex app-server daemon.
         self.skip_dependency_install = skip_dependency_install
-        selected_components = set() if deps_only else set(components)
+        selected_components = set(components)
         # The components this run brings to the home, which enable their optional skills (optional_skills).
         self._run_components = set(self.effective_components(selected_components, skip_dependency_install))
-        selected_dependencies = set() if skip_dependency_install else set(dependencies)
-        if not skip_dependency_install:
-            required = self.component_dependencies(selected_components)
-            dependencies = dedupe([*dependencies, *required])
-            selected_dependencies.update(required)
-        # A selected dependency may install its prerequisites even when they
-        # were not explicitly selected. Preflight only that reachable set.
-        pending = list(selected_dependencies)
-        while pending:
-            name = pending.pop()
-            config = self.dependencies.get(name, {})
-            requirements = config.get("requires", [])
-            if not isinstance(requirements, list):
-                continue
-            for requirement in requirements:
-                if not isinstance(requirement, str):
-                    continue
-                if requirement not in selected_dependencies:
-                    selected_dependencies.add(requirement)
-                    pending.append(requirement)
         # A renamed kit moves its former directories first (gpu_install.migrate, kits.toml `renamed`), so that the
         # preflight and the sync see them under the new names; a refusal stops the run before anything is installed or
         # written.
         for name in self.kit_components(selected_components):
             CUSTOM_KINDS[self.components[name]["kind"]].module.migrate(self.home, name, dry_run=self.runner.dry_run,
                                                                        log=self.runner.log)
-        report = self.doctor(
-            components=selected_components,
-            dependencies=selected_dependencies,
-            probe_installers=bool(selected_dependencies),
-        )
+        report = self.doctor(components=selected_components, probe_installers=False)
         if report["issues"]:
             raise BootstrapError("Bootstrap preflight failed: " + "; ".join(report["issues"]))
-        if not deps_only and "codex" in selected_components:
+        if "codex" in selected_components:
             render_codex_config(self.repo_root, self.home, preserve_unmanaged=True, dry_run=True)
         if not skip_dependency_install:
-            for dependency in dependencies:
-                self.install_dependency(dependency)
-            # The package lists after the manifest's dependencies (uv among them), before any configuration is written.
+            # The package lists, before any configuration is written.
             self.install_package_lists(selected_components)
             self._run_components -= set(self.withheld_components)  # it brings none of its optional skills yet
-        elif not deps_only and self.profile is not None and not self.profile.package_steps:
-            self.runner.log(f"Profile {self.profile.name}: no package step runs (no dependency install, package list, "
-                            "fetch or root command); a missing manual prerequisite is named with its step")
-        elif not deps_only:
+        elif self.profile is not None and not self.profile.package_steps:
+            self.runner.log(f"Profile {self.profile.name}: no package step runs (no package list, fetch or root "
+                            "command); a missing manual prerequisite is named with its step")
+        else:
             self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
                             f"{EXPLICIT_INSTALL}")
             self.report_skipped_package_lists(selected_components)
-
-        installed = [] if skip_dependency_install else list(dependencies)
-        if deps_only:
-            return installed
 
         # The pinned CPython (python_pin.py), installed with uv when missing and verified, before any configuration
         # is written: uv's install is an external effect like a dependency's, and a download never runs with the
@@ -536,4 +462,3 @@ class InstallMixin:
             self.clear_zsh_runtime_artifacts()
         self.ensure_local_templates(selected_components)
         self.print_next_steps(selected_components)
-        return installed

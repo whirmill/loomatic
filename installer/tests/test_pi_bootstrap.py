@@ -333,21 +333,18 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertNotIn("toolExposure", fresh)
             self.assertNotIn("toolNames", fresh)
 
-    def test_full_install_resolves_component_dependency_and_pinned_extensions(self) -> None:
+    def test_full_install_resolves_component_packages_and_pinned_extensions(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
-            app = self.app(home); calls = []; dependencies = []
+            app = self.app(home); calls = []
             node = self.pi_on_mise_node(app)
-            app.install_dependency = dependencies.append
             package_lists: list[set[str]] = []
             app.install_package_lists = lambda components: package_lists.append(set(components))
             app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
             with contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
-            # Pi itself and Worktrunk come from the package lists (installer/mise.toml, Pi on mise's node): no manifest
-            # dependency.
-            self.assertEqual(dependencies, [])
-            # The toolbelt comes from the package lists of the agent-shell component pi implies.
+            # Pi itself and Worktrunk come from the package lists (installer/mise.toml, Pi on mise's node), and so does
+            # the toolbelt, from the package lists of the agent-shell component pi implies.
             self.assertEqual(package_lists, [{"pi", "agent-shell"}])
             installs = [call for call in calls if "install" in call]
             self.assertEqual([call[-1] for call in installs], [item if isinstance(item, str) else item["source"] for item in BASELINE["packages"] if (item if isinstance(item, str) else item["source"]).startswith("npm:")])
@@ -368,7 +365,6 @@ class PiBootstrapTests(unittest.TestCase):
                     self.pi_on_mise_node(app)
                 calls: list[tuple[list[str], Path | None]] = []
                 logs: list[str] = []
-                app.install_dependency = lambda name: None
                 app.install_package_lists = lambda components: None  # the toolbelt's package lists: not under test
                 app.runner.run = lambda command, **kwargs: calls.append((command, kwargs.get("cwd"))) or RunResult(command, 0)
                 app.runner.log = logs.append

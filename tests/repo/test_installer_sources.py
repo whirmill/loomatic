@@ -437,7 +437,7 @@ class PiSourcesTests(unittest.TestCase):
         self.assertEqual(tools["npm:@earendil-works/pi-coding-agent"]["version"], "1.9.1")
         self.assertEqual(MANIFEST["components"]["pi"]["packages"]["mise"],
                          ["node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"])
-        self.assertNotIn("pi-coding-agent", MANIFEST["dependencies"])
+        self.assertEqual(MANIFEST["retired"]["dependencies"]["pi-coding-agent"], ["pi"])
 
     def test_project_resources_are_not_synced_globally(self) -> None:
         resources = REPO / "skills/project-resources"
