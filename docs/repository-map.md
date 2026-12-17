@@ -58,7 +58,9 @@ and `kubernetes-azure` only install packages (pinned dependencies or package-lis
    lists, which an explicit install runs.
    The defaults are minimal (`nvim`, `ssh` and the people tools of the `toolkit`
    component are opt-in); an install without `--components` keeps a former default
-   (`former_default`) the home already has.
+   (`former_default`) the home already has. They name no multiplexer backend: the machine's choice adds the
+   `rex` or `herdr` component, and a backend the home has stays
+   ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)).
 3. `sync` components copy files as real files, backing up conflicts and expanding
    old repo-backed symlinks first.
 4. Harness components use dedicated logic that merges only managed settings and

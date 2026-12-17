@@ -329,7 +329,7 @@ python3 installer/sync.py install --yes --components herdr-app --dependencies no
 
 An explicit install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with
 `--skip-dependency-install`), so the post-merge configuration-only sync keeps the component where it is installed.
-Rex.app comes from its `rex-app` cask with `--adopt` too, but with the default `rex` component
+Rex.app comes from its `rex-app` cask with `--adopt` too, but with the `rex` component (a machine's backend)
 ([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
 Hermetic tests: `installer/tests/test_package_lists.py`.
 

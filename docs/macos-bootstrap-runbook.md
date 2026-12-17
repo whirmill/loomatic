@@ -15,9 +15,11 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    [`[selection]`](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own) or
    `--components` adds them.
 2. Installs through Homebrew (`brew bundle` with `installer/Brewfile`): `git` and `zsh` (the default git
-   and zsh components) and Rex.app's cask (the rex component; an existing app is adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `brew bundle` with `installer/Brewfile`, and
+   and zsh components) and, on a machine that chose Rex, Rex.app's cask (the rex component; an existing app is
+   adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `brew bundle` with `installer/Brewfile`, and
    `yamllint`, an exact pin in `installer/uv-tools.toml`, never Homebrew). The Herdr TUI is no dependency: an explicit
-   install puts it in from `installer/mise.toml` with the default `herdr` component. The `nvim` component adds, from the package lists (`brew bundle` with
+   install puts it in from `installer/mise.toml` with the `herdr` component, on a machine that chose Herdr (one backend
+   per machine: [bootstrap](bootstrap.md#one-multiplexer-backend-per-machine)). The `nvim` component adds, from the package lists (`brew bundle` with
    `installer/Brewfile.optional`), Neovim `0.12+`, tree-sitter CLI `0.26.1+` (`tree-sitter-cli`), `make`, archive
    tools, `curl`, the language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat btop watch direnv tree pv gitleaks
    lazygit` from the package lists; `gitleaks` is an exact mise pin) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
