@@ -613,7 +613,7 @@ files: it installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
-| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.zsh_plugins.txt` (the plugins antidote loads), `~/.p10k.zsh`, `~/.config/zsh`; zsh itself and antidote (mise's `http:antidote`, linked at `~/.local/share/antidote`) from the package lists ([Package sources](#package-sources)); on access-only antidote is a manual step ([antidote](#antidote)) |
+| `zsh` | `dotfiles/zsh/` | `~/.zprofile`, `~/.zshenv`, `~/.zshrc`, `~/.zsh_plugins.txt` (the plugins antidote loads), `~/.p10k.zsh`, `~/.config/zsh`, on macOS only an empty `~/.hushlogin` (login(1) then prints no "Last login" line in new terminals; #275); zsh itself and antidote (mise's `http:antidote`, linked at `~/.local/share/antidote`) from the package lists ([Package sources](#package-sources)); on access-only antidote is a manual step ([antidote](#antidote)) |
 | `rex` | `dotfiles/rex/`, `tools/helpers/bin/{rex,rex-app-settings}` | macOS: `~/.config/rex/init.lua`, `~/.config/rex/app-settings.toml` with `~/.local/bin/rex-app-settings`, the `~/.local/bin/rex` CLI shim and Rex.app from the `rex-app` cask; Linux: the pinned `rex` binary; both: `rex skill setup` (Rex's `rex` skill and SessionStart hook for Claude Code, Codex and Pi) ([Rex runbook](rex.md)) |
 | `git` | `dotfiles/git/`, `tools/helpers/bin/agent-aware-ssh-sign`, `tools/mux/bin/git-ff-default` | `~/.gitconfig`, `~/.local/bin/agent-aware-ssh-sign`, `~/.local/bin/git-ff-default`; git itself from the package lists |
 | `codex` | `dotfiles/codex/.codex/` | managed files in `~/.codex` |
