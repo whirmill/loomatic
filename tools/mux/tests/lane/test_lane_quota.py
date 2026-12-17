@@ -339,7 +339,7 @@ class FailedCloseHerdrTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("pane close"), [])
 
     def test_a_wait_without_a_file_fails_a_silent_lane_on_its_banner_and_sets_its_marker(self) -> None:
-        # Herdr/Rex parity: a working lane goes `unknown` on its quota banner during a wait without --until-file
+        # Herdr/Rex parity: a working lane goes `unknown` on its quota banner during a wait on a lane with no result file
         # (no event bus here, so herdr agent wait, which never ends on `unknown`): FAILED, with its marker.
         self.run_tool("start", "lane-q", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="working")
         waited = self.run_tool("wait", "lane-q", "--timeout-min", "2", FAKE_SETTLES_TO="unknown",
@@ -367,7 +367,8 @@ class FailedCloseRexTests(LaneRexTestCase):
     def test_a_silent_harness_on_its_banner_fails_sets_its_marker_and_closes_without_force(self) -> None:
         record = self.start("lane-c", kind="codex", mode="silent")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-c", f"banner:{CODEX}", "--until-file", str(result), "--timeout-min", "1",
+        self.name_result("lane-c", result)
+        done = self.lane("send", "lane-c", f"banner:{CODEX}", "--timeout-min", "1",
                          **constants({"mux_lane.backend_rex.SUBMIT_S": 1}))
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn("QUOTA: codex reports Codex usage limit; marker set until", done.stdout)

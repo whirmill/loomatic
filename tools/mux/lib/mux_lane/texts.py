@@ -23,7 +23,7 @@ def engine(its: bool = False) -> str:
 USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
 Each command's flags and rules: `lane <command> --help`. What several share: `lane help <topic>`
-(machines, async, until-file, checkpoints, wakers, state, history). `lane help all` prints
+(machines, async, result-file, checkpoints, wakers, state, history). `lane help all` prints
 everything, with every command's synopsis (to search it).
 """
 # Every command's flags at a glance: `lane help all` only (`--help` stays a short index).
@@ -31,8 +31,8 @@ SYNOPSIS = """  lane start  <name> (--kind agy|claude|codex|pi | --role R [--rou
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
                     [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
-                    [--until-file PATH [--close-on-done] | --new-result] [--no-wait]
-  lane wait   <lane>        [--timeout-min N] [--foreground | --thread ID] [--until-file PATH [--close-on-done]]
+                    [--new-result] [--close-on-done] [--no-wait]
+  lane wait   <lane>        [--timeout-min N] [--foreground | --thread ID] [--close-on-done]
   lane watch  <lane>... [--timeout-min N] [--foreground | --thread ID]
   lane checkpoint (<text> | --file PATH)     (run by a lane, in its own pane)
   lane close  <name>... [--wait [--timeout-min N]]
@@ -200,28 +200,27 @@ See also: `lane help machines`.""",
     "send": """`send` submits <text> with `herdr agent prompt --wait --until working --until
 blocked` (a stalled submission is reported, not resent, and still waited on),
 then waits like `wait`. `--no-wait` only submits: it arms no wait, leaves a
-running one armed (and says whether it watches this send's result file) and
-needs no --foreground or thread, so it may run in the foreground of a turn;
+running one armed (it waits on the assignment's result file, as the record names
+it now) and needs no --foreground or thread, so it may run in the foreground of a turn;
 then `watch` or `wait`. `--new-result` allocates <state dir>/<lane>/result-
 <YYYYmmdd-HHMMSS>-<n>.md (a name never given out before) on the lane's machine, appends to the prompt "Write your
 whole result to <path>, in English; its last line is `RESULT: done` or
 `RESULT: BLOCKED <reason>`..." and waits on it: a lane reused for a new task
-never meets the previous task's line. A send whose result file already ends
-with a RESULT: line says that only a rewrite counts. Each send writes its target's
-assignment record on its machine (a lane's, or a bare pane's): `--new-result`,
-`--brief` or an --until-file other than the current one starts a new assignment
-and, once there is a record (`--brief`: always), is refused (exit 2) when that file
-is already there; `--brief` goes once per assignment; plain contact and an
-addendum keep it. A send whose pane instance the multiplexer cannot tell keeps no
+never meets the previous task's line. Each send writes its target's
+assignment record on its machine (a lane's, or a bare pane's): `--new-result`
+or `--brief` starts a new assignment with that result file; `--brief` goes once
+per assignment and is refused (exit 2) when its file is already there; plain
+contact and an addendum keep the assignment and its result file (a target with
+none yet, such as a bare pane, gets an assignment without one: its wait ends
+when it settles). A send whose pane instance the multiplexer cannot tell keeps no
 record and is refused, nothing sent (exit 1), naming the reason: a wait then could
 not tell its result from an older one. `--file PATH` (on this machine, for a remote lane too)
 submits the file's text instead, so shell quoting never breaks a prompt.
-Without --until-file, `send` waits on the lane's recorded result file (the last
---until-file named) and says so. Use
+`send` waits on the assignment's result file (`help result-file`). Use
 `send` for every prompt or relayed reply and `wait` to re-arm: after answering
 a dialog with `herdr agent send-keys`, or after a timeout you inspected.
 
-See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `lane help async`.
+See also: `lane help result-file`, `lane help checkpoints`, `lane help wakers`, `lane help async`.
 `lane wait --help`: the two phases.""",
     "wait": """The wait has two phases. `herdr agent wait` matches the current state at once,
 so the lane first gets up to 20 s to resume (`--until working`); a stale
@@ -229,21 +228,21 @@ so the lane first gets up to 20 s to resume (`--until working`); a stale
 `done` or `blocked`. The first phase is skipped when the send's submission was
 confirmed (the assignment record's `submitted`: working, blocked or exited) and
 no dialog is known since (`submitted` blocked, or a `blocked` outcome told):
-an unconfirmed submission or an older record keeps it. Without --until-file a wait
-waits on the target's current result file (its assignment record's: it never
-allocates one). A new wait of the same caller (your pane, else --as NAME, else
+an unconfirmed submission or an older record keeps it. A wait waits on the
+target's current result file (its assignment record's: it never allocates one;
+none: it ends when the lane settles). A new wait of the same caller (your pane, else --as NAME, else
 "default") on the same lane replaces the running one, a `send` to a working lane
 included (not `send --no-wait`); another caller's wait keeps running, and each
 caller gets each outcome once (its cursor; "default" keeps none: its waits
-replay the send's outcomes rather than lose one to another "default" waiter). A `send` without
---until-file keeps the --until-file of the wait it replaces and says so. A
+replay the send's outcomes rather than lose one to another "default" waiter). A
 replaced --foreground wait prints one line naming the command that replaced it
 and exits 5: not an event, ignore it (Pi's lane_wait stays silent on it). A wait
 stopped otherwise prints its re-arm command (exit 0); neither is a lane result.
 A wait always arms: a result it gave you before is given again at once, marked
 "(already delivered before: given again)" when your cursor does not hold it.
+--close-on-done needs a result file (`help result-file`).
 
-See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `lane help async`.""",
+See also: `lane help result-file`, `lane help checkpoints`, `lane help wakers`, `lane help async`.""",
     "watch": """`watch <lane>...` waits on several lanes in one command and ends at the first
 outcome, printing each lane's and the re-arm command. Lanes here are followed on
 Herdr's event bus with one subscription for all their panes (each state change,
@@ -260,7 +259,7 @@ past the lane's baseline; a blocked lane (on every watch until answered); a
 lane whose agent is gone; and, after a send, a harness error on an idle lane
 ("failed"), an idle lane without a result file ("settled"), or with one but no
 line and no own background job for LANE_IDLE_GRACE_S ("quiet"), or a job
-notice (`help until-file`). failed, settled, quiet and the notice come once per
+notice (`help result-file`). failed, settled, quiet and the notice come once per
 send (until the lane is seen working again). Exit 4 when only checkpoints or job
 notices, like a wait.
 
@@ -322,12 +321,14 @@ a quota marker. It never moves a running lane: a working one is refused, and so 
 `close` refuses. It closes the lane (a FAILED lane is settled: no --force), starts the same name
 with the same --role, --cwd, --wt-branch and --machine, walking the role's chain from the
 entry after the one it failed on (FALLBACK: names the skips; --route N takes entry N as it
-is), then resends its existing brief's kickoff, adding that the previous lane stopped on
-its quota and, for a writer, to run `git status` first: its worktree and branch are kept
-as they were. The new record keeps the brief (`send --brief` and a later reroute find it).
-The send arms no wait: arm the one it prints. A restart stopped on a startup dialog or
-sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
-names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
+is), then resends its existing brief (`send --brief`), its kickoff adding that the previous
+lane stopped on its quota and, for a writer, to run `git status` first: its worktree and
+branch are kept as they were. The new record keeps the brief and that note (`send --brief`
+and a later reroute find them; a new `lane brief` drops the note). The brief's result file
+must not be there yet (the stopped lane wrote it: read it, move it aside, reroute again):
+a lane here is refused before anything is closed. The send arms no wait: arm the one it
+prints. A restart stopped on a startup dialog or sign-in (exit 3) runs on the new route:
+handle that, then send its brief (`send --brief`), as its error says. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
     "status": """`status` first names your own pane ("own pane: <id>  tab ..  workspace ..  label .."; with
 --json on stderr, the rows' JSON staying on stdout): on Herdr the pane whose agent session is
 yours (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID;
@@ -337,9 +338,9 @@ orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
 under it), each coordinator lane's lanes listed under it, nested ones too (a "parent:" line, --json "depth" and
 "parent"): pane, kind, Herdr state, whether a
-wait is armed, the last line of the result file its last --until-file named
-("result unread" when it is fresh, no wait is armed and no wait, watch or
-`result` told it to you since the last send), its situation as a
+wait is armed, the last line of its assignment's result file ("result unread"
+when it ends with a RESULT: line no wait, watch or `result` told yet and no wait
+is armed), its situation as a
 wait or watch judges it (--json "situation"; the row adds "(quiet)", "(settled)",
 "(failed)", "(result)" or "(checkpoint)", an idle lane counted as past its grace),
 from the lane's assignment record (`help state`) what no wait, watch or `result`
@@ -356,18 +357,17 @@ row's "warnings"):
   [WAITING FOR INPUT]  the lane is blocked (a dialog or question): read and answer it;
   [NO WAIT ARMED]      working or blocked with no lane wait on it: nothing
                        wakes you when it ends or asks;
-  [IDLE, NO RESULT]    idle or done since its last send, no fresh RESULT: line and
+  [IDLE, NO RESULT]    idle or done since its last send, no RESULT: line and
                        no wait: it may ask in prose, or wait on its own job.
 (Inside a lane the marks stay, the warnings do not: a lane never re-arms.)""",
     "read": """`read` prints the lane's recent screen (`herdr agent read <lane> --source
 recent-unwrapped`, --lines N), on the lane's machine: a lane on another machine
 is read there (`help machines`). A lane whose agent lost
 its name is read by its recorded pane. It is read-only and runs inside a lane too.""",
-    "result": """`result` prints the lane's result file (the one its last --until-file or
---new-result named, else --file PATH), read on the lane's machine, last N lines
-(default 200), under a header: "complete" (a final RESULT: line written after
-the last send), "stale" (the line is from before the last send: the current
-task has not written its result), "in progress" or "missing". A complete one is
+    "result": """`result` prints the lane's result file (its assignment's: the one --new-result
+or --brief named, else --file PATH), read on the lane's machine, last N lines
+(default 200), under a header: "complete" (a final RESULT: line), "in progress"
+or "missing". A complete one is
 delivered to you: the assignment record's `delivered` (laneguard stays quiet,
 `status` no longer calls it unread) and your cursor (your next wait does not give
 it again; `help state`).""",
@@ -510,20 +510,25 @@ Run one command per lane (Claude Code: one run_in_background command each).
 The refusal is also logged and shown as a Herdr notification, since such a
 job's stderr is often lost. `send --no-wait` is not refused (no wait to lose).
 A detached Codex wait (--thread) is not checked: it wakes the thread itself.""",
-    "until-file": """`--until-file PATH` makes the result file, not the lane state, end the wait: a
-lane that waits on its own background job (a shell or monitor) reads idle or
-done to Herdr, often more than once. After the same resume phase the wait ends
-when PATH ends with a `RESULT:` line, when the lane is `blocked` or at the
-timeout. "Ends with" means the last non-empty line (a closing code fence aside)
-starts with `RESULT:`, Markdown emphasis, heading or quote marks allowed, and
-the file was written after the lane's last `send` with new content, so a
-reused lane or an answered `RESULT: BLOCKED` does not count again. Once the
+    "result-file": """The assignment's result file, not the lane state, ends a wait: a lane that
+waits on its own background job (a shell or monitor) reads idle or done to
+Herdr, often more than once. `send --new-result` allocates a new one and `send
+--brief` uses the brief's (`lane brief`); the assignment record on the lane's
+machine keeps it, so an addendum, a re-armed `wait` and `watch` wait on it too
+(no command names a path: the record does). After the same resume phase the
+wait ends when the file ends with a `RESULT:` line, when the lane is `blocked`
+or at the timeout. "Ends with" means the last non-empty line (a closing code
+fence aside) starts with `RESULT:`, Markdown emphasis, heading or quote marks
+allowed. No file time or earlier content is compared: each assignment's file is
+new (a brief's is refused once there), so its line is the assignment's, and a
+result your wait, watch or `result` gave you is no news to you again in that
+assignment, an addendum included (a rewrite with other content is). Once the
 line is there the wait gives the lane up to 5 min to finish its turn (idle,
 done or blocked) and reports that state, so `close` right after it does not
 meet a working lane. --close-on-done then closes a lane `start` created when
 the line is `RESULT: done` and the lane is idle or done, never after BLOCKED:
-use it only when no follow-up needs the lane's context. PATH must be absolute
-(`~` is expanded). A lane whose pane exits or closes ends the wait at once. A lane
+use it only when no follow-up needs the lane's context; it needs a result file
+(a plain wait with none is refused). A lane whose pane exits or closes ends the wait at once. A lane
 that settles (idle or done) without the line ends the wait at once when one of
 its last 6 screen lines is a harness error marker (Codex `■`, Claude `API
 Error`, its usage-limit, login or model banner; never the lane's own words: the
@@ -539,7 +544,7 @@ last send, and running for 30 s, such as a CI or
 backup watch run in the background (Claude Code's "N shells"). The wait then keeps waiting (logged once per job, by pid and
 command name, never its arguments) and the grace counts from the last time the
 job was seen, checked every grace period; --timeout-min still bounds it. A wait
-without --until-file treats such a lane alike: idle on its own job is not
+with no result file treats such a lane alike: idle on its own job is not
 settled, so it keeps waiting and reports the settled state once the job ended
 and the grace ran out; `status` shows "idle, own job pid N (...)". A lane idle
 that long on its own job is no longer silent: after LANE_JOB_NOTICE_S
@@ -555,7 +560,7 @@ error (`failed`), `quiet`, a
 settled plain wait and the job notice are reported once per send (the send
 marker's "reported"): a re-armed wait on that same idle lane waits for its next
 change instead of repeating them, and they are news again once the lane is seen
-working (the resume phase included). A wait without --until-file reports a
+working (the resume phase included). A wait with no result file reports a
 harness error too. The file is re-read on Herdr's event bus (herdr_events: each state change of the lane's
 pane, plus a 60 s backstop, LANE_FILE_BACKSTOP_S), not polled; without
 the module or the socket it falls back to a 5 s check (judging the lane the
@@ -573,7 +578,7 @@ once. An armed `send` or `wait` (local, or watched on the lane's
 machine) then ends on a checkpoint recorded after the last send and prints
   Herdr lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane> [...]
 with exit 4 (--foreground; Codex gets it as its message). Only a job notice
-(`help until-file`) also exits 4: neither settles the lane.
+(`help result-file`) also exits 4: neither settles the lane.
 The lane keeps working: act on it, then re-arm with the printed command; that
 checkpoint does not count again. A final RESULT: line wins over a checkpoint, and its outcome lists the
 checkpoints recorded since the send (removed in #138: --checkpoint-file,
@@ -581,7 +586,7 @@ checkpoints recorded since the send (removed in #138: --checkpoint-file,
 Checkpoints are read where the result file is: on each
 lane state change and at the file backstop, at most
 15 s apart while they are watched; a wait
-without --until-file watches them on the event bus only (without it, only the
+with no result file watches them on the event bus only (without it, only the
 settle ends it).""",
     "wakers": """How the coordinator is woken:
   Claude Code  run as a background command (run_in_background): the wait stays

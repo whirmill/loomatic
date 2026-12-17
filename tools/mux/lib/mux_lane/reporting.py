@@ -91,19 +91,18 @@ def status(args: argparse.Namespace) -> int:
             pane, agent_state = found or pane, state
             if not state:
                 state = "no agent" if pane in panes[key] else "gone (close it to release the record)"
-        # Its assignment record (delivery.py): the current result path and the send's time; else the start record's
-        # result file (no record: never sent to). With this caller's cursor: the once-per-send outcomes it was told.
+        # Its assignment record (delivery.py): the current result path and the send's time (no record: never sent to).
+        # With this caller's cursor: the once-per-send outcomes it was told.
         assigned = assignment_view(name, who, record, ask=False)
         current_path = assigned.result_path()
-        result_file = str(current_path) if current_path else record.get("result_file")
+        result_file = str(current_path) if current_path else None
         result = None
         fresh = False
         if result_file:
             try:
-                seen = lane_result(Path(result_file), assigned.marker())
+                seen = lane_result(Path(result_file))
                 fresh = bool(seen["line"])
-                result = (seen["line"] if seen["line"] else f"{seen['final']} (from before the last send)"
-                          if seen["final"] else "no final RESULT: line" if seen["exists"] else "missing")
+                result = seen["line"] or ("no final RESULT: line" if seen["exists"] else "missing")
             except LaneError:
                 result = "unknown (machine not reachable)"
         marker = assigned.marker()
@@ -291,7 +290,7 @@ def lane_flags(lane: str, state: str | None, armed: bool, fresh: bool, result_fi
     coordinator; idle or done after a send with no fresh RESULT: line and no wait: it may ask
     in prose or wait on its own job. A state that is unknown or gone flags nothing here.
     """
-    rearm = f"{ctx.TOOL} wait {lane}" + (f" --until-file {result_file}" if result_file else "")
+    rearm = f"{ctx.TOOL} wait {lane}"
     marks: list[str] = []
     warnings: list[str] = []
     if state == "blocked":

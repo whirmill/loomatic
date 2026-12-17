@@ -373,7 +373,7 @@ else:
             rpath.write_text("RESULT: done\n")
             order = []
             spy_print, spy_commit = spied(lane, rpath, order)
-            args = parser.parse_args(["wait", lane, "--foreground", "--until-file", str(rpath), "--timeout-min", "0.1"])
+            args = parser.parse_args(["wait", lane, "--foreground", "--timeout-min", "0.1"])
             with unittest.mock.patch.object(waiting, "wait_state", return_value=("idle", None)), \
                     unittest.mock.patch.object(sending, "print", side_effect=spy_print, create=True), \
                     unittest.mock.patch.object(delivery, "commit", side_effect=spy_commit), \

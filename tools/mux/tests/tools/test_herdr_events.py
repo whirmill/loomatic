@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Herdr's event bus in the helpers: herdr_events and lane --until-file (herdr-service waits on its runner's record
+"""Herdr's event bus in the helpers: herdr_events and a lane wait on its result file (herdr-service waits on its runner's record
 since its generic runner, #211: test_mux_service_generic).
 
 A fake Herdr server listens on a temporary Unix socket and speaks the
@@ -227,8 +227,12 @@ class LaneEventTests(Base):
         self.server = FakeServer(self.sock)
 
     def start(self, *extra: str, **env: str) -> subprocess.Popen[str]:
+        """A wait on lane-e's result file: its assignment record names it (sent_now, unless the test gave lane-e its
+        record already; #234 B9: no --until-file)."""
+        if not (self.base / "state/lane/lane-e/.meta/assignment.json").exists():
+            self.sent_now()
         return subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5",
-                                 "--until-file", str(self.result), "--as", "coord", *extra], env={**self.env, **env},
+                                 "--as", "coord", *extra], env={**self.env, **env},
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def finish(self, process: subprocess.Popen[str]) -> str:
@@ -338,7 +342,7 @@ class LaneEventTests(Base):
         self.assertLess(time.monotonic() - started, 20)
         self.assertIn("has been idle for 0.00833333 min without a RESULT: line", out)
         self.assertIn("its screen ends with '>'", out)
-        self.assertIn(f"re-arm with lane wait lane-e --until-file {self.result}", out)
+        self.assertIn("re-arm with lane wait lane-e;", out)
 
     def pane_tree(self, delay: float = 2.2) -> subprocess.Popen[str]:
         """A fake pane: its shell, a harness below it, and the background shell running `sleep` that the
@@ -355,8 +359,7 @@ class LaneEventTests(Base):
         send marker), naming the result file unless `result` is False."""
         lanes = self.base / "state/lane"
         (lanes / "lane-e/.meta").mkdir(parents=True, exist_ok=True)
-        start = {"pane_id": "w1:p1", **({"result_file": str(self.result)} if result else {})}
-        (lanes / "lane-e/.meta/lane.json").write_text(json.dumps(start))
+        (lanes / "lane-e/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p1"}))
         assign(lanes, "lane-e", sent=time.time() - 1 if sent is None else sent, result_file=self.result if result else None)
 
     def cursor(self) -> dict:
@@ -396,7 +399,7 @@ class LaneEventTests(Base):
         self.assertEqual(process.returncode, 4, out + err)
         self.assertRegex(out, r"Herdr lane lane-e: JOB NOTICE: idle for 0 min on its own background job pid \d+ "
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
-        self.assertIn(f"re-arm with lane wait lane-e --until-file {self.result}", out)
+        self.assertIn("re-arm with lane wait lane-e;", out)
         self.assertEqual(self.cursor()["reported"], ["idle-on-job"])
         process = self.start(**env, FAKE_RESUME="timeout")  # re-armed on the still idle lane: no second notice
         time.sleep(2.5)
@@ -406,7 +409,7 @@ class LaneEventTests(Base):
         self.assertIn("without a background job of its own", self.finish(process))
 
     def test_a_plain_wait_keeps_waiting_while_the_idle_lane_runs_its_own_job(self) -> None:
-        """Without --until-file an idle lane on its own job is not settled: no `settled: idle`
+        """With no result file an idle lane on its own job is not settled: no `settled: idle`
         at each idle; it settles once the job ends and the grace runs out."""
         self.sent_now(result=False)
         tree = self.pane_tree()
@@ -476,7 +479,7 @@ class LaneEventTests(Base):
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": text}) + "\n")
 
     def plain(self, *extra: str, **env: str) -> subprocess.Popen[str]:
-        """A wait without --until-file: the settle or a checkpoint ends it."""
+        """A wait on a lane whose assignment names no result file (none here): the settle or a checkpoint ends it."""
         return subprocess.Popen([sys.executable, str(LANE), "wait", "lane-e", "--foreground", "--timeout-min", "0.5",
                                  *extra], env={**self.env, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True)
@@ -511,8 +514,7 @@ class LaneEventTests(Base):
         self.server.emit("pane_agent_status_changed", pane_id="w1:p1", workspace_id="w1", agent_status="working")
         out, err = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 4, err)
-        self.assertIn(f"CHECKPOINT pick a port (still working); re-arm: lane wait lane-e --until-file {self.result}.",
-                      out)
+        self.assertIn("CHECKPOINT pick a port (still working); re-arm: lane wait lane-e.", out)
 
     def test_without_the_event_bus_it_polls_as_before(self) -> None:
         self.server.close()
@@ -547,7 +549,7 @@ class WatchEventTests(Base):
         for lane, pane in (("lane-a", "w1:p1"), ("lane-b", "w1:p2")):
             (self.base / f"pane-{lane}").write_text(pane)
             (self.states / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
-            (self.states / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": pane, "result_file": str(self.file(lane))}))
+            (self.states / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": pane}))
             assign(self.states, lane, sent=time.time() - 5, result_file=self.file(lane))  # #234 B5: its record
 
     def file(self, lane: str) -> Path:

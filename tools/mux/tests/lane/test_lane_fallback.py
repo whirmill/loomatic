@@ -924,7 +924,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
         -> `quota clear` with the printed key lifts it."""
         record = self.quota_lane("rev-p")
         self.assertEqual((record["backend"], record["model"]), ("rex", "google-ai-ultra/gemini-4-neon"))
-        done = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
+        self.name_result("rev-p", self.tmp / "result.md")
+        done = self.lane("send", "rev-p", f"error:{ALLOWANCE}",
                          "--timeout-min", "1")
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until", done.stdout)
@@ -973,8 +974,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
     def test_a_quota_error_line_on_the_screen_sets_no_marker(self) -> None:
         """Pane text never sets a marker, even a harness error line about quota on a Pi lane on Rex."""
         self.quota_lane("rev-t")
-        done = self.lane("send", "rev-t", "say:API Error: 429 quota exceeded", "--until-file",
-                         str(self.tmp / "result.md"), "--timeout-min", "1")
+        self.name_result("rev-t", self.tmp / "result.md")
+        done = self.lane("send", "rev-t", "say:API Error: 429 quota exceeded", "--timeout-min", "1")
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn("API Error: 429 quota exceeded", done.stdout)
         self.assertNotIn("QUOTA", done.stdout)
@@ -988,7 +989,8 @@ class QuotaWaitRexTests(LaneRexTestCase):
         record = json.loads(path.read_text())
         del record["model"]
         path.write_text(json.dumps(record))
-        done = self.lane("send", "rev-m", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "result.md"),
+        self.name_result("rev-m", self.tmp / "result.md")
+        done = self.lane("send", "rev-m", f"error:{ALLOWANCE}",
                          "--timeout-min", "1")
         self.assertIn("QUOTA: pi reports Google AI Ultra allowance; no marker set", done.stdout, done.stderr)
         self.assertNotIn("quota clear pi ", done.stdout)
@@ -1022,8 +1024,9 @@ class QuotaWaitRexTests(LaneRexTestCase):
             "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle", XDG_CONFIG_HOME=str(empty_cfg),
         )
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr + self.start_evidence("sub-exp"))
+        self.name_result("sub-exp", self.tmp / "sub-result.md")
         done = self.lane(
-            "send", "sub-exp", f"error:{ALLOWANCE}", "--until-file", str(self.tmp / "sub-result.md"),
+            "send", "sub-exp", f"error:{ALLOWANCE}",
             "--timeout-min", "1", XDG_CONFIG_HOME=str(empty_cfg),
         )
         self.assertIn(f"QUOTA: {self.KEY} reports Google AI Ultra allowance; marker set until",

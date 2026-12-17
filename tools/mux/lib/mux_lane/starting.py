@@ -32,7 +32,7 @@ from .results import lane_result
 from .routing import Route, check_billing, take
 from .sessions import resume_argv
 from .state import (
-    cwd_claim, flat_record_note, lane_claim, log, prune_state, recorded_result_file, records_locked,
+    cwd_claim, flat_record_note, lane_claim, log, prune_state, records_locked,
     same_identity, start_record, state_dir, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE
@@ -367,9 +367,9 @@ def refusal(verdict: Admission) -> LaneError:
             result = ""
             with contextlib.suppress(LaneError):
                 found_view = view(lane, DEFAULT_CALLER, record, ask=False)  # its assignment record, no provider call
-                file = found_view.result_path() or recorded_result_file(lane)
-                found = lane_result(file, found_view.marker())["line"] if file else None
-                result = f", {found[:60]!r}" if found else ", no fresh RESULT: line"
+                file = found_view.result_path()
+                found = lane_result(file)["line"] if file else None
+                result = f", {found[:60]!r}" if found else ", no RESULT: line"
             closable.append(f"{lane} ({state}{result})")
     hint = (f" Idle or done lanes there: {'; '.join(closable)}; close the accepted ones with "
             f"{ctx.TOOL} close <name>..." if closable else "")

@@ -1,4 +1,8 @@
-"""Result files: their RESULT: line, freshness and next step."""
+"""Result files: their RESULT: line and next step.
+
+A result file is judged by its content only: its final RESULT: line. Whether it is news is the assignment record's
+(delivery.py): each assignment's result path is new (--new-result allocates one, a brief's is refused once used), and
+the result a caller was given is no news to it again; no file time or content from before a send is compared."""
 from __future__ import annotations
 
 import contextlib
@@ -8,28 +12,24 @@ from pathlib import Path
 from . import ctx
 from .config import DONE_LINE, RESULT_LINE, RESULT_TEXT_MAX
 from .errors import LaneError
-from .state import digest, known_result_file, use_lane_record
+from .state import digest, use_lane_record
 
 
-def result_line(path: Path, marker: dict) -> str | None:
-    """The file's final RESULT: line, if the file was rewritten after the last send."""
+def result_line(path: Path) -> str | None:
+    """The file's final RESULT: line, if it ends with one."""
     try:
-        if path.stat().st_mtime < float(marker.get("time") or 0):
-            return None
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except (OSError, ValueError):
         return None
-    if marker.get("sha256") and marker.get("file") == str(path) and digest(path) == marker["sha256"]:
-        return None  # touched, but still the content from before the send
     lines = [line.strip() for line in text.splitlines()]
     lines = [line for line in lines if line and not re.fullmatch(r"(```|~~~)\S*", line)]
     return lines[-1] if lines and RESULT_LINE.match(lines[-1]) else None
 
 
-def lane_result(path: Path, marker: dict, text: bool = False) -> dict:
-    """The result file, here where the lane runs: its fresh and final RESULT: lines (and text)."""
-    return {"file": str(path), "exists": path.exists(), "line": result_line(path, marker),
-            "final": result_line(path, {"time": 0.0}), **({"text": result_text(path)} if text else {})}
+def lane_result(path: Path, text: bool = False) -> dict:
+    """The result file, here where the lane runs: its final RESULT: line (and text)."""
+    return {"file": str(path), "exists": path.exists(), "line": result_line(path),
+            **({"text": result_text(path)} if text else {})}
 
 
 def result_text(path: Path) -> str | None:
@@ -82,21 +82,17 @@ def show_result(lane: str, path: Path | None, lines: int) -> int:
 
     record = use_lane_record(lane)
     found = delivery.view(lane, delivery.caller(), record or None)
-    marker = found.marker()
-    # The current assignment's result path, else the start record's file.
-    path = path or found.result_path() or known_result_file(lane, marker)
+    # The current assignment's result path.
+    path = path or found.result_path()
     if path is None:
-        raise LaneError(f"lane {lane} has no recorded result file (send --until-file or --new-result records "
-                        "it): pass --file PATH")
-    seen = lane_result(path, marker, text=True)
+        raise LaneError(f"lane {lane} has no recorded result file (send --new-result or --brief records it): "
+                        "pass --file PATH")
+    seen = lane_result(path, text=True)
     where = f" on {record['machine_label']}" if record.get("coordinator_machine") and record.get("machine_label") else ""
     if not seen.get("exists"):
         header = "missing (not written yet)"
     elif seen.get("line"):
-        header = f"complete: ends with {seen['line'][:160]!r}, written after the last send"
-    elif seen.get("final"):
-        header = (f"stale: ends with {seen['final'][:160]!r} from before the last send; the current task has not "
-                  "written its result yet")
+        header = f"complete: ends with {seen['line'][:160]!r}"
     else:
         header = "in progress: no final RESULT: line yet"
     print(f"{path}{where}: {header}")

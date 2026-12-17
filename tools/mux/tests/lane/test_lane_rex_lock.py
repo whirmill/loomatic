@@ -127,7 +127,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         holder = self.start_lock_holder(30.0)
         result_w.write_text("RESULT: done\n")
         started = time.monotonic()
-        waited = self.lane("wait", "lane-rw", "--foreground", "--until-file", str(result_w), **bounded)
+        self.name_result("lane-rw", result_w)
+        waited = self.lane("wait", "lane-rw", "--foreground", **bounded)
         elapsed = time.monotonic() - started
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
         self.assertIn("RESULT: done", waited.stdout)
@@ -135,7 +136,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         self.assertIsNone(holder.poll())
         self.release_holder(holder)
         self.assertIsNone(self.sent("lane-rw")["delivered"], "the busy lock kept the record unwritten")
-        again = self.lane("wait", "lane-rw", "--foreground", "--until-file", str(result_w), "--timeout-min", "0.2")
+        again = self.lane("wait", "lane-rw", "--foreground", "--timeout-min", "0.2")
         self.assertIn("RESULT: done", again.stdout, again.stdout + again.stderr)
         self.assertEqual(self.sent("lane-rw")["delivered"], hashlib.sha256(result_w.read_bytes()).hexdigest())
         self.assertEqual(len(self.deliveries("lane-rw")), 1)
@@ -143,9 +144,10 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         # 2) `send` where the 30 s lock holder starts before the result is written
         self.start("lane-rs")
         result_s = self.tmp / "rex-send.md"
+        self.name_result("lane-rs", result_s)
         proc_s = subprocess.Popen(
             [sys.executable, str(LANE), "send", "lane-rs", f"work:0.3:{result_s}:RESULT: done",
-             "--foreground", "--until-file", str(result_s), "--timeout-min", "1"],
+             "--foreground", "--timeout-min", "1"],
             env=self.env(**bounded), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         # The caller's wait marker beside the lane's assignment record (wait-<caller>.pid: #234 B4).
@@ -163,7 +165,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         self.assertEqual([row["outcome"] for row in usage_rows(self.lanes, "lane-rs") if row["ev"] == "send"],
                          ["working"])  # its submission, written before the lock holder
         self.assertEqual(self.deliveries("lane-rs"), [])
-        again_s = self.lane("wait", "lane-rs", "--foreground", "--until-file", str(result_s), "--timeout-min", "0.2")
+        again_s = self.lane("wait", "lane-rs", "--foreground", "--timeout-min", "0.2")
         self.assertIn("RESULT: done", again_s.stdout, again_s.stdout + again_s.stderr)
         self.assertEqual(len(self.deliveries("lane-rs")), 1)
 
@@ -221,7 +223,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
                 # Hold lock so the process blocks writing its record right after printing; send SIGTERM as soon as
                 # stdout arrives.
                 holder = self.start_lock_holder(30.0)
-                cmd = ([sys.executable, str(LANE), "wait", name, "--foreground", "--until-file", str(rpath)]
+                self.name_result(name, rpath)
+                cmd = ([sys.executable, str(LANE), "wait", name, "--foreground"]
                        if mode == "wait" else [sys.executable, str(LANE), "watch", name, "--foreground"])
                 proc = subprocess.Popen(cmd, env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 assert proc.stdout is not None
@@ -251,8 +254,9 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         (slow_bin / "codex").write_text("#!/bin/sh\nsleep 10\n")
         (slow_bin / "codex").chmod(0o755)
         started = time.monotonic()
+        self.name_result("lane-rcq", rpath)
         res = self.lane(
-            "wait", "lane-rcq", "--until-file", str(rpath), "--thread", "thread-rex", "--no-detach",
+            "wait", "lane-rcq", "--thread", "thread-rex", "--no-detach",
             PATH=system_path(slow_bin, self.bin),
             **constants({"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 0.4}),
             CLAUDE_CODE_SESSION_ID="",
@@ -333,8 +337,9 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         for idx in range(20):
             self.assigned("lane-storm", rpath, time.time() - 1.0, send_id=f"send-{idx}")
             rpath.write_text(f"iteration {idx}\nRESULT: done\n")
+            self.name_result("lane-storm", rpath)
             proc = subprocess.Popen(
-                [sys.executable, str(LANE), "wait", "lane-storm", "--foreground", "--until-file", str(rpath)],
+                [sys.executable, str(LANE), "wait", "lane-storm", "--foreground"],
                 env=self.env(),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )

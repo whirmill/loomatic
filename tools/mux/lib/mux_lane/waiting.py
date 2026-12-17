@@ -158,7 +158,7 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
 
     `seen`: the caller's lane_result answer, not asked again."""
     if seen is None:
-        seen = lane_result(path, marker)
+        seen = lane_result(path)
     line = seen["line"] or "RESULT:"
     state, error = wait_state(lane, SETTLED_UNTIL, SETTLE_MS)
     if close_on_done and state == "unknown":
@@ -206,30 +206,28 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
     return message
 
 
-def wait_message(lane: str, minutes: float, note: str = "", until_file: Path | None = None,
-                 close_on_done: bool = False, checkpoints: bool = True, *, snapshot: dict | None,
-                 view: View | None = None) -> str:
+def wait_message(lane: str, minutes: float, note: str = "", close_on_done: bool = False, checkpoints: bool = True, *,
+                 snapshot: dict | None, view: View | None = None) -> str:
     """The wait's outcome; a lane machine that cannot be reached is reported, the lane untouched."""
     try:
-        return lane_wait_message(lane, minutes, note, until_file, close_on_done, checkpoints, snapshot=snapshot,
-                                 view=view)
+        return lane_wait_message(lane, minutes, note, close_on_done, checkpoints, snapshot=snapshot, view=view)
     except LaneError as error:
-        rearm = rearm_command(lane, until_file)
+        rearm = rearm_command(lane)
         return (f"{mux_label()} lane {lane}: {error}.{note} The lane itself was not touched and may still work: "
                 f"check {mux_label()} ({server_status_command(None)}), then re-arm with {rearm}.")
 
 
-def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | None, close_on_done: bool,
-                      checkpoints: bool = True, *, snapshot: dict | None, view: View | None = None) -> str:
+def lane_wait_message(lane: str, minutes: float, note: str, close_on_done: bool, checkpoints: bool = True, *,
+                      snapshot: dict | None, view: View | None = None) -> str:
     """Let the lane resume, run the bounded wait and describe its outcome. The target's assignment record (`view`,
-    read now when not given) names what is judged: without --until-file, its current result path (a wait re-arms on
-    it and never allocates one); the send's time; this caller's cursor."""
+    read now when not given) names what is judged: its current result path (a wait re-arms on it and never allocates
+    one; none: the wait ends when the lane settles); the send's time; this caller's cursor (the result it was given
+    is no news)."""
     timeout = round(minutes * 60_000)
-    rearm = rearm_command(lane, until_file)
+    rearm = rearm_command(lane)
     view = view or delivery.view(lane, delivery.caller(), snapshot)
     marker = view.marker()
-    if until_file is None and (current_path := view.result_path()) is not None:
-        until_file = current_path
+    result_file = view.result_path()
     spec = checkpoint_spec(lane, marker, watched=checkpoints)
     if spec:
         marker["checkpoints"] = spec
@@ -240,13 +238,13 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
 
     def unread() -> dict | None:
         """The result file's answer when it holds a fresh result this caller was not given yet."""
-        if until_file and (seen := lane_result(until_file, marker))["line"] and not (
-                isinstance(prior, dict) and prior.get("sha256") == digest(until_file)):
+        if result_file and (seen := lane_result(result_file))["line"] and digest(result_file) not in (
+                prior.get("sha256") if isinstance(prior, dict) else None, marker.get("answered")):
             return seen
         return None
     if (seen := unread()) is not None:
         # A fresh result this caller was not given yet: at once (a re-armed wait over it returns it again).
-        return finished(view, lane, cast(Path, until_file), marker, note, close_on_done, snapshot=snapshot, seen=seen)
+        return finished(view, lane, cast(Path, result_file), marker, note, close_on_done, snapshot=snapshot, seen=seen)
     error: Any  # the wait's detail (WaitAnswer), a string or an object by state
     if submission_confirmed(marker):
         resumed, error = None, None
@@ -259,27 +257,27 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
         marker.pop("idle_reported", None)
     reported = None
     if error in (None, "timeout"):
-        if until_file or spec or view.assigned:  # the engine: a target with a record too (a bare pane, no file)
-            state, error = file_wait(lane, until_file, marker, timeout)
+        if result_file or spec or view.assigned:  # the engine: a target with a record too (a bare pane, no file)
+            state, error = file_wait(lane, result_file, marker, timeout)
             if ctx.REPORTED is not None:
                 # The outcome this wait reports once is kept in the caller's cursor, once it has it.
                 reported = set(ctx.REPORTED)
             if state == "result":
                 # A result is the outcome of a watched file only.
-                return finished(view, lane, cast(Path, until_file), marker, note, close_on_done, reported, snapshot=snapshot)
+                return finished(view, lane, cast(Path, result_file), marker, note, close_on_done, reported, snapshot=snapshot)
             if state == "checkpoint" and isinstance(error, dict):
                 # A checkpoint is the outcome of a watched spec only.
                 tell(view, lane, "checkpoint", marker, texts=list(error.get("texts") or []), state=error.get("state"),
                      checkpoints={**cast(dict, spec), "log": error.get("log", 0), "lines": error.get("lines", 0)},
                      reported=reported, kinds=error.get("kinds"))
-                return checkpoint_message(lane, until_file, error, note)
+                return checkpoint_message(lane, error, note)
         else:
             state, error = wait_state(lane, None, timeout)
         told = {"reported": reported}
         if state == "failed":
             spent, fields = quota.on_failure(lane, error, "wait")  # a quota error: its marker, its recovery
             tell(view, lane, "failed", marker, line=error, **told, **fields)
-            before = f" before {until_file} ended with a RESULT: line" if until_file else ""
+            before = f" before {result_file} ended with a RESULT: line" if result_file else ""
             return (f"{mux_label()} lane {lane} settled on a harness error{before}: "
                     f"{error[:200]!r}.{note} Read its pane first ({ctx.TOOL} read {lane}): if it only waits on "
                     f"its own job, re-arm with {rearm}; otherwise fix the cause or report it, then send again."
@@ -288,11 +286,11 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
             tell(view, lane, "job", marker, job=error.get("job"), age_s=error.get("age_s"), idle_s=error.get("idle_s"),
                  state=error.get("state"), **told)
             ctx.CHECKPOINTED = ctx.NOTICE = True
-            return job_message(lane, until_file, error, note, rearm)
+            return job_message(lane, result_file, error, note, rearm)
         if state == "quiet":
             tell(view, lane, "quiet", marker, line=error, **told)
             return (f"{mux_label()} lane {lane} has been idle for {IDLE_GRACE_S / 60:g} min without a RESULT: line in "
-                    f"{until_file} and without a background job of its own; its screen ends with {error[:200]!r}."
+                    f"{result_file} and without a background job of its own; its screen ends with {error[:200]!r}."
                     f"{note} Read its pane ({ctx.TOOL} read {lane}): if it still waits on a job of its own, "
                     f"re-arm with {rearm}; otherwise answer or report.")
         if state:
@@ -304,7 +302,7 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
             tell(view, lane, "settled", marker, state=state, **told)
             return f"{mux_label()} lane {lane} settled: {state}.{note} {tool_words(READ_RESULT).format(lane=lane)}"
     if error == "pane_gone" and (seen := unread()) is not None:  # it wrote its result, then exited (the pre-wait)
-        return finished(view, lane, cast(Path, until_file), marker, note, close_on_done, snapshot=snapshot, seen=seen)
+        return finished(view, lane, cast(Path, result_file), marker, note, close_on_done, snapshot=snapshot, seen=seen)
     if error == "pane_gone":
         tell(view, lane, "gone", marker)
     if error == "timeout":
@@ -318,15 +316,15 @@ def lane_wait_message(lane: str, minutes: float, note: str, until_file: Path | N
                 f"answer in time ({current().unresponsive}).{note} The lane itself was not touched and may still work: "
                 f"check the server ({server}), then re-arm with {rearm}.")
     if error == "pane_gone":
-        before = f" before {until_file} ended with a RESULT: line" if until_file else ""
+        before = f" before {result_file} ended with a RESULT: line" if result_file else ""
         return (f"{mux_label()} lane {lane}: its pane exited or was closed{before}.{note} Read its result, then "
                 f"{ctx.TOOL} status; close {lane} releases the record.")
     return f"{mux_label()} lane {lane}: the wait failed ({error}).{note} Inspect the lane and its pane."
 
 
-def job_message(lane: str, until_file: Path | None, found: dict, note: str, rearm: str) -> str:
+def job_message(lane: str, result_file: Path | None, found: dict, note: str, rearm: str) -> str:
     """The job notice: idle past JOB_NOTICE_S on its own background job, not settled (exit 4, like a checkpoint)."""
-    missing = f"without a RESULT: line in {until_file}" if until_file else "without settling"
+    missing = f"without a RESULT: line in {result_file}" if result_file else "without settling"
     return (f"{mux_label()} lane {lane}: JOB NOTICE: {found.get('state') or 'idle'} for "
             f"{float(found.get('idle_s') or 0) / 60:.0f} min on its own background job {found.get('job')}, running "
             f"{float(found.get('age_s') or 0) / 60:.0f} min, {missing}.{note} Not settled, reported once per send: "

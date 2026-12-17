@@ -246,8 +246,8 @@ def test_a_fresh_result_nobody_waits_for_notifies_once(scene: Scene) -> None:
     scene.deliver("fix-auth", result)
     assert scene.fire("w1:p4", "idle") == []  # a wait delivered it a moment ago
     scene.assign("fix-auth", result, sent=time.time() + 60, rotating=False)  # a later send (an addendum)
-    result.write_text("findings\nRESULT: BLOCKED which port? (old)\n")
-    assert scene.fire("w1:p4", "idle") == []  # written before the last send: not fresh
+    # The result a wait delivered before it is no news (#234 B9: judged by its digest, never by the file's time).
+    assert scene.fire("w1:p4", "idle") == []
 
 
 def test_a_later_send_with_the_same_result_text_is_announced_again(scene: Scene) -> None:

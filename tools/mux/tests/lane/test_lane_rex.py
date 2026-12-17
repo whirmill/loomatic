@@ -59,6 +59,7 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from fake_mux_fixtures import FAKE_AGENT, FAKE_HERDR_JSON, FAKE_REX, FAKE_SHELL, write_fakes  # noqa: E402
 from loomatic_testkit.constants import constants, merged  # noqa: E402
+from test_lane_core import assign  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -187,6 +188,15 @@ class LaneRexTestCase(unittest.TestCase):
 
     def record(self, name: str) -> dict:
         return json.loads((self.lanes / f"{name}/.meta/lane.json").read_text())
+
+    def name_result(self, name: str, path: Path) -> Path:
+        """Lane `name`'s assignment record naming `path` as its result file, as a `send --new-result` or `--brief`
+        before leaves it (#234 B9: no command names a path, and this fake harness takes one-line prompts, not
+        --new-result's): a new assignment, every caller's cursor dropped; the lane's next plain send keeps it. `path`."""
+        for cursor in (self.lanes / name / ".meta").glob("cursor-*"):
+            cursor.unlink()
+        assign(self.lanes, name, sent=time.time(), result_file=path, send_id=f"send-{name}-{time.monotonic_ns()}")
+        return path
 
     def start(self, name: str, kind: str = "claude", mode: str = "idle", model: str | None = None, **env: str) -> dict:
         done = self.lane("start", name, "--kind", kind, *(["--model", model] if model else []), "--cwd", str(self.cwd),

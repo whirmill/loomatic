@@ -87,12 +87,13 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         # It drives its lane: send, wait on its result, close.
         res_file = self.cwd / "child1-result.md"
         res_file.write_text("RESULT: done\n")
-        sent = self.run_tool("send", "child-1", "work", "--no-wait", "--until-file", str(res_file), **sub_env)
+        self.name_result("child-1", res_file)
+        sent = self.run_tool("send", "child-1", "work", "--no-wait", **sub_env)
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         res_file.write_text("done now\nRESULT: done\n")
         future = time.time() + 5
         os.utime(res_file, (future, future))
-        waited = self.run_tool("wait", "child-1", "--foreground", "--until-file", str(res_file), **sub_env)
+        waited = self.run_tool("wait", "child-1", "--foreground", **sub_env)
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
 
         # The starter is shown: each row's coordinator pane, a coordinator lane's lanes with their parent.

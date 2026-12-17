@@ -228,6 +228,19 @@ class ForwardTestCase(unittest.TestCase):
         self.assertTrue(path.is_file(), f"no start record of {lane} on box2")
         return json.loads(path.read_text())
 
+    def name_result(self, lane: str, path: Path) -> Path:
+        """Lane `lane`'s assignment record naming `path` as its result file, as a `send --new-result` or `--brief`
+        before leaves it (#234 B9: no command names a path), on its machine (box2's for a forwarded lane, this one's
+        for a lane started here): a new assignment, every caller's cursor dropped (there, and the ones kept here beside
+        its pointer); the lane's next plain send keeps it. `path`."""
+        local = (self.lanes / lane / ".meta" / "lane.json").exists()
+        for meta in (self.peer / lane / ".meta", self.lanes / lane / ".meta"):
+            for cursor in meta.glob("cursor-*"):
+                cursor.unlink()
+        assign(self.lanes if local else self.peer, lane, sent=time.time(), result_file=path,
+               send_id=f"send-{lane}-{time.monotonic_ns()}")
+        return path
+
     def start(self, lane: str = "fix-x", *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
         started = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2",
                                 *extra, **env)
@@ -349,11 +362,12 @@ class ForwardedStartTests(ForwardTestCase):
         # or delivered.
         self.start()
         result = self.base / "result.md"
-        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.name_result("fix-x", result)
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         result.write_text("findings\nRESULT: done\n")
         before = assignment(self.peer, "fix-x")  # the lane's record, there (#234 B5: was the send marker here)
-        wait = ("wait", "fix-x", "--foreground", "--timeout-min", "0.2", "--until-file", str(result))
+        wait = ("wait", "fix-x", "--foreground", "--timeout-min", "0.2")
         there = self.run_tool(*wait, FAKE_INTERFACE="1", **constants({"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}))
         here = subprocess.run([str(self.bin / "other-lane"), *wait], env=merged(self.env, {"FAKE_INTERFACE": "1"}),
                               capture_output=True, text=True, timeout=60)
@@ -1112,6 +1126,8 @@ class ForwardedWaitTests(ForwardTestCase):
                 time.sleep(0.05)
             time.sleep(delay)
             result.write_text("findings\nRESULT: done\n")
+        if assignment(self.peer, "fix-x").get("result_path") != str(result):
+            self.name_result("fix-x", result)
         writer = threading.Thread(target=write)
         writer.start()
         try:
@@ -1122,8 +1138,7 @@ class ForwardedWaitTests(ForwardTestCase):
     def test_a_forwarded_wait_never_advances_the_targets_cursor_and_the_callers_only_once_delivered(self) -> None:
         self.start()
         result = self.base / "result.md"
-        out = self.wait_for_result(result, "send", "fix-x", "go", "--foreground", "--timeout-min", "0.5",
-                                   "--until-file", str(result))
+        out = self.wait_for_result(result, "send", "fix-x", "go", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn(f"{result} ends with 'RESULT: done'", out.stdout)
         # No wait is left armed there (its .meta/pid, a caller's wait-*.pid), and no flat file of the retired ledger
@@ -1144,7 +1159,7 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual([row["ev"] for row in rows if row["ev"] != "arm"], ["start", "send", "deliver"])
         self.assertEqual(rows[-1]["caller"], "w9:p1")
         # Delivered here: the next wait of this caller gives it no more (#234 B5: no refusal to arm).
-        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05", "--until-file", str(result))
+        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05")
         self.assertNotIn("RESULT: done", again.stdout, again.stdout + again.stderr)
 
     def test_a_forwarded_send_drops_every_callers_cursor_kept_here(self) -> None:
@@ -1163,12 +1178,13 @@ class ForwardedWaitTests(ForwardTestCase):
     def test_an_outcome_that_was_not_delivered_leaves_the_cursor_here(self) -> None:
         self.start()
         result = self.base / "result.md"
-        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.name_result("fix-x", result)
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         before = assignment(self.peer, "fix-x")  # the record there (#234 B5: was the send marker here)
         result.write_text("findings\nRESULT: done\n")
-        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "0.3",
-                                 "--until-file", str(result)], env=self.env, stdout=subprocess.PIPE,
+        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "0.3"],
+                                env=self.env, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
         assert wait.stdout is not None
         wait.stdout.close()  # nobody reads the outcome: it cannot be delivered
@@ -1176,7 +1192,7 @@ class ForwardedWaitTests(ForwardTestCase):
         after = assignment(self.peer, "fix-x")
         self.assertEqual(after["send_id"], before["send_id"])
         self.assertFalse((self.lanes / "fix-x" / ".meta" / "cursor-w9:p1").exists())  # never given to this caller
-        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.3", "--until-file", str(result))
+        again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.3")
         self.assertIn("RESULT: done", again.stdout, again.stdout + again.stderr)  # so its next wait gives it
 
     def test_a_watch_over_machines_rearms_every_name_without_an_outcome(self) -> None:
@@ -1189,7 +1205,8 @@ class ForwardedWaitTests(ForwardTestCase):
             local = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd")
             self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
         result = self.base / "result.md"
-        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.name_result("fix-x", result)
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         out = self.wait_for_result(result, "watch", "fix-x", "here-x", "here-y", "--foreground", "--timeout-min",
                                    "0.5", FAKE_STATE="idle", delay=2.0)
@@ -1204,7 +1221,8 @@ class ForwardedWaitTests(ForwardTestCase):
         local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
         self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
         result = self.base / "result.md"
-        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.name_result("fix-x", result)
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         out = self.wait_for_result(result, "watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5",
                                    FAKE_STATE="working", delay=2.0)
@@ -1232,7 +1250,8 @@ class ForwardedWaitTests(ForwardTestCase):
         local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
         self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
         result = self.base / "here-result.md"
-        sent = self.run_tool("send", "here-x", "go", "--no-wait", "--until-file", str(result))
+        self.name_result("here-x", result)
+        sent = self.run_tool("send", "here-x", "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         time.sleep(1.1)  # the result is one written after the send
         result.write_text("findings\nRESULT: done\n")
@@ -1247,8 +1266,8 @@ class ForwardedWaitTests(ForwardTestCase):
     def test_a_codex_thread_is_woken_here_never_there(self) -> None:
         self.start()
         result = self.base / "result.md"
-        armed = self.run_tool("send", "fix-x", "go", "--thread", "thread-1", "--timeout-min", "0.5",
-                              "--until-file", str(result))
+        self.name_result("fix-x", result)
+        armed = self.run_tool("send", "fix-x", "go", "--thread", "thread-1", "--timeout-min", "0.5")
         self.assertEqual(armed.returncode, 0, armed.stdout + armed.stderr)
         self.assertIn("wakes Codex thread thread-1", armed.stdout)
         time.sleep(1.0)
@@ -1270,8 +1289,8 @@ class ForwardedWaitTests(ForwardTestCase):
 
     def test_a_held_wait_there_ends_with_its_caller(self) -> None:
         self.start()
-        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "1",
-                                 "--until-file", str(self.base / "never.md")],
+        self.name_result("fix-x", self.base / "never.md")
+        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "1"],
                                 env={**self.env, "FAKE_STATE": "working"}, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
         self.addCleanup(hygiene.end_group, wait)
@@ -1302,8 +1321,8 @@ class ForwardedWaitTests(ForwardTestCase):
 
     def test_a_held_wait_there_counts_as_armed_in_status_there_and_here(self) -> None:
         self.start()
-        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "1",
-                                 "--until-file", str(self.base / "never.md")],
+        self.name_result("fix-x", self.base / "never.md")
+        wait = subprocess.Popen([sys.executable, str(TOOL), "wait", "fix-x", "--foreground", "--timeout-min", "1"],
                                 env={**self.env, "FAKE_STATE": "working"}, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
         self.addCleanup(hygiene.end_group, wait)
@@ -1566,7 +1585,13 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual([line for line in self.peer_calls() if "agent prompt fix-x" in line], prompts)
         # A second reroute walks on to route 3, each earlier entry skipped for its own reason, and keeps the brief.
         fail("pi/openai-codex/gpt-x", "credits exhausted")
-        again = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1")
+        # Its restart is a new pane instance (a new shell: this fake names one shell for every pane), so the brief the
+        # first restart was sent is no longer its assignment (#234 B9: the restart's kickoff is `send --brief`).
+        shell = subprocess.Popen(["sleep", "120"], start_new_session=True)
+        self.addCleanup(shell.wait)
+        self.addCleanup(shell.kill)
+        again = self.run_tool("reroute", "fix-x", FAKE_PEER_CONFIG=str(self.base / "peer-config"), FAKE_RESTARTS="1",
+                              FAKE_SHELL_PID=str(shell.pid))
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         [line] = [line for line in again.stdout.splitlines() if line.startswith("FALLBACK")]
         self.assertIn("-> route 3/3 pi / openai-codex/gpt-y: skipped claude / claude-a (lane reroute: fix-x failed on "
@@ -2048,7 +2073,8 @@ class ForwardedRexTests(RemoteRexTestCase):
         started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         result = self.tmp / "rex-result.md"
-        sent = self.lane("send", "fwd-r", "go with spaces", "--no-wait", "--until-file", str(result))
+        self.name_result("fwd-r", result)
+        sent = self.lane("send", "fwd-r", "go with spaces", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("go with spaces", self.peer_log.read_text())
         lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
@@ -2057,7 +2083,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertFalse((lanes / "fwd-r/.meta/assignment.json").exists())
         time.sleep(1.1)  # a result counts once written after the send
         result.write_text("findings\nRESULT: done\n")
-        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result))
+        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
         self.assertIn("RESULT: done", waited.stdout)
         sha = hashlib.sha256(result.read_bytes()).hexdigest()
@@ -2075,7 +2101,8 @@ class ForwardedRexTests(RemoteRexTestCase):
         lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
         meta = lanes / "here-q/.meta"
         result = self.tmp / "here.md"
-        sent = self.lane("send", "here-q", f"work:1:{result}:RESULT: done", "--no-wait", "--until-file", str(result))
+        self.name_result("here-q", result)
+        sent = self.lane("send", "here-q", f"work:1:{result}:RESULT: done", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         watched = self.lane("watch", "fwd-r", "here-q", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(watched.returncode, 0, watched.stdout + watched.stderr)
@@ -2100,19 +2127,24 @@ class ForwardedRexTests(RemoteRexTestCase):
         started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         first, used = self.tmp / "first.md", self.tmp / "used.md"
-        sent = self.lane("send", "fwd-r", "task one", "--no-wait", "--until-file", str(first))
+        self.name_result("fwd-r", first)
+        sent = self.lane("send", "fwd-r", "task one", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         record = json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text())
         self.assertEqual(record["result_path"], str(first))
         used.write_text("old\nRESULT: done\n")
+        # A brief there whose result file is used (#234 B9: only a brief names a path; --until-file is retired).
+        brief = self.peer_lanes / "fwd-r/.meta/lane.json"
+        brief.write_text(json.dumps({**json.loads(brief.read_text()), "brief": str(self.tmp / "brief.md"),
+                                     "brief_result": str(used)}))
         lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
         for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.2"), ("--thread", "thread-1")):
-            refused = self.lane("send", "fwd-r", "task two", *mode, "--until-file", str(used))
+            refused = self.lane("send", "fwd-r", "--brief", *mode)
             self.assertEqual(refused.returncode, 2, (mode, refused.stdout + refused.stderr))
             self.assertEqual(refused.stderr.count(f"{used} is already used"), 1, (mode, refused.stderr))
             self.assertIn("send --new-result", refused.stderr, mode)
             self.assertNotIn("already used", refused.stdout, mode)
-            self.assertNotIn("task two", self.peer_log.read_text(), mode)
+            self.assertNotIn("delegated root", self.peer_log.read_text(), mode)
             self.assertFalse((lanes / "fwd-r/.meta/assignment.json").exists(), mode)  # no record here
             self.assertEqual(json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text()), record, mode)
 
@@ -2127,7 +2159,8 @@ class ForwardedRexTests(RemoteRexTestCase):
         started = self.lane("start", name, "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         result = self.tmp / f"{name}-result.md"
-        sent = self.lane("send", name, "go", "--no-wait", "--until-file", str(result))
+        self.name_result(name, result)
+        sent = self.lane("send", name, "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         time.sleep(1.1)  # a result counts once written after the send
         result.write_text("findings\nRESULT: done\n")
@@ -2137,7 +2170,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         # #234 B7 (forwarding interface 2): the lane's machine owns its assignment record and writes `delivered` once
         # the outcome was handed over; this caller's cursor is kept here, beside the pointer, never there.
         result = self.sent_result()
-        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result))
+        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
         self.assertIn("RESULT: done", waited.stdout)
         digest = hashlib.sha256(result.read_bytes()).hexdigest()
@@ -2161,14 +2194,15 @@ class ForwardedRexTests(RemoteRexTestCase):
         started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         result = self.tmp / "fwd-r-result.md"
-        sent = self.lane("send", "fwd-r", "go", "--no-wait", "--until-file", str(result))
+        self.name_result("fwd-r", result)
+        sent = self.lane("send", "fwd-r", "go", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         time.sleep(1.1)  # a checkpoint counts once recorded after the send
         (self.peer_lanes / "fwd-r/.meta").mkdir(parents=True, exist_ok=True)
         with (self.peer_lanes / "fwd-r/.meta/checkpoints").open("a") as log:
             log.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": "p", "kind": "summary",
                                   "text": "halfway there"}) + "\n")
-        wait = ("wait", "fwd-r", "--foreground", "--timeout-min", "0.1", "--until-file", str(result))
+        wait = ("wait", "fwd-r", "--foreground", "--timeout-min", "0.1")
         first = self.lane(*wait, FAKE_AGENT_MODE="working")
         self.assertEqual(first.returncode, 4, first.stdout + first.stderr)
         self.assertIn("halfway there", first.stdout)
@@ -2217,9 +2251,9 @@ class ForwardedRexTests(RemoteRexTestCase):
     def test_a_forwarded_wait_names_its_caller_by_as_never_by_a_pane_variable_there(self) -> None:
         # #234 B7 review: a forwarded wait's caller there is the --as this machine sent, even when the process there
         # holds a pane variable of that machine's (it would name another caller, whose cursor this one never keeps).
-        result = self.sent_result()
+        self.sent_result()
         wrap_executable(self.bin, "zsh", "zsh-unleaked", LEAKY_ZSH)
-        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result),
+        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5",
                            FAKE_PEER_REX_BLOCK="block:99-there")
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
         self.assertIn("RESULT: done", waited.stdout)
@@ -2234,7 +2268,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         # again (marked as given before): a duplicate at worst, never a loss.
         result = self.sent_result()
         wrap_executable(self.bin, "ssh", "ssh-uncut", CUT_SSH)
-        cut = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result),
+        cut = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5",
                         FAKE_SSH_CUT="1")
         self.assertEqual(cut.returncode, 1, cut.stdout + cut.stderr)
         self.assertNotIn("RESULT: done", cut.stdout)
@@ -2244,7 +2278,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual(record["delivered"], digest)
         here = Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r/.meta"
         self.assertEqual(sorted(here.glob("cursor-*")) if here.exists() else [], [])
-        again = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result))
+        again = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5")
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertIn("RESULT: done", again.stdout)
         self.assertIn("already delivered before", again.stdout)
@@ -2252,7 +2286,7 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual((cursor["send_id"], cursor["result"]), (record["send_id"], digest))
         # Exactly once: the next wait of this caller carries the cursor that re-arm kept here and is silent on the
         # result (the target judges it by the cursor alone).
-        third = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.05", "--until-file", str(result),
+        third = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.05",
                           FAKE_AGENT_MODE="working")
         self.assertNotIn("RESULT: done", third.stdout, third.stdout + third.stderr)
         self.assertIn("timed out", third.stdout, third.stdout + third.stderr)

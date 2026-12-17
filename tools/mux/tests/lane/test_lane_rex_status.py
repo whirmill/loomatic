@@ -154,7 +154,8 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("RESULT: done", done.stdout)
         # send and its wait: through Rex, the record's backend (the outcome names it).
         sent = self.tmp / "sent.md"
-        done = self.lane("send", "lane-r", f"work:0.3:{sent}:RESULT: done", "--until-file", str(sent),
+        self.name_result("lane-r", sent)
+        done = self.lane("send", "lane-r", f"work:0.3:{sent}:RESULT: done",
                          "--timeout-min", "1", **none)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("Rex lane lane-r", done.stdout)
@@ -266,7 +267,8 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertIn("fake agent ready", self.lane("read", "lane-other", REX_SESSION=SESSION).stdout)
         # send from SESSION to lane in session:02-other:
         result = self.tmp / "cross-result.md"
-        sent = self.lane("send", "lane-other", f"work:0.2:{result}:RESULT: done", "--until-file", str(result),
+        self.name_result("lane-other", result)
+        sent = self.lane("send", "lane-other", f"work:0.2:{result}:RESULT: done",
                          "--timeout-min", "1", REX_SESSION=SESSION)
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("RESULT: done", sent.stdout)
@@ -290,7 +292,8 @@ class LaneRexStatusTest(LaneRexTestCase):
                     window["session"] = other
         before_calls = len(self.calls())
         result = self.tmp / "moved-result.md"
-        sent = self.lane("send", "lane-moved", f"work:0.2:{result}:RESULT: done", "--until-file", str(result),
+        self.name_result("lane-moved", result)
+        sent = self.lane("send", "lane-moved", f"work:0.2:{result}:RESULT: done",
                          "--timeout-min", "1", REX_SESSION=SESSION)
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("RESULT: done", sent.stdout)
