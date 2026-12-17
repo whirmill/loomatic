@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TEST_CONSTANTS = "LOOMATIC_TEST_CONSTANTS"
 # The settings that became module constants with #234 (P3; P2 for lane-heavy's, whose LANE_HEAVY_DIR_REQUIRED retired;
-# B8 for the Codex wake-up's queue bound), and those retired with their mechanism (D2: the daily auto-prune's opt-out).
+# B8 for the Codex wake-up's queue bound), and those retired with their mechanism (B5: the watch's batch window and the
+# delivery ledger's flush bounds; D2: the daily auto-prune's opt-out).
 FORMER = frozenset({
     "LANE_CHECKPOINT_BACKSTOP_S", "LANE_JOB_MIN_S", "LANE_HARNESS_GRACE_S", "LANE_LOCK_TIMEOUT_S", "LANE_FRESH_MAIN_S",
     "LANE_WATCH_POLL_S", "LANE_WATCH_TICK_S", "LANE_START_READY_S", "LANE_REX_STREAM_READY_S",
@@ -17,7 +18,8 @@ FORMER = frozenset({
     "LANE_REX_RUNNER", "LANE_MACHINE_LABEL", "LANE_REMOTE_TOOL", "LANE_BIN", "LANE_LOCK_TRACE",
     "LANE_GUARD_SERVICE_BIN", "LANE_CODEX_QUEUE_TIMEOUT_S",
     "LANE_HEAVY_POLL_S", "LANE_HEAVY_NICE", "LANE_HEAVY_WAIT_MIN", "LANE_HEAVY_CPU_SAMPLE_S", "LANE_HEAVY_BIN",
-    "LANE_HEAVY_DIR_REQUIRED", "LANE_AUTO_PRUNE",
+    "LANE_HEAVY_DIR_REQUIRED", "LANE_WATCH_COALESCE_S", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
+    "LANE_AUTO_PRUNE",
 })
 
 

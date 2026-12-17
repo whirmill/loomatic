@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import signal
@@ -18,7 +19,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 import fake_rex_hygiene as hygiene
 from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
-    GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune, watch_marker,
+    GIT_ENV, LifecycleTestCase, TOOL, assignment, cursor, git_repo, lane_module, no_auto_prune, usage_rows, watch_marker,
 )
 
 
@@ -111,7 +112,7 @@ class CoordinationTests(unittest.TestCase):
         done = self.run_tool("result", "lane-f", "--lines", "2")
         self.assertIn("complete: ends with 'RESULT: done', written after the last send", done.stdout)
         self.assertIn("[... 2 earlier lines; --lines N shows more]\nchanged a.py\nRESULT: done", done.stdout)
-        self.assertTrue((self.xdg / "lane-f.seen").exists())
+        self.assertEqual(assignment(self.xdg, "lane-f")["delivered"], hashlib.sha256(file.read_bytes()).hexdigest())
         again = self.run_tool("send", "lane-f", "task 2", "--no-wait")
         self.assertIn("already ends with 'RESULT: done' from before this send", again.stdout)
         self.assertIn("stale: ends with 'RESULT: done' from before the last send", self.run_tool("result", "lane-f").stdout)
@@ -336,9 +337,9 @@ class CoordinationTests(unittest.TestCase):
                       first.stdout)
         self.assertIn("lane-gone: no start record here", first.stdout)
         self.assertIn("Re-arm: lane watch lane-w --timeout-min 0.1", first.stdout)  # settled lane-c pruned
-        settled = lane_events(self.xdg, "lane-c")[-1]
-        self.assertEqual((settled["ev"], settled["via"], settled["state"]), ("settled", "watch", "idle"))
-        self.assertEqual(json.loads((self.xdg / "lane-c.sent").read_text())["reported"], ["settled"])
+        settled = usage_rows(self.xdg, "lane-c")[-1]
+        self.assertEqual((settled["ev"], settled["outcome"], settled["caller"]), ("deliver", "settled", "w9:p9"))
+        self.assertEqual(cursor(self.xdg, "lane-c", "w9:p9")["reported"], ["settled"])
         watcher = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-s",
                                     "--timeout-min", "0.3"], env=env, stdout=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 10
@@ -354,12 +355,15 @@ class CoordinationTests(unittest.TestCase):
                       "lane-w.", out)
         self.assertNotIn("lane-c settled", out)
         self.assertFalse(watch_marker(self.xdg, "lane-w").exists())
-        self.assertEqual(self.run_tool("result", "lane-w").returncode, 0)  # reading acknowledges it
-        # Delivered once: the next watch sees a checkpoint of lane-s (exit 4), not the result again.
+        self.assertEqual(self.run_tool("result", "lane-w").returncode, 0)
+        # Delivered once: the next watch sees a checkpoint of lane-s (exit 4), not the result again. lane-s is given a
+        # task first: its record holds the checkpoint baseline (none then), so this one counts (#234 B5: a lane
+        # with no send kept one in its send marker, which a watch wrote).
+        self.assertEqual(self.run_tool("send", "lane-s", "go", "--no-wait", "--until-file",
+                                       str(self.base / "result-s.md")).returncode, 0)
         (self.xdg / "lane-s/.meta").mkdir(parents=True, exist_ok=True)
         with (self.xdg / "lane-s/.meta/checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "now", "pane": "x", "text": "pick A or B"}) + "\n")
-        # lane-s had no send: the watch above set its baseline (no checkpoint then), so this one counts.
         checkpoint = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-s", "--timeout-min", "0.05"],
                                     env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(checkpoint.returncode, 4, checkpoint.stdout)
@@ -373,12 +377,14 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("Herdr lane lane-s: CHECKPOINT pick C (still idle).", checkpoint.stdout)
         self.assertNotIn("RESULT: done", checkpoint.stdout)
         # One result event for lane-w (later watches stayed silent on it), one event per checkpoint of lane-s.
-        results = [row for row in lane_events(self.xdg, "lane-w") if row["ev"] == "result"]
-        self.assertEqual([(row["via"], row["line"]) for row in results], [("watch", "RESULT: done")])
-        self.assertEqual(json.loads((self.xdg / "lane-w.sent").read_text())["delivered"]["event"], results[0]["seq"])
-        self.assertEqual([row["texts"] for row in lane_events(self.xdg, "lane-s") if row["ev"] == "checkpoint"],
-                         [["pick A or B"], ["pick C"]])
-        self.assertEqual(json.loads((self.xdg / "lane-s.sent").read_text())["checkpoints"]["log"], 2)
+        # The usage log and the assignment records (#234 B5: were the lanes' .events and .sent).
+        sha = hashlib.sha256(file.read_bytes()).hexdigest()
+        delivered = [(row["outcome"], row.get("result_sha256")) for row in usage_rows(self.xdg, "lane-w")
+                     if row["ev"] == "deliver"]
+        self.assertEqual(delivered, [("result", sha), ("read", sha)])  # the watch's, then `lane result`'s
+        self.assertEqual(assignment(self.xdg, "lane-w")["delivered"], sha)
+        self.assertEqual([row["outcome"] for row in usage_rows(self.xdg, "lane-s") if row["ev"] == "deliver"],
+                         ["checkpoint", "checkpoint"])
 
     def test_watch_never_calls_a_lane_with_a_delivered_result_quiet(self) -> None:
         """A result delivered before the watch (by `result`, a wait or a watch) is complete, so the
@@ -387,20 +393,18 @@ class CoordinationTests(unittest.TestCase):
         file = self.base / "result-d.md"
         self.run_tool("send", "lane-d", "go", "--no-wait", "--until-file", str(file))
         file.write_text("RESULT: done\n")
-        self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: marked seen
+        self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: the record has it
         quiet = subprocess.run([sys.executable, str(TOOL), "watch", "lane-d", "--timeout-min", "0.05"],
                                env={**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}),
                                     "LANE_IDLE_GRACE_S": "0.3"},
                                capture_output=True, text=True, timeout=30)
         self.assertIn("no event from lane-d", quiet.stdout)
         self.assertNotIn("without a RESULT: line", quiet.stdout)
-        read = next(row for row in lane_events(self.xdg, "lane-d") if row["ev"] == "read")
-        self.assertEqual((read["via"], read["line"]), ("result", "RESULT: done"))
-        record = json.loads((self.xdg / "lane-d.sent").read_text())
-        self.assertEqual((record["delivered"]["via"], record["delivered"]["event"]), ("result", read["seq"]))
-        self.assertEqual(lane_events(self.xdg, "lane-d")[-1]["reason"], "timeout")
-        self.run_tool("result", "lane-d")  # read again: the first delivery stays the one recorded
-        self.assertEqual(json.loads((self.xdg / "lane-d.sent").read_text())["delivered"]["event"], read["seq"])
+        sha = hashlib.sha256(file.read_bytes()).hexdigest()
+        reads = [row for row in usage_rows(self.xdg, "lane-d") if row["ev"] == "deliver"]
+        self.assertEqual([(row["outcome"], row["result_sha256"]) for row in reads], [("read", sha)])
+        self.assertEqual(assignment(self.xdg, "lane-d")["delivered"], sha)
+        self.assertEqual(cursor(self.xdg, "lane-d", "w9:p9")["result"], sha)
 
     def test_watch_reports_a_harness_error_once_per_send_like_a_wait(self) -> None:
         """The watch judges with the wait's engine, so a lane that settled on a harness error is
@@ -414,13 +418,13 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertIn(f"Herdr lane lane-f settled on a harness error before {file} ended with a RESULT: line: "
                       "'■ stream error: unexpected status 401 Unauthorized'.", first.stdout)
-        self.assertEqual(json.loads((self.xdg / "lane-f.sent").read_text())["reported"], ["failed"])
+        self.assertEqual(cursor(self.xdg, "lane-f", "w9:p9")["reported"], ["failed"])
         again = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.02"], env=env,
                                capture_output=True, text=True, timeout=30)
         self.assertIn("no event from lane-f", again.stdout)
         # A wait on the lane knows it was reported too: a new send makes it news again.
         self.run_tool("send", "lane-f", "retry", "--no-wait")
-        self.assertNotIn("reported", json.loads((self.xdg / "lane-f.sent").read_text()))
+        self.assertNotIn("reported", cursor(self.xdg, "lane-f", "w9:p9"))
 
     def test_status_shows_the_engines_situation(self) -> None:
         self.started("lane-q")
@@ -438,15 +442,17 @@ class CoordinationTests(unittest.TestCase):
 
     def test_status_reads_the_process_listing_once_for_all_its_lanes(self) -> None:
         # Each idle lane's own job comes from one `ps -A` listing per status run, not one per lane.
+        lanes = ("lane-p", "lane-q", "lane-s")
+        for lane in lanes:
+            self.started(lane)
+            # Sent with the real ps: a send keys its record to the pane's shell start time (refused without it).
+            sent = self.run_tool("send", lane, "go", "--no-wait")
+            self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         (self.bin_dir / "ps").write_text(
             '#!/bin/sh\necho "ps $*" >> "$FAKE_LOG"\n'
             "printf '%s\\n' '  100     1  1-02:00:00 -zsh' '  200   100  1-01:59:58 claude' "
             "'  400   200    03:00:00 /bin/zsh' '  402   400    03:00:00 node'\n")
         (self.bin_dir / "ps").chmod(0o755)
-        lanes = ("lane-p", "lane-q", "lane-s")
-        for lane in lanes:
-            self.started(lane)
-            self.assertEqual(self.run_tool("send", lane, "go", "--no-wait").returncode, 0)
         self.calls.unlink()
         result = self.run_tool("status", "--json", FAKE_SHELL_PID="100")
         self.assertEqual(result.returncode, 0, result.stderr)

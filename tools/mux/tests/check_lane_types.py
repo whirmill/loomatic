@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Type-check the lane state machines, the lane backend interface and the provider interface with basedpyright.
 
-The lane engine's closed sets of states are enums (tools/mux/lib/mux_lane/kinds.py: Outcome, Submitted,
-Delivery), and the functions that branch on them are exhaustive `match` statements ending in
+The lane engine's closed sets of states are enums (tools/mux/lib/mux_lane/kinds.py: Outcome, Submitted), and the functions that branch on them are exhaustive `match` statements ending in
 `assert_never`. Both lane backends (backend_herdr.HerdrBackend, a HerdrProvider, and backend_rex.RexBackend, a
 RexProvider) implement one Protocol, mux_provider.LaneProvider (mux_lane/backend.py's LaneBackend: the Provider
 primitives and a lane's agents; their event streams the provider interface's EventStream): backend.named() stores each
@@ -44,7 +43,7 @@ LIB = ROOT / "tools/mux/lib"  # with herdr_shared, which the Herdr backend impor
 # generic tools that call it most, and the lane guard (mux_lane/guard.py, the pane-state hook's handler) (mux_heavy.py
 # and mux_notify.py, which call it too, are not typed clean yet); the in-memory FakeProvider (FAKES) is checked through
 # the probe.
-MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py", "mux_lane/ledger.py",
+MODULES = ("mux_lane/kinds.py", "mux_lane/engine.py", "mux_lane/waiting.py",
            "mux_lane/backend.py", "mux_lane/backend_herdr.py", "mux_lane/backend_rex.py", "mux_lane/api.py",
            "mux_lane/events.py", "mux_lane/following.py", "mux_provider.py", "mux_rex/provider.py",
            "mux_herdr/provider.py", "mux_job/core.py", "mux_lane/guard.py", "mux_service/core.py",
@@ -57,7 +56,7 @@ from typing import assert_never
 from mux_lane.backend import LaneBackend
 from mux_lane.backend_herdr import HerdrBackend
 from mux_lane.backend_rex import RexBackend
-from mux_lane.kinds import Delivery, Outcome, Submitted
+from mux_lane.kinds import Outcome, Submitted
 from fake_provider import FakeProvider
 from mux_herdr.provider import HerdrProvider
 from mux_provider import Provider
@@ -79,14 +78,6 @@ def submitted(value: Submitted) -> int:
             return 1
         case _:
             assert_never(value)  # probe: Submitted.UNCONFIRMED is not handled
-
-
-def delivery(state: Delivery) -> int:
-    match state:
-        case Delivery.NONE | Delivery.PREDATES_ACK | Delivery.UNACKED:
-            return 1
-        case _:
-            assert_never(state)  # probe: Delivery.ACKED is not handled
 
 
 class Partial:

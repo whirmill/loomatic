@@ -1,7 +1,7 @@
 """`lane reroute`: restart a lane that failed on its route's quota or credit limit on its role's next route (#221).
 
 Nothing does it by itself: a failed wait or watch names this one command (quota.recovery), and the coordinator runs
-it. It needs the lane's last outcome since its start to be a recorded quota or credit failure (a `failed` event with
+it. It needs the lane's last outcome to be a recorded quota or credit failure (its assignment record's `failure` with
 its `quota`, which a wait or watch writes), or an explicit --reason, and an entry after the failed one that no
 unexpired quota marker names (all checked before anything is closed). It never moves a running lane: a working one is
 refused, and the close refuses any lane it would have to stop. Then it closes the lane (a FAILED lane is settled: no
@@ -14,33 +14,45 @@ on a startup dialog or sign-in (exit 3) runs: its error names the kickoff to sen
 from __future__ import annotations
 
 import argparse
+import json
 import shlex
 
-from . import ctx, delivery, ledger
+from . import ctx, delivery
 from .assignment import kickoff
 from .config import CLOSE_WAIT_MIN
 from .errors import LaneError
 from .results import route_of
 from .state import start_record
 
-# The events that are a lane's outcome since its start, or start a new one (a send): the last one is its last outcome.
-OUTCOMES = frozenset({"send", "result", "failed", "settled", "quiet", "blocked", "gone"})
-
-
-def quota_failure(lane: str, remote: bool = False) -> dict | None:
+def quota_failure(lane: str, remote: dict | None = None) -> dict | None:
     """The lane's last outcome when it is a recorded quota or credit failure (quota.on_failure's `quota` with its
-    line); None otherwise (none, or a later send, result or other outcome). A lane here keeps it in its assignment
-    record's `failure` (a wait or watch writes it once its caller has the outcome; every send and any later outcome
-    clear it); a lane on another machine (`remote`; its record and `failure` are that machine's), or one with no
-    record, in its event log here (the ledger: until it is retired)."""
-    if not remote:
+    line); None otherwise (none, or a later send, result or other outcome). The lane's assignment record keeps it in
+    `failure` (a wait or watch writes it once its caller has the outcome; every send and any later outcome clear it),
+    on the lane's machine: here, or for a lane on another machine (`remote`, its pointer) there, read through its
+    `status --json` row. A lane with no record has none."""
+    if remote is not None:
+        failure = remote_failure(lane, remote)
+    else:
         found = delivery.view(lane, delivery.assignments.DEFAULT_CALLER)
-        if found.assigned:
-            failure = (found.record or {}).get("failure")
-            return failure if isinstance(failure, dict) and isinstance(failure.get("quota"), dict) else None
-    rows = [row for row in ledger.since_start(ledger.events(lane)) if row.get("ev") in OUTCOMES]
-    last = rows[-1] if rows else None
-    return last if last is not None and last.get("ev") == "failed" and isinstance(last.get("quota"), dict) else None
+        failure = (found.record or {}).get("failure") if found.assigned else None
+    return failure if isinstance(failure, dict) and isinstance(failure.get("quota"), dict) else None
+
+
+def remote_failure(lane: str, pointer: dict) -> object:
+    """The `failure` of a lane on another machine: its row of one `status --json --all` there (the instance the
+    pointer binds); None when that machine does not answer or lists no such lane."""
+    from .forwarding import SHORT_S, Command, call, expected, target_of
+
+    command = Command(["status", "--json", "--all"], lanes=[lane], expect={lane: expected(pointer)})
+    try:
+        answer = call(target_of(pointer), command, timeout=SHORT_S, relay=False)
+        rows = json.loads(answer.stdout or "[]")
+    except (LaneError, ValueError):
+        return None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("lane") == lane and row.get("pane_id") == pointer.get("pane_id"):
+            return row.get("failure")
+    return None
 
 
 def failed_index(record: dict) -> int:
@@ -93,7 +105,7 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if not isinstance(role, str) or not role:
         raise LaneError(f"{name} was started without --role: no route chain to walk on; close it and start the work "
                         "again yourself; nothing was done")
-    failure = quota_failure(name, remote is not None)
+    failure = quota_failure(name, remote)
     reason = " ".join((args.reason or "").split())
     if failure is None and not reason:
         raise LaneError(f"{name}: its last outcome is no recorded quota or credit failure (a wait or watch records "

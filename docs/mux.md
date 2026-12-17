@@ -270,9 +270,8 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 
 `lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
 ([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
-`LANE_WATCH_COALESCE_S` stays read until its
-mechanism retires (#234), and so do two transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
-`LANE_FLUSHER_TIMEOUT_S`.
+The watch's batch window, the delivery ledger's flush bounds and the daily auto-prune's opt-out retired with
+their mechanisms (#234), and their settings with them.
 `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
 `MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
 backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
@@ -664,7 +663,7 @@ contract suite's (`tools/mux/tests/tools/test_mux_provider_contract.py`).
 ## lane on Rex
 
 `lane` on Rex is the lane engine with Rex as its process backend, as on Herdr: the same commands,
-options, records, briefs, waits, ledger and release (one package, the lane engine `mux_lane`, with a backend
+options, records, briefs, waits, usage log and release (one package, the lane engine `mux_lane`, with a backend
 seam in `mux_lane/backend.py`: `mux_provider.LaneProvider`, which `backend_herdr.py`'s `HerdrBackend`, a Herdr provider, and
 `backend_rex.py`'s `RexBackend`, a Rex provider, implement). A Rex session is the workspace, a window the tab, a block the pane.
 What it prints names itself and its multiplexer: every hint says `lane <command>`, a lane's messages
@@ -741,7 +740,7 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   changed, or a backstop or grace falls due (a working lane reported working again costs no read), checks its lanes' records by
   their stats every 10 s and at each event, and wakes at once on another
   machine's news (a pipe its threads write to), not at the tick; polling, it opens no stream at all.
-  `--coalesce-s` batches summary checkpoints the same way on Rex and Herdr, streamed or polled.
+  Every outcome ends it at once, the same way on Rex and Herdr, streamed or polled.
 - **Across backends.** A lane is driven through the backend its record names, whichever launcher runs:
   `lane status` and `close` judge a Rex lane on Rex and a Herdr lane on Herdr, whichever backend runs them. A coordinator
   pane is judged on its own multiplexer by its ID (`block:…` is Rex): `status` marks a lane whose coordinator
@@ -847,7 +846,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   `pi --session`, `codex resume`, `agy --conversation` (never `--last`/`--continue`, which can pick
   another session in the same cwd). Every other flag (access, model, effort) comes from the start, never
   from a reported command. The start record keeps `resume`, `model` and `effort` (additive fields);
-  the log, the ledger (`"resumed": true`) and the output never show the session ID. These flags take a known
+  the log (`resumed its session`) and the output never show the session ID. These flags take a known
   ID (`pi --session` also a session file); they list nothing.
 - **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
   `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>/.meta/session` for Codex and agy
@@ -905,11 +904,9 @@ lane engine imports (`herdr_shared`, `herdr_events`) is this component's (`tools
 hand, [cleanup.md](cleanup.md)).
 
 The engine's closed sets of states are enums in `tools/mux/lib/mux_lane/kinds.py`: `Outcome` (the verdict
-`engine.judge` gives one observation of a lane), `Submitted` (what a send's submission showed) and `Delivery`
-(where a send's result stands with the coordinator: none, predating acknowledgements, unacknowledged,
-acknowledged). The string ones are `StrEnum`, so the records, events and rows that carry them stay plain
-strings. A function that branches on one is an exhaustive `match` ending in `assert_never` (`waiting.outcome`,
-`waiting.submission_confirmed`, `ledger.unacked`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
+`engine.judge` gives one observation of a lane) and `Submitted` (what a send's submission showed). The string
+ones are `StrEnum`, so the records and rows that carry them stay plain strings. A function that branches on one is an
+exhaustive `match` ending in `assert_never` (`waiting.outcome`, `waiting.submission_confirmed`), and `tools/mux/tests/check_lane_types.py` (in the gate) runs
 basedpyright (`npm:basedpyright` of `installer/mise.toml`, opt-in with the nvim component; CI installs the same pin) over the modules
 holding them, failing on any diagnostic, and proves its reach with a probe that leaves one member of each enum out;
 without basedpyright on `PATH` it prints one `SKIP` line and passes on a workstation, and fails in CI (`CI` or

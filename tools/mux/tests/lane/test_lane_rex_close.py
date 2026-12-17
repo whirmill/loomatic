@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
+from test_lane_core import usage_rows  # noqa: E402
 from test_lane_close import detached_sleep, write_job  # noqa: E402
 from test_lane_rex import HERDR_LANE, LaneRexTestCase  # noqa: E402
 
@@ -105,7 +106,7 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertIn("closed and released (--force)", forced.stdout)
         self.assertNotIn(working["pane_id"], self.rex_state()["blocks"])
         self.assertTrue((self.lanes / f".archive/lane-k-{working['generation']}").is_dir())
-        last = json.loads((self.lanes / "lane-k.events").read_text().splitlines()[-1])
+        last = usage_rows(self.lanes, "lane-k")[-1]  # the usage log (#234 B5: was the lane's .events)
         self.assertEqual((last["ev"], last.get("forced")), ("close", True))
         silent = self.start("lane-s", kind="codex", mode="silent")  # no report, no dialog: unknown
         unknown = self.lane("close", "lane-s")

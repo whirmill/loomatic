@@ -77,14 +77,13 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   once it handed the outcome over it writes the record's `delivered` and `failure` there (so `status` there reads
   them) and sends the new cursor back, which the coordinator writes here only after it delivered the outcome itself.
   `lane reroute` runs only on the coordinator's machine (there it is refused, naming that machine) and, for a lane on
-  another machine, still reads the quota failure from the event log here, not that record, until the ledger retires. A
+  another machine, reads the quota failure from that record there (one `status --json` there). A
   connection lost in between leaves the cursor here as it was: the re-armed wait gives the result again, marked as
   delivered before (a duplicate, never a loss). The shared `default` caller keeps no cursor and replays.
-- The legacy delivery records (`.sent`, `.events`, `.seen`, `.pid`, `.watch`; the only ones for a lane there with no
-  assignment record) of a forwarded command live in a scratch directory seeded with the caller's (its send marker,
-  the tail of its event log), so a forwarded wait or watch never advances that machine's own; the trailer sends back
-  the changes, which the coordinator applies only after it delivered the outcome (an outcome not delivered leaves
-  them as they were).
+- A forwarded command keeps its wait markers (`pid`, `watch` and their `.replaced`) in a scratch directory, so a
+  forwarded wait or watch never replaces that machine's own; its trailer sends back what it delivered (this caller's
+  cursors), the lanes' identities and result paths and the quota markers it set, which the coordinator writes here only
+  after it delivered the outcome itself (an outcome not delivered leaves them as they were).
   A wait or watch there runs held: its SSH session's stdin stays open, and it ends when the coordinator's side goes
   (EOF, or ssh's keepalives about a minute after a dropped network). While it runs, the lane's `.meta/remote-pid` there names it,
   so that machine's laneguard and `status` count the lane as armed. A watch over lanes on several machines runs one
@@ -105,8 +104,8 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   bounded (`LANE_FORWARD_TIMEOUT_S`, default 300 s; a wait or watch at its own timeout plus 120 s). An unreachable
   machine during a wait ends that wait with the error and the re-arm command; the lane itself is not touched.
 - Questions and blockers reach the coordinator like local ones: a dialog wakes the wait as `blocked`, a `RESULT:
-  BLOCKED` question ends it, and the laneguard plugin on the lane's machine notifies a blocked lane nobody waits on (a
-  fresh result is not its to announce: the delivery record is the coordinator's). Herdr forwards a saved machine's notifications, agent states and workspaces to the coordinator's TUI
+  BLOCKED` question ends it, and the laneguard plugin on the lane's machine notifies a blocked lane nobody waits on and
+  a fresh result nobody was given (the lane's assignment record is there), naming the coordinator's machine. Herdr forwards a saved machine's notifications, agent states and workspaces to the coordinator's TUI
   even in the background, so the user never has to watch a remote pane.
 - Every saved machine needs zsh; nothing falls back to another shell. Where SSH works but zsh is missing (umbrelOS drops
   it on every OS update), the login shell's exit 127 triggers one plain `sh -c 'command -v zsh'` probe, and the call

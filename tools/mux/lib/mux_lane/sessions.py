@@ -3,7 +3,7 @@ arguments.
 
 The core of `lane start --resume`. A lane's other flags (model, effort, access) come from its
 start record (starting.agent_args), so a resume never widens what the lane may do. The session ID is no secret,
-but it is kept out of logs, the ledger and printed plans: only the start record holds it.
+but it is kept out of logs, the usage log and printed plans: only the start record holds it.
 """
 from __future__ import annotations
 

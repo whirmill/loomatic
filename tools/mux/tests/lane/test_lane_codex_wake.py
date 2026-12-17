@@ -208,13 +208,13 @@ def test_a_watch_over_machines_whose_codex_wake_falls_back_announces_its_local_r
     engine.fake.table[pane].agent = "idle"
     path.write_text(RESULT)
 
-    def fan_out(lanes: list[str], minutes: float, rearm: str) -> tuple[str, int, list]:
+    def fan_out(lanes: list[str], minutes: float) -> tuple[str, int, list]:
         """The local group's child: it judged lane-m's result and printed it to this process (delivery.exported)."""
         found = delivery.view("lane-m", engine.fake.own)
         row = delivery.exported(delivery.Staged(found, "result", {"sha256": digest(path), "line": "RESULT: done",
                                                                   "state": "idle", "file": str(path)}))
         answer = forwarding.Answer(0, f"Lane lane-m: {path} ends with 'RESULT: done'.\n", {"deliveries": [row]})
-        return answer.stdout, 0, [forwarding.Pending(answer, {}, ["lane-m"], local=True, who=engine.fake.own)]
+        return answer.stdout, 0, [forwarding.Pending(answer, ["lane-m"], local=True, who=engine.fake.own)]
     monkeypatch.setattr(watching, "any_forwarded", lambda lanes: True)
     monkeypatch.setattr(watching, "fan_out_watch", fan_out)
     code, out, err = engine.run("watch", "lane-m", "far-b", "--thread", "t-4", "--timeout-min", "0.05")

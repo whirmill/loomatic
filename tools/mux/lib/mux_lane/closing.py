@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from mux_job import core as job_core
 
-from . import ctx, ledger, pruning
+from . import ctx, pruning, usage
 from .backend import current_name
 from .api import close_pane_id, lane_agent, wait_state
 from .api import panes as pane_rows
@@ -17,7 +17,7 @@ from .config import KNOWN_SETTLED, SETTLED_UNTIL
 from .errors import LaneError
 from .scope import children
 from .state import (
-    identity_fields, lane_claim, lane_dir, log, records_locked, same_identity, use_record, start_record, state_path,
+    lane_claim, lane_dir, log, records_locked, same_identity, use_record, start_record, state_path,
 )
 
 
@@ -186,7 +186,6 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
                  failure: str = "", note: str = "", forced: bool = False) -> tuple[bool, str]:
     """Release the lane under the records lock: its directory (its start record in its .meta) goes to the archive
     (pruning.archive), so a later start of the name gets a fresh one; then close's bounded prune of old archives."""
-    machine = None
     where = ""
     with records_locked():
         if changed := record_changed(name, snapshot):
@@ -196,7 +195,6 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
         elif absent:
             log(state_path(name, ".log"), f"removed only its matching start record; {failure}")
         if closed or absent:
-            ledger.acknowledge(name, via="close")  # accepted and closed: its result is handled
             try:
                 pruning.archive(name, snapshot.get("generation"))
             except OSError as error:
@@ -206,10 +204,9 @@ def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released
                 state_path(name, ".lane").unlink()
             except FileNotFoundError:
                 pass
-        # Append while fenced against a later start. In an auto-close, result delivery is still staged.
-        ledger.append(name, "close", pane=pane, recorded_pane=snapshot["pane_id"], machine=machine,
-                      released=released, failure=failure or None, by=ledger.coordinator_pane(),
-                      forced=True if forced else None, **identity_fields(snapshot))
+        # Written while fenced against a later start (its `start` row comes after it).
+        usage.record("close", target=name, kind=snapshot.get("kind"), backend=snapshot.get("backend") or "herdr",
+                     outcome="released" if released else "not released", forced=True if forced else None)
     if released:
         note += pruning.after_close()  # at most PRUNE_AT_CLOSE old archives, within PRUNE_BOUND_S
     if failure:

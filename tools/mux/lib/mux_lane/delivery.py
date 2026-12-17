@@ -15,8 +15,9 @@ outcome clears it), then the caller's cursor, then a usage-log row. A Codex wake
 showed a notification instead (processes.wake) writes only a result's `announced` digest: the caller was told nothing,
 so its next wait returns the result.
 
-A target with no record (the provider could not tell its pane instance; a send from before records) keeps the send
-marker (`.sent`; for a command another machine forwarded here, forwarded.py's scratch copy of the caller's).
+A target with no record (no `lane send` reached it since records, or its pane is gone) is judged as one never sent
+to: no send time, no result path, nothing delivered. A local send whose pane instance the provider cannot tell is
+refused (sending.py), so no send goes without its record.
 
 Forwarding (interface 2, stage 13 B7): the record lives on the target's machine and only there; the cursor lives on
 the caller's machine and only there. A wait or watch another machine forwarded here judges by this machine's record and
@@ -40,14 +41,18 @@ import mux_shared
 
 from . import assignments, ctx, usage
 from .assignment import send_target
+from .backend import record_backend, using
 from .assignments import Instance
 from .config import LANE_NAME
 from .errors import LaneError, StateLockBusy
-from .state import lock_timeout, records_locked, sent_marker, start_record, state_path
+from .state import lock_timeout, records_locked, start_record, state_path
 
 # The outcomes that are a lane's last outcome for `lane reroute` (rerouting.quota_failure): a failed one is kept in the
 # record's `failure`, any other clears it. A checkpoint or a job notice is news on the way, no outcome of the send.
 FINAL_KINDS = frozenset({"result", "failed", "settled", "quiet", "blocked", "gone"})
+# What gives the caller the current result: a wait's or watch's result, and `lane result` reading a complete one
+# (`read`: no outcome of the send, so it leaves `failure` as it is).
+DELIVERS = frozenset({"result", "read"})
 
 
 @dataclass
@@ -65,7 +70,7 @@ class View:
 
     @property
     def assigned(self) -> bool:
-        """Whether the engine judges by the record (else by the legacy send marker: no record)."""
+        """Whether the target has a record to judge by (else it is judged as never sent to)."""
         return self.record is not None
 
     @property
@@ -93,13 +98,16 @@ class View:
     def marker(self) -> dict:
         """What the engine (engine.Tracker, waiting) judges by, in the send marker's shape: the send's time, its
         checkpoint baseline (the cursor's, when current), the once-per-send outcomes reported and the result last
-        delivered to this caller. The legacy `.sent` marker for a target not judged by its record."""
+        delivered to this caller. A target with no record: no send ({"time": 0.0})."""
         if not self.assigned or self.record is None:
-            return sent_marker(self.target)
+            return {"time": 0.0}
         record, cursor = self.record, self.cursor
         current = self.current_cursor()
         marker: dict[str, Any] = {"time": self.sent(), "send": record.get("send_id"),
                                   "submitted": record.get("submitted"), "assigned": True}
+        prior = record.get("prior_result")
+        if isinstance(prior, dict) and isinstance(prior.get("file"), str) and isinstance(prior.get("sha256"), str):
+            marker.update(file=prior["file"], sha256=prior["sha256"])  # its content then is no result of this send
         spec = cursor.get("checkpoints") if current else None
         spec = spec if isinstance(spec, dict) else record.get("checkpoints")
         if isinstance(spec, dict):
@@ -160,15 +168,16 @@ def caller(as_name: str | None = None) -> str:
 def view(target: str, who: str, start: Mapping[str, Any] | None = None, *, ask: bool = True) -> View:
     """`target`'s assignment as `who` sees it now. A lane's record is found from its start record (`start`, read when
     not given) with no multiplexer call when the start recorded the pane's identity; a bare pane's asks the provider
-    (assignment.send_target; `ask` False: never, the legacy view instead, as `status` reads every lane). No record
-    (no pane instance, the provider cannot tell): the legacy view. A command forwarded here judges by this machine's
+    (assignment.send_target; `ask` False: never, no record instead, as `status` reads every lane). No record (no pane
+    instance, the provider cannot tell: its `error`): a target never sent to. A command forwarded here judges by this machine's
     record too, with the caller's cursor from its envelope (reread)."""
     if start is None and LANE_NAME.fullmatch(target):
         start = start_record(target)
     if not ask and not (start and start.get("server") and start.get("instance")):
         return View(target, who)
     try:
-        found = send_target(target, start or None)
+        with using(record_backend(start or None)):  # a lane's own multiplexer (its start record's), else the launcher's
+            found = send_target(target, start or None)
     except (LaneError, OSError, ValueError) as error:
         return View(target, who, error=str(error))
     if found is None:
@@ -189,9 +198,8 @@ def reread(found: View) -> View:
 
 
 def sent_time(target: str, start: Mapping[str, Any] | None = None) -> float:
-    """When the target was last sent to: its record's `sent`, else the legacy send marker's time (no provider call)."""
-    found = view(target, assignments.DEFAULT_CALLER, start, ask=False)
-    return found.sent() if found.assigned else float(sent_marker(target).get("time") or 0)
+    """When the target was last sent to: its record's `sent`, 0 without one (no provider call)."""
+    return view(target, assignments.DEFAULT_CALLER, start, ask=False).sent()
 
 
 def record_file(target: str) -> Path | None:
@@ -249,6 +257,19 @@ def commit(delivered: bool, *, announced: bool = False) -> None:
             write(item)
 
 
+def read(found: View, sha: str, line: str, file: Path) -> bool:
+    """`lane result` printed this complete result: the record's `delivered` and the caller's cursor (laneguard and
+    status count it read; this caller's next wait does not give it again), with its usage-log row. Best effort: a busy
+    lock or an unwritable file only means it stays unread. Whether the record took it."""
+    if not found.assigned:
+        return False
+    with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError):
+        if write_record(Staged(found, "read", {"sha256": sha, "line": line, "file": str(file), "via": "result"})):
+            advance(found, **cursor_fields("read", {"sha256": sha, "line": line}))
+            return True
+    return False
+
+
 # What write() reads of a staged outcome's fields; a child sends only these to its parent.
 WRITTEN = ("sha256", "line", "state", "checkpoints", "reported", "quota", "via", "file", "kinds")
 
@@ -300,8 +321,10 @@ def cursor_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
     counts it consumed and the once-per-send outcomes reported."""
     cursor: dict[str, Any] = {"kind": kind}
     sha = fields.get("sha256")
-    if kind == "result" and sha:
-        cursor.update(result=sha, line=fields.get("line"), state=fields.get("state"))
+    if kind in DELIVERS and sha:
+        cursor.update(result=sha, line=fields.get("line"))
+        if kind == "result":  # the lane's state then (a `read` leaves the one its result was told in)
+            cursor["state"] = fields.get("state")
     if isinstance(fields.get("checkpoints"), dict):
         cursor["checkpoints"] = fields["checkpoints"]
     if fields.get("reported") is not None:
@@ -317,7 +340,7 @@ def write_record(item: Staged) -> bool:
         return False
     change: dict[str, Any] = {}
     sha = fields.get("sha256")
-    if kind == "result" and sha:
+    if kind in DELIVERS and sha:
         change["delivered"] = sha
     if kind == "failed":
         change["failure"] = {"line": fields.get("line"), "quota": fields.get("quota"), "via": fields.get("via"),
@@ -327,7 +350,7 @@ def write_record(item: Staged) -> bool:
     if change:
         assignments.deliver(found.directory, found.where, found.send_id, change, sent=found.record_sent())
     latency = None
-    if kind == "result" and isinstance(fields.get("file"), str):
+    if kind in DELIVERS and isinstance(fields.get("file"), str):
         with contextlib.suppress(OSError):
             latency = round(max(0.0, time.time() - os.stat(fields["file"]).st_mtime), 3)
     kinds = fields.get("kinds") if isinstance(fields.get("kinds"), list) else []
@@ -335,7 +358,7 @@ def write_record(item: Staged) -> bool:
     usage.record("deliver", target=found.target, send_id=found.send_id, caller=found.who, outcome=kind,
                  backend=found.where.provider if found.where else None, kind=harness,
                  checkpoint_kind=str(kinds[0]) if kind == "checkpoint" and kinds else None,
-                 result_sha256=sha if kind == "result" else None, latency_s=latency)
+                 result_sha256=sha if kind in DELIVERS else None, latency_s=latency)
     return True
 
 
@@ -418,6 +441,15 @@ def keep_cursors(rows: object, who: str, lanes: list[str]) -> int:
                 assignments.write_cursor(directory, who, send_id, **{**merged(kept, cursor), "sent": sent})
                 written += 1
     return written
+
+
+def drop_stale_cursors(lane: str) -> None:
+    """Every caller's cursor of a lane on another machine, kept here: a send there, whoever sent it, made them stale (a
+    cursor is current only for the record's last send), so laneguard here never counts an earlier send's result as
+    this one's. The pointer beside them stays; under the records lock, as keep_cursors writes them."""
+    with contextlib.suppress(StateLockBusy, LaneError, OSError):
+        with records_locked(timeout=lock_timeout()):
+            assignments.drop_cursors(assignments.lane_meta(lane))
 
 
 def drop_kept_cursors(lane: str) -> None:
