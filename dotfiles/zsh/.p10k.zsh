@@ -138,7 +138,7 @@
   typeset -g POWERLEVEL9K_DIR_ANCHOR_BOLD=true
   local anchor_files=(
     .bzr .citc .git .hg .node-version .python-version .go-version .ruby-version .lua-version .java-version .perl-version .php-version
-    .tool-versions .mise.toml .shorten_folder_marker .svn .terraform
+    .tool-versions mise.toml .mise.toml .shorten_folder_marker .svn .terraform
     CVS Cargo.toml composer.json go.mod package.json stack.yaml
   )
   typeset -g POWERLEVEL9K_SHORTEN_FOLDER_MARKER="(${(j:|:)anchor_files})"

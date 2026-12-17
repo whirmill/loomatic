@@ -1466,6 +1466,9 @@ One manager per language runtime on every machine (owner decision, #255); Loomat
 - **The global config comes from your overlay.** `~/.config/mise/config.toml` (default versions under `[tools]`,
   `[settings]`) is an [overlay](#overlay-your-machine-local-files-from-a-repository-of-your-own) target, never a
   file of this repository; `~/.config/mise/config.local.toml` stays machine-local.
+  Keep secrets out of it (no `[env]` tokens: the file is 0644 and the overlay checks only its syntax and a private-key
+  marker) and add no broad `trusted_config_paths` (a prefix over your source roots would run a cloned repository's own
+  `mise.toml` env, hooks and tasks on `cd`, the same hazard as a broad direnv whitelist).
 - The shell activates mise in every zsh but a plain `zsh -c` ([mise activation](#shell-editor-and-terminal-notes));
   SDKMAN, tfswitch, nvm, rvm, rbenv, pyenv, jenv, goenv, nodenv and asdf are not used: the managed `.zshrc` loads none
   of them and the prompt has no segment for them. What they left is in [cleanup.md](cleanup.md).
