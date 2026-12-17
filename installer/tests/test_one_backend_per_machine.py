@@ -227,6 +227,25 @@ class InteractiveChoiceTests(Home):
         self.assertEqual(offers, [{"offer": False}])
         self.assertEqual(self.backends(synced), ["herdr"])
 
+    def test_the_choice_selects_its_component_and_takes_back_the_one_it_selected(self) -> None:
+        items = [{"name": name, "section": "component", "group": "shell"} for name in ("herdr", "mux", "rex")]
+        tui = BootstrapTUI(items=items, component_defaults=["mux"], context={"os": "linux", "package_manager": "apt"},
+                           offer_mux_backend=True)
+        seen = []
+        for _ in range(3):
+            tui.cycle_mux_backend()
+            seen.append((tui.mux_backend, sorted(tui.selected)))
+        # The third cycle returns to not set and takes back the herdr the second one selected.
+        self.assertEqual(seen, [("rex", ["mux", "rex"]), ("herdr", ["herdr", "mux"]), (None, ["mux"])])
+        # A backend selected by hand stays through every cycle, back to not set included.
+        tui.selected.add("herdr")
+        seen = []
+        for _ in range(3):
+            tui.cycle_mux_backend()
+            seen.append((tui.mux_backend, sorted(tui.selected)))
+        self.assertEqual(seen, [("rex", ["herdr", "mux", "rex"]), ("herdr", ["herdr", "mux"]),
+                                (None, ["herdr", "mux"])])
+
     def press(self, keys: str, *, index: int = 0) -> BootstrapTUI:
         """The selector after keys (then Enter), through its real key loop on a fake screen (no terminal)."""
         items = [{"name": name, "display_name": name, "section": "component", "group": "shell", "description": "",
