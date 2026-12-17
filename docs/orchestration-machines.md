@@ -71,13 +71,15 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   there ("not the lane your pointer binds") and `close` then drops the pointer here. `status` lists the pointers, one
   forwarded `status` per machine.
 - The assignment record stays on the lane's machine, the caller's cursor on the caller's (interface 2, stage 13 B7):
-  a forwarded wait or watch names its caller there (`--as`: its terminal here, else its own `--as`) and carries that
-  caller's cursor of the lane, kept here beside the pointer (`<lane>/.meta/cursor-<caller>`, removed with the
-  pointer). There it judges by the lane's record and that cursor; once it handed the outcome over it writes the
-  record's `delivered` and `failure` there (so `status` and `lane reroute` there read it) and sends the new cursor
-  back, which the coordinator writes here only after it delivered the outcome itself. A connection lost in between
-  leaves the cursor here as it was: the re-armed wait gives the result again, marked as delivered before (a duplicate,
-  never a loss). The shared `default` caller keeps no cursor and replays.
+  a forwarded wait or watch names its caller there (`--as`: its terminal here, else its own `--as`; never a pane
+  variable of that machine) and carries that caller's cursor of the lane, kept here beside the pointer
+  (`<lane>/.meta/cursor-<caller>`, removed with the pointer). There it judges by the lane's record and that cursor; once it handed the outcome over it writes the
+  record's `delivered` and `failure` there (so `status` there reads them) and sends the new cursor back, which the
+  coordinator writes here only after it delivered the outcome itself. `lane reroute` runs only on the coordinator's
+  machine (there it is refused, naming that machine) and, for a lane on another machine, still reads the quota
+  failure from the event log here, not that record, until the ledger retires. A connection lost in between leaves
+  the cursor here as it was: the re-armed wait gives the result again, marked as delivered before (a duplicate, never
+  a loss). The shared `default` caller keeps no cursor and replays.
 - The legacy delivery records (`.sent`, `.events`, `.seen`, `.pid`, `.watch`; the only ones for a lane there with no
   assignment record) of a forwarded command live in a scratch directory seeded with the caller's (its send marker,
   the tail of its event log), so a forwarded wait or watch never advances that machine's own; the trailer sends back
