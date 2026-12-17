@@ -59,7 +59,7 @@ class QuotaDetectorTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def record(self, lane: str, **fields: object) -> None:
-        path = Path(self.tmp.name) / "lane" / f"{lane}.lane"
+        path = Path(self.tmp.name) / "lane" / f"{lane}/.meta/lane.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"pane_id": "w1:p2", "cwd": "/w/tree", **fields}))
 
@@ -304,7 +304,7 @@ class QuotaCommandTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", refused.stdout)
         self.assertNotIn("agy models", self.calls.read_text() if self.calls.exists() else "")
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/rev-q.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-q/.meta/lane.json").exists())
         # --route 2 starts it anyway, and says so.
         forced = self.run_tool(*start, "--route", "2", **self.table)
         self.assertEqual(forced.returncode, 0, forced.stderr)

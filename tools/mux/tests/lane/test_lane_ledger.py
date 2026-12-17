@@ -36,7 +36,8 @@ class RecordWriteTests(unittest.TestCase):
         self.state = lane_module("state")
 
     def test_a_reader_never_sees_a_partial_record(self) -> None:
-        record = self.dir / "lane-r.lane"
+        record = self.dir / "lane-r/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         big = {"pane_id": "w1:p1", "allow": ["merge"], "pad": "x" * 400_000}
         self.state.write_json(record, {**big, "n": 0})
         writer = subprocess.Popen([sys.executable, "-c", (
@@ -52,26 +53,28 @@ class RecordWriteTests(unittest.TestCase):
             reads += 1
         self.assertEqual(writer.wait(timeout=60), 0)
         self.assertEqual(json.loads(record.read_text())["n"], 299)
-        self.assertEqual(sorted(path.name for path in self.dir.iterdir()), ["lane-r.lane"])  # no temporary left
+        self.assertEqual(sorted(path.name for path in record.parent.iterdir()), ["lane.json"])  # no temporary left
 
     def test_a_failed_write_keeps_the_old_record_and_no_temporary(self) -> None:
-        record = self.dir / "lane-f.lane"
+        record = self.dir / "lane-f/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         self.state.write_json(record, {"pane_id": "w1:p1", "allow": []})
         self.assertEqual(record.stat().st_mode & 0o777, 0o644)
         with unittest.mock.patch.object(self.state.os, "fsync", side_effect=OSError("disk full")), \
                 self.assertRaises(OSError):
             self.state.write_json(record, {"pane_id": "w1:p1", "allow": ["merge"]})
         self.assertEqual(json.loads(record.read_text()), {"pane_id": "w1:p1", "allow": []})
-        self.assertEqual([path.name for path in self.dir.iterdir()], ["lane-f.lane"])
+        self.assertEqual([path.name for path in record.parent.iterdir()], ["lane.json"])
         # update_record: a failed replace raises and keeps the old record, with no temporary left.
         with unittest.mock.patch.object(self.state.os, "replace", side_effect=OSError("read-only")), \
                 self.assertRaises(OSError):
             self.state.update_record(record, lambda data: data.update(allow=["merge"]))
         self.assertEqual(json.loads(record.read_text())["allow"], [])
-        self.assertEqual([path.name for path in self.dir.iterdir()], ["lane-f.lane"])
+        self.assertEqual([path.name for path in record.parent.iterdir()], ["lane.json"])
 
     def test_update_record_skips_a_record_being_created_or_gone(self) -> None:
-        record = self.dir / "lane-e.lane"
+        record = self.dir / "lane-e/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         record.touch()  # start's O_EXCL placeholder: being created
         self.assertIsNone(self.state.update_record(record, lambda data: data.update(brief="b")))
         self.assertEqual(record.read_text(), "")
@@ -378,7 +381,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         self.assertEqual(set(rows[1]), {"at", "pid", "who", "where", "thread", "wait_s", "hold_s"})
 
     def test_send_with_lock_held_errors_cleanly_and_submits_nothing(self) -> None:
-        (self.dir / "lane-s.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude"}))
+        (self.dir / "lane-s/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "lane-s/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude"}))
         holder = self.start_lock_holder(30.0)
         try:
             for extra in (("--foreground",), ("--no-wait",)):
@@ -402,7 +406,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         # 1) `wait` with a held lock started before the result (bounded flush timeout -> exits promptly)
         result_w = self.base / "wait-result.md"
         sent_time = time.time() - 5.0
-        (self.dir / "lane-w.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
+        (self.dir / "lane-w/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "lane-w/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
                                                           "result_file": str(result_w)}))
         (self.dir / "lane-w.sent").write_text(json.dumps({"time": sent_time, "send": 1, "file": str(result_w)}))
         holder = self.start_lock_holder(30.0)
@@ -436,13 +441,14 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
 
         # 2) `send` where the 30 s lock holder starts AFTER send acquires lock, BEFORE result is written
         result_s = self.base / "send-result.md"
-        (self.dir / "lane-s.lane").write_text(json.dumps({"pane_id": "w1:p3", "kind": "claude",
+        (self.dir / "lane-s/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "lane-s/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p3", "kind": "claude",
                                                           "result_file": str(result_s)}))
         proc_s = subprocess.Popen([sys.executable, str(TOOL), "send", "lane-s", "go", "--foreground",
                                    "--until-file", str(result_s)],
                                   env={**self.env, "LANE_FLUSH_TIMEOUT_S": "0.5"},
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.assertTrue(self.wait_until(lambda: (self.dir / "lane-s.pid").exists()), "send did not arm wait")
+        self.assertTrue(self.wait_until(lambda: (self.dir / "lane-s/.meta/pid").exists()), "send did not arm wait")
         holder_s = self.start_lock_holder(30.0)
         started_s = time.monotonic()
         result_s.write_text("RESULT: done\n")
@@ -465,7 +471,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         # 3) `watch` on 2 lanes with a 30 s lock holder started before the results
         for name in ("lane-a", "lane-b"):
             rpath = self.base / f"{name}.md"
-            (self.dir / f"{name}.lane").write_text(json.dumps({"pane_id": f"w1:p{name[-1]}", "kind": "claude",
+            (self.dir / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{name}/.meta/lane.json").write_text(json.dumps({"pane_id": f"w1:p{name[-1]}", "kind": "claude",
                                                                "result_file": str(rpath)}))
             (self.dir / f"{name}.sent").write_text(json.dumps({"time": sent_time, "send": 1, "file": str(rpath)}))
             rpath.write_text("RESULT: done\n")
@@ -499,7 +506,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         lanes = ("lane-1", "lane-2", "lane-3")
         for idx, name in enumerate(lanes, 2):
             rpath = self.base / f"{name}.md"
-            (self.dir / f"{name}.lane").write_text(json.dumps({"pane_id": f"w1:p{idx}", "kind": "claude",
+            (self.dir / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{name}/.meta/lane.json").write_text(json.dumps({"pane_id": f"w1:p{idx}", "kind": "claude",
                                                                "result_file": str(rpath)}))
             (self.dir / f"{name}.sent").write_text(json.dumps({
                 "time": sent_time, "send": 1, "file": str(rpath),
@@ -559,7 +567,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
             with self.subTest(target=target):
                 lane = f"lane-{target}"
                 rpath = self.base / f"{lane}.md"
-                (self.dir / f"{lane}.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
+                (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+                (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
                                                                    "result_file": str(rpath)}))
                 (self.dir / f"{lane}.sent").write_text(json.dumps({
                     "time": sent_time, "send": 1, "file": str(rpath),
@@ -618,7 +627,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
     def test_flusher_with_closed_stdout_and_killpg_survival(self) -> None:
         rpath = self.base / "killpg-result.md"
         sent_time = time.time() - 5.0
-        (self.dir / "lane-k.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
+        (self.dir / "lane-k/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "lane-k/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
                                                           "result_file": str(rpath)}))
         (self.dir / "lane-k.sent").write_text(json.dumps({"time": sent_time, "send": 1, "file": str(rpath)}))
         rpath.write_text("RESULT: done\n")
@@ -765,7 +775,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
         self.assertNotIn("delivered", self.sent("lane-q"))
         calls = self.calls.read_text().splitlines()
         self.assertTrue(any(line.startswith("herdr notification show ") for line in calls), calls)
-        self.assertIn("codex queue timed out", (self.dir / "lane-q.log").read_text())
+        self.assertIn("codex queue timed out", (self.dir / "lane-q/.meta/log").read_text())
 
 
 NO_AUTO_PRUNE = no_auto_prune()

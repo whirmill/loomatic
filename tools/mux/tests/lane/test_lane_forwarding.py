@@ -219,12 +219,12 @@ class ForwardTestCase(unittest.TestCase):
         return [line.rstrip("\x1f").split("\x1f") for line in path.read_text().splitlines()] if path.exists() else []
 
     def pointer(self, lane: str = "fix-x") -> dict:
-        path = self.lanes / f"{lane}.forward"
+        path = self.lanes / f"{lane}/.meta/forward.json"
         self.assertTrue(path.is_file(), f"no pointer here for {lane}")
         return json.loads(path.read_text())
 
     def peer_record(self, lane: str = "fix-x") -> dict:
-        path = self.peer / f"{lane}.lane"
+        path = self.peer / f"{lane}/.meta/lane.json"
         self.assertTrue(path.is_file(), f"no start record of {lane} on box2")
         return json.loads(path.read_text())
 
@@ -250,7 +250,7 @@ class ForwardedStartTests(ForwardTestCase):
         self.assertEqual(record["cwd"], str(self.worktree))
         # It opened in box2's workspace labeled like the coordinator's (example-repo: w1), created without focus.
         self.assertEqual(record["workspace_id"], "w1")
-        self.assertFalse((self.lanes / "fix-x.lane").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/lane.json").exists())
         pointer = self.pointer()
         self.assertEqual((pointer["machine"], pointer["target"], pointer["pane_id"], pointer["generation"]),
                          ("box2", "me@box", record["pane_id"], record["generation"]))
@@ -315,7 +315,7 @@ class ForwardedStartTests(ForwardTestCase):
         self.assertEqual(down.returncode, 1)
         self.assertIn("box2 (me@box) is not reachable over SSH", down.stderr)
         self.assertNotIn("PATH", down.stderr)
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
         self.assertEqual(self.peer_calls(), [])
 
     def test_a_hung_target_is_a_bounded_failure(self) -> None:
@@ -328,7 +328,7 @@ class ForwardedStartTests(ForwardTestCase):
         self.assertLess(time.monotonic() - began, 20)
         self.assertEqual(hung.returncode, 1)
         self.assertIn("did not finish within 1 s", hung.stderr)
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
 
     def test_another_interface_there_refuses_before_anything_and_names_the_machine_to_sync(self) -> None:
         for theirs, machine in (("99", "this machine"), ("0", "box2")):
@@ -366,15 +366,15 @@ class ForwardedStartTests(ForwardTestCase):
                           f"{machine}", shown)
             self.assertNotIn("RESULT: done", out.stdout)
         self.assertEqual((self.lanes / "fix-x.sent").read_text(), before)
-        self.assertFalse((self.lanes / "fix-x").exists())  # no cursor kept here
-        self.assertFalse((self.peer / "fix-x.remote-pid").exists())
+        self.assertEqual(list((self.lanes / "fix-x/.meta").glob("cursor-*")), [])  # no cursor kept here
+        self.assertFalse((self.peer / "fix-x/.meta/remote-pid").exists())
 
     def test_a_refused_start_there_leaves_no_pointer_here(self) -> None:
         refused = self.run_tool("start", "fix-x", "--kind", "claude", "--cwd", str(self.base / "absent"), "--machine",
                                 "box2")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("is not a directory on this machine", refused.stderr)
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
 
     def test_a_start_is_admitted_there_against_that_machines_lanes_never_its_callers_coordinator(self) -> None:
@@ -391,13 +391,13 @@ class ForwardedStartTests(ForwardTestCase):
                                 "--share-cwd", FAKE_PEER_BUDGET="1", **there)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", refused.stdout + refused.stderr)
-        self.assertFalse((self.lanes / "fix-b.forward").exists())
-        self.assertFalse((self.peer / "fix-b.lane").exists())
+        self.assertFalse((self.lanes / "fix-b/.meta/forward.json").exists())
+        self.assertFalse((self.peer / "fix-b/.meta/lane.json").exists())
         admitted = self.run_tool("start", "fix-b", "--kind", "claude", "--cwd", str(self.worktree), "--machine",
                                  "box2", "--share-cwd", FAKE_PEER_BUDGET="2", **there)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
         self.assertIn("lanes on this machine: 1 (starts in flight included) of its cap 2", admitted.stdout)
-        self.assertTrue((self.lanes / "fix-b.forward").exists())
+        self.assertTrue((self.lanes / "fix-b/.meta/forward.json").exists())
 
     def test_a_forwarded_and_a_local_start_racing_for_one_slot_there_get_one(self) -> None:
         # #234: a start forwarded to box2 is counted and admitted there, against box2's own starts in flight. box2 has
@@ -426,9 +426,9 @@ class ForwardedStartTests(ForwardTestCase):
         self.assertEqual(len(started), 1, shown)
         loser = next(key for key in answers if key not in started)
         self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", shown[loser][1])
-        recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}.lane").exists()]
+        recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}/.meta/lane.json").exists()]
         self.assertEqual(recorded, ["fix-f" if started == ["forwarded"] else "fix-l"], shown)
-        self.assertEqual((self.lanes / "fix-f.forward").exists(), started == ["forwarded"], shown)
+        self.assertEqual((self.lanes / "fix-f/.meta/forward.json").exists(), started == ["forwarded"], shown)
         self.assertEqual(sorted((self.peer / ".admission").glob("*.json")), [], "a start left its in-flight entry")
 
 
@@ -465,8 +465,8 @@ class ForwardedWriterTests(ForwardTestCase):
         self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
         self.assertIn(f"mux-job build (herdr, running in {self.tree / 'src'}; stop: MUX_BACKEND=herdr mux-job stop "
                       f"build) already works in {self.tree}: one writer per worktree", refused.stdout + refused.stderr)
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
-        self.assertFalse((self.peer / "fix-x.lane").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
+        self.assertFalse((self.peer / "fix-x/.meta/lane.json").exists())
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
 
     def test_a_local_and_a_forwarded_writer_racing_for_one_worktree_there_get_one_start(self) -> None:
@@ -488,9 +488,9 @@ class ForwardedWriterTests(ForwardTestCase):
         self.assertIn(f"already works in {self.tree}: one writer per worktree", shown[loser])
         # The winner's claim while it is held, or its record once released.
         self.assertRegex(shown[loser], r"(another lane start in flight|lane fix-[fl]) already works in ")
-        recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}.lane").exists()]
+        recorded = [lane for lane in ("fix-f", "fix-l") if (self.peer / f"{lane}/.meta/lane.json").exists()]
         self.assertEqual(len(recorded), 1, recorded)
-        self.assertEqual(json.loads((self.peer / f"{recorded[0]}.lane").read_text())["cwd"], str(self.tree))
+        self.assertEqual(json.loads((self.peer / f"{recorded[0]}/.meta/lane.json").read_text())["cwd"], str(self.tree))
 
 
 class RemotePauseTests(ForwardTestCase):
@@ -511,8 +511,8 @@ class RemotePauseTests(ForwardTestCase):
         refused = self.run_tool("start", lane, "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertNotIn("Traceback", refused.stderr)
-        self.assertFalse((self.lanes / f"{lane}.forward").exists())
-        self.assertFalse((self.peer / f"{lane}.lane").exists())
+        self.assertFalse((self.lanes / f"{lane}/.meta/forward.json").exists())
+        self.assertFalse((self.peer / f"{lane}/.meta/lane.json").exists())
         return refused
 
     def test_a_pause_here_refuses_a_start_there_before_any_ssh_until_resumed(self) -> None:
@@ -534,7 +534,7 @@ class RemotePauseTests(ForwardTestCase):
         self.assertIn("resumed: remote starts paused", resumed.stdout)
         self.assertFalse((self.lanes / ".remote-pause/pause.json").exists())
         self.start()
-        self.assertTrue((self.lanes / "fix-x.forward").exists())
+        self.assertTrue((self.lanes / "fix-x/.meta/forward.json").exists())
 
     def test_a_pause_on_the_target_refuses_a_forwarded_start_there_before_anything_is_made(self) -> None:
         self.pause("syncing box2", peer=True)
@@ -578,11 +578,11 @@ class RemotePauseTests(ForwardTestCase):
             self.assertEqual(done.returncode, 0, (args, done.stdout + done.stderr))
         local = self.run_tool("start", "local-x", "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd")
         self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
-        self.assertTrue((self.lanes / "local-x.lane").exists())
+        self.assertTrue((self.lanes / "local-x/.meta/lane.json").exists())
         closed = self.run_tool("close", "fix-x", "local-x", "--force")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
-        self.assertFalse((self.lanes / "local-x.lane").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
+        self.assertFalse((self.lanes / "local-x/.meta/lane.json").exists())
         self.assertTrue((self.lanes / ".remote-pause/pause.json").exists())  # still paused
 
     def test_status_shows_the_pause_while_it_holds(self) -> None:
@@ -875,8 +875,8 @@ class RemotePauseTests(ForwardTestCase):
                 self.assertNotIn("FALLBACK", refused.stdout + refused.stderr)
                 self.assertEqual(len(self.ssh_argvs()), ssh)  # the primary's one call there at most, never another
                 self.assertFalse((self.base / "pi.log").exists())  # the fallback (pi) is never checked
-                self.assertFalse((self.lanes / "fix-x.forward").exists())
-                self.assertFalse((self.peer / "fix-x.lane").exists())
+                self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
+                self.assertFalse((self.peer / "fix-x/.meta/lane.json").exists())
                 resumed = self.run_tool("remote", "resume", **({"XDG_STATE_HOME": str(self.peer.parent)} if peer
                                                                  else {}))
                 self.assertEqual(resumed.returncode, 0, resumed.stderr)
@@ -904,8 +904,8 @@ echo '{{"loggedIn": true}}'
         self.assertIn("The fallback route was not forwarded", refused.stderr)
         self.assertEqual(len(self.ssh_argvs()), 1)  # the primary's attempt only
         self.assertFalse((self.base / "pi.log").exists())
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
-        self.assertFalse((self.peer / "fix-x.lane").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
+        self.assertFalse((self.peer / "fix-x/.meta/lane.json").exists())
 
 
 class ForwardedPointerTests(ForwardTestCase):
@@ -913,7 +913,8 @@ class ForwardedPointerTests(ForwardTestCase):
     def test_a_reused_name_there_is_refused_and_close_drops_the_stale_pointer(self) -> None:
         self.start()
         record = self.peer_record()
-        (self.peer / "fix-x.lane").write_text(json.dumps({**record, "pane_id": "w1:p7", "generation": "another"}))
+        (self.peer / "fix-x/.meta").mkdir(parents=True, exist_ok=True)
+        (self.peer / "fix-x/.meta/lane.json").write_text(json.dumps({**record, "pane_id": "w1:p7", "generation": "another"}))
         before = len(self.peer_calls())
         attachment = self.base / "attachment.txt"
         attachment.write_text("x\n")
@@ -926,7 +927,7 @@ class ForwardedPointerTests(ForwardTestCase):
         closed = self.run_tool("close", "fix-x")
         self.assertEqual(closed.returncode, 1)
         self.assertIn("its pointer here was stale", closed.stdout)
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
         self.assertEqual(self.peer_record()["pane_id"], "w1:p7")  # the other lane is left alone
 
     def test_a_name_with_a_pointer_cannot_start_here_and_the_reverse(self) -> None:
@@ -942,15 +943,15 @@ class ForwardedPointerTests(ForwardTestCase):
         self.assertNotEqual(forwarded.returncode, 0)
         self.assertIn("a lane named here-x is already recorded", forwarded.stderr)
         self.assertEqual(len(self.ssh_argvs()), before)  # refused here, before anything crosses SSH
-        self.assertFalse((self.lanes / "here-x.forward").exists())
-        self.assertFalse((self.peer / "here-x.lane").exists())
+        self.assertFalse((self.lanes / "here-x/.meta/forward.json").exists())
+        self.assertFalse((self.peer / "here-x/.meta/lane.json").exists())
 
 
     def test_a_record_mirrored_before_forwarding_is_refused_by_every_lane_command(self) -> None:
         # A pre-#220 mirrored lane's start record here (it names its machine): its pane ID is box2's, which this
         # machine's own server may know too (w9:p1 here). No command may drive the local pane in its stead.
-        self.lanes.mkdir(parents=True)
-        record = self.lanes / "old-x.lane"
+        record = self.lanes / "old-x/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         record.write_text(json.dumps({"pane_id": "w9:p1", "tab_id": "w9:t1", "workspace_id": "w9", "kind": "claude",
                                       "cwd": str(self.worktree), "machine": "box2", "coordinator": "w9:p1",
                                       "started": time.time(), "generation": "old-gen",
@@ -997,7 +998,8 @@ class ForwardedSendFailureTests(ForwardTestCase):
     def test_a_name_both_here_and_forwarded_fails_send_wait_and_watch_cleanly(self) -> None:
         self.start()
         started = len(self.lines())
-        (self.lanes / "fix-x.lane").write_text(json.dumps({"pane_id": "w9:p3", "kind": "claude",
+        (self.lanes / "fix-x/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "fix-x/.meta/lane.json").write_text(json.dumps({"pane_id": "w9:p3", "kind": "claude",
                                                           "cwd": str(self.worktree)}))
         for args in (("send", "fix-x", "go", "--no-wait"), ("wait", "fix-x", "--foreground", "--timeout-min", "0.1"),
                      ("watch", "fix-x", "--foreground", "--timeout-min", "0.1")):
@@ -1035,7 +1037,8 @@ class ForwardedSendFailureTests(ForwardTestCase):
     def test_a_stale_pointer_refuses_a_foreground_send_with_exit_1(self) -> None:
         self.start()
         record = self.peer_record()
-        (self.peer / "fix-x.lane").write_text(json.dumps({**record, "pane_id": "w1:p7", "generation": "another"}))
+        (self.peer / "fix-x/.meta").mkdir(parents=True, exist_ok=True)
+        (self.peer / "fix-x/.meta/lane.json").write_text(json.dumps({**record, "pane_id": "w1:p7", "generation": "another"}))
         refused = self.run_tool("send", "fix-x", "go", "--foreground", "--timeout-min", "0.1")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("not the lane your pointer binds", refused.stdout + refused.stderr)
@@ -1200,9 +1203,9 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertIn("RESULT: done", rows[0]["argv"][-1])
         self.assertFalse(any("--thread" in line for line in self.peer_calls()))
         deadline = time.monotonic() + 30  # the detached wait here ends once its wake is queued
-        while (self.lanes / "fix-x.pid").exists() and time.monotonic() < deadline:
+        while (self.lanes / "fix-x/.meta/pid").exists() and time.monotonic() < deadline:
             time.sleep(0.2)
-        self.assertFalse((self.lanes / "fix-x.pid").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/pid").exists())
 
     def test_a_held_wait_there_ends_with_its_caller(self) -> None:
         self.start()
@@ -1218,7 +1221,7 @@ class ForwardedWaitTests(ForwardTestCase):
             time.sleep(0.1)
         self.assertTrue(remote_waits())
         # There the wait is armed where box2's laneguard and status look: <lane>.remote-pid names its process.
-        marker = self.peer / "fix-x.remote-pid"
+        marker = self.peer / "fix-x/.meta/remote-pid"
         deadline = time.monotonic() + 10
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -1243,7 +1246,7 @@ class ForwardedWaitTests(ForwardTestCase):
                                 env={**self.env, "FAKE_STATE": "working"}, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
         self.addCleanup(hygiene.end_group, wait)
-        marker = self.peer / "fix-x.remote-pid"
+        marker = self.peer / "fix-x/.meta/remote-pid"
         deadline = time.monotonic() + 15
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -1271,7 +1274,8 @@ class FanOutWatchTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.state = Path(tmp.name)
         (self.state / "lane").mkdir()
-        (self.state / "lane/fix-x.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p2",
+        (self.state / "lane/fix-x/.meta").mkdir(parents=True, exist_ok=True)
+        (self.state / "lane/fix-x/.meta/forward.json").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p2",
                                                                     "backend": "herdr", "target": "me@box"}))
 
     def test_a_group_spawned_after_the_first_outcome_is_ended_at_once(self) -> None:
@@ -1337,7 +1341,7 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertIn(str(self.base / "peer-config/mux/routing.toml"), refused.stderr)
         self.assertFalse((self.base / "pi.log").exists())  # no login check
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
 
     def test_billing_listed_there_but_not_here_starts_with_the_route_resolved_here(self) -> None:
         self.tables(ROUTES + DENIED, PEER_ROUTES + LISTED)
@@ -1365,7 +1369,7 @@ class ForwardedRouteTests(ForwardTestCase):
             self.assertIn(str(self.base / "peer-config/mux/routing.toml"), refused.stderr, extra)
         self.assertFalse((self.base / "pi.log").exists())
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
 
     def test_a_login_refused_there_moves_the_role_to_its_next_entry_here(self) -> None:
         self.tables(FALLBACK_ROUTES, PEER_ROUTES)
@@ -1427,8 +1431,8 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("came up on a quota or credit error before any prompt: rolled back (no pane, no record)",
                       refused.stderr)
-        self.assertFalse((self.lanes / "fix-y.forward").exists())
-        self.assertFalse((self.peer / "fix-y.lane").exists())
+        self.assertFalse((self.lanes / "fix-y/.meta/forward.json").exists())
+        self.assertFalse((self.peer / "fix-y/.meta/lane.json").exists())
         self.assertFalse(any("--kind pi" in line for line in self.peer_calls() if "agent start" in line))
         self.assertEqual([marker["key"] for marker in self.markers_here()], ["claude/claude-a"])
 
@@ -1523,7 +1527,7 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertIn(str(self.base / "peer-config/mux/routing.toml"), refused.stderr)
         self.assertNotIn("FALLBACK", refused.stdout)
         self.assertFalse((self.base / "pi.log").exists())  # never reached a login there
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
         # Listed there too: started there on entry 2, reported with its billing line.
         self.tables(here, PEER_ROUTES + LISTED)
         started = self.run_tool("start", "fix-x", "--role", "review", "--cwd", str(self.worktree), "--machine",
@@ -1545,7 +1549,7 @@ class ForwardedRouteTests(ForwardTestCase):
         self.assertIn("is not a directory on this machine", refused.stderr)
         self.assertNotIn("FALLBACK", refused.stdout + refused.stderr)
         self.assertFalse((self.base / "pi.log").exists())
-        self.assertFalse((self.lanes / "fix-x.forward").exists())
+        self.assertFalse((self.lanes / "fix-x/.meta/forward.json").exists())
 
     def claude_trusts(self, home: Path, checkout: Path | None) -> None:
         projects = {str(checkout): {"hasTrustDialogAccepted": True}} if checkout else {}
@@ -1618,7 +1622,7 @@ class CraftedEnvelopeTests(ForwardTestCase):
     def assert_nothing_started(self, out: subprocess.CompletedProcess[str], said: str) -> None:
         self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn(said, out.stderr)
-        self.assertFalse((self.peer / "fix-x.lane").exists())
+        self.assertFalse((self.peer / "fix-x/.meta/lane.json").exists())
         self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()))
 
     def start_argv(self, *extra: str) -> list[str]:
@@ -1658,19 +1662,21 @@ class CraftedEnvelopeTests(ForwardTestCase):
         # box2 runs coordinator lane sub (forwarded from mac), and sub started child-y on box3 (its pointer on box2):
         # mac's `close sub --cascade` runs on box2, which never forwards a second hop.
         self.peer.mkdir(parents=True)
-        (self.peer / "sub.lane").write_text(json.dumps({
+        (self.peer / "sub/.meta").mkdir(parents=True, exist_ok=True)
+        (self.peer / "sub/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w1:p5", "tab_id": "w1:t5", "workspace_id": "w1", "kind": "claude", "cwd": str(self.worktree),
             "coordinator": "w9:p1", "coordinator_machine": "mac", "started": time.time(), "generation": "sub-gen",
             "role": "coordinator", "orchestrate": True, "depth": 1}))
-        (self.peer / "child-y.forward").write_text(json.dumps({
+        (self.peer / "child-y/.meta").mkdir(parents=True, exist_ok=True)
+        (self.peer / "child-y/.meta/forward.json").write_text(json.dumps({
             "pane_id": "w3:p2", "generation": "child-gen", "machine": "box3", "backend": "herdr", "target": "me@box3",
             "coordinator": "w1:p5", "parent": "sub", "depth": 2, "forwarded": time.time()}))
         out = self.forwarded(["close", "sub", "--cascade"], {})
         self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("child-y: runs on box3, started from box2: a forwarded close goes one hop", out.stdout)
         self.assertNotIn("before remote lanes were forwarded", out.stdout + out.stderr)
-        self.assertTrue((self.peer / "child-y.forward").exists())
-        self.assertTrue((self.peer / "sub.lane").exists())
+        self.assertTrue((self.peer / "child-y/.meta/forward.json").exists())
+        self.assertTrue((self.peer / "sub/.meta/lane.json").exists())
         self.assertEqual(self.ssh_argvs(), [])
 
 
@@ -1707,11 +1713,13 @@ class TrailerTests(unittest.TestCase):
                 patch.object(forwarding, "forward_argv", lambda _target: [sys.executable, "-c", spoof]):
             state = Path(tmp) / "lane"
             state.mkdir()
-            (state / "fix-x.forward").write_text(json.dumps(record))
+            (state / "fix-x/.meta").mkdir(parents=True, exist_ok=True)
+            (state / "fix-x/.meta/forward.json").write_text(json.dumps(record))
             self.assertEqual(forwarding.lane_command("fix-x", record, ["read", "fix-x"]), 1)
             args = argparse.Namespace(timeout_min=1.0, wait=False, force=False, cascade=False)
             self.assertEqual(forwarding.close("fix-x", record, args), (False, None))
-            self.assertEqual(sorted(path.name for path in state.iterdir()), ["fix-x.forward"])
+            self.assertEqual(sorted(path.name for path in state.iterdir()), ["fix-x"])
+            self.assertEqual(sorted(path.name for path in (state / "fix-x/.meta").iterdir()), ["forward.json"])
 
     def test_an_envelope_without_a_nonce_is_refused_and_its_trailer_echoes_one(self) -> None:
         from mux_lane import forwarded
@@ -1740,7 +1748,8 @@ class ApplyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
             lanes = Path(tmp) / "lane"
             lanes.mkdir()
-            (lanes / "here-x.lane").write_text("{}")
+            (lanes / "here-x/.meta").mkdir(parents=True, exist_ok=True)
+            (lanes / "here-x/.meta/lane.json").write_text("{}")
             shipped = {"here-x": {"sent": {"send": 1, "time": "t1"}}}
             trailer = {"cursors": {"here-x": {"seen": "a" * 64, "sent": {"send": 1, "time": "t1"}}}}
             # A newer send and its delivery here meanwhile: this older watch delivery takes neither record.
@@ -1829,7 +1838,8 @@ class ParentageTestCase(ForwardTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.lanes.mkdir(parents=True)
-        (self.lanes / "sub.lane").write_text(json.dumps({
+        (self.lanes / "sub/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "sub/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w9:p5", "tab_id": "w9:t5", "workspace_id": "w9", "kind": "claude", "cwd": str(self.worktree),
             "coordinator": "w9:p1", "started": time.time(), "generation": "sub-gen", "role": "coordinator",
             "orchestrate": True, "depth": 1}))
@@ -1861,7 +1871,7 @@ class ForwardedParentageTests(ParentageTestCase):
         self.assertIn("a coordinator lane started by coordinator lane sub would be at depth 2, beyond LANE_MAX_DEPTH=1",
                       refused.stderr)
         self.assertFalse(any("tab create" in line for line in self.peer_calls()))
-        self.assertFalse((self.lanes / "child-c.forward").exists())
+        self.assertFalse((self.lanes / "child-c/.meta/forward.json").exists())
         allowed = self.child("child-c", "--role", "coordinator", "--model", "m", "--effort", "high",
                              LANE_MAX_DEPTH="2", FAKE_PEER_LANE_MAX_DEPTH="2")
         self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
@@ -1893,8 +1903,8 @@ class ForwardedParentageTests(ParentageTestCase):
         self.assertIn("--cascade", refused.stdout)
         closed = self.run_tool("close", "sub", "--cascade")
         self.assertIn("child-x: pane w1:p2 closed and released", closed.stdout, closed.stderr)
-        self.assertFalse((self.peer / "child-x.lane").exists())
-        self.assertFalse((self.lanes / "child-x.forward").exists())
+        self.assertFalse((self.peer / "child-x/.meta/lane.json").exists())
+        self.assertFalse((self.lanes / "child-x/.meta/forward.json").exists())
 
 
 class RemotePauseParentageTests(ParentageTestCase):
@@ -1918,8 +1928,8 @@ class RemotePauseParentageTests(ParentageTestCase):
         self.assertIn("a start forwarded from mac is refused before anything is made", refused.stderr)
         self.assertEqual(len(self.ssh_argvs()), 1)
         self.assertEqual(self.peer_calls(), [])
-        self.assertFalse((self.peer / "child-x.lane").exists())
-        self.assertFalse((self.lanes / "child-x.forward").exists())
+        self.assertFalse((self.peer / "child-x/.meta/lane.json").exists())
+        self.assertFalse((self.lanes / "child-x/.meta/forward.json").exists())
         resumed = self.run_tool("remote", "resume", XDG_STATE_HOME=str(self.peer.parent))
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         started = self.child()
@@ -1942,7 +1952,8 @@ class ForwardedStatusScopeTests(ParentageTestCase):
 
     def test_a_worker_lanes_status_never_asks_another_machine(self) -> None:
         self.start()  # the root's lane on box2
-        (self.lanes / "worker.lane").write_text(json.dumps({
+        (self.lanes / "worker/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "worker/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w9:p6", "tab_id": "w9:t6", "workspace_id": "w9", "kind": "claude", "cwd": str(self.worktree),
             "coordinator": "w9:p1", "started": time.time(), "generation": "worker-gen", "role": "writer"}))
         before = len(self.ssh_argvs())
@@ -1955,9 +1966,10 @@ class ForwardedStatusScopeTests(ParentageTestCase):
 
     def test_a_machine_that_answers_is_never_reported_as_not_answering(self) -> None:
         self.start()  # fix-x on box2, closed there behind this pointer's back
-        (self.peer / "fix-x.lane").unlink()
+        (self.peer / "fix-x/.meta/lane.json").unlink()
         # A pointer to a machine that does not answer (sorted before box2): its status fails first.
-        (self.lanes / "gone-x.forward").write_text(json.dumps({**self.pointer(), "machine": "aaa-gone",
+        (self.lanes / "gone-x/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "gone-x/.meta/forward.json").write_text(json.dumps({**self.pointer(), "machine": "aaa-gone",
                                                                 "target": "me@gone"}))
         listed = self.run_tool("status", "--json")
         self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
@@ -1973,9 +1985,9 @@ class ForwardedRexTests(RemoteRexTestCase):
         started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         self.assertIn("forwarded to box2 (Rex)", started.stdout)
-        record = json.loads((self.peer_lanes / "fwd-r.lane").read_text())
+        record = json.loads((self.peer_lanes / "fwd-r/.meta/lane.json").read_text())
         self.assertEqual((record["backend"], record["coordinator_machine"]), ("rex", "mac"))
-        pointer = json.loads((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.forward").read_text())
+        pointer = json.loads((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r/.meta/forward.json").read_text())
         self.assertEqual((pointer["backend"], pointer["pane_id"]), ("rex", record["pane_id"]))
         attachment = self.tmp / "notes.txt"
         attachment.write_text("for the lane\n")
@@ -1990,8 +2002,8 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
         closed = self.lane("close", "fwd-r")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertFalse((self.peer_lanes / "fwd-r.lane").exists())
-        self.assertFalse((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.forward").exists())
+        self.assertFalse((self.peer_lanes / "fwd-r/.meta/lane.json").exists())
+        self.assertFalse((Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r/.meta/forward.json").exists())
 
     def test_a_rex_host_lane_is_sent_to_and_waited_on_there_with_the_cursor_here(self) -> None:
         started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
@@ -2100,7 +2112,9 @@ class ForwardedRexTests(RemoteRexTestCase):
                          (record["send_id"], digest, record["sent"]))
         closed = self.lane("close", "fwd-r")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertFalse((here.parent).exists(), "the closed lane's cursor stays here")
+        # Its pointer and cursors are gone; its log here stays (#234 13d: in its lane directory, as it stayed flat before).
+        self.assertEqual(sorted(path.name for path in here.glob("*") if path.name != "log"), [],
+                         "the closed lane's cursor stays here")
 
     def test_a_rearmed_forwarded_wait_is_judged_by_the_cursor_kept_here(self) -> None:
         # #234 B7: the cursor kept here travels with the next forwarded wait of this caller and is judged there: a
@@ -2111,7 +2125,8 @@ class ForwardedRexTests(RemoteRexTestCase):
         sent = self.lane("send", "fwd-r", "go", "--no-wait", "--until-file", str(result))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         time.sleep(1.1)  # a checkpoint counts once recorded after the send
-        with (self.peer_lanes / "fwd-r.checkpoints").open("a") as log:
+        (self.peer_lanes / "fwd-r/.meta").mkdir(parents=True, exist_ok=True)
+        with (self.peer_lanes / "fwd-r/.meta/checkpoints").open("a") as log:
             log.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": "p", "kind": "summary",
                                   "text": "halfway there"}) + "\n")
         wait = ("wait", "fwd-r", "--foreground", "--timeout-min", "0.1", "--until-file", str(result))

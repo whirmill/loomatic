@@ -247,7 +247,8 @@ def test_forwarded_command_on_an_unchosen_machine_drives_a_lane_through_its_reco
         pane_id = "block:42" if record_backend == "rex" else "w1:p2"
         record = {"lane": "demo", "backend": record_backend, "pane_id": pane_id, "session": "default",
                   "generation": "g1", "coordinator": "w9:p1", "coordinator_machine": "mac"}
-        (state_lanes / "demo.lane").write_text(json.dumps(record))
+        (state_lanes / "demo/.meta").mkdir(parents=True, exist_ok=True)
+        (state_lanes / "demo/.meta/lane.json").write_text(json.dumps(record))
         bin_dir = root / "bin"
         write_fakes(bin_dir, {"rex": FAKE_READ_REX, "herdr": FAKE_READ_HERDR, "claude": FAKE_CLAUDE_LOGGED_IN})
         env = clean_env(home, bin_dir, LANE_REX=str(bin_dir / "rex"))

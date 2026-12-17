@@ -106,7 +106,7 @@ class LifecycleTrustTests(LifecycleTestCase):
         self.assertEqual(self.keys(), ["enter"])  # "Yes" is agy's first option, already selected
         self.assertIn(real, json.loads(self.agy_settings().read_text())["trustedWorkspaces"])
         saved = self.agy_settings().read_text()
-        self.assertNotIn("startup_dialog", json.loads((self.base / "xdg/lane/lane-a.lane").read_text()))
+        self.assertNotIn("startup_dialog", json.loads((self.base / "xdg/lane/lane-a/.meta/lane.json").read_text()))
         closed = self.run_tool("close", "lane-a")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertNotIn("no longer trusts", closed.stdout)

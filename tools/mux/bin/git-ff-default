@@ -278,10 +278,13 @@ class Users:
         # Mirrors of mux_lane.state.lane_records, herdr-service's and Rex mux-service's record_dir/read_record:
         # this tool is installed on its own (git component); scripts/test_git_ff_default.py keeps them equal.
         state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        for kind, folder, pattern, label in (("lane", "lane", "*.lane", "{}"),
+        # A lane's start record is in its lane directory (<name>/.meta/lane.json; a flat <name>.lane of the
+        # previous layout is never read), a service's is the folder's <name>.json: either way, `stem` is its name.
+        for kind, folder, pattern, label in (("lane", "lane", "*/.meta/lane.json", "{}"),
                                              ("service", "herdr-service", "*.json", "svc-{}"),
                                              ("service", "mux-service/rex", "*.json", "")):
             for record in sorted((state / folder).glob(pattern)):
+                stem = record.parent.parent.name if kind == "lane" else record.stem
                 try:
                     data = json.loads(record.read_text())
                 except (OSError, ValueError):
@@ -297,15 +300,15 @@ class Users:
                     block = data.get("block_id") if kind == "service" else data.get("pane_id")
                     held = self.rex_holds(block, own_block)
                     if held is not None:
-                        who.append(f"{kind} {record.stem}{held}")
+                        who.append(f"{kind} {stem}{held}")
                         named.add(str(block or "").removeprefix("block:"))
                     continue
                 pane = data.get("pane_id")
                 if own_pane and pane == own_pane:
                     continue  # the caller itself
-                if panes is not None and pane not in live_ids and label.format(record.stem) not in labels:
+                if panes is not None and pane not in live_ids and label.format(stem) not in labels:
                     continue  # a record its pane outlived
-                who.append(f"{kind} {record.stem}" + ("" if panes is not None else " (Herdr did not answer)"))
+                who.append(f"{kind} {stem}" + ("" if panes is not None else " (Herdr did not answer)"))
                 named.add(pane)
         for row in panes or []:
             pane = row.get("pane_id")

@@ -361,7 +361,7 @@ class LaneEventTests(Base):
                              **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1}))
         time.sleep(2.5)  # five grace periods
         self.assertIsNone(process.poll())
-        log = (self.base / "state/lane/lane-e.log").read_text()
+        log = (self.base / "state/lane/lane-e/.meta/log").read_text()
         self.assertIn("idle on its own background job pid ", log)
         self.assertIn("(sh, sleep): still waiting", log)
         self.assertEqual(log.count("idle on its own background job"), 1)  # logged once per job
@@ -407,7 +407,7 @@ class LaneEventTests(Base):
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(2.5)
         self.assertIsNone(process.poll())
-        self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e.log").read_text())
+        self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e/.meta/log").read_text())
         os.killpg(tree.pid, signal.SIGKILL)
         tree.wait()
         self.assertIn("Herdr lane lane-e settled: idle.", self.finish(process))
@@ -438,7 +438,7 @@ class LaneEventTests(Base):
                              **constants({"mux_lane.config.JOB_MIN_S": 0, "mux_lane.config.HARNESS_GRACE_S": 1}))
         time.sleep(2)
         self.assertIsNone(process.poll())
-        self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e.log").read_text())
+        self.assertIn("idle on its own background job pid ", (self.base / "state/lane/lane-e/.meta/log").read_text())
         os.killpg(tree.pid, signal.SIGKILL)
         tree.wait()
         self.assertIn("without a background job of its own", self.finish(process))
@@ -461,7 +461,7 @@ class LaneEventTests(Base):
         self.assertIn("ends with 'RESULT: BLOCKED need a decision'", self.finish(process))
 
     def checkpoint(self, text: str) -> None:
-        path = self.base / "state/lane/lane-e.checkpoints"
+        path = self.base / "state/lane/lane-e/.meta/checkpoints"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": text}) + "\n")
@@ -513,7 +513,7 @@ class LaneEventTests(Base):
         self.wait_for(lambda: any("--until blocked --timeout 5000" in line for line in self.lines()))
         self.result.write_text("RESULT: done\n")
         self.assertIn("ends with 'RESULT: done'", self.finish(process))
-        log = (self.base / "state/lane/lane-e.log").read_text()
+        log = (self.base / "state/lane/lane-e/.meta/log").read_text()
         self.assertIn("no Herdr events (events.subscribe refused (unknown_method)); polling the result file", log)
 
 
@@ -536,7 +536,8 @@ class WatchEventTests(Base):
         self.server = FakeServer(self.sock)
         for lane, pane in (("lane-a", "w1:p1"), ("lane-b", "w1:p2")):
             (self.base / f"pane-{lane}").write_text(pane)
-            (self.states / f"{lane}.lane").write_text(json.dumps({"pane_id": pane, "result_file": str(self.file(lane))}))
+            (self.states / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.states / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": pane, "result_file": str(self.file(lane))}))
             (self.states / f"{lane}.sent").write_text(json.dumps({"time": time.time() - 5}))
 
     def file(self, lane: str) -> Path:
@@ -646,7 +647,8 @@ class WatchEventTests(Base):
         # No batch window: two lanes hold a summary checkpoint 30 s by default (#131), which this test does not pin.
         process = self.watch(LANE_WATCH_COALESCE_S="0", **constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.3}))
         self.server.wait_subscribers(1)
-        with (self.states / "lane-a.checkpoints").open("a") as handle:
+        (self.states / "lane-a/.meta").mkdir(parents=True, exist_ok=True)
+        with (self.states / "lane-a/.meta/checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "t", "pane": "w1:p1", "text": "pick a port"}) + "\n")
         out = self.finish(process, 4)
         self.assertIn("Herdr lane lane-a: CHECKPOINT pick a port (still working).", out)
@@ -675,7 +677,8 @@ class WatchEventTests(Base):
         self.assertNotIn("lane-a", out.splitlines()[0])
 
     def test_quiet_and_settled_after_the_grace_once_per_send(self) -> None:
-        (self.states / "lane-b.lane").write_text(json.dumps({"pane_id": "w1:p2"}))  # no result file
+        (self.states / "lane-b/.meta").mkdir(parents=True, exist_ok=True)
+        (self.states / "lane-b/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2"}))  # no result file
         (self.base / "screen").write_text("● Waiting for review\n> \n")
         (self.base / "status-lane-a").write_text("idle")
         (self.base / "status-lane-b").write_text("idle")
@@ -702,7 +705,7 @@ class WatchEventTests(Base):
         out = self.finish(self.watch(**env), 4)  # only a notice: the lanes keep going, like a checkpoint
         self.assertRegex(out, r"Herdr lane lane-a: JOB NOTICE: idle for 0 min on its own background job pid \d+ "
                               r"\(sh, sleep\), running 0 min, without a RESULT: line in ")
-        self.assertIn("idle on its own background job pid ", (self.states / "lane-a.log").read_text())
+        self.assertIn("idle on its own background job pid ", (self.states / "lane-a/.meta/log").read_text())
         process = subprocess.Popen([sys.executable, str(LANE), "watch", "lane-a", "lane-b", "--foreground",
                                     "--timeout-min", "0.04"], env={**self.env, **env}, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
@@ -716,7 +719,7 @@ class WatchEventTests(Base):
         self.wait_for(lambda: self.agent_gets() >= 6)  # polled
         self.file("lane-a").write_text("RESULT: done\n")
         self.assertIn("ends with 'RESULT: done'", self.finish(process))
-        log = (self.states / "lane-a.log").read_text()
+        log = (self.states / "lane-a/.meta/log").read_text()
         self.assertEqual(log.count("watch: no Herdr events (events.subscribe refused (unknown_method)); polling every "
                                    "0.2 s"), 1)
 

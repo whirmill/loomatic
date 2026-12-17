@@ -8,7 +8,7 @@
 - `start --machine M` resolves the role here (routing.plan, the quota markers, the route chain) and forwards
   the route it took with its label; the target checks billing and login there (its own settings), never resolves a
   role, and records the coordinator from the envelope (this machine and its pane), never from a pane variable. A
-  started lane leaves a pointer here (`<lane>.forward`: its machine and its block's identity); every later command
+  started lane leaves a pointer here (`<lane>/.meta/forward.json`: its machine and its block's identity); every later command
   on that name is forwarded with the instance it expects, and the target refuses another one (the name reused).
 - Interface 2 (stage 13 B7): the lane's assignment record lives on its machine, the caller's cursor here. A forwarded
   wait or watch carries the caller's name (`--as`) and its cursor of each lane (kept here, beside the pointer:
@@ -53,9 +53,9 @@ from .forwarded import FILE_MARK, SEEN_DIGEST, TRAILER
 from .ledger import coordinator_pane, last_seq
 from .processes import any_wait
 from .quota import marker_path
-from .state import records_locked, state_dir
+from .state import records_locked, state_dir, state_path
 
-POINTER = ".forward"  # <lane>.forward: the lane's machine and the identity of its block there
+POINTER = ".forward"  # the pointer's kind (state_path: <lane>/.meta/forward.json): the lane's machine and its block
 HOSTS_TIMEOUT_S = 30.0  # one `mux hosts` listing per backend
 # A forwarded command other than a wait: start (a worktree, the login checks) included (LANE_FORWARD_TIMEOUT_S).
 SHORT_S = mux_shared.lane_env_float("FORWARD_TIMEOUT_S", 300.0)
@@ -137,7 +137,7 @@ def resolve(machine: str) -> Target:
 
 
 def pointer_path(lane: str) -> Path:
-    return state_dir() / f"{lane}{POINTER}"
+    return state_path(lane, POINTER)
 
 
 def pointer(lane: str) -> dict | None:
@@ -150,13 +150,7 @@ def pointer(lane: str) -> dict | None:
 
 def pointers() -> list[tuple[str, dict]]:
     """Every pointer here, by lane name."""
-    rows = []
-    with contextlib.suppress(OSError):
-        for path in sorted(state_dir().glob(f"*{POINTER}")):
-            lane = path.name[: -len(POINTER)]
-            if (data := pointer(lane)) is not None:
-                rows.append((lane, data))
-    return rows
+    return [(lane, data) for lane, _path in mux_shared.lane_records(POINTER) if (data := pointer(lane)) is not None]
 
 
 def target_of(record: dict) -> Target:
@@ -171,6 +165,7 @@ def expected(record: dict) -> dict:
 def write_pointer(lane: str, target: Target, identity: dict, coordinator: str | None) -> None:
     data = {**identity, "machine": target.label, "backend": target.backend, "target": target.ssh_target,
             "coordinator": coordinator, "forwarded": round(time.time(), 3)}
+    pointer_path(lane).parent.mkdir(parents=True, exist_ok=True)
     mux_shared.write_json(pointer_path(lane), data)
 
 
@@ -256,7 +251,7 @@ def apply(answer: Answer, shipped: dict[str, dict], *, skip_events: tuple[str, .
                 continue  # changed here meanwhile (another command on this lane): this machine's records win
             seen = data.get("seen")
             if (isinstance(seen, str) and SEEN_DIGEST.fullmatch(seen) and pointer(lane) is None
-                    and (state_dir() / f"{lane}.lane").exists()):
+                    and state_path(lane, ".lane").exists()):
                 # A lane of this machine (a watch's local group): its delivered result is seen here, where laneguard
                 # looks (state.mark_seen); after the guard above, so an older delivery never overwrites a newer
                 # one's. A forwarded lane's stays with its machine's laneguard rules (guard.py).
@@ -620,7 +615,7 @@ def checked_lane(lane: str) -> dict | None:
     its start record here is a lane mirrored to another machine before forwarding (#220: its route is retired, and
     its pane ID is that machine's, never one to drive here)."""
     record = pointer(lane)
-    local = state_dir() / f"{lane}.lane"
+    local = state_path(lane, ".lane")
     if record is not None and local.exists():
         raise LaneError(f"{lane}: both a lane here and a pointer to {record['machine']}: close one of them")
     if record is None and LANE_NAME.fullmatch(lane or "") and isinstance(

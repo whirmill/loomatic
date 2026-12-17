@@ -457,7 +457,7 @@ seen = {key: os.environ.get(key) for key in ("LOOMATIC_LANE", "LOOMATIC_LANE_GEN
                                              "LOOMATIC_LANE_SHIMS", "PATH")}
 seen["git_config"] = {key: value for key, value in os.environ.items() if key.startswith("GIT_CONFIG_")}
 seen["former_lane_keys"] = sorted(key for key in os.environ if key.startswith("DOTFILES_LANE"))  # none any more
-seen["record_before_start"] = (state_dir / f"{lane}.lane").exists()
+seen["record_before_start"] = (state_dir / f"{lane}/.meta/lane.json").exists()
 seen["argv"] = argv
 (Path(os.environ["FAKE_INPUT"]).with_suffix(".env")).write_text(json.dumps(seen))
 # FAKE_AGENT_MODE_<KIND> (FAKE_AGENT_MODE_PI, ...): that kind's startup, before FAKE_AGENT_MODE (a chain's entries).
@@ -767,8 +767,8 @@ case "$1 $2" in
         # replacement marker first, as replace_running does; `other` a marker naming another process (this
         # call); `alone` none (someone killed only the call).
         case "${FAKE_STOP:-}" in
-          replaced) printf '{"pid": %s, "by": "lane wait"}' "$PPID" > "$XDG_STATE_HOME/lane/$3.replaced" ;;
-          other) printf '{"pid": %s, "by": "lane wait"}' "$$" > "$XDG_STATE_HOME/lane/$3.replaced" ;;
+          replaced) printf '{"pid": %s, "by": "lane wait"}' "$PPID" > "$XDG_STATE_HOME/lane/$3/.meta/pid.replaced" ;;
+          other) printf '{"pid": %s, "by": "lane wait"}' "$$" > "$XDG_STATE_HOME/lane/$3/.meta/pid.replaced" ;;
         esac
         if [ -n "${FAKE_STOP:-}" ]; then kill -TERM $$; fi
         sleep "${FAKE_DELAY:-0}"
@@ -791,7 +791,7 @@ def mutate_record(point):
     phase, _, action = os.environ.get("FAKE_RECORD_HOOK", "").partition(":")
     if phase != point:
         return
-    record = Path(os.environ["XDG_STATE_HOME"]) / "lane" / "lane-r.lane"
+    record = Path(os.environ["XDG_STATE_HOME"]) / "lane" / "lane-r/.meta/lane.json"
     if action == "empty":
         assert record.read_text() == "", "start did not reserve with an empty file"
         record.unlink()

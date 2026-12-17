@@ -79,7 +79,7 @@ class CoordinationTests(unittest.TestCase):
                       "watch.", result.stdout)
         self.assertEqual(len(self.calls_of("agent prompt lane-n go")), 1)
         self.assertEqual(self.calls_of("agent wait"), [])
-        self.assertFalse((self.xdg / "lane-n.pid").exists())
+        self.assertFalse((self.xdg / "lane-n/.meta/pid").exists())
         both = self.run_tool("send", "lane-n", "go", "--no-wait", "--foreground")
         self.assertEqual(both.returncode, 2)
 
@@ -87,7 +87,7 @@ class CoordinationTests(unittest.TestCase):
         self.started("lane-r")
         result = self.run_tool("send", "lane-r", "do task 2", "--no-wait", "--new-result")
         self.assertEqual(result.returncode, 0, result.stderr)
-        record = json.loads((self.xdg / "lane-r.lane").read_text())
+        record = json.loads((self.xdg / "lane-r/.meta/lane.json").read_text())
         path = Path(record["result_file"])
         self.assertEqual(path.parent, self.xdg / "lane-r")
         self.assertTrue(path.parent.is_dir())
@@ -127,7 +127,7 @@ class CoordinationTests(unittest.TestCase):
         result = self.brief("lane-b", "--writes", "src/", "--writes", "the demo database", "--branch", "fix/x",
                             "--skill", "implementation", "--check", "make test", "--service", "solver: one at a time")
         self.assertEqual(result.returncode, 0, result.stderr)
-        record = json.loads((self.xdg / "lane-b.lane").read_text())
+        record = json.loads((self.xdg / "lane-b/.meta/lane.json").read_text())
         path = Path(record["brief"])
         self.assertEqual(path.parent, self.xdg / "lane-b")
         self.assertIn(f"brief: {path}\nresult: {record['brief_result']}\nprompt: You are a delegated root", result.stdout)
@@ -164,7 +164,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(inside.returncode, 0, inside.stderr)
         reader = self.brief("lane-i", "--read-only")
         self.assertEqual(reader.returncode, 0, reader.stderr)
-        text = Path(json.loads((self.xdg / "lane-i.lane").read_text())["brief"]).read_text()
+        text = Path(json.loads((self.xdg / "lane-i/.meta/lane.json").read_text())["brief"]).read_text()
         self.assertIn("- Ownership: read-only: change nothing but your result file and checkpoints", text)
         self.assertIn("- Forge and Git authority: none: no commit", text)
 
@@ -174,7 +174,7 @@ class CoordinationTests(unittest.TestCase):
         self.brief("lane-k", "--read-only", "--result", str(self.base / "r.md"))
         sent = self.run_tool("send", "lane-k", "--brief", "--no-wait")
         self.assertEqual(sent.returncode, 0, sent.stderr)
-        record = json.loads((self.xdg / "lane-k.lane").read_text())
+        record = json.loads((self.xdg / "lane-k/.meta/lane.json").read_text())
         self.assertEqual(record["result_file"], str(self.base / "r.md"))
         [prompt] = self.calls_of("agent prompt lane-k")
         self.assertIn(f"coordinator pane w1:p1. Read and follow {record['brief']}. Write your whole result to "
@@ -288,7 +288,7 @@ class CoordinationTests(unittest.TestCase):
     def test_brief_rereads_the_record_under_the_lock_and_keeps_a_concurrent_change(self) -> None:
         """A record change between brief's first read and its write is not overwritten."""
         self.started("lane-y")
-        state, record = self.state_module(), self.xdg / "lane-y.lane"
+        state, record = self.state_module(), self.xdg / "lane-y/.meta/lane.json"
         task = self.base / "task.md"
         task.write_text("## Objective\n\nx\n\n## Acceptance\n\ny\n")
         with state.records_locked():
@@ -347,14 +347,16 @@ class CoordinationTests(unittest.TestCase):
         self.assertFalse(watch_marker(self.xdg, "lane-w").exists())
         self.assertEqual(self.run_tool("result", "lane-w").returncode, 0)  # reading acknowledges it
         # Delivered once: the next watch sees a checkpoint of lane-s (exit 4), not the result again.
-        with (self.xdg / "lane-s.checkpoints").open("a") as handle:
+        (self.xdg / "lane-s/.meta").mkdir(parents=True, exist_ok=True)
+        with (self.xdg / "lane-s/.meta/checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "now", "pane": "x", "text": "pick A or B"}) + "\n")
         # lane-s had no send: the watch above set its baseline (no checkpoint then), so this one counts.
         checkpoint = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-s", "--timeout-min", "0.05"],
                                     env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(checkpoint.returncode, 4, checkpoint.stdout)
         self.assertIn("CHECKPOINT pick A or B (still idle)", checkpoint.stdout)
-        with (self.xdg / "lane-s.checkpoints").open("a") as handle:
+        (self.xdg / "lane-s/.meta").mkdir(parents=True, exist_ok=True)
+        with (self.xdg / "lane-s/.meta/checkpoints").open("a") as handle:
             handle.write(json.dumps({"time": "now", "pane": "x", "text": "pick C"}) + "\n")
         checkpoint = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-s", "--timeout-min", "0.05"],
                                     env=env, capture_output=True, text=True, timeout=30)
@@ -463,7 +465,7 @@ class CoordinationTests(unittest.TestCase):
         wt = [line for line in self.calls.read_text().splitlines() if line.startswith("wt ")]
         self.assertEqual(wt, [f"wt -C {repo.resolve()} switch --create feat/x --base origin/main --no-cd --no-hooks "
                               "--format json"])
-        self.assertEqual(json.loads((self.xdg / "lane-t.lane").read_text())["cwd"], str(tree))
+        self.assertEqual(json.loads((self.xdg / "lane-t/.meta/lane.json").read_text())["cwd"], str(tree))
         self.assertTrue(any(f"--cwd {tree}" in line for line in self.calls_of("tab create")))
         # Status shows the recorded branch (text and JSON), from the record alone.
         rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **env).stdout)}
@@ -473,7 +475,7 @@ class CoordinationTests(unittest.TestCase):
                                **env)
         self.assertEqual(second.returncode, 1)
         self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", second.stderr)
-        self.assertFalse((self.xdg / "lane-t2.lane").exists())
+        self.assertFalse((self.xdg / "lane-t2/.meta/lane.json").exists())
         shared = self.run_tool("start", "lane-t3", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
                                "--share-cwd", **env)
         self.assertEqual(shared.returncode, 0, shared.stderr)
@@ -500,7 +502,7 @@ class CoordinationTests(unittest.TestCase):
                                   "--force", **env)
         self.assertEqual(same_tree.returncode, 1, same_tree.stdout + same_tree.stderr)
         self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", same_tree.stderr)
-        self.assertFalse((self.xdg / "lane-t2.lane").exists())
+        self.assertFalse((self.xdg / "lane-t2/.meta/lane.json").exists())
         self.assertEqual(len(self.calls_of("tab create")), tabs, "a refused start created a tab")
         # --force does lift the cap: at budget 1 (lane-t is live) a start of another name and worktree is admitted.
         other = self.run_tool("start", "lane-o", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/y",
@@ -536,7 +538,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(held.returncode, 1, out + err)
         # The claim was released (not "in flight"); A's record and live pane refuse B.
         self.assertIn(f"lane lane-a already works in {tree}: one writer per worktree", err)
-        self.assertFalse((self.xdg / "lane-b.lane").exists())
+        self.assertFalse((self.xdg / "lane-b/.meta/lane.json").exists())
         closed = self.run_tool("close", "lane-a", "--force")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         again = self.run_tool("start", "lane-b", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **env)
@@ -562,7 +564,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn(f"mux-job build (herdr, running in {self.base / 'link/src'}; stop: MUX_BACKEND=herdr mux-job "
                       f"stop build) already works in {tree}: one writer per worktree", refused.stderr)
-        self.assertFalse((self.xdg / "lane-t.lane").exists())
+        self.assertFalse((self.xdg / "lane-t/.meta/lane.json").exists())
         self.assertEqual(self.calls_of("tab create"), [])
         write_job(self.base / "xdg", "build", "some-other-lane", "failed", cwd=str(self.base / "link/src"))
         started = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
@@ -587,7 +589,7 @@ class CoordinationTests(unittest.TestCase):
                       refused.stderr)
         self.assertIn("one writer per worktree. Pick another --wt-branch", refused.stderr)
         self.assertNotIn("Traceback", refused.stderr)
-        self.assertFalse((self.xdg / "lane-t.lane").exists())
+        self.assertFalse((self.xdg / "lane-t/.meta/lane.json").exists())
         self.assertEqual(self.calls_of("tab create"), [])
         warned = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
@@ -650,7 +652,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("--wt-branch feat/r exists on origin (origin/feat/r) and --base origin/main names another base: "
                       "two candidate bases", refused.stderr)
         self.assertEqual(wt_calls(), [])
-        self.assertFalse((self.xdg / "lane-r0.lane").exists())
+        self.assertFalse((self.xdg / "lane-r0/.meta/lane.json").exists())
 
         first = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/r", **env)
         self.assertEqual(first.returncode, 0, first.stderr)
