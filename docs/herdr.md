@@ -28,8 +28,8 @@ The baseline is this repository's default set of Herdr preferences (change them 
   is doing and the waits it runs (the Herdr side of Rex's tab tooltip; [parity](mux.md#parity-between-rex-and-herdr)).
   Other agents keep the default rows.
 
-No sound setting is managed: sound remains at its native default (off). Keys (except the
-layout commands below), pane layout, sidebar grouping, new working directory,
+No sound setting is managed: sound remains at its native default (off). Keys, pane
+layout, sidebar grouping, new working directory,
 update channel and restore likewise remain upstream defaults (currently Ctrl+b, native layout, spaces, follow,
 stable, supported-agent restore). New projects still need a new workspace,
 not only `cd` in a tab. Change preferences in Herdr and explicitly import the
@@ -54,52 +54,6 @@ message with a sound (it is not proof of an OS banner):
 ```sh
 herdr notification show "Herdr test" --body "Notification and sound check" --sound done
 ```
-
-## Pane layouts on demand
-
-Herdr has no tiling engine, so `tools/mux/bin/herdr-layout` (installed to
-`~/.local/bin`) arranges the active tab only when the user asks. Its tree
-planner is the mux component's `mux_layout_plan` (`~/.local/lib/mux`), shared
-with `mux-layout` on Rex. The focused
-pane is the main one and stays put; the others keep their order:
-
-| Template | Result |
-|---|---|
-| `main-left` | main full height on the left; the others in a column on its right, wrapping into more columns when rows would drop under 20 |
-| `main-top` | main full width on top; the others side by side below, in more rows when columns would drop under 80 |
-| `grid` | every pane in an even grid, main first |
-| `offload` | main alone in its tab; every other pane in its own new tab named after the pane's label (else its terminal title) |
-| `collect` | the reverse: the panes of the tabs picked from the other tabs of the workspace come beside the main pane, as `main-left` around it |
-| `gather` | every pane of the current tab goes beside a destination pane chosen from the other tabs of the workspace (a pane in another workspace is refused before any move), as `main-left` around it, and focus follows |
-
-| Key (after `Ctrl+b`) | Action |
-|---|---|
-| `L` (Shift+l) | Popup menu with every template |
-| `M` (Shift+m) | `main-left` |
-| `O` (Shift+o) | `offload` |
-| `C` (Shift+c) | `collect`: popup listing the other tabs (label · panes · agent status); keys toggle, Enter applies |
-| `I` (Shift+i) | `gather`: popup listing the panes of the other tabs (tab · agent or title) to pick the destination |
-
-Herdr 0.9.5 cannot reorder panes inside one tab (a same-tab `pane move` is a
-no-op, `layout.apply` recreates panes and `pane swap` takes focus), so the
-command passes the other panes through a transient holding tab, rebuilds the
-target tree with `pane move` and sets proportions with `layout.set_split_ratio`.
-Pane IDs, processes and the user's focus survive; re-applying the current
-template only rebalances. Panes keep their tab order; only `collect` and
-`gather` bring panes from other tabs, and they need no saved state because the
-user names the tabs or the destination (`herdr-layout collect <tab>...` and
-`herdr-layout gather <pane>` from a shell, each a full ID, a unique ID suffix or
-a unique label; `herdr-layout --help` lists the commands). A tab name survives a round trip
-through the pane's label. A failure from a key shows as a Herdr toast.
-Agents never call it: the orchestration skill opens each delegated lane in
-its own tab named after the lane's branch slug, which reads the same on a
-desktop and on a phone, and the user collects lanes beside the coordinator when
-they want a split view.
-
-`herdr-layout review [FILE]` and `ops` (or `mux-layout`) open the layout
-presets: a new tab with lazygit and Neovim, or btop, the mux-job logs and the services; every pane opens without
-focus and a missing tool leaves a note in its pane
-([mux](mux.md#layout-presets)). No key binds them.
 
 ## Root-only orchestration
 
@@ -269,8 +223,8 @@ as on Rex, and only the service's own lines after the marker count for
 `--ready`, so neither the typed line nor the header can match.
 
 The pane is followed by its `svc-<name>` label and shell PID (the runner's; an
-older pane's record keeps its shell's PID and start time). A herdr-layout move
-changes the pane ID but not the shell; an unrelated pane or a restored shell
+older pane's record keeps its shell's PID and start time). Moving the pane to
+another tab changes its ID but not the shell; an unrelated pane or a restored shell
 using the old ID is not the service, and a pane Herdr cannot name the shell of
 is never acted on. If the record changes during `stop` (a newer start), it
 refuses and asks you to list before retrying. Herdr cannot atomically
@@ -336,10 +290,8 @@ Hermetic tests: `installer/tests/test_package_lists.py`.
 ## Verification
 
 Run them with `uv run --locked pytest <files>`. `installer/tests/test_herdr_bootstrap.py`
-covers preferences, key bindings, backup, dry-run and runtime preservation without
-a live server or sound; `tools/mux/tests/tools/test_mux_herdr_provider.py` checks the templates against
-a fake server that enforces Herdr's move rules (the commands over both providers: the provider contract suite's
-layout cases); `tools/mux/tests/lane/test_lane_core.py` and
+covers preferences, the native keys, backup, dry-run and runtime preservation without
+a live server or sound; `tools/mux/tests/lane/test_lane_core.py` and
 `tools/mux/tests/lane/test_lane_*.py` cover `lane`; `installer/tests/test_orchestration.py`
 the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
 and `tools/mux/tests/tools/test_mux_herdr_provider.py` the two plugins (laneguard's hook end to end, its handler in
@@ -350,8 +302,8 @@ core and `tools/mux/tests/tools/test_mux_provider_contract.py` the Herdr provide
 check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
 provider's live smoke, which replaced `check_herdr_runtime.py`, #211) checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
-(lanes, services, jobs, layouts, the plugins, agy lanes, the machine, status and
-config commands), plus herdr-layout's read-only socket methods, and that
+(lanes, services, jobs, the plugins, agy lanes, the machine, status and
+config commands), plus the event subscriptions lane uses on the socket, and that
 `herdr config check` passes on the managed config and the installed mux and herdr
 helper modules match the repository (a drift is a warning); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
