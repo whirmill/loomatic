@@ -18,6 +18,7 @@ from types import ModuleType
 import pytest
 
 from fake_provider import FakeProvider
+from loomatic_testkit.constants import constants
 from mux_lane import assignment, results, state
 from mux_lane.config import PUT_NAME
 from mux_lane.errors import LaneError
@@ -29,7 +30,8 @@ LIB = Path(__file__).resolve().parents[2] / "lib"
 def state_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A temporary XDG_STATE_HOME; the lane state directory (<state>) under it."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("LANE_MACHINE_LABEL", "box1")
+    for name, value in constants({"mux_lane.forwarding.MACHINE_LABEL": "box1"}, os.environ).items():
+        monkeypatch.setenv(name, value)
     for name in ("REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV"):
         monkeypatch.delenv(name, raising=False)
     return tmp_path / "lane"
@@ -165,9 +167,36 @@ def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:
     assert assignments.caller({"REX_BLOCK": "block:01a", "HERDR_PANE_ID": "w1:p2"}) == "block:01a"
     assert assignments.caller({}, "coord") == "coord"
     assert assignments.caller({}) == "default"
-    for bad in ("../x", "a b", "-x"):
+    for bad in ("../x", "a b", "-x", ""):  # an empty --as is refused, never taken for no --as
         with pytest.raises(LaneError, match="must match"):
             assignments.caller({}, bad)
+    for bad in ("../x", "a b", "-x", "w1/../../p"):  # a terminal's variable is held to the same rule
+        for env in ({"REX_BLOCK": bad}, {"HERDR_PANE_ID": bad}, {"HERDR_PANE_ID": bad, "HERDR_ENV": "1"},
+                    {"REX_BLOCK": "block:01a", "HERDR_PANE_ID": bad, "HERDR_ENV": "1"}):
+            with pytest.raises(LaneError, match="must match"):
+                assignments.caller(env, "coord")
+        with pytest.raises(LaneError, match="must match"):
+            assignments.cursor_path(Path("/state/lane-a/.meta"), bad)
+
+
+def test_dropping_cursors_goes_on_past_one_that_cannot_be_removed(state_home: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """drop_cursors removes every cursor it can: one unlink failing (not a missing file) leaves only that one."""
+    assignments = store()
+    directory = assignments.lane_meta("lane-a")
+    for who in ("block:01", "block:02", "default"):
+        assignments.write_cursor(directory, who, "s1", checkpoint=1)
+    unlink, failed = Path.unlink, []
+
+    def refuse_first(path: Path, missing_ok: bool = False) -> None:
+        if not failed:
+            failed.append(path.name)
+            raise PermissionError(1, "Operation not permitted", str(path))
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse_first)
+    assert assignments.drop_cursors(directory) == 2
+    assert [path.name for path in directory.glob("cursor-*")] == failed
 
 
 # the usage log -----------------------------------------------------------------------------------------------------
@@ -185,7 +214,7 @@ for n in range(int(sys.argv[3])):
 
 
 def writers(state_home: Path, count: int, rows: int, max_bytes: int | None = None) -> None:
-    env = {**os.environ, "XDG_STATE_HOME": str(state_home.parent), "LANE_MACHINE_LABEL": "box1"}
+    env = {**os.environ, "XDG_STATE_HOME": str(state_home.parent)}  # the fixture's machine label (box1) included
     extra = [str(max_bytes)] if max_bytes else []
     procs = [subprocess.Popen([sys.executable, "-c", WRITER, str(LIB), f"w{index}", str(rows), *extra], env=env)
              for index in range(count)]
@@ -227,6 +256,7 @@ def test_the_usage_log_rotates_once_at_its_bound(state_home: Path, monkeypatch: 
         count += 1
     assert not log.with_name("events.jsonl.2").exists()
     assert log.stat().st_size < 1000 + 300
+    assert (state_home / ".events.jsonl.lock").stat().st_mode & 0o777 == 0o600
     writers(state_home, 6, 100, max_bytes=4000)
     assert all(isinstance(row, dict) for row in lines(log) + lines(rotated))
 
@@ -242,12 +272,23 @@ def test_a_usage_row_names_its_fields_and_never_a_body(state_home: Path) -> None
     assert set(row) == {"v", "ts", "machine", "ev", "send_id", "outcome", "result_sha256"}
 
 
+def test_an_unwritable_usage_log_is_no_error(state_home: Path) -> None:
+    """A usage log that cannot be written (here a directory in its place: refused even to root) never fails the
+    command: record returns False, raises nothing, and rows reads what there is."""
+    usage_log = usage()
+    (state_home / "events.jsonl").mkdir(parents=True)
+    assert usage_log.record("send", send_id="s1", caller="default") is False
+    assert usage_log.rows() == []
+
+
 def test_the_state_prune_keeps_the_usage_log(state_home: Path) -> None:
-    """state.prune_state removes a released lane's old flat files, never the usage log or its rotation."""
+    """state.prune_state removes a released lane's old flat files, never the usage log, its rotation or the lock its
+    rotation takes (an empty file: its mtime never moves)."""
     state_home.mkdir(parents=True)
     old = time.time() - 400 * 86_400
-    for name in ("events.jsonl", "events.jsonl.1", "gone.sent"):
+    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock", "gone.sent"):
         (state_home / name).write_text("{}\n")
         os.utime(state_home / name, (old, old))
     state.prune_state(days=1)
-    assert sorted(path.name for path in state_home.iterdir()) == ["events.jsonl", "events.jsonl.1"]
+    assert sorted(path.name for path in state_home.iterdir()) == [".events.jsonl.lock", "events.jsonl",
+                                                                   "events.jsonl.1"]

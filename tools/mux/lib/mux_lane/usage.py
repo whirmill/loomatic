@@ -44,7 +44,7 @@ def path() -> Path:
 
 
 def machine() -> str:
-    """This machine's name in a row (forwarding.this_machine: LANE_MACHINE_LABEL, else the short host name)."""
+    """This machine's name in a row (forwarding.this_machine)."""
     from .forwarding import this_machine
 
     return this_machine()
@@ -67,7 +67,8 @@ def row(ev: str, **fields: Any) -> dict[str, Any]:
 def rotation_lock(directory: Path) -> Iterator[bool]:
     """Hold the rotation lock (True), or give up after ROTATE_WAIT_S (False)."""
     try:
-        handle = (directory / ROTATE_LOCK).open("a")
+        handle = os.fdopen(os.open(directory / ROTATE_LOCK, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC,
+                                   0o600), "a")
     except OSError:
         yield False
         return

@@ -338,20 +338,22 @@ def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
 
 
 USAGE_LOG = "events.jsonl"  # this machine's usage log (usage.py), and its rotation (events.jsonl.1)
+USAGE_FILES = frozenset({USAGE_LOG, f"{USAGE_LOG}.1", f".{USAGE_LOG}.lock"})  # the log, its rotation, its lock
 
 
 def prune_state(days: float = PRUNE_DAYS) -> int:
     """Remove state files of released lanes (no start record, no pointer to another machine) not touched for `days`.
 
     Flat files only, never a lane directory (`lane prune` removes those), never the release
-    evidence (<lane>.released) of a lane directory still there: prune needs it, and never the usage log."""
+    evidence (<lane>.released) of a lane directory still there: prune needs it, and never the usage log, its rotation
+    or its rotation lock (USAGE_FILES)."""
     directory = state_dir()
     cutoff = time.time() - days * 86_400
     removed = 0
     with contextlib.suppress(OSError):
         for path in directory.iterdir():
             base = path.name.lstrip(".").split(".", 1)[0]
-            if path.suffix in (".lane", ".forward") or not path.is_file() or path.name.startswith(USAGE_LOG):
+            if path.suffix in (".lane", ".forward") or not path.is_file() or path.name in USAGE_FILES:
                 continue
             if path.name.endswith(".released") and os.path.lexists(directory / path.name.removesuffix(".released")):
                 continue

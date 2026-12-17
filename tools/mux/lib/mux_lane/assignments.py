@@ -180,10 +180,12 @@ def rotate(directory: Path, where: Instance, target: str, result_path: str | Non
 
 def caller(env: Mapping[str, str] | None = None, as_name: str | None = None) -> str:
     """Who reads a target's outcomes: the terminal it runs in (REX_BLOCK, unless it is a Herdr pane nested in a Rex
-    terminal: HERDR_PANE_ID), else `as_name` (--as NAME), else "default". LaneError for a name a cursor cannot keep."""
+    terminal: HERDR_PANE_ID), else `as_name` (--as NAME), else "default". LaneError for a name a cursor cannot keep,
+    an empty --as included (only None means no --as)."""
     env = os.environ if env is None else env
     rex, herdr = env.get("REX_BLOCK") or "", env.get("HERDR_PANE_ID") or ""
-    found = (herdr if env.get("HERDR_ENV") == "1" and herdr else rex or herdr) or as_name or DEFAULT_CALLER
+    terminal = herdr if env.get("HERDR_ENV") == "1" and herdr else rex or herdr
+    found = terminal or (DEFAULT_CALLER if as_name is None else as_name)
     if not CALLER.fullmatch(found):
         raise LaneError(f"caller {found!r} must match {CALLER.pattern}")
     return found
@@ -211,10 +213,11 @@ def write_cursor(directory: Path, who: str, send_id: str, **fields: Any) -> dict
 
 def drop_cursors(directory: Path) -> int:
     """Remove every caller's cursor in `directory`: how many."""
-    dropped = 0
+    dropped, found = 0, []
     with contextlib.suppress(OSError):
-        for path in directory.glob(f"{CURSOR_PREFIX}*"):
-            with contextlib.suppress(FileNotFoundError):
-                path.unlink()
-                dropped += 1
+        found = list(directory.glob(f"{CURSOR_PREFIX}*"))
+    for path in found:
+        with contextlib.suppress(OSError):
+            path.unlink()
+            dropped += 1
     return dropped
