@@ -31,8 +31,8 @@ def quota_failure(lane: str, remote: bool = False) -> dict | None:
     """The lane's last outcome when it is a recorded quota or credit failure (quota.on_failure's `quota` with its
     line); None otherwise (none, or a later send, result or other outcome). A lane here keeps it in its assignment
     record's `failure` (a wait or watch writes it once its caller has the outcome; every send and any later outcome
-    clear it); a lane on another machine (`remote`), or one with no record, in its event log here (until the
-    forwarding interface moves onto the record)."""
+    clear it); a lane on another machine (`remote`; its record and `failure` are that machine's), or one with no
+    record, in its event log here (the ledger: until it is retired)."""
     if not remote:
         found = delivery.view(lane, delivery.assignments.DEFAULT_CALLER)
         if found.assigned:

@@ -504,9 +504,10 @@ This machine keeps a pointer (<lane>.forward: the machine and the lane's block
 there) and the delivery record: every later command on that name (brief, send,
 wait, watch, read, result, put, close; status lists it, one call per machine) is
 forwarded with the instance the pointer binds (a reused name is refused there)
-and this machine's cursors; a wait or watch runs in the foreground there and
-never advances that machine's .sent or .seen, and the cursor here advances only
-for an outcome delivered here. A Codex thread is woken here. A coordinator
+and this machine's cursors; a wait or watch runs in the foreground there, judged
+by the lane's assignment record there and your cursor kept here: there it writes
+the record's delivered digest once it handed the outcome over, never your
+cursor, which advances here only for an outcome delivered here. A Codex thread is woken here. A coordinator
 lane's lane carries its parent and depth there, where LANE_MAX_DEPTH applies.
 An unreachable machine is reported, never treated as a lane result.""",
     "async": """Never `&`: a foreground `send`, `wait` or `watch` (Claude Code, Pi, Antigravity) refuses,

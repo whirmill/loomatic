@@ -13,9 +13,16 @@ Delivery is staged while the outcome is built (stage) and written only once the 
 (commit): the record's `delivered` digest and `failure` (the last failed outcome, which `lane reroute` reads; any other
 outcome clears it), then the caller's cursor, then a usage-log row.
 
-A target with no record (the provider could not tell its pane instance; a send from before records) and a command
-another machine forwarded here keep the send marker (`.sent`, forwarded.py's scratch copy of the caller's cursors) until
-the forwarding interface moves onto the record (stage 13 B7).
+A target with no record (the provider could not tell its pane instance; a send from before records) keeps the send
+marker (`.sent`; for a command another machine forwarded here, forwarded.py's scratch copy of the caller's).
+
+Forwarding (interface 2, stage 13 B7): the record lives on the target's machine and only there; the cursor lives on
+the caller's machine and only there. A wait or watch another machine forwarded here judges by this machine's record and
+the caller's cursor its envelope carries (shipped_cursor); once it printed the outcome to the caller (handed over) it
+writes the record's `delivered` and `failure` here and sends the caller's new cursor back in its trailer
+(`deliveries`), which the caller writes beside its pointer only once it delivered the outcome itself (keep_cursors). A
+connection lost in between leaves the caller's cursor where it was: its next wait gets the result again, marked as
+delivered before.
 """
 from __future__ import annotations
 
@@ -26,6 +33,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import mux_shared
 
 from . import assignments, ctx, usage
 from .assignment import send_target
@@ -54,9 +63,8 @@ class View:
 
     @property
     def assigned(self) -> bool:
-        """Whether the engine judges by the record (else by the legacy send marker: no record, or a command another
-        machine forwarded here, whose delivery records are its caller's until stage 13 B7)."""
-        return self.record is not None and judged_here()
+        """Whether the engine judges by the record (else by the legacy send marker: no record)."""
+        return self.record is not None
 
     @property
     def send_id(self) -> str | None:
@@ -116,11 +124,21 @@ class View:
         return assignments.wait_marker(self.directory, self.who)
 
 
-def judged_here() -> bool:
-    """Whether this process judges by assignment records: a command typed here, or a watch's local group this machine
-    runs in a child of its own (forwarding.fan_out_watch: its deliveries go back to the parent, `deliveries`); a
-    command another machine forwarded here keeps that machine's records (until stage 13 B7)."""
-    return ctx.FORWARDED is None or bool(getattr(ctx.FORWARDED, "local", False))
+def forwarded_here() -> bool:
+    """Whether this process runs a command another machine forwarded here (not a watch's local group, which this
+    machine runs in a child of its own): its caller's cursors are that machine's (shipped_cursor, keep_cursors)."""
+    return ctx.FORWARDED is not None and not getattr(ctx.FORWARDED, "local", False)
+
+
+def shipped_cursor(target: str, who: str, send_id: str | None) -> dict:
+    """`who`'s cursor of `target` for the send `send_id`, as the forwarded command's envelope carries it from the
+    caller's machine (forwarding.cursor); {} when it carries none, another caller's, or one for another send."""
+    cursors = getattr(ctx.FORWARDED, "cursors", None)
+    entry = cursors.get(target) if isinstance(cursors, dict) else None
+    if not isinstance(entry, dict) or entry.get("who") != who or send_id is None:
+        return {}
+    data = entry.get("cursor")
+    return dict(data) if isinstance(data, dict) and data.get("send_id") == send_id else {}
 
 
 def caller(as_name: str | None = None) -> str:
@@ -154,8 +172,10 @@ def reread(found: View) -> View:
     if found.directory is None or found.where is None:
         return found
     record = assignments.current(found.directory, found.where)
-    cursor = (assignments.read_cursor(found.directory, found.who, record.get("send_id"))
-              if record and found.who != assignments.DEFAULT_CALLER else {})
+    cursor: dict = {}
+    if record and found.who != assignments.DEFAULT_CALLER:  # a forwarded caller's is its machine's, from its envelope
+        cursor = (shipped_cursor(found.target, found.who, record.get("send_id")) if forwarded_here()
+                  else assignments.read_cursor(found.directory, found.who, record.get("send_id")))
     return View(found.target, found.who, found.directory, found.where, record, cursor)
 
 
@@ -194,11 +214,16 @@ def stage(found: View, kind: str, **fields: Any) -> None:
 def commit(delivered: bool) -> None:
     """The staged outcomes were printed (`delivered`) or not: write each one's record and cursor (best effort: a busy
     lock or an unwritable file only means the next wait gives it again), then the usage log's row. Nothing is written
-    for an outcome that was not delivered."""
+    for an outcome that was not delivered. A command another machine forwarded here printed it to that machine: the
+    record is written here, the caller's cursor goes back in the trailer (keep_cursors writes it there)."""
     staged, ctx.DELIVERY = list(ctx.DELIVERY), []
     if not delivered:
         return
     if ctx.FORWARDED is not None:  # a watch's local group in a child: printed to its parent, which writes them (apply)
+        if forwarded_here():
+            for item in staged:
+                with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError):
+                    write_record(item)
         if isinstance(ctx.FORWARD_RESULT, dict):
             ctx.FORWARD_RESULT["deliveries"] = [exported(item) for item in staged]
         return
@@ -242,9 +267,31 @@ def apply(rows: object) -> None:
 
 
 def write(item: Staged) -> None:
+    """A delivered outcome here: the target's record (write_record), then the caller's cursor."""
+    if write_record(item):
+        advance(item.view, **cursor_fields(item.kind, item.fields))
+
+
+def cursor_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+    """What a delivered outcome of `kind` sets in its caller's cursor: the outcome, the result it gave, the checkpoint
+    counts it consumed and the once-per-send outcomes reported."""
+    cursor: dict[str, Any] = {"kind": kind}
+    sha = fields.get("sha256")
+    if kind == "result" and sha:
+        cursor.update(result=sha, line=fields.get("line"), state=fields.get("state"))
+    if isinstance(fields.get("checkpoints"), dict):
+        cursor["checkpoints"] = fields["checkpoints"]
+    if fields.get("reported") is not None:
+        cursor["reported"] = sorted(str(kind) for kind in fields["reported"])
+    return cursor
+
+
+def write_record(item: Staged) -> bool:
+    """A delivered outcome's change to the target's record on this machine (`delivered`, `failure`) and its usage-log
+    row; whether the record names a send it could be written for."""
     found, kind, fields = item.view, item.kind, item.fields
     if found.directory is None or found.where is None or found.send_id is None:
-        return
+        return False
     change: dict[str, Any] = {}
     sha = fields.get("sha256")
     if kind == "result" and sha:
@@ -256,14 +303,6 @@ def write(item: Staged) -> None:
         change["failure"] = None
     if change:
         assignments.deliver(found.directory, found.where, found.send_id, change, sent=found.record_sent())
-    cursor: dict[str, Any] = {"kind": kind}
-    if kind == "result" and sha:
-        cursor.update(result=sha, line=fields.get("line"), state=fields.get("state"))
-    if isinstance(fields.get("checkpoints"), dict):
-        cursor["checkpoints"] = fields["checkpoints"]
-    if fields.get("reported") is not None:
-        cursor["reported"] = sorted(str(kind) for kind in fields["reported"])
-    advance(found, **cursor)
     latency = None
     if kind == "result" and isinstance(fields.get("file"), str):
         with contextlib.suppress(OSError):
@@ -274,6 +313,7 @@ def write(item: Staged) -> None:
                  backend=found.where.provider if found.where else None, kind=harness,
                  checkpoint_kind=str(kinds[0]) if kind == "checkpoint" and kinds else None,
                  result_sha256=sha if kind == "result" else None, latency_s=latency)
+    return True
 
 
 def merged(kept: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
@@ -311,3 +351,41 @@ def advance(found: View, **fields: Any) -> bool:
             kept = {}
         assignments.write_cursor(found.directory, found.who, found.send_id, **{**merged(kept, fields), "sent": sent})
         return True
+
+
+def keep_cursors(rows: object, who: str, lanes: list[str]) -> int:
+    """The outcomes a command forwarded to another machine delivered (its trailer's `deliveries`), once this process
+    printed them: `who`'s cursor of each of `lanes` there, written here beside its pointer (the record is that
+    machine's). Only `who`'s rows (never the shared "default": it keeps none); a cursor here of a later send is never
+    overwritten by an older wait's. How many it wrote."""
+    if who == assignments.DEFAULT_CALLER:
+        return 0
+    written = 0
+    for row in rows if isinstance(rows, list) else []:
+        with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError, TypeError, KeyError):
+            target, send_id, sent = str(row["target"]), row["send_id"], row["sent"]
+            if (target not in lanes or row["who"] != who or not isinstance(send_id, str) or not send_id
+                    or not isinstance(sent, (int, float))):
+                continue
+            fields = row["fields"] if isinstance(row["fields"], dict) else {}
+            cursor = cursor_fields(str(row["kind"]), {key: fields[key] for key in WRITTEN if key in fields})
+            directory = assignments.lane_meta(target)
+            with records_locked(timeout=lock_timeout()):
+                held = mux_shared.read_json(assignments.cursor_path(directory, who)) or {}
+                if isinstance(held.get("sent"), (int, float)) and held["sent"] > sent:
+                    continue  # a later send's cursor, kept here by a later wait
+                kept = {key: value for key, value in held.items() if key not in ("caller", "send_id", "updated")}
+                if held.get("send_id") != send_id or kept.get("sent") != sent:
+                    kept = {}
+                assignments.write_cursor(directory, who, send_id, **{**merged(kept, cursor), "sent": sent})
+                written += 1
+    return written
+
+
+def drop_kept_cursors(lane: str) -> None:
+    """Every caller's cursor of a lane on another machine, kept here (keep_cursors): its pointer is gone."""
+    with contextlib.suppress(LaneError, OSError):
+        directory = assignments.lane_meta(lane)
+        assignments.drop_cursors(directory)
+        for path in (directory, directory.parent):  # only once empty: nothing else of this machine's is removed
+            path.rmdir()

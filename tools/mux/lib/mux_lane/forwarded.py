@@ -3,17 +3,20 @@
 The caller runs `lane forwarded --interface N` here over SSH (or as a child of its own `watch`) and writes one JSON
 line on stdin, the envelope: the command's words, this machine's backend for it, who forwards it (its machine, its
 coordinator pane and session label, the lane it runs in), the contents of its local files, its cursors (each named
-lane's delivery record and the tail of its event log), the instance each named lane must be and, for a start, the
-route it resolved and its trust decision. A target speaking another interface refuses before reading anything.
+lane's delivery record and the tail of its event log, and the caller's name and its cursor of the lane's assignment
+record), the instance each named lane must be and, for a start, the route it resolved and its trust decision. A target speaking another interface refuses before reading anything.
 
-The command then runs here as typed here, with three differences: the coordinator is the envelope's (never a pane
-variable: an SSH session has none), the named lanes must be the instances the caller's pointers bind, and the delivery
-records (state.OVERLAY_SUFFIXES) and quota markers live in a scratch directory seeded with the caller's cursors, so a
-forwarded wait never advances this machine's `.sent` or `.seen`. The last line of stdout is the trailer
-(TRAILER + JSON): the scratch records and the new events, which the caller applies only once it delivered the
-outcome, and the identity of each named lane's record here; it echoes the envelope's nonce, so the caller never takes a
-trailer-like line the command printed (a pane's text, a file's). A held command (a wait, a watch, a send that waits)
-stops when its stdin closes: the caller went away.
+The command then runs here as typed here, with four differences: the coordinator is the envelope's (never a pane
+variable: an SSH session has none), the named lanes must be the instances the caller's pointers bind, the legacy
+delivery records (state.OVERLAY_SUFFIXES) and quota markers live in a scratch directory seeded with the caller's
+cursors, so a forwarded wait never advances this machine's `.sent` or `.seen`, and (interface 2) a wait or watch on a
+lane with an assignment record here judges by that record and the caller's cursor from the envelope (its `--as`
+name): it writes the record's `delivered` and `failure` here once it printed the outcome, never a cursor
+(delivery.commit). The last line of stdout is the trailer (TRAILER + JSON): the scratch records and the new events and
+the caller's new cursors (`deliveries`), which the caller applies only once it delivered the outcome, and the identity
+of each named lane's record here; it echoes the envelope's nonce, so the caller never takes a trailer-like line the
+command printed (a pane's text, a file's). A held command (a wait, a watch, a send that waits) stops when its stdin
+closes: the caller went away.
 """
 from __future__ import annotations
 
