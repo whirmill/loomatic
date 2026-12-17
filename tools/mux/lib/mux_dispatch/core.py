@@ -1,7 +1,7 @@
 """Multiplexer-neutral launchers: choose Rex or Herdr, then run the tool on that backend (docs/mux.md).
 
-`lane` and `lane-heavy` run in-process on both backends (the lane engine, mux_lane, and mux_heavy). `mux-layout`,
-`mux-service` and `mux-job` are the neutral names of `herdr-layout`, `herdr-service` and `herdr-job`: on the Herdr
+`lane` and `lane-heavy` run in-process on both backends (the lane engine, mux_lane, and mux_heavy). `mux-service`
+and `mux-job` are the neutral names of `herdr-service` and `herdr-job`: on the Herdr
 backend they exec the Herdr tool unchanged, with the environment unchanged (both read the neutral MUX_SERVICE_*,
 MUX_JOB_* and MUX_CALL_S names); on the Rex backend they call `main(argv)` of the tool's `mux_rex` module; while that module is missing, they exit 69 and
 say so. `mux backend` reports the choice and its source; `mux backend set rex|herdr` records this machine's choice;
@@ -9,7 +9,7 @@ say so. `mux backend` reports the choice and its source; `mux backend set rex|he
 
 There is no built-in backend. Without a choice (no MUX_BACKEND, no Rex or Herdr session, no
 `backend` in this machine's config.toml), a command that creates something (`lane start`, `mux-job run`,
-`mux-service start`, `mux-layout`) exits 2 with the `mux backend set` hint, while a command keyed by an existing
+`mux-service start`) exits 2 with the `mux backend set` hint, while a command keyed by an existing
 record runs on that record's backend: a lane's start record names it (`lane` runs the lane engine with no
 backend of its own), a job's or a service's record lives in its backend's state directory.
 """
@@ -48,7 +48,6 @@ class Tool:
 TOOLS = {
     # lane: the lane engine in-process on both backends (run_lane); a lane's start record names its backend.
     "lane": Tool(None, "mux_rex.lane", "mux_lane"),
-    "mux-layout": Tool("herdr-layout", "mux_rex.layout", "mux_rex.layout"),
     "mux-service": Tool("herdr-service", "mux_rex.service", "mux_rex.service"),
     # mux-job: both backends share mux_job's core; herdr-job runs mux_herdr.job.
     "mux-job": Tool("herdr-job", "mux_rex.job", "mux-job"),
@@ -93,9 +92,9 @@ Subcommands:
                             MUX_BACKEND, else HERDR_ENV=1, else REX_BLOCK,
                             else `backend` in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml (this machine's
                             choice), else none: there is no built-in backend (`none`, exit 0; with --json
-                            "backend": null). Without one, lane start, mux-job run, mux-service start and
-                            mux-layout exit 2 with the fix; commands on existing lanes, jobs and services
-                            run on their records' backend.
+                            "backend": null). Without one, lane start, mux-job run and mux-service start
+                            exit 2 with the fix; commands on existing lanes, jobs and services run on their
+                            records' backend.
   backend set rex|herdr     Record this machine's choice in that config.toml (atomic; other keys and comments
                             are kept). It applies outside a Rex or Herdr session: inside one, the session decides.
   hosts [--json]            List the saved machines of every backend (Rex hosts, Herdr machines) without

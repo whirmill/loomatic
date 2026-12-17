@@ -5,8 +5,8 @@ explicitly (`block inspect|close|rename B`, `block call -b B`, `capture -b B`, `
 `api call block.event`) runs without REX_BLOCK and REX_SESSION, so a block in another session (or moved to one)
 still resolves; a call about the caller itself (`whoami`) keeps them (`keep_scope`).
 
-Used by mux-service and mux-job on Rex (mux_rex/service.py, mux_rex/job.py, through `Client`), mux-layout on Rex
-(`find_rex`), the lane engine's Rex backend (mux_lane/backend_rex.py: every rex call it makes, through `spawn` and
+Used by mux-service and mux-job on Rex (mux_rex/service.py, mux_rex/job.py, through `Client`), `mux hosts`'s Rex
+lister (`find_rex`), the lane engine's Rex backend (mux_lane/backend_rex.py: every rex call it makes, through `spawn` and
 `bounded_call`, with its own error mapping). The process identity helpers (`pid_alive`,
 `pid_identity`, `pid_started`, `parse_lstart`) are here too: a Rex service's runner is identified by its PID and
 start time. Standard library only, plus mux_shared (the bundled CLI's path).

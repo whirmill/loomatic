@@ -975,8 +975,8 @@ class FileWatcher:
 
 # Backends: the two multiplexers as the code knows them ---------------------------------------------------------
 #
-# docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service,
-# mux-layout and the dispatcher):
+# docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service and the
+# dispatcher):
 #
 # - BACKEND_NAMES: the backends, in no preferred order (alphabetical; neither is a default).
 # - Capabilities: the backend-native extras of docs/mux.md's "Capability differences" table, one Capability per
@@ -1072,7 +1072,6 @@ class Seam:
 
 # The `lane` records live in the lane state directory whatever the backend (each start record names its backend),
 # and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (providers: mux_provider.LaneProvider).
-# mux-layout on Herdr talks to Herdr's socket (HERDR_SOCKET_PATH), not to a CLI.
 SEAMS: dict[str, dict[str, Seam]] = {
     "lane": {
         "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV")),
@@ -1086,10 +1085,6 @@ SEAMS: dict[str, dict[str, Seam]] = {
         "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV"), ("herdr-service",)),
         "rex": Seam("rex", ("MUX_SERVICE_REX",), ("REX_BLOCK",), ("mux-service", "rex")),
     },
-    "mux-layout": {
-        "herdr": Seam("", (), ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_ACTIVE_PANE_ID", "HERDR_PANE_ID")),
-        "rex": Seam("rex", (), ("REX_BLOCK",)),
-    },
 }
 
 
@@ -1102,7 +1097,7 @@ def seam_env(tool: str, backend: str, bin_dir: str | os.PathLike[str], env: Mapp
              commands_dir: str | os.PathLike[str] | None = None) -> dict[str, str]:
     """The environment that runs `tool` through its launcher on `backend` against the multiplexer CLI in `bin_dir` (a
     fake rex or herdr, named as the seam's `cli`): `env` (default os.environ) with MUX_BACKEND set, `bin_dir` first
-    on PATH (then `commands_dir`: where the launcher finds a Herdr command, herdr-service, herdr-layout, herdr-job,
+    on PATH (then `commands_dir`: where the launcher finds a Herdr command, herdr-service or herdr-job,
     when it is not beside the launcher, such as the repository's herdr/bin) and every `cli_env` variable naming
     `bin_dir/<cli>`. The other backend's pane variables are removed, so nothing but MUX_BACKEND picks the backend;
     the caller sets this backend's own (`pane_env`) when the scenario runs in a pane."""

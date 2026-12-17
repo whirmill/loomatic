@@ -55,7 +55,7 @@ CHECKED_COMPONENTS = ("mux", "herdr")
 LOCAL_BIN = "~/.local/bin/"
 PLUGIN_MANIFEST = "herdr-plugin.toml"
 # The fixture launchers (fixture_launchers): two plain ones, and one that execs FIXTURE_SERVICE beside it, as
-# mux-service and mux-layout exec herdr-service and herdr-layout on the Herdr backend.
+# mux-service execs herdr-service on the Herdr backend.
 FIXTURE_LANE = "fixture-lane"
 FIXTURE_SERVICE = "fixture-service"
 FIXTURE_CHAIN = "fixture-mux-service"
@@ -549,8 +549,8 @@ class CheckoutBytecodeTests(Base):
     GUARDED = (("tools/gpu/providers/colab/lib", "tools/gpu/tests/test_colab_llm.py", "ColabTests.test_opt_in_only"),
                ("tools/gpu/providers/vast/lib", "tools/gpu/tests/test_vast_llm.py",
                 "VastLlmTests.test_repository_profiles_are_valid_and_consistent"),
-               ("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_rex_provider.py",
-                "MuxRexLayoutTest.test_no_bytecode_in_repository"),
+               ("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_launchers.py",
+                "MuxLaunchersTest.test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode"),
                ("tools/mux/lib", "tools/mux/tests/tools/test_mux_launchers.py",
                 "MuxLaunchersTest.test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode"))
 

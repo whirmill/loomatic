@@ -1,7 +1,7 @@
 # loomatic-mux: the multiplexer-neutral orchestration tools (stage 7 layout, #174): the launchers (bin/lane, lane-heavy,
-# mux, mux-job, mux-layout, mux-service, the Herdr backends herdr-job, herdr-layout, herdr-service, and git-ff-default),
-# their modules (lib/: the lane engine mux_lane, the dispatcher, the Rex and Herdr backends, the shared service, job and
-# layout cores, the notifier and the lane session hook), the Herdr plugins (herdr-plugins/autoname, laneguard) and the
+# mux, mux-job, mux-service, the Herdr backends herdr-job, herdr-service, and git-ff-default),
+# their modules (lib/: the lane engine mux_lane, the dispatcher, the Rex and Herdr backends, the shared service and job
+# cores, the notifier and the lane session hook), the Herdr plugins (herdr-plugins/autoname, laneguard) and the
 # example routing table (routing.example.toml). Not a package: nothing is built from here; the installer copies bin/
 # into ~/.local/bin, lib/ into ~/.local/lib/mux and links the plugins (installer/manifest.toml); runtime standard-library
 # only. Its tests (tests/lane and tests/tools, the CI shards) import the modules, the fakes (tests/fakes) and each
@@ -9,7 +9,7 @@
 [project]
 name = "loomatic-mux"
 version = "0"
-description = "Loomatic's orchestration tools: lane, lane-heavy, mux-job, mux-service, mux-layout and their backends"
+description = "Loomatic's orchestration tools: lane, lane-heavy, mux-job, mux-service and their backends"
 requires-python = ">=3.11"
 dependencies = []
 

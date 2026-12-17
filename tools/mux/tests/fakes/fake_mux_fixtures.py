@@ -1236,11 +1236,11 @@ esac
 # The repository's mux launchers (tools/mux/bin). The Herdr commands moved beside them (#174), as they are installed
 # side by side in ~/.local/bin, and a launcher prefers the Herdr command next to itself (mux_dispatch.herdr_tool).
 MUX_BIN = Path(__file__).resolve().parents[2] / "bin"
-MUX_LAUNCHERS = ("lane", "lane-heavy", "mux-layout", "mux-service", "mux-job", "mux")
+MUX_LAUNCHERS = ("lane", "lane-heavy", "mux-service", "mux-job", "mux")
 
 
 def mux_launchers(directory: Path) -> Path:
-    """DIRECTORY with a link to each of the repository's six mux launchers and nothing else, so a launcher run from
+    """DIRECTORY with a link to each of the repository's five mux launchers and nothing else, so a launcher run from
     there has no herdr-* beside it: the test's fake on PATH, or none, is the Herdr command it runs. A link resolves to
     tools/mux/bin, so the launcher still imports the repository's lib/."""
     directory.mkdir(parents=True, exist_ok=True)

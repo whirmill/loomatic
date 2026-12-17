@@ -370,7 +370,7 @@ link. A shell that inherits the overlay's `LG_CONFIG_FILE` from a process starte
 Homebrew `git-delta` or a distro `delta` is never uninstalled.
 
 The opt-in `glow` component (Markdown viewer) is gone too: read lane briefs, result
-files and runbooks in Neovim (`nvim -R FILE`; `mux-layout review` opens it) or
+files and runbooks in Neovim (`nvim -R FILE`) or
 `less`. Its last managed `glow.yml` (at `~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux), the
 `glow.installed` marker and the pinned `~/.local/share/glow/3.1.0` with its `~/.local/bin/glow` link are removed by
 hand ([cleanup.md](cleanup.md)). A Homebrew or distro `glow` stays,
@@ -403,8 +403,8 @@ The opt-in `gh-dash` component (GitHub dashboard) is gone; use `gh pr list`,
 its `~/.local/bin/gh-dash` link are removed by hand ([cleanup.md](cleanup.md)). gh-dash's
 own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
-The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
-follows the mux-job logs with `tail -F`, and `jq` (in the harnesses' toolbelt, the `agent-shell` component) reads
+The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-job log` and `tail -F`
+follow the mux-job logs, and `jq` (in the harnesses' toolbelt, the `agent-shell` component) reads
 JSON. The `lnav-jless.installed` marker and the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0`
 with their `~/.local/bin/lnav` and `~/.local/bin/jless` links are removed by hand ([cleanup.md](cleanup.md)).
 lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
@@ -455,6 +455,13 @@ sync still run the guard's hook (a framed hook refuses an answer without the gua
 The guard's hook groups (Claude Code, Codex, Antigravity's `loomatic-lane-authority`) and
 `~/.pi/agent/packages/loomatic-core/lane-authority.ts` are removed by hand since stage 8c (#171):
 [cleanup.md](cleanup.md).
+
+### Retired: `mux-layout` and `herdr-layout`
+
+The pane arranger is gone (owner decision, #251): panes are arranged in the Rex and Herdr apps. The next sync drops its Herdr key bindings (`~/.config/herdr/config.toml`) and the Rex "Layout…" action
+(`~/.config/rex/init.lua`); its commands `~/.local/bin/mux-layout` and `~/.local/bin/herdr-layout` and its modules
+(`mux_layout_plan.py`, `mux_layout_presets.py`, `mux_rex/layout.py` and `mux_herdr/layout.py` under
+`~/.local/lib/mux`) stay until removed by hand: [cleanup.md](cleanup.md).
 
 ### Overlay: your machine-local files from a repository of your own
 
@@ -600,8 +607,8 @@ files: it installs the pinned `rex` server binary and runs `rex skill setup`):
 | `pi` | `dotfiles/pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `dotfiles/claude/` | managed files in `~/.claude` |
 | `antigravity` | `dotfiles/antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
-| `herdr` | `dotfiles/herdr/.config/herdr/`, `tools/mux/bin/herdr-{layout,service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
-| `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
+| `herdr` | `dotfiles/herdr/.config/herdr/`, `tools/mux/bin/herdr-{service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
+| `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
 | `orchestration` | `skills/orchestration/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `tools/engram/` (`bin/agent-memory`, `hooks/`, `lib/`), `skills/engram-memory/` | `agent-memory` CLI, hooks and skill for Codex and Claude |
 | `worktrunk` | `dotfiles/worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate`; `wt` 0.84.0 from `installer/mise.toml` (every harness component installs it too) |
@@ -711,8 +718,8 @@ manager. Notable install paths:
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`.
-- The `toolkit` component's tools come from the [package lists](#package-sources): `bat`, `btop` (the resource
-  monitor `mux-layout ops` opens), `watch`, `direnv`, `tree`, `pv` and `lazygit` (`nvim`'s too) unpinned, from
+- The `toolkit` component's tools come from the [package lists](#package-sources): `bat`, `btop` (a resource
+  monitor), `watch`, `direnv`, `tree`, `pv` and `lazygit` (`nvim`'s too) unpinned, from
   `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the distribution
   on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75); `gitleaks`
   8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or `gitleaks dir` before a commit)

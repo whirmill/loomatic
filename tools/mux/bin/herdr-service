@@ -31,8 +31,8 @@ interrupted by hand. When the command is over for good the pane's shell is your 
 markers for a lane's service). A pane closed by hand while the command runs is recorded and told by the runner
 (its SIGHUP, whatever ID the pane has now), and otherwise by the laneguard plugin (`closed`).
 
-The pane is followed by its label `svc-<name>` and its shell's PID (the runner's): a pane that herdr-layout moved
-(and so got a new ID) is found again and the record updated; an ID alone never closes a pane.
+The pane is followed by its label `svc-<name>` and its shell's PID (the runner's): a pane moved in Herdr
+(and so given a new ID) is found again and the record updated; an ID alone never closes a pane.
 
 `restart` uses the recorded cwd, command, --ready, --timeout-s and --respawn; it targets the `"services"` workspace
 (moving legacy services from a caller's workspace into `"services"`), unless the service was pinned with
