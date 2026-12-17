@@ -27,6 +27,10 @@ SYNC = ROOT / "installer/sync.py"
 
 MANIFEST = load_manifest(ROOT / "installer/manifest.toml")
 RECORD = ".local/state/loomatic/installed.json"
+# A former full install's recorded dependencies (before the dependency engine retired, #239): git, the agent toolbelt
+# agent-shell adopts (adopts_dependencies) and semgrep, which the semgrep component adopts. Under access-only none of
+# them may bring its adopting component back into the record.
+FORMER_DEPENDENCIES = ["git", *MANIFEST["components"]["agent-shell"]["adopts_dependencies"], "semgrep"]
 # The package tools no access-only install may run; each fake records its call.
 PACKAGE_TOOLS = ("uv", "brew", "mise", "npm", "curl", "wget", "sudo", "pacman", "apt-get", "dnf")
 FAKE_TOOL = "#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\nexit 0\n"
@@ -145,12 +149,12 @@ class AccessOnlyProfileTests(InstallerHome):
 
     def test_an_upgraded_home_records_only_what_the_profile_syncs(self) -> None:
         # A home a full install recorded, then moved to access-only (umbrel, #239): the record lists the profile's
-        # components, not the former full selection's, and no dependency (the profile installs none).
+        # components, not the former full selection's (nor those its former dependencies adopt: agent-shell, semgrep),
+        # and no dependency (the profile installs none).
         record = self.home / RECORD
         record.parent.mkdir(parents=True)
-        record.write_text(json.dumps({"format": 1, "profile": "full", "dependencies": ["git"],
-                                      "components": ["agent-shell", "bash-login", "herdr", "mux", "pi", "rex",
-                                                     "zsh"]}))
+        record.write_text(json.dumps({"format": 1, "profile": "full", "dependencies": FORMER_DEPENDENCIES,
+                                      "components": ["bash-login", "herdr", "mux", "pi", "rex", "zsh"]}))
         done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
         # bash-login, recorded before, is one of the profile's: it stays recorded beside the zsh this run synced; the
@@ -169,8 +173,8 @@ class AccessOnlyProfileTests(InstallerHome):
         record = self.home / RECORD
         record.parent.mkdir(parents=True)
         stale = {"format": 1, "profile": "access-only", "repo": str(ROOT), "time": "earlier",
-                 "components": ["agent-shell", "bash-login", "herdr", "mux", "pi", "rex", "zsh"]}
-        for seeded in (stale, {**stale, "dependencies": ["git"]}):
+                 "components": ["bash-login", "herdr", "mux", "pi", "rex", "zsh"]}
+        for seeded in (stale, {**stale, "dependencies": FORMER_DEPENDENCIES}):
             with self.subTest(dependencies="dependencies" in seeded):
                 record.write_text(json.dumps(seeded))
                 done = self.install("--yes")

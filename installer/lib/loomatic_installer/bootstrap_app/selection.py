@@ -239,9 +239,12 @@ class SelectionMixin:
             previous = {key: value for key, value in previous.items() if key not in ("components", "dependencies")}
         if self.profile is not None and self.profile.components is not None:
             # A profile listing its components (access-only) records what it syncs: the components an earlier full
-            # install recorded are no longer synced, checked or counted as installed on this home.
+            # install recorded are no longer synced, checked or counted as installed on this home, and neither are
+            # those its former dependencies adopt (adopts_dependencies), so the dependencies go before the record reads
+            # them below, as for a new pin.
             kept = recorded_components(self.manifest, previous) & set(self.profile.components)
-            previous = {**previous, "components": sorted(kept)}
+            previous = {**{key: value for key, value in previous.items() if key != "dependencies"},
+                        "components": sorted(kept)}
         record = {
             "format": 1,
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),
