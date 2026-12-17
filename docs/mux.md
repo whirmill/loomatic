@@ -919,7 +919,7 @@ Formerly the engine was a package in the herdr component's `~/.local/lib/herdr/`
 library `~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py` (no fallback import from there). A leftover copy of the former package, the library or the shim that
 later stood at the old guard path shadows nothing (no code imports it) and is removed by hand
-([cleanup.md](cleanup.md)). A lane on another machine is reached by forwarding (`lane forwarded --interface 1`, #220;
+([cleanup.md](cleanup.md)). A lane on another machine is reached by forwarding (`lane forwarded --interface 2`, #220;
 `lane remote`, the former protocol 6, answers protocol 7 so an older coordinator stops and names the machine to
 sync), and lane state stays in `~/.local/state/lane/`. There is no migration: lanes are closed before the cutover, and
 the old `~/.local/state/` directory of the former engine is moved to `~/.local/state/lane` by hand on each machine

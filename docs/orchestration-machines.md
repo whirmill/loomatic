@@ -48,7 +48,7 @@ side as `zsh -lc '…'`.
 ## How it works
 
 A `--machine` command is forwarded at its entry to the target's own `lane` (#220): the coordinator's `lane` runs
-`ssh <target> zsh -lc 'lane forwarded --interface 1'`
+`ssh <target> zsh -lc 'lane forwarded --interface 2'`
 and writes one JSON line on its stdin, the envelope: the command's words as typed (spaces and shell
 words never cross a shell), the launcher's backend, the caller (its machine label, its pane, its lane for a coordinator
 lane, the target label), the local files the command reads (`--task`, `--file`, put's source) inline, the caller's
@@ -70,10 +70,19 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   with the instance the pointer binds (pane and generation): a name closed or started again there since is refused
   there ("not the lane your pointer binds") and `close` then drops the pointer here. `status` lists the pointers, one
   forwarded `status` per machine.
-- Waits are non-mutating there: the delivery records (`.sent`, `.events`, `.seen`, `.pid`, `.watch`) of a forwarded
-  command live in a scratch directory seeded with the caller's cursors (its send marker, the tail of its event log), so
-  a forwarded wait or watch never advances that machine's own cursors; the trailer sends back the changes, which the
-  coordinator applies only after it delivered the outcome (an outcome not delivered leaves its cursor as it was).
+- The assignment record stays on the lane's machine, the caller's cursor on the caller's (interface 2, stage 13 B7):
+  a forwarded wait or watch names its caller there (`--as`: its terminal here, else its own `--as`) and carries that
+  caller's cursor of the lane, kept here beside the pointer (`<lane>/.meta/cursor-<caller>`, removed with the
+  pointer). There it judges by the lane's record and that cursor; once it handed the outcome over it writes the
+  record's `delivered` and `failure` there (so `status` and `lane reroute` there read it) and sends the new cursor
+  back, which the coordinator writes here only after it delivered the outcome itself. A connection lost in between
+  leaves the cursor here as it was: the re-armed wait gives the result again, marked as delivered before (a duplicate,
+  never a loss). The shared `default` caller keeps no cursor and replays.
+- The legacy delivery records (`.sent`, `.events`, `.seen`, `.pid`, `.watch`; the only ones for a lane there with no
+  assignment record) of a forwarded command live in a scratch directory seeded with the caller's (its send marker,
+  the tail of its event log), so a forwarded wait or watch never advances that machine's own; the trailer sends back
+  the changes, which the coordinator applies only after it delivered the outcome (an outcome not delivered leaves
+  them as they were).
   A wait or watch there runs held: its SSH session's stdin stays open, and it ends when the coordinator's side goes
   (EOF, or ssh's keepalives about a minute after a dropped network). While it runs, `<lane>.remote-pid` there names it,
   so that machine's laneguard and `status` count the lane as armed. A watch over lanes on several machines runs one
@@ -84,7 +93,8 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   names its parent, and that machine's `LANE_MAX_DEPTH` applies. The parent sees the child in its `status`, wakes for
   its question or alert checkpoints, and `close --cascade` closes it on its machine.
 - Interface number. `lane forwarded --interface N` refuses before anything when N is not its own, naming the machine to
-  sync; an older `lane` there (no `forwarded`) is named as predating forwarding, and an older coordinator's `lane
+  sync (interface 2 since stage 13 B7: a machine on 1 judged a forwarded wait by the caller's send marker alone and
+  sends back no cursor, so either side refuses the other: the cutover below); an older `lane` there (no `forwarded`) is named as predating forwarding, and an older coordinator's `lane
   remote` call is answered with protocol 7, which it does not speak, so it stops naming the machine to sync. Sync every
   machine's mux component (`installer/sync.py install --yes --skip-dependency-install`) before starting or reading
   remote lanes again.

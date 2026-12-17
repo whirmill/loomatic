@@ -235,8 +235,9 @@ that line, at `blocked` or at the timeout, never at idle or done.
   A re-armed wait of the same caller stays silent on a late idle or done of a result it was given. Only once the
   outcome was printed (Codex: queued) does the wait write the record's `delivered` digest, its `failure` (a failed
   outcome's line and quota detail, which `lane reroute` reads; every send and any later outcome clear it) and the
-  caller's cursor. A command forwarded from another machine keeps that machine's delivery records until the
-  forwarding interface moves onto the record (stage 13).
+  caller's cursor. A wait or watch forwarded from another machine judges by the record here and its caller's cursor
+  from that machine: it writes `delivered` and `failure` here, the cursor on the caller's machine
+  ([machines](orchestration-machines.md#how-it-works)).
 - A lane writes its `RESULT:` line before its turn ends, so once the line is there the wait gives the lane up to 5 min
   to reach idle, done or blocked and reports that state (still working after that: stop it or `close --wait`).
   `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED
