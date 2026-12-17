@@ -388,7 +388,7 @@ class NeutralEnvNameTests(unittest.TestCase):
                 self.assertEqual(lane_module("config", **env).CALL_S, float(value))
 
     def test_runtime_readers_take_the_neutral_name_first(self) -> None:
-        processes, autoprune, state = lane_module("processes"), lane_module("autoprune"), lane_module("state")
+        processes, state = lane_module("processes"), lane_module("state")
         # FLUSH_TIMEOUT_S and FLUSHER_TIMEOUT_S were the ledger's flush bounds: retired with it (#234 B5); the Codex
         # queue's bound is a constant (#267).
         # The state lock's bound is a module constant: its former LANE_LOCK_TIMEOUT_S is ignored, the seam is read.
@@ -396,10 +396,6 @@ class NeutralEnvNameTests(unittest.TestCase):
         self.assertEqual(state.lock_timeout(), 10.0)
         self.only(constants({"mux_lane.config.LOCK_TIMEOUT_S": 7}), "LOOMATIC_TEST_CONSTANTS")
         self.assertEqual(state.lock_timeout(), 7.0)
-        for env, enabled in (({"LANE_AUTO_PRUNE": "0"}, False), ({"LANE_AUTO_PRUNE": "1"}, True), ({}, True)):
-            with self.subTest(env=env):
-                self.only(env, "LANE_AUTO_PRUNE")
-                self.assertIs(autoprune.enabled(), enabled)
         ignored = {signal.SIGINT: signal.getsignal(signal.SIGINT), signal.SIGQUIT: signal.getsignal(signal.SIGQUIT)}
         for number in ignored:
             signal.signal(number, signal.SIG_IGN)  # as `... &` in a non-interactive shell starts it
@@ -436,7 +432,6 @@ class NeutralEnvNameTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             shown[tool] = done.stdout
         self.assertIn("plus LANE_CALL_S, default", shown["lane"])
-        self.assertIn("unless LANE_AUTO_PRUNE=0", shown["lane"])
         self.assertIn("read as LANE_<X>, its one name", shown["lane"])
 
     def test_lane_tool_words_uses_lane_heavy_in_briefs_and_help(self) -> None:

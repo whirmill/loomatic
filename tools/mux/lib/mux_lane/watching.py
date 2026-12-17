@@ -32,7 +32,7 @@ from .processes import (
     NOTIFIED, QUEUED, async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
 )
 from .results import result_step
-from .state import digest, lane_record, log, notify, state_path, write_json
+from .state import arm_live, digest, lane_record, log, notify, state_path, write_json
 from .texts import DIALOG_RULE
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
@@ -427,6 +427,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
     ctx.DELIVERY = []
+    ctx.clear_call()  # this watch's own (one process may run several)
     try:  # who reads the outcomes: each lane's cursor it judges by
         ctx.CALLER = delivery.assignments.caller(delivery.caller_env(), as_name=args.as_name)
     except LaneError as error:
@@ -528,6 +529,8 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                                   **({"by": owner} if owner else {})})
             log(state_path(lane, ".log"), f"watch armed lanes={','.join(lanes)} timeout={args.timeout_min:g}min "
                                           f"pid={os.getpid()}")
+    for lane in lanes:  # armed: a lane closed from now on by another process is never written into again
+        arm_live(lane)
     for lane in lanes:
         if not pointer(lane):  # a lane of another machine: its watch there writes its row
             usage.record("arm", target=lane, caller=ctx.CALLER, kind=lane_record(lane).get("kind"))
@@ -575,4 +578,5 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         for signum, prev in old_handlers.items():
             signal.signal(signum, prev)
         ctx.DELIVERING = False
+        ctx.clear_call()  # its maps end with it: a later call of this process never inherits them
     return exit_code

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""lane close: release, close --wait and --close-on-done, the claim, the lane's mux-jobs listed."""
+"""lane close: release (its directory archived, old archives pruned), close --wait and --close-on-done, the claim, the
+lane's mux-jobs listed."""
 from __future__ import annotations
 
 import contextlib
@@ -16,7 +17,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
-from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune, usage_rows, wait_for  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
+from test_lane_core import LifecycleTestCase, ROOT, lane_module, no_auto_prune, usage_rows  # noqa: E402
 
 
 class LifecycleCloseTests(LifecycleTestCase):
@@ -31,7 +33,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("empty or unreadable", self.run_tool("close", "lane-r").stdout)
         self.assertEqual(path.read_bytes(), b"")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
+        self.assertFalse((self.base / "xdg/lane/.archive").exists())
 
     def test_close_only_recorded_idle_lanes_and_verify_release(self) -> None:
         self.run_tool("start", "lane-c", "--kind", "claude", "--cwd", str(self.cwd))
@@ -71,52 +73,146 @@ class LifecycleCloseTests(LifecycleTestCase):
         [start] = usage_rows(directory, "lane-h")
         self.assertEqual((start["ev"], start["kind"], start["backend"]), ("start", "claude", "herdr"))
         self.assertNotIn("forced", start)
-        generation, started = self.record("lane-h")["generation"], self.record("lane-h")["started"]
+        generation = self.record("lane-h")["generation"]
         self.assertRegex(generation, r"^[0-9a-f]{16}$")
         self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)
         last = usage_rows(directory, "lane-h")[-1]
         self.assertEqual((last["ev"], last["outcome"], last["kind"]), ("close", "released", "claude"))
         self.assertEqual([row["ev"] for row in usage_rows(directory, "lane-h")], ["start", "close"])
-        marker_file = directory / "lane-h.released"
-        marker = json.loads(marker_file.read_text())
-        self.assertGreaterEqual(marker.pop("released_at"), started)
-        self.assertEqual(marker, {"v": 1, "lane": "lane-h", "pane_id": "w1:p2", "machine": None,
-                                  "generation": generation})
+        archived = directory / f".archive/lane-h-{generation}"
+        self.assertEqual(json.loads((archived / ".meta/lane.json").read_text())["generation"], generation)
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertNotEqual(self.record("lane-h")["generation"], generation)
-        self.assertEqual(json.loads(marker_file.read_text())["generation"], generation)  # historical, not a new proof
+        self.assertEqual(json.loads((archived / ".meta/lane.json").read_text())["generation"], generation)  # kept
 
-    def test_close_starts_the_daily_auto_prune_in_the_background_unless_opted_out(self) -> None:
-        directory = self.base / "xdg/lane"
-        old = directory / "old-a"
-        (old / "nested").mkdir(parents=True)
-        (old / "nested/result.md").write_text("RESULT: done\n")
-        when = time.time() - 30 * 86_400
-        for path in (old / "nested/result.md", old / "nested", old):
+    def archives(self) -> list[str]:
+        folder = self.base / "xdg/lane/.archive"
+        return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+    def old_archive(self, name: str, days: float) -> Path:
+        archived = self.base / "xdg/lane/.archive" / name
+        (archived / "nested").mkdir(parents=True)
+        (archived / "nested/result.md").write_text("RESULT: done\n")
+        when = time.time() - days * 86_400
+        for path in (archived / "nested/result.md", archived / "nested", archived):
             os.utime(path, (when, when))
-        (directory / "old-a.released").write_text(json.dumps({"v": 1, "lane": "old-a", "generation": "g1",
-                                                               "pane_id": "w1:p7", "machine": None,
-                                                               "released_at": time.time() - 20 * 86_400}))
+        return archived
+
+    def test_close_archives_and_prunes_synchronously_within_its_bound(self) -> None:
+        """#234 (13d, D2): close moves the lane's directory to the archive, its files and .meta with it, then removes at
+        most PRUNE_AT_CLOSE archives older than LANE_PRUNE_DAYS, oldest first, before it returns: nothing runs later."""
+        for name, days in (("old-a-g1", 40), ("old-b-g2", 30), ("old-c-g3", 20), ("new-d-g4", 2)):
+            self.old_archive(name, days)
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
-        self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)  # opted out (LANE_AUTO_PRUNE=0)
-        self.assertFalse((directory / ".auto-prune").exists())
-        self.assertTrue(old.is_dir())
-        self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
-        closed = self.run_tool("close", "lane-h", LANE_AUTO_PRUNE="1")
+        generation = self.record("lane-h")["generation"]
+        lane = self.base / "xdg/lane/lane-h"
+        (lane / "brief.md").write_text("the brief")
+        closed = self.run_tool("close", "lane-h", **constants({"mux_lane.config.PRUNE_AT_CLOSE": 2}))
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertTrue(wait_for(directory / ".auto-prune/log"), "close started no background prune")
-        self.assertFalse(os.path.lexists(old))
-        log = (directory / ".auto-prune/log").read_text().splitlines()
-        self.assertEqual(len(log), 1)
-        self.assertIn("removed 1", log[0])
-        self.assertIn("old-a", log[0])
-        # Within the day, a later close starts nothing: the stamp holds.
-        stamp = (directory / ".auto-prune/stamp").stat().st_mtime_ns
+        self.assertIn("lane-h: pane w1:p2 closed and released; pruned 2 archives older than 14 days", closed.stdout)
+        self.assertFalse(os.path.lexists(lane))
+        archived = self.base / f"xdg/lane/.archive/lane-h-{generation}"
+        self.assertEqual((archived / "brief.md").read_text(), "the brief")
+        self.assertEqual(json.loads((archived / ".meta/lane.json").read_text())["generation"], generation)
+        self.assertIn("closed pane w1:p2", (archived / ".meta/log").read_text())
+        self.assertEqual(self.archives(), ["lane-h-" + generation, "new-d-g4", "old-c-g3"])
+        self.assertFalse((self.base / "xdg/lane/.auto-prune").exists())  # no background run, no stamp
+        # A later close takes the rest within its bound; a cutoff under a day removes nothing.
+        self.run_tool("start", "lane-i", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(self.run_tool("close", "lane-i", LANE_PRUNE_DAYS="0.5").returncode, 0)
+        self.assertIn("old-c-g3", self.archives())
+        self.run_tool("start", "lane-j", "--kind", "claude", "--cwd", str(self.cwd))
+        later = self.run_tool("close", "lane-j")
+        self.assertIn("; pruned 1 archive older than 14 days", later.stdout)
+        self.assertNotIn("old-c-g3", self.archives())
+        self.assertIn("new-d-g4", self.archives())
+
+    def test_a_reopened_name_gets_a_fresh_directory_and_its_claim_holds_across_the_move(self) -> None:
         self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
-        self.assertEqual(self.run_tool("close", "lane-h", LANE_AUTO_PRUNE="1").returncode, 0)
-        time.sleep(0.5)
-        self.assertEqual((directory / ".auto-prune/stamp").stat().st_mtime_ns, stamp)
-        self.assertEqual(len((directory / ".auto-prune/log").read_text().splitlines()), 1)
+        first = self.record("lane-h")["generation"]
+        lane = self.base / "xdg/lane/lane-h"
+        (lane / "old.md").write_text("the first lane's")
+        claim = self.base / "xdg/lane/.claims/lane-h.lock"
+        state = lane_module("state")
+        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]}), \
+                state.lane_claim("lane-h") as claimed:
+            self.assertTrue(claimed)
+            refused = self.run_tool("close", "lane-h")
+            self.assertIn("another start or close owns this lane", refused.stdout)
+            self.assertTrue((lane / "old.md").exists())  # not archived under another's claim
+        inode = claim.stat().st_ino
+        self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)
+        self.assertEqual(claim.stat().st_ino, inode)  # the claim's lock is outside the moved directory
+        started = self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertNotEqual(self.record("lane-h")["generation"], first)
+        self.assertFalse((lane / "old.md").exists())  # a fresh directory
+        self.assertEqual((self.base / f"xdg/lane/.archive/lane-h-{first}/old.md").read_text(), "the first lane's")
+        self.assertEqual(claim.stat().st_ino, inode)
+        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]}), \
+                state.lane_claim("lane-h") as claimed:
+            self.assertTrue(claimed)
+            self.assertIn("another start or close owns this lane", self.run_tool("close", "lane-h").stdout)
+        self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)
+        self.assertEqual(len([name for name in self.archives() if name.startswith("lane-h-")]), 2)
+
+    def test_close_on_done_writes_the_wait_outcome_into_the_archive_never_into_a_recreated_directory(self) -> None:
+        """#234 D2 review: once --close-on-done archived the lane, its wait's outcome line goes to the archive's log
+        and its pid marker is released there: nothing recreates the lane's directory, so its next start finds it
+        fresh."""
+        self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd))
+        generation = self.record("lane-p")["generation"]
+        lane = self.base / "xdg/lane/lane-p"
+        self.name_result("lane-p", self.result_file("RESULT: done\n"))
+        auto = self.run_tool("wait", "lane-p", "--close-on-done")
+        self.assertEqual(auto.returncode, 0, auto.stdout + auto.stderr)
+        self.assertIn("--close-on-done: lane-p: pane w1:p2 closed and released", auto.stdout)
+        self.assertFalse(os.path.lexists(lane))
+        archived = self.base / f"xdg/lane/.archive/lane-p-{generation}"
+        log = (archived / ".meta/log").read_text()
+        self.assertIn("closed pane w1:p2", log)
+        self.assertIn("ends with 'RESULT: done'", log.split("closed pane w1:p2", 1)[1])  # the outcome, after it
+        self.assertEqual([path.name for path in (archived / ".meta").iterdir() if path.name.endswith(".pid")], [])
+        started = self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertNotIn("RESULT: done", (lane / ".meta/log").read_text() if (lane / ".meta/log").exists() else "")
+
+    def test_close_never_follows_a_linked_archive_and_still_releases_the_lane(self) -> None:
+        """#234 D2 review: with the archive a link to a directory elsewhere, close moves nothing into it: the lane is
+        released (its start record goes), its directory stays and the close says so; close's prune touches nothing."""
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
+        lane = self.base / "xdg/lane/lane-h"
+        (lane / "brief.md").write_text("the brief")
+        (self.base / "xdg/lane/.archive").symlink_to(elsewhere, target_is_directory=True)
+        closed = self.run_tool("close", "lane-h")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIn("lane-h: pane w1:p2 closed and released (its directory could not be archived: the archive is no "
+                      f"real directory: a link is never followed; it stays in {lane})", closed.stdout)
+        self.assertIn("; archives not pruned (the archive is no real directory", closed.stdout)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertEqual((lane / "brief.md").read_text(), "the brief")
+        self.assertFalse((lane / ".meta/lane.json").exists())  # released: its record goes all the same
+        self.assertIn("closed pane w1:p2", (lane / ".meta/log").read_text())
+
+    def test_lane_result_of_an_archived_lane_says_where_its_files_are(self) -> None:
+        self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd))
+        generation = self.record("lane-x")["generation"]
+        lane = self.base / "xdg/lane/lane-x"
+        (lane / "result.md").write_text("findings\nRESULT: done\n")
+        self.assertEqual(self.run_tool("close", "lane-x").returncode, 0)
+        archived = self.base / f"xdg/lane/.archive/lane-x-{generation}"
+        bare = self.run_tool("result", "lane-x")
+        self.assertEqual(bare.returncode, 1, bare.stdout + bare.stderr)
+        self.assertIn(f"lane lane-x is closed: its files are archived in {archived}", bare.stderr)
+        named = self.run_tool("result", "lane-x", "--file", str(lane / "result.md"))
+        self.assertEqual(named.returncode, 1, named.stdout + named.stderr)
+        self.assertIn(f"its result file: lane result lane-x --file {archived / 'result.md'}", named.stderr)
+        read = self.run_tool("result", "lane-x", "--file", str(archived / "result.md"))
+        self.assertEqual(read.returncode, 0, read.stdout + read.stderr)
+        self.assertIn("RESULT: done", read.stdout)
+        self.assertFalse(os.path.lexists(lane))  # reading it recreated nothing
 
     def test_close_wait_closes_a_lane_once_it_stops_working(self) -> None:
         self.run_tool("start", "lane-w", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
@@ -142,7 +238,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("lane-w: pane w1:p2 closed and released (--force)", forced.stdout)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
         self.assertFalse((self.base / "xdg/lane/lane-w/.meta/lane.json").exists())
-        self.assertTrue((self.base / "xdg/lane/lane-w.released").exists())  # released as a normal close
+        self.assertEqual(len(self.archives()), 1)  # released as a normal close: its directory archived
         last = usage_rows(self.base / "xdg/lane", "lane-w")[-1]
         self.assertEqual((last["ev"], last["outcome"], last.get("forced")), ("close", "released", True))
         self.assertIn("forced (--force)", self.run_tool("history", "lane-w").stdout)
@@ -184,28 +280,25 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("start record changed", result.stdout)
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
+        self.assertEqual(self.archives(), [])
 
     def test_close_wait_follows_a_named_pane_through_a_layout_move(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
         result = self.run_tool("close", "lane-r", "--wait", FAKE_SETTLE="move")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.calls_of("pane close"), ["herdr pane close w2:p4"])
-        marker = json.loads((self.base / "xdg/lane/lane-r.released").read_text())
-        self.assertEqual(marker["pane_id"], "w1:p2")  # proof identifies the start, not the pane's last layout ID
+        archived = self.base / "xdg/lane/.archive" / self.archives()[0]
+        record = json.loads((archived / ".meta/lane.json").read_text())
+        self.assertEqual(record["pane_id"], "w1:p2")  # the archive keeps the start's record, not the last layout ID
 
-    def test_close_wait_with_removed_record_leaves_pane_and_continues_names_and_prune(self) -> None:
+    def test_close_wait_with_removed_record_leaves_pane_and_continues_names(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), FAKE_STATUS="working")
         self.run_tool("start", "lane-next", "--kind", "claude", "--cwd", str(self.cwd))
-        stale = self.base / "xdg/lane/stale.log"
-        stale.touch()
-        os.utime(stale, (1, 1))
         result = self.run_tool("close", "lane-r", "lane-next", "--wait", FAKE_RECORD_HOOK="wait:remove")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("lane-r: its start record is already gone", result.stdout)
         self.assertIn("lane-next: pane w1:p3 closed and released", result.stdout)
         self.assertEqual(self.calls_of("pane close"), ["herdr pane close w1:p3"])
-        self.assertFalse(stale.exists())
 
     def test_close_finalization_preserves_a_replacement_and_checkpoints(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -217,7 +310,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertIn("w2:p4", {row["pane_id"] for row in self.panes()})
         self.assertEqual(path.read_text(), "checkpoints\n")
-        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
+        self.assertEqual(self.archives(), [])
         self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-r")], ["start"])  # no close row
 
     def test_close_finalization_with_removed_record_continues_other_names(self) -> None:
@@ -227,7 +320,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("already gone", result.stdout)
         self.assertEqual([row["label"] for row in self.panes()], ["coordinator"])
-        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
+        self.assertEqual([name for name in self.archives() if name.startswith("lane-r-")], [])
 
     def test_close_claim_does_not_wedge_on_failure_or_process_exit(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -319,8 +412,9 @@ class LifecycleCloseTests(LifecycleTestCase):
         closed = self.run_tool("close", "lane-o")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("lane-o: pane w1:p3 closed and released", closed.stdout)
-        self.assertFalse(checkpoints.exists())
-        self.assertIn("closed pane w1:p3", (self.base / "xdg/lane/lane-o/.meta/log").read_text())
+        self.assertFalse(checkpoints.exists())  # gone from the name: moved with its directory to the archive
+        archived = self.base / "xdg/lane/.archive" / next(name for name in self.archives() if name.startswith("lane-o-"))
+        self.assertIn("closed pane w1:p3", (archived / ".meta/log").read_text())
         self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd), CLAUDE_CODE_SESSION_ID="other-session")
         self.name_result("lane-p", self.result_file("RESULT: done\n"))
         auto = self.run_tool("wait", "lane-p", "--close-on-done")
@@ -328,6 +422,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("--close-on-done: lane-p: pane ", auto.stdout)
         self.assertIn("closed and released", auto.stdout)
         self.assertFalse((self.base / "xdg/lane/lane-p/.meta/lane.json").exists())
+        self.assertFalse(os.path.lexists(self.base / "xdg/lane/lane-p"))  # nothing recreated it (#234 D2 review)
 
     def test_an_orphaned_lane_is_marked_and_closes_freely(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))

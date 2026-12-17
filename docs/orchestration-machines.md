@@ -148,92 +148,48 @@ ops and `--protocol` (none of them pause, resume or status), so it is still answ
 Before #220 a remote lane's start record stayed on the coordinator (naming the machine) and the lane's machine kept a
 mirror (`<lane>.mirror`). Close such lanes before syncing. A start record from before (it names a `machine`) is no
 longer driven: `close`, `watch` and `status` name its machine and say to close it there by hand (its pane, then the
-leftover `<lane>.mirror` there); its `<lane>.released` evidence on the coordinator stays legacy for `prune`.
+leftover `<lane>.mirror` there).
 
 ## Lane directories: prune
 
 A lane's directory, `<state dir>/<lane>/` (put files, briefs, `--new-result`
 files, and in `.meta/` everything the engine keeps about the lane: its start record `lane.json`, its `log`,
 `checkpoints` and `session`, its pid markers, a forwarded lane's pointer `forward.json`, its assignment record
-`assignment.json` and its reserved result names `reserved/`; stage 13, #234), outlives its lane, so released ones pile up (gigabytes and
-hundreds of directories on a busy coordinator). Cleanup is per machine: explicit with
-`lane prune`, and automatic at most once a day (below);
-`start` and `close` never scan a directory themselves. A bare pane's assignment record sits in
-`<state dir>/.pane/` and the machine's usage log in `<state dir>/events.jsonl` (bounded: one rotation to
-`events.jsonl.1`); prune never removes the usage log, its rotation or its rotation lock (stage 13, #234: `send`
-writes the record, the wait engine moves onto it in a later step). A flat `<lane>.lane` or `<lane>.forward` of the
-layout before one directory per lane is never read: `lane status` names it and `lane start` refuses its name; close
-that lane with the previous version, or remove the file.
+`assignment.json` and its reserved result names `reserved/`; stage 13, #234) lives as long as its lane. A bare
+pane's assignment record sits in `<state dir>/.pane/` and the machine's usage log in `<state dir>/events.jsonl`
+(bounded: one rotation to `events.jsonl.1`). A flat `<lane>.lane` or `<lane>.forward` of the layout before one
+directory per lane is never read: `lane status` names it and `lane start` refuses its name; close that lane with the
+previous version, or remove the file.
 
-- `lane prune --dry-run [--days N] [--json]` lists every directory with its
-  state: `active` (a `.meta/lane.json` record or a `.meta/forward.json` pointer exists, an empty
-  start reservation included: existence, not JSON), `released` (positive
-  release evidence), `legacy` (no evidence: listed, never removed),
-  `symlink` (never followed) and `quarantine` (left by an interrupted prune),
-  and why `prune` would or would not remove it (JSON: a `dirs` list with
-  `state`, `prunable`, `reason`, `generation`). Read-only, also on a lane's
-  machine: it writes nothing and only lstats inside a directory. Removed in
-  #138: `lane inventory`.
-- `lane prune [--days N] [--dry-run] [--json]` removes a directory only
-  when all hold: `<lane>.released` is a regular file for this lane naming
-  this machine (`machine: null`; a marker from before #220 on a coordinator
-  names the lane's machine, where its directory is); no start record or pointer
-  of that name; no live wait armed on it (a pid marker in its `.meta/`);
-  no start record, pointer, leftover send marker or live wait of another lane
-  names a path inside it (a writer's cwd, a `--until-file`, a
-  progress file an older send recorded, a brief); the name was not started again after the
-  release (its event log here); and no file or directory in it (outside its `.meta/`, which its close and later
-  commands on the name still write) is newer than
-  `--days` (default `LANE_PRUNE_DAYS`, 14) or was written after the
-  release (the scan stops at the first one). `--dry-run` lists the verdicts
-  without removing anything. `--days` must be finite and not negative. `prune`
-  sizes only what it removes (or would), so its summary and JSON carry no total.
-- A marker counts only when it is a regular file (not a link) holding
-  `v: 1` (an integer), this lane's name, a non-empty generation, a finite
-  `released_at` not in the future and an explicit `machine: null`; anything
-  else leaves the directory legacy. A later start of the name counts when it
-  names another generation (its event time decides only for a start without
-  one).
-- Seen references differ per machine. On a coordinator prune reads every
-  lane's start record, pointer, a send marker an older lane engine left (`.sent`: `--until-file`,
-  an older send's progress file) and the lanes' briefs. On a lane's machine prune sees a forwarded lane's start
-  record (its cwd) and the pid files of live forwarded waits. Such cross-lane paths inside another lane's
-  directory are unusual (a lane's own files are in its own, active directory); keep them out of released directories,
-  or prune on that machine with `--dry-run` first.
-- Concurrency: verdicts from flat state are collected under the records lock;
-  the recursive scan and the delete run outside it. Before removing, prune
-  rechecks the evidence (same generation and time), the records and the
-  references under the lock and renames the directory to a hidden
-  `.prune-<lane>-<token>` beside it, scans it again (a `put` that landed in
-  between moves it back, or keeps it there when the name was recreated) and
-  only then deletes it. A `put` after the rename creates a fresh directory,
-  which the evidence no longer covers. Symlinks are removed, never followed;
-  read-only files and directories are made writable inside the quarantined
-  tree only. Refused inside a lane, except `--dry-run`.
-- Release evidence: `close` writes `<lane>.released` where the lane ran, for a
-  completed, generation-stamped lane: a forwarded `close` writes it on the lane's
-  machine, where its directory is. A start's rollback never writes it. `start` and `close` keep a marker
-  while its lane directory exists (their flat prune skips it). Directories
-  from before the marker existed stay legacy: `prune --dry-run` lists them; remove one
-  by hand only after checking it, or leave it.
-- Automatic prune. After `close` released a lane (a
-  close-on-done too, a forwarded close on the lane's machine), lane reads `LANE_AUTO_PRUNE` and the mtime
-  of `<state dir>/.auto-prune/stamp`; when no run happened in the last 24
-  hours (or the stamp is dated more than an hour ahead), it starts one in the
-  background, detached through a `/bin/sh` that exits at once (its own
-  session, no descriptor of the caller: an SSH channel returns), and goes on.
-  The run takes a nonblocking lock (`.auto-prune/lock`; a second run exits),
-  checks the stamp again and touches it (an attempt counts: a failing run is
-  not retried on every close), then removes exactly what `lane prune`
-  would: the same survey, scan, recheck, quarantine and rescan, with the
-  cutoff `LANE_PRUNE_DAYS` (default 14; a value that is not a finite
-  number of at least one day skips the run). Legacy directories (no release
-  evidence) stay listed only. Each run appends one line to
-  `.auto-prune/log` (the last 200 kept): what it removed with sizes, what it
-  kept by state, any directory left in quarantine. `LANE_AUTO_PRUNE=0`
-  (or `false`, `no`, `off`) turns it off; the explicit commands stay.
-- Why this trigger: a release is when a directory can become prunable, and the hot paths pay one `stat`, never a
-  scan; once a day bounds the cost however many lanes close.
+- Archive: `close` moves the lane's directory, `.meta/` and its start record included, to
+  `<state dir>/.archive/<lane>-<generation>/` (a time stamp for a record without a generation, `.2`, `.3` on a
+  clash), under the records lock and the lane's claim (`.claims/<lane>.lock`, outside the directory, so the claim
+  holds across the move). A later `start` of the name gets a fresh directory; the archive keeps the old one's files
+  for reading: `lane result <lane>` of a closed lane names the archive and, when its result file was in the lane's
+  directory, the archived file to pass to `--file`. A forwarded `close` archives on the lane's machine, where the
+  directory is. If the move fails, close still releases the lane (its start record is removed) and says the
+  directory stayed. A `wait --close-on-done` that closed the lane writes its outcome line (or its stop, when a
+  signal ends it during close's prune) into the archive's log; nothing recreates the lane's directory after the
+  move. A `wait` or `watch` whose lane another process closes meanwhile writes no more of that lane's log: its late
+  lines go only into the directory it armed in while that is still the lane's, never into a recreated or reopened
+  one. The archive must be a real directory: a link there (dangling or not) or a file is never followed nor
+  replaced (close leaves the lane's directory in place and says so; prune refuses, exit 1).
+- Bounded prune at close: after the release, the same `close` removes at most 20 archives older than
+  `LANE_PRUNE_DAYS` (default 14; a value that is not a finite number of at least one day removes none), oldest
+  first, and starts none after 2 seconds. Its message says how many it removed and which failed; nothing runs in
+  the background.
+- `lane prune [--days N] [--dry-run] [--json]` removes every archive older than `--days` (default
+  `LANE_PRUNE_DAYS`) at once, with no count or time bound; `--dry-run` lists each archive and whether it would go
+  (JSON: an `archives` list with `name`, `path`, `archived`, `prunable`, `reason`). `--days` must be finite and not
+  negative. It works from any lane and never creates the state directory.
+- An archive's age is its directory's mtime, which `close` sets just before it moves it to the archive. Before
+  deleting one, prune locks it (a nonblocking `flock` on the directory, held until it is gone; the kernel drops it if
+  that prune dies) and renames it to a hidden `.removing-<name>-<token>` in the archive (an atomic claim): two
+  prunes never remove one twice, and another prune skips one being removed ("taken by another prune"). An
+  interrupted removal (its lock gone) is finished by the next prune whatever its age. Symlinks are removed, never
+  followed; read-only directories inside an archive are made writable first.
+- Nothing else is removed: no lane's directory (live or left by an older version), the usage log, its rotation and
+  lock, the machine-wide dot entries (`.claims/`, `.quota/`, `.remote-pause/`, `.pane/`) nor any other state file.
 
 ## Clones, worktrees, authority and memory
 

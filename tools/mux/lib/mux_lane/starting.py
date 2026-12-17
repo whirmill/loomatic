@@ -32,7 +32,7 @@ from .results import lane_result
 from .routing import Route, check_billing, take
 from .sessions import resume_argv
 from .state import (
-    cwd_claim, flat_record_note, lane_claim, log, prune_state, records_locked,
+    cwd_claim, flat_record_note, lane_claim, log, records_locked,
     same_identity, start_record, state_dir, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE
@@ -680,8 +680,8 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             args.announce = None  # the route it runs on (routed_check), once: never for a start rolled back
             say()
         if started and data is not None:
-            # If startup was interrupted before the root was confirmed, a later close may remove
-            # its pane/record but cannot publish positive release evidence for that partial start.
+            # Confirmed: the record loses `starting` (a start interrupted before this keeps it, and its
+            # record still reserves the name until a close removes its pane and archives its directory).
             def confirmed(current: dict) -> bool:
                 if not same_identity(current, data):
                     return False
@@ -690,7 +690,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
 
             with contextlib.suppress(OSError):
                 update_record(record, confirmed)
-    prune_state()
     where = ""
     resumed = ", resuming its session" if getattr(args, "resume", None) else ""
     print(f"started {args.name}: tab {tab}, pane {pane}{where}, {args.kind} in {cwd}{resumed}; {login}; "

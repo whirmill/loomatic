@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from mux_job import core as job_core
 
-from . import autoprune, ctx, usage
+from . import ctx, pruning, usage
 from .backend import current_name
 from .api import close_pane_id, lane_agent, wait_state
 from .api import panes as pane_rows
@@ -17,8 +17,7 @@ from .config import KNOWN_SETTLED, SETTLED_UNTIL
 from .errors import LaneError
 from .scope import children
 from .state import (
-    lane_claim, log, prune_state, records_locked, same_identity, use_record, start_record, state_path,
-    write_json,
+    lane_claim, lane_dir, log, records_locked, same_identity, use_record, start_record, state_path,
 )
 
 
@@ -156,8 +155,7 @@ def close_lane(name: str, snapshot: dict | None, wait_min: float = 0, *,
                 if not claim.enter_context(lane_claim(name)):
                     return False, f"{name}: another start or close owns this lane; left untouched"
             pane = close_pane(name, recorded, check, force=force)
-            return finish_close(name, snapshot, pane, closed=True, released=True,
-                                verified=bool(snapshot.get("generation")), note=jobs_note(name, snapshot),
+            return finish_close(name, snapshot, pane, closed=True, released=True, note=jobs_note(name, snapshot),
                                 forced=force)
     except LaneError:
         with records_locked():
@@ -184,35 +182,33 @@ def jobs_note(name: str, snapshot: dict) -> str:
     return f"; its mux-job{'s' if len(running) != 1 else ''} left running: {shown}"
 
 
-def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released: bool, verified: bool,
-                 absent: bool = False, failure: str = "", note: str = "", forced: bool = False) -> tuple[bool, str]:
-    machine = None
+def finish_close(name: str, snapshot: dict, pane: str, *, closed: bool, released: bool, absent: bool = False,
+                 failure: str = "", note: str = "", forced: bool = False) -> tuple[bool, str]:
+    """Release the lane under the records lock: its directory (its start record in its .meta) goes to the archive
+    (pruning.archive), so a later start of the name gets a fresh one; then close's bounded prune of old archives."""
     where = ""
     with records_locked():
         if changed := record_changed(name, snapshot):
             return changed
-        if closed:
-            state_path(name, ".checkpoints").unlink(missing_ok=True)
-        if closed or absent:
-            try:
-                state_path(name, ".lane").unlink()
-            except FileNotFoundError:
-                return True, f"{name}: its start record is already gone; no further release performed"
-        if verified and not snapshot.get("starting"):
-            try:
-                write_json(state_path(name, ".released"), {"v": 1, "lane": name, "generation": snapshot["generation"],
-                           "pane_id": snapshot["pane_id"], "machine": machine, "released_at": time.time()})
-            except OSError as error:
-                note += f" (release evidence could not be written: {error})"
-        # Written while fenced against a later start (its `start` row comes after it).
-        usage.record("close", target=name, kind=snapshot.get("kind"), backend=snapshot.get("backend") or "herdr",
-                     outcome="released" if released else "not released", forced=True if forced else None)
-        if closed:
+        if closed:  # into its directory, before it is archived
             log(state_path(name, ".log"), f"closed pane {pane}{where}" + (f"; {failure}" if failure else ""))
         elif absent:
             log(state_path(name, ".log"), f"removed only its matching start record; {failure}")
+        if closed or absent:
+            try:
+                pruning.archive(name, snapshot.get("generation"))
+            except OSError as error:
+                note += (f" (its directory could not be archived: {error.strerror or error}; it stays in "
+                         f"{lane_dir(name)})")
+            try:  # the record moved with its directory; one left here (an archive that failed) goes alone
+                state_path(name, ".lane").unlink()
+            except FileNotFoundError:
+                pass
+        # Written while fenced against a later start (its `start` row comes after it).
+        usage.record("close", target=name, kind=snapshot.get("kind"), backend=snapshot.get("backend") or "herdr",
+                     outcome="released" if released else "not released", forced=True if forced else None)
     if released:
-        autoprune.trigger()  # at most once a day, in the background: no scan here
+        note += pruning.after_close()  # at most PRUNE_AT_CLOSE old archives, within PRUNE_BOUND_S
     if failure:
         prefix = f"pane {pane}{where} closed; " if closed else "removed only its matching start record; " if absent else ""
         return False, f"{name}: {prefix}{failure}"
@@ -289,5 +285,4 @@ def close(args: argparse.Namespace) -> int:
             closed, message = False, f"{name}: {error}"
         print(message, flush=True)
         failed |= not closed
-    prune_state()
     return failed

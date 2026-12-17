@@ -53,8 +53,8 @@ def replace_file(path: Path, data: str | bytes, *, fsync: bool = True, mode: int
     A reader in another process (laneguard, forge-task, git-ff-default, lane
     status, lane-heavy status) sees the old content or the new, never part of one; a write that fails leaves
     the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
-    record glob (*.json) matches it, and the lane engine's prune_state removes one a killed
-    writer left. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to
+    record glob (*.json) matches it; one a killed writer left inside a lane's directory goes with its
+    archive. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to
     keep atomic replacement without paying for a disk flush. `mode`: the file's (write_private: 0600).
     """
     fd, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")

@@ -640,8 +640,8 @@ class RemotePauseTests(ForwardTestCase):
         with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)}):
             sys.path.insert(0, str(LIB))
             try:
-                from mux_lane import state
-                state.prune_state(days=0)
+                from mux_lane import pruning
+                pruning.prune(0)
             finally:
                 sys.path.remove(str(LIB))
         self.assertTrue(marker.exists())

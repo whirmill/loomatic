@@ -87,6 +87,16 @@ rm -- "$HOME/.local/lib/mux/mux_layout_plan.py" "$HOME/.local/lib/mux/mux_layout
 rm -- "$HOME/.local/lib/mux/mux_rex/layout.py" "$HOME/.local/lib/mux/mux_herdr/layout.py"
 ```
 
+The lane engine's daily background prune and its release evidence (#234, 13d: `close` archives the lane's directory
+and prunes old archives itself). Each lane directory a close left before then (no `.meta/lane.json` or
+`.meta/forward.json` in it) is never archived nor pruned: check it, then remove it by hand or leave it.
+
+```sh
+rm -- "$HOME/.local/lib/mux/mux_lane/autoprune.py"
+rm -r -- "${XDG_STATE_HOME:-$HOME/.local/state}/lane/.auto-prune"   # its lock, stamp and log
+find "${XDG_STATE_HOME:-$HOME/.local/state}/lane" -maxdepth 1 -type f -name '*.released' -delete
+```
+
 ### Harnesses (codex, antigravity, pi, discord and ssh components)
 
 ```sh

@@ -211,7 +211,7 @@ class BoundedLockTests(unittest.TestCase):
         self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": path_without_ff(bin_dir), "FAKE_LOG": str(self.calls),
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(self.base / "codex-home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-                    "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
+                    "HERDR_PANE_ID": "w1:p7"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)
         self._holders: list[subprocess.Popen[str]] = []
