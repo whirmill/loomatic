@@ -37,7 +37,8 @@ FAKE_TOOL = "#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{calls}'\nexit 0\n"
 NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                                                       "all_proxy", "ALL_PROXY")}
 ZSH_FILES = {".zprofile": "dotfiles/zsh/.zprofile", ".zshenv": "dotfiles/zsh/.zshenv", ".zshrc": "dotfiles/zsh/.zshrc",
-             ".p10k.zsh": "dotfiles/zsh/.p10k.zsh", ".bash_profile": "dotfiles/bash/.bash_profile"}
+             ".p10k.zsh": "dotfiles/zsh/.p10k.zsh", ".zsh_plugins.txt": "dotfiles/zsh/.zsh_plugins.txt",
+             ".bash_profile": "dotfiles/bash/.bash_profile"}
 # antidote v2.4.0's commit (docs/bootstrap.md, antidote) and the one before it, v2.3.0's.
 ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"
 ANTIDOTE_FORMER = "9bb69ab99c6f05d6e6ae237f7ce222eeeb5b4a14"

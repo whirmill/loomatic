@@ -1420,8 +1420,8 @@ Powerlevel10k, as antigen loaded them. `antidote load` in `~/.zshrc` bundles the
 `~/.zsh_plugins.zsh` and sources it; the first interactive shell clones the plugins into antidote's home
 (`~/Library/Caches/antidote` on macOS, `~/.cache/antidote` elsewhere). `~/.zshrc` sets `ZSH` and `ZSH_CACHE_DIR` for
 oh-my-zsh as antigen did, and replays the `compdef` calls plugins make while they load after its one audited
-`compinit` (antigen's cache dropped them). `antidote update` updates the plugins; the antidote checkout itself moves
-only with the pin.
+`compinit` (antigen's cache dropped them). `antidote update --bundles` updates the plugins (a bare `antidote update`
+also tries to update antidote itself, which fails on the pinned checkout); the antidote checkout moves only with the pin.
 
 #### az-log-analytics
 
@@ -1712,7 +1712,7 @@ its head commit, and runs it again on the default branch after each promotion.
   and from their parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
   never touches anything outside the home or regular files' modes, never
   creates an absent directory, and a dry run only reports it. Plugins antidote
-  clones later (the first interactive shell, `antidote update`) get the umask's
+  clones later (the first interactive shell, `antidote update --bundles`) get the umask's
   mode until the next sync.
 - direnv (opt-in, `toolkit` component) is hooked into your interactive TTY shells
   only: an `.envrc` you have `direnv allow`ed loads on `cd` into its directory
