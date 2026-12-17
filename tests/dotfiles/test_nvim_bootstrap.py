@@ -34,15 +34,14 @@ class NvimBootstrapTests(unittest.TestCase):
         ensure(version_at_least("0.26.8", "0.26.1"), "newer tree-sitter was rejected")
         ensure(not version_at_least("0.11.5", "0.12.0"), "old Neovim was accepted")
 
-    def test_doctor_filters_components_and_dependencies(self) -> None:
+    def test_doctor_filters_components(self) -> None:
+        # The dependency filter retired with the dependency engine (#239).
         manifest = {
             "components": {"nvim": {"kind": "sync", "sync_roots": []}, "git": {"kind": "sync", "sync_roots": []}},
-            "dependencies": {"neovim": {}, "git": {}},
         }
         app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=True)
-        report = app.doctor(components=["nvim"], dependencies=["neovim"])
+        report = app.doctor(components=["nvim"])
         ensure(set(report["components"]) == {"nvim"}, "doctor ignored component filter")
-        ensure(set(report["dependencies"]) == {"neovim"}, "doctor ignored dependency filter")
 
     def test_setup_command_assembly_and_isolation(self) -> None:
         commands = build_nvim_commands("/test/nvim", Path("/tmp/health.txt"))
@@ -368,8 +367,8 @@ vim.cmd 'qall!'
         ensure(set(distro) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
         ensure(set(brew.values()) <= set(packages["brew"]), f"brew: {packages['brew']}")
         ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
-        for name in toolchain:  # curl too, since nvm (its last other reason) retired
-            ensure(name not in manifest["dependencies"], f"{name} is still a manifest dependency")
+        for name in toolchain:  # curl too, since nvm (its last other reason) retired; no dependency table is left
+            ensure(manifest["retired"]["dependencies"].get(name) == ["nvim"], f"{name} does not select nvim")
         # Its consequences name the package-list tools with the explicit install, not as dependencies the
         # configuration-only sync would skip: it has none since nvm retired (Node is a package-list entry too).
         consequence = manifest["components"]["nvim"]["consequences"][0]

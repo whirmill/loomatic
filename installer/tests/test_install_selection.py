@@ -24,7 +24,6 @@ MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
 # SINGLE with a dependencies table, so a recorded dependency is a known name the record keeps.
-WITH_GIT = {**SINGLE, "dependencies": {"git": {}}}
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -52,30 +51,29 @@ class InstallRecordTests(unittest.TestCase):
 
     def test_the_record_adds_what_an_install_brought_and_a_dry_run_writes_nothing(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app().write_install_record(components=["zsh"], dependencies=["git"])
+            self.app().write_install_record(components=["zsh"])
         record = json.loads(self.record.read_text())
-        self.assertEqual((record["components"], record["dependencies"]), (["zsh"], ["git"]))
+        self.assertEqual(record["components"], ["zsh"])
+        self.assertNotIn("dependencies", record)  # the dependency engine is retired (#239)
         # A partial or files-only install adds what it installed.
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app().write_install_record(components=["herdr"], dependencies=[])
+            self.app().write_install_record(components=["herdr"])
         self.assertEqual(json.loads(self.record.read_text())["components"], ["herdr", "zsh"])
         # A dry run writes nothing.
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app(dry_run=True).write_install_record(components=["git"], dependencies=[])
+            self.app(dry_run=True).write_install_record(components=["git"])
         self.assertNotIn("git", json.loads(self.record.read_text())["components"])
 
     def test_the_record_drops_names_the_manifest_no_longer_has(self) -> None:
-        # No manifest dependency is left (#171): a detect-only fixture one, tool, stands for a still-known dependency.
-        manifest = {**MANIFEST, "dependencies": {"tool": {"detect_paths": ["~/.tool"]}}}
         self.write_record({"format": 1, "components": ["ghostty", "tmux", "vast-llm", "zsh"],
                            "dependencies": ["antigen", "ghostty-font", "tmux", "tool", "worktrunk"]})
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app(manifest=manifest).write_install_record(components=["herdr"], dependencies=[])
+            self.app().write_install_record(components=["herdr"])
         written = json.loads(self.record.read_text())
-        # A partial install keeps every still-known opt-in (vast-llm) and dependency (tool); tmux is gone too, and so
-        # are worktrunk, a package-list key since #171, and antigen, a manual step since 8f.
-        self.assertEqual((written["components"], written["dependencies"]),
-                         (["herdr", "vast-llm", "zsh"], ["tool"]))
+        # A partial install keeps every still-known opt-in (vast-llm); tmux and ghostty are gone, and so is every
+        # dependency name: the record keeps no dependencies since the dependency engine retired (#239).
+        self.assertEqual(written["components"], ["herdr", "vast-llm", "zsh"])
+        self.assertNotIn("dependencies", written)
 
     def test_a_component_adopted_from_retired_dependencies_stays_recorded(self) -> None:
         # dive and the toolkit's tools were dependencies (#171, 8a): a record listing them shows their components
@@ -84,11 +82,11 @@ class InstallRecordTests(unittest.TestCase):
         toolkit = MANIFEST["components"]["toolkit"]["adopts_dependencies"]
         self.write_record({"format": 1, "components": ["zsh"], "dependencies": ["dive", "worktrunk", *toolkit]})
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app().write_install_record(components=["git"], dependencies=[])
+            self.app().write_install_record(components=["git"])
         written = json.loads(self.record.read_text())
         # worktrunk, a dependency until it moved to the package lists too (#171), drops with them.
-        self.assertEqual((written["components"], written["dependencies"]),
-                         (["dive", "git", "toolkit", "zsh"], []))
+        self.assertEqual(written["components"], ["dive", "git", "toolkit", "zsh"])
+        self.assertNotIn("dependencies", written)
         self.assertTrue({"dive", "toolkit"} <= set(self.app().installed_opt_in_components()))
 
     def test_a_home_that_recorded_nvm_and_the_npm_clis_keeps_browser_debug_and_drops_the_names(self) -> None:
@@ -99,15 +97,16 @@ class InstallRecordTests(unittest.TestCase):
                            "dependencies": ["git", "zsh", "curl", "nvm", "pi-coding-agent", "playwright-cli"]})
         self.assertIn("browser-debug", self.app().installed_opt_in_components())
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app().write_install_record(components=["pi"], dependencies=[])
+            self.app().write_install_record(components=["pi"])
         written = json.loads(self.record.read_text())
-        self.assertEqual((written["components"], written["dependencies"]),
-                         (["browser-debug", "pi", "zsh"], []))
+        self.assertEqual(written["components"], ["browser-debug", "pi", "zsh"])
+        self.assertNotIn("dependencies", written)
         self.assertIn("browser-debug", self.app().installed_opt_in_components())
 
     def test_a_record_an_earlier_loomatic_wrote_is_migrated_in_place(self) -> None:
         # The first configuration-only run on a home an earlier Loomatic installed keeps the machine's selection, read
-        # as before, and drops the commit of the retired partial sync (#171, 8b).
+        # as before, and drops the commit of the retired partial sync (#171, 8b) and the dependencies of the retired
+        # dependency engine (#239).
         repo = self.root / "repo"
         repo.mkdir()
         (repo / "source").write_text("managed\n")
@@ -116,19 +115,20 @@ class InstallRecordTests(unittest.TestCase):
                    "repo": str(repo), "components": ["single"], "dependencies": ["git"],
                    PINNED_COMPONENTS: ["single"], "overlay": overlay}
         self.write_record(earlier)
-        app = self.app(repo=repo, manifest=WITH_GIT)
+        app = self.app(repo=repo, manifest=SINGLE)
         self.assertEqual(app.pinned_selection(), ["single"])
         with contextlib.redirect_stdout(io.StringIO()):
             app.apply_install(components=["single"], dependencies=[], skip_dependency_install=True, deps_only=False)
         migrated = json.loads(self.record.read_text())
         self.assertNotIn("commit", migrated)
-        kept = ("format", "repo", "components", "dependencies", PINNED_COMPONENTS, "overlay")
+        self.assertNotIn("dependencies", migrated)
+        kept = ("format", "repo", "components", PINNED_COMPONENTS, "overlay")
         self.assertEqual({key: migrated[key] for key in kept}, {key: earlier[key] for key in kept})
-        self.assertEqual(self.app(repo=repo, manifest=WITH_GIT).pinned_selection(), ["single"])
+        self.assertEqual(self.app(repo=repo, manifest=SINGLE).pinned_selection(), ["single"])
         # Migrated once: a repeat run leaves it byte-identical.
         before = self.record.read_bytes()
         with contextlib.redirect_stdout(io.StringIO()):
-            self.app(repo=repo, manifest=WITH_GIT).apply_install(components=["single"], dependencies=[],
+            self.app(repo=repo, manifest=SINGLE).apply_install(components=["single"], dependencies=[],
                                                                skip_dependency_install=True, deps_only=False)
         self.assertEqual(self.record.read_bytes(), before)
 
@@ -226,11 +226,7 @@ class RetiredPackageNoticeTests(unittest.TestCase):
     test_toolkit_bootstrap.py when the toolkit moved to the package lists (#171, 8a)."""
 
     def test_chafa_and_yaml_tools_are_retired_with_a_once_only_notice(self) -> None:
-        data = MANIFEST
-        ensure(not {"chafa", "yaml-tools"} & set(data["dependencies"]), "chafa or yaml-tools is still a dependency")
-        for name, config in data["dependencies"].items():
-            for installer in config.get("installers", {}).values():
-                ensure(installer.get("method") != "python-user", f"{name} still installs with pip --user")
+        data = MANIFEST  # no dependency table any more (validate_manifest refuses one, #239)
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             home, system = root / "home", root / "usr/bin"
@@ -263,7 +259,7 @@ class RetiredPackageNoticeTests(unittest.TestCase):
             ensure(notices(["pacman"])[:2] == ["sudo pacman -Rs chafa", "sudo pacman -Rs yamllint python-yaml"],
                    f"pacman: {notices(['pacman'])}")
             with contextlib.redirect_stdout(io.StringIO()):
-                app.write_install_record(components=["zsh"], dependencies=["git"])
+                app.write_install_record(components=["zsh"])
             ensure(notices(["brew"]) == [], "the notice repeats after the record dropped chafa and yaml-tools")
         ensure(subprocess.run(["git", "grep", "-l", "-E", r"^[[:space:]]*(import yaml|from yaml import)", "--", "*.py"], cwd=REPO,
                               capture_output=True, text=True).stdout == "", "a script imports PyYAML, which no default installs")
@@ -294,7 +290,7 @@ class RetiredPackageNoticeTests(unittest.TestCase):
                 "remove them with: rm -rf ~/.nvm ~/.local/lib/node_modules/@earendil-works/pi-coding-agent"), found)
             ensure((home / ".nvm/nvm.sh").is_file(), "the notice deleted ~/.nvm")
             with contextlib.redirect_stdout(io.StringIO()):
-                app.write_install_record(components=["pi"], dependencies=["git"])
+                app.write_install_record(components=["pi"])
             ensure(notices() == [], "the notice repeats after the record dropped nvm and the npm CLIs")
 
 
@@ -314,23 +310,17 @@ class ComponentRegistryTests(unittest.TestCase):
 
     def test_nothing_brings_tmux_any_more(self) -> None:
         # The managed tmux profile and Ghostty are gone, and the GPU kits, tmux's last users, run their Pi jobs with
-        # mux-job (pi-gpu/gpu-job.ts): no component, default, alias or kit names tmux.
+        # mux-job (pi-gpu/gpu-job.ts): no component, default or kit names tmux (no dependency or alias is left,
+        # #239).
         retired = {"tmux", "ghostty", "ghostty-font"}
         self.assertFalse(retired & set(MANIFEST["components"]))
-        self.assertFalse(retired & set(MANIFEST["dependencies"]))
-        for section in ("components", "dependencies"):
-            for platform, names in MANIFEST["defaults"][section].items():
-                with self.subTest(section=section, platform=platform):
-                    self.assertFalse(retired & set(names))
-        for alias, names in MANIFEST["aliases"]["dependencies"].items():
-            with self.subTest(alias=alias):
+        for platform, names in MANIFEST["defaults"]["components"].items():
+            with self.subTest(platform=platform):
                 self.assertFalse(retired & set(names))
-        with tempfile.TemporaryDirectory() as raw:
-            app = BootstrapApp(repo_root=REPO, home=Path(raw), manifest=MANIFEST, dry_run=True)
-            for kit in ("colab-llm", "vast-llm", "azure-llm"):
-                with self.subTest(kit=kit):
-                    self.assertNotIn("tmux", app.component_dependencies([kit]))
-                    self.assertNotIn("dependencies", MANIFEST["components"][kit])
+        for kit in ("colab-llm", "vast-llm", "azure-llm"):
+            with self.subTest(kit=kit):
+                self.assertNotIn("dependencies", MANIFEST["components"][kit])
+                self.assertNotIn("tmux", json.dumps(MANIFEST["components"][kit].get("packages", {})))
 
 
 if __name__ == "__main__":

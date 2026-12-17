@@ -165,7 +165,7 @@ class ColabTests(unittest.TestCase):
         app = self.app()
         self.assertIn("colab-llm", app.installed_opt_in_components())
         with contextlib.redirect_stdout(io.StringIO()):
-            app.write_install_record(components=["git"], dependencies=[])
+            app.write_install_record(components=["git"])
         self.assertEqual(json.loads(record.read_text())["components"], ["colab-llm", "git", "zsh"])
 
     def test_repeat_preserves_local_and_never_reads_auth(self) -> None:

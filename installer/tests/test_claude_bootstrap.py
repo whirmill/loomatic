@@ -299,11 +299,9 @@ class ClaudeBootstrapTests(unittest.TestCase):
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
                 app = self.app(Path(raw))
-                # Hermetic: no package manager runs here; the package-list steps are stubbed like the dependencies.
-                with patch.object(app, "install_dependency") as install, \
-                        patch.object(app, "install_package_lists") as package_lists:
+                # Hermetic: no package manager runs here; the package-list steps are stubbed.
+                with patch.object(app, "install_package_lists") as package_lists:
                     self.install(app, skip=skip)
-                self.assertEqual([call.args[0] for call in install.call_args_list], [])
                 # The CLI itself, Worktrunk and the toolbelt (the agent-shell component it implies) come from the
                 # package lists (installer/mise.toml and the others, #171), on an explicit install only.
                 self.assertEqual([set(call.args[0]) for call in package_lists.call_args_list],
@@ -315,7 +313,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
         # installer/sync.py verify runs check_claude_runtime.py only on a signed-in claude at the pin, which is
         # installer/mise.toml's aqua:anthropics/claude-code version since #171 (no manifest dependency any more).
         pinned = tomllib.loads((REPO / "installer/mise.toml").read_text())["tools"]["aqua:anthropics/claude-code"]
-        self.assertNotIn("claude-code", MANIFEST["dependencies"])
+        self.assertEqual(MANIFEST["retired"]["dependencies"]["claude-code"], ["claude"])
         with tempfile.TemporaryDirectory() as raw:
             claude = Path(raw) / "claude"
             for version, expected in ((pinned, f"claude {pinned}"), ("2.1.340", f"is not the pinned {pinned}")):

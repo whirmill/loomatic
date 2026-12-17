@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from runner import PROBE_TIMED_OUT, PROBE_TIMEOUT_ENV, Runner
 from bootstrap_manifest import validate_manifest
-from bootstrap import BootstrapApp, BootstrapError, load_manifest
+from bootstrap import BootstrapApp, load_manifest
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -48,18 +48,6 @@ class BootstrapManifestTests(unittest.TestCase):
         manifest = load_manifest(root / "installer/manifest.toml")
         issues = validate_manifest(manifest)
         ensure(not issues, f"repository manifest has supply-chain issues: {issues}")
-
-    def test_no_dependency_installs_into_the_users_python(self) -> None:
-        # The npm-global method's exact-pin and --before checks retired with it: Pi and the Playwright CLI moved to
-        # installer/mise.toml's npm: keys (#171, 8a), whose pins and minimum_release_age test_package_lists.py checks.
-        root = Path(__file__).resolve().parents[2]
-        manifest = load_manifest(root / "installer/manifest.toml")
-        dependencies = manifest.get("dependencies", {})
-        for name, config in dependencies.items():
-            for installer_name, installer in config.get("installers", {}).items():
-                where = f"dependencies.{name}.installers.{installer_name}"
-                # pip --user --break-system-packages left with yaml-tools: Python tools are uv tools now.
-                ensure(installer.get("method") != "python-user", f"{where} installs into the user's Python with pip")
 
     def test_opt_in_components_need_an_installed_marker(self) -> None:
         def manifest(**component: object) -> dict[str, object]:
@@ -100,40 +88,31 @@ class BootstrapManifestTests(unittest.TestCase):
         pi = load_manifest(root / "installer/manifest.toml")["components"]["pi"]
         ensure(bool(pi.get("npm_before")), "the pi component lacks the npm_before cutoff its local lockfiles need")
 
-    def test_rejects_every_installer_method(self) -> None:
-        # Every installer method retired (#171): the package-manager, cask and archive ones in 8d, antigen's verified
-        # download-file in 8f (it is a manual step). A tool comes from a package list or is a documented manual step,
-        # so the manifest refuses any installers table instead of failing at install time.
-        issue = ("dependencies.tool.installers is unsupported: a component's packages (the package lists) install it, "
-                 "or docs/bootstrap.md names it as a manual step")
-        for method in ("download-file", "package", "brew-cask", "archive-release", "download-binary"):
-            with self.subTest(method):
-                manifest = {"dependencies": {"tool": {"installers": {"default": {"method": method, "package": "tool"}}}}}
-                ensure(issue in validate_manifest(manifest), f"{method} was accepted: {validate_manifest(manifest)}")
-        ensure(not validate_manifest({"dependencies": {"tool": {"detect_commands": ["tool"]}}}),
-               "a detect-only dependency was refused")
+    def test_the_retired_dependency_tables_are_refused(self) -> None:
+        # The dependency engine is retired (#239; every installer method went in #171): nothing reads [dependencies],
+        # [defaults.dependencies], [aliases.dependencies] or a component's dependencies any more, so a manifest
+        # declaring one, even empty or detect-only, is refused instead of being silently ignored.
+        for path, manifest in (
+                ("dependencies", {"dependencies": {}}),
+                ("dependencies", {"dependencies": {"tool": {"detect_commands": ["tool"]}}}),
+                ("dependencies", {"dependencies": {"tool": {"installers": {}}}}),
+                ("dependencies", {"dependencies": {"tool": {"installers": {"default": {"method": "package"}}}}}),
+                ("defaults.dependencies", {"defaults": {"dependencies": {"default": []}}}),
+                ("aliases.dependencies", {"aliases": {"dependencies": {"full": ["tool"]}}})):
+            with self.subTest(manifest=manifest):
+                issues = validate_manifest(manifest)
+                ensure(any(issue.startswith(f"[{path}] is retired") for issue in issues),
+                       f"[{path}] was accepted: {issues}")
+        component = {"components": {"kit": {"kind": "sync", "dependencies": ["tool"]}}}
+        ensure(any("components.kit.dependencies is retired" in issue for issue in validate_manifest(component)),
+               "a component naming dependencies was accepted")
+        bare = {"components": {"kit": {"kind": "dependencies"}}}
+        ensure(any("components.kit.packages is required" in issue for issue in validate_manifest(bare)),
+               "a dependencies-kind component without packages was accepted")
+        ensure(not validate_manifest({"retired": {"dependencies": {"tool": []}}}),
+               "a [retired.dependencies] entry for a manual step was refused")
 
-    def test_selector_aliases_expand_in_order_without_duplicates(self) -> None:
-        manifest = {
-            "defaults": {"dependencies": {"default": ["one"]}},
-            "aliases": {"dependencies": {"bundle": ["one", "two"], "extra": ["two", "three"]}},
-            "dependencies": {name: {} for name in ("one", "two", "three")},
-        }
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=True)
-        ensure(
-            app.resolve_dependencies("bundle, extra one") == ["one", "two", "three"],
-            "dependency selector aliases did not expand deterministically",
-        )
-
-    def test_dependency_references_are_validated(self) -> None:
-        unknown = {"dependencies": {"one": {"requires": ["missing"]}}}
-        ensure(any("unknown dependency" in issue for issue in validate_manifest(unknown)), "unknown prerequisite accepted")
-        cycle = {"dependencies": {"one": {"requires": ["two"]}, "two": {"requires": ["one"]}}}
-        ensure(any("cycle" in issue for issue in validate_manifest(cycle)), "prerequisite cycle accepted")
-        legacy = {"dependencies": {"one": {"depends_on": ["two"]}, "two": {}}}
-        ensure(any("depends_on" in issue for issue in validate_manifest(legacy)), "legacy dependency key accepted")
-
-    def test_install_preflight_is_scoped_and_orders_prerequisites(self) -> None:
+    def test_install_preflight_is_scoped_to_the_selected_components(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / "selected").write_text("selected", encoding="utf-8")
@@ -142,77 +121,24 @@ class BootstrapManifestTests(unittest.TestCase):
                     "selected": {"kind": "sync", "sync_roots": [{"source": "selected"}]},
                     "unrelated": {"kind": "sync", "sync_roots": [{"source": "missing"}]},
                 },
-                "dependencies": {
-                    "tool": {"requires": ["prerequisite"]},
-                    "prerequisite": {},
-                    "unrelated": {},
-                },
             }
             app = BootstrapApp(repo_root=root, home=root / "home", manifest=manifest, dry_run=True)
-            probes: list[str] = []
-            installs: list[str] = []
             installer_probes: list[str] = []
             app.platform.available_installers = lambda: installer_probes.append("called") or []
-            app.is_dependency_present = lambda name, config: probes.append(name) or False
-            app.install_dependency = lambda name: installs.append(name)
             app.sync_component = lambda name: None
             app.print_next_steps = lambda selected: None
-            app.apply_install(components=["selected"], dependencies=[], skip_dependency_install=True, deps_only=False)
-            ensure(probes == [], f"skip-dependency install probed dependencies: {probes}")
+            app.apply_install(components=["selected"], skip_dependency_install=True)
             ensure(installer_probes == [], f"component-only install probed package managers: {installer_probes}")
-            app.apply_install(components=[], dependencies=["tool"], skip_dependency_install=False, deps_only=True)
-            ensure(set(probes) == {"tool", "prerequisite"}, f"dependency preflight scope wrong: {probes}")
-            ensure(installs == ["tool"], f"unexpected dependency installation: {installs}")
             try:
-                app.apply_install(components=["unrelated"], dependencies=[], skip_dependency_install=True, deps_only=False)
+                app.apply_install(components=["unrelated"], skip_dependency_install=True)
             except Exception as error:
                 ensure("missing" in str(error), f"selected missing component error unclear: {error}")
             else:
                 raise AssertionError("selected missing component did not fail")
-            manifest["dependencies"]["tool"]["requires"] = ["absent"]
-            try:
-                app.apply_install(components=[], dependencies=["tool"], skip_dependency_install=False, deps_only=True)
-            except Exception as error:
-                ensure("unknown dependency absent" in str(error), f"invalid prerequisite error unclear: {error}")
-            else:
-                raise AssertionError("unknown prerequisite did not fail")
-
-            zsh_manifest = {
-                "components": {"zsh": {"kind": "sync", "sync_roots": [{"source": "selected"}]}},
-                "dependencies": {"antigen": {}, "unrelated": {}},
-            }
-            # Antigen is a manual prerequisite (F5, #171): the zsh component selects no dependency, so neither an
-            # explicit nor a configuration-only install preflights or installs one (check_antigen names it instead).
-            for skip, expected in ((False, []), (True, [])):
-                zsh_app = BootstrapApp(repo_root=root, home=root / "home", manifest=zsh_manifest, dry_run=True)
-                zsh_probes: list[str] = []
-                zsh_app.is_dependency_present = lambda name, config, probes=zsh_probes: probes.append(name) or True
-                zsh_app.sync_component = lambda name: None
-                zsh_app.clear_zsh_runtime_artifacts = lambda: None
-                zsh_app.ensure_local_templates = lambda selected: None
-                zsh_app.print_next_steps = lambda selected: None
-                zsh_app.apply_install(components=["zsh"], dependencies=[], skip_dependency_install=skip, deps_only=False)
-                ensure(zsh_probes == expected, f"zsh implicit Antigen preflight changed (skip={skip}): {zsh_probes}")
-
-    def test_a_missing_prerequisite_is_reported_first(self) -> None:
-        # A fixture pair: the manifest's last requires (worktrunk on git) left with both to the package lists (#171).
-        # No dependency has an installer any more: a missing one fails the install, its prerequisite first.
-        root = Path(__file__).resolve().parents[2]
-        config = {"dependencies": {"wt": {"requires": ["git"]}, "git": {}}}
-        with tempfile.TemporaryDirectory() as raw:
-            ui = BootstrapApp(repo_root=root, home=Path(raw), manifest=config, dry_run=True)
-            ui.is_dependency_present = lambda name, dep: True
-            item = next(item for item in ui.build_selection_items() if item["name"] == "wt")
-            ensure("Depends on: git" in item["meta"], "dependency UI does not display requires")
-            app = BootstrapApp(repo_root=root, home=Path(raw), manifest=config, dry_run=True)
-            probed: list[str] = []
-            app.is_dependency_present = lambda name, dep: probed.append(name) or False
-            with self.assertRaisesRegex(BootstrapError, "No supported installer is available for dependency: git"):
-                app.install_dependency("wt")
-            ensure(probed == ["wt", "git"], f"prerequisite order wrong: {probed}")
-            app.is_dependency_present = lambda name, dep: name == "git"
-            with self.assertRaisesRegex(BootstrapError, "No supported installer is available for dependency: wt"):
-                app.install_dependency("wt")
+            # The retired engine's arguments (#239): accepted empty for existing callers, refused otherwise.
+            for retired in ({"dependencies": ["tool"]}, {"deps_only": True}):
+                with self.assertRaisesRegex(TypeError, "the dependency engine is retired"):
+                    app.apply_install(components=["selected"], skip_dependency_install=True, **retired)
 
     def test_retired_opencode_and_fff_mcp_surfaces_are_absent(self) -> None:
         manifest_path = Path(__file__).resolve().parents[1] / "manifest.toml"

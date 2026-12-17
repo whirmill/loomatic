@@ -37,7 +37,7 @@ class HerdrBootstrapTests(unittest.TestCase):
         self.assertEqual(config["ui"]["status_indicators"], "symbols")
         # In-app delivery is the user's saved choice: it also reaches SSH sessions.
         self.assertEqual(config["ui"]["toast"], {"delivery": "herdr"})
-        self.assertNotIn("terminal-notifier", MANIFEST["dependencies"])
+        self.assertNotIn("terminal-notifier", str(MANIFEST["components"]["herdr"]))
         self.assertEqual(config["theme"], {"name": "dracula", "auto_switch": False})
         self.assertFalse(config["onboarding"])
         # Exact preferences imported from Herdr, not earlier proposed defaults.
@@ -170,12 +170,10 @@ class HerdrBootstrapTests(unittest.TestCase):
                 app.platform.key = platform
                 # The herdr TUI is the component's package step (installer/mise.toml), never a dependency or the app.
                 steps: list[dict[str, list[str]]] = []
-                with patch.object(app, "install_dependency") as install, \
-                        patch.object(app, "install_package_lists",
+                with patch.object(app, "install_package_lists",
                                      side_effect=lambda components: steps.append(app.package_selection(components))), \
                         contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["herdr"], dependencies=[], skip_dependency_install=False, deps_only=False)
-                self.assertEqual([call.args[0] for call in install.call_args_list], [])
                 self.assertEqual([step["mise"] for step in steps], [["github:herdrdev/herdr"]])
                 self.assertEqual([step["brew"] + step["distro"] for step in steps], [["mise"]])
 

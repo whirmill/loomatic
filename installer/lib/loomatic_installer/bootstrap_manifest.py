@@ -61,32 +61,19 @@ def retired_dependencies(manifest: Mapping[str, Any]) -> dict[str, tuple[str, ..
 
 
 def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, instead: str, *,
-                              alias: bool = False, no_components: str | None = None,
-                              ignored: str | None = None) -> str:
+                              no_components: str | None = None, ignored: str | None = None) -> str:
     """The deprecation line for retired dependency name used in where (--dependencies, an overlay selection).
-    alias: name is still a dependency alias (full, base) whose other members it keeps selecting, so the line never
-    says to drop it. no_components: the run selects no component for it (deps install, install --deps-only, doctor),
-    said in that phrase ("deps install installs no component"); the line names the install command instead of
-    claiming the carriers were selected. ignored: a command-line list leaves out the overlay's components for it,
-    said in that phrase ("--components (or LOOMATIC_PACKAGES) chooses this run's components"); the line says none is
-    added on this run and keeps the overlay fix."""
+    no_components: the run selects no component for it (doctor), said in that phrase ("doctor checks no component
+    for a --dependencies name"); the line names the install command instead of claiming the carriers were selected.
+    ignored: a command-line list leaves out the overlay's components for it, said in that phrase ("--components (or
+    LOOMATIC_PACKAGES) chooses this run's components"); the line says none is added on this run and keeps the
+    overlay fix."""
     if not carriers:
         return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
                 f"\"Package sources\"), so nothing is selected for it; drop it")
     listed = f"{'component' if len(carriers) == 1 else 'components'} {', '.join(carriers)}"
     named = ", ".join(carriers)
     command = f"installer/sync.py install --yes --components {','.join(carriers)}"
-    if alias:
-        moved = (f"{where}: {name!r} is still a dependency alias, but part of it is no longer a dependency: the package "
-                 f"lists install that part with the {listed} (docs/bootstrap.md, \"Package sources\")")
-        if ignored:
-            return (f"{moved}; {ignored}, so this run adds none of them for it; name {named} in {instead} too and "
-                    f"keep {name!r} for its remaining members")
-        if no_components:
-            return (f"{moved}; {no_components}, so only the alias's remaining members are selected; install that part "
-                    f"with {command}")
-        return (f"{moved}, selected alongside the alias's remaining members; name {named} in {instead} too and keep "
-                f"{name!r} for its remaining members")
     moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the {listed} "
              f"(docs/bootstrap.md, \"Package sources\")")
     if ignored:
@@ -101,24 +88,19 @@ def warn_deprecated(message: str) -> None:
     print(f"[bootstrap] Deprecated: {message}", file=sys.stderr)
 
 
+# The retired dependency engine's tables (#239; every installer method retired in #171): nothing reads them, so a
+# manifest declaring one (even empty) is refused rather than silently ignored.
+RETIRED_TABLES = (("dependencies",), ("defaults", "dependencies"), ("aliases", "dependencies"))
+
+
 def validate_manifest(manifest: dict[str, Any]) -> list[str]:
     issues: list[str] = []
-    dependencies = manifest.get("dependencies", {})
-    for name, config in dependencies.items():
-        if "depends_on" in config:
-            issues.append(f"dependencies.{name}.depends_on is unsupported; use requires")
-        requirements = config.get("requires", [])
-        if not isinstance(requirements, list) or any(not isinstance(item, str) for item in requirements):
-            issues.append(f"dependencies.{name}.requires must be a list of dependency names")
-            requirements = []
-        for requirement in requirements:
-            if requirement not in dependencies:
-                issues.append(f"dependencies.{name}.requires references unknown dependency {requirement}")
-        if config.get("installers"):
-            # Every installer method retired (#171): the package-manager, cask and archive ones in 8d, antigen's
-            # download-file in 8f. A tool comes from a package list (a component's packages) or is a manual step.
-            issues.append(f"dependencies.{name}.installers is unsupported: a component's packages (the package lists) "
-                          "install it, or docs/bootstrap.md names it as a manual step")
+    for path in RETIRED_TABLES:
+        parent = manifest.get(path[0]) if len(path) > 1 else manifest
+        if isinstance(parent, dict) and path[-1] in parent:
+            issues.append(f"[{'.'.join(path)}] is retired (the dependency engine, #239): a component's packages (the "
+                          "package lists) install a tool, or docs/bootstrap.md names it as a manual step; "
+                          "[retired.dependencies] maps a former name to the components carrying it")
     default_lists = manifest.get("defaults", {}).get("components", {}).values()
     defaults = {item for names in default_lists for item in names}
     for name, component in manifest.get("components", {}).items():
@@ -140,15 +122,13 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             issues.append(f"components.{name}.renamed_from must be a non-empty list of former names no component has")
     retired_names = retired_dependencies(manifest)
     for name, component in manifest.get("components", {}).items():
-        # An existing home whose install record lists these dependencies counts as having the component: its own,
-        # or former ones [retired.dependencies] maps to it.
+        # An existing home whose install record lists these former dependencies counts as having the component.
         adopts = component.get("adopts_dependencies")
         if adopts is not None and (not isinstance(adopts, list) or not adopts or any(
-                not isinstance(item, str) or (item not in (component.get("dependencies") or [])
-                                              and name not in retired_names.get(item, ())) for item in adopts)
+                not isinstance(item, str) or name not in retired_names.get(item, ()) for item in adopts)
                 or name in defaults):
-            issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of the opt-in "
-                          "component's own dependencies or former ones [retired.dependencies] maps to it")
+            issues.append(f"components.{name}.adopts_dependencies must be a non-empty list of former dependencies "
+                          "[retired.dependencies] maps to the opt-in component")
     for name, component in manifest.get("components", {}).items():
         # Components selecting it selects too (a harness its toolbelt, agent-shell).
         implies = component.get("implies")
@@ -206,46 +186,21 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             issues.append(f"components.{name}.packages must map {', '.join(PACKAGE_SOURCES)} to non-empty lists "
                           "of package-list entries")
     for name, component in manifest.get("components", {}).items():
-        wanted = component.get("dependencies")
-        if wanted is None and (component.get("kind") != "dependencies" or component.get("packages")):
-            continue
-        if not isinstance(wanted, list) or not wanted or any(not isinstance(item, str) for item in wanted):
-            issues.append(f"components.{name}.dependencies must be a non-empty list of dependency names")
-            continue
-        for item in wanted:
-            if item not in dependencies:
-                issues.append(f"components.{name}.dependencies references unknown dependency {item}")
-    visited: set[str] = set()
-    visiting: set[str] = set()
-
-    def visit(name: str) -> None:
-        if name in visiting:
-            issues.append(f"dependencies.{name}.requires forms a cycle")
-            return
-        if name in visited:
-            return
-        visiting.add(name)
-        requirements = dependencies[name].get("requires", [])
-        if isinstance(requirements, list):
-            for requirement in requirements:
-                if isinstance(requirement, str) and requirement in dependencies:
-                    visit(requirement)
-        visiting.remove(name)
-        visited.add(name)
-
-    for name in dependencies:
-        visit(name)
-    # [retired.dependencies]: a former name or alias only (never a current one), each mapped to components.
+        # A component names no dependency (#239): what it installs is its packages, which a dependencies-kind
+        # component (it syncs no files) cannot do without.
+        if "dependencies" in component:
+            issues.append(f"components.{name}.dependencies is retired (the dependency engine, #239): name the "
+                          "package-list entries it installs in packages")
+        elif component.get("kind") == "dependencies" and not component.get("packages"):
+            issues.append(f"components.{name}.packages is required: a dependencies-kind component installs only "
+                          "its packages")
+    # [retired.dependencies]: each former dependency name or alias, mapped to the components carrying it now.
     retired = manifest.get("retired", {})
     table = retired.get("dependencies", {}) if isinstance(retired, dict) else None
     if not isinstance(retired, dict) or set(retired) - {"dependencies"} or not isinstance(table, dict):
         issues.append("retired must hold only a dependencies table (former name = [components carrying it])")
         table = {}
-    aliases = manifest.get("aliases", {}).get("dependencies", {})
     for name, carriers in table.items():
-        # An alias may keep a key while it lists carriers: its packages that moved (full's toolkit tools).
-        if name in dependencies or name in aliases and not carriers:
-            issues.append(f"retired.dependencies.{name} is still a dependency or an alias")
         if not isinstance(carriers, list) or any(not isinstance(item, str) or item not in manifest.get("components", {})
                                                  for item in carriers):
             issues.append(f"retired.dependencies.{name} must list the component names carrying it (empty: a "
