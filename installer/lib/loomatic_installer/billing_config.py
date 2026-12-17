@@ -70,7 +70,8 @@ HARNESSES = {harness.key: _LEAVES[harness.key] for harness in REGISTRY if harnes
 # a config.local.toml that sets one is reported as an overridden billing default.
 CODEX_LEAVES = ("forced_login_method", "model_provider", "service_tier", "model_reasoning_effort",
                 "plan_mode_reasoning_effort")
-# Root-only and Engram settings render_codex_config.py reapplies last: (path, the value that wins).
+# Root-only and Engram settings render_codex_config.py reapplies last, from this one table (the notes read it too):
+# (path, the value that wins).
 CODEX_ROOT_ONLY = ((("features", "multi_agent"), False), (("features", "multi_agent_v2"), False),
                    (("features", "memories"), False), (("memories", "generate_memories"), False),
                    (("memories", "use_memories"), False))

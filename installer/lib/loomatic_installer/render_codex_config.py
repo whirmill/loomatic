@@ -10,6 +10,7 @@ from pathlib import Path
 import tomllib
 
 import billing_config
+from harness.merge import merged as merge
 from harness.registry import CODEX
 from bootstrap_sync import atomic_write_bytes
 
@@ -52,17 +53,6 @@ def parse_args() -> argparse.Namespace:
 def load_toml(path: Path) -> dict:
     with path.open("rb") as handle:
         return tomllib.load(handle)
-
-
-def merge(base: dict, overlay: dict) -> dict:
-    merged = dict(base)
-    for key, value in overlay.items():
-        current = merged.get(key)
-        if isinstance(current, dict) and isinstance(value, dict):
-            merged[key] = merge(current, value)
-        else:
-            merged[key] = value
-    return merged
 
 
 def quote_key(key: str) -> str:
@@ -337,15 +327,14 @@ def render_codex_config(
 
     preserve_runtime_state(rendered, existing)
 
-    # Root-only orchestration is managed policy, not a stale overlay preference.
-    # Keep local overlay bytes/other keys, but do not reactivate native children.
-    for feature in ("multi_agent", "multi_agent_v2"):
-        rendered.setdefault("features", {})[feature] = False
-    # Engram is the shared memory: a stale overlay cannot re-enable native memories.
-    rendered["features"]["memories"] = False
-    memories = rendered.setdefault("memories", {})
-    memories["generate_memories"] = False
-    memories["use_memories"] = False
+    # Root-only orchestration is managed policy, not a stale overlay preference: keep local overlay bytes and other
+    # keys, but no overlay reactivates native children, nor native memories (Engram is the shared memory). The one
+    # table of these values is billing_config.CODEX_ROOT_ONLY, which the install log's notes read too.
+    for path, value in billing_config.CODEX_ROOT_ONLY:
+        table = rendered
+        for part in path[:-1]:
+            table = table.setdefault(part, {})
+        table[path[-1]] = value
 
     # User-approved persistent policy wins over stale local plugin overrides.
     for plugin_id in ("template-creator@openai-primary-runtime",):

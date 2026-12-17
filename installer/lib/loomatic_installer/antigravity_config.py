@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import billing_config
+from harness.merge import merge_leaves
 from harness.registry import ANTIGRAVITY
 from engram_config import SKILL_SOURCE, hook_command
 import rex_agents
@@ -85,7 +86,7 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     checked) wins over the baseline."""
     if any(isinstance(value, (dict, list)) for value in baseline.values()):
         raise ValueError("Antigravity settings baseline must hold top-level leaves only")
-    result = {**copy.deepcopy(current), **baseline}
+    result = merge_leaves(current, baseline)
     if billing:
         billing_config.apply_antigravity(result, billing)
     return result

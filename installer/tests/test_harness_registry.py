@@ -44,15 +44,14 @@ class HarnessRegistryTests(unittest.TestCase):
                 self.assertTrue((ROOT / harness.settings_source).is_file())
                 self.assertEqual(Path(harness.settings).name, Path(harness.settings_source).name)
 
-    def test_the_registry_imports_no_installer_module(self) -> None:
+    def test_the_harness_package_imports_no_installer_module(self) -> None:
         # Every harness installer imports it: an installer import here would be a cycle.
-        allowed = {"__future__", "dataclasses"}
         for path in sorted(PACKAGE.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
                     self.assertEqual(node.level, 0, f"{path.name}: relative import")
-                    self.assertIn(node.module, allowed, path.name)
+                    self.assertIn(str(node.module).split(".")[0], sys.stdlib_module_names, path.name)
                 elif isinstance(node, ast.Import):
                     for alias in node.names:
                         self.assertIn(alias.name.split(".")[0], sys.stdlib_module_names, path.name)

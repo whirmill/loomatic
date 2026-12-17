@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import billing_config
+from harness.merge import deep_merge, string_array, union_strings
 from harness.registry import CLAUDE
 from render_contracts import installed_contract
 import skill_selection
@@ -50,31 +51,17 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     if current.get("apiKeyHelper"):
         raise ValueError("Preserving local Claude apiKeyHelper; remove it manually before subscription setup")
     result = copy.deepcopy(current)
-
-    def merge(target: dict[str, Any], owned: dict[str, Any]) -> None:
-        for key, value in owned.items():
-            if isinstance(value, dict):
-                previous = target.setdefault(key, {})
-                if not isinstance(previous, dict):
-                    raise ValueError(f"Claude managed setting {key} must be an object")
-                merge(previous, value)
-            else:
-                target[key] = copy.deepcopy(value)
-
     current_permissions = current.get("permissions", {})
     baseline_permissions = baseline.get("permissions", {})
     unions: dict[str, list[str]] = {}
     for field in ("allow", "deny"):
-        previous_rules = current_permissions.get(field, []) if isinstance(current_permissions, dict) else []
+        previous_rules = string_array(current_permissions.get(field, []) if isinstance(current_permissions, dict)
+                                      else [], f"Claude permissions.{field}")
         managed_rules = baseline_permissions.get(field) if isinstance(baseline_permissions, dict) else None
-        if not isinstance(previous_rules, list) or any(not isinstance(rule, str) for rule in previous_rules):
-            raise ValueError(f"Claude permissions.{field} must be a string array")
         if managed_rules is None:
             continue
-        if not isinstance(managed_rules, list) or any(not isinstance(rule, str) for rule in managed_rules):
-            raise ValueError(f"Managed Claude permissions.{field} must be a string array")
-        unions[field] = list(dict.fromkeys(previous_rules + managed_rules))
-    merge(result, baseline)
+        unions[field] = union_strings(previous_rules, string_array(managed_rules, f"Managed Claude permissions.{field}"))
+    deep_merge(result, baseline, strict="Claude")
     for field, rules in unions.items():
         result["permissions"][field] = rules
     if billing:
