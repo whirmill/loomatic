@@ -188,6 +188,7 @@ def test_state_dir_writes_all_artifacts_under_lane_only() -> None:
                                                  FAKE_STATE=str(state_file), FAKE_LOG=str(root / "herdr.log")),
                                    capture_output=True, text=True, timeout=30)
         assert forwarded.returncode == 0, forwarded.stdout + forwarded.stderr
+        assert "own pane:" not in forwarded.stdout + forwarded.stderr  # a forwarded status names no pane there
         assert (new_dir / ".forwarded").is_dir() and not any((new_dir / ".forwarded").iterdir())
 
         # 5. Close: its release evidence (.released). (Lane jobs are no longer archived there: #220, 12b.)

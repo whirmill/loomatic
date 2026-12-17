@@ -331,9 +331,9 @@ The send arms no wait: arm the one it prints. A restart stopped on a startup dia
 sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
 names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
     "status": """`status` first names your own pane ("own pane: <id>  tab ..  workspace ..  label .."; with
---json on stderr, the rows' JSON staying on stdout): the one whose agent session is yours
-(CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID on
-Herdr, REX_BLOCK on Rex; "own pane: unknown (<why>)" when it cannot be told, with no
+--json on stderr, the rows' JSON staying on stdout): on Herdr the pane whose agent session is
+yours (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID;
+on Rex, REX_BLOCK; "own pane: unknown (<why>)" when it cannot be told, with no
 multiplexer chosen too (exit 0). Then it lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes

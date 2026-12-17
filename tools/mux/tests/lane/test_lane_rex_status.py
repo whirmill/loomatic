@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`lane` on Rex: status, read, whoami, checkpoint, lanes across Rex and Herdr, cross-session scoping and moved blocks."""
+"""`lane` on Rex: status (with its own-pane line), read, checkpoint, lanes across Rex and Herdr, cross-session scoping and moved blocks."""
 from __future__ import annotations
 
 import json
@@ -16,9 +16,9 @@ from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, LaneRexTestCase
 
 
 class LaneRexStatusTest(LaneRexTestCase):
-    """status, read, whoami, checkpoint, nesting and cross-session scoping on Rex."""
+    """status, read, checkpoint, nesting and cross-session scoping on Rex."""
 
-    # status, read, whoami, checkpoint, nesting ------------------------------------------------------
+    # status, read, checkpoint, nesting ------------------------------------------------------
 
     def test_the_coordinator_pane_is_found_from_either_launcher(self) -> None:
         # A Rex coordinator running lane (or a Herdr one running lane on Rex): its own pane, by the other
@@ -152,7 +152,7 @@ class LaneRexStatusTest(LaneRexTestCase):
     def test_with_no_backend_chosen_record_keyed_commands_follow_their_records(self) -> None:
         # No built-in backend. Outside any session, without MUX_BACKEND or this machine's config (HOME
         # is a temporary one without config.toml), `lane` runs each lane's command on its record's backend, and
-        # stops what needs a backend of its own (start, whoami) with exit 2 and the fix, before doing anything.
+        # stops what needs a backend of its own (start, reroute) with exit 2 and the fix, before doing anything.
         record = self.start("lane-r")  # a Rex lane, started from its Rex coordinator's block
         self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
