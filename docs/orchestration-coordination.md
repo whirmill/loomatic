@@ -223,10 +223,15 @@ that line, at `blocked` or at the timeout, never at idle or done.
   on without a record (its log says so), and its waits judge by `<lane>.sent` as before.
 - A wait judges by that record (stage 13, #234): without `--until-file` it waits on the current assignment's result
   path (a re-armed `lane wait <lane>` keeps it and never allocates one), and each caller has its own cursor beside the
-  record (`cursor-<caller>`: the result digest, checkpoint counts and once-per-send outcomes it was given), so two
-  callers each get every outcome once. A result is news to a caller until its cursor holds its digest: a result only
-  announced (laneguard's notice) is returned by the next wait, and one delivered to another caller (or to the shared
-  `default`) is given again, marked "already delivered before, not to this caller": a duplicate at worst, never a loss.
+  record (`cursor-<caller>`: the result digest, checkpoint counts and once-per-send outcomes it was given, for the
+  record's last send: an addendum makes it stale, so a rewrite of the same content after it is news), so two callers
+  each get every outcome once. The shared `default` caller (no terminal, no `--as`: anyone may be it) keeps no cursor:
+  each of its waits replays the send's result and checkpoints rather than one `default` waiter taking them from
+  another. A result is news to a caller until its cursor holds its digest: a result only announced (laneguard's
+  notice) is returned by the next wait, and one delivered before (to another caller, to `default`, or before an
+  addendum) is given again, marked "already delivered before": a duplicate at worst, never a loss. A cursor is written
+  only while the record still holds the pane instance, send and send time the wait judged, so an older wait ending
+  late never overwrites a newer send's.
   A re-armed wait of the same caller stays silent on a late idle or done of a result it was given. Only once the
   outcome was printed (Codex: queued) does the wait write the record's `delivered` digest, its `failure` (a failed
   outcome's line and quota detail, which `lane reroute` reads; every send and any later outcome clear it) and the
@@ -327,7 +332,13 @@ All of these work the same for local and remote lanes.
   masked reads where data holds secrets, since a transcript keeps whatever a lane prints.
 - `watch <a> <b> …` is one wait across lanes, ending at the first fresh unseen result, checkpoint, blocked lane, gone
   agent or settled/quiet lane (once per send); closed lanes are dropped. It never replaces a lane's wait and counts as
-  armed for `status` and laneguard while it runs (`<lane>.watch`).
+  armed for `status` and laneguard while it runs (each caller's `.meta/watch-<caller>.pid` beside the lane's record,
+  the caller as for `wait`, `--as NAME` included; a watch over a lane on another machine, `<lane>.watch` here). Its own
+  caller's covering watch replaces it (exit 5); another caller's keeps running beside it. A watch over lanes here and on
+  other machines runs this machine's lanes in a local child, whose deliveries the watch writes to their records and
+  this caller's cursors once printed; its one `Re-arm:` line names every lane without an ending outcome once every
+  group that reported names its lanes (each group's own line stays when an older lane there names none), and none
+  follows a refused or failed watch.
 - Language: coordinator-lane traffic (assignment, prompts, addenda, questions, result files and summaries) is in the
   profile's lane language, and a coordinator or root the user talks to alone answers in the profile's user language;
   the user's language appears in lane output only as quoted copy. Both come from `~/.config/loomatic/profile.toml`
@@ -346,8 +357,10 @@ hint; nothing touches the lane.
 
 - A follower subscribes, then reads every lane again (a change before the subscription is never lost); a stream that
   drops mid-wait is subscribed again (up to 3 times, then polled) and every lane is read again the same way. A settled
-  state its multiplexer stamped before the send's snapshot (Rex's `updated_at`; Herdr keeps no time) is the idle before
-  the prompt went in and never ends the wait.
+  state its multiplexer stamped before the send's snapshot (Rex's `updated_at`, of a stream report or of the report a
+  look read; Herdr keeps no time) is the idle before the prompt went in and never ends the wait. A lane that wrote its
+  result, then exited, is given its result, never `gone`, wherever the wait learns of the exit (a reconnect, the
+  resume phase, a polling round). A bare pane's wait runs the engine with or without a result file.
 - Its own job is a background shell below the lane's harness, or a running mux-job it owns (`mux-job status`: its
   owner lane and, when both recorded one, the lane's start generation; a bare pane's: its owner pane): an idle lane on
   either is not settled.
@@ -449,7 +462,8 @@ lane) it notifies:
   watch still reports it.
 
 When the pane that turns `idle` or `done` is the recorded coordinator of lanes, it checks them, since a coordinator wakes
-only when its own wait or watch exits: a lane with no armed wait (`.pid`, `.watch`, `.remote-pid`) that is `working` or
+only when its own wait or watch exits: a lane with no armed wait (`.pid`, `.watch`, `.remote-pid`, a caller's
+`.meta/wait-<caller>.pid` or `.meta/watch-<caller>.pid`) that is `working` or
 `blocked`, or settled with a fresh `RESULT:` line nobody was told about, needs a wait nothing will arm. A lane started from
 this coordinator on another machine is asked nothing, its state lives there: unless a wait delivered its result since the
 last send it is named as "state not known here". Mirror records are skipped. Because a Claude Code coordinator arms its

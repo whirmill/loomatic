@@ -732,8 +732,8 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   on one lane waits up to a second for the others' news and reads every lane again before it reports,
   so lanes that finish together are reported together; a result delivered once to a caller is not news to it
   again, and a later one is (delivery is per send and per caller, even with the same text: the assignment
-  record's cursors, orchestration-coordination.md). A report stamped (`updated_at`) before the send's snapshot is
-  the idle before the prompt went in and never ends a wait. A stream that ends mid-wait is subscribed again (up to
+  record's cursors, orchestration-coordination.md). A report stamped (`updated_at`) before the send's snapshot, read
+  from the stream or by a look, is the idle before the prompt went in and never ends a wait. A stream that ends mid-wait is subscribed again (up to
   3 times) and every lane read again; without the stream (no server, an old rex, a stream that carries nothing
   within 3 s or keeps ending) the waits poll, as on Herdr without its event bus. A watch keeps one `rex events` across its rounds and the sends to its lanes,
   judges a lane (its result file and checkpoints) only when what is seen of it changes, those files' stats
