@@ -197,7 +197,30 @@ node installer/checks/check_pi_packages.mjs
 
 These verify wiring and hook behavior, not recall quality or model behavior.
 
-`python3 tools/engram/bench/measure_engram_recall.py --compare` measures recall latency,
-bytes read and root-lock hold time on synthetic stores (about 10, 100 and 5,000
-notes) with a copy of the installed pinned core in a temporary home, and fails
-unless recall's metadata read gives the same output as the scoped core export.
+To time the real installed startup recall, use a checkout whose Engram store is
+enabled, warm its installed bytecode once, then take a small median sample:
+
+```sh
+cd /path/to/checkout
+py="$HOME/.local/lib/loomatic/python3"
+cli="$HOME/.local/share/agent-memory/engram_memory.py"
+"$py" "$cli" recall --source startup >/dev/null  # uses the installed tree and its .pyc cache
+"$py" - "$cli" <<'PY'
+import statistics, subprocess, sys, time
+
+samples = []
+for _ in range(9):
+    started = time.perf_counter()
+    subprocess.run([sys.executable, sys.argv[1], "recall", "--source", "startup"], check=True, stdout=subprocess.DEVNULL)
+    samples.append(time.perf_counter() - started)
+print(f"median startup recall: {statistics.median(samples) * 1_000:.1f} ms")
+PY
+```
+
+For an isolated sample, point `PI_ENGRAM_HOME` at a temporary copy of an
+enabled store before this loop. Hermetic regression coverage is permanent:
+`tools/engram/tests/test_engram_recall_perf.py` pins the Git-call budget and
+lazy imports; `tools/engram/tests/test_pi_engram_memory.py` pins 5,000-note
+bounded reads and metadata-versus-export parity. When the pinned
+`core_version` changes, verify the real-Go-core export still matches the
+metadata path whenever `metadata_supported` is true.
