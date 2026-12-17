@@ -206,16 +206,20 @@ def identity(lane: str) -> dict | None:
     return {key: record[key] for key in keys if key in record}
 
 
-def collect(lanes: list[str]) -> dict:
+def collect(lanes: list[str], sent: object = None) -> dict:
     """The trailer's records: the named lanes' start records (identity), the assignment each one's record holds now
     (its send_id: after a send, the caller keeps the cursors of that assignment, sending.py) and the quota markers the
-    command set."""
+    command set. A record read without asking the provider needs the pane identity the start recorded; without it, the
+    assignment a send here wrote (`sent`: {lane: send_id}, sending.py's) is the one it holds."""
     from .delivery import assignments, view  # delivery imports this module
 
     sends = {}
     for lane in lanes:
         with contextlib.suppress(OSError, ValueError):
-            if (send_id := view(lane, assignments.DEFAULT_CALLER, ask=False).send_id) is not None:
+            send_id = view(lane, assignments.DEFAULT_CALLER, ask=False).send_id
+            if send_id is None and isinstance(sent, dict) and isinstance(sent.get(lane), str) and sent[lane]:
+                send_id = sent[lane]
+            if send_id is not None:
                 sends[lane] = send_id
     quota = []
     directory = (ctx.OVERLAY or Path("/nonexistent")) / ".quota"
@@ -292,7 +296,7 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
             code = run(argv)
         finally:
             trailer({"interface": FORWARD_INTERFACE, "code": code, **ctx.FORWARD_RESULT,
-                     **collect(lanes)})
+                     **collect(lanes, ctx.FORWARD_RESULT.get("send_ids"))})
         return code
     finally:
         ctx.OVERLAY = None

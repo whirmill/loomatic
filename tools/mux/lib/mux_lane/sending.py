@@ -226,6 +226,9 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 log(path, f"assignment not updated after the submission: {error}")
         log(path, f"sent to {args.lane}" + (f": {failure}" if failure else note))
         sent_id = (plan.snapshot or {}).get("send_id") if plan is not None else None
+        if isinstance(ctx.FORWARD_RESULT, dict) and isinstance(sent_id, str) and not failure:
+            # Sent for another machine: the assignment its trailer names (forwarded.collect), read with no provider call.
+            ctx.FORWARD_RESULT.setdefault("send_ids", {})[args.lane] = sent_id
         usage.record("send", target=args.lane, send_id=sent_id, caller=who, backend=current().name,
                      kind=(snapshot or {}).get("kind"), outcome="failed" if failure else submitted or None,
                      armed=not no_wait)

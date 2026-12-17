@@ -1199,6 +1199,25 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertNotIn("RESULT: done", waited.stdout, waited.stdout + waited.stderr)
         self.assertIn("timed out", waited.stdout)
 
+    def test_a_forwarded_addendum_keeps_the_cursor_when_the_start_there_recorded_no_pane_identity(self) -> None:
+        """#234 B9 review (should-fix 3): a start record there with no pane server or instance (an older start, or one
+        whose provider could not tell) is read with no provider call as no record; the addendum's own send there names
+        its assignment in the trailer, so the result this caller was given is kept here (`answered`), never wiped."""
+        self.start()
+        result = self.name_result("fix-x", self.base / "result.md")
+        self.assertEqual(self.run_tool("send", "fix-x", "go", "--no-wait").returncode, 0)
+        result.write_text("findings\nRESULT: done\n")
+        told = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.3")
+        self.assertIn("ends with 'RESULT: done'", told.stdout, told.stdout + told.stderr)
+        start = self.peer / "fix-x" / ".meta" / "lane.json"
+        record = json.loads(start.read_text())
+        start.write_text(json.dumps({key: value for key, value in record.items() if key not in ("server", "instance")}))
+        again = self.run_tool("send", "fix-x", "also this", "--no-wait")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        kept = self.lanes / "fix-x" / ".meta" / "cursor-w9:p1"
+        self.assertTrue(kept.is_file(), "the addendum wiped the result this caller was given")
+        self.assertEqual(json.loads(kept.read_text()).get("answered"), hashlib.sha256(result.read_bytes()).hexdigest())
+
     def test_an_outcome_that_was_not_delivered_leaves_the_cursor_here(self) -> None:
         self.start()
         result = self.base / "result.md"
