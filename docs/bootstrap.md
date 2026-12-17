@@ -903,7 +903,7 @@ former dependencies (`kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `
 former `kubernetes-azure` alias selects this component instead, with a deprecation line.
 
 ```sh
-python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
+python3 installer/sync.py install --yes --components kubernetes-azure
 ```
 
 ## AI harnesses
@@ -1033,8 +1033,8 @@ the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `instal
 
 A component names the package-list entries it needs in `installer/manifest.toml`, per list: `packages = { brew =
 [...], distro = [...], mise = [...], uv = [...] }` (lazydocker: `mise = ["aqua:jesseduffield/lazydocker"]`, with `brew
-= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, after the manifest's
-dependencies and before any configuration is written, runs for the selected components only, in this order:
+= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, before any configuration is written, runs for the selected components only,
+in this order:
 
 1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
    and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>). A cask line adopts an app
