@@ -22,7 +22,12 @@ def engine(its: bool = False) -> str:
 
 USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
-  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
+Each command's flags and rules: `lane <command> --help`. What several share: `lane help <topic>`
+(machines, async, until-file, checkpoints, wakers, state, history). `lane help all` prints
+everything, with every command's synopsis (to search it).
+"""
+# Every command's flags at a glance: `lane help all` only (`--help` stays a short index).
+SYNOPSIS = """  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
                     [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
@@ -43,12 +48,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane quota  [list [--json] | mark ROLE|KEY [--hours N|--until TIME|--until-cleared] | clear [ROLE|KEY]]
   lane route  [ROLE] [--json]
   lane remote (pause [REASON] | resume | status [--json])
-  lane whoami
   lane help   [<topic>]
-
-Each command's rules are in `lane <command> --help`; what several share is in
-`lane help <topic>`: machines, async, until-file, checkpoints, wakers, state, history. `lane help all` prints
-everything (to search it).
 """
 READ_RESULT = "Read its result (lane result {lane}), else its pane (lane read {lane})."
 # `lane <command> --help` ends with its text here; `--help` alone stays a short index.
@@ -330,7 +330,11 @@ as they were. The new record keeps the brief (`send --brief` and a later reroute
 The send arms no wait: arm the one it prints. A restart stopped on a startup dialog or
 sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
 names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
-    "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
+    "status": """`status` first names your own pane ("own pane: <id>  tab ..  workspace ..  label .."; with
+--json on stderr, the rows' JSON staying on stdout): the one whose agent session is yours
+(CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID on
+Herdr, REX_BLOCK on Rex; "own pane: unknown (<why>)" when it cannot be told, with no
+multiplexer chosen too (exit 0). Then it lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
 under it), each coordinator lane's lanes listed under it, nested ones too (a "parent:" line, --json "depth" and
@@ -472,8 +476,6 @@ marker that is there but cannot be read is a pause too, naming the problem; only
 a missing one is not. Pause and resume are refused inside a worker lane, as start
 is. Pause every participating machine (each coordinator and each machine that
 only receives remote lanes) before a cutover (docs/orchestration-machines.md).""",
-    "whoami": """`whoami` prints your own pane: the one whose agent session is yours
-(CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID.""",
 }
 # What several commands share: `lane help <topic>`.
 TOPICS = {

@@ -11,7 +11,7 @@ Covers:
   `MUX_JOB_HERDR` take effect on `mux-job` (both backends) and `herdr-job`; `HERDR_JOB_*` and
   `HERDR_JOB_HERDR` alone have no effect.
 - Call timeout (`LANE_CALL_S` / `MUX_CALL_S`): neutral names take effect in `mux_shared.call_s_env`,
-  and end-to-end `lane whoami` on both Rex and Herdr; `HERDR_CALL_S`
+  and end-to-end `lane status`'s own pane on both Rex and Herdr; `HERDR_CALL_S`
   alone has no effect (default 60 s used). `lane help all` names no legacy env vars.
 - Launcher (`mux_dispatch`): passes the environment unchanged to `herdr-service`, `herdr-job`,
   `herdr-layout`, and `lane` — no env-name mapping, no overwriting of `HERDR_*`, no "overrides" note
@@ -939,8 +939,9 @@ def test_call_timeout_helpers_and_help_neutral_only() -> None:
             assert forbidden not in help_out.stdout, f"{forbidden} still appears in `lane help all`"
 
 
-def test_call_timeout_end_to_end_lane_whoami_neutral_only() -> None:
-    """End-to-end `lane whoami` on Rex and Herdr honors `LANE_CALL_S`/`MUX_CALL_S` and ignores `HERDR_CALL_S`."""
+def test_call_timeout_end_to_end_lane_status_own_pane_neutral_only() -> None:
+    """End-to-end `lane status`'s own pane (the retired `lane whoami`'s, #234) on Rex and Herdr honors
+    `LANE_CALL_S`/`MUX_CALL_S` and ignores `HERDR_CALL_S`."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home, bin_dir = root / "home", root / "bin"
@@ -954,21 +955,24 @@ def test_call_timeout_end_to_end_lane_whoami_neutral_only() -> None:
             ("herdr", {"MUX_BACKEND": "herdr", "HERDR_PANE_ID": "w1:p1", "HERDR_ENV": "1"}, "herdr_unresponsive"),
         ):
             env = {**base_env, **extra}
-            # Baseline: with default timeout (60 s), the 0.8 s fake succeeds.
-            baseline = subprocess.run([str(LANE), "whoami"], env=env,
-                                      capture_output=True, text=True, timeout=15)
-            assert baseline.returncode == 0, f"{backend}: baseline whoami failed: {baseline.stderr!r}"
+            def own_pane(extra_env: dict[str, str]) -> str:
+                done = subprocess.run([str(LANE), "status"], env={**env, **extra_env},
+                                      capture_output=True, text=True, timeout=30)
+                assert done.returncode == 0, f"{backend}: status failed: {done.stderr!r}"
+                return (done.stdout.splitlines() or [""])[0]
+
+            # Baseline: with default timeout (60 s), the 0.8 s fake answers the own-pane lookup.
+            baseline = own_pane({})
+            assert baseline.startswith("own pane: ") and "unknown" not in baseline, f"{backend}: {baseline!r}"
 
             for var in ("LANE_CALL_S", "MUX_CALL_S"):
-                timed_out = subprocess.run([str(LANE), "whoami"], env={**env, var: "0.15"},
-                                           capture_output=True, text=True, timeout=15)
-                assert timed_out.returncode != 0, f"{backend}: {var}=0.15 did not time out: {timed_out.stdout!r}"
-                assert err_token in timed_out.stderr, f"{backend} ({var}): {timed_out.stderr!r}"
+                timed_out = own_pane({var: "0.15"})
+                assert timed_out.startswith("own pane: unknown ("), f"{backend}: {var}=0.15 did not time out: {timed_out!r}"
+                assert err_token in timed_out, f"{backend} ({var}): {timed_out!r}"
 
-            legacy_ok = subprocess.run([str(LANE), "whoami"], env={**env, "HERDR_CALL_S": "0.15"},
-                                       capture_output=True, text=True, timeout=15)
-            assert legacy_ok.returncode == 0, (
-                f"{backend}: HERDR_CALL_S=0.15 alone caused timeout instead of default 60 s: {legacy_ok.stderr!r}"
+            legacy_ok = own_pane({"HERDR_CALL_S": "0.15"})
+            assert "unknown" not in legacy_ok, (
+                f"{backend}: HERDR_CALL_S=0.15 alone caused timeout instead of default 60 s: {legacy_ok!r}"
             )
 
 
@@ -1065,7 +1069,7 @@ def test_launcher_lane_passes_env_unchanged_without_override_notes() -> None:
             MUX_JOB_STOP_S="3", HERDR_JOB_STOP_S="2",
             MUX_CALL_S="5", HERDR_CALL_S="9",
         )
-        lane_res = subprocess.run([str(LANE), "whoami"], env=lane_env,
+        lane_res = subprocess.run([str(LANE), "status"], env=lane_env,
                                   capture_output=True, text=True, timeout=30)
         assert lane_res.returncode == 0, lane_res.stderr
         assert lane_res.stderr == "", f"lane printed unexpected stderr (overrides note?): {lane_res.stderr!r}"
