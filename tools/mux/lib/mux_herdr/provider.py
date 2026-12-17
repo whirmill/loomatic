@@ -38,6 +38,7 @@ CALL_S = 30.0
 STATUS_S = 5.0  # sidebar_status's bound: display only
 HOSTS_COMMAND = "herdr machine list"
 HOSTS_ARGS = ("machine", "list", "--json")
+DEFAULT_SOCKET = ".config/herdr/herdr.sock"  # under $HOME: the default session's socket (herdr_events.socket_path)
 UNUSABLE_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")  # in an SSH target: whitespace or a control character
 
 
@@ -242,17 +243,25 @@ class HerdrProvider:
                 if isinstance(row, dict) and row.get("workspace_id")}
 
     def server_socket(self) -> Path | None:
-        """The socket of the Herdr session this provider's calls reach (HERDR_SOCKET_PATH, else the default one)."""
+        """The socket of the Herdr session this provider's calls reach (HERDR_SOCKET_PATH, else the default one when
+        it exists), with or without herdr_events."""
         if herdr_events is not None:
             return herdr_events.socket_path()
         named = os.environ.get("HERDR_SOCKET_PATH")
-        return Path(named) if named else None
+        if named:
+            return Path(named)
+        default = Path.home() / DEFAULT_SOCKET
+        return default if default.exists() else None
+
+    def server_socket_gap(self) -> str:
+        """Why server_socket found none (the error's reason)."""
+        return f"HERDR_SOCKET_PATH is unset and there is no ~/{DEFAULT_SOCKET}"
 
     def server_id(self) -> str:
         """The session's socket path (its pane IDs are unique only within it)."""
         socket = self.server_socket()
         if socket is None:
-            raise self.error("cannot tell the Herdr server: no session socket (HERDR_SOCKET_PATH is unset)", None)
+            raise self.error(f"cannot tell the Herdr server: no session socket ({self.server_socket_gap()})", None)
         return str(socket.expanduser().resolve())
 
     def pane_instance(self, pane: str) -> str | None:

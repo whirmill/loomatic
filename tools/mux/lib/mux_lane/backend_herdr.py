@@ -60,7 +60,11 @@ def events_socket() -> Path | None:
     route = _PINNED_ROUTE.get()
     if route is None or route[1] is not None or EVENTS is None:
         return EVENTS.socket_path() if EVENTS is not None else None
-    session = route[0]
+    return pinned_socket(route[0])
+
+
+def pinned_socket(session: str) -> Path | None:
+    """session_socket(session), asked once a process."""
     if session not in _SESSION_SOCKETS:
         _SESSION_SOCKETS[session] = session_socket(session)
     return _SESSION_SOCKETS[session]
@@ -224,8 +228,16 @@ class HerdrBackend(herdr_provider.HerdrProvider):
     # identity ---------------------------------------------------------------------------------------
 
     def server_socket(self) -> Path | None:
-        """The socket of the session the lane's calls reach: the pinned one (events_socket), else this process's."""
-        return events_socket() if _PINNED_ROUTE.get() is not None else super().server_socket()
+        """The socket of the session the lane's calls reach: the pinned one (`herdr session list`, with or without
+        herdr_events), else this process's."""
+        route = _PINNED_ROUTE.get()
+        return pinned_socket(route[0]) if route is not None and route[1] is None else super().server_socket()
+
+    def server_socket_gap(self) -> str:
+        route = _PINNED_ROUTE.get()
+        if route is not None and route[1] is None:
+            return f"the pinned Herdr session {route[0]!r} has no socket in `herdr session list`"
+        return super().server_socket_gap()
 
     def workspace_label(self, workspace: str | None) -> str | None:
         """The label of this machine's Herdr workspace `workspace` (a forwarded start opens its lane in the workspace
