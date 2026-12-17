@@ -947,6 +947,32 @@ class ForwardedPointerTests(ForwardTestCase):
         self.assertFalse((self.peer / "here-x/.meta/lane.json").exists())
 
 
+    def test_a_flat_record_of_the_previous_layout_refuses_a_forwarded_start_here_and_there(self) -> None:
+        """#234 (13d): a flat <lane>.lane or <lane>.forward of the layout before one directory per lane is never read,
+        and its name is refused as a local start refuses it: here before anything crosses SSH, and there (on the
+        target) before anything is made, with no pointer written here."""
+        self.lanes.mkdir(parents=True)
+        (self.lanes / "old-x.lane").write_text(json.dumps({"pane_id": "w9:p5", "cwd": str(self.worktree)}))
+        (self.lanes / "far-x.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p6"}))
+        for name, flat in (("old-x", "old-x.lane"), ("far-x", "far-x.forward")):
+            with self.subTest(here=name):
+                refused = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.worktree), "--machine",
+                                        "box2")
+                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                self.assertIn(f"{name}: {flat} in {self.lanes}: a lane record of the previous layout", refused.stderr)
+                self.assertEqual(self.ssh_argvs(), [])  # refused here, before anything crosses SSH
+                self.assertFalse((self.lanes / name).exists())
+                self.assertFalse((self.peer / name).exists())
+        self.peer.mkdir(parents=True, exist_ok=True)
+        (self.peer / "there-x.lane").write_text(json.dumps({"pane_id": "w1:p5", "cwd": str(self.worktree)}))
+        before = len(self.peer_calls())
+        there = self.run_tool("start", "there-x", "--kind", "claude", "--cwd", str(self.worktree), "--machine", "box2")
+        self.assertEqual(there.returncode, 1, there.stdout + there.stderr)
+        self.assertIn("there-x: there-x.lane in ", there.stdout + there.stderr)
+        self.assertFalse(any("tab create" in line or "workspace create" in line for line in self.peer_calls()[before:]))
+        self.assertFalse((self.peer / "there-x").exists())
+        self.assertFalse((self.lanes / "there-x/.meta/forward.json").exists())
+
     def test_a_record_mirrored_before_forwarding_is_refused_by_every_lane_command(self) -> None:
         # A pre-#220 mirrored lane's start record here (it names its machine): its pane ID is box2's, which this
         # machine's own server may know too (w9:p1 here). No command may drive the local pane in its stead.

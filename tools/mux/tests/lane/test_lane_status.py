@@ -64,6 +64,17 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("lane-old: lane-old.lane in ", refused.stderr)
         self.assertEqual(self.calls_of("tab create"), [])
+        # Refused first, before its workspace, cwd, billing or login is checked: no other error names it.
+        for name, flat in (("lane-old", "lane-old.lane"), ("lane-far", "lane-far.forward")):
+            with self.subTest(name=name):
+                early = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.base / "absent"),
+                                      "--workspace", "no-such-workspace")
+                self.assertEqual(early.returncode, 1, early.stdout + early.stderr)
+                self.assertEqual(early.stderr.strip().splitlines()[-1:], [
+                    f"lane start: {name}: {flat} in {lanes}: a lane record of the previous layout (before one directory "
+                    "per lane), never read by this version: close that lane with the previous version, or remove "
+                    "the file"], early.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
         started = self.run_tool("start", "lane-new", "--kind", "claude", "--cwd", str(self.cwd))
         self.assertEqual(started.returncode, 0, started.stderr)
         self.assertTrue((lanes / "lane-new/.meta/lane.json").is_file())

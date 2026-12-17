@@ -417,6 +417,8 @@ def start(args: argparse.Namespace) -> int:
     without focus when missing)."""
     record = state_path(args.name, ".lane")
     state_dir().mkdir(parents=True, exist_ok=True)  # the lane's own directory only once its start reserves the name
+    if flat := flat_record_note(args.name):  # the previous layout's record of that name, never read: refused first
+        raise LaneError(f"{args.name}: {flat}")
     if reason := existing_lane(args.name) if start_record(args.name) is not None else None:
         raise LaneError(reason)  # before anything is checked or created
     envelope = forwarded()
@@ -712,6 +714,8 @@ def forward_start(args: argparse.Namespace) -> int:
     the target checks its billing and login there and refuses before creating anything. A login refusal there, or a
     start rolled back there on its harness's quota error (its marker kept here), moves an auto plan to its next entry,
     as a local start's. The pointer is written once the lane runs there."""
+    if flat := flat_record_note(args.name):  # a flat record here of that name: refused before anything crosses SSH
+        raise LaneError(f"{args.name}: {flat}")
     if (reason := existing_lane(args.name)) and (start_record(args.name) is not None or forwarding.pointer(args.name)):
         raise LaneError(reason)
     target = forwarding.resolve(args.machine)
