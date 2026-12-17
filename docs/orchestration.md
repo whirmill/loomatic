@@ -136,8 +136,9 @@ heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 th
 
 A delegated root loads its own instructions, not the coordinator's conversation: whatever it must do or avoid is in its
 assignment. `lane brief <lane> --task <file>` writes it: the task's Objective and Acceptance (required), the lane's
-fields (`--writes` or `--read-only`, `--forge`, `--skill`, `--check`, `--service`), the standing rules (a lane never
-loads the skill) and a new result file; a writer needs a branch. `lane send <lane> --brief` submits it once and waits.
+fields (`--writes` or `--read-only`, `--forge`, `--skill`, `--check`, `--service`), the standing rules (a plain lane
+never loads the skill; a coordinator lane does) and a new result file; a writer needs a branch. `lane send <lane>
+--brief` submits it once and waits.
 
 - **Forge line.** A root's own contract grants issue, push and draft-PR authority, so the brief limits it: without
   `--forge` a writer commits locally only and a reader does nothing.
@@ -167,8 +168,8 @@ keeps it, so every wait, a re-armed `lane wait <lane>` included, waits on it.
   cannot tell is refused before typing (exit 1).
 - **Ending.** A wait ends at the line, at `blocked` or at its timeout; then it allows the lane 5 min to settle.
   `--close-on-done` closes a lane at `RESULT: done` once idle or done, never after BLOCKED or on `unknown`.
-- **Reading.** `lane result <lane>` prints the file from the lane's machine with a complete / stale / in progress /
-  missing header (200 lines at most): read it, not a clipped screen.
+- **Reading.** `lane result <lane>` prints the file from the lane's machine with a complete / in progress / missing
+  header (200 lines at most): read it, not a clipped screen.
 
 ### Checkpoints
 
@@ -205,7 +206,7 @@ acceptance.
 | Harness | Waits with | Wakes by |
 |---|---|---|
 | Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
-| Codex | `lane send\|wait …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
+| Codex | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
 | Pi | the `lane_wait` tool (`prompt`, `brief`, `new_result`) | a follow-up message; a replaced wait stays silent |
 | Antigravity | `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion |
 
@@ -417,7 +418,7 @@ useG1Credits = false
 
 Any other key or value (a permission, a hook, a credential) is refused before anything is written; a credential never
 goes in this file. Codex overrides in `~/.codex/config.local.toml`. Root-only values are applied last and each override
-is reported (install log, `bootstrap.py doctor`).
+is reported (install log, `installer/sync.py doctor`).
 
 ### Accounts, quota and failures
 
@@ -560,7 +561,7 @@ remote resume` on each; (5) run the change's live check (one that must run pause
 
 ### SSH, clones and memory
 
-- Forwarded commands and `herdr-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
+- Forwarded commands and `mux-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
   of `mux_shared.ssh_argv` share a master (`ControlPersist=60`, sockets in `~/.local/state/mux-ssh` or
   `/tmp/mux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
 - Clones live in `$SOURCES_ROOT/<owner>/<repo>` (`~/Sources` unless the machine sets it), expanded on the target, never
