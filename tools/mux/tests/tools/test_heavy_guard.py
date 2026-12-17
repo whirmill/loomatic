@@ -55,7 +55,7 @@ def test_the_suite_guards_the_machines_default_directory(pytestconfig: pytest.Co
         assert function in [impl.function for impl in getattr(hook, name).get_hookimpls()], name  # conftest.py's
     sys.audit("open", str(real / "slot-1.json"), "r", 0)  # the event alone: no file is opened
     try:
-        assert f"open {os.path.realpath(real)}/slot-1.json" in (heavy_guard.GUARD.failure() or "")
+        assert f"open {real / 'slot-1.json'}" in (heavy_guard.GUARD.failure() or "")  # the path as audited (/tmp, not macOS's /private/tmp)
     finally:
         heavy_guard.GUARD.reset()  # this test touched nothing
 
