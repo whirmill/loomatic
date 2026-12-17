@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
 )
@@ -201,6 +202,25 @@ class CoordinationTests(unittest.TestCase):
         inside = self.run_tool("help", "wakers", LOOMATIC_LANE="lane-x")
         self.assertEqual(inside.returncode, 0, "help reads no state: a lane may use it")
 
+    def test_lane_help_fits_in_n_lines(self) -> None:
+        """#234: `lane --help` is a short index (63 lines before): one line per command, the pointers to each
+        command's --help and the topics; every command's synopsis stays in `help all`."""
+        index = self.run_tool("--help", COLUMNS="80")
+        self.assertEqual(index.returncode, 0, index.stderr)
+        self.assertLessEqual(len(index.stdout.splitlines()), 32, index.stdout)
+        self.assertNotIn("lane start  <name>", index.stdout)
+        self.assertIn("lane start  <name>", self.run_tool("help", "all").stdout)
+
+    def test_a_removed_command_is_argparses_invalid_choice(self) -> None:
+        """#234: the commands removed in #138 (and `whoami`, folded into `status`) are no commands: argparse's
+        refusal (exit 2), no pointer of their own."""
+        for command in ("inventory", "suspend", "resume", "ack", "whoami"):
+            with self.subTest(command=command):
+                done = self.run_tool(command)
+                self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+                self.assertIn(f"invalid choice: '{command}'", done.stderr)
+                self.assertNotIn("removed in #138", done.stderr)
+
     def test_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
         """lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
         texts = lane_module("texts")
@@ -298,7 +318,7 @@ class CoordinationTests(unittest.TestCase):
         file = self.base / "result-w.md"
         self.run_tool("send", "lane-w", "go", "--no-wait", "--until-file", str(file))
         self.run_tool("send", "lane-c", "go", "--no-wait")
-        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600"}
+        env = {**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}), "LANE_IDLE_GRACE_S": "600"}
         # lane-c is idle after its send with no result file: settled, reported once per send.
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-gone",
                                 "--timeout-min", "0.1"], env=env, capture_output=True, text=True, timeout=30)
@@ -358,7 +378,8 @@ class CoordinationTests(unittest.TestCase):
         file.write_text("RESULT: done\n")
         self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: marked seen
         quiet = subprocess.run([sys.executable, str(TOOL), "watch", "lane-d", "--timeout-min", "0.05"],
-                               env={**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "0.3"},
+                               env={**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}),
+                                    "LANE_IDLE_GRACE_S": "0.3"},
                                capture_output=True, text=True, timeout=30)
         self.assertIn("no event from lane-d", quiet.stdout)
         self.assertNotIn("without a RESULT: line", quiet.stdout)
@@ -376,7 +397,7 @@ class CoordinationTests(unittest.TestCase):
         self.started("lane-f")
         file = self.base / "result-f.md"
         self.run_tool("send", "lane-f", "go", "--no-wait", "--until-file", str(file))
-        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
+        env = {**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}), "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.05"], env=env,
                                capture_output=True, text=True, timeout=30)
         self.assertEqual(first.returncode, 0, first.stderr)

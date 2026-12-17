@@ -56,6 +56,10 @@ SHORT_S = mux_shared.lane_env_float("FORWARD_TIMEOUT_S", 300.0)
 WAIT_SLACK_S = 120.0  # a forwarded wait ends at its own --timeout-min; this covers SSH and the delivery
 EVENTS_TAIL = 64  # the event log lines a cursor carries (the last seq, the last start or close)
 TEXT_MAX = 2_000_000  # bytes of a file argument other than put's source
+# Module constants only the test kit sets (mux_shared.constant), read at each call: this machine's label ("" for its
+# short hostname) and the words that run the lane engine on a target ("" for its `lane`; a checkout under test).
+MACHINE_LABEL = ""
+REMOTE_TOOL = ""
 # Who drives a lane on another machine from here: the pane variables never cross SSH, and a local child gets none.
 PANE_ENV = ("REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV", "HERDR_SOCKET_PATH", mux_shared.LANE_VAR,
             *mux_shared.LANE_MARKERS)
@@ -89,7 +93,8 @@ class Answer:
 
 def this_machine() -> str:
     """This machine as a target names it in its records and messages."""
-    return mux_shared.lane_env("MACHINE_LABEL") or socket.gethostname().split(".")[0] or "coordinator"
+    return (mux_shared.constant("mux_lane.forwarding.MACHINE_LABEL", MACHINE_LABEL)
+            or socket.gethostname().split(".")[0] or "coordinator")
 
 
 # The target ----------------------------------------------------------------------------------------------
@@ -341,8 +346,8 @@ def forward_argv(target: Target) -> list[str]:
     words = ["forwarded", "--interface", str(FORWARD_INTERFACE)]
     if target.local:
         return [*launcher(), *words]
-    # LANE_REMOTE_TOOL: the words that run the lane engine there (a checkout under test); default its `lane`.
-    tool = shlex.split(mux_shared.lane_env("REMOTE_TOOL") or "lane")
+    # REMOTE_TOOL: the words that run the lane engine there (a checkout under test); default its `lane`.
+    tool = shlex.split(mux_shared.constant("mux_lane.forwarding.REMOTE_TOOL", REMOTE_TOOL) or "lane")
     assert target.ssh_target
     return mux_shared.ssh_argv(target.ssh_target, [*tool, *words], held=True)
 

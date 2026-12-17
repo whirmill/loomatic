@@ -66,7 +66,7 @@ SETTLED = ("idle", "done")
 GONE = ("pane_exited", "pane_closed")
 SETTLE_DEFAULT_S = 3.0
 SETTLE_MAX_S = 5.0
-SERVICE_BIN_ENV = "LANE_GUARD_SERVICE_BIN"  # the mux-service to run (tests); else on PATH, else ~/.local/bin
+SERVICE_BIN = ""  # the mux-service to run, a module constant only the test kit sets; else on PATH, else ~/.local/bin
 SERVICE_TIMEOUT_S = 20
 
 
@@ -174,9 +174,9 @@ def claim_spell(pane_id: str, lanes: list[str]) -> bool:
 
 
 def service_tool() -> str | None:
-    """The mux-service to hand a gone service pane to: LANE_GUARD_SERVICE_BIN, else mux-service on PATH, else
+    """The mux-service to hand a gone service pane to: SERVICE_BIN (the test kit's), else mux-service on PATH, else
     ~/.local/bin/mux-service (the server's PATH may lack ~/.local/bin)."""
-    for candidate in (os.environ.get(SERVICE_BIN_ENV), shutil.which("mux-service"),
+    for candidate in (mux_shared.constant("mux_lane.guard.SERVICE_BIN", SERVICE_BIN), shutil.which("mux-service"),
                       str(Path.home() / ".local/bin/mux-service")):
         if candidate and Path(candidate).is_file():
             return candidate

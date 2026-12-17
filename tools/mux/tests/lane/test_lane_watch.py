@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
 
 
@@ -69,7 +70,7 @@ else:
         self.env = {**os.environ, "PATH": path_without_ff(bin_dir), "XDG_STATE_HOME": str(self.state),
                     "FAKE_STATE_DIR": str(self.fake_states),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-                    "LANE_WATCH_POLL_S": "0.1", "LANE_IDLE_GRACE_S": "600",
+                    **constants({"mux_lane.config.WATCH_POLL_S": 0.1}), "LANE_IDLE_GRACE_S": "600",
                     "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"):
             self.env.pop(key, None)

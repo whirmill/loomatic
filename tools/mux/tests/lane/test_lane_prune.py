@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import TOOL, lane_module, no_auto_prune, wait_for  # noqa: E402
 
 
@@ -134,16 +135,6 @@ class PruneFixture(unittest.TestCase):
 
 class PruneTests(PruneFixture):
     """`prune --dry-run` and `prune`: lane directories go only with positive release evidence (roadmap PR 7)."""
-
-    def test_removed_commands_name_their_replacements(self) -> None:
-        for argv, replacement in ((("inventory",), "lane prune --dry-run"),
-                                  (("suspend", "lane-x"), "lane start --resume"),
-                                  (("resume",), "lane start --resume"),
-                                  (("ack", "lane-x"), "lane result")):
-            with self.subTest(argv=argv):
-                refused = self.run_tool(*argv)
-                self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
-                self.assertIn(replacement, refused.stderr)
 
     def test_prune_dry_run_keeps_the_inventory_categories_and_release_candidates(self) -> None:
         self.fixtures()
@@ -498,16 +489,17 @@ class PruneTests(PruneFixture):
         fd = os.open(self.dir, os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}):
+            traced = constants({"mux_lane.state.LOCK_TRACE": str(trace)})
+            with unittest.mock.patch.dict(os.environ, traced):
                 found = pruning.holds()
                 self.assertIn("wait-j", found.waited)
                 self.assertIn("writer-h", found.by_lane)
                 entries = pruning.survey()
                 self.assertTrue(entries)
                 self.assertEqual(pruning.judge("done-a", self.dir / "done-a", found).state, "released")
-                inv = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
+                inv = self.run_tool("prune", "--dry-run", "--json", **traced)
                 self.assertEqual(inv.returncode, 0, inv.stderr)
-                dry = self.run_tool("prune", "--dry-run", "--json", LANE_LOCK_TRACE=str(trace))
+                dry = self.run_tool("prune", "--dry-run", "--json", **traced)
                 self.assertEqual(dry.returncode, 0, dry.stderr)
         finally:
             os.close(fd)

@@ -38,8 +38,8 @@ STATUS_MAX = 400  # characters of an OSC 7501 message
 HOSTS_COMMAND = "rex hosts"
 HOSTS_ARGS = ("hosts", "--json", "--autostart=false", "--timeout=10s")
 SHIM_WITHOUT_APP = 127  # the managed rex shim's exit status without Rex.app: no Rex at all
-# How long a new event stream waits for its first line (LANE_REX_STREAM_READY_S, docs/mux.md's lane settings).
-STREAM_READY_S = float(mux_shared.lane_env("REX_STREAM_READY_S") or 3.0)
+# How long a new event stream waits for its first line (a module constant only the test kit changes).
+STREAM_READY_S = mux_shared.constant("mux_rex.provider.STREAM_READY_S", 3.0)
 STREAM_REPROBE_S = 0.3  # ...before it connects a client again (the first may have come before the stream did)
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 

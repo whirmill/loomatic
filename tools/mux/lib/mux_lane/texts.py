@@ -22,7 +22,12 @@ def engine(its: bool = False) -> str:
 
 USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
-  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
+Each command's flags and rules: `lane <command> --help`. What several share: `lane help <topic>`
+(machines, async, until-file, checkpoints, wakers, state, history). `lane help all` prints
+everything, with every command's synopsis (to search it).
+"""
+# Every command's flags at a glance: `lane help all` only (`--help` stays a short index).
+SYNOPSIS = """  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
                     [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
@@ -43,12 +48,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane quota  [list [--json] | mark ROLE|KEY [--hours N|--until TIME|--until-cleared] | clear [ROLE|KEY]]
   lane route  [ROLE] [--json]
   lane remote (pause [REASON] | resume | status [--json])
-  lane whoami
   lane help   [<topic>]
-
-Each command's rules are in `lane <command> --help`; what several share is in
-`lane help <topic>`: machines, async, until-file, checkpoints, wakers, state, history. `lane help all` prints
-everything (to search it).
 """
 READ_RESULT = "Read its result (lane result {lane}), else its pane (lane read {lane})."
 # `lane <command> --help` ends with its text here; `--help` alone stays a short index.
@@ -239,9 +239,9 @@ See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `
 outcome, printing each lane's and the re-arm command. Lanes here are followed on
 Herdr's event bus with one subscription for all their panes (each state change,
 pane moves and exits followed as `wait` does), the result files and checkpoints
-re-read at least every LANE_CHECKPOINT_BACKSTOP_S (15 s) and the states
+re-read at least every 15 s and the states
 every LANE_FILE_BACKSTOP_S (60 s); without the bus they are polled every
-LANE_WATCH_POLL_S (5 s), logged once. Lanes on other machines are watched
+5 s, logged once. Lanes on other machines are watched
 there: one forwarded `watch` per machine (`help machines`), and the first
 outcome of any machine ends the others. It judges
 each lane as `wait` does (one engine), reporting:
@@ -330,7 +330,11 @@ as they were. The new record keeps the brief (`send --brief` and a later reroute
 The send arms no wait: arm the one it prints. A restart stopped on a startup dialog or
 sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
 names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
-    "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
+    "status": """`status` first names your own pane ("own pane: <id>  tab ..  workspace ..  label .."; with
+--json on stderr, the rows' JSON staying on stdout): on Herdr the pane whose agent session is
+yours (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID;
+on Rex, REX_BLOCK; "own pane: unknown (<why>)" when it cannot be told, with no
+multiplexer chosen too (exit 0). Then it lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
 under it), each coordinator lane's lanes listed under it, nested ones too (a "parent:" line, --json "depth" and
@@ -472,8 +476,6 @@ marker that is there but cannot be read is a pause too, naming the problem; only
 a missing one is not. Pause and resume are refused inside a worker lane, as start
 is. Pause every participating machine (each coordinator and each machine that
 only receives remote lanes) before a cutover (docs/orchestration-machines.md).""",
-    "whoami": """`whoami` prints your own pane: the one whose agent session is yours
-(CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID.""",
 }
 # What several commands share: `lane help <topic>`.
 TOPICS = {
@@ -537,8 +539,8 @@ own job (without the event bus such a lane is noticed only at the timeout).
 The idle grace does not run out while the lane's own background job runs: a
 shell (sh, bash, zsh, dash, ksh, fish) below the lane's harness (a descendant of
 the pane's shell, `herdr pane process-info` shell_pid, not its direct child), started at least
-LANE_HARNESS_GRACE_S (default 60 s) after its harness, before or after the
-last send, and running for LANE_JOB_MIN_S (default 30 s), such as a CI or
+60 s after its harness, before or after the
+last send, and running for 30 s, such as a CI or
 backup watch run in the background (Claude Code's "N shells"). The wait then keeps waiting (logged once per job, by pid and
 command name, never its arguments) and the grace counts from the last time the
 job was seen, checked every grace period; --timeout-min still bounds it. A wait
@@ -583,7 +585,7 @@ checkpoints recorded since the send (removed in #138: --checkpoint-file,
 --checkpoint-pattern and --no-checkpoints; a lane records one with `checkpoint`).
 Checkpoints are read where the result file is: on each
 lane state change and at the file backstop, at most
-LANE_CHECKPOINT_BACKSTOP_S (default 15 s) while they are watched; a wait
+15 s apart while they are watched; a wait
 without --until-file watches them on the event bus only (without it, only the
 settle ends it).""",
     "wakers": """How the coordinator is woken:
@@ -603,7 +605,12 @@ settle ends it).""",
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody
 waits for, and "Coordinator pane <pane> stopped with N lane(s) nobody waits on".""",
     "state": """Each setting named here is read as LANE_<X>, its one name; the call bound also as
-MUX_CALL_S (after LANE_CALL_S).
+MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
+LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
+LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
+LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_*, and LANE_AUTO_PRUNE,
+LANE_WATCH_COALESCE_S and a few other transitional ones until their mechanisms
+retire; every other bound is fixed.
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every forwarded command (a wait at
 its timeout plus 120 s, any other LANE_FORWARD_TIMEOUT_S, default 300 s). A wait stopped by a signal (SIGTERM from a replacement or

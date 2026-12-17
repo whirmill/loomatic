@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_CODEX, temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import ROOT, TOOL, lane_events, no_auto_prune, path_without_ff  # noqa: E402
 from test_lane_rex import CALLER, LaneRexTestCase, SESSION  # noqa: E402
 from test_lane_rex_stream import Script, at  # noqa: E402
@@ -721,8 +722,7 @@ class HerdrBatchWindowCliTests(unittest.TestCase):
             "HERDR_ENV": "1",
             "HERDR_PANE_ID": "w1:p7",
             "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-            "LANE_WATCH_POLL_S": "0.1",
-            "LANE_CHECKPOINT_BACKSTOP_S": "0.1",
+            **constants({"mux_lane.config.WATCH_POLL_S": 0.1, "mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.1}),
             "LANE_IDLE_GRACE_S": "600",
             "LANE_AUTO_PRUNE": "0",
         }
@@ -821,7 +821,7 @@ class RexBatchWindowCliTests(LaneRexTestCase):
         after = time.time() + 2.0
         res = self.lane(
             "watch", "lane-a", "lane-b", "--foreground", "--timeout-min", "0.5",
-            LANE_CHECKPOINT_BACKSTOP_S="0.1", LANE_WATCH_POLL_S="0.1",
+            **constants({"mux_lane.config.WATCH_POLL_S": 0.1, "mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.1}),
         )
         self.assertEqual(res.returncode, 4, res.stdout + res.stderr)
         self.assertIn("rex question", res.stdout)
@@ -839,7 +839,7 @@ class RexBatchWindowCliTests(LaneRexTestCase):
         self.assertEqual(self.checkpoint_in("lane-a", block_a, "--kind", "summary", "rex solo").returncode, 0)
         solo = self.lane(
             "watch", "lane-a", "--foreground", "--timeout-min", "0.5",
-            LANE_CHECKPOINT_BACKSTOP_S="0.1", LANE_WATCH_POLL_S="0.1",
+            **constants({"mux_lane.config.WATCH_POLL_S": 0.1, "mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.1}),
         )
         self.assertEqual(solo.returncode, 4, solo.stdout + solo.stderr)
         armed_solo = [row for row in lane_events(self.lanes, "lane-a") if row.get("ev") == "armed"][-1]
