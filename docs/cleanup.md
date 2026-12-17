@@ -73,6 +73,18 @@ brew uninstall antigen   # only if you installed it from Homebrew (an older ~/.z
 Earlier syncs moved stale antigen caches into the run backups (`.antigen/init.zsh` beneath a backup directory); the
 backup rotation removes them with their run.
 
+### antidote checkout (zsh component, full profile)
+
+On the full profile antidote comes from mise since #262 ([antidote](bootstrap.md#antidote)): an explicit install links
+`~/.local/share/antidote` to mise's install, and `~/.zshrc` sources it ahead of a `~/.antidote` checkout made by hand
+for #256, which it keeps only as a fallback. Once the link exists and its last check named nothing
+(`ls -l ~/.local/share/antidote` shows it pointing into mise's installs), remove the checkout. Keep it on an access-only
+home, where it is the one source.
+
+```sh
+[ -r "$HOME/.local/share/antidote/antidote.zsh" ] && rm -rf -- "$HOME/.antidote"
+```
+
 ### Runtime managers the runtime policy replaced (tfswitch component, zsh component)
 
 The opt-in `tfswitch` component is gone and the managed `~/.zshrc` no longer loads SDKMAN (#255, docs/bootstrap.md,
