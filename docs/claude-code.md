@@ -17,7 +17,7 @@ python3 installer/sync.py doctor --components claude
 Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
 
 The pin is exact and identical on every machine. The CLI comes from the package lists
-([package sources](bootstrap.md#package-sources)): `installer/mise.toml` names
+([package sources](package-sources.md)): `installer/mise.toml` names
 `aqua:anthropics/claude-code` 2.1.341, and an explicit install runs `mise install --locked`,
 which downloads the official GitHub release tarball for macOS (arm64/x64) or Linux
 (x86_64/ARM64), checks it against the sha256 `installer/mise.lock` records (each tarball
@@ -42,7 +42,7 @@ binary ignores it for native installs that set `autoUpdatesProtectedForNative`; 
 is why a Linux machine whose Claude settings lacked `DISABLE_AUTOUPDATER` updated
 itself from 2.1.329 to 2.1.332. An explicit `claude update` still works; moving
 the pin is a repository change (the version in `installer/mise.toml`, then `mise lock`
-with the oldest mise in use, [mise rules](bootstrap.md#mise-rules)), followed by an
+with the oldest mise in use, [mise rules](package-sources.md#mise-rules)), followed by an
 explicit install on every machine. A new CLI/model may require revalidating this baseline.
 
 ### Subscription login: user-owned

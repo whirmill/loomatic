@@ -155,7 +155,7 @@ class SyncEntryTests(unittest.TestCase):
 
     def assert_antidote_from_mise(self, stdout: str) -> None:
         """One line names the explicit install that installs antidote from mise and links ~/.local/share/antidote
-        (docs/bootstrap.md, antidote; #262): the full profile's antidote, missing here."""
+        (docs/package-sources.md, antidote; #262): the full profile's antidote, missing here."""
         named = [line for line in stdout.splitlines() if line.startswith("[bootstrap] antidote (~/")]
         self.assertEqual(len(named), 1, stdout[-4000:])
         self.assertIn("antidote (~/.local/share/antidote) is missing; an explicit install installs http:antidote 2.4.0 "
@@ -266,7 +266,7 @@ class SyncEntryTests(unittest.TestCase):
                 self.assertIn(" agent-shell,", installed)
                 self.assertTrue((home / ".config/posting/config.yaml").is_file())
                 # The overlay's former AKS dependency names select the kubernetes-azure component instead, each with
-                # one deprecation line (docs/bootstrap.md, "Package sources").
+                # one deprecation line (docs/package-sources.md, "Package sources").
                 for former in ("kubernetes-azure", "kubectl"):
                     self.assertEqual(done.stderr.count(f"[bootstrap] Deprecated: overlay: [selection] dependencies: "
                                                        f"{former!r} is no longer a dependency"), 1, done.stderr)

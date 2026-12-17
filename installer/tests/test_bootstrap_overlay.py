@@ -753,13 +753,13 @@ class OverlayTests(unittest.TestCase):
         refused = self.run_bootstrap("--overlay", str(self.overlay))
         self.assertEqual(refused.returncode, 1)
         self.assertIn("[machines.box2.selection] components: 'yazi' was removed from Loomatic "
-                      '(docs/bootstrap.md, "Retired: yazi"); drop it from the overlay selection', refused.stderr)
+                      '(docs/cleanup.md, "Retired: yazi"); drop it from the overlay selection', refused.stderr)
         self.assertNotIn("valid:", refused.stderr)
         self.assertEqual(list(self.home.iterdir()), [])
         self.manifest("")
         refused = self.run_bootstrap("--components", "nvim,yazi")
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("'yazi' was removed from Loomatic (docs/bootstrap.md, \"Retired: yazi\"); drop it from the "
+        self.assertIn("'yazi' was removed from Loomatic (docs/cleanup.md, \"Retired: yazi\"); drop it from the "
                       "components selection", refused.stderr)
         self.assertEqual(list(self.home.iterdir()), [])
 

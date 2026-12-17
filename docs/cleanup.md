@@ -12,6 +12,104 @@ yours uses it.
 Nothing here asks you to delete a whole settings file: each settings item names the one entry to remove. An edited
 copy of a file below holds your changes: the retirement kept it for that reason, so read it before you remove it.
 
+## Retired components
+
+### Retired: Ghostty and the tmux profile
+
+The `ghostty` and `tmux` components (and the Linux `ghostty-font` dependency) are gone; Rex and Herdr are the
+terminals. A removed component never syncs again; its last managed `~/.tmux.conf`, Ghostty config and
+`ghostty.installed` marker are removed by hand, and so is the GPU kits' former shared runner
+`~/.pi/agent/packages/pi-gpu-common/tmux-job.ts`: the kits (`colab-llm`, `vast-llm`, `azure-llm`), tmux's last users,
+run their Pi jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
+font and a `tmux` binary (Homebrew, distribution package) are never uninstalled: remove tmux yourself if nothing else
+needs it. Each install writes the install record without the component and dependency names the manifest no longer has.
+
+### Retired: delta, glow, Elixir, gh-dash, lnav and jless
+
+- `delta` (opt-in, git-delta as the git and lazygit pager): git falls back to its standard pager and lazygit to its own
+  diff. Its config, marker and pinned release are removed by hand; a shell that inherits the overlay's
+  `LG_CONFIG_FILE` from a process started before the sync drops it. A Homebrew `git-delta` or a distro `delta` stays.
+- `glow` (opt-in, Markdown viewer): read lane briefs, result files and runbooks in Neovim (`nvim -R FILE`) or `less`.
+  Its config, marker and pinned release are removed by hand; a Homebrew or distro `glow`, glow's log directory
+  (`~/Library/Caches/glow`, `~/.cache/glow`) and an empty `~/.local/share/glow` stay.
+- Elixir is no longer a default dependency (`elixir` and `lsp-elixir` are gone), and Neovim has no ElixirLS server,
+  Elixir parser or Elixir indent any more. The ElixirLS release Loomatic unpacked itself is removed by hand. A package
+  manager's Elixir, Erlang or ElixirLS, and an ElixirLS that Mason installed, are never uninstalled: the first install
+  after this change printed the removal command for each copy it found, for example on macOS
+
+  ```sh
+  brew uninstall elixir-ls elixir
+  brew uninstall erlang   # Homebrew refuses while another formula needs it
+  nvim --headless "+MasonUninstall elixir-ls" +qa   # only if Mason installed it
+  ```
+
+  and on Linux `sudo apt-get remove elixir` (`sudo dnf remove elixir`, `sudo pacman -Rs elixir`, `yay -Rs elixir-ls
+  elixir`). ElixirLS's Mix cache (`~/Library/Caches/mix/installs`, `~/.cache/mix/installs`) and the installed Elixir
+  tree-sitter parser are not Loomatic's either: remove them by hand (`:TSUninstall elixir` in Neovim).
+- `gh-dash` (opt-in, GitHub dashboard): use `gh pr list`, `gh pr status` and `gh issue list`. Its config,
+  `gh-dash-diff-pager`, marker and pinned release are removed by hand; gh-dash's own state and cache, and a Homebrew
+  `gh-dash` or `gh` extension, stay.
+- `lnav-jless` (opt-in, lnav and jless): `mux-job log` and `tail -F` follow the mux-job logs, and `jq` (the
+  `agent-shell` toolbelt) reads JSON. Its marker and pinned releases are removed by hand; lnav's own configuration and
+  state (`~/.config/lnav`, `~/.lnav`) and a Homebrew or distro lnav or jless stay.
+
+### Retired: chafa and yaml-tools
+
+`chafa` (terminal image previews) is no longer a default dependency: nothing in Loomatic uses it. `yaml-tools` is gone
+too: it installed yamllint and PyYAML into the user's Python with `pip install --user --break-system-packages` (or the
+distribution's packages on Linux); `yamllint` is now a pinned uv tool, and no Loomatic script imports PyYAML. Neither is
+ever uninstalled: an unmanaged `~/.local/bin/yamllint` (the pip script's link) moves to the bootstrap backup when the
+pinned yamllint installs, and the first install after this change, while the install record still names them, prints
+the removal command for each copy it finds, for example
+
+```sh
+brew uninstall chafa
+python3 -m pip uninstall --break-system-packages yamllint PyYAML   # keep PyYAML if your scripts import yaml
+sudo apt-get remove chafa yamllint python3-yaml                    # Linux (dnf, pacman and yay likewise)
+```
+
+### Retired: yazi
+
+The opt-in `yazi` component and its pinned `yazi` dependency (file manager) are gone. Its config, marker and pinned
+release are removed by hand; a Homebrew or distribution `yazi`, yazi's own state and cache, and an empty
+`~/.config/yazi` or `~/.local/share/yazi` stay. Each install writes the install record without the `yazi` names. An
+overlay `[selection]` (or `--components`/`--dependencies`) still naming `yazi` stops the install before anything is
+written, saying it was removed: drop it from the selection.
+
+### Retired: lane ownership, `mux handoff` and the foreground advice
+
+Lane ownership enforcement, `mux handoff` and the warn-only foreground advice are gone (#159). Their modules, the Pi
+`foreground-advice.ts` and the foreground advice's hook group in `~/.claude/settings.json` and `~/.codex/hooks.json` are
+removed by hand.
+
+### Retired: the lane authority guard
+
+The lane authority guard is gone (#167): its text guard, exec-time shims, pre-push hook, hook groups, Pi bridge, lane
+capabilities (`lane start --allow`, `lane allow`) and the bytecode compile of the installed trees that served its
+hooks. Its package `~/.local/lib/mux/lane_auth/`, its hook groups (Claude Code, Codex, Antigravity's
+`loomatic-lane-authority`) and `~/.pi/agent/packages/loomatic-core/lane-authority.ts` are removed by hand, and the
+`mux_lane` sync drops the lane shims. For one release `~/.local/lib/mux/lane_authority.py` stays as an always-allow
+stub: harness sessions and lanes started before the sync still run the guard's hook (a framed hook refuses an answer
+without the guard's token) or its pre-push hook.
+
+### Retired: `mux-layout` and `herdr-layout`
+
+The pane arranger is gone (#251): panes are arranged in the Rex and Herdr apps. The next sync drops its Herdr key
+bindings (`~/.config/herdr/config.toml`) and the Rex "Layout…" action (`~/.config/rex/init.lua`); its commands
+`~/.local/bin/mux-layout` and `~/.local/bin/herdr-layout` and its modules under `~/.local/lib/mux` stay until removed
+by hand.
+
+### Retired: tfswitch
+
+The opt-in `tfswitch` component (Terraform version switcher) is gone (#255): Terraform comes from mise, per project
+([Runtime policy](bootstrap.md#runtime-policy)). tfswitch was a version manager installed by a version manager, and its one global
+`terraform` link let a pane or lane switch the version under another. Its marker, mise install with its
+`~/.local/bin/tfswitch` link, and the Terraform versions and `terraform` link tfswitch wrote are removed by hand; a
+Homebrew `tfswitch` stays too. Each install writes the install record without the name. A `--components` list, a pinned
+selection or an overlay `[selection]` `components` still naming `tfswitch` stops the install before anything is
+written, saying it was removed; the former dependency name `tfswitch` in an overlay's `dependencies` (or
+`--dependencies`) still loads, selects nothing and prints one deprecation line: drop it.
+
 The settings commands use this helper, which rewrites a JSON file in place through `jq` and keeps its mode; when `jq`
 fails it leaves the file as it was and returns `jq`'s status:
 
@@ -26,7 +124,7 @@ Each command removes one former managed path. A path that is not there needs not
 ### Terminal, pager and viewer components (zsh, git, nvim and mux components)
 
 The Ghostty, tmux, delta, glow, gh-dash, yazi and lnav-jless components and the Elixir defaults are gone
-(docs/bootstrap.md, the "Retired" sections).
+(this page's "Retired components" section).
 
 ```sh
 rm -- "$HOME/.tmux.conf"
@@ -60,7 +158,7 @@ done
 
 ### Antigen (zsh component)
 
-antidote replaced antigen as the zsh plugin manager (#256, [antidote](bootstrap.md#antidote)): the managed `~/.zshrc`
+antidote replaced antigen as the zsh plugin manager (#256, [antidote](package-sources.md#antidote)): the managed `~/.zshrc`
 no longer reads anything of antigen's. Once antidote loads your plugins (install it first), remove antigen's directory:
 `antigen.zsh`, its bundle clones, its cache `init.zsh` with `init.zsh.zwc`, its `.zcompdump`, `debug.log` and
 `revert-info`. A file of yours kept there goes with it, so look first.
@@ -75,7 +173,7 @@ backup rotation removes them with their run.
 
 ### antidote checkout (zsh component, full profile)
 
-On the full profile antidote comes from mise since #262 ([antidote](bootstrap.md#antidote)): an explicit install links
+On the full profile antidote comes from mise since #262 ([antidote](package-sources.md#antidote)): an explicit install links
 `~/.local/share/antidote` to mise's install, and `~/.zshrc` sources it ahead of a `~/.antidote` checkout made by hand
 for #256, which it keeps only as a fallback. Once the link exists and its last check named nothing
 (`ls -l ~/.local/share/antidote` shows it pointing into mise's installs), remove the checkout. Keep it on an access-only

@@ -17,7 +17,7 @@ python3 installer/sync.py install --yes --components lazydocker,harlequin
 ```
 
 Neither is a platform default. Both install from the
-package lists ([package sources](bootstrap.md#package-sources)) on an explicit
+package lists ([package-sources](package-sources.md)) on an explicit
 install only: the configuration-only sync (`--skip-dependency-install`, the
 post-merge) installs neither tool (it still syncs Harlequin's config). Docker
 itself is not installed or configured by either component.

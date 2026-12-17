@@ -1,4 +1,4 @@
-# Loomatic's Python tools (docs/bootstrap.md, "Package sources"): one table per tool, its exact pin, the Python it
+# Loomatic's Python tools (docs/package-sources.md, "Package sources"): one table per tool, its exact pin, the Python it
 # runs on, the resolution cutoff (exclude-newer, so every machine resolves the same transitive set) and any extra
 # exact pins (with). An explicit `installer/sync.py install` runs `uv tool install` for the tools its selected
 # components name (a component's `packages.uv` in installer/manifest.toml) into ~/.local/share/uv/tools, linked
@@ -22,7 +22,7 @@ python = "3.13"
 # The day after 2.94.1 reached PyPI (2026-12-08T03:43Z); it carries the cryptography 50.0.2 and urllib3 2.8.0 fixes.
 exclude-newer = "2026-12-09T00:00:00Z"
 # az extension add runs pip in az's environment, and uv tool environments have none: pip at the version the cutoff
-# resolves (docs/bootstrap.md, "az-log-analytics").
+# resolves (docs/package-sources.md, "az-log-analytics").
 with = ["pip==26.3"]
 
 [tools.ty]

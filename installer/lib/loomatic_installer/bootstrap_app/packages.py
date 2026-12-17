@@ -121,7 +121,7 @@ class PackagesMixin:
         brew = shutil.which("brew")
         if brew is None and not self.runner.dry_run:
             raise BootstrapError(f"Homebrew is missing and the selection needs {', '.join(names)} from the "
-                                 "installer's Brewfile: install Homebrew (https://brew.sh, docs/bootstrap.md "
+                                 "installer's Brewfile: install Homebrew (https://brew.sh, docs/package-sources.md "
                                  f"\"Bootstrap order\") and rerun {EXPLICIT_INSTALL}")
         if brew is not None:
             names = [name for name in names if not self.cask_alternative_installed(name, Path(brew))]
@@ -176,7 +176,7 @@ class PackagesMixin:
         packages = " ".join(self.pending_packages)
         command = (f"sudo pacman -S --needed {packages}" if shutil.which("pacman") else
                    f"install {packages} with your distribution's package manager (installer/linux-packages.txt names "
-                   "Arch packages; docs/bootstrap.md, \"apt and dnf hosts\")")
+                   "Arch packages; docs/package-sources.md, \"apt and dnf hosts\")")
         home = "" if self.is_own_home() else f" --home {shlex_quote(str(self.home))}"
         rerun = f"cd {shlex_quote(str(self.repo_root))} && python3 installer/sync.py install --yes{home}"
         if not set(self.pending_components) <= set(self.base_components()):
@@ -224,7 +224,7 @@ class PackagesMixin:
                 return
             else:
                 raise BootstrapError(f"mise is missing and the selection needs {', '.join(keys)} from "
-                                     "installer/mise.toml: install mise (docs/bootstrap.md, \"Bootstrap order\") and "
+                                     "installer/mise.toml: install mise (docs/package-sources.md, \"Bootstrap order\") and "
                                      f"rerun {EXPLICIT_INSTALL}")
         with tempfile.TemporaryDirectory(prefix="bootstrap-mise-") as directory:
             scratch = Path(directory).resolve()  # macOS: /var is a symlink; MISE_CEILING_PATHS compares resolved paths

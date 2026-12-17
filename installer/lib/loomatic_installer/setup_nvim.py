@@ -15,7 +15,7 @@ from pathlib import Path
 
 from bootstrap import BootstrapError, shlex_quote, version_at_least
 
-# The editor toolchain the nvim component installs from the package lists (docs/bootstrap.md, "Package sources",
+# The editor toolchain the nvim component installs from the package lists (docs/package-sources.md, "Package sources",
 # rows 22-28): name -> the executables any one of which provides it, and the minimum version its `--version` must
 # report (the minimums of the Neovim config's health check, lua/loomatic/config.lua) with the pattern that reads it.
 TOOLCHAIN: dict[str, tuple[tuple[str, ...], str | None, str | None]] = {

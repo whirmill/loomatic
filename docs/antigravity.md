@@ -33,7 +33,7 @@ python3 installer/sync.py install --yes --packages antigravity --skip-dependency
 python3 installer/sync.py doctor --components antigravity
 ```
 
-The CLI comes from the package lists ([package sources](bootstrap.md#package-sources), F4):
+The CLI comes from the package lists ([package sources](package-sources.md), F4):
 `installer/mise.toml` names the `http:antigravity-cli` key at 1.5.28 with each
 platform's official archive URL and SHA-256 (macOS and Linux glibc, x64/ARM64;
 recorded from the release manifest's SHA-512-verified download, kept by hand at
