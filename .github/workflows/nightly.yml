@@ -38,7 +38,7 @@ jobs:
         tools/mux/tests/lane/test_lane_forwarding.py
         tools/mux/tests/lane/test_lane_sub_coordinator.py
         tools/mux/tests/lane/test_lane_sub_coordinator_tree.py
-        tools/mux/tests/lane/test_lane_watch_batching.py
+        tools/mux/tests/lane/test_lane_watch_wakes.py
       os: ${{ matrix.os }}
       zsh: true
 
@@ -52,7 +52,6 @@ jobs:
     with:
       pytest-paths: >-
         tools/mux/tests/lane/test_lane_assignments.py
-        tools/mux/tests/lane/test_lane_batch_window.py
         tools/mux/tests/lane/test_lane_billing.py
         tools/mux/tests/lane/test_lane_codex_wake.py
         tools/mux/tests/lane/test_lane_coordinator_routing.py
@@ -63,7 +62,6 @@ jobs:
         tools/mux/tests/lane/test_lane_guard.py
         tools/mux/tests/lane/test_lane_heavy.py
         tools/mux/tests/lane/test_lane_heavy_only.py
-        tools/mux/tests/lane/test_lane_ledger.py
         tools/mux/tests/lane/test_lane_only_engine.py
         tools/mux/tests/lane/test_lane_prune.py
         tools/mux/tests/lane/test_lane_quota.py
@@ -81,6 +79,7 @@ jobs:
         tools/mux/tests/lane/test_lane_rex_wait.py
         tools/mux/tests/lane/test_lane_start.py
         tools/mux/tests/lane/test_lane_start_admission.py
+        tools/mux/tests/lane/test_lane_state.py
         tools/mux/tests/lane/test_lane_state_dir_and_wakes.py
         tools/mux/tests/lane/test_lane_status.py
         tools/mux/tests/lane/test_lane_trust.py

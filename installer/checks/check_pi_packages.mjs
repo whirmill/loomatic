@@ -55,6 +55,10 @@ case "$1 $2 $4 $5" in
     hang) echo $$ > "${herdrLog}.pid"; exec sleep 30 ;;
     *) echo '{"result":{"agent":{"agent_status":"done"}}}' ;; esac ;;
   "pane list"*) echo '{"result":{"panes":[{"pane_id":"w1:p2","tab_id":"w1:t2","label":null,"agent_session":{"value":"pi-session"}}]}}' ;;
+  # A bare agent's pane and that pane's shell (this check's own process): a send keys its assignment record to them
+  # (refused when Herdr cannot tell, #234).
+  "agent get"*) echo '{"result":{"agent":{"name":"'"$3"'","pane_id":"w1:p-'"$3"'","agent_status":"idle"}}}' ;;
+  "pane process-info"*) echo '{"result":{"process_info":{"pane_id":"'"$4"'","shell_pid":${process.pid}}}}' ;;
   "tab list"*) echo '{"result":{"tabs":[{"tab_id":"w1:t2","label":"2"}]}}' ;;
 esac
 `,{mode:0o755});
@@ -284,11 +288,12 @@ case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id"
  assert.match(woken[10],/lane-g settled: done/);
  await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
  assert.equal(woken.length,12);assert.equal(woken[11],woken[10]);assert.equal(sent[11].options.deliverAs,'followUp');
- // A result an earlier wait printed and nobody acknowledged (lane-r's): a re-arm without `prompt` is
- // not armed (lane exits 2 at once) and that refusal wakes the coordinator like any outcome.
+ // A re-arm without `prompt` after a result an earlier wait printed (lane-r's) arms a wait like any other (#234
+ // retired the refusal over an unread result) and its outcome wakes the coordinator.
  await laneWait.execute('t10',{lane:'lane-r',timeout_minutes:1},undefined,undefined,idle);await settle(13);
  assert.equal(woken.length,13);
- assert.match(woken[12],/^lane wait: not armed \(not a lane result\)[\s\S]*lane-r: 'RESULT: done' told [\s\S]*read it with lane result lane-r/);
+ assert.match(woken[12],/lane-r settled: done/);
+ assert.doesNotMatch(woken[12],/not armed/);
  // lane_wait on Rex: the same tool runs the same `lane`, which follows MUX_BACKEND to the Rex backend; the lane's
  // start record names its block, whose root status record goes from working (the resume) to done (settled).
  process.env.MUX_BACKEND='rex';

@@ -441,11 +441,11 @@ try {
 		await inst.laneWait({ lane: "gamma", prompt: "ping", timeout_minutes: 1 });
 		const c2 = await waitReady(ctrlDir, "lane", 2);
 
-		// Newer child closes first (e.g., exit 2 not armed).
-		releaseCall(c2, { exitCode: 2, stdout: "lane wait: not armed (not a lane result)\n" });
+		// Newer child closes first (e.g., exit 2, a refused send).
+		releaseCall(c2, { exitCode: 2, stdout: "lane send gamma: refused\n" });
 		await waitReaped(c2);
 		await until(() => inst.sent.length === 1, "newer child close wake");
-		assert.equal(inst.sent[0].message.content, "lane wait: not armed (not a lane result)");
+		assert.equal(inst.sent[0].message.content, "lane send gamma: refused");
 
 		// Older child is still live: gamma must stay active and plain lane_wait must see it as already armed.
 		assert.equal(alive(c1.pid), true, "older child must still be alive after newer child closes");
