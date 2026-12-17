@@ -550,7 +550,7 @@ def test_a_moved_pane_is_followed_recorded_and_stopped_where_it_is(made, home, c
 
 def test_a_pane_without_a_recorded_runner_moved_during_the_stop_is_waited_on_and_closed_where_it_is(made, home,
                                                                                                   capsys) -> None:
-    """A pane whose runner never recorded itself (an older Herdr pane) that herdr-layout moves while the stop waits
+    """A pane whose runner never recorded itself (an older Herdr pane) that is moved while the stop waits
     after Ctrl-C: the wait asks whether the pane is busy at its new ID, and the stop closes it there."""
     svc, fake = service(made, begin=False)
     pane = fake.add_pane("svc-web", busy=True)

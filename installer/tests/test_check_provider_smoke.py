@@ -88,8 +88,7 @@ class FakeServer:
                     buffer += chunk
                 request = json.loads(buffer)
                 self.calls.append((request["method"], request["params"]))
-                result = {"pane.layout": {"layout": {"tab_id": "w1:t1", "workspace_id": "w1"}},
-                          "events.subscribe": {"type": "subscription_started"}}.get(request["method"], {})
+                result = {"events.subscribe": {"type": "subscription_started"}}.get(request["method"], {})
                 client.sendall((json.dumps({"id": request["id"], "result": result}) + "\n").encode())
 
     def close(self) -> None:
@@ -174,7 +173,6 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         line = result.stdout
         self.assertIn(f"outside Herdr, through the running server ({PIN})", line)
         self.assertIn("pane list label, pane list agent_session not checked (no row has one)", line)
-        self.assertIn("socket pane.layout, layout.export, tab.list, pane.list", line)
         self.assertIn("herdr provider primitives list_hosts (1), list_panes (1), describe (work / coord), "
                       "capture (200 lines)", line)
         # The read a --ready poll makes (mux_service.core.READY_LINES), live: a --lines bound Herdr refuses fails here.
@@ -182,9 +180,10 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertIn("events.subscribe", line)
         self.assertIn("autoname plugin linked without warnings", line)
         # The status's socket (no HERDR_SOCKET_PATH outside Herdr), its first pane: no current pane is asked for.
-        self.assertEqual(self.server.calls[0], ("pane.layout", {"pane_id": "w1:p1"}))
-        self.assertEqual([method for method, _ in self.server.calls],
-                         ["pane.layout", "layout.export", "tab.list", "pane.list", "events.subscribe"])
+        method, params = self.server.calls[0]
+        self.assertEqual(method, "events.subscribe")
+        self.assertIn({"type": "pane.agent_status_changed", "pane_id": "w1:p1"}, params["subscriptions"])
+        self.assertEqual([method for method, _ in self.server.calls], ["events.subscribe"])
         self.assertNotIn("pane current --current", self.calls())
         self.assert_never_starts_or_stops_a_server()
 

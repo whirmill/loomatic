@@ -76,6 +76,17 @@ rm -- "$HOME/.local/lib/mux/mux_rex/hosts.py" "$HOME/.local/lib/mux/mux_herdr/ho
 rm -r -- "$HOME/.local/lib/mux/lane_auth"   # the guard's package, file by file before, and its __pycache__
 ```
 
+The retired pane arranger, `mux-layout` with its Herdr command `herdr-layout`, its planner, presets and the
+providers' tab layouts (#251; panes are arranged in the Rex and Herdr apps). The herdr component's
+`~/.config/herdr/config.toml` drops its key bindings at the next sync, the rex component's `init.lua` its "Layout…"
+action:
+
+```sh
+rm -- "$HOME/.local/bin/mux-layout" "$HOME/.local/bin/herdr-layout"
+rm -- "$HOME/.local/lib/mux/mux_layout_plan.py" "$HOME/.local/lib/mux/mux_layout_presets.py"
+rm -- "$HOME/.local/lib/mux/mux_rex/layout.py" "$HOME/.local/lib/mux/mux_herdr/layout.py"
+```
+
 ### Harnesses (codex, antigravity, pi, discord and ssh components)
 
 ```sh

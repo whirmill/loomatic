@@ -2,8 +2,8 @@
 
 A pane is a Herdr pane (`w1:p2`). open_pane creates a tab labeled `label` (its pane labeled the same) without
 focus, and types the command into the tab's shell, which execs it (`exec env K=V ... argv`): the shell's PID is then
-the program's, and the pane's identity. Herdr reuses pane IDs (w1:p2 after a restart) and herdr-layout moves panes to
-new IDs, so a recorded pane is the program's only with its label and its shell PID both (locate follows a moved one by
+the program's, and the pane's identity. Herdr reuses pane IDs (w1:p2 after a restart) and a moved pane gets a
+new ID, so a recorded pane is the program's only with its label and its shell PID both (locate follows a moved one by
 them; an ID alone never closes a pane). notify is a Herdr notification (it reaches SSH clients too); sidebar_status is
 display metadata (a title, a state label): Herdr shows no program status for a pane that is not an agent (no
 program-status capability). Standard library only.
@@ -263,7 +263,7 @@ class HerdrProvider:
 
     def pane_instance(self, pane: str) -> str | None:
         """`<shell PID>@<its start, epoch seconds>`: Herdr reuses pane IDs, but not a live shell's PID, and a PID used
-        again has another start time; a pane herdr-layout moves keeps its shell, so its instance."""
+        again has another start time; a moved pane keeps its shell, so its instance."""
         try:
             info = self.herdr("pane", "process-info", "--pane", pane).get("process_info") or {}
         except Exception as error:
@@ -328,7 +328,7 @@ class HerdrProvider:
                     self.herdr("pane", "close", idle)
 
     def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
-        """The recorded pane if it is still the program's, else (herdr-layout moved it: a new ID) the pane labeled
+        """The recorded pane if it is still the program's, else (moved: a new ID) the pane labeled
         `label` whose shell is the recorded one: the IDs where it is now; None when it is gone."""
         pane = ids.get("pane_id")
         if not pane:
@@ -486,18 +486,6 @@ class HerdrProvider:
         """`herdr agent read` of the agent's screen, unwrapped; through `--machine` for one on a saved machine."""
         on = f" --machine {machine}" if machine else ""
         return f"herdr{on} agent read {name} --source recent-unwrapped"
-
-    # layout -----------------------------------------------------------------------------------------------
-
-    def layout(self, main: str) -> Any:
-        """mux_herdr.layout's HerdrLayout over the server's socket (HERDR_SOCKET_PATH: a pane's, or a key command's);
-        `main` is named on each call."""
-        from mux_herdr.layout import Herdr, HerdrLayout
-
-        socket_path = os.environ.get("HERDR_SOCKET_PATH")
-        if not socket_path:
-            raise self.error("not in Herdr (HERDR_SOCKET_PATH is unset): its layout is the server's socket API", None)
-        return HerdrLayout(Herdr(socket_path))
 
     # machines ---------------------------------------------------------------------------------------------
 

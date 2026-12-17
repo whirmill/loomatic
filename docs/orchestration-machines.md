@@ -30,7 +30,7 @@ differences (the lane's block lives on that host's Rex server, reached with
    plain SSH (nothing to set up).
 4. Run its bootstrap so the `mux` component (`lane`, `lane-heavy`,
    `mux-service`, `mux-job`, the lane engine and the guard), the `herdr`
-   component (`herdr-service`, `herdr-layout`, `herdr-job` and
+   component (`herdr-service`, `herdr-job` and
    both plugins) and, on a Linux Rex host, the pinned `rex` binary match the
    coordinator's checkout; the bootstrap links the Herdr plugins when the remote
    server runs.

@@ -26,7 +26,7 @@ an agent (no Program Activity): docs/mux.md records the gap.
 
 `wait` watches the jobs' records, as on Rex (mux_job.core.StateFileWatcher: kqueue on macOS, a stat poll
 elsewhere; no Herdr connection), checking the tabs at least every 5 s. --notify is accepted and changes nothing:
-Herdr always notifies at the end (it shows no status for a pane that is not an agent). A pane that herdr-layout
+Herdr always notifies at the end (it shows no status for a pane that is not an agent). A pane that was
 moved (a new pane ID) is found again by its label and shell PID; Herdr reuses pane IDs, so a pane is the job's only
 with both (an ID alone never closes a pane). Knobs are MUX_JOB_<NAME>, as on Rex; MUX_JOB_HERDR names the herdr
 CLI.

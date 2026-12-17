@@ -308,10 +308,10 @@ npm_before = "2026-11-03T00:00:00Z"
 kind = "sync"
 group = "shell"
 label = "Multiplexer-neutral commands"
-description = "lane, lane-heavy, mux-layout, mux-service and mux-job: lane (the lane engine) and lane-heavy run in-process on both backends, and mux-layout, mux-service and mux-job run herdr-layout, herdr-service and herdr-job on the Herdr backend, or their Rex backends; mux-job runs one-shot background jobs on either; mux backend says which."
-consequences = ["Installs lane, lane-heavy, mux-layout, mux-service, mux-job and mux into ~/.local/bin and their modules into ~/.local/lib/mux (lane engine, Rex and Herdr backends, the Herdr library herdr_shared and herdr_events, the shared service core, layout planner and Rex client, mux_heavy slots in /tmp/lane-heavy-<uid>, root notifier, lane session hook); lane and lane-heavy run in-process on both backends (lane state in ~/.local/state/lane), the others exec the herdr-* commands on Herdr and use the rex CLI on Rex. Backend: MUX_BACKEND, else the current Herdr pane or Rex terminal, else this machine's choice in ~/.config/mux/config.toml (`mux backend set rex|herdr`); there is no built-in backend: without a choice, lane start, mux-job run, mux-service start and mux-layout exit 2 with that hint, while commands on existing lanes, jobs and services follow their records' backend. The installed launchers start on the hooks' Python (first line #!<home>/.local/lib/loomatic/python3; the repository copies keep #!/usr/bin/env python3): every install points that link at the CPython pinned in .python-version, installed with uv into ~/.local/share/loomatic/python (never uv's own directory or ~/.local/bin), else keeps its working target or the bootstrap's Python with a warning (docs/bootstrap.md).", "The lane authority guard is retired (#167): ~/.local/lib/mux/lane_authority.py is, for one release, an always-allow stub for the harness sessions and lanes started before the sync, which still run its hook; its lane shims go with the mux_lane sync. Its former package ~/.local/lib/mux/lane_auth and hook groups are removed by hand (docs/cleanup.md).", "Writes no machine-local config unless asked: install --mux-backend rex|herdr (or the selector's m) writes the machine's backend to ~/.config/mux/config.toml (on Linux Herdr is the local terminal UI, Rex a server) and selects that backend's component, the one backend the default selection installs (none when nothing chose one); the root notifier stays off until `mux notify on`, never forwards a lane's question and never stores the token; lane start --role reads the user's routing.toml, and every lane start its [billing] settings (metered routes denied and effort capped at high by default). `lane guard` now only says it is retired; files the mux sync no longer installs stay until removed by hand (docs/cleanup.md)."]
-targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
-backup_targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-layout", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_layout_plan.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/mux_layout_presets.py", "~/.local/lib/mux/lane_session.py"]
+description = "lane, lane-heavy, mux-service and mux-job: lane (the lane engine) and lane-heavy run in-process on both backends, and mux-service and mux-job run herdr-service and herdr-job on the Herdr backend, or their Rex backends; mux-job runs one-shot background jobs on either; mux backend says which."
+consequences = ["Installs lane, lane-heavy, mux-service, mux-job and mux into ~/.local/bin and their modules into ~/.local/lib/mux (lane engine, Rex and Herdr backends, the Herdr library herdr_shared and herdr_events, the shared service core and Rex client, mux_heavy slots in /tmp/lane-heavy-<uid>, root notifier, lane session hook); lane and lane-heavy run in-process on both backends (lane state in ~/.local/state/lane), the others exec the herdr-* commands on Herdr and use the rex CLI on Rex. Backend: MUX_BACKEND, else the current Herdr pane or Rex terminal, else this machine's choice in ~/.config/mux/config.toml (`mux backend set rex|herdr`); there is no built-in backend: without a choice, lane start, mux-job run and mux-service start exit 2 with that hint, while commands on existing lanes, jobs and services follow their records' backend. The installed launchers start on the hooks' Python (first line #!<home>/.local/lib/loomatic/python3; the repository copies keep #!/usr/bin/env python3): every install points that link at the CPython pinned in .python-version, installed with uv into ~/.local/share/loomatic/python (never uv's own directory or ~/.local/bin), else keeps its working target or the bootstrap's Python with a warning (docs/bootstrap.md).", "The lane authority guard is retired (#167): ~/.local/lib/mux/lane_authority.py is, for one release, an always-allow stub for the harness sessions and lanes started before the sync, which still run its hook; its lane shims go with the mux_lane sync. Its former package ~/.local/lib/mux/lane_auth and hook groups are removed by hand (docs/cleanup.md).", "Writes no machine-local config unless asked: install --mux-backend rex|herdr (or the selector's m) writes the machine's backend to ~/.config/mux/config.toml (on Linux Herdr is the local terminal UI, Rex a server) and selects that backend's component, the one backend the default selection installs (none when nothing chose one); the root notifier stays off until `mux notify on`, never forwards a lane's question and never stores the token; lane start --role reads the user's routing.toml, and every lane start its [billing] settings (metered routes denied and effort capped at high by default). `lane guard` now only says it is retired; files the mux sync no longer installs stay until removed by hand (docs/cleanup.md)."]
+targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/lane_session.py"]
+backup_targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/lane_session.py"]
 
 [[components.mux.sync_roots]]
 source = "tools/mux/bin/lane"
@@ -322,12 +322,6 @@ backup = true
 [[components.mux.sync_roots]]
 source = "tools/mux/bin/lane-heavy"
 target = "~/.local/bin/lane-heavy"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/bin/mux-layout"
-target = "~/.local/bin/mux-layout"
 type = "file"
 backup = true
 
@@ -384,14 +378,8 @@ target = "~/.local/lib/mux/mux_heavy.py"
 type = "file"
 backup = true
 
-# Before mux_rex and herdr-layout/herdr-service (herdr component): the shared layout planner and service core
-# they import, so a concurrent mux-layout or service exit during the sync never finds them missing.
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_layout_plan.py"
-target = "~/.local/lib/mux/mux_layout_plan.py"
-type = "file"
-backup = true
-
+# Before mux_rex and herdr-service (herdr component): the shared service core they import, so a concurrent service
+# exit during the sync never finds it missing.
 [[components.mux.sync_roots]]
 source = "tools/mux/lib/mux_service"
 target = "~/.local/lib/mux/mux_service"
@@ -451,12 +439,6 @@ target = "~/.local/lib/mux/mux_notify.py"
 type = "file"
 backup = true
 
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_layout_presets.py"
-target = "~/.local/lib/mux/mux_layout_presets.py"
-type = "file"
-backup = true
-
 [components.orchestration]
 kind = "sync_orchestration"
 group = "ai"
@@ -496,23 +478,17 @@ label = "Herdr"
 # A multiplexer backend: opt-in, selected by the machine's backend choice (defaults.components); the marker keeps it
 # where a home has it.
 installed_marker = "~/.local/state/loomatic/herdr.installed"
-description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a machine that chooses herdr (install --mux-backend herdr or mux backend set herdr), with user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications) and on-demand pane layouts."
+description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a machine that chooses herdr (install --mux-backend herdr or mux backend set herdr), with user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications)."
 # The herdr TUI comes from installer/mise.toml (github:herdrdev/herdr, locked in mise.lock); mise from the Brewfile on
 # macOS and the distro on Linux.
 packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
-consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-layout, herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
-targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
-backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-layout", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
+consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-service, herdr-job and via-mac-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
+targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
+backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-mac-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
 [[components.herdr.sync_roots]]
 source = "dotfiles/herdr/.config/herdr/config.toml"
 target = "~/.config/herdr/config.toml"
-type = "file"
-backup = true
-
-[[components.herdr.sync_roots]]
-source = "tools/mux/bin/herdr-layout"
-target = "~/.local/bin/herdr-layout"
 type = "file"
 backup = true
 
@@ -717,7 +693,7 @@ backup_targets = []
 kind = "dependencies"
 group = "terminal"
 label = "Toolkit (people tools)"
-description = "Opt-in people tools, none needed by an agent or the contracts: bat, btop (mux-layout ops opens it), watch, direnv, tree, pv, lazygit and gitleaks 8.30.1."
+description = "Opt-in people tools, none needed by an agent or the contracts: bat, btop, watch, direnv, tree, pv, lazygit and gitleaks 8.30.1."
 # Unpinned tools from the Brewfile.optional (macOS) and the distro (Linux); gitleaks pinned in installer/mise.toml.
 packages = { brew = ["mise", "bat", "btop", "watch", "direnv", "tree", "pv", "lazygit"], distro = ["mise", "bat", "btop", "procps-ng", "direnv", "tree", "pv", "lazygit"], mise = ["aqua:gitleaks/gitleaks"] }
 # A home that installed the former dependencies (their names in the install record) has this component.

@@ -695,17 +695,6 @@ class RexProvider:
     def prepare_notify(self) -> None:
         mux_shared.remember_terminal()
 
-    # layout -----------------------------------------------------------------------------------------------
-
-    def layout(self, main: str) -> Any:
-        """mux_rex.layout's RexLayout over the control API (`rex api call -s <main>`, the session main is in)."""
-        from mux_rex.layout import Rex, RexLayout
-
-        binary = client.find_rex(self.cli_names, executable=True)
-        if not binary:
-            raise self.error("rex not found on PATH or in Rex.app: install Rex or put rex on PATH", None)
-        return RexLayout(Rex(binary, main))
-
     # machines ---------------------------------------------------------------------------------------------
 
     def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
