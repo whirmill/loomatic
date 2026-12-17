@@ -13,8 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.registry import CLAUDE, CODEX
-from harness_config import (Write, installed_launcher, json_write, merge_hooks, pending, read_json, read_settings,
-                            safe_target)
+from harness_config import Write, hook_file_write, installed_launcher, pending, safe_target
 
 CONFIG_SOURCE = "dotfiles/worktrunk/.config/worktrunk/config.toml"
 CONFIG_TARGET = ".config/worktrunk/config.toml"
@@ -91,13 +90,7 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
         desired.append(Write(home / target, installed_launcher(content, home) if target == HYDRATE_TARGET else content,
                              mode))
 
-    settings_path = home / CLAUDE_SETTINGS
-    settings = read_settings(settings_path)
-    merged = {**settings, "hooks": merge_hooks(settings.get("hooks"), managed_hooks("claude"), "Claude")}
-    desired.append(json_write(settings_path, settings, merged, 0o600))
-
-    hooks_path = home / CODEX_HOOKS
-    codex = read_json(hooks_path, "Codex hooks.json")
-    merged_codex = {**codex, "hooks": merge_hooks(codex.get("hooks"), managed_hooks("codex"), "Codex")}
-    desired.append(json_write(hooks_path, codex, merged_codex, 0o600))
+    # The commands never changed form: no former one to drop.
+    desired.append(hook_file_write(home, CLAUDE_SETTINGS, managed_hooks("claude"), "Claude"))
+    desired.append(hook_file_write(home, CODEX_HOOKS, managed_hooks("codex"), "Codex"))
     return pending(desired)

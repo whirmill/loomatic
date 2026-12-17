@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from harness.registry import CLAUDE, CODEX
-from harness_config import (Write, drop_hook_matching, hook_python_command, hook_python_missing, hook_python_notice,
-                            json_write, managed_commands, merge_hooks, pending, read_json, read_settings, safe_target)
+from harness_config import (Write, hook_file_write, hook_python_command, hook_python_missing, hook_python_notice,
+                            pending, safe_target)
 
 # The memory CLI lives in tools/engram (#174); the Pi package's cli/ is assembled from it (pi_config.py).
 CLI_SOURCE = "tools/engram/lib/engram_memory.py"
@@ -88,18 +88,10 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
             raise ValueError(f"Missing or symlinked Engram source file: {path}")
         desired.append(Write(home / target, path.read_bytes(), mode))
 
-    settings_path = home / CLAUDE_SETTINGS
-    settings = read_settings(settings_path)
-    kept = drop_hook_matching(settings.get("hooks"), home / HOOK_TARGET, home=home, keep=managed_commands(managed_hooks(home, "claude")),
-                              label=f"~/{CLAUDE_SETTINGS} hooks")
-    merged = {**settings, "hooks": merge_hooks(kept, managed_hooks(home, "claude"), "Claude")}
-    desired.append(json_write(settings_path, settings, merged, 0o600))
-
-    hooks_path = home / CODEX_HOOKS
-    codex = read_json(hooks_path, "Codex hooks.json")
-    kept_codex = drop_hook_matching(codex.get("hooks"), home / HOOK_TARGET, home=home,
-                                    keep=managed_commands(managed_hooks(home, "codex")), label=f"~/{CODEX_HOOKS}")
-    merged_codex = {**codex, "hooks": merge_hooks(kept_codex, managed_hooks(home, "codex"), "Codex")}
-    desired.append(json_write(hooks_path, codex, merged_codex, 0o600))
+    # Every earlier sync's form of the hook goes (replaced, never doubled).
+    desired.append(hook_file_write(home, CLAUDE_SETTINGS, managed_hooks(home, "claude"), "Claude",
+                                   scripts=(home / HOOK_TARGET,)))
+    desired.append(hook_file_write(home, CODEX_HOOKS, managed_hooks(home, "codex"), "Codex",
+                                   scripts=(home / HOOK_TARGET,)))
     return pending(desired)
 

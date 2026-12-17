@@ -29,9 +29,8 @@ from harness.merge import merge_leaves
 from harness.registry import ANTIGRAVITY
 from engram_config import SKILL_SOURCE, hook_command
 import rex_agents
-from render_contracts import installed_contract
-import skill_selection
-from harness_config import Write, json_write, lane_session_command, notify_command, pending, read_json, safe_target
+from harness_config import (Write, harness_file_writes, harness_files, json_write, lane_session_command, notify_command,
+                            pending, read_json, safe_target)
 
 CONTRACT = (ANTIGRAVITY.contract, ANTIGRAVITY.installed_contract)
 SKILLS_TARGET = ANTIGRAVITY.skills
@@ -64,15 +63,7 @@ DENY = ('{"decision":"deny","reason":"Root-only harness: no native subagents. De
 
 def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[Path, Path]]:
     """The managed files; optional: the enabled optional skills (None: the ones this home has installed)."""
-    pairs = [(repo / CONTRACT[0], home / CONTRACT[1])]
-    target = home / SKILLS_TARGET
-    pairs.extend((origin, target / name / relative)
-                 for name, relative, origin in skill_selection.whitelist(repo, home, optional))
-    pairs.extend((repo / source, target / name / "SKILL.md") for source, name in EXTRA_SKILLS)
-    targets = [path for _, path in pairs]
-    if len(targets) != len(set(targets)):
-        raise ValueError("Duplicate Antigravity source whitelist target")
-    return pairs
+    return harness_files(repo, home, ANTIGRAVITY, optional, EXTRA_SKILLS)
 
 
 def paths(repo: Path, home: Path) -> list[Path]:
@@ -132,13 +123,7 @@ def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[
     merged_hooks = merge_hooks(current_hooks, home)
     if preflight:
         return []
-    desired = []
-    for source, target in pairs:
-        if source.is_symlink() or not source.is_file():
-            raise ValueError(f"Missing or symlinked Antigravity source file: {source}")
-        # The root contract is rendered with this home's profile (installer/sync.py render-contracts).
-        content = installed_contract(repo, home, "antigravity") if target == home / CONTRACT[1] else source.read_bytes()
-        desired.append(Write(target, content, 0o755 if source.suffix == ".py" else 0o644))
+    desired = harness_file_writes(repo, home, ANTIGRAVITY, pairs)
     if rex_stub is not None:
         desired.append(rex_stub)
     desired.append(json_write(settings, current_settings, merged_settings, 0o600))

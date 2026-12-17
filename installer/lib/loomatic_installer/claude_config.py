@@ -17,21 +17,13 @@ from typing import Any
 import billing_config
 from harness.merge import deep_merge, string_array, union_strings
 from harness.registry import CLAUDE
-from render_contracts import installed_contract
-import skill_selection
-from harness_config import (NOTIFIER, Write, drop_hook_matching, json_write, managed_commands, merge_hooks,
-                            notify_hooks, pending, read_settings, safe_target)
+from harness_config import (NOTIFIER, Write, harness_file_writes, harness_files, json_write, notify_hooks, pending,
+                            read_settings, safe_target, with_hooks)
 
 
 def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[Path, Path]]:
     """The managed files; optional: the enabled optional skills (None: the ones this home has installed)."""
-    pairs = [(repo / CLAUDE.contract, home / CLAUDE.installed_contract)]
-    for name, relative, origin in skill_selection.whitelist(repo, home, optional):
-        pairs.append((origin, home / CLAUDE.skills / name / relative))
-    targets = [target for _, target in pairs]
-    if len(targets) != len(set(targets)):
-        raise ValueError("Duplicate Claude source whitelist target")
-    return pairs
+    return harness_files(repo, home, CLAUDE, optional)
 
 
 def paths(repo: Path, home: Path) -> list[Path]:
@@ -93,18 +85,10 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     current = read_settings(settings)
     merged = merge_settings(current, read_settings(repo / CLAUDE.settings_source),
                             billing=billing_config.load_overrides(home).get("claude"))
-    notify = notify_hooks(home)
     # Every earlier sync's form of the notifier goes (replaced, never doubled).
-    kept = drop_hook_matching(merged.get("hooks"), home / NOTIFIER, home=home,
-                              keep=managed_commands(notify), label=f"~/{CLAUDE.hooks} hooks")
-    merged["hooks"] = merge_hooks(kept, notify, "Claude")
-    desired = []
-    for source, target in pairs:
-        if source.is_symlink() or not source.is_file():
-            raise ValueError(f"Missing or symlinked Claude source file: {source}")
-        # The root contract is rendered with this home's profile (installer/sync.py render-contracts).
-        content = installed_contract(repo, home, "claude") if target == home / CLAUDE.installed_contract else source.read_bytes()
-        desired.append(Write(target, content, 0o755 if source.suffix == ".py" else 0o644))
+    merged = with_hooks(merged, notify_hooks(home), "Claude", home=home, scripts=(home / NOTIFIER,),
+                        label=f"~/{CLAUDE.hooks} hooks")
+    desired: list[Write] = harness_file_writes(repo, home, CLAUDE, pairs)
     # Preserves byte representation and mtime when the semantic value already matches.
     desired.append(json_write(settings, current, merged, 0o600))
     return pending(desired)

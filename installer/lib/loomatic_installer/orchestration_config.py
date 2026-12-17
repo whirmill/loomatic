@@ -10,8 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from harness.registry import CLAUDE, CODEX
-from harness_config import (LANE_SESSION, Write, drop_hook_matching, json_write,
-                            lane_session_hooks, managed_commands, merge_hooks, pending, read_json, safe_target)
+from harness_config import LANE_SESSION, Write, hook_file_write, lane_session_hooks, pending, safe_target
 
 SKILL = "skills/orchestration/SKILL.md"
 FILES = (
@@ -40,12 +39,6 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
             raise ValueError(f"Missing or symlinked orchestration source file: {path}")
         desired.append(Write(home / target, path.read_bytes(), mode))
 
-    hooks_path = home / CODEX_HOOKS
-    codex = read_json(hooks_path, "Codex hooks.json")
-    session = lane_session_hooks(home)
     # Every earlier sync's form of the session hook goes (replaced, never doubled).
-    kept = drop_hook_matching(codex.get("hooks"), home / LANE_SESSION, home=home,
-                              keep=managed_commands(session), label=f"~/{CODEX_HOOKS}")
-    merged_codex = {**codex, "hooks": merge_hooks(kept, session, "Codex")}
-    desired.append(json_write(hooks_path, codex, merged_codex, 0o600))
+    desired.append(hook_file_write(home, CODEX_HOOKS, lane_session_hooks(home), "Codex", scripts=(home / LANE_SESSION,)))
     return pending(desired)
