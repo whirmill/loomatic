@@ -227,8 +227,12 @@ so the lane first gets up to 20 s to resume (`--until working`); a stale
 `done` or `blocked`. The first phase is skipped when the send's submission was
 confirmed (the delivery record's `submitted`: working, blocked or exited) and
 no dialog is known since (`submitted` blocked, or a `blocked` outcome told):
-an unconfirmed submission or an older record keeps it. A new wait on the same lane replaces the running one, a
-`send` to a working lane included (not `send --no-wait`). A `send` without
+an unconfirmed submission or an older record keeps it. Without --until-file a wait
+waits on the target's current result file (its assignment record's: it never
+allocates one). A new wait of the same caller (your pane, else --as NAME, else
+"default") on the same lane replaces the running one, a `send` to a working lane
+included (not `send --no-wait`); another caller's wait keeps running, and each
+caller gets each outcome once (its cursor). A `send` without
 --until-file keeps the --until-file of the wait it replaces and says so. A
 replaced --foreground wait prints one line naming the command that replaced it
 and exits 5: not an event, ignore it (Pi's lane_wait stays silent on it). A wait

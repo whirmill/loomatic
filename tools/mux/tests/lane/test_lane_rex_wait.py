@@ -230,6 +230,40 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.assertIn("--close-on-done: lane-c: pane", done.stdout, done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
 
+    def test_a_replacement_by_the_same_caller_exits_5_and_another_callers_does_not(self) -> None:
+        """Each caller's armed wait keeps its own marker beside the lane's assignment record (#234 B4): another
+        caller's new wait leaves it running; the same caller's replaces it (exit 5, not a lane result)."""
+        self.start("lane-p")
+        result = self.tmp / "lane-p.md"
+        sent = self.lane("send", "lane-p", f"work:60:{result}:RESULT: done", "--until-file", str(result), "--no-wait")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        meta = self.lanes / "lane-p" / ".meta"
+
+        def wait(caller: str) -> subprocess.Popen[str]:
+            proc = subprocess.Popen([sys.executable, str(LANE), "wait", "lane-p", "--timeout-min", "1"],
+                                    env=self.env(REX_BLOCK=caller), text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+            self.addCleanup(hygiene.end_group, proc)
+            self.addCleanup(lambda: [stream.close() for stream in (proc.stdout, proc.stderr) if stream])
+            log = self.lanes / "lane-p.log"
+            self.assertTrue(self.wait_until(lambda: f"armed lane=lane-p timeout=1min pid={proc.pid}" in log.read_text(),
+                                            timeout=30), f"the wait of {caller} never armed")
+            return proc
+        first = wait(CALLER)
+        other = wait("block:99-other")
+        time.sleep(0.5)
+        self.assertIsNone(first.poll(), "another caller's wait replaced this one")
+        for caller, proc in ((CALLER, first), ("block:99-other", other)):  # one marker each
+            marker = meta / f"wait-{caller}.pid"
+            self.assertTrue(marker.exists(), caller)
+            self.assertEqual(json.loads(marker.read_text())["pid"], proc.pid)
+        third = wait(CALLER)
+        out, err = first.communicate(timeout=30)
+        self.assertEqual(first.returncode, 5, out + err)
+        self.assertIn("replaced by a newer", out)
+        self.assertIsNone(other.poll(), "the same caller's replacement stopped another caller's wait")
+        self.assertIsNone(third.poll())
+
     def test_harness_exit_and_closed_block_end_the_wait_as_gone(self) -> None:
         record = self.start("lane-g")
         result = self.tmp / "result.md"
@@ -248,8 +282,9 @@ class LaneRexWaitTest(LaneRexTestCase):
                                    stderr=subprocess.PIPE, start_new_session=True)
         self.addCleanup(hygiene.end_group, waiting)  # the wait and its rex events
         before = len(self.calls())
-        # The wait runs: its pid file and its event stream are there.
-        self.assertTrue(self.wait_until(lambda: (self.lanes / "lane-q.pid").exists()
+        # The wait runs: its pid file (the caller's, beside the lane's assignment record: #234 B4) and its event
+        # stream are there.
+        self.assertTrue(self.wait_until(lambda: any((self.lanes / "lane-q" / ".meta").glob("wait-*.pid"))
                                         and any(call[:1] == ["events"] for call in self.calls()[before:]),
                                         timeout=30), "the wait never started")
         time.sleep(0.3)

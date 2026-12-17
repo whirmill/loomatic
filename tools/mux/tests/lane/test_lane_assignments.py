@@ -112,7 +112,7 @@ def test_a_lane_and_a_bare_pane_keep_their_records_in_dot_directories(state_home
     names, which `lane put` cannot write and the state directory's survey skips. A record is this user's only."""
     assignments = store()
     assert assignments.lane_meta("lane-a") == state_home / "lane-a" / ".meta"
-    with pytest.raises(LaneError, match="no lane name"):
+    with pytest.raises(assignments.LaneError, match="no lane name"):
         assignments.lane_meta("w1:p2")
     fake = FakeProvider()
     fake.pane_format = "block:{serial:02d}"
@@ -181,6 +181,28 @@ def test_a_late_submission_never_drops_a_newer_sends_cursors(state_home: Path) -
     assert assignments.read(directory)["send_id"] == second["send_id"]
 
 
+def test_a_late_submission_of_a_replaced_pane_instance_keeps_the_new_instances_cursors(state_home: Path) -> None:
+    """#234 B3 re-review: a bare pane's directory is its ID's, shared by the panes that hold the ID in turn. A rotating
+    send to the first instance whose submission returns after the ID went to a new pane (which sent and wrote a cursor
+    meanwhile) finds no record of its own there and drops nothing: the new instance's cursor stays."""
+    assignments = store()
+    fake = FakeProvider()
+    pane = fake.add_pane("editor")
+    first = assignments.instance_of(fake, pane)
+    assert first is not None
+    directory = assignments.pane_meta(first)
+    _, hanging = assignments.begin(directory, first, pane, rotating=True, result_path="/r1.md")
+    fake.reuse(pane, "editor")  # closed while its submission hangs; the ID goes to a new pane
+    second = assignments.instance_of(fake, pane)
+    assert second is not None and second != first and assignments.pane_meta(second) == directory
+    _, theirs = assignments.begin(directory, second, pane, rotating=True, result_path="/r2.md")
+    assert assignments.submitted(directory, second, theirs, "working", rotated=True) is not None
+    assignments.write_cursor(directory, "block:02", theirs["send_id"], checkpoint=3)
+    assert assignments.submitted(directory, first, hanging, "working", rotated=True) is None
+    assert assignments.read_cursor(directory, "block:02", theirs["send_id"]).get("checkpoint") == 3
+    assert assignments.read(directory)["send_id"] == theirs["send_id"]
+
+
 def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:
     assignments = store()
     assert assignments.caller({"REX_BLOCK": "block:01a"}, "coord") == "block:01a"
@@ -190,14 +212,14 @@ def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:
     assert assignments.caller({}, "coord") == "coord"
     assert assignments.caller({}) == "default"
     for bad in ("../x", "a b", "-x", ""):  # an empty --as is refused, never taken for no --as
-        with pytest.raises(LaneError, match="must match"):
+        with pytest.raises(assignments.LaneError, match="must match"):
             assignments.caller({}, bad)
     for bad in ("../x", "a b", "-x", "w1/../../p"):  # a terminal's variable is held to the same rule
         for env in ({"REX_BLOCK": bad}, {"HERDR_PANE_ID": bad}, {"HERDR_PANE_ID": bad, "HERDR_ENV": "1"},
                     {"REX_BLOCK": "block:01a", "HERDR_PANE_ID": bad, "HERDR_ENV": "1"}):
-            with pytest.raises(LaneError, match="must match"):
+            with pytest.raises(assignments.LaneError, match="must match"):
                 assignments.caller(env, "coord")
-        with pytest.raises(LaneError, match="must match"):
+        with pytest.raises(assignments.LaneError, match="must match"):
             assignments.cursor_path(Path("/state/lane-a/.meta"), bad)
 
 

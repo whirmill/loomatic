@@ -762,7 +762,9 @@ class RexWatchBatchingTests(LaneRexTestCase):
         msg: str | None = None,
         kind: str | None = None,
     ) -> None:
-        pairs = [f"state={state}", f"app={app}"]
+        # `t`: the wall time Rex stamps the report with (the fake's updated_at), so a report made after the send is
+        # never taken for the idle before it (#234 B4).
+        pairs = [f"state={state}", f"app={app}", f"t={time.time():.6f}"]
         if kind:
             pairs.append(f"kind={kind}")
         if msg:

@@ -16,6 +16,8 @@ import mux_shared
 from .api import mux_label, notify_failure
 from .backend import current_name
 from .config import CODEX_QUEUE_TIMEOUT_S, REPLACED_EXIT
+from .assignments import lane_meta, wait_markers
+from .config import LANE_NAME
 from .state import log, rearm_command, state_path, write_json
 
 
@@ -87,6 +89,19 @@ def running_wait(pid_path: Path, lane: str | None = None) -> tuple[int, str | No
     with contextlib.suppress(OSError):
         if pid_path.read_text() == raw:  # not rewritten meanwhile by a new wait
             pid_path.unlink()
+    return None
+
+
+def any_wait(lane: str) -> tuple[int, str | None] | None:
+    """A live wait armed on this lane here by any caller: its legacy pid file, a caller's wait marker beside its
+    assignment record (wait-<caller>.pid), its watch, or a wait another machine forwarded here (`.remote-pid`)."""
+    paths = [state_path(lane, ".pid")]
+    if LANE_NAME.fullmatch(lane):
+        paths += wait_markers(lane_meta(lane))
+    paths += [state_path(lane, ".watch"), state_path(lane, ".remote-pid")]
+    for path in paths:
+        if found := running_wait(path, lane):
+            return found
     return None
 
 

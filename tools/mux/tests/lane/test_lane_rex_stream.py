@@ -610,7 +610,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
     def test_degraded_mode_opens_no_stream_per_round(self) -> None:
         self.script = Script(self.clock)
 
-        def dies():
+        def dies():  # every subscription dies a second later: subscribed again RECONNECTS times (#234 B4), then polled
+            self.script.at(self.clock.now + 1, dies)
             raise self.m.events.EventsUnavailable("rex events ended (the server went away?)")
         self.script.at(self.start_at + 3, dies)
         sends = iter((2.0, 3.0))
@@ -625,7 +626,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         with mock.patch.object(self.m.events.Waker, "wait", autospec=True, side_effect=waits):
             watch, (message, _) = self.watch(self.LANES, 0.5)
         self.assertIn("no event from", message)
-        self.assertEqual(len(self.opened), 1, "the stream that died, and none in any polled round after it")
+        self.assertEqual(len(self.opened), 1 + self.m.following.RECONNECTS,
+                         "the stream that died and its reconnects, and none in any polled round after them")
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(watch.trackers["lane-b"].since, 3.0, "the polled rounds still follow the sends")
 

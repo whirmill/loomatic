@@ -179,9 +179,9 @@ class LaneTests(unittest.TestCase):
                                FAKE_RESULT_FILE=str(result_file), FAKE_RESULT_TEXT="RESULT: done")
         self.assertIn("ends with 'RESULT: done'. The lane is idle.", waited.stdout, waited.stdout + waited.stderr)
         self.assertNotIn("herdr agent wait lane-c --until working --timeout 20000", self.lines())
-        # The idle lane's file wait is the first thing it does: a look (an idle lane's screen and its own jobs
-        # too), then the polls (--until blocked).
-        self.assertEqual(self.lines()[:4], ["herdr agent get lane-c",
+        # The idle lane's file wait is the first thing it does after its record's key (a bare agent's, each wait: stage
+        # 13 B4): a look (an idle lane's screen and its own jobs too), then the polls (--until blocked).
+        self.assertEqual(self.lines()[:6], [*identity_calls("lane-c"), "herdr agent get lane-c",
                                             "herdr agent read lane-c --source recent-unwrapped",
                                             "herdr pane process-info --pane w1:p1",
                                             "herdr agent wait lane-c --until blocked --timeout 5000"], self.lines())
@@ -202,7 +202,7 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(self.sent("lane-u")["submitted"], "unconfirmed")
         self.calls.unlink()
         self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "1")
-        self.assertEqual(self.lines()[0], resume)
+        self.assertEqual(self.lines()[:3], [*identity_calls("lane-u"), resume])  # after its record's key (B4)
         # A marker written before `submitted`; a submission that stopped on a dialog, and a confirmed one whose
         # last outcome told was a dialog (the coordinator answered it): the lane resumes first.
         for change in ({"submitted": None, "last": None}, {"submitted": "blocked", "last": None},
@@ -214,7 +214,7 @@ class LaneTests(unittest.TestCase):
                 (self.state / "lane/lane-u.sent").write_text(json.dumps(marker))
                 self.calls.unlink()
                 self.run_tool("wait", "lane-u", "--foreground", "--timeout-min", "1")
-                self.assertEqual(self.lines()[0], resume)
+                self.assertEqual(self.lines()[:3], [*identity_calls("lane-u"), resume])
 
     def test_send_no_wait_then_an_immediate_wait_gives_no_false_settle(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"
@@ -279,13 +279,15 @@ class LaneTests(unittest.TestCase):
     def test_a_lane_that_never_resumes_still_gets_the_settled_wait(self) -> None:
         # A stale blocked/idle state, or a lane that settled before the wait.
         self.run_tool("wait", "lane-r", "--thread", "t", "--no-detach", FAKE_RESUME="timeout", FAKE_WAIT="blocked")
-        self.assertEqual(self.lines()[1], "herdr agent wait lane-r --until idle --until done --until blocked --until unknown --timeout 3600000")
+        self.assertEqual(self.lines()[:2], identity_calls("lane-r"))  # a bare agent's record key, first (B4)
+        self.assertEqual(self.lines()[3], "herdr agent wait lane-r --until idle --until done --until blocked --until unknown --timeout 3600000")
         self.assertIn("settled: blocked", self.lines()[-1])
 
     def test_a_missing_lane_is_reported_without_the_settled_wait(self) -> None:
         # A gone agent is the wait's pane_gone, as on Rex: the lane is recorded gone, never a failed wait.
         self.run_tool("wait", "lane-g", "--thread", "t", "--no-detach", FAKE_RESUME="missing")
-        self.assertEqual(len(self.lines()), 2)
+        self.assertEqual(self.lines()[:2], identity_calls("lane-g"))  # a bare agent's record key, first (B4)
+        self.assertEqual(len(self.lines()), 4)
         self.assertIn("its pane exited or was closed", self.lines()[-1])
         self.assertEqual(lane_events(self.state / "lane", "lane-g")[-1]["ev"], "gone")
 
@@ -336,7 +338,8 @@ class LaneTests(unittest.TestCase):
         import hashlib
         self.assertEqual((self.state / "lane/lane-z.seen").read_text(),
                          hashlib.sha256(result_file.read_bytes()).hexdigest())
-        self.assertEqual(self.lines(), ["herdr agent wait lane-z --until idle --until done --until blocked --until unknown --timeout 300000"])
+        self.assertEqual(self.lines(), [*identity_calls("lane-z"), "herdr agent wait lane-z --until idle --until done "
+                                        "--until blocked --until unknown --timeout 300000"])
 
     def test_a_lane_still_working_after_its_result_line_is_reported_with_close_wait(self) -> None:
         result_file = Path(self.tmp.name) / "result.md"

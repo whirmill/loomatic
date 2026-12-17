@@ -14,14 +14,16 @@ another send, it is empty.
 
 The record (RECORD_V): target, provider, server, pane, instance; send_id and result_path (the current assignment);
 sent (when the last send's snapshot was written, before its submission) and submitted (what that submission showed:
-kinds.Submitted, None until it returned); announced and delivered (the result digests a notice announced and a wait
-delivered); failure (the last failed outcome's detail, for `lane reroute`); updated. A new assignment (rotate) clears
-both digests and the failure and drops every cursor.
+kinds.Submitted, None until it returned); checkpoints (the checkpoint baseline that send counted); announced and
+delivered (the result digests a notice announced and a wait delivered); failure (the last failed outcome's detail, for
+`lane reroute`; every send clears it, as does any later outcome); updated. A new assignment (rotate) clears both digests
+and the failure and drops every cursor.
 
 `lane send` writes the record for any target (assignment.Assigning: begin before the submission, then submitted, or
 restore for a prompt that was definitely not sent); result-path allocation (assignment.new_result_file) reserves its
-names in a lane's .meta/reserved. The wait engine does not read the store yet: it moves onto it later in stage 13
-(#234).
+names in a lane's .meta/reserved. The wait engine reads it (delivery.py): the result path, the send's time and
+baseline, and this caller's cursor; once a wait printed its outcome it writes `delivered` (deliver) and the caller's
+cursor (advance). Each caller's armed wait keeps its pid marker beside them (wait_marker).
 """
 from __future__ import annotations
 
@@ -53,8 +55,9 @@ CURSOR_PREFIX = "cursor-"
 DEFAULT_CALLER = "default"
 CALLER = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}")  # a caller's name as a cursor file keeps it
 SERVER_HASH_LEN = 12  # hex digits of the server's hash in a bare pane's directory name
+WAIT_PREFIX = "wait-"  # a caller's armed wait: wait-<caller>.pid
 FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "sent",
-                    "submitted", "announced", "delivered", "failure", "updated"})
+                    "submitted", "checkpoints", "announced", "delivered", "failure", "updated"})
 
 
 class Identifies(Protocol):
@@ -163,7 +166,7 @@ def keyed(where: Instance) -> dict[str, str]:
 def blank(where: Instance, target: str | None = None) -> dict:
     """A record with no assignment yet."""
     return {"target": target or where.pane, **keyed(where), "send_id": None, "result_path": None, "sent": None,
-            "submitted": None, "announced": None, "delivered": None, "failure": None}
+            "submitted": None, "checkpoints": None, "announced": None, "delivered": None, "failure": None}
 
 
 def new_send_id() -> str:
@@ -184,19 +187,22 @@ def rotate(directory: Path, where: Instance, target: str, result_path: str | Non
 # A send's snapshot ---------------------------------------------------------------------------------------------------
 
 def begin(directory: Path, where: Instance, target: str, *, rotating: bool,
-          result_path: str | None) -> tuple[dict | None, dict]:
+          result_path: str | None, checkpoints: Mapping[str, Any] | None = None,
+          sent: float | None = None) -> tuple[dict | None, dict]:
     """A send's snapshot, written before its submission (one read-modify-write under the lock): a new assignment when
-    `rotating` or when `where` has none yet (a new send_id and `result_path`, both digests and the failure cleared),
-    else the current one kept as it is; either way `sent` is now and `submitted` None. The cursors are left: a new
-    send's are dropped once its prompt went in (submitted), so a prompt that was never sent (restore) keeps them.
-    (the current record before it, or None; the snapshot written)."""
+    `rotating` or when `where` has none yet (a new send_id and `result_path`, both digests cleared), else the current
+    one kept as it is; either way `sent` is now (or the send's own time, `sent`), `submitted` None, `checkpoints` this send's baseline and the failure
+    cleared (a send is a new outcome to wait for). The cursors are left: a new send's are dropped once its prompt went
+    in (submitted), so a prompt that was never sent (restore) keeps them. (the current record before it, or None; the
+    snapshot written)."""
     with records_locked(timeout=lock_timeout()):
         prior = current(directory, where)
         if rotating or prior is None:
             record = {**blank(where, target), "send_id": new_send_id(), "result_path": result_path}
         else:
             record = {**prior, **keyed(where)}
-        record.update(sent=time.time(), submitted=None)
+        record.update(sent=time.time() if sent is None else sent, submitted=None, failure=None,
+                      checkpoints=dict(checkpoints) if checkpoints else None)
         return prior, write(directory, record)
 
 
@@ -211,11 +217,13 @@ def submitted(directory: Path, where: Instance, snapshot: Mapping[str, Any], sho
     """The submission of `snapshot`'s prompt returned with no failure (`shown`: kinds.Submitted's value, `unconfirmed`
     when nothing showed): note it in the record, and for a new assignment drop every cursor of an earlier send. The
     record written; None when a later send replaced the snapshot meanwhile (then only the cursors are judged: those of
-    the send the record holds now are kept, never dropped as this one's earlier ones)."""
+    the send the record holds now are kept, never dropped as this one's earlier ones). A record of another pane
+    instance there (the pane ID given to a new pane meanwhile: a bare pane's directory is the ID's) is that pane's, and
+    so are its cursors: none is dropped."""
     with records_locked(timeout=lock_timeout()):
         record = current(directory, where)
         written = write(directory, {**record, "submitted": shown}) if record and ours(record, snapshot) else None
-        if rotated:
+        if rotated and (record is not None or read(directory) is None):
             drop_cursors(directory, keep=(record or snapshot).get("send_id"))
         return written
 
@@ -280,3 +288,35 @@ def drop_cursors(directory: Path, keep: str | None = None) -> int:
             path.unlink()
             dropped += 1
     return dropped
+
+
+# The outcome a wait delivered ----------------------------------------------------------------------------------------
+
+def deliver(directory: Path, where: Instance, send_id: str, change: Mapping[str, Any]) -> dict | None:
+    """Apply `change` (delivered, failure) to `where`'s record when it still holds the send `send_id` (a later send's
+    record is never touched): the record written, else None. Written once the outcome was printed."""
+    unknown = set(change) - {"delivered", "failure"}
+    if unknown:
+        raise ValueError(f"a delivery changes only delivered and failure, not {sorted(unknown)}")
+    with records_locked(timeout=lock_timeout()):
+        record = current(directory, where)
+        if record is None or record.get("send_id") != send_id:
+            return None
+        return write(directory, {**record, **change})
+
+
+# Armed waits -------------------------------------------------------------------------------------------------------
+
+def wait_marker(directory: Path, who: str) -> Path:
+    """Where `who`'s armed wait on this target keeps its pid: wait-<caller>.pid beside the record. One per caller: a
+    new wait of the same caller replaces it (exit 5), another caller's leaves it running."""
+    if not CALLER.fullmatch(who):
+        raise LaneError(f"caller {who!r} must match {CALLER.pattern}")
+    return directory / f"{WAIT_PREFIX}{who}.pid"
+
+
+def wait_markers(directory: Path) -> list[Path]:
+    """Every caller's wait marker in `directory` (stale ones included: processes.running_wait judges them)."""
+    with contextlib.suppress(OSError):
+        return sorted(directory.glob(f"{WAIT_PREFIX}*.pid"))
+    return []

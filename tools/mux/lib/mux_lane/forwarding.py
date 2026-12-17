@@ -45,9 +45,9 @@ from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
 from .forwarded import FILE_MARK, SEEN_DIGEST, TRAILER
 from .ledger import coordinator_pane, last_seq
-from .processes import running_wait
+from .processes import any_wait
 from .quota import marker_path
-from .state import records_locked, state_dir, state_path
+from .state import records_locked, state_dir
 
 POINTER = ".forward"  # <lane>.forward: the lane's machine and the identity of its block there
 HOSTS_TIMEOUT_S = 30.0  # one `mux hosts` listing per backend
@@ -594,7 +594,7 @@ def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
                        "role": record.get("role"), "route": None, "branch": record.get("branch"),
                        "coordinator": record.get("coordinator"), "orphaned": False, "own_job": None,
                        "situation": None, "last_event": ""}
-            armed = running_wait(state_path(lane, ".pid"), lane) or running_wait(state_path(lane, ".watch"), lane)
+            armed = any_wait(lane)
             rows.append({**row, "machine": label, "wait_armed": bool(armed or row.get("wait_armed"))})
     return rows, warnings
 
@@ -743,6 +743,8 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         with contextlib.suppress(Exception):
             finished.append(done.get(timeout=max(0.1, deadline - time.monotonic())))
     messages, pending, code = [], [], None
+    rearm: set[str] = set(lanes)  # every name without an outcome that ends its work: one re-arm line for them all
+    combined = True  # False once a group's machine names no `rearm` (an older lane there): its own line stays
     for label, group, answer, error, command in finished:
         where = label or "this machine"
         if error is not None:
@@ -756,8 +758,21 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
                 code = 1 if code is None else code
             continue
         if answer.code not in (0, 4) and (label, group) != finished[0][:2]:
-            continue  # stopped by the first outcome: nothing of it was told
-        messages.append(answer.stdout.rstrip("\n"))
+            continue  # stopped by the first outcome: nothing of it was told, every lane of it re-armed
+        kept = answer.trailer.get("rearm")
+        text = answer.stdout.rstrip("\n")
+        if isinstance(kept, list):  # its own re-arm line names its group only: the one below names them all
+            rearm -= set(group) - {str(lane) for lane in kept}
+            text = "\n".join(line for line in text.splitlines() if not line.startswith("Re-arm:"))
+        else:
+            combined = False
+        messages.append(text)
         pending.append(Pending(answer, command.cursors, group))
         code = answer.code if code is None or code == 0 else code
+    names = [lane for lane in lanes if lane in rearm]
+    if combined and names:
+        messages.append(f"Re-arm: {ctx.TOOL} watch {' '.join(names)} --timeout-min {minutes:g}{coalesce}")
+    elif combined:
+        messages.append(f"Re-arm: nothing left to watch (every lane settled or is gone): read the results, then close "
+                        f"the accepted lanes ({ctx.TOOL} close <lane>).")
     return "\n".join(message for message in messages if message), code or 0, pending

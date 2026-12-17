@@ -3,9 +3,10 @@
 `judge` classifies one observation of a lane into exactly one outcome; a `Tracker` follows one
 lane across observations (events, backstops or polls) and keeps what an observation alone does
 not know: how long the lane has been idle, whether its own background job was seen, and which
-once-per-send outcomes it has already reported. The result file with its send marker is the
-truth; the agent state is a hint (idle or done is no proof of success), and a lane is never
-touched here.
+once-per-send outcomes it has already reported. The result file with the target's assignment record
+(delivery.View.marker: the send's time and the caller's cursor; a target without a record, the legacy
+send marker) is the truth; the agent state is a hint (idle or done is no proof of success), and a lane
+is never touched here.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from .api import lane_look, lane_screen
 from .backend import lane_backend, using
 from .checkpoints import checkpoint_counts, checkpoint_news
 from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_TAIL
-from .jobs import Job, own_job
+from .jobs import Job, own_job, own_mux_job
 from .kinds import Outcome
 from .results import result_line
 from .state import digest, log, sent_marker, state_path, try_locked, write_json
@@ -151,6 +152,9 @@ class Tracker:
     `fresh` says what is seen of it changed since it was last judged; a sighting (an event about it) with
     nothing new judges it only when its files' stats changed since (the result file, the checkpoint log and
     file): a follower reads no file for a working lane reported working again.
+    A marker from the assignment record (`assigned`) judges a result by the caller's cursor alone (the result
+    it was given, `delivered`), never by another caller's `.seen`; a settled state its multiplexer stamped
+    before the send (see `at`) is the idle before the submission, never this send's.
     """
 
     def __init__(self, lane: str, path: Path | None, marker: dict, *, owed: bool = True, once_seen: bool = False,
@@ -164,6 +168,7 @@ class Tracker:
         self.since = float(marker.get("time") or 0)
         self.owed = owed
         self.once_seen = once_seen  # a result a wait or watch delivered already is no news (watch)
+        self.assigned = bool(marker.get("assigned"))  # judged by the assignment record and this caller's cursor
         self.result_unsettled = result_unsettled_of(marker) if result_unsettled is None else bool(result_unsettled)
         self.reported = reported_of(marker)
         self.pane: str | None = None
@@ -196,7 +201,11 @@ class Tracker:
         self.see(state, error, pane, note=note)
 
     def see(self, state: str | None, error: str | None = None, pane: str | None = None,
-            now: float | None = None, note: str | None = None) -> None:
+            now: float | None = None, note: str | None = None, at: float | None = None) -> None:
+        """Take one observed state. `at`: when its multiplexer stamped the report (a Unix epoch; None when it keeps
+        no time): a settled state stamped before the send (`since`) is the pre-submit idle, ignored."""
+        if at is not None and state in SETTLED_STATES and at < self.since:
+            return
         now = time.monotonic() if now is None else now
         if (state, error, note) != (self.state, self.error, self.note) or (pane and pane != self.pane):
             self.fresh = True
@@ -270,7 +279,7 @@ class Tracker:
         if not self._job_read:
             self._job_read = True
             with self.on_backend():
-                self._job = own_job(self.pane or "", self.since)
+                self._job = own_job(self.pane or "", self.since) or own_mux_job(self.lane, self.pane, self.since)
             if self._job:
                 self.quiet_from = time.monotonic()  # the grace counts from the last time a job was seen
                 if str(self._job) != self.noted:
@@ -292,7 +301,12 @@ class Tracker:
         result, delivered = None, False
         if self.path:
             result = result_line(self.path, self.marker)
-            if result and self.once_seen:
+            if result and self.assigned:
+                # This caller's cursor: the result it was given (every caller gets each result once).
+                prior = self.marker.get("delivered")
+                delivered = (isinstance(prior, dict) and bool(prior.get("sha256"))
+                             and digest(self.path) == prior.get("sha256"))
+            elif result and self.once_seen:
                 current_sha = digest(self.path)
                 with contextlib.suppress(OSError):
                     seen = state_path(self.lane, ".seen")

@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import shlex
 
-from . import ctx, ledger
+from . import ctx, delivery, ledger
 from .assignment import kickoff
 from .config import CLOSE_WAIT_MIN
 from .errors import LaneError
@@ -27,9 +27,17 @@ from .state import start_record
 OUTCOMES = frozenset({"send", "result", "failed", "settled", "quiet", "blocked", "gone"})
 
 
-def quota_failure(lane: str) -> dict | None:
-    """The lane's last outcome since its start when it is a recorded quota or credit failure (a `failed` event
-    carrying `quota`, quota.on_failure); None otherwise (none, or a later send, result or other outcome)."""
+def quota_failure(lane: str, remote: bool = False) -> dict | None:
+    """The lane's last outcome when it is a recorded quota or credit failure (quota.on_failure's `quota` with its
+    line); None otherwise (none, or a later send, result or other outcome). A lane here keeps it in its assignment
+    record's `failure` (a wait or watch writes it once its caller has the outcome; every send and any later outcome
+    clear it); a lane on another machine (`remote`), or one with no record, in its event log here (until the
+    forwarding interface moves onto the record)."""
+    if not remote:
+        found = delivery.view(lane, delivery.assignments.DEFAULT_CALLER)
+        if found.assigned:
+            failure = (found.record or {}).get("failure")
+            return failure if isinstance(failure, dict) and isinstance(failure.get("quota"), dict) else None
     rows = [row for row in ledger.since_start(ledger.events(lane)) if row.get("ev") in OUTCOMES]
     last = rows[-1] if rows else None
     return last if last is not None and last.get("ev") == "failed" and isinstance(last.get("quota"), dict) else None
@@ -85,7 +93,7 @@ def reroute(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if not isinstance(role, str) or not role:
         raise LaneError(f"{name} was started without --role: no route chain to walk on; close it and start the work "
                         "again yourself; nothing was done")
-    failure = quota_failure(name)
+    failure = quota_failure(name, remote is not None)
     reason = " ".join((args.reason or "").split())
     if failure is None and not reason:
         raise LaneError(f"{name}: its last outcome is no recorded quota or credit failure (a wait or watch records "

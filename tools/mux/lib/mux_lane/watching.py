@@ -14,7 +14,7 @@ from pathlib import Path
 
 from mux_shared import lane_env
 
-from . import acks, ctx, ledger, quota
+from . import acks, ctx, delivery, ledger, quota
 from .checkpoints import checkpoint_text, urgent_kinds
 from .config import (
     ASYNC_REFUSAL, CHECKPOINT_EXIT, CHECKPOINT_PATTERN, IDLE_GRACE_S, LANE_NAME, NOT_ARMED_EXIT, REPLACED_EXIT, STOPPED_FLUSH_TIMEOUT_S, WATCH_POLL_S,
@@ -24,6 +24,7 @@ from .ctx import CURRENT
 from .backend import lane_backend, launcher_label, named
 # Both backends now: backend.named() imports one on its first use, which must not fall inside a wait loop.
 from . import backend_herdr, backend_rex  # noqa: F401
+from .errors import LaneError
 from .events import EventsUnavailable, Waker
 from .following import COALESCE_S, MULTI_LANE_COALESCE_S, Held, follow_events, reconcile
 from .forwarding import any_forwarded, checked_lane, fan_out_watch
@@ -47,14 +48,15 @@ def watch_name() -> str:
     return "lane watch" if ctx.LAUNCHER_BACKEND is None else f"{launcher_label()} watch"
 
 
-def watch_spec(lane: str) -> dict:
-    """What a watch judges a lane by, read from its send marker and start record (sent to a lane's machine)."""
-    marker = sent_marker(lane)
+def watch_spec(lane: str, view: delivery.View | None = None) -> dict:
+    """What a watch judges a lane by: its assignment record as this caller sees it (`view`: its current result path,
+    the send's time and the caller's cursor), else its send marker and start record."""
+    marker = view.marker() if view is not None else sent_marker(lane)
     spec = marker.get("checkpoints") if isinstance(marker.get("checkpoints"), dict) else None
-    file = recorded_result_file(lane)
+    file = (view.result_path() if view is not None else None) or recorded_result_file(lane)
     delivered = marker.get("delivered") if isinstance(marker.get("delivered"), dict) else None
     return {"lane": lane, "file": str(file) if file else None,
-            "marker": {**{key: marker.get(key) for key in ("time", "file", "sha256")},
+            "marker": {**{key: marker.get(key) for key in ("time", "file", "sha256", "assigned") if key in marker},
                        **({"delivered": delivered} if delivered else {}),
                        "reported": sorted(reported_of(marker))},
             "result_unsettled": result_unsettled_of(marker),
@@ -148,8 +150,11 @@ class Watch:
     a blocked, failed or gone lane, a job notice, settled or quiet) ends the hold at once, with everything
     held. Each checkpoint event a hold delayed gets `held_s` in the ledger: how long the hold lasted."""
 
-    def __init__(self, lanes: list[str], minutes: float, coalesce_s: float = COALESCE_S, rearm: str = "") -> None:
+    def __init__(self, lanes: list[str], minutes: float, coalesce_s: float = COALESCE_S, rearm: str = "",
+                 who: str = "default") -> None:
         self.lanes = list(dict.fromkeys(lanes))
+        self.who = who  # the caller: each lane's cursor it judges by and advances (delivery.py)
+        self.views: dict[str, delivery.View] = {}  # this machine's lanes' assignment records, as this caller sees them
         self.minutes = minutes
         self.deadline = time.monotonic() + minutes * 60
         self.linger = min(COALESCE_S, coalesce_s)  # a wake's wait for the others' news
@@ -197,12 +202,18 @@ class Watch:
     def tracker(self, lane: str) -> Tracker:
         """This machine's lane, followed across polls and events; a new send starts a new tracker."""
         tracker = self.trackers.get(lane)
-        if tracker is None or tracker.since != float(sent_marker(lane).get("time") or 0):
-            spec = watch_spec(lane)
+        if tracker is None or tracker.since != self.sent(lane):
+            # A lane whose start recorded its pane's identity (no provider call per round): its record.
+            view = self.views[lane] = delivery.view(lane, self.who, ask=False)
+            spec = watch_spec(lane, view)
             tracker = self.trackers[lane] = spec_tracker(spec)
-            if spec["baseline"]:  # no baseline from a send: this watch sets it, later checkpoints count
+            if spec["baseline"] and not view.assigned:  # no baseline from a send: this watch sets it
                 save_checkpoints(lane, tracker.spec)
         return tracker
+
+    def sent(self, lane: str) -> float:
+        """When the lane was last sent to: its assignment record's time, else its send marker's."""
+        return delivery.sent_time(lane)
 
     def local_events(self, found: list[tuple[Tracker, Verdict]]) -> list[tuple[str, str]]:
         """This machine's lanes that ended: their baselines, reported outcomes and events."""
@@ -217,7 +228,8 @@ class Watch:
                 # judged again at the next round's start, so a hold never delays or hides it.
                 tracker.fresh = True
             # The outcome reported once is saved with its event, once the coordinator has it.
-            save_reported(tracker.lane, tracker.since, tracker.reported - ({verdict.kind} & ONCE))
+            if not tracker.assigned:
+                save_reported(tracker.lane, tracker.since, tracker.reported - ({verdict.kind} & ONCE))
             job = (str(verdict.job), verdict.job.age_s, tracker.idle_s(time.monotonic())) if verdict.job else None
             events.append(self.event(tracker.lane, "", str(tracker.path) if tracker.path else None, tracker.marker,
                                      verdict, tracker.state, list(news.get("texts") or []), job,
@@ -256,6 +268,8 @@ class Watch:
         elif kind == "idle-on-job":
             text, age, idle = job or (None, None, None)
             fields.update(job=text, age_s=age, idle_s=idle)
+        if not label and (view := self.views.get(lane)) is not None:  # this machine's lane: its record and cursor
+            delivery.stage(view, "job" if kind == "idle-on-job" else kind, via="watch", **fields)
         staged = ledger.tell(lane, "job" if kind == "idle-on-job" else kind, float(marker.get("time") or 0),
                              via="watch", pid=os.getpid(), **fields)
         if staged is not None and kind == "checkpoint":
@@ -313,11 +327,17 @@ class Watch:
                       f"({tool} read {lane}).")
 
     def signature(self, local: list[str]) -> tuple:
-        """What changes when a lane is started, closed or sent to: its records' stats (nothing is read)."""
+        """What changes when a lane is started, closed or sent to: its records' stats (nothing is read): the start
+        record, the send marker and the assignment record."""
         rows: list[tuple | None] = []
-        for lane, suffix in [(lane, ".lane") for lane in self.lanes] + [(lane, ".sent") for lane in local]:
+        paths = ([state_path(lane, ".lane") for lane in self.lanes] + [state_path(lane, ".sent") for lane in local]
+                 + [delivery.record_file(lane) for lane in local])
+        for path in paths:
             try:
-                info = state_path(lane, suffix).stat()
+                info = path.stat() if path is not None else None
+                if info is None:
+                    rows.append(None)
+                    continue
                 rows.append((info.st_ino, info.st_mtime_ns, info.st_size))
             except OSError:
                 rows.append(None)
@@ -356,7 +376,7 @@ class Watch:
                     return False
                 seen[0] = now
                 return (self.groups().get("") != local
-                        or any(float(sent_marker(lane).get("time") or 0) != since for lane, since in sends.items()))
+                        or any(self.sent(lane) != since for lane, since in sends.items()))
 
             found, error, unavailable = follow_here(trackers, self.until(), stop=changed, tick=WATCH_TICK_S,
                                                     bus=bus, held=self.held, linger=self.linger)
@@ -370,7 +390,7 @@ class Watch:
                 self.notes.append(f"{', '.join(local)}: {error}; polled from then on")
             ending = {id(tracker) for tracker, _ in found}  # local_events saves theirs with their events
             for tracker in trackers:
-                if id(tracker) not in ending:
+                if id(tracker) not in ending and not tracker.assigned:
                     save_reported(tracker.lane, tracker.since, tracker.reported)
                 if tracker.error and tracker.error != "agent_not_found" and not found:
                     self.notes.append(f"{tracker.lane}: {tracker.error}")
@@ -421,8 +441,10 @@ class Watch:
 
     def ended(self, events: list[tuple[str, str]]) -> tuple[str, int]:
         """Every event, then the closing block: the summary, the results still unacknowledged on
-        the coordinator's other lanes (delivery records only) and the re-arm without the lanes that settled
-        with their result or are gone."""
+        the coordinator's other lanes (delivery records only) and the re-arm of every lane without an outcome that
+        ends its work here (all but those that settled with their result, settled or are gone): one with no event in
+        this watch is still working, or holds a result nobody has read, and is never dropped from it (#234). A watch
+        another machine forwarded here names them in its trailer too (`rearm`), for the caller's one re-arm line."""
         if self.delayed and self.hold_start is not None:  # what a hold delayed: how long it lasted
             held_s = round(max(0.0, time.monotonic() - self.hold_start), 3)
             for fields in self.delayed:
@@ -433,8 +455,9 @@ class Watch:
         told = {lane for lane, *_ in self.told}
         settled = {lane for lane, kind, state, _ in self.told
                    if kind in ("settled", "gone") or (kind == "result" and state in SETTLED_STATES)}
-        others = [lane for lane in self.lanes if lane not in self.dropped and lane not in settled
-                  and (lane in told or not acks.finished(lane, sent_marker(lane)))]
+        others = [lane for lane in self.lanes if lane not in self.dropped and lane not in settled]
+        if ctx.FORWARD_RESULT is not None:
+            ctx.FORWARD_RESULT["rearm"] = others
         text += f"\nSummary ({len(self.told)} event{'s' if len(self.told) != 1 else ''}):"
         text += "".join(f"\n  {line}" for *_, line in self.told)
         waiting = acks.pending(told)
@@ -468,8 +491,9 @@ def watch_window(lanes: list[str]) -> float:
 
 def watch(lanes: list[str], minutes: float) -> tuple[str, int]:
     """`lane watch`: until the first event of any lane, summary checkpoints batched up to watch_window:
-    (message, exit); each lane's own event message in ctx.WATCH_LINES (for its .log)."""
-    running = Watch(lanes, minutes, watch_window(lanes), ctx.WATCH_REARM)
+    (message, exit); each lane's own event message in ctx.WATCH_LINES (for its .log); judged by ctx.CALLER's
+    cursors."""
+    running = Watch(lanes, minutes, watch_window(lanes), ctx.WATCH_REARM, ctx.CALLER)
     ctx.WATCH_LINES = running.lines
     return running.run()
 
@@ -510,6 +534,11 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     with a Codex wake, like `wait`. Each lane's <lane>.watch names it while it runs (status, laneguard)."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
+    ctx.DELIVERY = []
+    try:  # who reads the outcomes: each lane's cursor it judges by
+        ctx.CALLER = delivery.assignments.caller(as_name=args.as_name)
+    except LaneError as error:
+        parser.error(str(error))
     ctx.WATCH_COALESCE_S, ctx.WATCH_REARM = coalesce_window(args.coalesce_s, parser)
     bad = [lane for lane in args.lanes if not LANE_NAME.fullmatch(lane)]
     if bad:
@@ -659,6 +688,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         if delivered:
             for seen_lane, seen_path, _ in seen_pending:
                 mark_seen(seen_lane, seen_path)
+        delivery.commit(delivered)  # each lane's record and this caller's cursor, now that it has the outcomes
         ledger.flush(delivered, by=flush_by)
         if delivered:  # the forwarded groups' records of the delivered outcomes, here
             for taken in pending:

@@ -18,7 +18,9 @@ from .config import SCREEN_TAIL
 from .engine import SETTLED_STATES, Look, Verdict, judge, reported_of
 from .errors import LaneError
 from .jobs import Job, ProcessListing, own_job
-from .processes import running_wait
+from .assignments import DEFAULT_CALLER
+from .delivery import view as assignment_view
+from .processes import any_wait
 from .results import lane_result, route_of, route_text
 from .scope import is_child
 from .state import digest, lane_records, last_line, read_json, sent_marker, state_path, use_record
@@ -91,12 +93,16 @@ def status(args: argparse.Namespace) -> int:
             pane, agent_state = found or pane, state
             if not state:
                 state = "no agent" if pane in panes[key] else "gone (close it to release the record)"
-        result_file = record.get("result_file")
+        # Its assignment record (delivery.py): the current result path and the send's time; else the start record's
+        # result file and the send marker.
+        assigned = assignment_view(name, DEFAULT_CALLER, record, ask=False)
+        current_path = assigned.result_path()
+        result_file = str(current_path) if current_path else record.get("result_file")
         result = None
         fresh = False
         if result_file:
             try:
-                marker = sent_marker(name)
+                marker = assigned.marker() if assigned.assigned else sent_marker(name)
                 seen = lane_result(Path(result_file), marker or {"time": 0.0})
                 fresh = bool(seen["line"])
                 result = (seen["line"] if seen["line"] else f"{seen['final']} (from before the last send)"
@@ -109,11 +115,13 @@ def status(args: argparse.Namespace) -> int:
             situation = lane_situation(name, pane, agent_state, agent_error, bool(result_file), fresh and result,
                                        marker, note,
                                        listing=listing)
-        # A wait here, or one another machine forwarded here (held there: its `.remote-pid`, forwarded.py).
-        armed = (running_wait(state_path(name, ".pid"), name) or running_wait(state_path(name, ".watch"), name)
-                 or running_wait(state_path(name, ".remote-pid"), name))
+        # A wait here by any caller, or one another machine forwarded here (held there: its `.remote-pid`).
+        armed = any_wait(name)
         job = situation.job if situation else None
         told_result, owed = delivery(marker, fresh, result_file, situation)
+        if assigned.assigned and fresh and result_file:  # unread: its digest is not the one a wait delivered
+            told_result = digest(Path(result_file)) == (assigned.record or {}).get("delivered")
+            owed = [item for item in owed if item != "result"] + ([] if told_result else ["result"])
         marks = []
         if orphaned:
             marks.append(f"orphaned (coordinator pane {coordinator} gone)")
@@ -139,6 +147,8 @@ def status(args: argparse.Namespace) -> int:
                      "own_job": str(job) if job else None,
                      "situation": situation.kind if situation else None, "marks": marks, "warnings": warnings,
                      "wait_armed": bool(armed), "result_file": result_file, "result": result,
+                     # the last failed outcome its assignment record keeps (`lane reroute` reads it)
+                     "failure": (assigned.record or {}).get("failure"),
                      "owed": owed, "told": told_summary(marker),
                      "last_event": last_line(state_path(name, ".log"))[:200],
                      "heavy": [{key: slot.get(key) for key in ("slot", "pid", "command", "elapsed_s")}

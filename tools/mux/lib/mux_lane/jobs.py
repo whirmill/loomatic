@@ -6,9 +6,13 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
+from mux_job import core as job_core
+
+from . import checkouts
 from .api import shell_pid
-from .config import HARNESS_GRACE_S, JOB_MIN_S, SHELLS
+from .config import HARNESS_GRACE_S, JOB_MIN_S, LANE_NAME, SHELLS
 from .errors import LaneError
+from .state import start_record
 
 
 def elapsed_s(etime: str) -> float | None:
@@ -105,4 +109,33 @@ def job_in(listing: str, root: int) -> Job | None:
                     inner = children[inner][0]
                 return Job(pid, names[pid], names.get(inner, "?") if inner != pid else None, age)
         level = below
+    return None
+
+
+def own_mux_job(target: str, pane: str | None, since: float) -> Job | None:
+    """The target's own running mux-job on this machine (`mux-job status`, checkouts.job_rows), filtered to its
+    instance: a lane's names it as its owner lane and, when both recorded one, has this start's generation (a job of
+    an earlier lane of the same name is not its own); a bare pane's names the pane as its owner. As own_job, None with
+    no send, none running, or when mux-job cannot tell (its rows are read only once a lane sits idle)."""
+    if not since or not target:
+        return None
+    lane = target if LANE_NAME.fullmatch(target) else None
+    generation = (start_record(lane) or {}).get("generation") if lane else None
+    try:
+        rows = checkouts.job_rows()
+    except (LaneError, OSError, ValueError):
+        return None
+    for row in rows:
+        if row.get("state") in job_core.FINAL:
+            continue
+        if lane is not None:
+            if row.get("owner_lane") != lane:
+                continue
+            if generation and row.get("owner_generation") and row["owner_generation"] != generation:
+                continue
+        elif not pane or row.get("owner_pane") != pane or row.get("owner_lane"):
+            continue
+        pid = row.get("pid")
+        return Job(pid if isinstance(pid, int) else 0, "mux-job", str(row.get("name") or "?"),
+                   float(row.get("duration_s") or 0))
     return None

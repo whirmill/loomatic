@@ -130,8 +130,12 @@ def reports(block):
     return found
 
 
-def stamp(count):
-    """updated_at as Rex writes it: RFC 3339 with an offset, monotonic in the block's report count."""
+def stamp(count, at=None):
+    """updated_at as Rex writes it: RFC 3339 with an offset, monotonic in the block's report count; the wall time the
+    harness made the report (`at`, its `t`), as Rex stamps it, else EPOCH plus the count (a report without one)."""
+    if at:
+        moment = datetime.datetime.fromtimestamp(float(at), datetime.timezone.utc)
+        return (moment + datetime.timedelta(microseconds=count)).isoformat(timespec="microseconds")
     return (EPOCH + datetime.timedelta(seconds=count)).isoformat(timespec="microseconds")
 
 
@@ -140,7 +144,7 @@ def record(block):
     if not found or found[-1].get("state") == "clear":
         return None
     last = dict(found[-1])
-    last["updated_at"] = stamp(len(found))
+    last["updated_at"] = stamp(len(found), last.pop("t", None))
     last.setdefault("app", "fake")
     last["effective_app"] = last["app"]
     return last
@@ -205,7 +209,8 @@ def events():
                     payload = {"block_id": name, "name": "program_status_removed",
                                "payload": {"ids": [""], "reason": "clear"}}
                 else:
-                    rec = {**item, "updated_at": stamp(count), "effective_app": item.get("app", "fake")}
+                    rec = {**{key: value for key, value in item.items() if key != "t"},
+                           "updated_at": stamp(count, item.get("t")), "effective_app": item.get("app", "fake")}
                     payload = {"block_id": name, "name": "program_status_changed",
                                "payload": {"id": "", "record": rec, "reason": "report"}}
                 print(session_event("block_event", payload), flush=True)
@@ -424,7 +429,7 @@ if argv[:2] == ["auth", "check"]:  # Pi's login check of a model (pi auth check 
 
 
 def report(state, msg=None, kind=None):
-    pairs = [f"state={state}", "app=" + os.path.basename(sys.argv[0])]
+    pairs = [f"state={state}", "app=" + os.path.basename(sys.argv[0]), f"t={time.time():.6f}"]  # Rex's wall time
     if kind:
         pairs.append(f"kind={kind}")
     if msg:

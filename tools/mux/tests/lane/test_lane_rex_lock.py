@@ -151,7 +151,9 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             env=self.env(LANE_FLUSH_TIMEOUT_S="0.5"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
-        self.assertTrue(self.wait_until(lambda: (self.lanes / "lane-rs.pid").exists()), "Rex send did not arm")
+        # The caller's wait marker beside the lane's assignment record (wait-<caller>.pid: #234 B4).
+        self.assertTrue(self.wait_until(lambda: any((self.lanes / "lane-rs" / ".meta").glob("wait-*.pid"))),
+                        "Rex send did not arm")
         holder_s = self.start_lock_holder(30.0)
         started_s = time.monotonic()
         out_s = proc_s.stdout.read()

@@ -1072,6 +1072,26 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual(after["send"], before["send"])
         self.assertFalse((self.peer / "fix-x.sent").exists())
 
+    def test_a_watch_over_machines_rearms_every_name_without_an_outcome(self) -> None:
+        """The coordinator's misses (#234 B4): a watch over a lane forwarded there and lanes here ended when the forwarded
+        one settled with its result, saying "nothing left to watch" while the lanes here (stopped by that first
+        outcome, never told) still worked, or naming only the forwarded lanes in its re-arm. The one re-arm line names
+        every name without an outcome that ends its work."""
+        self.start()
+        for name in ("here-x", "here-y"):
+            local = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.worktree), "--share-cwd")
+            self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        result = self.base / "result.md"
+        sent = self.run_tool("send", "fix-x", "go", "--no-wait", "--until-file", str(result))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        out = self.wait_for_result(result, "watch", "fix-x", "here-x", "here-y", "--foreground", "--timeout-min",
+                                   "0.5", "--coalesce-s", "0", FAKE_STATE="idle", delay=2.0)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("ends with 'RESULT: done' (lane idle)", out.stdout)
+        self.assertNotIn("nothing left to watch", out.stdout)
+        self.assertEqual([line for line in out.stdout.splitlines() if line.startswith("Re-arm:")],
+                         ["Re-arm: lane watch here-x here-y --timeout-min 0.5 --coalesce-s 0"])
+
     def test_a_watch_over_two_machines_ends_the_other_on_the_first_outcome(self) -> None:
         self.start()
         local = self.run_tool("start", "here-x", "--kind", "claude", "--cwd", str(self.worktree))
@@ -1084,7 +1104,11 @@ class ForwardedWaitTests(ForwardTestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("fix-x", out.stdout)
         self.assertIn("RESULT: done", out.stdout)
-        self.assertNotIn("here-x", out.stdout.replace("lane watch", ""))
+        # here-x (stopped by the first outcome, still working) has no event of its own, and the one re-arm line names
+        # it beside fix-x (told while working): every name without an outcome that ends its work (#234 B4).
+        events, rearm = out.stdout.rstrip("\n").rsplit("\n", 1)
+        self.assertNotIn("here-x", events)
+        self.assertEqual(rearm, "Re-arm: lane watch fix-x here-x --timeout-min 0.5 --coalesce-s 0")
         deadline = time.monotonic() + 15  # the other group (here-x, in a local child) ended with the watch
         while self.forwarded_children() and time.monotonic() < deadline:
             time.sleep(0.2)
