@@ -177,7 +177,8 @@ working (refused, exit 1, in a pane that is no lane). It appends to `<lane>/.met
 notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
 `alert` (something broke or is at risk); every kind wakes the wait at once. An armed `send`, `wait` or `watch`, a remote
 lane's included, ends on one recorded since the last send with `<Herdr|Rex> lane <lane>: CHECKPOINT <text> (still
-<state>); re-arm: lane wait <lane> …` and exit 4 (used for nothing else), each once per caller. A final `RESULT:` line
+<state>); re-arm: lane wait <lane> …` and exit 4 (shared only with a job notice; neither settles the lane), each once
+per caller. A final `RESULT:` line
 wins and lists the checkpoints since the send.
 
 ## 4. Sending, waiting and watching
@@ -397,9 +398,26 @@ model = "<model>"
 
 **Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
 "claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method
-= "chatgpt"`. Override them in `~/.config/loomatic/billing.local.toml` (Claude and agy, an [overlay](bootstrap.md)
-target; billing keys only, never a credential) or `~/.codex/config.local.toml`; root-only values are applied last and
-each override is reported (install log, `bootstrap.py doctor`).
+= "chatgpt"`. Claude Code and agy override them in `~/.config/loomatic/billing.local.toml` (an [overlay](bootstrap.md)
+target), read only by the installer's mergers, never by a harness:
+
+```toml
+[claude]
+maxEffortLevel = "xhigh"   # low, medium, high, xhigh or max
+fastMode = false
+forceLoginMethod = "claudeai"
+fallbackModel = []
+
+[claude.env]               # true: blanked (default); false: left to the environment
+ANTHROPIC_API_KEY = true
+
+[antigravity]
+useG1Credits = false
+```
+
+Any other key or value (a permission, a hook, a credential) is refused before anything is written; a credential never
+goes in this file. Codex overrides in `~/.codex/config.local.toml`. Root-only values are applied last and each override
+is reported (install log, `bootstrap.py doctor`).
 
 ### Accounts, quota and failures
 
@@ -438,7 +456,8 @@ effort = "high"
   set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
   Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
   limit`, Claude `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
-  startup; never from prose, tool output or a throttle. A marker holds until the reset the message names (5 min to 35
+  startup; never from prose, indented tool output or a throttle (one known residual, a Claude tool result shown after
+  the same `⎿`: [principle 7](principles.md#7-your-subscriptions-no-surprise-bills-no-silent-fallback)). A marker holds until the reset the message names (5 min to 35
   days), else 5 h (`LANE_QUOTA_HOURS`) for a window, 24 h monthly, until cleared for credit. `lane quota mark <role|key>
   [--hours N | --until <ISO> | --until-cleared]` and `lane quota clear [<role|key>]` set and lift one.
 - **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
@@ -470,6 +489,9 @@ as deep as `LANE_MAX_DEPTH` allows and never with broader authority.
 - **Status and close:** the root's `lane status` nests subs' lanes (`parent:`, `--json` `depth`, `parent`). `lane close
   <sub>` is refused while it owns lanes unless `--cascade` (nested lanes first; `--force` for working ones);
   `--close-on-done` leaves such a sub open.
+- **Across machines:** a remote sub's lanes are recorded on its machine, under the sub, and the root's `close <sub>
+  --cascade` is forwarded there and closes them there. A sub here that starts a lane on another machine carries its
+  name, machine and depth there and sees, wakes for and cascade-closes it from here (a forwarded close goes one hop).
 - **Limits:** a plain role check, not a boundary (a lane can fake its environment or record); a forwarded command trusts
   its SSH caller. A crashed sub's lanes are orphans the root drives directly.
 
@@ -491,8 +513,9 @@ on the user's request:
    account and model they choose. Authority is restated by the user, never inherited.
 3. **Adopt:** `lane status --all`; per lane `lane result`, its checkpoints, its [usage-log timeline](#reading-the-usage-log)
    and its brief; drive them as they are.
-4. **Re-arm** one `lane watch` over the working lanes (it replaces the old coordinator's waits; laneguard still notifies
-   the old pane), then accept and close as usual.
+4. **Re-arm** one `lane watch` over the working lanes: the new root is its own caller, so the watch replaces no wait
+   or watch the old pane left (those stay that caller's), and laneguard still notifies the old pane. Then accept and
+   close as usual.
 
 ## 9. Lanes on other machines
 
@@ -512,8 +535,8 @@ A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface 2'`
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce.
 
-- **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd, lane cap and trust,
-  then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
+- **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
+  the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
   `<lane>/.meta/forward.json`; later commands are forwarded with the instance it binds (a lane restarted there since is
   refused).
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
@@ -545,7 +568,8 @@ remote resume` on each; (5) run the change's live check (one that must run pause
   `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
   ([saved machines](mux.md#forge-task-and-the-saved-machines)).
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
-  per worktree and external system holds across machines; a remote lane never delegates.
+  per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane
+  within `LANE_MAX_DEPTH`.
 - Engram memory is one per repository across machines ([Engram](pi-engram-memory.md#across-machines)): lanes read it,
   the coordinator saves findings.
 

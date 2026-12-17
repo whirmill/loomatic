@@ -27,7 +27,7 @@ start record names its backend and every command on it goes there.
   "The worktree"). Arrange panes only when the user asks, never taking focus; never reuse a user's session.
 - `start` refuses a taken name, a taken `--wt-branch` worktree, and a machine at its lane cap (`--force` lifts only the
   cap). Only a `--role coordinator` lane starts lanes, as deep as `LANE_MAX_DEPTH` allows (default 1: its lanes start
-  none). Read `lane-heavy status` before opening lanes (the doc's "Heavy commands and background work").
+  none). Read `lane-heavy status` before opening lanes (the doc's "10. Heavy commands and background work").
 - `--machine <label>` starts a lane on another machine when the work needs it (cores, OS, services) or the user asks. It
   sees only its logins and memory; its cwd, brief and result live there: findings go in its result file; you save them.
 
