@@ -440,10 +440,11 @@ number of at least 1 day: none), starting none after 2 s.
 `prune [--days N]` removes every archive older than N days (default
 LANE_PRUNE_DAYS) now; --dry-run (--json too) lists each archive and whether it
 would go. Nothing else is removed: no lane's own directory, the usage log
-(events.jsonl and its rotation) nor any other state file. An archive is renamed
-to a hidden .removing-<name> before it is deleted, so an interrupted removal is
-finished by the next prune. Links are removed, never followed. Per machine: run
-it where the archives are; it works from any lane.""",
+(events.jsonl and its rotation) nor any other state file. An archive is locked
+and renamed to a hidden .removing-<name> before it is deleted: another prune
+skips it, and an interrupted removal is finished by the next prune. Links are
+removed, never followed; an archive that is a link is refused (exit 1). Per
+machine: run it where the archives are; it works from any lane.""",
     "remote": """`remote pause [REASON]` stops any new remote lane from being allocated from or to
 this machine while the machines are synced for a protocol change (a cutover): a
 marker in the lane state directory (.remote-pause/pause.json) with the reason, who

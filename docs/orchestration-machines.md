@@ -168,7 +168,9 @@ previous version, or remove the file.
   for reading: `lane result <lane>` of a closed lane names the archive and, when its result file was in the lane's
   directory, the archived file to pass to `--file`. A forwarded `close` archives on the lane's machine, where the
   directory is. If the move fails, close still releases the lane (its start record is removed) and says the
-  directory stayed.
+  directory stayed. A `wait --close-on-done` that closed the lane writes its outcome line into the archive's log;
+  nothing recreates the lane's directory after the move. The archive must be a real directory: a link there is
+  never followed (close leaves the lane's directory in place and says so; prune refuses, exit 1).
 - Bounded prune at close: after the release, the same `close` removes at most 20 archives older than
   `LANE_PRUNE_DAYS` (default 14; a value that is not a finite number of at least one day removes none), oldest
   first, and starts none after 2 seconds. Its message says how many it removed and which failed; nothing runs in
@@ -177,9 +179,11 @@ previous version, or remove the file.
   `LANE_PRUNE_DAYS`) at once, with no count or time bound; `--dry-run` lists each archive and whether it would go
   (JSON: an `archives` list with `name`, `path`, `archived`, `prunable`, `reason`). `--days` must be finite and not
   negative. It works from any lane and never creates the state directory.
-- An archive's age is its directory's mtime, which `close` sets when it archives it. Before deleting one, prune
-  renames it to a hidden `.removing-<name>-<token>` in the archive (an atomic claim: two prunes never remove one
-  twice); an interrupted removal is finished by the next prune whatever its age. Symlinks are removed, never
+- An archive's age is its directory's mtime, which `close` sets just before it moves it to the archive. Before
+  deleting one, prune locks it (a nonblocking `flock` on the directory, held until it is gone; the kernel drops it if
+  that prune dies) and renames it to a hidden `.removing-<name>-<token>` in the archive (an atomic claim): two
+  prunes never remove one twice, and another prune skips one being removed ("taken by another prune"). An
+  interrupted removal (its lock gone) is finished by the next prune whatever its age. Symlinks are removed, never
   followed; read-only directories inside an archive are made writable first.
 - Nothing else is removed: no lane's directory (live or left by an older version), the usage log, its rotation and
   lock, the machine-wide dot entries (`.claims/`, `.quota/`, `.remote-pause/`, `.pane/`) nor any other state file.
