@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import LifecycleTestCase, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_fallback import FAKE_PI, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -59,7 +59,7 @@ class QuotaDetectorTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def record(self, lane: str, **fields: object) -> None:
-        path = Path(self.tmp.name) / "lane" / f"{lane}.lane"
+        path = Path(self.tmp.name) / "lane" / f"{lane}/.meta/lane.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"pane_id": "w1:p2", "cwd": "/w/tree", **fields}))
 
@@ -304,7 +304,7 @@ class QuotaCommandTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", refused.stdout)
         self.assertNotIn("agy models", self.calls.read_text() if self.calls.exists() else "")
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/rev-q.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-q/.meta/lane.json").exists())
         # --route 2 starts it anyway, and says so.
         forced = self.run_tool(*start, "--route", "2", **self.table)
         self.assertEqual(forced.returncode, 0, forced.stderr)
@@ -327,7 +327,7 @@ class FailedCloseHerdrTests(LifecycleTestCase):
         closed = self.run_tool("close", "lane-f", FAKE_SCREEN="error")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("lane-f: pane w1:p2 closed and released", closed.stdout)
-        self.assertNotIn("forced", (self.base / "xdg/lane/lane-f.events").read_text().splitlines()[-1])
+        self.assertNotIn("forced", usage_rows(self.base / "xdg/lane", "lane-f")[-1])  # the usage log (#234 B5)
 
     def test_a_working_lane_with_an_error_line_on_screen_still_refuses_close(self) -> None:
         # Only a lane Herdr cannot read (`unknown`) is settled by its error line; one that reports working is not.
@@ -339,7 +339,7 @@ class FailedCloseHerdrTests(LifecycleTestCase):
         self.assertEqual(self.calls_of("pane close"), [])
 
     def test_a_wait_without_a_file_fails_a_silent_lane_on_its_banner_and_sets_its_marker(self) -> None:
-        # Herdr/Rex parity: a working lane goes `unknown` on its quota banner during a wait without --until-file
+        # Herdr/Rex parity: a working lane goes `unknown` on its quota banner during a wait on a lane with no result file
         # (no event bus here, so herdr agent wait, which never ends on `unknown`): FAILED, with its marker.
         self.run_tool("start", "lane-q", "--kind", "codex", "--cwd", str(self.cwd), FAKE_STATUS="working")
         waited = self.run_tool("wait", "lane-q", "--timeout-min", "2", FAKE_SETTLES_TO="unknown",
@@ -367,7 +367,8 @@ class FailedCloseRexTests(LaneRexTestCase):
     def test_a_silent_harness_on_its_banner_fails_sets_its_marker_and_closes_without_force(self) -> None:
         record = self.start("lane-c", kind="codex", mode="silent")
         result = self.tmp / "result.md"
-        done = self.lane("send", "lane-c", f"banner:{CODEX}", "--until-file", str(result), "--timeout-min", "1",
+        self.name_result("lane-c", result)
+        done = self.lane("send", "lane-c", f"banner:{CODEX}", "--timeout-min", "1",
                          **constants({"mux_lane.backend_rex.SUBMIT_S": 1}))
         self.assertIn("settled on a harness error", done.stdout, done.stderr)
         self.assertIn("QUOTA: codex reports Codex usage limit; marker set until", done.stdout)

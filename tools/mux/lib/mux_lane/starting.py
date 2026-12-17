@@ -17,7 +17,7 @@ from pathlib import Path
 import mux_heavy
 import mux_shared
 
-from . import admission, ctx, ledger, quota
+from . import admission, ctx, quota, usage
 from .assignment import pane_identity
 from .api import close_pane_id, heavy_report, lane_agent, lane_screen, named_agent, own_pane, project_workspace
 from .backend import current, record_backend, using
@@ -25,14 +25,15 @@ from .checkouts import cwd_taken, lane_fresh_main, make_worktree
 from .config import ACCESS, LANE_ARGS, LANE_ENV, max_depth
 from . import forwarding
 from .errors import LaneError, LoginFailed, StartupError, StartupQuota
-from .forwarded import forwarded, parent_fields
-from .ledger import coordinator_pane
+from .assignments import DEFAULT_CALLER
+from .delivery import view
+from .forwarded import coordinator_pane, forwarded, parent_fields
 from .results import lane_result
 from .routing import Route, check_billing, take
 from .sessions import resume_argv
 from .state import (
-    cwd_claim, identity_fields, lane_claim, log, prune_state, recorded_result_file, records_locked,
-    same_identity, sent_marker, start_record, state_path, update_record, write_json,
+    cwd_claim, flat_record_note, lane_claim, log, records_locked,
+    same_identity, start_record, state_dir, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE
 from .trust import (
@@ -165,7 +166,7 @@ def skipped_text(skipped: list[tuple[Route, str]]) -> str:
 
 
 def taken_record(plan, index: int, skipped: list[tuple[Route, str]]) -> dict | None:
-    """The record's `route` (start record, start event, status, history, result): the entry taken (1-based), the
+    """The record's `route` (start record, status, result): the entry taken (1-based), the
     chain's length and every entry skipped with its reason, or how it was pinned; None for entry 1 unskipped."""
     if index == 0 and not skipped:
         return None
@@ -279,7 +280,10 @@ def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
 
 
 def existing_lane(name: str) -> str | None:
-    """Why `name` cannot be started again: its start record here, or a live agent of that name there."""
+    """Why `name` cannot be started again: its start record here, a flat record of the previous layout of that name
+    (never read: the lane it names may still run), or a live agent of that name there."""
+    if flat := flat_record_note(name):
+        return f"{name}: {flat}"
     record = start_record(name) or forwarding.pointer(name)
     if record is not None:
         where = f" on {record['machine']}" if record.get("machine") else ""
@@ -295,7 +299,7 @@ def existing_lane(name: str) -> str | None:
 
 @dataclass
 class Admission:
-    """A start's admission: the cap line to print and the event its lane history records (the cap passed with
+    """A start's admission: the cap line to print and the event its usage-log start row records (the cap passed with
     --force); `refused`: why it is refused (refusal() raises it, outside the admission lock), with the live lanes
     there its hint looks at."""
     line: str
@@ -362,9 +366,10 @@ def refusal(verdict: Admission) -> LaneError:
         if state in ("idle", "done"):
             result = ""
             with contextlib.suppress(LaneError):
-                file = recorded_result_file(lane)
-                found = lane_result(file, sent_marker(lane))["line"] if file else None
-                result = f", {found[:60]!r}" if found else ", no fresh RESULT: line"
+                found_view = view(lane, DEFAULT_CALLER, record, ask=False)  # its assignment record, no provider call
+                file = found_view.result_path()
+                found = lane_result(file)["line"] if file else None
+                result = f", {found[:60]!r}" if found else ", no RESULT: line"
             closable.append(f"{lane} ({state}{result})")
     hint = (f" Idle or done lanes there: {'; '.join(closable)}; close the accepted ones with "
             f"{ctx.TOOL} close <name>..." if closable else "")
@@ -413,7 +418,9 @@ def start(args: argparse.Namespace) -> int:
     --workspace, the lane opens in this machine's session or workspace labeled like the coordinator's (created
     without focus when missing)."""
     record = state_path(args.name, ".lane")
-    record.parent.mkdir(parents=True, exist_ok=True)
+    state_dir().mkdir(parents=True, exist_ok=True)  # the lane's own directory only once its start reserves the name
+    if flat := flat_record_note(args.name):  # the previous layout's record of that name, never read: refused first
+        raise LaneError(f"{args.name}: {flat}")
     if reason := existing_lane(args.name) if start_record(args.name) is not None else None:
         raise LaneError(reason)  # before anything is checked or created
     envelope = forwarded()
@@ -471,6 +478,7 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
                 if not claimed:
                     raise FileExistsError
                 with records_locked():  # keep the intentional empty exclusive reservation
+                    record.parent.mkdir(parents=True, exist_ok=True)  # its lane directory's .meta (#234, 13d)
                     reservation = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             except FileExistsError:
                 raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded "
@@ -581,7 +589,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 **pane_identity(mux, pane),
                 **({"branch": args.wt_branch} if args.wt_branch else {}),
                 # The model and effort of the start, and the session it resumed (the only place that ID is kept:
-                # never in the log, the ledger or the output).
+                # never in the log, the usage log or the output).
                 **({"model": args.model} if args.model else {}), **({"effort": args.effort} if args.effort else {}),
                 **({"autocompact": window} if window else {}),
                 **({"role": role} if (role := getattr(args, "role", None)) else {}),  # resolved already (routing.py)
@@ -590,7 +598,7 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 # status tree and close --cascade the `parent`; depth_refusal bounded the depth).
                 **lane_depth(role),
                 # The chain entry it took when not entry 1, with every skip and why (routed_check): shown by
-                # status, history, result.
+                # status, result.
                 **({"route": taken} if (taken := getattr(args, "route_taken", None)) else {}),
                 # `lane reroute`'s restart (rerouting.py): the brief it carries on, so `send --brief` and a later
                 # reroute find it here, on whichever machine it runs (forwarded: the start envelope's).
@@ -609,16 +617,11 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
                 raise LaneError(f"{args.name}: start reservation changed; stopped without replacing it")
             write_json(record, {**data, "starting": True})
         claims.close()  # the record names its cwd now: cwd_taken sees it
-        with records_locked():  # a new lane: no send yet (a send marker of an earlier lane of that name is stale)
+        with records_locked():  # a new lane
             if not same_identity(start_record(args.name), data):
                 raise LaneError(f"{args.name}: start record changed; stopped without updating it")
-            state_path(args.name, ".sent").unlink(missing_ok=True)
-            ledger.append(args.name, "start", pane=pane, coordinator=coordinator, kind=args.kind, cwd=cwd,
-                          model=args.model, by=coordinator,
-                          role=getattr(args, "role", None), route=getattr(args, "route_taken", None),
-                          **({"resumed": True} if resume else {}), **identity_fields(data))
-            if event := getattr(args, "admission_event", None):  # the cap passed with --force
-                ledger.append(args.name, "admission", by=coordinator, **event)
+            usage.record("start", target=args.name, kind=args.kind, backend=mux.name, caller=coordinator,
+                         forced=True if getattr(args, "admission_event", None) else None)  # the cap passed with --force
         log(state_path(args.name, ".log"), f"started tab={tab} pane={pane} kind={args.kind}"
                                            + (f" for {envelope.machine}" if envelope is not None else "")
                                            + (" resumed its session" if resume else "")
@@ -667,6 +670,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             with records_locked():
                 if owns_record():
                     record.unlink(missing_ok=True)
+                    for directory in (record.parent, record.parent.parent):  # its lane directory, once empty
+                        with contextlib.suppress(OSError):
+                            directory.rmdir()
         raise
     finally:
         claims.close()
@@ -674,8 +680,8 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             args.announce = None  # the route it runs on (routed_check), once: never for a start rolled back
             say()
         if started and data is not None:
-            # If startup was interrupted before the root was confirmed, a later close may remove
-            # its pane/record but cannot publish positive release evidence for that partial start.
+            # Confirmed: the record loses `starting` (a start interrupted before this keeps it, and its
+            # record still reserves the name until a close removes its pane and archives its directory).
             def confirmed(current: dict) -> bool:
                 if not same_identity(current, data):
                     return False
@@ -684,7 +690,6 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
 
             with contextlib.suppress(OSError):
                 update_record(record, confirmed)
-    prune_state()
     where = ""
     resumed = ", resuming its session" if getattr(args, "resume", None) else ""
     print(f"started {args.name}: tab {tab}, pane {pane}{where}, {args.kind} in {cwd}{resumed}; {login}; "
@@ -705,6 +710,8 @@ def forward_start(args: argparse.Namespace) -> int:
     the target checks its billing and login there and refuses before creating anything. A login refusal there, or a
     start rolled back there on its harness's quota error (its marker kept here), moves an auto plan to its next entry,
     as a local start's. The pointer is written once the lane runs there."""
+    if flat := flat_record_note(args.name):  # a flat record here of that name: refused before anything crosses SSH
+        raise LaneError(f"{args.name}: {flat}")
     if (reason := existing_lane(args.name)) and (start_record(args.name) is not None or forwarding.pointer(args.name)):
         raise LaneError(reason)
     target = forwarding.resolve(args.machine)
@@ -758,18 +765,18 @@ def forward_start(args: argparse.Namespace) -> int:
         if answer.code != 0:
             raise LaneError(f"start on {target.label} failed (exit {answer.code}): {forwarding.last_error(answer)}",
                             answer.code if answer.code in (1, 2, 3) else 1)
-        started["answer"], started["command"] = answer, command
+        started["answer"] = answer
         return {"login": "", "cwd": args.cwd}
 
     routed_check(args, check=attempt)
-    answer, command = started["answer"], started["command"]
+    answer = started["answer"]
     identity = ((answer.trailer or {}).get("records") or {}).get(args.name)
-    forwarding.apply(answer, command.cursors)
+    forwarding.apply(answer)
     if not isinstance(identity, dict) or not identity.get("pane_id"):
         raise LaneError(f"{args.name}: {target.label} reported no record of the lane it started: read it there")
     forwarding.write_pointer(args.name, target, identity, identity.get("coordinator") or coordinator_pane())
     print(f"forwarded to {target.label} ({mux_shared.BACKEND_LABELS.get(target.backend or '', '?')}): {ctx.TOOL} "
-          f"commands on {args.name} run there; this machine keeps its pointer and delivery record")
+          f"commands on {args.name} run there; this machine keeps its pointer and your cursors")
     return 0
 
 

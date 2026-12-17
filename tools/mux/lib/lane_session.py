@@ -9,9 +9,9 @@ fields from the same events. The harness runs this hook from its own process, in
 
     lane_session.py codex|agy   (the hook payload, JSON, on stdin)
 
-It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>.session, 0600 (atomic replace):
+It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>/.meta/session, 0600 (atomic replace):
 {"v": 1, "harness", "session", "cwd", "generation", "pane_id", "at"}, only when all of these hold:
-- LOOMATIC_LANE names a lane whose start record here (<lane>.lane, on the machine it runs on) has this generation (LOOMATIC_LANE_GENERATION) and this harness as its kind; a harness of
+- LOOMATIC_LANE names a lane whose start record here (<lane>/.meta/lane.json, on the machine it runs on) has this generation (LOOMATIC_LANE_GENERATION) and this harness as its kind; a harness of
   another kind started inside the lane (a tool running `agy` in a Codex lane) writes nothing;
 - the harness is the lane's own, not one nested in it: Codex passes CODEX_THREAD_ID and agy
   ANTIGRAVITY_CONVERSATION_ID to the commands it runs, so a harness started from a lane's tool shell inherits
@@ -48,7 +48,8 @@ def state_dir() -> Path:
 
 
 def lane_file(lane: str, suffix: str) -> Path:
-    return state_dir() / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)
+    """The lane's file of this kind in its lane directory (mux_shared.lane_file)."""
+    return mux_shared.lane_file(lane, suffix)
 
 
 def lane_record(lane: str, generation: str) -> dict | None:
@@ -90,6 +91,7 @@ def record(harness: str, raw: str, env: dict[str, str]) -> Path | None:
         return None
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     path = lane_file(lane, ".session")
+    path.parent.mkdir(parents=True, exist_ok=True)
     entry = {"v": VERSION, "harness": harness, "session": session, "cwd": cwd or os.getcwd(), "generation": generation,
              "pane_id": data.get("pane_id"), "at": time.time()}
     mux_shared.write_private(path, json.dumps(entry))

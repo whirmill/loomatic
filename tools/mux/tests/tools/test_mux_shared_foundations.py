@@ -409,11 +409,12 @@ LANE_SESSION = Path(__file__).resolve().parents[2] / "lib/lane_session.py"
 
 
 def test_the_lane_session_hook_records_its_lane_through_the_shared_state_library(tmp_path: Path) -> None:
-    """lane_session.py reads the lane's record and writes <lane>.session (0600, atomic) with mux_shared's state
+    """lane_session.py reads the lane's record and writes <lane>/.meta/session (0600, atomic) with mux_shared's state
     library: only for the lane's own generation and harness kind."""
     lanes = tmp_path / "state/lane"
     lanes.mkdir(parents=True)
-    (lanes / "demo.lane").write_text('{"generation": "g1", "kind": "codex", "pane_id": "block:1"}')
+    (lanes / "demo/.meta").mkdir(parents=True, exist_ok=True)
+    (lanes / "demo/.meta/lane.json").write_text('{"generation": "g1", "kind": "codex", "pane_id": "block:1"}')
     env = {"HOME": str(tmp_path), "PATH": system_path(), "XDG_STATE_HOME": str(tmp_path / "state"),
            "LOOMATIC_LANE": "demo"}
 
@@ -423,15 +424,16 @@ def test_the_lane_session_hook_records_its_lane_through_the_shared_state_library
                               capture_output=True, timeout=30, env={**env, "LOOMATIC_LANE_GENERATION": generation})
 
     assert hook("g0", "stale").returncode == 0
-    assert not (lanes / "demo.session").exists(), "another generation's harness records nothing"
+    assert not (lanes / "demo/.meta/session").exists(), "another generation's harness records nothing"
     done = hook("g1", "sess-1")
     assert done.returncode == 0, done.stderr
-    written = mux_shared.read_json(lanes / "demo.session")
+    written = mux_shared.read_json(lanes / "demo/.meta/session")
     assert written is not None
     assert (written["session"], written["generation"], written["pane_id"], written["cwd"]) == ("sess-1", "g1",
                                                                                               "block:1", "/work")
-    assert stat.S_IMODE((lanes / "demo.session").stat().st_mode) == 0o600
-    assert sorted(entry.name for entry in lanes.iterdir()) == ["demo.lane", "demo.session"]
+    assert stat.S_IMODE((lanes / "demo/.meta/session").stat().st_mode) == 0o600
+    assert sorted(entry.name for entry in (lanes / "demo/.meta").iterdir()) == ["lane.json", "session"]  # no temporary
+    assert [entry.name for entry in lanes.iterdir()] == ["demo"]
 
 
 # IO helpers ---------------------------------------------------------------------------------------------------

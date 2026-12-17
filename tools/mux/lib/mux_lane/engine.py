@@ -3,9 +3,10 @@
 `judge` classifies one observation of a lane into exactly one outcome; a `Tracker` follows one
 lane across observations (events, backstops or polls) and keeps what an observation alone does
 not know: how long the lane has been idle, whether its own background job was seen, and which
-once-per-send outcomes it has already reported. The result file with its send marker is the
-truth; the agent state is a hint (idle or done is no proof of success), and a lane is never
-touched here.
+once-per-send outcomes it has already reported. The result file with the target's assignment record
+(delivery.View.marker: the send's time and the caller's cursor; a target without a record, no send) is the
+truth; the agent state is a hint (idle or done is no proof of success), and a lane
+is never touched here.
 """
 from __future__ import annotations
 
@@ -15,14 +16,14 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .api import lane_look, lane_screen
+from .api import lane_look, lane_screen, look_time
 from .backend import lane_backend, using
 from .checkpoints import checkpoint_counts, checkpoint_news
 from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_TAIL
-from .jobs import Job, own_job
+from .jobs import Job, own_job, own_mux_job
 from .kinds import Outcome
-from .results import result_line
-from .state import digest, log, sent_marker, state_path, try_locked, write_json
+from .results import before_send, read_result
+from .state import log, state_path
 
 SETTLED_STATES = ("idle", "done")
 # Every outcome, most important first. The first seven end a wait or a watch (when not reported yet,
@@ -40,7 +41,7 @@ class Look:
     state: str | None
     error: str | None = None  # the `herdr agent get` error, agent_not_found when its agent is gone
     has_file: bool = False  # a result file is watched
-    result: str | None = None  # its fresh RESULT: line (written after the last send)
+    result: str | None = None  # its final RESULT: line (the assignment's: each has a new result path)
     delivered: bool = False  # that line was already delivered (a watch reports each result once)
     checkpoints: list[str] = field(default_factory=list)  # texts recorded past the baseline
     owed: bool = True  # a task was sent (a watch reports idle lanes only after a send; a wait always)
@@ -106,8 +107,8 @@ def judge(look: Look) -> Verdict:
 
 
 def result_unsettled_of(marker: dict) -> bool:
-    """Whether this send's delivered result was told while the lane was still unsettled (e.g. working).
-    A legacy `.sent` without `delivered.state` counts as already settled."""
+    """Whether this send's delivered result was told while the lane was still unsettled (e.g. working). A delivery
+    without its `state` counts as already settled."""
     delivered = marker.get("delivered")
     if not isinstance(delivered, dict):
         return False
@@ -121,25 +122,6 @@ def reported_of(marker: dict) -> set[str]:
     return kinds | ({"settled", "quiet"} if marker.get("idle_reported") else set())
 
 
-def save_reported(lane: str, sent: float, kinds: set[str]) -> None:
-    """Keep the reported outcomes in the send marker (best-effort via try_locked; a newer send keeps its own).
-
-    Fast-checks the marker before locking so an unchanged set acquires no lock at all."""
-    with contextlib.suppress(OSError):
-        current = sent_marker(lane)
-        if float(current.get("time") or 0) != sent or (reported_of(current) == kinds and "idle_reported" not in current):
-            return
-        with try_locked() as locked:
-            if not locked:
-                return
-            marker = sent_marker(lane)
-            if float(marker.get("time") or 0) != sent or (reported_of(marker) == kinds and "idle_reported" not in marker):
-                return
-            marker.pop("idle_reported", None)
-            marker["reported"] = sorted(kinds)
-            write_json(state_path(lane, ".sent"), marker)
-
-
 class Tracker:
     """One lane followed by a wait or a watch, on the machine where the lane runs.
 
@@ -151,9 +133,13 @@ class Tracker:
     `fresh` says what is seen of it changed since it was last judged; a sighting (an event about it) with
     nothing new judges it only when its files' stats changed since (the result file, the checkpoint log and
     file): a follower reads no file for a working lane reported working again.
+    A result is judged by the marker (the result the caller was given, `delivered`; the file as the last send found
+    it, `at_send`, and the result the caller was given before an addendum, `answered`, both no result of that send); a
+    settled state its multiplexer stamped before the send (see `at`) is the idle before the submission, never
+    this send's.
     """
 
-    def __init__(self, lane: str, path: Path | None, marker: dict, *, owed: bool = True, once_seen: bool = False,
+    def __init__(self, lane: str, path: Path | None, marker: dict, *, owed: bool = True,
                  quiet_s: float | None = None, idle_s: float | None = None, notice: bool = False,
                  result_unsettled: bool | None = None) -> None:
         self.lane, self.path, self.marker = lane, path, marker
@@ -163,7 +149,6 @@ class Tracker:
         self.spec = spec if isinstance(spec, dict) and (spec.get("lane") or spec.get("file")) else None
         self.since = float(marker.get("time") or 0)
         self.owed = owed
-        self.once_seen = once_seen  # a result a wait or watch delivered already is no news (watch)
         self.result_unsettled = result_unsettled_of(marker) if result_unsettled is None else bool(result_unsettled)
         self.reported = reported_of(marker)
         self.pane: str | None = None
@@ -193,10 +178,18 @@ class Tracker:
         """Ask Herdr for the lane's pane and state now."""
         with self.on_backend():
             pane, state, error, note = lane_look(self.lane)
-        self.see(state, error, pane, note=note)
+            at = look_time(pane)  # when the report it read was made (Rex), so a pre-submit idle is told apart
+        self.see(state, error, pane, note=note, at=at)
 
     def see(self, state: str | None, error: str | None = None, pane: str | None = None,
-            now: float | None = None, note: str | None = None) -> None:
+            now: float | None = None, note: str | None = None, at: float | None = None) -> None:
+        """Take one observed state. `at`: when its multiplexer stamped the report (a Unix epoch; None when it keeps
+        no time): a settled state stamped before the send (`since`) is the pre-submit idle, ignored."""
+        if at is not None and state in SETTLED_STATES and at < self.since:
+            if pane and pane != self.pane:  # where it is still counts (a follower subscribes to its pane)
+                self.pane, self.fresh = pane, True
+            self.sighted = True
+            return
         now = time.monotonic() if now is None else now
         if (state, error, note) != (self.state, self.error, self.note) or (pane and pane != self.pane):
             self.fresh = True
@@ -270,7 +263,7 @@ class Tracker:
         if not self._job_read:
             self._job_read = True
             with self.on_backend():
-                self._job = own_job(self.pane or "", self.since)
+                self._job = own_job(self.pane or "", self.since) or own_mux_job(self.lane, self.pane, self.since)
             if self._job:
                 self.quiet_from = time.monotonic()  # the grace counts from the last time a job was seen
                 if str(self._job) != self.noted:
@@ -291,19 +284,13 @@ class Tracker:
             self._screen, self._job, self._job_read, self.probed = None, None, False, now
         result, delivered = None, False
         if self.path:
-            result = result_line(self.path, self.marker)
-            if result and self.once_seen:
-                current_sha = digest(self.path)
-                with contextlib.suppress(OSError):
-                    seen = state_path(self.lane, ".seen")
-                    # Delivered: this content, marked after the last send (an earlier send's identical
-                    # result, such as a bare "RESULT: done", is not this one).
-                    delivered = (current_sha is not None and seen.read_text() == current_sha
-                                 and seen.stat().st_mtime >= self.since)
-                if not delivered and current_sha is not None:
-                    prior = self.marker.get("delivered")
-                    if isinstance(prior, dict) and prior.get("sha256") and current_sha == prior.get("sha256"):
-                        delivered = True
+            result, sha = read_result(self.path)
+            if result and before_send(self.marker, sha):
+                result = None  # what the file held when the last send went (an addendum): no result of it yet
+            if result:
+                # This caller's cursor: the result it was given (every caller gets each result once).
+                prior = self.marker.get("delivered")
+                delivered = isinstance(prior, dict) and bool(prior.get("sha256")) and sha == prior.get("sha256")
         self.news = checkpoint_news(self.spec) if self.spec else None
         verdict = judge(Look(self.state, self.error, bool(self.path), result, delivered,
                              list((self.news or {}).get("texts") or []), self.owed, self.quiet_s(now),

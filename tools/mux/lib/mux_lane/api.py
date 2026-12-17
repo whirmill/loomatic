@@ -43,6 +43,11 @@ def lane_look(lane: str, *, restore: bool = True,
     return current().look(lane, restore=restore, record=record)
 
 
+def look_time(pane: str | None) -> float | None:
+    """When the report the pane's last look read was made (the backend's look_time); None without one."""
+    return current().look_time(pane) if pane else None
+
+
 def lane_agent(lane: str, *, restore: bool = True, record: dict | None = None) -> tuple[str | None, str | None, str | None]:
     """(pane, state, error) of the lane's agent now; the lane may be an agent name or a pane ID."""
     return lane_look(lane, restore=restore, record=record)[:3]

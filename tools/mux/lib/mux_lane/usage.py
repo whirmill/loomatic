@@ -5,14 +5,18 @@ happened to a send, never what was said: no body, prompt, brief or result text, 
 
 - ts (UTC, ISO 8601), machine, ev (one of EVENTS), v;
 - backend, kind (the harness), target (a lane name or a pane instance key), send_id, caller;
-- outcome (the Outcome value), result_sha256 (for a result), checkpoint_kind, armed (a wait was armed at send time),
-  latency_s (from the result file's mtime to its delivery).
+- outcome (the Outcome value; a send's submission, `read` for `lane result`, a close's release), result_sha256 (for a
+  result), checkpoint_kind, armed (a wait was armed at send time), latency_s (from the result file's mtime to its
+  delivery), forced (a start over the lane cap, a close with --force).
+
+Nothing in the lane tools reads it back: docs/orchestration-coordination.md's jq recipe prints a lane's timeline or
+a day's starts from it (the retired `lane history` and the per-lane event logs, <lane>.events, are gone: #234).
 
 Bounded with one rotation: once the log reaches MAX_BYTES, the next writer moves it to events.jsonl.1 (replacing the
 previous one) and starts a new log. Every row is one write on an O_APPEND descriptor, so concurrent writers never
 interleave inside a line; the rotation is taken under ROTATE_LOCK (bounded: past ROTATE_WAIT_S the row is appended
 without rotating). A log that cannot be written never stops a lane command (record returns False). `lane prune` and
-the state directory's prune never remove it (state.prune_state).
+close's prune remove only archived lane directories (pruning.py), never the log nor its rotation.
 """
 from __future__ import annotations
 
@@ -35,7 +39,7 @@ MAX_BYTES = 8 * 1024 * 1024  # the log's size bound: past it the next row rotate
 ROTATE_WAIT_S = 2.0  # how long a writer waits for another's rotation before appending without one
 EVENTS = frozenset({"send", "arm", "outcome", "deliver", "announce", "close", "start"})
 FIELDS = frozenset({"backend", "kind", "target", "send_id", "caller", "outcome", "result_sha256", "checkpoint_kind",
-                    "armed", "latency_s"})
+                    "armed", "latency_s", "forced"})
 
 
 def path() -> Path:
@@ -128,17 +132,3 @@ def record(ev: str, **fields: Any) -> bool:
     except OSError:
         return False
     return True
-
-
-def rows(log: Path | None = None) -> list[dict[str, Any]]:
-    """The rows of the usage log (the rotated one's first), skipping a line that is not a JSON object."""
-    log = log or path()
-    found: list[dict[str, Any]] = []
-    for part in (log.with_name(ROTATED), log):
-        with contextlib.suppress(OSError):
-            for line in part.read_text(encoding="utf-8", errors="replace").splitlines():
-                with contextlib.suppress(ValueError):
-                    data = json.loads(line)
-                    if isinstance(data, dict):
-                        found.append(data)
-    return found

@@ -28,7 +28,7 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_sub_coordinator_tree import (  # noqa: E402
     IN_HERDR_PANE_RUNNER, OTHER_HERDR_PANE, OTHER_HERDR_SESSION, HerdrSubTestCase, RemoteHerdrTestCase, set_pane_pid,
 )
-from test_lane_core import TOOL, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, no_auto_prune, usage_rows, watch_marker  # noqa: E402
 
 NO_AUTO_PRUNE = no_auto_prune()
 DEEPER = {"LANE_MAX_DEPTH": "2"}
@@ -67,7 +67,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
     def assert_refused_nothing_created(self, res, name: str, context: str) -> str:
         line = self.assert_refused_one_line_root(res, context)
         self.assertEqual(self.calls_of("tab create"), [], context)
-        self.assertFalse((self.lanes / f"{name}.lane").exists(), context)
+        self.assertFalse((self.lanes / f"{name}/.meta/lane.json").exists(), context)
         return line
 
     def test_coordinator_lane_starts_and_drives_a_lane_and_status_shows_the_starter(self) -> None:
@@ -87,12 +87,13 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         # It drives its lane: send, wait on its result, close.
         res_file = self.cwd / "child1-result.md"
         res_file.write_text("RESULT: done\n")
-        sent = self.run_tool("send", "child-1", "work", "--no-wait", "--until-file", str(res_file), **sub_env)
+        self.name_result("child-1", res_file)
+        sent = self.run_tool("send", "child-1", "work", "--no-wait", **sub_env)
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         res_file.write_text("done now\nRESULT: done\n")
         future = time.time() + 5
         os.utime(res_file, (future, future))
-        waited = self.run_tool("wait", "child-1", "--foreground", "--until-file", str(res_file), **sub_env)
+        waited = self.run_tool("wait", "child-1", "--foreground", **sub_env)
         self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
 
         # The starter is shown: each row's coordinator pane, a coordinator lane's lanes with their parent.
@@ -110,7 +111,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
 
         closed = self.run_tool("close", "child-1", **sub_env)
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
-        self.assertFalse((self.lanes / "child-1.lane").exists())
+        self.assertFalse((self.lanes / "child-1/.meta/lane.json").exists())
 
     def test_a_lane_without_the_coordinator_role_starts_none_with_nothing_created(self) -> None:
         plain = self.run_tool("start", "plain-1", "--kind", "claude", "--cwd", str(self.cwd), "--force")
@@ -175,7 +176,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                                     LANE_MAX_DEPTH=value)
                 self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertIn("LANE_MAX_DEPTH", res.stdout + res.stderr)
-                self.assertFalse((self.lanes / "sub-z.lane").exists())
+                self.assertFalse((self.lanes / "sub-z/.meta/lane.json").exists())
 
     def test_raised_limit_subtree_shows_in_the_tree_and_closes_by_cascade(self) -> None:
         sub_a, sub_env = self.start_sub("sub-a")
@@ -213,7 +214,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         order = [closes.index(f"herdr pane close {rec['pane_id']}") for rec in (grand, sub_b, sub_a)]
         self.assertEqual(order, sorted(order), closes)
         for name in subtree:
-            self.assertFalse((self.lanes / f"{name}.lane").exists(), name)
+            self.assertFalse((self.lanes / f"{name}/.meta/lane.json").exists(), name)
 
     def test_cascade_leaves_a_coordinator_open_while_a_lane_works(self) -> None:
         sub_rec, sub_env = self.start_sub("sub-a")
@@ -222,8 +223,8 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         partial = self.run_tool("close", "sub-a", "--cascade")
         self.assertNotEqual(partial.returncode, 0, partial.stdout + partial.stderr)
         self.assertIn("child-1", partial.stdout + partial.stderr)
-        self.assertTrue((self.lanes / "child-1.lane").exists())
-        self.assertTrue((self.lanes / "sub-a.lane").exists(), "sub-a must stay open while a lane works")
+        self.assertTrue((self.lanes / "child-1/.meta/lane.json").exists())
+        self.assertTrue((self.lanes / "sub-a/.meta/lane.json").exists(), "sub-a must stay open while a lane works")
         self.set_status("child-1", "idle")
         self.calls.unlink(missing_ok=True)
         cascaded = self.run_tool("close", "sub-a", "--cascade")
@@ -239,17 +240,17 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
         self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
         self.assertIn("child-f: still working", refused.stdout)
         self.assertIn("--force", refused.stdout)
-        self.assertTrue((self.lanes / "sub-f.lane").exists())
+        self.assertTrue((self.lanes / "sub-f/.meta/lane.json").exists())
         self.calls.unlink(missing_ok=True)
         forced = self.run_tool("close", "sub-f", "--cascade", "--force")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("child-f: pane", forced.stdout)
-        self.assertFalse((self.lanes / "child-f.lane").exists())
-        self.assertFalse((self.lanes / "sub-f.lane").exists())
+        self.assertFalse((self.lanes / "child-f/.meta/lane.json").exists())
+        self.assertFalse((self.lanes / "sub-f/.meta/lane.json").exists())
         closes = self.calls_of("pane close")
         self.assertLess(closes.index(f"herdr pane close {working_rec['pane_id']}"),
                         closes.index(f"herdr pane close {forced_rec['pane_id']}"), closes)
-        forced_child = [json.loads(line) for line in (self.lanes / "child-f.events").read_text().splitlines()][-1]
+        forced_child = usage_rows(self.lanes, "child-f")[-1]  # the usage log (#234 B5: was the lane's .events)
         self.assertEqual((forced_child["ev"], forced_child.get("forced")), ("close", True))
 
     def test_a_lanes_question_wakes_its_coordinator_lane_at_each_level(self) -> None:
@@ -264,7 +265,7 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                                          stderr=subprocess.PIPE, text=True, start_new_session=True)
                 self.addCleanup(hygiene.end_group, watch)
                 deadline = time.monotonic() + 15
-                while not (self.lanes / f"{lane}.watch").exists() and watch.poll() is None:
+                while not watch_marker(self.lanes, lane).exists() and watch.poll() is None:
                     self.assertLess(time.monotonic(), deadline, f"the watch on {lane} never armed")
                     time.sleep(0.03)
                 asked = self.run_tool("checkpoint", "--kind", "question", question, **lane_env)
@@ -284,7 +285,7 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
                                 "--cwd", str(self.worktree))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         rec = self.pointer("sub-r")
-        mirror = json.loads((self.peer / "sub-r.lane").read_text())
+        mirror = json.loads((self.peer / "sub-r/.meta/lane.json").read_text())
         for where, data in (("pointer", rec), ("record there", mirror)):
             self.assertEqual(data.get("role"), "coordinator", f"{where}: {data!r}")
             self.assertIs(data.get("orchestrate"), True, f"{where}: {data!r}")
@@ -303,7 +304,7 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
         child = self.run_in_pane(mirror["pane_id"], "start", "child-r", "--kind", "claude",
                                  "--cwd", str(self.worktree), **peer_sub_env)
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
-        child_rec = json.loads((self.peer / "child-r.lane").read_text())
+        child_rec = json.loads((self.peer / "child-r/.meta/lane.json").read_text())
         self.assertEqual((child_rec.get("depth"), child_rec.get("parent"), child_rec.get("coordinator")),
                          (2, "sub-r", mirror["pane_id"]), child_rec)
         self.assertFalse(child_rec.get("orchestrate"), child_rec)
@@ -328,7 +329,7 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
         started = self.run_tool("start", "sub-r", "--role", "coordinator", "--machine", "box2",
                                 "--cwd", str(self.worktree))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        mirror = json.loads((self.peer / "sub-r.lane").read_text())
+        mirror = json.loads((self.peer / "sub-r/.meta/lane.json").read_text())
         peer = {"XDG_STATE_HOME": str(self.peer.parent), "FAKE_ON_PEER": "1", **DEEPER}
 
         def inside(name: str, record: dict) -> dict[str, str]:
@@ -339,13 +340,13 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
         res = self.run_in_pane(mirror["pane_id"], "start", "child-c", "--role", "coordinator",
                                "--cwd", str(self.worktree), **sub_env)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        child = json.loads((self.peer / "child-c.lane").read_text())
+        child = json.loads((self.peer / "child-c/.meta/lane.json").read_text())
         self.assertEqual((child.get("depth"), child.get("parent"), child.get("orchestrate")), (2, "sub-r", True))
         child_env = inside("child-c", child)
         res = self.run_in_pane(child["pane_id"], "start", "grand-r", "--kind", "claude",
                                "--cwd", str(self.worktree), **child_env)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        grand = json.loads((self.peer / "grand-r.lane").read_text())
+        grand = json.loads((self.peer / "grand-r/.meta/lane.json").read_text())
         self.assertEqual((grand.get("depth"), grand.get("parent")), (3, "child-c"))
 
         res = self.run_in_pane(mirror["pane_id"], "status", "--json", **sub_env)
@@ -358,7 +359,7 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
                                  start_new_session=True)
         self.addCleanup(hygiene.end_group, watch)
         deadline = time.monotonic() + 15
-        while not (self.peer / "child-c.watch").exists() and watch.poll() is None:
+        while not watch_marker(self.peer, "child-c").exists() and watch.poll() is None:
             self.assertLess(time.monotonic(), deadline, "the watch on child-c never armed")
             time.sleep(0.03)
         asked = self.run_in_pane(child["pane_id"], "checkpoint", "--kind", "question", "remote question?",
@@ -369,8 +370,8 @@ class RemoteHerdrSubCoordinatorTests(RemoteHerdrTestCase):
 
         res = self.run_in_pane(mirror["pane_id"], "close", "child-c", "--cascade", **sub_env)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertFalse((self.peer / "grand-r.lane").exists())
-        self.assertFalse((self.peer / "child-c.lane").exists())
+        self.assertFalse((self.peer / "grand-r/.meta/lane.json").exists())
+        self.assertFalse((self.peer / "child-c/.meta/lane.json").exists())
 
 
 if __name__ == "__main__":

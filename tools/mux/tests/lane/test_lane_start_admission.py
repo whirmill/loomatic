@@ -30,7 +30,7 @@ from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  #
 from fake_provider import FakeProvider  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
 from gate_python import system_path  # noqa: E402
-from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune, usage_rows  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
 
 HEAVY_TOOL = ROOT / "tools/mux/bin/lane-heavy"
@@ -244,11 +244,6 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.env.update(hygiene.env())
         self.lanes = self.base / "xdg/lane"
 
-    def history(self, lane: str) -> list[dict]:
-        done = self.run_tool("history", lane, "--json")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)
-
     def add_pane(self, pane: dict) -> None:
         state = json.loads(self.state.read_text())
         state["panes"].append(pane)
@@ -261,7 +256,8 @@ class HerdrAdmissionTests(LifecycleTestCase):
         record = {"pane_id": pane_id, "tab_id": "w9:t50", "workspace_id": "w9", "kind": "claude",
                   "cwd": str(self.cwd), "coordinator": coordinator, "coordinator_machine": "other-box",
                   "allow": [], "started": time.time(), "generation": f"gen-{name}", **extra}
-        (self.lanes / f"{name}.lane").write_text(json.dumps(record))
+        (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(record))
 
     def admission_entries(self) -> list[Path]:
         return sorted((self.lanes / ".admission").glob("*.json"))
@@ -281,7 +277,8 @@ class HerdrAdmissionTests(LifecycleTestCase):
         # Orphaned live lane (live pane w1:p60, dead coordinator w1:p404): one more lane.
         self.add_pane({"pane_id": "w1:p60", "tab_id": "w1:t60", "workspace_id": "w1", "label": "orphan-1",
                        "agent": "orphan-1", "status": "idle"})
-        (self.lanes / "orphan-1.lane").write_text(json.dumps({
+        (self.lanes / "orphan-1/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "orphan-1/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w1:p60", "tab_id": "w1:t60", "workspace_id": "w1", "kind": "claude", "cwd": str(self.cwd),
             "coordinator": "w1:p404", "coordinator_workspace": "w1", "allow": [], "started": time.time(),
             "generation": "gen-orphan",
@@ -289,7 +286,8 @@ class HerdrAdmissionTests(LifecycleTestCase):
         # Stale lane (dead pane w1:p505, live coordinator w1:p88): nothing.
         self.add_pane({"pane_id": "w1:p88", "tab_id": "w1:t88", "workspace_id": "w1", "label": "idle-coord",
                        "agent_session": {"value": "idle-coord-session"}})
-        (self.lanes / "stale-1.lane").write_text(json.dumps({
+        (self.lanes / "stale-1/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "stale-1/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w1:p505", "tab_id": "w1:t505", "workspace_id": "w1", "kind": "claude", "cwd": str(self.cwd),
             "coordinator": "w1:p88", "coordinator_workspace": "w1", "allow": [], "started": time.time(),
             "generation": "gen-stale",
@@ -299,7 +297,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(at_three.returncode, 1, at_three.stdout + at_three.stderr)
         self.assertIn("this machine is at its lane cap: 3 lane(s) reach the cap of 3", at_three.stderr)
         self.assertIn("--force", at_three.stderr)
-        self.assertFalse((self.lanes / "lane-at3.lane").exists())
+        self.assertFalse((self.lanes / "lane-at3/.meta/lane.json").exists())
         at_four = self.run_tool("start", "lane-at4", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
                                 FAKE_BUDGET="4")
         self.assertEqual(at_four.returncode, 0, at_four.stdout + at_four.stderr)
@@ -320,7 +318,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
                                 FAKE_BUDGET="2")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("2 lane(s) reach the cap of 2", refused.stderr)
-        self.assertFalse((self.lanes / "lane-2.lane").exists())
+        self.assertFalse((self.lanes / "lane-2/.meta/lane.json").exists())
         admitted = self.run_tool("start", "lane-ok", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
                                  FAKE_BUDGET="3")
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
@@ -343,12 +341,14 @@ class HerdrAdmissionTests(LifecycleTestCase):
         }))
         self.lanes.mkdir(parents=True, exist_ok=True)
         now = time.time()
-        (self.lanes / "rex-l1.lane").write_text(json.dumps({
+        (self.lanes / "rex-l1/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "rex-l1/.meta/lane.json").write_text(json.dumps({
             "pane_id": "block:01-lane", "tab_id": "window:01", "workspace_id": SESSION, "kind": "claude",
             "cwd": str(self.cwd), "coordinator": CALLER, "backend": "rex",
             "allow": [], "started": now, "generation": "gen-rexl1",
         }))
-        (self.lanes / "rex-m1.lane").write_text(json.dumps({
+        (self.lanes / "rex-m1/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "rex-m1/.meta/lane.json").write_text(json.dumps({
             "pane_id": "block:02-mir", "tab_id": "window:02", "workspace_id": SESSION, "kind": "claude",
             "cwd": str(self.cwd), "coordinator": "block:99-remote", "coordinator_machine": "other-box",
             "backend": "rex", "allow": [], "started": now, "generation": "gen-rexm1",
@@ -386,7 +386,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         refused = next(name for name in names if name not in admitted)
         self.assertEqual(results[refused].returncode, 1, shown)
         self.assertIn("this machine is at its lane cap: 2 lane(s) reach the cap of 2", results[refused].stderr)
-        self.assertFalse((self.lanes / f"{refused}.lane").exists())
+        self.assertFalse((self.lanes / f"{refused}/.meta/lane.json").exists())
         self.assertEqual(sorted(p["label"] for p in self.panes() if p["label"] in names), admitted)
         self.assertEqual(self.admission_entries(), [], "a finished start left its in-flight entry")
 
@@ -417,7 +417,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
             out, err = broken.communicate(timeout=30)
         self.assertNotEqual(broken.returncode, 0, out + err)
         self.assertIn("agent_launch_failed", out + err)
-        self.assertFalse((self.lanes / "broken-1.lane").exists())
+        self.assertFalse((self.lanes / "broken-1/.meta/lane.json").exists())
         self.assertEqual(self.admission_entries(), [], "the failed start left its in-flight entry")
         recovered = self.run_tool("start", "after-broken", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
                                   FAKE_BUDGET="1", **LOADED)
@@ -445,7 +445,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         for name in refused:
             self.assertEqual(results[name].returncode, 1, results[name].stderr)
             self.assertIn("--force", results[name].stderr)
-            self.assertFalse((self.lanes / f"{name}.lane").exists(), f"refused start {name} leaked a record")
+            self.assertFalse((self.lanes / f"{name}/.meta/lane.json").exists(), f"refused start {name} leaked a record")
         lane_panes = [p["label"] for p in self.panes() if p["label"] in names]
         self.assertEqual(sorted(lane_panes), sorted(admitted))
 
@@ -467,13 +467,15 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.lanes.mkdir(parents=True, exist_ok=True)
         now = time.time()
         for idx in range(1, lanes + 1):
-            (self.lanes / f"rex-l{idx}.lane").write_text(json.dumps({
+            (self.lanes / f"rex-l{idx}/.meta").mkdir(parents=True)
+            (self.lanes / f"rex-l{idx}/.meta/lane.json").write_text(json.dumps({
                 "pane_id": f"block:lane-{idx:02d}", "tab_id": f"window:{idx:02d}", "workspace_id": SESSION,
                 "kind": "claude", "cwd": str(self.cwd), "coordinator": f"block:coord-{idx:02d}", "backend": "rex",
                 "allow": [], "started": now, "generation": f"gen-rl{idx}",
             }))
         for idx in range(1, forwarded + 1):  # lanes another machine forwarded here
-            (self.lanes / f"rex-m{idx}.lane").write_text(json.dumps({
+            (self.lanes / f"rex-m{idx}/.meta").mkdir(parents=True)
+            (self.lanes / f"rex-m{idx}/.meta/lane.json").write_text(json.dumps({
                 "pane_id": f"block:mir-{idx:02d}", "tab_id": f"window:m{idx:02d}", "workspace_id": SESSION,
                 "kind": "claude", "cwd": str(self.cwd), "coordinator": "block:remote-coord",
                 "coordinator_machine": "other-box", "backend": "rex", "allow": [], "started": now,
@@ -592,7 +594,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertIn("this machine may be at its lane cap: 2 lane(s) and 6 not asked on rex may reach the cap of 8",
                       refused.stderr)
         self.assertIn("--force", refused.stderr)
-        self.assertFalse((self.lanes / "herdr-hang-3.lane").exists())
+        self.assertFalse((self.lanes / "herdr-hang-3/.meta/lane.json").exists())
         forced = run_lane_with_lock_wait({**common, "FAKE_BUDGET": "8"}, 6.0, "start", "herdr-hang-3", "--kind",
                                          "claude", "--cwd", str(self.cwd), "--share-cwd", "--force")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
@@ -691,7 +693,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
             self.assertEqual(res_c.returncode, 1,
                              f"Start C was admitted while Start A was still in flight:\n{res_c.stdout}\n{res_c.stderr}")
             self.assertIn("--force", res_c.stderr)
-            self.assertFalse((self.lanes / "other-lane.lane").exists())
+            self.assertFalse((self.lanes / "other-lane/.meta/lane.json").exists())
         finally:
             b_release.write_text("go")
             a_release.write_text("go")
@@ -700,7 +702,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
             if proc_a is not None:
                 a_out, a_err = proc_a.communicate(timeout=15)
                 self.assertEqual(proc_a.returncode, 0, f"Start A should complete cleanly: {a_out}\n{a_err}")
-        self.assertTrue((self.lanes / "dup.lane").exists())
+        self.assertTrue((self.lanes / "dup/.meta/lane.json").exists())
 
     def test_refusal_closable_hint_does_not_hold_admission_lock(self) -> None:
         # A refused start computing its closable-lanes hint (`lane_agent`) must release admission.locked() first,
@@ -733,13 +735,10 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(proc_a.returncode, 1, f"Start A should be refused:\n{a_out}\n{a_err}")
         self.assertIn("lane-1", a_err)
 
-    def test_history_renders_admission_events_and_records_by(self) -> None:
-        # `lane history` plain text must render `admission` events (not blank), `ledger.EVENTS` must include
-        # `"admission"`, and the event must carry `by` (the coordinator).
-        sys.path.insert(0, str(ROOT / "tools/mux/lib"))
-        from mux_lane import ledger
-        self.assertIn("admission", ledger.EVENTS)
-
+    def test_a_forced_start_row_records_forced_and_its_caller(self) -> None:
+        # Re-pinned to the usage log (#234 B5: the per-lane `admission` event is retired with .events): a start the cap
+        # would have refused is its start row with `forced`, carrying the coordinator as its caller (#234 C1: the
+        # retired `lane history` rendered it; the jq recipe over the usage log replaces it).
         self.assertEqual(self.run_tool("start", "lane-1", "--kind", "claude", "--cwd", str(self.cwd),
                                        FAKE_BUDGET="5").returncode, 0)
         within = self.run_tool("start", "lane-within", "--kind", "claude", "--cwd", str(self.cwd),
@@ -750,20 +749,11 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("at the cap, started with --force", forced.stdout)
 
-        # Only a start the cap would have refused records an admission event.
-        self.assertEqual([ev for ev in self.history("lane-within") if ev.get("ev") == "admission"], [])
-        adm_events = [ev for ev in self.history("lane-force") if ev.get("ev") == "admission"]
-        self.assertEqual(len(adm_events), 1, self.history("lane-force"))
-        self.assertEqual(adm_events[0].get("by"), "w1:p1", adm_events[0])
-        self.assertEqual((adm_events[0].get("budget"), adm_events[0].get("live"), adm_events[0].get("forced")),
-                         (2, {"lanes": 2}, "--force"), adm_events[0])
-
-        force_text = self.run_tool("history", "lane-force")
-        self.assertEqual(force_text.returncode, 0, force_text.stderr)
-        force_lines = [line for line in force_text.stdout.splitlines() if "admission" in line]
-        self.assertEqual(len(force_lines), 1, force_text.stdout)
-        self.assertIn("--force", force_lines[0], f"admission history line is missing --force: {force_lines[0]!r}")
-        self.assertIn("w1:p1", force_lines[0], f"admission history line is missing coordinator `by`: {force_lines[0]!r}")
+        # Only a start the cap would have refused is marked forced.
+        [plain] = [ev for ev in usage_rows(self.lanes, "lane-within") if ev.get("ev") == "start"]
+        self.assertNotIn("forced", plain)
+        [start] = [ev for ev in usage_rows(self.lanes, "lane-force") if ev.get("ev") == "start"]
+        self.assertEqual((start.get("forced"), start.get("caller")), (True, "w1:p1"), start)
 
     def test_sigkilled_in_flight_swept_and_corrupt_pid_does_not_crash(self) -> None:
         # A SIGKILLed in-flight start drops its lock, stops counting, and its stale flight file is swept on the
@@ -817,18 +807,14 @@ class RexAdmissionTests(LaneRexTestCase):
             f"'lane_budget': {budget}, 'slots': [], 'max': 2}}))\n"
         )
 
-    def history(self, lane: str) -> list[dict]:
-        done = self.lane("history", lane, "--json")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)
-
     def write_rex_forwarded(self, name: str, block_id: str) -> None:
         """The start record of a Rex lane another machine forwarded here (#220)."""
         self.lanes.mkdir(parents=True, exist_ok=True)
         record = {"pane_id": block_id, "tab_id": "window:80", "workspace_id": SESSION, "kind": "claude",
                   "cwd": str(self.cwd), "coordinator": "block:99-remote", "coordinator_machine": "other-box",
                   "backend": "rex", "allow": [], "started": time.time(), "generation": f"gen-{name}"}
-        (self.lanes / f"{name}.lane").write_text(json.dumps(record))
+        (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(record))
 
     def test_rex_cap_refuses_without_leaking_and_force_lifts_it(self) -> None:
         self.set_budget(5)
@@ -842,13 +828,13 @@ class RexAdmissionTests(LaneRexTestCase):
         self.assertIn("this machine is at its lane cap: 1 lane(s) reach the cap of 1", refused.stderr)
         self.assertIn("--force", refused.stderr)
         self.assertEqual(set(self.rex_state()["blocks"]), blocks_before)
-        self.assertFalse((self.lanes / "lane-2.lane").exists())
-        # --force lifts the cap: started, reported, recorded in the history.
+        self.assertFalse((self.lanes / "lane-2/.meta/lane.json").exists())
+        # --force lifts the cap: started, reported, recorded in the usage log.
         forced = self.lane("start", "lane-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd", "--force",
                            FAKE_AGENT_MODE="idle")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("at the cap, started with --force", forced.stdout)
-        self.assertIn("force", json.dumps(self.history("lane-2")).lower())
+        self.assertIn("force", json.dumps(usage_rows(self.lanes, "lane-2")).lower())
         # Under the cap, whatever the load: admitted.
         self.set_budget(3, load=9.5)
         admitted = self.lane("start", "lane-3", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
@@ -863,7 +849,8 @@ class RexAdmissionTests(LaneRexTestCase):
         self.start("rex-1")
         herdr = self.with_herdr(coordinator_alive=True, lanes=("herdr-1", "herdr-mir"))
         self.herdr_backend_lane_record("herdr-1", "w1:p2", coordinator=HERDR_COORDINATOR)
-        (self.lanes / "herdr-mir.lane").write_text(json.dumps({
+        (self.lanes / "herdr-mir/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "herdr-mir/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w1:p3", "tab_id": "w1:t3", "workspace_id": "w1", "kind": "claude",
             "cwd": str(self.cwd), "coordinator": "w9:p9", "coordinator_machine": "other-box",
             "allow": [], "started": time.time(), "generation": "gen-hmir",
@@ -877,7 +864,7 @@ class RexAdmissionTests(LaneRexTestCase):
                             FAKE_AGENT_MODE="idle", **herdr)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("4 lane(s) reach the cap of 4", refused.stderr)
-        self.assertFalse((self.lanes / "rex-2.lane").exists())
+        self.assertFalse((self.lanes / "rex-2/.meta/lane.json").exists())
 
         self.set_budget(5)
         admitted = self.lane("start", "rex-2", "--kind", "claude", "--cwd", str(self.cwd), "--share-cwd",
@@ -907,7 +894,7 @@ class RexAdmissionTests(LaneRexTestCase):
         self.assertEqual(len(refused), 2)
         for name in refused:
             self.assertEqual(results[name].returncode, 1, results[name].stderr)
-            self.assertFalse((self.lanes / f"{name}.lane").exists())
+            self.assertFalse((self.lanes / f"{name}/.meta/lane.json").exists())
         blocks = {b["label"] for b in self.rex_state()["blocks"].values() if b["label"] in names}
         self.assertEqual(blocks, set(admitted))
 
@@ -963,7 +950,8 @@ class AdmissionListingBoundTests(unittest.TestCase):
         record = {"kind": "claude", "cwd": "/tmp", "started": time.time(), **fields}
         if pane_id is not None:
             record["pane_id"] = pane_id
-        (self.lanes / f"{lane}.lane").write_text(json.dumps(record))
+        (self.lanes / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / f"{lane}/.meta/lane.json").write_text(json.dumps(record))
 
     def test_each_listing_gets_what_is_left_of_one_bound_and_a_slow_one_is_unknown_not_down(self) -> None:
         self.rex.listing_s = 30.0
@@ -1091,12 +1079,14 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
             ("lane-orphan", "w1:p11", "w1:p404"),  # dead coordinator: still a lane
             ("lane-dead", "w1:p505", "w1:p1"),     # dead lane: none
         ):
-            (self.lanes / f"{name}.lane").write_text(json.dumps({
+            (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps({
                 "pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1", "kind": "claude",
                 "cwd": str(self.tmp), "coordinator": coord, "allow": [], "started": now, "generation": f"g-{name}",
             }))
         for name, pane in (("mir-live", "w1:p20"), ("mir-dead", "w1:p21")):  # forwarded here by another machine
-            (self.lanes / f"{name}.lane").write_text(json.dumps({
+            (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps({
                 "pane_id": pane, "tab_id": "w1:t20", "workspace_id": "w1", "kind": "claude",
                 "cwd": str(self.tmp), "coordinator": "w1:p1", "coordinator_machine": "other",
                 "allow": [], "started": now, "generation": f"g-{name}",
@@ -1123,22 +1113,26 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
             },
         }))
         now = time.time()
-        (self.lanes / "rex-a.lane").write_text(json.dumps({
+        (self.lanes / "rex-a/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "rex-a/.meta/lane.json").write_text(json.dumps({
             "pane_id": "block:01-lane", "tab_id": "window:01", "workspace_id": SESSION, "kind": "claude",
             "cwd": str(self.tmp), "coordinator": CALLER, "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexa",
         }))
-        (self.lanes / "rex-dead.lane").write_text(json.dumps({
+        (self.lanes / "rex-dead/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "rex-dead/.meta/lane.json").write_text(json.dumps({
             "pane_id": "block:99-dead", "tab_id": "window:99", "workspace_id": SESSION, "kind": "claude",
             "cwd": str(self.tmp), "coordinator": CALLER, "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexd",
         }))
-        (self.lanes / "rex-mir.lane").write_text(json.dumps({  # forwarded here by another machine
+        (self.lanes / "rex-mir/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "rex-mir/.meta/lane.json").write_text(json.dumps({  # forwarded here by another machine
             "pane_id": "block:02-mir", "tab_id": "window:02", "workspace_id": SESSION, "kind": "claude",
             "cwd": str(self.tmp), "coordinator": "block:99-remote", "coordinator_machine": "other", "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexmir",
         }))
-        (self.lanes / "rex-mir-dead.lane").write_text(json.dumps({
+        (self.lanes / "rex-mir-dead/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "rex-mir-dead/.meta/lane.json").write_text(json.dumps({
             "pane_id": "block:98-dead", "tab_id": "window:98", "workspace_id": SESSION, "kind": "claude",
             "cwd": str(self.tmp), "coordinator": "block:99-remote", "coordinator_machine": "other", "backend": "rex",
             "allow": [], "started": now, "generation": "g-rexmd",
@@ -1162,7 +1156,8 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
             "agents": [],
             "log": str(self.herdr_log),
         }))
-        (self.lanes / "hlane.lane").write_text(json.dumps({
+        (self.lanes / "hlane/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "hlane/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude",
             "cwd": str(self.tmp), "coordinator": "w1:p1", "allow": [], "started": now, "generation": "g-hlane",
         }))
@@ -1183,7 +1178,8 @@ class LaneHeavyStatusBreakdownTests(unittest.TestCase):
             {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "label": "coord"},
             {"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "label": "lane-a"},
         ], "agents": [], "log": str(self.herdr_log)}))
-        (self.lanes / "lane-a.lane").write_text(json.dumps({
+        (self.lanes / "lane-a/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "lane-a/.meta/lane.json").write_text(json.dumps({
             "pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": str(self.tmp),
             "coordinator": "w1:p1", "allow": [], "started": time.time(), "generation": "g-lane-a"}))
         flights = self.lanes / ".admission"

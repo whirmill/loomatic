@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import ModuleType
@@ -19,7 +20,7 @@ import pytest
 
 from fake_provider import FakeProvider
 from loomatic_testkit.constants import constants
-from mux_lane import assignment, results, state
+from mux_lane import assignment, pruning, results
 from mux_lane.config import PUT_NAME
 from mux_lane.errors import LaneError
 
@@ -112,7 +113,7 @@ def test_a_lane_and_a_bare_pane_keep_their_records_in_dot_directories(state_home
     names, which `lane put` cannot write and the state directory's survey skips. A record is this user's only."""
     assignments = store()
     assert assignments.lane_meta("lane-a") == state_home / "lane-a" / ".meta"
-    with pytest.raises(LaneError, match="no lane name"):
+    with pytest.raises(assignments.LaneError, match="no lane name"):
         assignments.lane_meta("w1:p2")
     fake = FakeProvider()
     fake.pane_format = "block:{serial:02d}"
@@ -181,6 +182,81 @@ def test_a_late_submission_never_drops_a_newer_sends_cursors(state_home: Path) -
     assert assignments.read(directory)["send_id"] == second["send_id"]
 
 
+def test_a_late_submission_of_a_replaced_pane_instance_keeps_the_new_instances_cursors(state_home: Path) -> None:
+    """#234 B3 re-review: a bare pane's directory is its ID's, shared by the panes that hold the ID in turn. A rotating
+    send to the first instance whose submission returns after the ID went to a new pane (which sent and wrote a cursor
+    meanwhile) finds no record of its own there and drops nothing: the new instance's cursor stays."""
+    assignments = store()
+    fake = FakeProvider()
+    pane = fake.add_pane("editor")
+    first = assignments.instance_of(fake, pane)
+    assert first is not None
+    directory = assignments.pane_meta(first)
+    _, hanging = assignments.begin(directory, first, pane, rotating=True, result_path="/r1.md")
+    fake.reuse(pane, "editor")  # closed while its submission hangs; the ID goes to a new pane
+    second = assignments.instance_of(fake, pane)
+    assert second is not None and second != first and assignments.pane_meta(second) == directory
+    _, theirs = assignments.begin(directory, second, pane, rotating=True, result_path="/r2.md")
+    assert assignments.submitted(directory, second, theirs, "working", rotated=True) is not None
+    assignments.write_cursor(directory, "block:02", theirs["send_id"], checkpoint=3)
+    assert assignments.submitted(directory, first, hanging, "working", rotated=True) is None
+    assert assignments.read_cursor(directory, "block:02", theirs["send_id"]).get("checkpoint") == 3
+    assert assignments.read(directory)["send_id"] == theirs["send_id"]
+
+
+def test_an_announcement_is_claimed_once_for_its_own_send_and_never_for_a_delivered_result(state_home: Path) -> None:
+    """#234 B6 review: announce decides and writes in one step under the lock. It writes `announced` (never
+    `delivered`) only for the record of its own send (send_id and, given, send time) and pane instance, and only while
+    neither digest holds the result: a result already announced is told once, one a wait delivered is no news; another
+    result of the same send is announced in turn."""
+    assignments = store()
+    fake = FakeProvider()
+    pane = fake.add_pane("editor")
+    where = assignments.instance_of(fake, pane)
+    assert where is not None
+    directory = assignments.lane_meta("lane-a")
+    _, snapshot = assignments.begin(directory, where, "lane-a", rotating=True, result_path="/r1.md", sent=100.0)
+    send = snapshot["send_id"]
+    assert assignments.announce(directory, where, "another-send", "d1") is None  # a later send's record
+    assert assignments.announce(directory, where, send, "d1", sent=99.0) is None  # an addendum since
+    fake.reuse(pane, "editor")
+    other = assignments.instance_of(fake, pane)
+    assert other is not None and other.instance != where.instance
+    assert assignments.announce(directory, other, send, "d1") is None  # another pane instance's
+    assert (assignments.read(directory) or {}).get("announced") is None  # none of them wrote
+    written = assignments.announce(directory, where, send, "d1", sent=100.0)
+    assert written is not None and (written["announced"], written["delivered"]) == ("d1", None)
+    assert assignments.announce(directory, where, send, "d1", sent=100.0) is None  # told once
+    assert assignments.deliver(directory, where, send, {"delivered": "d2"}) is not None
+    assert assignments.announce(directory, where, send, "d2") is None  # a wait delivered it
+    assert (assignments.read(directory) or {}).get("announced") == "d1"
+    again = assignments.announce(directory, where, send, "d3")  # another result of the same send
+    assert again is not None and (again["announced"], again["delivered"]) == ("d3", "d2")
+
+
+def test_concurrent_announcements_of_one_result_claim_it_once(state_home: Path) -> None:
+    """#234 B6 review: overlapping lane guard runs (an idle then a done event, each past its settle) announce the same
+    result at once: exactly one claims it, so the user is told once."""
+    assignments = store()
+    fake = FakeProvider()
+    where = assignments.instance_of(fake, fake.add_pane("editor"))
+    assert where is not None
+    directory = assignments.lane_meta("lane-a")
+    _, snapshot = assignments.begin(directory, where, "lane-a", rotating=True, result_path="/r1.md")
+    start, claims = threading.Barrier(8), []
+
+    def run() -> None:
+        start.wait()
+        claims.append(assignments.announce(directory, where, snapshot["send_id"], "d1", sent=snapshot["sent"]))
+
+    threads = [threading.Thread(target=run) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(claims) == 8 and len([claim for claim in claims if claim is not None]) == 1
+
+
 def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:
     assignments = store()
     assert assignments.caller({"REX_BLOCK": "block:01a"}, "coord") == "block:01a"
@@ -190,14 +266,14 @@ def test_the_caller_is_the_terminal_else_its_as_name_else_default() -> None:
     assert assignments.caller({}, "coord") == "coord"
     assert assignments.caller({}) == "default"
     for bad in ("../x", "a b", "-x", ""):  # an empty --as is refused, never taken for no --as
-        with pytest.raises(LaneError, match="must match"):
+        with pytest.raises(assignments.LaneError, match="must match"):
             assignments.caller({}, bad)
     for bad in ("../x", "a b", "-x", "w1/../../p"):  # a terminal's variable is held to the same rule
         for env in ({"REX_BLOCK": bad}, {"HERDR_PANE_ID": bad}, {"HERDR_PANE_ID": bad, "HERDR_ENV": "1"},
                     {"REX_BLOCK": "block:01a", "HERDR_PANE_ID": bad, "HERDR_ENV": "1"}):
-            with pytest.raises(LaneError, match="must match"):
+            with pytest.raises(assignments.LaneError, match="must match"):
                 assignments.caller(env, "coord")
-        with pytest.raises(LaneError, match="must match"):
+        with pytest.raises(assignments.LaneError, match="must match"):
             assignments.cursor_path(Path("/state/lane-a/.meta"), bad)
 
 
@@ -249,7 +325,6 @@ def lines(path: Path) -> list[dict]:
 
 def test_the_usage_log_appends_one_line_per_event_under_concurrency(state_home: Path) -> None:
     """Eight writers at once, 150 rows each: every row is one whole line of the log, none lost or interleaved."""
-    usage_log = usage()
     writers(state_home, 8, 150)
     log = state_home / "events.jsonl"
     found = lines(log)
@@ -258,7 +333,6 @@ def test_the_usage_log_appends_one_line_per_event_under_concurrency(state_home: 
     assert {(row["ev"], row["machine"], row["v"], row["armed"]) for row in found} == {("deliver", "box1", 1, True)}
     assert all(row["ts"].endswith("Z") for row in found)
     assert log.stat().st_mode & 0o777 == 0o600
-    assert usage_log.rows(log) == found
 
 
 def test_the_usage_log_rotates_once_at_its_bound(state_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,21 +370,23 @@ def test_a_usage_row_names_its_fields_and_never_a_body(state_home: Path) -> None
 
 def test_an_unwritable_usage_log_is_no_error(state_home: Path) -> None:
     """A usage log that cannot be written (here a directory in its place: refused even to root) never fails the
-    command: record returns False, raises nothing, and rows reads what there is."""
+    command: record returns False and raises nothing."""
     usage_log = usage()
     (state_home / "events.jsonl").mkdir(parents=True)
     assert usage_log.record("send", send_id="s1", caller="default") is False
-    assert usage_log.rows() == []
 
 
-def test_the_state_prune_keeps_the_usage_log(state_home: Path) -> None:
-    """state.prune_state removes a released lane's old flat files, never the usage log, its rotation or the lock its
+def test_the_prune_keeps_the_usage_log(state_home: Path) -> None:
+    """The prune (lane prune, and close's) removes an old archive, never the usage log, its rotation or the lock its
     rotation takes (an empty file: its mtime never moves)."""
     state_home.mkdir(parents=True)
     old = time.time() - 400 * 86_400
-    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock", "gone.sent"):
+    (state_home / ".archive/gone-g1").mkdir(parents=True)
+    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock"):
         (state_home / name).write_text("{}\n")
+    for name in ("events.jsonl", "events.jsonl.1", ".events.jsonl.lock", ".archive/gone-g1"):
         os.utime(state_home / name, (old, old))
-    state.prune_state(days=1)
-    assert sorted(path.name for path in state_home.iterdir()) == [".events.jsonl.lock", "events.jsonl",
+    done = pruning.prune(1)
+    assert [entry.name for entry in done.removed] == ["gone-g1"]
+    assert sorted(path.name for path in state_home.iterdir()) == [".archive", ".events.jsonl.lock", "events.jsonl",
                                                                    "events.jsonl.1"]

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ import mux_shared
 from mux_shared import read_json, replace_file, write_json
 
 from . import ctx
-from .config import LANE_NAME, LOCK_TIMEOUT_S, PRUNE_DAYS, PUT_MAX, PUT_NAME
+from .config import LANE_NAME, LOCK_TIMEOUT_S, PUT_MAX, PUT_NAME
 from .errors import LaneError, StateLockBusy
 
 
@@ -40,21 +41,25 @@ def state_dir() -> Path:
     return mux_shared.lane_state_dir()
 
 
-# The delivery records and wait markers a forwarded command keeps in its scratch directory (ctx.OVERLAY): the
-# caller's cursors, never this machine's own (forwarded.py).
-OVERLAY_SUFFIXES = frozenset({".sent", ".events", ".seen", ".pid", ".replaced", ".watch", ".watch.replaced"})
+# The wait markers a forwarded command keeps in its scratch directory (ctx.OVERLAY), never this machine's own
+# (forwarded.py).
+OVERLAY_SUFFIXES = frozenset({".pid", ".replaced", ".watch", ".watch.replaced"})
 
 
 def state_path(lane: str, suffix: str) -> Path:
-    name = re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix
+    """The lane's file of this kind here: in its lane directory's metadata directory for a lane name and a kind the
+    lane directory holds (mux_shared.LANE_FILES: its record, pointer, session, log, checkpoints and pid markers), else
+    flat beside the lane directories; a forwarded command's wait markers in its scratch
+    directory (OVERLAY_SUFFIXES)."""
     if ctx.OVERLAY is not None and suffix in OVERLAY_SUFFIXES:
-        return ctx.OVERLAY / name
-    return state_dir() / name
+        return ctx.OVERLAY / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)
+    return mux_shared.lane_file(lane, suffix)
 
 
 def lane_dir(lane: str) -> Path:
-    """The lane's own directory in this machine's state directory: files `put` copies, --new-result files."""
-    return state_path(lane, "")
+    """The lane's own directory in this machine's state directory: files `put` copies, --new-result files, and its
+    metadata directory (mux_shared.LANE_META)."""
+    return state_dir() / re.sub(r"[^A-Za-z0-9_.-]", "_", lane)
 
 
 _LOCK = threading.local()  # this thread's depth in records_locked
@@ -64,8 +69,7 @@ _LOCK = threading.local()  # this thread's depth in records_locked
 def records_locked(timeout: float | None = None, *, create: bool = True) -> Iterator[None]:
     """Hold this machine's lock on the lane state directory (flock, released when the process exits).
 
-    Use it for record updates, reservation/publication, removal and name-keyed release effects, and for
-    numbering ledger events. Never hold it over a Herdr or SSH call. Re-entrant within a thread: a second
+    Use it for record updates, reservation/publication, removal and name-keyed release effects. Never hold it over a Herdr or SSH call. Re-entrant within a thread: a second
     flock on a new descriptor of the directory from the same process would block on the first (macOS and Linux).
 
     When `timeout` is given (seconds), polls non-blockingly until the lock is acquired or raises StateLockBusy
@@ -227,8 +231,8 @@ def _trace_lock(path: str, waited: float, held: float, frame: types.FrameType | 
 def lane_claim(lane: str) -> Iterator[bool]:
     """Nonblocking per-name start/close ownership; the kernel drops it even on SIGKILL.
 
-    Keep lock inodes stable across generations, outside the flat prune. The record directory lock is
-    only needed for each identity check and state change, not for the lifetime of this claim.
+    Keep lock inodes stable across generations, outside the lane's directory (close archives it). The record
+    directory lock is only needed for each identity check and state change, not for the lifetime of this claim.
     """
     directory = state_dir() / ".claims"
     directory.mkdir(parents=True, exist_ok=True)
@@ -329,50 +333,76 @@ def notify(title: str, body: str) -> None:
 
 
 def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
-    """Every start record here (or every record of another suffix: the pointers, ".forward"): (lane, record)."""
-    rows = []
-    for path in sorted(state_dir().glob(f"*{suffix}")):
-        if (data := read_json(path)) is not None:
-            rows.append((path.name.removesuffix(suffix), data))
-    return rows
+    """Every start record here (or every record of another kind: the pointers, ".forward"), each in its lane's
+    directory: (lane, record). A flat record of the previous layout is never read (flat_records names it)."""
+    return [(lane, data) for lane, path in mux_shared.lane_records(suffix) if (data := read_json(path)) is not None]
+
+
+def flat_records() -> list[str]:
+    """The flat start records and pointers of the previous layout still here (<lane>.lane, <lane>.forward): named by
+    `status` and refused by `start`, never read."""
+    return mux_shared.flat_records()
+
+
+def flat_record_note(lane: str | None = None) -> str:
+    """What to do about the flat records of the previous layout here (of `lane` only, when given); "" for none."""
+    found = [name for name in flat_records() if lane is None or name.rsplit(".", 1)[0] == lane]
+    if not found:
+        return ""
+    return (f"{', '.join(found)} in {state_dir()}: a lane record of the previous layout (before one directory per lane), "
+            "never read by this version: close that lane with the previous version, or remove the file")
 
 
 USAGE_LOG = "events.jsonl"  # this machine's usage log (usage.py), and its rotation (events.jsonl.1)
-USAGE_FILES = frozenset({USAGE_LOG, f"{USAGE_LOG}.1", f".{USAGE_LOG}.lock"})  # the log, its rotation, its lock
 
 
-def prune_state(days: float = PRUNE_DAYS) -> int:
-    """Remove state files of released lanes (no start record, no pointer to another machine) not touched for `days`.
+def identity(path: Path) -> tuple[int, int] | None:
+    """A real directory's identity (device, inode), kept across a rename; None when none is there (a link to one is
+    never followed)."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return None
+    return (found.st_dev, found.st_ino) if stat.S_ISDIR(found.st_mode) else None
 
-    Flat files only, never a lane directory (`lane prune` removes those), never the release
-    evidence (<lane>.released) of a lane directory still there: prune needs it, and never the usage log, its rotation
-    or its rotation lock (USAGE_FILES)."""
-    directory = state_dir()
-    cutoff = time.time() - days * 86_400
-    removed = 0
-    with contextlib.suppress(OSError):
-        for path in directory.iterdir():
-            base = path.name.lstrip(".").split(".", 1)[0]
-            if path.suffix in (".lane", ".forward") or not path.is_file() or path.name in USAGE_FILES:
-                continue
-            if path.name.endswith(".released") and os.path.lexists(directory / path.name.removesuffix(".released")):
-                continue
-            if not path.name.startswith(".") and ((directory / f"{base}.lane").exists()
-                                                  or (directory / f"{base}.forward").exists()):
-                continue
-            with contextlib.suppress(OSError):
-                if path.stat().st_mtime < cutoff:
-                    path.unlink()
-                    removed += 1
-    return removed
+
+def arm_live(lane: str) -> None:
+    """Record the lane's directory as this call's wait or watch finds it once armed (ctx.LIVE): its later logs go
+    only into that directory while it is still the lane's (log)."""
+    ctx.LIVE[lane_dir(lane)] = identity(lane_dir(lane))
+
+
+def append_live(directory: Path, armed: tuple[int, int] | None, relative: Path, line: str) -> None:
+    """Append `line` to `relative` in `directory` only while it is the one the call armed in (same identity), never
+    creating a directory: opened once and written through that handle, so a close that moves it meanwhile can never
+    have a fresh one of its name written into. Nothing when it is gone, replaced or was missing at arm."""
+    if armed is None:
+        return
+    handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        found = os.fstat(handle)
+        if (found.st_dev, found.st_ino) != armed:
+            return
+        out = os.open(relative, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666, dir_fd=handle)
+        with os.fdopen(out, "a") as stream:
+            stream.write(line)
+    finally:
+        os.close(handle)
 
 
 def log(path: Path, message: str) -> None:
-    """Append to a lane log; a log that cannot be written never stops a wait."""
+    """Append to a lane log; a log that cannot be written never stops a wait. A log in a lane directory this call's
+    wait or watch armed in (ctx.LIVE) is written only while that directory is still the lane's: a lane closed meanwhile
+    by another process never has its directory recreated (#234 D2)."""
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n"
     with contextlib.suppress(OSError):
+        for directory, armed in ctx.LIVE.items():
+            if path.is_relative_to(directory):
+                append_live(directory, armed, path.relative_to(directory), line)
+                return
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
-            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+            handle.write(line)
 
 
 def digest(path: Path) -> str | None:
@@ -380,32 +410,6 @@ def digest(path: Path) -> str | None:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
-
-
-def sent_marker(lane: str) -> dict:
-    """The last `send`: its time and, when it named a result file, that file's content digest then."""
-    try:
-        raw = state_path(lane, ".sent").read_text()
-    except OSError:
-        return {"time": 0.0}
-    try:
-        marker = json.loads(raw)
-    except ValueError:
-        marker = None
-    if isinstance(marker, dict):
-        return marker
-    with contextlib.suppress(ValueError):  # a bare timestamp, written before digests
-        return {"time": float(raw)}
-    return {"time": 0.0}
-
-
-def mark_seen(lane: str, path: Path) -> None:
-    """Record that a wait delivered this result (its digest, in <lane>.seen on the result file's
-    machine): laneguard there never announces it as unread, even when the wait is gone by the
-    time its hook looks."""
-    if (found := digest(path)) is not None:
-        with contextlib.suppress(OSError):
-            replace_file(state_path(lane, ".seen"), found)
 
 
 def lane_record(lane: str) -> dict:
@@ -425,28 +429,9 @@ def use_record(record: dict) -> None:
     ctx.BACKEND = (record.get("backend") or "herdr") if record else None  # its multiplexer (backend.py)
 
 
-def rearm_command(lane: str, until_file: Path | None) -> str:
-    return f"{ctx.TOOL} wait {lane}" + (f" --until-file {until_file}" if until_file else "")
-
-
-def save_checkpoints(lane: str, spec: dict | None) -> None:
-    """Keep the checkpoint baseline in the send marker, so a re-armed wait counts only later ones.
-
-    Best-effort pre-outcome save (try_locked): never blocks a wait or watch when the state lock is busy; a
-    `send` meanwhile keeps its new marker."""
-    with contextlib.suppress(OSError):
-        current = sent_marker(lane)
-        if (current.get("checkpoints") == spec) if spec else ("checkpoints" not in current):
-            return
-        with try_locked() as locked:
-            if not locked:
-                return
-            marker = sent_marker(lane)
-            if spec:
-                marker["checkpoints"] = spec
-            else:
-                marker.pop("checkpoints", None)
-            write_json(state_path(lane, ".sent"), marker)
+def rearm_command(lane: str) -> str:
+    """The command that re-arms a wait on the lane: it waits on the lane's current assignment (its result file)."""
+    return f"{ctx.TOOL} wait {lane}"
 
 
 def last_line(path: Path) -> str:
@@ -472,27 +457,3 @@ def put_local(lane: str, name: str, data: bytes) -> tuple[Path, bool]:
     replace_file(target, data)
     return target, replaced
 
-
-def recorded_result_file(lane: str) -> Path | None:
-    """The result file the lane's last --until-file named, from its start record."""
-    with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-        named = json.loads(state_path(lane, ".lane").read_text()).get("result_file")
-        return Path(named) if named else None
-    return None
-
-
-def known_result_file(lane: str, marker: dict) -> Path | None:
-    """The lane's result file as recorded here: its start record's, else the one its delivery or its send named
-    (a bare agent, such as Pi's lane_wait without `start`, has no start record)."""
-    if recorded := recorded_result_file(lane):
-        return recorded
-    delivered = marker.get("delivered") if isinstance(marker.get("delivered"), dict) else {}
-    named = next((value for value in (delivered.get("file"), marker.get("file")) if isinstance(value, str) and value),
-                 None)
-    return Path(named) if named else None
-
-
-def remember_result_file(lane: str, path: Path) -> None:
-    """Note the lane's result file in its start record, for `status` (best-effort: never blocks on busy lock)."""
-    with contextlib.suppress(OSError):
-        update_record(state_path(lane, ".lane"), lambda data: data.update(result_file=str(path)), best_effort=True)

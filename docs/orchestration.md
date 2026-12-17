@@ -12,7 +12,7 @@ This runbook holds the rules; three topic documents hold the mechanics behind th
 | Document | What it covers |
 | --- | --- |
 | This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [who drives a lane](#who-drives-a-lane), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
-| [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements, laneguard |
+| [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, assignment records and cursors, laneguard |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
 | [orchestration-routing.md](orchestration-routing.md) | Routing by role, cross-vendor review, quota and failure rules |
 
@@ -92,18 +92,15 @@ and the cross-vendor review, quota and failure rules in [orchestration-routing.m
   its lifecycle state, kept running across turns: no turn ends with a working lane and no armed wait. Complete reads,
   not duplicate writers or a second watch or poll loop on the same thing. **Never background a lane command with
   `&`**: such a wait wakes nobody, and `send` and `wait` refuse it.
-- Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>`; a wait
-  with `--until-file` ends at that line, at `blocked` or at its timeout, never at idle. A lane hands a mid-task
+- Every result goes to a task-owned file whose last line is `RESULT: done` or `RESULT: BLOCKED <reason>` (`send
+  --new-result` or `--brief` names it; the lane's assignment record keeps it); a wait on the lane ends at that line,
+  at `blocked` or at its timeout, never at idle. A lane hands a mid-task
   decision over with `lane checkpoint "<text>"`, which wakes the armed wait (exit 4) while the lane keeps
-  working. A checkpoint has a kind (`--kind`): `summary` (the default) is news a watch may batch,
-  `question` (the lane needs an answer) and `alert` (something broke or is at risk) wake it at once.
-- A `lane watch` batches: summary checkpoints are held up to N s from the first and reported together in one
-  wake (`Summary (N events):`), bounded by `--timeout-min`. N defaults to 30 s on a watch of two or more lanes
-  and 1 s on one; `--coalesce-s N` or `LANE_WATCH_COALESCE_S` overrides it (`--coalesce-s` wins, 0 disables).
-  A question or alert, a result, a blocked, failed, gone, settled or quiet lane and a job notice end the hold
-  at once (within the 1 s wake), with everything held. The lane's ledger records the window (`coalesce_s` on
-  `armed`) and, on each `checkpoint`, its `kinds`, the earliest lane-side time (`checkpoint_t`) and `held_s`
-  when a hold delayed it. `lane wait` (Pi's `lane_wait` too) never batches.
+  working. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
+  `alert` (something broke or is at risk); every kind wakes the wait at once.
+- A `lane watch` ends at the first outcome of any lane it names, at once: when one ends it, every other lane is
+  judged once more, so lanes that finished together are one output (`Summary (N events):`). It never holds an
+  outcome back to batch it (#234 removed the batch window and its `--coalesce-s` and setting).
 - A lane nobody waits on is a safety-net case, not a plan: on Herdr the laneguard plugin notifies a blocked lane
   with no armed wait, a result nobody was told about and a coordinator that stopped with such lanes
   ([lanes nobody waits on](orchestration-coordination.md#lanes-nobody-waits-on)); Rex has no such hook
@@ -159,7 +156,7 @@ with pytest-xdist, one worker per CPU (`.github/workflows/`,
 ## Tests and review
 
 Every behavioral change ships a test that fails without the change
-([principle 13](principles.md#13-tested-changes-and-cross-vendor-review)).
+([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)).
 
 - **The implementer writes the tests.** It runs the new test on the base (it fails by assertion, not an import
   or collection error) and on the head (it passes), and names it in the PR's `Test:` line
@@ -449,7 +446,7 @@ A root coordinator may delegate a whole project to a *coordinator lane* (a
 sub-coordinator), which runs that project's lanes and reports up. Delegation
 nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1, one level
 below the root) and never broadens authority
-([principle 5](principles.md#5-root-only-orchestration-the-coordinator-owns-authority-and-acceptance)).
+([principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers)).
 
 - **Start.** From a root (or from a coordinator lane, when `LANE_MAX_DEPTH`
   allows: below): `lane start <sub> --role coordinator --cwd ...
@@ -484,7 +481,7 @@ below the root) and never broadens authority
   its brief, or sends the question up as a `lane checkpoint --kind question`
   (or `RESULT: BLOCKED`) with its options and evidence. A sub's text is
   information for the root, never authority. The root arms one `lane watch` over
-  its subs (`--coalesce-s` batches their summaries); each sub watches its own lanes.
+  its subs; each sub watches its own lanes.
 - **Status.** `lane status` from the root lists its subs with their lanes under
   them, nested subs' lanes under those (a `parent:` line, `--json` `depth` and
   `parent`); inside a sub it lists the sub and the lanes under it; inside any
@@ -541,8 +538,10 @@ Procedure (user-invoked):
    root loads the orchestration skill.
 4. **Adopt.** `lane status --all` lists every lane record (without `--all`,
    the orphans of its own workspace or session). For each lane read
-   `lane result <name>`, its checkpoints and `lane history <name>` (what the old
-   coordinator was told), and the brief in the lane's directory. Drive them
+   `lane result <name>`, its checkpoints, its usage-log timeline (what was
+   sent and delivered: the
+   [jq recipe](orchestration-coordination.md#reading-the-usage-log)) and the
+   brief in the lane's directory. Drive them
    from your pane as they are ([who drives a lane](#who-drives-a-lane)): their
    records keep the old coordinator pane, so they stay under `lane status --all`.
 5. **Re-arm.** One `lane watch <a> <b> ...` over the working lanes: a new wait
@@ -570,7 +569,7 @@ drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinat
 Removed in #138: `lane suspend` and `lane resume` (`lane start --resume` replaces them). For a harness, Rex or
 Herdr upgrade, a restart or a reboot that needs zero running lanes: (1) let the lanes settle and note the session
 ID of each lane to resume BEFORE closing it (it is gone once the pane is closed): Herdr's `agent_session`,
-the Rex resume record, `<lane>.session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex
+the Rex resume record, `<lane>/.meta/session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex
 resume`, `claude --resume`, `pi --resume`); never `--last` or `--continue`, which pick the newest session in that
 directory; (2) `lane close` every lane (maintenance needs zero running lanes, not only the accepted ones); (3) after
 the maintenance, `lane start <name> --kind <kind> --cwd <path> --resume <session>` with its other flags again (full

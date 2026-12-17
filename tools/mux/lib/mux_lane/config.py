@@ -53,20 +53,23 @@ SETTLED = tuple(arg for state in SETTLED_UNTIL for arg in ("--until", state))  #
 SUBMIT_MS = 60_000
 START_READY_S = 15
 # The forwarding interface (D16, forwarding.py and forwarded.py): one integer every forwarded command carries; a
-# target with another number refuses before doing anything and names the machine to sync.
-FORWARD_INTERFACE = 1
+# target with another number refuses before doing anything and names the machine to sync. 2 (stage 13 B7): the lane's
+# assignment record on its machine, the caller's cursor on the caller's (an interface-1 machine would judge a forwarded
+# wait by the caller's send marker alone and never return the cursor: both sides refuse it).
+FORWARD_INTERFACE = 2
 # Every herdr or rex call is bounded: its own --timeout plus this, or this alone (a wedged server). LANE_CALL_S,
 # else MUX_CALL_S (mux_shared.CALL_S_NAMES).
 CALL_S = float(call_s_env() or 60)
-# Bounded waits for the state directory flock: `send` errors cleanly past this, post-outcome flush hands off
-# to a detached flusher past this, and the detached flusher caps its own wait at FLUSHER_TIMEOUT_S.
+# Bounded waits for the state directory flock: `send` errors cleanly past this, and a delivered outcome's record and
+# cursor are left unwritten past it (the next wait gives it again).
 LOCK_TIMEOUT_S = constant("mux_lane.config.LOCK_TIMEOUT_S", 10.0)
-FLUSH_LOCK_TIMEOUT_S = float(lane_env("FLUSH_TIMEOUT_S") or LOCK_TIMEOUT_S)
-FLUSHER_TIMEOUT_S = lane_env_float("FLUSHER_TIMEOUT_S", 120)
-STOPPED_FLUSH_TIMEOUT_S = 2.0
-FLUSH_SWEEP_AGE_S = 86_400.0  # autoprune sweeps/replays .claims/flush-*.json older than 1 day
-CODEX_QUEUE_TIMEOUT_S = lane_env_float("CODEX_QUEUE_TIMEOUT_S", 30)
-PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
+# The bound on `codex queue` (processes.wake): past it the Codex wake falls back to a notification.
+CODEX_QUEUE_TIMEOUT_S = constant("mux_lane.config.CODEX_QUEUE_TIMEOUT_S", 30.0)
+# Archives of closed lanes older than this go (pruning.py): `lane prune`, and close, which removes at most PRUNE_AT_CLOSE
+# of them and starts none past PRUNE_BOUND_S.
+PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)
+PRUNE_AT_CLOSE = 20
+PRUNE_BOUND_S = 2.0
 REMOTE_BACKSTOP_S = 10  # a follow with an `alive` check asks it this often
 RESULT_TEXT_MAX = 1_000_000
 FRESH_MAIN_S = constant("mux_lane.config.FRESH_MAIN_S", 60.0)  # bound for git-ff-default
@@ -123,16 +126,13 @@ LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # A checkpoint ends a wait without settling it: this exit code (foreground) and a CHECKPOINT outcome.
 CHECKPOINT_EXIT = 4
 CHECKPOINT_PATTERN = "^CHECKPOINT"
-# A checkpoint's kind (`checkpoint --kind`, the `kind` of its <lane>.checkpoints line), the default first: a summary
-# is news a watch may batch (`watch --coalesce-s`); the others wake it at once. A line without a kind (recorded
-# before kinds) or with one this copy does not know, are summaries.
+# A checkpoint's kind (`checkpoint --kind`, the `kind` of its .meta/checkpoints line), the default first. Every
+# checkpoint wakes a wait or watch at once, whatever its kind. A line without a kind (recorded before kinds) or with one
+# this copy does not know, are summaries.
 CHECKPOINT_KINDS = ("summary", "question", "alert")
 # With checkpoints on, the file backstop is at most this: a checkpoint changes no lane state.
 CHECKPOINT_BACKSTOP_S = constant("mux_lane.config.CHECKPOINT_BACKSTOP_S", 15.0)
 REPLACED_EXIT = 5  # a wait replaced by a newer send or wait on its lane: not an event
-# watch or wait not armed: a lane named holds a delivered result not acknowledged, or every lane named settled
-# with its result acknowledged. Not a lane result; argparse errors share it and are no outcome either.
-NOT_ARMED_EXIT = 2
 RESULT_LINES = 200  # `result` prints at most this many last lines by default
 WATCH_POLL_S = constant("mux_lane.config.WATCH_POLL_S", 5.0)  # `watch`: lanes on this machine
 # `watch`: how often it checks its lanes' records and send markers with no event (a stat each: they are read

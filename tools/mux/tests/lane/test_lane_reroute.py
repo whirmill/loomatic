@@ -23,12 +23,13 @@ import time
 import types
 import unittest
 import unittest.mock
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from test_lane_coordination import FAKE_WT  # noqa: E402
-from test_lane_core import TOOL, LifecycleTestCase, lane_module, no_auto_prune  # noqa: E402
+from test_lane_core import TOOL, LifecycleTestCase, assignment, lane_module, no_auto_prune  # noqa: E402
 from test_lane_fallback import ALLOWANCE, REVIEW  # noqa: E402
 from test_lane_rex import LaneRexTestCase  # noqa: E402
 
@@ -57,7 +58,7 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
         return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}/.meta/lane.json").read_text())
 
     def markers(self) -> list[dict]:
         return json.loads(self.run_tool("quota", "--json", **self.table).stdout)
@@ -102,7 +103,7 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
                 self.assertIn(f"{name}: {AGY_KEY} came up on a quota or credit error before any prompt: rolled back "
                               "(no pane, no record)", result.stderr)
                 self.assertNotIn("--kind codex", " ".join(self.calls_of("agent start")))
-                self.assertFalse((self.base / f"xdg/lane/{name}.lane").exists())
+                self.assertFalse((self.base / f"xdg/lane/{name}/.meta/lane.json").exists())
                 self.assertEqual([pane["pane_id"] for pane in self.panes()], ["w1:p1"])  # no leaked pane
                 self.assertEqual([marker["key"] for marker in self.markers()], [AGY_KEY])
 
@@ -136,7 +137,7 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
         self.assertIn("role review: every route of its chain is skipped: agy / gemini-4-neon-high (startup quota "
                       f"error: {AGY_KEY} reports", result.stderr)
         self.assertIn("; codex / gpt-6.1-sol (quota marker codex/gpt-6.1-sol until", result.stderr)
-        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
         self.assertEqual([pane["pane_id"] for pane in self.panes()], ["w1:p1"])
 
     def test_any_other_error_on_the_first_screen_leaves_the_lane_running(self) -> None:
@@ -161,7 +162,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         return self.run_tool(*args, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}/.meta/lane.json").read_text())
 
     def briefed(self, name: str, *ownership: str, **env: str) -> dict:
         started = self.lane_cmd("start", name, "--role", "review", "--cwd", str(self.cwd), "--share-cwd", **env)
@@ -201,13 +202,33 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn("The previous lane rev-r stopped on its route's quota or credit limit (agy/gemini-4-neon-high: "
                       "⚠ Individual quota reached.", prompt)
         self.assertIn("run `git status` first", prompt)
-        self.assertIn(f"next: arm a wait on it: lane wait rev-r --until-file {before['brief_result']}", done.stdout)
+        self.assertIn("next: arm a wait on it: lane wait rev-r (Claude Code", done.stdout)
+        # Its kickoff is the brief's (`send --brief`, #234 B9): the assignment record names the brief's result file.
+        self.assertEqual(assignment(self.base / "xdg/lane", "rev-r")["result_path"], before["brief_result"])
         # Now on its chain's last entry: a second reroute is refused before anything is closed.
         again = self.lane_cmd("reroute", "rev-r", "--reason", "again")
         self.assertEqual(again.returncode, 1, again.stdout + again.stderr)
         self.assertIn("has no route after route 2/2", again.stderr)
         self.assertEqual(self.lane_record("rev-r")["generation"], record["generation"])
         self.assertEqual(len(self.calls_of("pane close")), 1)
+        # A new brief is a new task: its kickoff carries no restart note.
+        task = self.base / "task.md"
+        self.assertEqual(self.lane_cmd("brief", "rev-r", "--task", str(task), "--read-only").returncode, 0)
+        self.assertEqual(self.lane_cmd("send", "rev-r", "--brief", "--no-wait").returncode, 0)
+        self.assertNotIn("The previous lane rev-r stopped", self.calls_of("agent prompt rev-r")[-1])
+
+    def test_reroute_refuses_before_the_close_when_the_briefs_result_file_is_there(self) -> None:
+        """#234 B9: the restart's kickoff waits on the brief's result file, which a wait judges by its content alone:
+        one the stopped lane wrote already is refused before anything is closed, naming it."""
+        before = self.briefed("rev-e", "--read-only")
+        self.fail_on_quota("rev-e")
+        Path(before["brief_result"]).write_text("partial\nRESULT: BLOCKED quota\n")
+        done = self.lane_cmd("reroute", "rev-e")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"its brief's result file {before['brief_result']} is there already", done.stderr)
+        self.assertIn("nothing was done", done.stderr)
+        self.assertEqual(self.calls_of("pane close"), [])
+        self.assertEqual(self.lane_record("rev-e")["generation"], before["generation"])
 
     def test_a_restart_stopped_on_a_startup_dialog_keeps_its_brief_and_says_what_to_send(self) -> None:
         before = self.briefed("rev-d", "--writes", "src", "--branch", "feat/x")
@@ -217,8 +238,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn("rev-d was closed and restarted on its role's next route, but stopped before any prompt: ",
                       done.stderr)
         self.assertNotIn("its restart failed", done.stderr)
-        self.assertIn("then resend its brief with the restart note: lane send rev-d ", done.stderr)
-        self.assertIn(f"--until-file {before['brief_result']}", done.stderr)
+        self.assertIn("then resend its brief with the restart note: lane send rev-d --brief", done.stderr)
         record = self.lane_record("rev-d")  # it runs, on the new route, with its brief
         self.assertEqual((record["kind"], record["route"]["index"]), ("codex", 2))
         self.assertEqual((record["brief"], record["brief_result"], record["brief_writer"]),
@@ -269,7 +289,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn("rev-x: no lane of that name is recorded here", missing.stderr)
         self.assertEqual(self.calls_of("pane close"), [])
         for name in ("rev-n", "rev-w", "rev-k"):
-            self.assertTrue((self.base / f"xdg/lane/{name}.lane").exists(), name)
+            self.assertTrue((self.base / f"xdg/lane/{name}/.meta/lane.json").exists(), name)
         # --reason stands in for the recorded failure.
         forced = self.lane_cmd("reroute", "rev-n", "--reason", "its provider said so on its screen")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
@@ -368,7 +388,7 @@ class StartupQuotaRexTests(LaneRexTestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(f"rev-y: {AGY_KEY} came up on a quota or credit error before any prompt: rolled back (no pane, "
                       "no record)", done.stderr)
-        self.assertFalse((self.lanes / "rev-y.lane").exists())
+        self.assertFalse((self.lanes / "rev-y/.meta/lane.json").exists())
         self.assertNotIn("FALLBACK", done.stdout)  # nothing runs on route 2: no line names it taken
         self.assertEqual(self.lane_blocks(), [])
         [marker] = self.markers()
@@ -401,7 +421,8 @@ class StartupQuotaRexTests(LaneRexTestCase):
         brief = self.lane("brief", "rev-p", "--task", str(task), "--read-only")
         self.assertEqual(brief.returncode, 0, brief.stdout + brief.stderr)
         result = self.record("rev-p")["brief_result"]
-        failed = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--until-file", result, "--timeout-min", "1")
+        self.name_result("rev-p", Path(result))
+        failed = self.lane("send", "rev-p", f"error:{ALLOWANCE}", "--timeout-min", "1")
         self.assertIn("Recovery, never automatic: lane reroute rev-p (", failed.stdout, failed.stderr)
         done = self.lane("reroute", "rev-p", FAKE_AGENT_MODE="idle")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence("rev-p"))
