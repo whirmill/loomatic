@@ -178,7 +178,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             rpath = self.tmp / f"{name}.md"
             rec = self.record(name)
             rec["result_file"] = str(rpath)
-            (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
+            (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(rec))
             (self.lanes / f"{name}.sent").write_text(json.dumps({
                 "v": 2, "time": sent_time, "send": 1, "file": str(rpath),
                 "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
@@ -217,7 +218,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
             rpath = self.tmp / f"{name}.md"
             rec = self.record(name)
             rec["result_file"] = str(rpath)
-            (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
+            (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+            (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(rec))
             (self.lanes / f"{name}.sent").write_text(json.dumps({
                 "v": 2, "time": sent_time, "send": 1, "file": str(rpath),
                 "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
@@ -242,7 +244,8 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
                 rpath = self.tmp / f"{name}.md"
                 rec = self.record(name)
                 rec["result_file"] = str(rpath)
-                (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
+                (self.lanes / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+                (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(rec))
                 (self.lanes / f"{name}.sent").write_text(json.dumps({
                     "v": 2, "time": sent_time, "send": 1, "file": str(rpath),
                     "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
@@ -297,7 +300,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         self.assertIn("notice: Lane lane-rcq needs its coordinator", res.stderr)
         self.assertFalse((self.lanes / "notices.jsonl").exists())  # no terminal: stderr and the log only
         # The wait's log says nobody got the notice, not that it fell back to one.
-        log = (self.lanes / "lane-rcq.log").read_text()
+        log = (self.lanes / "lane-rcq/.meta/log").read_text()
         self.assertIn("Rex notification not shown: no Rex terminal took it (stderr only)", log)
         self.assertNotIn("fell back to a Rex notification", log)
 

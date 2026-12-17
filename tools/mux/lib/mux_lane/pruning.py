@@ -31,9 +31,14 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import mux_shared
+
 from . import ledger
+from .assignments import WAIT_PREFIX, WATCH_PREFIX
 from .config import LANE_NAME
 from .state import read_json, records_locked, state_dir, state_path
+
+META = mux_shared.LANE_META  # a lane's metadata directory: the engine's files, never the lane's own content
 
 QUARANTINE = ".prune-"  # <state dir>/.prune-<lane>-<token>: a directory being removed
 PID_SUFFIXES = (".pid", ".watch", ".remote-pid")  # a wait (or one forwarded here) armed on the lane
@@ -294,35 +299,48 @@ class HoldsCache:
 
 
 def holds(cache: HoldsCache | None = None, resolver: PathResolver | None = None) -> Holds:
-    """Read flat files only (no records lock; also called under records_locked in remove_all).
-    Records (.lane, .forward) of every lane, delivery records (.sent) and pid files of live waits;
-    an unreadable file names nothing. Indexes cross-lane references only (never self-references)."""
+    """Read the records and markers only (no records lock; also called under records_locked in remove_all): each lane
+    directory's start record and pointer (.meta/lane.json, .meta/forward.json) and the pid files of live waits (its
+    .meta/pid, watch, remote-pid and the callers' wait-*.pid and watch-*.pid markers), and the flat delivery records
+    (.sent); an unreadable file names nothing. Indexes cross-lane references only (never self-references)."""
     found = Holds()
     directory = state_dir()
     if resolver is None:
         resolver = PathResolver(directory)
-    entries: list[tuple[str, str, str, os.DirEntry[str]]] = []
+    entries: list[tuple[str, str, str, Path]] = []  # (its name under the state directory, lane, kind, path)
     with contextlib.suppress(OSError):
         with os.scandir(directory) as listing:
             for item in listing:
                 filename = item.name
                 if filename.startswith("."):
                     continue
+                if LANE_NAME.fullmatch(filename):  # a lane directory: its records and markers in its .meta
+                    if not item.is_dir(follow_symlinks=False):  # a symlink (or a file) of a lane's name: never followed
+                        continue
+                    for suffix in (*REF_SUFFIXES, *PID_SUFFIXES):
+                        if suffix in mux_shared.LANE_FILES:
+                            path = state_path(filename, suffix)
+                            entries.append((f"{filename}/{META}/{path.name}", filename, suffix, path))
+                    with contextlib.suppress(OSError):
+                        for path in Path(item.path, META).glob("*.pid"):
+                            if path.name.startswith((WAIT_PREFIX, WATCH_PREFIX)):
+                                entries.append((f"{filename}/{META}/{path.name}", filename, ".pid", path))
+                    continue
                 name, dot, suffix = filename.partition(".")
                 if not dot:
                     continue
                 suffix = dot + suffix
-                if suffix in PID_SUFFIXES or suffix in REF_SUFFIXES:
-                    entries.append((filename, name, suffix, item))
+                if (suffix in PID_SUFFIXES or suffix in REF_SUFFIXES) and not (
+                        suffix in mux_shared.LANE_FILES and LANE_NAME.fullmatch(name)):  # a lane's: in its directory
+                    entries.append((filename, name, suffix, Path(item.path)))
     entries.sort(key=lambda row: row[0])
-    for filename, name, suffix, item in entries:
+    for filename, name, suffix, path in entries:
         try:
-            meta = item.stat(follow_symlinks=True)
+            meta = path.stat()
         except OSError:
             continue
         if not stat.S_ISREG(meta.st_mode):
             continue
-        path = Path(item.path)
         if suffix in PID_SUFFIXES:
             data = read_json(path)
             with contextlib.suppress(OSError, ValueError):
@@ -389,8 +407,9 @@ def judge(name: str, path: Path, found: Holds) -> Entry:
         record = state_path(name, suffix)
         if os.path.lexists(record):  # an empty O_EXCL reservation counts: existence, not JSON
             entry.state = "active"
-            entry.reason = (f"a {what} ({record.name}): the lane is live" if read_json(record) is not None
-                            else f"an empty or unreadable {what} ({record.name}): a start may be running")
+            shown = os.path.relpath(record, state_dir())
+            entry.reason = (f"a {what} ({shown}): the lane is live" if read_json(record) is not None
+                            else f"an empty or unreadable {what} ({shown}): a start may be running")
             return entry
     proof, why = evidence(name)
     if proof is None:
@@ -441,8 +460,11 @@ class Scan:
 def scan(root: Path, cutoff: float, released_at: float, *, full: bool = False) -> Scan:
     """Walk the directory without following symlinks (lstat only: no file is opened or changed).
     `full` (kept for scripts/test_lane_prune.py: no command sizes a whole tree since #138): size the whole
-    tree; else stop at the first file that blocks removal."""
+    tree; else stop at the first file that blocks removal. The lane's metadata directory (META: its record, log and
+    markers, which its close and later commands on the name still write) is sized, never judged fresh: a live wait
+    there holds the directory through holds()."""
     result = Scan()
+    engine = str(root / META)
     stack = [root]
     while stack:
         current = stack.pop()
@@ -473,6 +495,8 @@ def scan(root: Path, cutoff: float, released_at: float, *, full: bool = False) -
                 rows.append((item.path, meta))
         for raw, meta in rows:
             result.size += getattr(meta, "st_blocks", 0) * 512 or meta.st_size
+            if raw == engine or raw.startswith(engine + os.sep):
+                continue  # sized, never fresh nor the newest of the lane's own files
             result.newest = max(result.newest, meta.st_mtime)
             if not result.fresh and (meta.st_mtime >= cutoff or meta.st_mtime > released_at):
                 where = os.path.relpath(raw, root.parent)

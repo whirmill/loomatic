@@ -94,23 +94,28 @@ class PruneFixture(unittest.TestCase):
         self.lane("done-a")
         self.lane("legacy-b", released=False)
         self.lane("live-c")
-        (self.dir / "live-c.lane").write_text(json.dumps({"pane_id": "w1:p3", "generation": "g9"}))
+        (self.dir / "live-c/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "live-c/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p3", "generation": "g9"}))
         self.lane("reserved-d")
-        (self.dir / "reserved-d.lane").touch()  # an empty O_EXCL reservation: a start in progress
+        (self.dir / "reserved-d/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "reserved-d/.meta/lane.json").touch()  # an empty O_EXCL reservation: a start in progress
         self.lane("pointer-e")  # a lane this machine forwarded to another: its pointer holds the name here
-        (self.dir / "pointer-e.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p4"}))
+        (self.dir / "pointer-e/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "pointer-e/.meta/forward.json").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p4"}))
         self.lane("fresh-f")
         (self.dir / "fresh-f/nested/deeper/new.md").write_text("late")
         self.age(self.dir / "fresh-f")  # its directories too; then only the nested file is a day old
         os.utime(self.dir / "fresh-f/nested/deeper/new.md", (time.time() - 86_400,) * 2)
         self.lane("after-g", released_ago=40 * 86_400)  # its files (30 days old) are younger than the release
         self.lane("writer-h")
-        (self.dir / "other.lane").write_text(json.dumps({"pane_id": "w1:p5", "cwd": str(self.dir / "writer-h/wt")}))
+        (self.dir / "other/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "other/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p5", "cwd": str(self.dir / "writer-h/wt")}))
         self.lane("ref-i")
         (self.dir / "other2.sent").write_text(json.dumps({"time": 1.0, "checkpoints": {
             "file": str(self.dir / "ref-i/nested/progress.md")}}))
         self.lane("wait-j")
-        (self.dir / "wait-j.pid").write_text(json.dumps({"pid": os.getpid(), "lane": "wait-j"}))
+        (self.dir / "wait-j/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "wait-j/.meta/pid").write_text(json.dumps({"pid": os.getpid(), "lane": "wait-j"}))
         self.lane("reuse-k")
         (self.dir / "reuse-k.events").write_text(json.dumps({"seq": 1, "t": time.time() - 86_400 * 2, "ev": "start",
                                                              "generation": "g2"}) + "\n")
@@ -143,7 +148,8 @@ class PruneTests(PruneFixture):
         self.assertEqual(self.tree(), before)
         counts = {state: sum(row["state"] == state for row in rows.values())
                   for state in {row["state"] for row in rows.values()}}
-        self.assertEqual(counts, {"active": 3, "released": 7, "legacy": 3, "symlink": 1})
+        # "other": the lane whose start record names writer-h's worktree, in its own lane directory (#234, 13d).
+        self.assertEqual(counts, {"active": 4, "released": 7, "legacy": 3, "symlink": 1})
         self.assertEqual({name for name, row in rows.items() if row["prunable"]}, {"done-a"})
 
     def test_prune_dry_run_is_read_only_and_says_why_each_directory_stays(self) -> None:
@@ -153,12 +159,13 @@ class PruneTests(PruneFixture):
         self.assertEqual(self.tree(), before)  # nothing created, removed, retimed or rechmodded
         expected = {
             "done-a": ("released", True, "released"), "legacy-b": ("legacy", False, "no release evidence"),
-            "live-c": ("active", False, "start record (live-c.lane): the lane is live"),
+            "live-c": ("active", False, "start record (live-c/.meta/lane.json): the lane is live"),
             "reserved-d": ("active", False, "empty or unreadable start record"),
             "pointer-e": ("active", False, "pointer to another machine"),
             "fresh-f": ("released", False, "fresh-f/nested/deeper/new.md was written after its release"),
             "after-g": ("released", False, "was written after its release"),
-            "writer-h": ("released", False, f"other.lane names {self.dir / 'writer-h/wt'}"),
+            "writer-h": ("released", False, f"other/.meta/lane.json names {self.dir / 'writer-h/wt'}"),
+            "other": ("active", False, "start record (other/.meta/lane.json): the lane is live"),
             "ref-i": ("released", False, "other2.sent names"), "wait-j": ("released", False, "a wait is armed"),
             "reuse-k": ("released", False, "name reused since its release"),
             "remote-l": ("legacy", False, "lane on box2, whose directory is there"),
@@ -195,6 +202,19 @@ class PruneTests(PruneFixture):
         self.assertTrue((self.dir / "done-a.released").exists())  # the flat prune removes it later
         self.assertFalse([path for path in self.dir.iterdir() if path.name.startswith(".prune-")])
         self.assertEqual(self.rows("prune", "--dry-run").keys(), dry.keys() - {"done-a"})
+
+    def test_a_symlink_with_a_lanes_name_is_never_followed_for_its_records(self) -> None:
+        """#234 (13d): a lane's records are in its directory's .meta; a symlink in the state directory with a lane's
+        name is never entered for them, so a start record or a live wait outside the state directory holds nothing."""
+        self.lane("done-a")
+        foreign = self.outside / "foreign"
+        (foreign / ".meta").mkdir(parents=True)
+        (foreign / ".meta/lane.json").write_text(json.dumps({"pane_id": "w1:p9", "cwd": str(self.dir / "done-a/wt")}))
+        (foreign / ".meta/pid").write_text(json.dumps({"pid": os.getpid(), "file": str(self.dir / "done-a/brief.md")}))
+        (self.dir / "link-x").symlink_to(foreign, target_is_directory=True)
+        row = self.rows("prune", "--dry-run")["done-a"]
+        self.assertTrue(row["prunable"], row)
+        self.assertNotIn("link-x", row["reason"])
 
     def test_prune_and_its_dry_run_work_inside_a_lane(self) -> None:
         """#167: prune works from any lane, its dry run changing nothing there either."""
@@ -289,25 +309,47 @@ class PruneTests(PruneFixture):
                 for bare in (False, True):
                     with self.subTest(suffix=suffix, live=kept, bare=bare):
                         self.lane("done-a")
-                        pid_file = self.dir / f"done-a{suffix}"
+                        pid_file = self.dir / "done-a/.meta" / {".pid": "pid", ".watch": "watch",
+                                                                ".remote-pid": "remote-pid"}[suffix]
+                        pid_file.parent.mkdir()  # its metadata directory, from before its release (#234, 13d)
+                        self.age(self.dir / "done-a")
                         pid_file.write_text(str(pid) if bare else json.dumps({"pid": pid, "lane": "done-a"}))
                         row = self.rows("prune", "--dry-run")["done-a"]
                         self.assertEqual(row["prunable"], not kept, row)
                         if kept:
-                            self.assertEqual(row["reason"], f"a wait is armed on it (done-a{suffix})")
+                            self.assertEqual(row["reason"], f"a wait is armed on it (done-a/.meta/{pid_file.name})")
                         pid_file.unlink()
                         shutil.rmtree(self.dir / "done-a")
 
     def test_a_live_wait_of_another_lane_naming_a_path_inside_keeps_it(self) -> None:
         self.lane("done-a")
-        (self.dir / "other.remote-pid").write_text(json.dumps({
+        (self.dir / "other/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "other/.meta/remote-pid").write_text(json.dumps({
             "pid": os.getpid(), "lane": "other", "file": str(self.dir / "done-a/nested/result.md")}))
         row = self.rows("prune", "--dry-run")["done-a"]
         self.assertFalse(row["prunable"])
-        self.assertIn("other.remote-pid names", row["reason"])
-        (self.dir / "other.remote-pid").write_text(json.dumps({
+        self.assertIn("other/.meta/remote-pid names", row["reason"])
+        (self.dir / "other/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "other/.meta/remote-pid").write_text(json.dumps({
             "pid": os.getpid(), "lane": "other", "file": str(self.dir / "done-ab/result.md")}))  # a sibling prefix
         self.assertTrue(self.rows("prune", "--dry-run")["done-a"]["prunable"])
+
+    def test_the_lanes_own_metadata_written_after_its_release_never_holds_its_directory(self) -> None:
+        """#234 (13d): the lane's metadata directory (.meta: its log, which its close writes after the release, its
+        assignment record and cursors) is the engine's, never the lane's content: written after the release it holds
+        nothing, while a file of the lane's own written then still does."""
+        directory = self.lane("done-a")
+        (directory / ".meta").mkdir()
+        self.age(directory)
+        (directory / ".meta/log").write_text("closed pane w1:p2\n")  # now: after the release
+        (directory / ".meta/assignment.json").write_text("{}")
+        row = self.rows("prune", "--dry-run")["done-a"]
+        self.assertTrue(row["prunable"], row)
+        self.assertLess(row["newest"], time.time() - 20 * 86_400, row)  # the lane's own files', never .meta's
+        (directory / "late.md").write_text("the lane's own")
+        row = self.rows("prune", "--dry-run")["done-a"]
+        self.assertFalse(row["prunable"], row)
+        self.assertIn("was written after its release", row["reason"])  # done-a itself (its new entry) or late.md
 
     def test_an_unreadable_directory_inside_keeps_the_lane_and_nothing_crashes(self) -> None:
         directory = self.lane("done-a")
@@ -351,11 +393,14 @@ class PruneTests(PruneFixture):
 
     def test_a_start_reopening_the_name_during_prune_keeps_the_directory(self) -> None:
         directory = self.lane("done-a")
+        (directory / ".meta").mkdir()  # its metadata directory, from before its release (#234, 13d: its log)
+        self.age(directory)
         pruning = self.pruning()
         scan = pruning.scan
 
         def reopen(*args, **kwargs):  # the scan runs outside the lock; a start reserves the name meanwhile
-            (self.dir / "done-a.lane").touch()
+            (self.dir / "done-a/.meta").mkdir(parents=True, exist_ok=True)
+            (self.dir / "done-a/.meta/lane.json").touch()
             return scan(*args, **kwargs)
         with unittest.mock.patch.object(pruning, "scan", reopen):
             code, rows = self.prune_rows(pruning)
@@ -704,7 +749,8 @@ class PruneTests(PruneFixture):
                 restarted["done"] = True
                 # Lock is released outside the locked pass: start acquires it and creates new generation.
                 with state.records_locked():
-                    state.write_json(self.dir / "done-a.lane", {"pane_id": "w1:p9", "generation": "g2"})
+                    (self.dir / "done-a/.meta").mkdir(parents=True, exist_ok=True)
+                    state.write_json(self.dir / "done-a/.meta/lane.json", {"pane_id": "w1:p9", "generation": "g2"})
                 (directory / "brief.md").parent.mkdir(parents=True, exist_ok=True)
                 (directory / "brief.md").write_text("new generation brief")
             return real_scan(root, *args, **kwargs)
@@ -713,7 +759,7 @@ class PruneTests(PruneFixture):
             self.assertEqual(self.prune_here(pruning), 0)
         self.assertTrue(restarted["done"])
         self.assertFalse([path for path in self.dir.iterdir() if path.name.startswith(".prune-")])
-        self.assertEqual(json.loads((self.dir / "done-a.lane").read_text())["generation"], "g2")
+        self.assertEqual(json.loads((self.dir / "done-a/.meta/lane.json").read_text())["generation"], "g2")
         self.assertEqual((directory / "brief.md").read_text(), "new generation brief")
 
     def test_race_put_before_rename_restores_before_any_rmtree(self) -> None:
@@ -751,18 +797,21 @@ class PruneTests(PruneFixture):
         for suffix in (".pid", ".watch", ".remote-pid"):
             with self.subTest(suffix=suffix):
                 directory = self.lane("done-a")
+                (directory / ".meta").mkdir()  # its metadata directory, from before its release (#234, 13d)
+                self.age(directory)
+                marker = directory / ".meta" / {".pid": "pid", ".watch": "watch", ".remote-pid": "remote-pid"}[suffix]
                 real_scan = pruning.scan
 
                 def arm_wait(*args, **kwargs):
-                    (self.dir / f"done-a{suffix}").write_text(json.dumps({"pid": os.getpid(), "lane": "done-a"}))
+                    marker.write_text(json.dumps({"pid": os.getpid(), "lane": "done-a"}))
                     return real_scan(*args, **kwargs)
 
                 with unittest.mock.patch.object(pruning, "scan", arm_wait):
                     code, rows = self.prune_rows(pruning)
                 self.assertEqual((code, rows["done-a"]["prunable"]), (0, False))
-                self.assertIn(f"a wait is armed on it (done-a{suffix})", rows["done-a"]["reason"])
+                self.assertIn(f"a wait is armed on it (done-a/.meta/{marker.name})", rows["done-a"]["reason"])
                 self.assertTrue(directory.exists())
-                (self.dir / f"done-a{suffix}").unlink()
+                marker.unlink()
                 shutil.rmtree(directory)
 
     def test_race_sent_written_after_survey_keeps_target(self) -> None:
@@ -877,9 +926,10 @@ class AutoPruneTests(PruneFixture):
         self.assertEqual({path for path in before if after.get(path) != before[path] and Path(path) != self.dir}, set())
         [line] = self.log_lines()
         self.assertRegex(line, r"removed 1 \(\S+ \S+\) in [0-9.]+ s: done-a \(")
-        # Active: live-c, reserved-d, pointer-e; legacy (never removed): legacy-b, remote-l (another machine's),
-        # wrong-m; released but held: fresh-f, after-g, writer-h, ref-i, wait-j, reuse-k; symlink: link-n.
-        self.assertRegex(line, r"; kept: 3 active, 3 legacy, 6 released, 1 symlink; lock_ms=([0-9.]+)$")
+        # Active: live-c, reserved-d, pointer-e, other (its record names writer-h's worktree: #234 13d, in its own lane
+        # directory); legacy (never removed): legacy-b, remote-l (another machine's), wrong-m; released but held:
+        # fresh-f, after-g, writer-h, ref-i, wait-j, reuse-k; symlink: link-n.
+        self.assertRegex(line, r"; kept: 4 active, 3 legacy, 6 released, 1 symlink; lock_ms=([0-9.]+)$")
         lock_ms = float(re.search(r"lock_ms=([0-9.]+)$", line).group(1))
         self.assertLess(lock_ms, 50.0)
         self.assertNotIn("legacy-b", line)

@@ -776,11 +776,11 @@ class Runs:
         return [row["state"] for row in self.provider.refresh().sidebar if row["pane"] == pane]
 
     def open_lane(self, lane: str, generation: str = "g1", suffix: str = ".lane") -> Path:
-        """A lane open on this machine: its start record in the lane state directory (a lane forwarded here from
-        another machine has one too)."""
-        directory = self.home / "state/lane"
+        """A lane open on this machine: its start record in its lane directory (<state>/lane/<lane>/.meta/lane.json,
+        #234 13d; a lane forwarded here from another machine has one too)."""
+        directory = self.home / "state/lane" / lane / ".meta"
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{lane}{suffix}"
+        path = directory / {".lane": "lane.json"}[suffix]
         path.write_text(json.dumps({"lane": lane, "generation": generation, "pane_id": "ws1:lane"}))
         return path
 

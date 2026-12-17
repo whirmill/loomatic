@@ -160,7 +160,7 @@ hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
 removed by hand: [cleanup.md](cleanup.md); [lane authority](orchestration.md#lane-authority)). It adds a
 SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
-Herdr's integration reads too) to `<state dir>/<lane>.session` (0600), the
+Herdr's integration reads too) to `<state dir>/<lane>/.meta/session` (0600), the
 lane's session, which Codex writes to no Rex resume record; outside
 a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root

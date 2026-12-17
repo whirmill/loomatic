@@ -82,7 +82,7 @@ class LaneRexStatusTest(LaneRexTestCase):
                           CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertEqual(noted.returncode, 0, noted.stderr)
         self.assertIn("checkpoint recorded for lane lane-r", noted.stdout)
-        self.assertIn("need a decision", (self.lanes / "lane-r.checkpoints").read_text())
+        self.assertIn("need a decision", (self.lanes / "lane-r/.meta/checkpoints").read_text())
         self.assertIn("notice: Lane lane-r: checkpoint: need a decision", noted.stderr)
         self.assertFalse((self.lanes / "notices.jsonl").exists())  # the retired lane guard's spool is gone
         nested = self.lane("start", "lane-n", "--kind", "claude", "--cwd", str(self.cwd), REX_BLOCK=block,
@@ -189,7 +189,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertTrue(listed.stdout.startswith("own pane: unknown (no backend chosen"), listed.stdout)
         self.assertIn("run `mux backend set rex|herdr`", listed.stdout.splitlines()[0])
-        self.assertFalse((self.lanes / "lane-new.lane").exists())
+        self.assertFalse((self.lanes / "lane-new/.meta/lane.json").exists())
         # A lane name with no record has no backend either.
         refused = self.lane("read", "lane-none", **none)
         self.assertEqual(refused.returncode, 2, refused.stderr)
@@ -199,7 +199,7 @@ class LaneRexStatusTest(LaneRexTestCase):
             done = self.lane("close", name, **none)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
-        self.assertFalse((self.lanes / "herdr-x.lane").exists())
+        self.assertFalse((self.lanes / "herdr-x/.meta/lane.json").exists())
 
     def test_close_from_rex_closes_a_live_herdr_coordinators_lane(self) -> None:
         """#159: a live Herdr coordinator never blocks a close from a Rex pane."""
@@ -241,7 +241,7 @@ class LaneRexStatusTest(LaneRexTestCase):
                            HERDR_PANE_ID="w1:p2", MUX_BACKEND="rex", CLAUDE_CODE_SESSION_ID="lane-session", **herdr)
         self.assertNotEqual(nested.returncode, 0)
         self.assertIn("refused inside lane herdr-x", nested.stderr)
-        self.assertFalse((self.lanes / "nested-1.lane").exists() or (self.lanes / "nested-2.lane").exists())
+        self.assertFalse((self.lanes / "nested-1/.meta/lane.json").exists() or (self.lanes / "nested-2/.meta/lane.json").exists())
 
     def test_a_rex_start_counts_live_herdr_backend_lanes(self) -> None:
         self.herdr_backend_lane_record("herdr-w", "w1:p2")
@@ -289,7 +289,7 @@ class LaneRexStatusTest(LaneRexTestCase):
         closed = self.lane("close", "lane-other", REX_SESSION=SESSION)
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertNotIn(block, self.rex_state()["blocks"])
-        self.assertFalse((self.lanes / "lane-other.lane").exists())
+        self.assertFalse((self.lanes / "lane-other/.meta/lane.json").exists())
 
     def test_moved_block_event_not_found_inspects_and_retries(self) -> None:
         other = "session:02-other"

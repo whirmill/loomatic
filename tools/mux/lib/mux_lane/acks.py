@@ -3,7 +3,7 @@ pending list a watch ends with.
 
 A wait or watch that printed a result only delivered it; the coordinator acknowledges it (`result`,
 `close` or a new `send`, see ledger.acknowledge). Everything here reads the delivery records on this machine
-(<lane>.lane and <lane>.sent): no multiplexer and no SSH call, so the check costs nothing before a re-arm.
+(its start record and <lane>.sent): no multiplexer and no SSH call, so the check costs nothing before a re-arm.
 """
 from __future__ import annotations
 

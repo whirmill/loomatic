@@ -536,7 +536,7 @@ def watch_owner(thread: str | None = None) -> str | None:
 def watch_marker(lane: str) -> Path:
     """Where this caller's watch on `lane` keeps its pid: watch-<caller>.pid in the lane's metadata directory; a watch
     another machine forwarded here, and one on a lane of another machine (its pointer here), keep the legacy
-    `<lane>.watch` (no lane directory here for it)."""
+    `.meta/watch` (state_path)."""
     if ctx.FORWARDED is not None or pointer(lane) is not None:
         return state_path(lane, ".watch")
     return delivery.assignments.watch_marker(delivery.assignments.lane_meta(lane), ctx.CALLER)

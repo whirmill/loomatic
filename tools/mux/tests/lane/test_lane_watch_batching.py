@@ -137,7 +137,8 @@ class HerdrWatchBatchingTests(unittest.TestCase):
         record = {"pane_id": f"w1:p-{lane}", "kind": "claude", "cwd": str(self.base), "coordinator": "w1:p7"}
         if result_file is not None:
             record["result_file"] = str(result_file)
-        (self.dir / f"{lane}.lane").write_text(json.dumps(record))
+        (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps(record))
         sent = {
             "v": 2,
             "time": time.time() - 5.0,
@@ -230,7 +231,7 @@ class HerdrWatchBatchingTests(unittest.TestCase):
 
     def test_checkpoint_kind_records_summary_question_alert_default_and_rejects_invalid(self) -> None:
         self.make_lane("lane-k", self.base / "k.md", state="working")
-        cp_path = self.dir / "lane-k.checkpoints"
+        cp_path = self.dir / "lane-k/.meta/checkpoints"
 
         for kind, text in (("summary", "step 1 done"), ("question", "which port?"), ("alert", "migration failed")):
             res = self.checkpoint_as("lane-k", "--kind", kind, text)
@@ -293,7 +294,8 @@ class HerdrWatchBatchingTests(unittest.TestCase):
 
         # Append a legacy checkpoint entry with no `kind` key: must default to summary and batch too.
         legacy = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "pane": "w1:p-lane-b", "text": "legacy from b"}
-        with (self.dir / "lane-b.checkpoints").open("a") as handle:
+        (self.dir / "lane-b/.meta").mkdir(parents=True, exist_ok=True)
+        with (self.dir / "lane-b/.meta/checkpoints").open("a") as handle:
             handle.write(json.dumps(legacy) + "\n")
 
         out, err = proc.communicate(timeout=20)
@@ -827,7 +829,7 @@ class RexWatchBatchingTests(LaneRexTestCase):
 
     def test_rex_checkpoint_kind_records_and_validates(self) -> None:
         block = self.start("lane-r")["pane_id"]
-        cp_path = self.lanes / "lane-r.checkpoints"
+        cp_path = self.lanes / "lane-r/.meta/checkpoints"
         for kind, text in (("summary", "rex step 1"), ("question", "rex choice?"), ("alert", "rex failure")):
             res = self.checkpoint_in("lane-r", block, "--kind", kind, text)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -1009,7 +1011,8 @@ class RexWatchBatchingTests(LaneRexTestCase):
                     if has_file:
                         res_path = self.tmp / f"{lane}.md"
                         rec["result_file"] = str(res_path)
-                        (self.lanes / f"{lane}.lane").write_text(json.dumps(rec))
+                        (self.lanes / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+                        (self.lanes / f"{lane}/.meta/lane.json").write_text(json.dumps(rec))
                     else:
                         res_path = None
                     self.emit_rex_report(block, "working", app=kind)

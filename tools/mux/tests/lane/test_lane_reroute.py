@@ -57,7 +57,7 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
         return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}/.meta/lane.json").read_text())
 
     def markers(self) -> list[dict]:
         return json.loads(self.run_tool("quota", "--json", **self.table).stdout)
@@ -102,7 +102,7 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
                 self.assertIn(f"{name}: {AGY_KEY} came up on a quota or credit error before any prompt: rolled back "
                               "(no pane, no record)", result.stderr)
                 self.assertNotIn("--kind codex", " ".join(self.calls_of("agent start")))
-                self.assertFalse((self.base / f"xdg/lane/{name}.lane").exists())
+                self.assertFalse((self.base / f"xdg/lane/{name}/.meta/lane.json").exists())
                 self.assertEqual([pane["pane_id"] for pane in self.panes()], ["w1:p1"])  # no leaked pane
                 self.assertEqual([marker["key"] for marker in self.markers()], [AGY_KEY])
 
@@ -136,7 +136,7 @@ class StartupQuotaHerdrTests(LifecycleTestCase):
         self.assertIn("role review: every route of its chain is skipped: agy / gemini-4-neon-high (startup quota "
                       f"error: {AGY_KEY} reports", result.stderr)
         self.assertIn("; codex / gpt-6.1-sol (quota marker codex/gpt-6.1-sol until", result.stderr)
-        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
         self.assertEqual([pane["pane_id"] for pane in self.panes()], ["w1:p1"])
 
     def test_any_other_error_on_the_first_screen_leaves_the_lane_running(self) -> None:
@@ -161,7 +161,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         return self.run_tool(*args, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}/.meta/lane.json").read_text())
 
     def briefed(self, name: str, *ownership: str, **env: str) -> dict:
         started = self.lane_cmd("start", name, "--role", "review", "--cwd", str(self.cwd), "--share-cwd", **env)
@@ -269,7 +269,7 @@ class RerouteHerdrTests(LifecycleTestCase):
         self.assertIn("rev-x: no lane of that name is recorded here", missing.stderr)
         self.assertEqual(self.calls_of("pane close"), [])
         for name in ("rev-n", "rev-w", "rev-k"):
-            self.assertTrue((self.base / f"xdg/lane/{name}.lane").exists(), name)
+            self.assertTrue((self.base / f"xdg/lane/{name}/.meta/lane.json").exists(), name)
         # --reason stands in for the recorded failure.
         forced = self.lane_cmd("reroute", "rev-n", "--reason", "its provider said so on its screen")
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
@@ -368,7 +368,7 @@ class StartupQuotaRexTests(LaneRexTestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(f"rev-y: {AGY_KEY} came up on a quota or credit error before any prompt: rolled back (no pane, "
                       "no record)", done.stderr)
-        self.assertFalse((self.lanes / "rev-y.lane").exists())
+        self.assertFalse((self.lanes / "rev-y/.meta/lane.json").exists())
         self.assertNotIn("FALLBACK", done.stdout)  # nothing runs on route 2: no line names it taken
         self.assertEqual(self.lane_blocks(), [])
         [marker] = self.markers()

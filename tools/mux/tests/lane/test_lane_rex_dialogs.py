@@ -246,7 +246,7 @@ class LaneRexDialogTest(LaneRexTestCase):
         self.assertIn("stopped on a dialog at startup", done.stderr)
         self.assertIn("lane read lane-c", done.stderr)
         self.assertFalse(any(call[0] == "send-key" for call in self.calls()))
-        self.assertTrue((self.lanes / "lane-c.lane").exists(), "the lane stays for its coordinator")
+        self.assertTrue((self.lanes / "lane-c/.meta/lane.json").exists(), "the lane stays for its coordinator")
         status = json.loads(self.lane("status", "--json").stdout)
         self.assertEqual(status[0]["state"], "blocked")
 

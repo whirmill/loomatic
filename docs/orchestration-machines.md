@@ -64,7 +64,7 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   workspace (Herdr) or session (Rex) there labeled like the coordinator's own (created when missing). A login refused
   there moves the role to the next entry of its route chain here, which is forwarded in turn (reported as
   `FALLBACK:`; a metered entry is billed there, under that machine's `[billing]`). Its record there names the coordinator's pane and machine (`coordinator`, `coordinator_machine`) and the
-  label the coordinator gave the machine (`machine_label`); the coordinator keeps a pointer, `<lane>.forward` (the
+  label the coordinator gave the machine (`machine_label`); the coordinator keeps a pointer, `<lane>/.meta/forward.json` (the
   machine, the SSH target, the lane's pane and generation there), and the event log.
 - Every later command on that name (`brief`, `send`, `wait`, `watch`, `read`, `result`, `put`, `close`) is forwarded
   with the instance the pointer binds (pane and generation): a name closed or started again there since is refused
@@ -86,7 +86,7 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
   the changes, which the coordinator applies only after it delivered the outcome (an outcome not delivered leaves
   them as they were).
   A wait or watch there runs held: its SSH session's stdin stays open, and it ends when the coordinator's side goes
-  (EOF, or ssh's keepalives about a minute after a dropped network). While it runs, `<lane>.remote-pid` there names it,
+  (EOF, or ssh's keepalives about a minute after a dropped network). While it runs, the lane's `.meta/remote-pid` there names it,
   so that machine's laneguard and `status` count the lane as armed. A watch over lanes on several machines runs one
   forwarded watch per machine (and this machine's lanes in a local one); the first outcome ends the others.
 - The coordinator's wakers stay on its machine: a Claude Code background command's exit, Pi's tool, Codex's `codex
@@ -154,16 +154,20 @@ leftover `<lane>.mirror` there); its `<lane>.released` evidence on the coordinat
 ## Lane directories: prune
 
 A lane's directory, `<state dir>/<lane>/` (put files, briefs, `--new-result`
-files, its assignment record `.meta/assignment.json` and its reserved result names `.meta/reserved/`), outlives its lane, so released ones pile up (gigabytes and
+files, and in `.meta/` everything the engine keeps about the lane: its start record `lane.json`, its `log`,
+`checkpoints` and `session`, its pid markers, a forwarded lane's pointer `forward.json`, its assignment record
+`assignment.json` and its reserved result names `reserved/`; stage 13, #234), outlives its lane, so released ones pile up (gigabytes and
 hundreds of directories on a busy coordinator). Cleanup is per machine: explicit with
 `lane prune`, and automatic at most once a day (below);
 `start` and `close` never scan a directory themselves. A bare pane's assignment record sits in
 `<state dir>/.pane/` and the machine's usage log in `<state dir>/events.jsonl` (bounded: one rotation to
 `events.jsonl.1`); prune never removes the usage log, its rotation or its rotation lock (stage 13, #234: `send`
-writes the record, the wait engine moves onto it in a later step).
+writes the record, the wait engine moves onto it in a later step). A flat `<lane>.lane` or `<lane>.forward` of the
+layout before one directory per lane is never read: `lane status` names it and `lane start` refuses its name; close
+that lane with the previous version, or remove the file.
 
 - `lane prune --dry-run [--days N] [--json]` lists every directory with its
-  state: `active` (a `.lane` record or a `.forward` pointer exists, an empty
+  state: `active` (a `.meta/lane.json` record or a `.meta/forward.json` pointer exists, an empty
   start reservation included: existence, not JSON), `released` (positive
   release evidence), `legacy` (no evidence: listed, never removed),
   `symlink` (never followed) and `quarantine` (left by an interrupted prune),
@@ -174,12 +178,13 @@ writes the record, the wait engine moves onto it in a later step).
 - `lane prune [--days N] [--dry-run] [--json]` removes a directory only
   when all hold: `<lane>.released` is a regular file for this lane naming
   this machine (`machine: null`; a marker from before #220 on a coordinator
-  names the lane's machine, where its directory is); no `.lane` or `.forward`
-  of that name; no live wait armed on it (`.pid`, `.watch`, `.remote-pid`);
+  names the lane's machine, where its directory is); no start record or pointer
+  of that name; no live wait armed on it (a pid marker in its `.meta/`);
   no start record, pointer, delivery record or live wait of another lane
   names a path inside it (a writer's cwd, a `--until-file`, a
   progress file an older send recorded, a brief); the name was not started again after the
-  release (its event log here); and no file or directory in it is newer than
+  release (its event log here); and no file or directory in it (outside its `.meta/`, which its close and later
+  commands on the name still write) is newer than
   `--days` (default `LANE_PRUNE_DAYS`, 14) or was written after the
   release (the scan stops at the first one). `--dry-run` lists the verdicts
   without removing anything. `--days` must be finite and not negative. `prune`

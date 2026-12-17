@@ -135,11 +135,14 @@ class FakeClockWatchWindowTests(unittest.TestCase):
         for path in self.state_dir.iterdir():
             if path.is_file():
                 path.unlink()
+            elif path.is_dir():  # a lane directory: its record, log and checkpoints (#234, 13d)
+                shutil.rmtree(path)
         for lane, block in self.LANES.items():
             result = self.tmp / f"result-{lane}.md"
             result.write_text("Working on it.\n")
+            (self.state_dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
             self.m.state.write_json(
-                self.state_dir / f"{lane}.lane",
+                self.state_dir / f"{lane}/.meta/lane.json",
                 {
                     "backend": "rex",
                     "pane_id": block,
@@ -213,7 +216,7 @@ class FakeClockWatchWindowTests(unittest.TestCase):
         block = self.LANES[lane]
 
         def action():
-            cp_path = self.state_dir / f"{lane}.checkpoints"
+            cp_path = self.state_dir / f"{lane}/.meta/checkpoints"
             if raw_line is not None:
                 line = raw_line
             else:
@@ -733,7 +736,8 @@ class HerdrBatchWindowCliTests(unittest.TestCase):
     def make_lane(self, lane: str) -> None:
         (self.fake_states / f"state-{lane}").write_text("working")
         res_file = self.base / f"{lane}.md"
-        (self.dir / f"{lane}.lane").write_text(json.dumps({
+        (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({
             "pane_id": f"w1:p-{lane}", "kind": "claude", "cwd": str(self.base),
             "coordinator": "w1:p7", "result_file": str(res_file),
         }))

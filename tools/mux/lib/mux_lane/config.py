@@ -126,7 +126,7 @@ LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # A checkpoint ends a wait without settling it: this exit code (foreground) and a CHECKPOINT outcome.
 CHECKPOINT_EXIT = 4
 CHECKPOINT_PATTERN = "^CHECKPOINT"
-# A checkpoint's kind (`checkpoint --kind`, the `kind` of its <lane>.checkpoints line), the default first: a summary
+# A checkpoint's kind (`checkpoint --kind`, the `kind` of its .meta/checkpoints line), the default first: a summary
 # is news a watch may batch (`watch --coalesce-s`); the others wake it at once. A line without a kind (recorded
 # before kinds) or with one this copy does not know, are summaries.
 CHECKPOINT_KINDS = ("summary", "question", "alert")

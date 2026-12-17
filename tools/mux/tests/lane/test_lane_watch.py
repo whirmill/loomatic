@@ -89,7 +89,8 @@ else:
         record = {"pane_id": f"w1:p-{lane}", "kind": "claude", "cwd": str(self.base), "coordinator": "w1:p7"}
         if result_file is not None:
             record["result_file"] = str(result_file)
-        (self.dir / f"{lane}.lane").write_text(json.dumps(record))
+        (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps(record))
         sent = {"v": 2, "time": time.time() - 5.0, "send": 1,
                 **({"file": str(result_file)} if result_file else {}), **(sent_extra or {})}
         (self.dir / f"{lane}.sent").write_text(json.dumps(sent))
@@ -213,7 +214,7 @@ else:
         still shows a wait armed once the first one ended."""
         self.make_lane("lane-n", self.base / "rn.md", state="working")
         env = {key: value for key, value in self.env.items() if key != "HERDR_PANE_ID"}
-        log = self.dir / "lane-n.log"
+        log = self.dir / "lane-n/.meta/log"
 
         def armed(count: int) -> bool:
             return log.exists() and log.read_text().count("watch armed lanes=lane-n") >= count
@@ -526,11 +527,11 @@ class ResultAckTests(unittest.TestCase):
                       "Pending unacked: none\n"
                       "Re-arm: lane watch lane-c --timeout-min 0.2", both.stdout)  # settled lanes pruned
         # Each lane's own event in its own log; the lane without one names those that ended the watch.
-        log_a = (self.dir / "lane-a.log").read_text()
+        log_a = (self.dir / "lane-a/.meta/log").read_text()
         self.assertIn("watch: Herdr lane lane-a:", log_a)
         self.assertNotIn("watch: Herdr lane lane-b:", log_a)
-        self.assertIn("watch: Herdr lane lane-b:", (self.dir / "lane-b.log").read_text())
-        self.assertIn("watch: ended by lane-a, lane-b (no event of its own)", (self.dir / "lane-c.log").read_text())
+        self.assertIn("watch: Herdr lane lane-b:", (self.dir / "lane-b/.meta/log").read_text())
+        self.assertIn("watch: ended by lane-a, lane-b (no event of its own)", (self.dir / "lane-c/.meta/log").read_text())
         for lane in ("lane-a", "lane-b"):
             self.assertTrue(self.sent(lane)["delivered"]["ack"])
             self.assertNotIn("acked", self.sent(lane))
@@ -561,11 +562,11 @@ class ResultAckTests(unittest.TestCase):
                                caller="preflight")
         self.assertEqual(waited.returncode, 2, waited.stdout + waited.stderr)
         self.assertIn("lane wait: not armed (not a lane result)", waited.stdout)
-        self.assertFalse((self.dir / "lane-b.pid").exists())
+        self.assertFalse((self.dir / "lane-b/.meta/pid").exists())
         self.assertEqual(self.calls(), [], "the preflight asks no multiplexer")
         self.assertIsNone(running.poll(), "the running watch is left untouched")
         self.assertEqual(json.loads(watch_marker(self.dir, "lane-c").read_text())["pid"], running.pid)
-        self.assertIn("watch not armed:", (self.dir / "lane-b.log").read_text())
+        self.assertIn("watch not armed:", (self.dir / "lane-b/.meta/log").read_text())
         # status flags it, counted with the lanes that need the coordinator.
         rows = {row["lane"]: row for row in json.loads(self.run_lane("status", "--json").stdout)}
         self.assertIn("RESULT UNACKED", rows["lane-b"]["marks"])

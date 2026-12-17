@@ -55,7 +55,7 @@ class BillingStartTests(LifecycleTestCase):
         self.assertIn(words, result.stderr)
         self.assertEqual(self.calls_of("tab create"), [])
         self.assertNotIn("pi auth check", self.calls.read_text() if self.calls.exists() else "")
-        self.assertFalse((Path(self.tmp.name) / f"xdg/lane/{lane}.lane").exists())
+        self.assertFalse((Path(self.tmp.name) / f"xdg/lane/{lane}/.meta/lane.json").exists())
 
     def start(self, name: str, *flags: str, text: str | None = None) -> subprocess.CompletedProcess[str]:
         """One start, its calls alone in the call log."""
@@ -93,7 +93,7 @@ class BillingStartTests(LifecycleTestCase):
         result = self.start("rev-a", "--role", "review", text=listed)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("pi auth check --model openrouter-alt/vendor/model-a --json --no-refresh", self.calls.read_text())
-        record = json.loads((Path(self.tmp.name) / "xdg/lane/rev-a.lane").read_text())
+        record = json.loads((Path(self.tmp.name) / "xdg/lane/rev-a/.meta/lane.json").read_text())
         self.assertEqual((record["kind"], record["model"], record["role"]),
                          ("pi", "openrouter-alt/vendor/model-a", "review"))
         cases = (
@@ -187,7 +187,7 @@ class BillingStartTests(LifecycleTestCase):
         self.assertTrue(lines[at + 1].startswith("billing: metered route pi openrouter-alt/vendor/model-a "), lines)
         self.assertIn('allowed (metered = "listed"', lines[at + 1])
         self.assertTrue(lines[at + 2].startswith("role review route 2/2: pi / openrouter-alt/vendor/model-a"), lines)
-        record = json.loads((Path(self.tmp.name) / "xdg/lane/rev-m.lane").read_text())
+        record = json.loads((Path(self.tmp.name) / "xdg/lane/rev-m/.meta/lane.json").read_text())
         self.assertEqual((record["kind"], record["model"]), ("pi", "openrouter-alt/vendor/model-a"))
         self.assertEqual((record["route"]["index"], record["route"]["of"]), (2, 2))
         self.assertEqual([item["route"] for item in record["route"]["skipped"]],

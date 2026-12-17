@@ -72,7 +72,7 @@ class LaneRexWaitTest(LaneRexTestCase):
                              (f"s-{kind}", model, "high"))
             outputs.append(done.stdout + done.stderr)
         for path in self.lanes.rglob("*"):
-            if path.is_file() and path.suffix != ".lane":
+            if path.is_file() and path.name != "lane.json":  # every file but the start records
                 self.assertFalse(any(f"s-{kind}" in path.read_text(errors="replace") for kind in expected), path)
         self.assertFalse(any(f"s-{kind}" in text for text in outputs for kind in expected))
         events = [json.loads(line) for line in (self.lanes / "lane-claude.events").read_text().splitlines()]
@@ -84,7 +84,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         for bad in ("--last", "a b"):
             done = self.lane("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd), "--resume", bad)
             self.assertEqual(done.returncode, 2, done.stderr)
-        self.assertFalse((self.lanes / "lane-x.lane").exists())
+        self.assertFalse((self.lanes / "lane-x/.meta/lane.json").exists())
         self.assertEqual(self.calls(), [])
 
     def test_removed_checkpoint_flags_are_rejected_by_send_and_wait(self) -> None:
@@ -178,7 +178,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.start(name)
         result = self.tmp / f"{name}.md"
         working, gate = self.tmp / f"{name}.working", self.tmp / f"{name}.gate"
-        log = self.lanes / f"{name}.log"
+        log = self.lanes / f"{name}/.meta/log"
         began = time.monotonic()
         waiting = subprocess.Popen(
             [sys.executable, str(LANE), "send", name,
@@ -245,7 +245,7 @@ class LaneRexWaitTest(LaneRexTestCase):
                                     stderr=subprocess.PIPE, start_new_session=True)
             self.addCleanup(hygiene.end_group, proc)
             self.addCleanup(lambda: [stream.close() for stream in (proc.stdout, proc.stderr) if stream])
-            log = self.lanes / "lane-p.log"
+            log = self.lanes / "lane-p/.meta/log"
             self.assertTrue(self.wait_until(lambda: f"armed lane=lane-p timeout=1min pid={proc.pid}" in log.read_text(),
                                             timeout=30), f"the wait of {caller} never armed")
             return proc
@@ -272,7 +272,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         screen = self.screen(record["pane_id"])
         self.assertIn("fake shell", screen)
         self.assertIn("\x1b]7501;state=clear", screen)
-        self.assertIn("exited (0)", (self.lanes / "lane-g.log").read_text())
+        self.assertIn("exited (0)", (self.lanes / "lane-g/.meta/log").read_text())
         # A block closed by hand while the wait runs.
         record = self.start("lane-q")
         sent = self.lane("send", "lane-q", f"work:60:{result}:RESULT: done", "--no-wait")
@@ -325,8 +325,8 @@ class LaneRexWaitTest(LaneRexTestCase):
             self.assertEqual(sum(row.startswith(f"  {name}: result 'RESULT: done' (lane ") for row in rows), 1,
                              done.stdout)
         self.assertIn("Pending unacked: none\n", done.stdout)
-        self.assertIn("watch: Rex lane lane-x:", (self.lanes / "lane-x.log").read_text())
-        self.assertNotIn("watch: Rex lane lane-x:", (self.lanes / "lane-y.log").read_text())
+        self.assertIn("watch: Rex lane lane-x:", (self.lanes / "lane-x/.meta/log").read_text())
+        self.assertNotIn("watch: Rex lane lane-x:", (self.lanes / "lane-y/.meta/log").read_text())
         self.assertEqual(self.lane("result", "lane-x").returncode, 0)
         self.start("lane-w")  # a working lane beside it
         sent = self.lane("send", "lane-w", f"work:60:{self.tmp / 'lane-w.md'}:RESULT: done", "--until-file",
@@ -494,7 +494,8 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         sha3 = hashlib.sha256(r3.read_bytes()).hexdigest()
         rec3 = self.record("lane-leg")
         rec3["result_file"] = str(r3)
-        (self.lanes / "lane-leg.lane").write_text(json.dumps(rec3))
+        (self.lanes / "lane-leg/.meta").mkdir(parents=True, exist_ok=True)
+        (self.lanes / "lane-leg/.meta/lane.json").write_text(json.dumps(rec3))
         (self.lanes / "lane-leg.sent").write_text(json.dumps({
             "v": 2, "time": time.time() - 5.0, "send": 1, "file": str(r3),
             "delivered": {"event": 2, "via": "watch", "line": "RESULT: done", "sha256": sha3},

@@ -154,9 +154,9 @@ def _pid_exited(pid: int) -> bool:
 
 def replaced_marker(marker: Path) -> Path:
     """Where the wait or watch whose pid `marker` holds is told what replaced it, beside that marker and never another
-    one's: a wait's `<lane>.pid` and a caller's `wait-<caller>.pid` or `watch-<caller>.pid` swap `.pid` for `.replaced`;
-    a watch's `<lane>.watch` (one on a lane of another machine, or forwarded here) keeps its name:
-    `<lane>.watch.replaced`, never the wait's `<lane>.replaced`."""
+    one's: a caller's `wait-<caller>.pid` or `watch-<caller>.pid` (and a flat `<target>.pid`) swap `.pid` for
+    `.replaced`; a marker with no suffix (a lane's `.meta/pid` or `.meta/watch`: one of a lane on another machine, or
+    forwarded here) keeps its name: `pid.replaced`, `watch.replaced`."""
     return marker.with_suffix(".replaced") if marker.suffix == ".pid" else marker.with_name(f"{marker.name}.replaced")
 
 
@@ -207,7 +207,8 @@ def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: 
     if not running:
         return None
     pid = running[0]
-    replaced = pid_path.with_suffix(".replaced")
+    replaced = replaced_marker(pid_path)
+    replaced.parent.mkdir(parents=True, exist_ok=True)
     write_json(replaced, {"pid": pid, "by": by})
     try:
         # A detached wait leads no session of its own: its group is the first
@@ -227,7 +228,7 @@ def replace_running(pid_path: Path, running: tuple[int, str | None] | None, by: 
 
 def stopped_message(lane: str, pid_path: Path, until_file: Path | None) -> str:
     """What a stopped foreground wait prints: never a lane result."""
-    replaced = pid_path.with_suffix(".replaced")
+    replaced = replaced_marker(pid_path)
     try:
         record = json.loads(replaced.read_text())
     except (OSError, ValueError):

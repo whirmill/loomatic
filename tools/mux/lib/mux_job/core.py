@@ -526,16 +526,11 @@ def set_size(fd: int, size: bytes) -> None:
 
 # Owners -----------------------------------------------------------------------------------------
 
-LANE_FILE = re.compile(r"[^A-Za-z0-9_.-]")  # mux_lane.state.state_path's sanitizing of a lane name
-
-
 def lane_live(lane: str) -> bool:
-    """Whether lane `lane` is open on this machine: its start record (<lane>.lane: a lane started here, or forwarded
-    here by another machine) is in the lane state directory. By name: a lane
+    """Whether lane `lane` is open on this machine: its start record (<lane>/.meta/lane.json: a lane started here, or
+    forwarded here by another machine) is in the lane state directory (mux_shared.lane_file). By name: a lane
     restarted under its name has a new generation, and its jobs from before stay its own."""
-    directory = mux_shared.lane_state_dir()
-    stem = LANE_FILE.sub("_", lane)
-    return (directory / f"{stem}.lane").exists()
+    return mux_shared.lane_file(lane, ".lane").exists()
 
 
 def other_live_lane(data: Record) -> str | None:

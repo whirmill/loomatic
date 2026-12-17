@@ -23,7 +23,9 @@ from .delivery import view as assignment_view
 from .processes import any_wait
 from .results import lane_result, route_of, route_text
 from .scope import is_child
-from .state import digest, lane_records, last_line, read_json, sent_marker, state_path, use_record
+from .state import (
+    digest, flat_record_note, lane_records, last_line, read_json, sent_marker, state_path, use_record,
+)
 from .texts import engine
 
 
@@ -167,6 +169,8 @@ def status(args: argparse.Namespace) -> int:
                              if record.get("pane_id") and not record.get("machine")}
         found, forwarded_warnings = status_rows(coordinators)
         rows += found
+    if flat := flat_record_note():  # the previous layout's records: named, never read (#234, 13d)
+        forwarded_warnings.append(flat)
     # This machine's remote pause (pausing.py) and the caller's own pane, once: never in a status another machine
     # forwarded here (its rows; the caller is on that machine).
     note = mine_line = None

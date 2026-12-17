@@ -53,7 +53,7 @@ def replace_file(path: Path, data: str | bytes, *, fsync: bool = True, mode: int
     A reader in another process (laneguard, forge-task, git-ff-default, lane
     status, lane-heavy status) sees the old content or the new, never part of one; a write that fails leaves
     the old content and no temporary file. The temporary name starts with "." and ends with ".tmp", so no
-    record glob (*.lane, *.forward, *.json) matches it, and the lane engine's prune_state removes one a killed
+    record glob (*.json) matches it, and the lane engine's prune_state removes one a killed
     writer left. Ephemeral runtime records (such as /tmp slot files in mux_heavy) pass `fsync=False` to
     keep atomic replacement without paying for a disk flush. `mode`: the file's (write_private: 0600).
     """
@@ -464,10 +464,62 @@ def lane_caller(env: Mapping[str, str] | None = None) -> str | None:
 
 
 def lane_state_dir(env: Mapping[str, str] | None = None) -> Path:
-    """The lane engine's state directory, ${XDG_STATE_HOME:-~/.local/state}/lane: records, pointers, markers and
-    lane directories. Every reader in the mux component uses this; the copies installed on their own
-    (git-ff-default, forge-task's lanes.py, safe-run) mirror the same literal."""
+    """The lane engine's state directory, ${XDG_STATE_HOME:-~/.local/state}/lane: one directory per lane
+    (LANE_META), the bare panes' records and the machine-wide entries. Every reader in the mux component uses this;
+    the copies installed on their own (git-ff-default, the Rex lane runner) mirror the same literal."""
     return state_home(env) / "lane"
+
+
+# One directory per lane (#234, 13d): <state>/lane/<name>/ holds the lane's files `put` copies and its --new-result
+# files, and in its metadata directory (.meta, a dot name `put` cannot write) everything the engine keeps about it.
+# LANE_FILES maps the suffix of each flat file of the previous layout (<state>/lane/<name><suffix>) to its name there.
+# Only a lane name has a directory: any other target (a bare pane's ID) keeps the flat file.
+LANE_META = ".meta"
+LANE_FILES = {
+    ".lane": "lane.json",  # the start record
+    ".forward": "forward.json",  # the pointer to a lane on another machine
+    ".session": "session",  # the session a lane's Codex or agy reported (lane_session.py)
+    ".log": "log",  # the lane log
+    ".checkpoints": "checkpoints",  # the lane's checkpoints (lane checkpoint)
+    ".pid": "pid",  # a wait's pid marker of no caller (a forwarded wait's, a target with no record directory)
+    ".replaced": "pid.replaced",
+    ".watch": "watch",  # a watch's pid marker on a lane of another machine (its pointer here)
+    ".watch.replaced": "watch.replaced",
+    ".remote-pid": "remote-pid",  # a wait another machine forwarded here
+}
+LANE_DIR_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # mux_lane.config.LANE_NAME
+
+
+def lane_file(lane: str, suffix: str, env: Mapping[str, str] | None = None) -> Path:
+    """Where the lane engine keeps `lane`'s file of this kind (a LANE_FILES suffix): in the lane's metadata directory
+    for a lane name; flat (<state>/lane/<name><suffix>, the name made safe) for any other suffix or target."""
+    directory = lane_state_dir(env)
+    if suffix in LANE_FILES and LANE_DIR_NAME.fullmatch(lane):
+        return directory / lane / LANE_META / LANE_FILES[suffix]
+    return directory / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)
+
+
+def lane_records(suffix: str = ".lane", env: Mapping[str, str] | None = None) -> list[tuple[str, Path]]:
+    """(lane, path) of every lane here with a file of this kind (".lane": a start record; ".forward": a pointer), by
+    name. Never a flat file of the previous layout (flat_records)."""
+    directory = lane_state_dir(env)
+    try:
+        names = sorted(path.name for path in directory.iterdir() if LANE_DIR_NAME.fullmatch(path.name))
+    except OSError:
+        return []
+    return [(name, path) for name in names if (path := lane_file(name, suffix, env)).is_file()]
+
+
+def flat_records(env: Mapping[str, str] | None = None) -> list[str]:
+    """The lanes a flat start record or pointer of the previous layout (<name>.lane, <name>.forward) still names here:
+    never read (the lane is invisible to this version), only named, so the user closes it with the previous version
+    or removes the file."""
+    try:
+        paths = sorted(lane_state_dir(env).iterdir())
+    except OSError:
+        return []
+    return [path.name for path in paths
+            if path.suffix in (".lane", ".forward") and LANE_DIR_NAME.fullmatch(path.stem) and path.is_file()]
 
 
 def lane_of_pane(env: Mapping[str, str]) -> str | None:
@@ -476,17 +528,12 @@ def lane_of_pane(env: Mapping[str, str]) -> str | None:
     panes = {env.get("HERDR_PANE_ID"), env.get("REX_BLOCK")} - {None, ""}
     if not panes:
         return None
-    state = lane_state_dir(env)
-    try:
-        paths = sorted(state.glob("*.lane"))
-    except OSError:
-        return None
-    for path in paths:
+    for lane, path in lane_records(".lane", env):
         data = read_json(path)
         if data is None or data.get("machine"):
             continue  # unreadable, or a lane mirrored to another machine before #220 (its pane lives there)
         if data.get("pane_id") in panes:
-            return path.stem
+            return lane
     return None
 
 
