@@ -33,6 +33,7 @@ import pytest
 
 from fake_layouts import DESKTOP, FakeHerdr, layout
 from gate_python import system_path
+from loomatic_testkit.constants import constants
 
 ROOT = Path(__file__).resolve().parents[4]
 PLUGIN = ROOT / "tools/mux/herdr-plugins/laneguard"
@@ -73,8 +74,9 @@ class Hook:
         # A home and PATH without lane, herdr-service or mux-service: the plugin's library is the repository's.
         self.env = {"HOME": str(base / "home"), "PATH": system_path(), "HERDR_BIN_PATH": str(self.herdr),
                     "FAKE_LOG": str(self.log), "XDG_STATE_HOME": str(base / "state"), "FAKE_LABEL": "",
-                    "FAKE_AGENTS": str(self.agents), "LANE_GUARD_SETTLE_S": "0", "LANE_BIN": str(base / "missing"),
-                    "LANE_GUARD_SERVICE_BIN": str(base / "mux-service")}
+                    "FAKE_AGENTS": str(self.agents), "LANE_GUARD_SETTLE_S": "0",
+                    **constants({"laneguard.LAUNCHER": str(base / "missing"),
+                                 "mux_lane.guard.SERVICE_BIN": str(base / "mux-service")})}
 
     def fire(self, pane: str, status: str = "", kind: str = "pane_agent_status_changed", prefix: str = "herdr notification",
              plugin: Path = PLUGIN / "laneguard.py", **env: str) -> list[str]:

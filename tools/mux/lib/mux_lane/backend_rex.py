@@ -77,18 +77,18 @@ from .state import lane_record, lane_records
 # NOT_FOUND (3): rex's exit status for a target that does not exist (mux_rex.client).
 REPORTED = ("working", "blocked", "idle", "done", "error")
 # Between the paste of a prompt and its Enter: a TUI may still be taking in a large paste.
-PASTE_SETTLE_S = float(mux_shared.lane_env("REX_PASTE_SETTLE_S") or 0.3)
+PASTE_SETTLE_S = mux_shared.constant("mux_lane.backend_rex.PASTE_SETTLE_S", 0.3)
 # A harness that reports nothing at startup is ready once its screen has been still this long.
-QUIET_READY_S = float(mux_shared.lane_env("REX_QUIET_READY_S") or 3)
+QUIET_READY_S = mux_shared.constant("mux_lane.backend_rex.QUIET_READY_S", 3.0)
 # How long a submitted prompt has to show (a new report, or the harness exiting): SUBMIT_MS, as on Herdr.
-SUBMIT_S = float(mux_shared.lane_env("REX_SUBMIT_S") or SUBMIT_MS / 1000)
+SUBMIT_S = mux_shared.constant("mux_lane.backend_rex.SUBMIT_S", SUBMIT_MS / 1000)
 READY_S = TRUST_READY_MS / 1000  # readiness, like `herdr agent start --timeout 90000`
 # A submission check that hears nothing on the stream looks this often (the harness may report nothing new).
 SUBMIT_BACKSTOP_S = 5.0
 # A state wait that hears nothing on the stream looks this often (a transition the stream never carried).
 LOOK_BACKSTOP_S = FILE_BACKSTOP_S
 # A state wait without an event stream (rex events unavailable) looks this often.
-NO_EVENTS_POLL_S = float(mux_shared.lane_env("REX_NO_EVENTS_POLL_S") or 1.0)
+NO_EVENTS_POLL_S = mux_shared.constant("mux_lane.backend_rex.NO_EVENTS_POLL_S", 1.0)
 # What the submission of a prompt showed (the send marker's `submitted`): the harness reported
 # work, stopped on a dialog or exited on it; or nothing showed within SUBMIT_S.
 SUBMITTED = tuple(Submitted)
@@ -221,9 +221,13 @@ def dialog_in(lines: list[str], kind: str | None) -> str | None:
     return None
 
 
+RUNNER = ""  # the lane runner to start, "" for the one beside this package (runner_path)
+
+
 def runner_path() -> Path:
-    """mux_rex/lane_runner.py: LANE_REX_RUNNER, else next to this package (repository or installed)."""
-    named = mux_shared.lane_env("REX_RUNNER")
+    """mux_rex/lane_runner.py: RUNNER (a module constant only the test kit sets), else next to this package
+    (repository or installed)."""
+    named = mux_shared.constant("mux_lane.backend_rex.RUNNER", RUNNER)
     if named:
         return Path(named)
     here = Path(__file__).resolve()
@@ -627,8 +631,10 @@ class RexBackend(RexProvider):
         runner refuses to start the harness anywhere but cwd (Rex starts a terminal in the home directory when -c
         names no directory)."""
         env = {**env, **mux_shared.lane_marks({"_GENERATION": generation})}  # which start of that name this block is
-        # How long the runner waits for the record: LANE_START_READY_S (or its alias), passed on under the neutral name.
-        forward = {"LANE_START_READY_S": mux_shared.lane_env("START_READY_S")}
+        # The test kit's constants (its seam, mux_shared.constant: the runner's START_READY_S among them), only while
+        # its marker is set: Rex starts the window with none of this environment.
+        seam = (mux_shared.TEST_CONSTANTS, mux_shared.TEST_MARKER)
+        forward = {key: os.environ.get(key) for key in seam} if all(os.environ.get(key) for key in seam) else {}
         if not Path(cwd).is_dir():
             raise LaneError(f"{cwd} is not a directory (Rex would start the lane in your home directory)")
         # The CLI the login check ran (this PATH), not whatever the login shell there finds first.

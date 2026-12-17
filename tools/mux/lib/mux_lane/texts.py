@@ -239,9 +239,9 @@ See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `
 outcome, printing each lane's and the re-arm command. Lanes here are followed on
 Herdr's event bus with one subscription for all their panes (each state change,
 pane moves and exits followed as `wait` does), the result files and checkpoints
-re-read at least every LANE_CHECKPOINT_BACKSTOP_S (15 s) and the states
+re-read at least every 15 s and the states
 every LANE_FILE_BACKSTOP_S (60 s); without the bus they are polled every
-LANE_WATCH_POLL_S (5 s), logged once. Lanes on other machines are watched
+5 s, logged once. Lanes on other machines are watched
 there: one forwarded `watch` per machine (`help machines`), and the first
 outcome of any machine ends the others. It judges
 each lane as `wait` does (one engine), reporting:
@@ -539,8 +539,8 @@ own job (without the event bus such a lane is noticed only at the timeout).
 The idle grace does not run out while the lane's own background job runs: a
 shell (sh, bash, zsh, dash, ksh, fish) below the lane's harness (a descendant of
 the pane's shell, `herdr pane process-info` shell_pid, not its direct child), started at least
-LANE_HARNESS_GRACE_S (default 60 s) after its harness, before or after the
-last send, and running for LANE_JOB_MIN_S (default 30 s), such as a CI or
+60 s after its harness, before or after the
+last send, and running for 30 s, such as a CI or
 backup watch run in the background (Claude Code's "N shells"). The wait then keeps waiting (logged once per job, by pid and
 command name, never its arguments) and the grace counts from the last time the
 job was seen, checked every grace period; --timeout-min still bounds it. A wait
@@ -585,7 +585,7 @@ checkpoints recorded since the send (removed in #138: --checkpoint-file,
 --checkpoint-pattern and --no-checkpoints; a lane records one with `checkpoint`).
 Checkpoints are read where the result file is: on each
 lane state change and at the file backstop, at most
-LANE_CHECKPOINT_BACKSTOP_S (default 15 s) while they are watched; a wait
+15 s apart while they are watched; a wait
 without --until-file watches them on the event bus only (without it, only the
 settle ends it).""",
     "wakers": """How the coordinator is woken:
@@ -605,7 +605,12 @@ settle ends it).""",
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody
 waits for, and "Coordinator pane <pane> stopped with N lane(s) nobody waits on".""",
     "state": """Each setting named here is read as LANE_<X>, its one name; the call bound also as
-MUX_CALL_S (after LANE_CALL_S).
+MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
+LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
+LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
+LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_*, and LANE_AUTO_PRUNE,
+LANE_WATCH_COALESCE_S and a few other transitional ones until their mechanisms
+retire; every other bound is fixed.
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every forwarded command (a wait at
 its timeout plus 120 s, any other LANE_FORWARD_TIMEOUT_S, default 300 s). A wait stopped by a signal (SIGTERM from a replacement or

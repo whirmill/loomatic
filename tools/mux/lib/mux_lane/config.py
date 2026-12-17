@@ -1,10 +1,11 @@
-"""Constants, some from the environment."""
+"""Constants: the documented LANE_* settings (docs/mux.md, "Lane settings") read from the environment, the rest module
+constants (mux_shared.constant: only the test kit changes one)."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
-from mux_shared import call_s_env, lane_env, lane_env_float
+from mux_shared import call_s_env, constant, lane_env, lane_env_float
 
 RESUME_MS = 20_000
 FILE_POLL_MS = 5_000  # without the event bus only
@@ -13,11 +14,11 @@ FILE_BACKSTOP_S = lane_env_float("FILE_BACKSTOP_S", 60)
 # A lane idle this long with no RESULT: line and no state change wakes the wait anyway.
 IDLE_GRACE_S = lane_env_float("IDLE_GRACE_S", 300)
 # ...unless the lane's own background shell (see own_job) has run at least this long.
-JOB_MIN_S = lane_env_float("JOB_MIN_S", 30)
+JOB_MIN_S = constant("mux_lane.config.JOB_MIN_S", 30.0)
 # An idle lane still on its own job with no RESULT: line is reported once per send after this long.
 JOB_NOTICE_S = lane_env_float("JOB_NOTICE_S", 1200)
 # A shell its harness started this long after itself is a job, not an MCP server or startup helper.
-HARNESS_GRACE_S = lane_env_float("HARNESS_GRACE_S", 60)
+HARNESS_GRACE_S = constant("mux_lane.config.HARNESS_GRACE_S", 60.0)
 SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish"))
 # A harness error at the bottom of a settled lane's screen, by the harness's own markers only:
 # a Codex error line (■), Claude's "API Error", its usage-limit, login and model banners, and Antigravity's
@@ -59,8 +60,8 @@ FORWARD_INTERFACE = 1
 CALL_S = float(call_s_env() or 60)
 # Bounded waits for the state directory flock: `send` errors cleanly past this, post-outcome flush hands off
 # to a detached flusher past this, and the detached flusher caps its own wait at FLUSHER_TIMEOUT_S.
-LOCK_TIMEOUT_S = lane_env_float("LOCK_TIMEOUT_S", 10)
-FLUSH_LOCK_TIMEOUT_S = float(lane_env("FLUSH_TIMEOUT_S") or lane_env("LOCK_TIMEOUT_S") or 10)
+LOCK_TIMEOUT_S = constant("mux_lane.config.LOCK_TIMEOUT_S", 10.0)
+FLUSH_LOCK_TIMEOUT_S = float(lane_env("FLUSH_TIMEOUT_S") or LOCK_TIMEOUT_S)
 FLUSHER_TIMEOUT_S = lane_env_float("FLUSHER_TIMEOUT_S", 120)
 STOPPED_FLUSH_TIMEOUT_S = 2.0
 FLUSH_SWEEP_AGE_S = 86_400.0  # autoprune sweeps/replays .claims/flush-*.json older than 1 day
@@ -68,7 +69,7 @@ CODEX_QUEUE_TIMEOUT_S = lane_env_float("CODEX_QUEUE_TIMEOUT_S", 30)
 PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
 REMOTE_BACKSTOP_S = 10  # a follow with an `alive` check asks it this often
 RESULT_TEXT_MAX = 1_000_000
-FRESH_MAIN_S = lane_env_float("FRESH_MAIN_S", 60)  # bound for git-ff-default
+FRESH_MAIN_S = constant("mux_lane.config.FRESH_MAIN_S", 60.0)  # bound for git-ff-default
 TRUST_READY_MS = 90_000  # readiness after the trust dialog, like `herdr agent start --timeout`
 
 
@@ -127,16 +128,16 @@ CHECKPOINT_PATTERN = "^CHECKPOINT"
 # before kinds) or with one this copy does not know, are summaries.
 CHECKPOINT_KINDS = ("summary", "question", "alert")
 # With checkpoints on, the file backstop is at most this: a checkpoint changes no lane state.
-CHECKPOINT_BACKSTOP_S = lane_env_float("CHECKPOINT_BACKSTOP_S", 15)
+CHECKPOINT_BACKSTOP_S = constant("mux_lane.config.CHECKPOINT_BACKSTOP_S", 15.0)
 REPLACED_EXIT = 5  # a wait replaced by a newer send or wait on its lane: not an event
 # watch or wait not armed: a lane named holds a delivered result not acknowledged, or every lane named settled
 # with its result acknowledged. Not a lane result; argparse errors share it and are no outcome either.
 NOT_ARMED_EXIT = 2
 RESULT_LINES = 200  # `result` prints at most this many last lines by default
-WATCH_POLL_S = lane_env_float("WATCH_POLL_S", 5)  # `watch`: lanes on this machine
+WATCH_POLL_S = constant("mux_lane.config.WATCH_POLL_S", 5.0)  # `watch`: lanes on this machine
 # `watch`: how often it checks its lanes' records and send markers with no event (a stat each: they are read
 # only when changed).
-WATCH_TICK_S = lane_env_float("WATCH_TICK_S", 10)
+WATCH_TICK_S = constant("mux_lane.config.WATCH_TICK_S", 10.0)
 PUT_MAX = 1_000_000
 PUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 BRANCH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")

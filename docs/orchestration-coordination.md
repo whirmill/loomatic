@@ -236,7 +236,7 @@ like a local one.
   with `lane checkpoint`).
 - A final `RESULT:` line wins over a checkpoint (its outcome lists the checkpoints recorded since the send).
 - Checkpoints are read with the result file, on each lane state change and at the backstop, at most 15 s while they are
-  watched (`LANE_CHECKPOINT_BACKSTOP_S`); a wait without `--until-file` uses the same event-bus watch.
+  watched; a wait without `--until-file` uses the same event-bus watch.
 
 ## Herdr's event bus
 
@@ -259,8 +259,8 @@ server, a shell outside Herdr) the helpers fall back to polling and say so in th
   quoting its last screen line, so the coordinator reads the pane and re-arms only for a real background job.
 - The grace does not run out while the lane's own background job runs: a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`,
   `fish`) below the lane's harness, a descendant of the pane's shell (`herdr pane process-info` `shell_pid`) but not its
-  direct child, started at least `LANE_HARNESS_GRACE_S` (60 s) after its harness and running for `LANE_JOB_MIN_S`
-  (30 s); MCP servers and helpers start with the harness and stay excluded. The wait logs it once (pid and command
+  direct child, started at least 60 s after its harness and running for at least
+  30 s; MCP servers and helpers start with the harness and stay excluded. The wait logs it once (pid and command
   names, never arguments), keeps waiting and counts the grace from the last time it saw the job; `--timeout-min`
   (default 60) still bounds it. A wait with no send marker, or a pane Herdr gives no process info for, keeps the plain grace.
 - `herdr-service` (mux-service's one core, `mux_service`) subscribes to no event: its runner, which the pane's shell
@@ -333,7 +333,7 @@ marker stays the truth, the agent state a hint; nothing touches the lane.
   reads the pane and re-arms, or answers. A lane machine's engine gives it only when the coordinator asks (`notice` in
   the marker or spec).
 - With Rex lanes the watch keeps one `rex events` stream across its rounds and checks records and send markers by their
-  stats every `LANE_WATCH_TICK_S` (10 s); another machine's rows wake it at once through an `os.pipe()`. With Herdr lanes
+  stats every 10 s; another machine's rows wake it at once through an `os.pipe()`. With Herdr lanes
   the pipe cannot wake the stream, so the watch keeps a 1-2 s tick for another machine's news.
 
 ## Delivery records and an event log per lane
@@ -423,7 +423,7 @@ stays silent then. It is a safety net, not a waker: it cannot start a coordinato
 Rex has no counterpart ([mux](mux.md#lane-guard-on-rex)): there the armed waits are the only safety net.
 
 The same plugin covers herdr-service panes: on `pane.exited` and `pane.closed` of a pane a running service's record
-names, the handler runs `mux-service closed <pane>` with `MUX_BACKEND=herdr` (found through `LANE_GUARD_SERVICE_BIN`, the
-server's PATH or `~/.local/bin`), that is `herdr-service closed`, which stays quiet for a deliberate `stop` or an exit
+names, the handler runs `mux-service closed <pane>` with `MUX_BACKEND=herdr` (found on the
+server's PATH or in `~/.local/bin`), that is `herdr-service closed`, which stays quiet for a deliberate `stop` or an exit
 already reported, tells once when both events fire, and otherwise notifies with `herdr-service restart <name>`
 ([Persistent services](herdr.md#persistent-services)). On Rex `mux-service closed` exits 69 naming the gap.

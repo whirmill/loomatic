@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_rex import LaneRexTestCase, ROOT, SESSION  # noqa: E402
 
 
@@ -106,7 +107,7 @@ class SubmissionResumeRexTest(LaneRexTestCase):
 
     def test_an_unconfirmed_or_legacy_submission_keeps_the_pre_wait(self) -> None:
         self.start("lane-d", mode="deaf")
-        sent = self.lane("send", "lane-d", "hello", "--no-wait", LANE_REX_SUBMIT_S="1")
+        sent = self.lane("send", "lane-d", "hello", "--no-wait", **constants({"mux_lane.backend_rex.SUBMIT_S": 1}))
         self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
         self.assertIn("showed no activity", sent.stdout)
         self.assertEqual(self.sent("lane-d")["submitted"], "unconfirmed")

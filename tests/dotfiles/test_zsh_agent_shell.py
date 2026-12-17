@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from detached import run_detached
 from gate_python import system_path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,7 +92,7 @@ def fixture(home: Path) -> dict[str, str]:
 def run_zsh(args: list[str], env: dict[str, str], *, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
     zsh = shutil.which("zsh")
     assert zsh, "zsh is required"
-    return subprocess.run(
+    return run_detached(
         [zsh, *args],
         env=env,
         input=stdin_text,

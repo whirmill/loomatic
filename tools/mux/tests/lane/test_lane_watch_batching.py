@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_CODEX, temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_herdr_events import FakeServer  # noqa: E402
 from test_lane_core import ROOT, TOOL, lane_module, no_auto_prune, path_without_ff  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase  # noqa: E402
@@ -104,8 +105,7 @@ class HerdrWatchBatchingTests(unittest.TestCase):
             "HERDR_ENV": "1",
             "HERDR_PANE_ID": "w1:p7",
             "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
-            "LANE_WATCH_POLL_S": "0.1",
-            "LANE_CHECKPOINT_BACKSTOP_S": "0.1",
+            **constants({"mux_lane.config.WATCH_POLL_S": 0.1, "mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.1}),
             "LANE_IDLE_GRACE_S": "600",
             "LANE_AUTO_PRUNE": "0",
         }
@@ -175,9 +175,8 @@ class HerdrWatchBatchingTests(unittest.TestCase):
         return proc
 
     def start_watch_default_backstop(self, *args: str, env_extra: dict[str, str] | None = None) -> subprocess.Popen[str]:
-        """Start `lane watch` without pinning LANE_CHECKPOINT_BACKSTOP_S low (uses the 15 s default)."""
-        env = {**self.env, **(env_extra or {})}
-        env.pop("LANE_CHECKPOINT_BACKSTOP_S", None)
+        """Start `lane watch` without pinning config.CHECKPOINT_BACKSTOP_S low (uses the 15 s default)."""
+        env = {**self.env, **(env_extra or {}), **constants({"mux_lane.config.WATCH_POLL_S": 0.1})}
         proc = subprocess.Popen(
             [sys.executable, str(TOOL), "watch", *args],
             env=env,
@@ -731,7 +730,8 @@ class RexWatchBatchingTests(LaneRexTestCase):
     def start_watch(self, *args: str, **env: str) -> subprocess.Popen[str]:
         proc = subprocess.Popen(
             [sys.executable, str(LANE), "watch", *args],
-            env=self.env(LANE_CHECKPOINT_BACKSTOP_S="0.1", LANE_WATCH_POLL_S="0.1", **env),
+            env=self.env(**constants({"mux_lane.config.CHECKPOINT_BACKSTOP_S": 0.1, "mux_lane.config.WATCH_POLL_S": 0.1}),
+                         **env),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

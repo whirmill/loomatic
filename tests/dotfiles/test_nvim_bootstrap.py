@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -18,6 +17,7 @@ import setup_nvim
 
 from bootstrap import BootstrapApp, load_manifest, parse_version, version_at_least
 from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
+from detached import run_detached
 from gate_python import system_path
 from setup_nvim import build_nvim_commands, isolated_environment, run_commands
 
@@ -210,7 +210,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
                 if flag:
                     command += ["--cmd", flag]
                 command += ["-c", f"luafile {script}"]
-                completed = subprocess.run(
+                completed = run_detached(
                     command, env=env | {"LOOMATIC_TEST_LOG": str(log_path)}, text=True, capture_output=True, timeout=60, check=False
                 )
                 ensure(completed.returncode == 0, f"nvim failed for {flag or 'no flag'}: {completed.stderr}")
@@ -278,7 +278,7 @@ vim.cmd 'qall!'
                 (bin_dir / name).chmod(0o755)
             path = system_path(bin_dir)
             log_path = root / "result.json"
-            completed = subprocess.run(
+            completed = run_detached(
                 [nvim, "--headless", "-u", "NONE", "-i", "NONE", "--cmd", f"set rtp^={config_root}", "-c", f"luafile {script}"],
                 env=env | {"PATH": path, "LOOMATIC_TEST_LOG": str(log_path)}, text=True, capture_output=True, timeout=60,
                 check=False,

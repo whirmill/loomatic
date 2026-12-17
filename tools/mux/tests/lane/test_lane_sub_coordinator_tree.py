@@ -30,6 +30,7 @@ from fake_mux_fixtures import (  # noqa: E402
     FAKE_AGENT, FAKE_HERDR_SERVER, FAKE_REX, FAKE_SHELL, write_fakes,
 )
 from gate_python import system_path  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
 from fake_forwarding import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, MACHINE_SSH as MACHINE_FAKE_SSH, MACHINE_ZSH as MACHINE_FAKE_ZSH,
@@ -401,8 +402,7 @@ class HerdrSubTestCase(_SubCoordAssertionsMixin, LifecycleTestCase):
             "FAKE_REX_STATE": str(rex_state),
             "SHELL": str(rex_bin / "ksh"),
             "FAKE_AGENT_MODE": "idle",
-            "LANE_REX_QUIET_READY_S": "0.5",
-            "LANE_REX_PASTE_SETTLE_S": "0.05",
+            **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05}),
             **hygiene.env(),
         }
         return rex_bin, rex_state, rex_env

@@ -14,6 +14,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, ROOT, TOOL, git_repo, lane_module, no_auto_prune,
 )
@@ -457,7 +458,8 @@ class LifecycleStartTests(LifecycleTestCase):
         self.assertIn("fresh main: git-ff-default exit 1: fetch failed", failed.stdout)
         self.fake_ff("sleep 30")
         started = time.monotonic()
-        slow = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd), LANE_FRESH_MAIN_S="1")
+        slow = self.run_tool("start", "lane-s", "--kind", "claude", "--cwd", str(self.cwd),
+                             **constants({"mux_lane.config.FRESH_MAIN_S": 1}))
         self.assertEqual(slow.returncode, 0, slow.stderr)
         self.assertIn("fresh main: git-ff-default timed out after 1 s", slow.stdout)
         self.assertLess(time.monotonic() - started, 15)

@@ -7,8 +7,9 @@ Runs with the event in HERDR_PLUGIN_EVENT_JSON (`event` and `data`; HERDR_PLUGIN
 fresh result nobody waits for, a coordinator pane idle or gone with lanes that need a wait, a gone service pane for
 `mux-service closed`) and notifies through the provider: docs/mux.md, Capability differences (pane-state hook).
 
-The library is the one the installed `lane` runs (the mux component's ~/.local/lib/mux, beside ~/.local/bin; LANE_BIN
-overrides), or the repository's beside this file; without it the hook does nothing. Silent on any failure.
+The library is the one the installed `lane` runs (the mux component's ~/.local/lib/mux, beside ~/.local/bin; the test
+kit's LAUNCHER constant comes first), or the repository's beside this file; without it the hook does nothing. Silent
+on any failure.
 """
 from __future__ import annotations
 
@@ -38,16 +39,30 @@ import shutil
 from pathlib import Path
 
 
+# The `lane` whose library comes first, "" for none: a module constant only the test kit sets, through the seam of
+# mux_shared.constant (read here by hand: mux_shared is not importable before lib_dir runs).
+LAUNCHER = ""
+
+
+def launcher() -> str:
+    """LAUNCHER, or the test kit's override ("laneguard.LAUNCHER" in LOOMATIC_TEST_CONSTANTS while its marker,
+    LOOMATIC_TEST_HOME, is set)."""
+    raw = os.environ.get("LOOMATIC_TEST_CONSTANTS")
+    if not raw or not os.environ.get("LOOMATIC_TEST_HOME"):
+        return LAUNCHER
+    return str(json.loads(raw).get("laneguard.LAUNCHER", LAUNCHER))
+
+
 def lib_dir() -> str | None:
     """The directory holding the lane engine (mux_lane), mux_provider and mux_shared, put on sys.path: where it is
-    importable already, else the library the installed `lane` runs (LANE_BIN, lane on PATH, ~/.local/bin/lane:
+    importable already, else the library the installed `lane` runs (launcher, lane on PATH, ~/.local/bin/lane:
     lib/mux or lib beside its bin), else the repository's beside this plugin; None without one."""
     with contextlib.suppress(ImportError, ValueError):
         spec = importlib.util.find_spec("mux_lane")
         if spec is not None and spec.submodule_search_locations:
             return str(Path(list(spec.submodule_search_locations)[0]).parent)
     roots = [Path(candidate).resolve().parent.parent
-             for candidate in (os.environ.get("LANE_BIN"), shutil.which("lane"), str(Path.home() / ".local/bin/lane"))
+             for candidate in (launcher(), shutil.which("lane"), str(Path.home() / ".local/bin/lane"))
              if candidate and Path(candidate).is_file()]
     for lib in [path for root in roots for path in (root / "lib/mux", root / "lib")] + [
             Path(__file__).resolve().parent.parent.parent / "lib"]:

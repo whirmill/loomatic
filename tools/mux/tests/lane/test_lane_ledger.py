@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import FAKE_CODEX, FAKE_HERDR_CLI, temporary_directory  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
 
 
@@ -166,7 +167,7 @@ class LedgerTests(unittest.TestCase):
     def test_the_lock_trace_records_waits_and_holds_only_when_asked(self) -> None:
         import fcntl
         trace = Path(self.tmp.name) / "lock trace.jsonl"
-        self.ledger.append("lane-l", "start")  # LANE_LOCK_TRACE unset: nothing is written
+        self.ledger.append("lane-l", "start")  # state.LOCK_TRACE unset: nothing is written
         self.assertFalse(trace.exists())
         # The holder lets go only once this process has asked for the lock (its first flock call), and
         # keeps it 0.3 s more: so this process waits at least that long, however loaded the machine.
@@ -174,7 +175,7 @@ class LedgerTests(unittest.TestCase):
                   "from mux_lane.state import records_locked\n"
                   "with records_locked():\n"
                   "    print('held', flush=True); sys.stdin.readline(); time.sleep(0.3)\n")
-        env = {**os.environ, "LANE_LOCK_TRACE": str(trace)}
+        env = {**os.environ, **constants({"mux_lane.state.LOCK_TRACE": str(trace)})}
         holder = subprocess.Popen([sys.executable, "-c", script, "send", "a secret prompt", str(ROOT / "tools/mux/lib")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(holder.kill)
@@ -186,7 +187,7 @@ class LedgerTests(unittest.TestCase):
                 holder.stdin.close()  # the holder's readline returns: it releases 0.3 s later
             flock(fd, operation)
 
-        with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}), \
+        with unittest.mock.patch.dict(os.environ, constants({"mux_lane.state.LOCK_TRACE": str(trace)})), \
                 unittest.mock.patch.object(fcntl, "flock", asked):
             self.ledger.append("lane-l", "send")  # waits for the holder, then holds the lock itself
         self.assertTrue(holder.stdin.closed, "append never asked for the lock")
@@ -222,7 +223,7 @@ class LedgerTests(unittest.TestCase):
                 os.close(fd)
             write(*args, **kwargs)
 
-        with unittest.mock.patch.dict(os.environ, {"LANE_LOCK_TRACE": str(trace)}), \
+        with unittest.mock.patch.dict(os.environ, constants({"mux_lane.state.LOCK_TRACE": str(trace)})), \
                 unittest.mock.patch.object(self.state, "_trace_lock", probe):
             with self.state.records_locked():
                 pass
@@ -284,8 +285,8 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(self.base / "codex-home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
                     "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LANE_LOCK_TIMEOUT_S", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
-                    "LANE_LOCK_TRACE", "LANE_CODEX_QUEUE_TIMEOUT_S"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
+                    "LANE_CODEX_QUEUE_TIMEOUT_S"):
             self.env.pop(key, None)
         self._holders: list[subprocess.Popen[str]] = []
 
@@ -349,13 +350,12 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
     def test_records_locked_timeout_try_locked_and_lock_trace(self) -> None:
         state_mod = lane_module("state", XDG_STATE_HOME=str(self.state))
         errors_mod = sys.modules["mux_lane.errors"]
-        self.assertIn("LANE_LOCK_TRACE", state_mod.records_locked.__doc__ or "")
-        self.assertIn("LANE_LOCK_TRACE", state_mod.try_locked.__doc__ or "")
-        self.assertIn("LANE_LOCK_TRACE", state_mod._trace_lock.__doc__ or "")
+        for documented in (state_mod.records_locked, state_mod.try_locked, state_mod._trace_lock):
+            self.assertIn("LOCK_TRACE=<path>", documented.__doc__ or "")  # the test constant, never LANE_LOCK_TRACE
+            self.assertNotIn("LANE_LOCK_TRACE", documented.__doc__ or "")
         trace = self.base / "trace.jsonl"
         holder = self.start_lock_holder(30.0)
-        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state),
-                                                   "LANE_LOCK_TRACE": str(trace)}):
+        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), **constants({"mux_lane.state.LOCK_TRACE": str(trace)})}):
             with state_mod.try_locked() as locked:
                 self.assertFalse(locked)
             started = time.monotonic()
@@ -385,7 +385,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                 with self.subTest(extra=extra):
                     started = time.monotonic()
                     res = subprocess.run([sys.executable, str(TOOL), "send", "lane-s", "hello", *extra],
-                                         env={**self.env, "LANE_LOCK_TIMEOUT_S": "0.3"},
+                                         env={**self.env, **constants({"mux_lane.config.LOCK_TIMEOUT_S": 0.3})},
                                          capture_output=True, text=True, timeout=15)
                     self.assertLess(time.monotonic() - started, 5.0)
                     self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -546,7 +546,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                 "checkpoints": {"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0},
             }))
         res = subprocess.run([sys.executable, str(TOOL), "watch", *lanes, "--foreground"],
-                             env={**self.env, "LANE_LOCK_TRACE": str(trace)},
+                             env={**self.env, **constants({"mux_lane.state.LOCK_TRACE": str(trace)})},
                              capture_output=True, text=True, timeout=30)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         rows = [json.loads(line) for line in trace.read_text().splitlines()]
