@@ -139,5 +139,4 @@ def test_the_runner_and_laneguard_read_the_seam_by_hand_alike() -> None:
         os.environ.pop(TEST_MARKER)
         assert (runner.start_ready_s(), guard.launcher()) == (30.0, "")
     with mock.patch.dict(os.environ, {"LANE_START_READY_S": "0.5", "LANE_BIN": "/x/lane"}):
-        os.environ.pop(TEST_CONSTANTS, None)
         assert (runner.start_ready_s(), guard.launcher()) == (30.0, "")

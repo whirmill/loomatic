@@ -285,7 +285,7 @@ class BoundedLockAndFlusherTests(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.state), "FAKE_WAIT": "done", "CODEX_HOME": str(self.base / "codex-home"),
                     "HERDR_SOCKET_PATH": str(self.base / "no-herdr.sock"),
                     "LANE_AUTO_PRUNE": "0", "HERDR_PANE_ID": "w1:p7"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LOOMATIC_TEST_CONSTANTS", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",                     "LOOMATIC_LANE", "LANE_FLUSH_TIMEOUT_S", "LANE_FLUSHER_TIMEOUT_S",
                     "LANE_CODEX_QUEUE_TIMEOUT_S"):
             self.env.pop(key, None)
         self._holders: list[subprocess.Popen[str]] = []

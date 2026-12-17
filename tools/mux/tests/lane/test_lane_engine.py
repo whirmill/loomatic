@@ -371,7 +371,6 @@ class NeutralEnvNameTests(unittest.TestCase):
     def test_config_constants_ignore_their_former_setting_and_follow_the_test_seam(self) -> None:
         for attribute, default in (("WATCH_POLL_S", 5.0), ("LOCK_TIMEOUT_S", 10.0)):
             with self.subTest(attribute=attribute), unittest.mock.patch.dict(os.environ):
-                os.environ.pop("LOOMATIC_TEST_CONSTANTS", None)
                 self.assertEqual(getattr(lane_module("config", **{f"LANE_{attribute}": "7"}), attribute), default)
                 seam = constants({f"mux_lane.config.{attribute}": 7})
                 self.assertEqual(getattr(lane_module("config", **seam), attribute), 7.0)
@@ -395,7 +394,7 @@ class NeutralEnvNameTests(unittest.TestCase):
         readers = (("CODEX_QUEUE_TIMEOUT_S", processes.codex_queue_timeout),
                    ("FLUSH_TIMEOUT_S", ledger.flush_timeout), ("FLUSHER_TIMEOUT_S", ledger.flusher_timeout))
         # The state lock's bound is a module constant: its former LANE_LOCK_TIMEOUT_S is ignored, the seam is read.
-        self.only({"LANE_LOCK_TIMEOUT_S": "7"}, "LOOMATIC_TEST_CONSTANTS")
+        self.only({"LANE_LOCK_TIMEOUT_S": "7"})
         self.assertEqual(state.lock_timeout(), 10.0)
         self.only(constants({"mux_lane.config.LOCK_TIMEOUT_S": 7}), "LOOMATIC_TEST_CONSTANTS")
         self.assertEqual(state.lock_timeout(), 7.0)

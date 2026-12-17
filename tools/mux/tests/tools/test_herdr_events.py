@@ -213,7 +213,7 @@ class LaneEventTests(Base):
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "FAKE_WAIT": "done"}
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S", "LANE_IDLE_GRACE_S",
-                    "LOOMATIC_TEST_CONSTANTS", "LOOMATIC_LANE"):
+                    "LOOMATIC_LANE"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
 
@@ -524,7 +524,7 @@ class WatchEventTests(Base):
         self.env = {**os.environ, "MUX_BACKEND": "herdr", "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_LOG": str(self.calls),
                     "FAKE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base / "state"),
                     "HERDR_SOCKET_PATH": str(self.sock), "LANE_IDLE_GRACE_S": "600"}
-        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S",                     "LOOMATIC_TEST_CONSTANTS", "LOOMATIC_LANE"):
+        for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LANE_FILE_BACKSTOP_S",                     "LOOMATIC_LANE"):
             self.env.pop(key, None)
         self.server = FakeServer(self.sock)
         for lane, pane in (("lane-a", "w1:p1"), ("lane-b", "w1:p2")):

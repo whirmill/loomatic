@@ -20,6 +20,14 @@ def test_the_hermetic_environment() -> None:
                    "LANE_HEAVY_DIR_REQUIRED": "1", "LANE_HEAVY_CPU_SAMPLE_S": "0"}
 
 
+def test_hermetic_env_drops_an_inherited_test_constants() -> None:
+    # The plugin sets the marker (LOOMATIC_TEST_HOME) that makes LOOMATIC_TEST_CONSTANTS live: a caller's (an outer
+    # run's, a shell's) would change module constants across the whole run. Only a test sets its own.
+    env = hermetic_env(source_environment({"PATH": "/bin", "LOOMATIC_TEST_CONSTANTS": '{"mux_lane.config.JOB_MIN_S": 0}',
+                                           "LOOMATIC_TEST_HOME": "/tmp/outer-run"}))
+    assert "LOOMATIC_TEST_CONSTANTS" not in env
+
+
 def test_hermetic_env_strips_multiplexer_and_harness_variables() -> None:
     # fable-b #10: local hermetic_env drops the same multiplexer and harness overrides as REMOTE_SUITE.
     dirty = {
