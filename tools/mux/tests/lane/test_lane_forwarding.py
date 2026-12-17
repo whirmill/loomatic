@@ -80,6 +80,11 @@ uncut="$(dirname "$0")/ssh-uncut"
 if [ -n "$FAKE_SSH_CUT" ]; then "$uncut" "$@" > /dev/null; echo "Connection to box2 closed by remote host." >&2; exit 255; fi
 exec "$uncut" "$@"
 """
+# The lane's machine's login shell with a pane variable of its own (a terminal there, SendEnv), FAKE_PEER_REX_BLOCK.
+LEAKY_ZSH = """#!/bin/sh
+if [ -n "$FAKE_PEER_REX_BLOCK" ]; then export REX_BLOCK="$FAKE_PEER_REX_BLOCK"; fi
+exec "$(dirname "$0")/zsh-unleaked" "$@"
+"""
 # A Pi that logs each call (with where it ran) and is logged in, except on box2 with FAKE_PEER_PI_LOGGED_OUT.
 FAKE_PI = '''#!/bin/sh
 if [ -n "$FAKE_ON_PEER" ]; then where=box2; else where=local; fi
@@ -1781,6 +1786,42 @@ class KeptCursorTests(unittest.TestCase):
             delivery.drop_kept_cursors("fix-x")
             self.assertFalse(meta.parent.exists())
 
+    def test_a_boolean_send_time_is_no_send_time(self) -> None:
+        # #234 B7 review: a trailer row whose `sent` is a boolean (an int subclass) is malformed: never kept.
+        from unittest.mock import patch
+
+        from mux_lane import delivery
+
+        row = {"target": "fix-x", "who": "block:a", "send_id": "s1", "sent": True, "kind": "result",
+               "fields": {"sha256": "a" * 64, "line": "RESULT: done", "state": "idle"}}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
+            self.assertEqual(delivery.keep_cursors([row], "block:a", ["fix-x"]), 0)
+            self.assertFalse((Path(tmp) / "lane/fix-x/.meta/cursor-block:a").exists())
+
+    def test_kept_cursors_are_dropped_under_the_records_lock(self) -> None:
+        # #234 B7 review: dropping a closed lane's kept cursors waits for the records lock keep_cursors writes under,
+        # so a wait finishing meanwhile never interleaves with the removal; a lock held past its bound leaves them.
+        import fcntl
+        from unittest.mock import patch
+
+        from mux_lane import delivery
+
+        row = {"target": "fix-x", "who": "block:a", "send_id": "s1", "sent": 10.0, "kind": "result",
+               "fields": {"sha256": "a" * 64, "line": "RESULT: done", "state": "idle"}}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_STATE_HOME": tmp}), \
+                patch.object(delivery, "lock_timeout", return_value=0.1):
+            self.assertEqual(delivery.keep_cursors([row], "block:a", ["fix-x"]), 1)
+            cursor = Path(tmp) / "lane/fix-x/.meta/cursor-block:a"
+            fd = os.open(Path(tmp) / "lane", os.O_RDONLY)  # another holder of the lock: its own descriptor
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                delivery.drop_kept_cursors("fix-x")
+                self.assertTrue(cursor.is_file(), "dropped while another process held the records lock")
+            finally:
+                os.close(fd)
+            delivery.drop_kept_cursors("fix-x")
+            self.assertFalse(cursor.parent.parent.exists())
+
 
 class ParentageTestCase(ForwardTestCase):
     """A coordinator lane here (sub, depth 1, its pane w9:p5) and its lanes on box2."""
@@ -2102,6 +2143,37 @@ class ForwardedRexTests(RemoteRexTestCase):
         cursor = self.kept_cursor(here)
         self.assertEqual((cursor["send_id"], cursor["result"]), (record["send_id"], digest))
 
+    def test_a_forwarded_wait_writes_the_failure_in_the_record_there(self) -> None:
+        # #234 B7: a failed outcome a forwarded wait handed over is written to the lane's record there (its `failure`,
+        # which `status` there reads), never to this machine; the cursor of it stays here.
+        started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        failed = self.lane("send", "fwd-r", "error:the model is overloaded", "--no-wait")
+        self.assertEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5")
+        self.assertIn("the model is overloaded", waited.stdout, waited.stdout + waited.stderr)
+        meta = self.peer_lanes / "fwd-r/.meta"
+        record = json.loads((meta / "assignment.json").read_text())
+        self.assertEqual((record.get("failure") or {}).get("line"), "the model is overloaded", waited.stdout)
+        self.assertEqual(sorted(meta.glob("cursor-*")), [])
+        here = Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r/.meta"
+        self.assertFalse((here / "assignment.json").exists())
+        self.assertEqual(self.kept_cursor(here)["send_id"], record["send_id"])
+
+    def test_a_forwarded_wait_names_its_caller_by_as_never_by_a_pane_variable_there(self) -> None:
+        # #234 B7 review: a forwarded wait's caller there is the --as this machine sent, even when the process there
+        # holds a pane variable of that machine's (it would name another caller, whose cursor this one never keeps).
+        result = self.sent_result()
+        wrap_executable(self.bin, "zsh", "zsh-unleaked", LEAKY_ZSH)
+        waited = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.5", "--until-file", str(result),
+                           FAKE_PEER_REX_BLOCK="block:99-there")
+        self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
+        self.assertIn("RESULT: done", waited.stdout)
+        here = Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r/.meta"
+        record = json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text())
+        self.assertEqual(self.kept_cursor(here)["send_id"], record["send_id"])
+        self.assertFalse((here / "cursor-block:99-there").exists())
+
     def test_a_rearm_after_a_killed_ssh_connection_returns_the_result(self) -> None:
         # #234 B7: the connection drops after the lane's machine handed the outcome over (its record says delivered):
         # the outcome never reached here, so this caller's cursor never moved, and the re-armed wait returns the result
@@ -2124,6 +2196,16 @@ class ForwardedRexTests(RemoteRexTestCase):
         self.assertIn("already delivered before", again.stdout)
         cursor = self.kept_cursor(here)
         self.assertEqual((cursor["send_id"], cursor["result"]), (record["send_id"], digest))
+        # Exactly once: the next wait of this caller carries the cursor that re-arm kept here and is silent on the
+        # result. The legacy marker's delivery is set aside first (its acknowledgement gate refuses that wait here,
+        # before anything is forwarded, until the ledger retires), so the target judges it by the cursor alone.
+        marker_path = Path(self.env()["XDG_STATE_HOME"]) / "lane/fwd-r.sent"
+        marker = json.loads(marker_path.read_text())
+        marker_path.write_text(json.dumps({key: value for key, value in marker.items() if key != "delivered"}))
+        third = self.lane("wait", "fwd-r", "--foreground", "--timeout-min", "0.05", "--until-file", str(result),
+                          FAKE_AGENT_MODE="working")
+        self.assertNotIn("RESULT: done", third.stdout, third.stdout + third.stderr)
+        self.assertIn("timed out", third.stdout, third.stdout + third.stderr)
 
     def env(self, **extra: str) -> dict[str, str]:
         return merged(super().env(**constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})), extra)

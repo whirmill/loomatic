@@ -141,10 +141,16 @@ def shipped_cursor(target: str, who: str, send_id: str | None) -> dict:
     return dict(data) if isinstance(data, dict) and data.get("send_id") == send_id else {}
 
 
+def caller_env() -> dict[str, str] | None:
+    """The environment assignments.caller reads: this process's own, but none for a command forwarded here (its
+    caller is the --as the forwarding machine named, never a pane variable this machine's process may hold)."""
+    return {} if forwarded_here() else None
+
+
 def caller(as_name: str | None = None) -> str:
     """This process's caller name (assignments.caller); "default" for one it cannot keep (never an error here)."""
     try:
-        return assignments.caller(as_name=as_name)
+        return assignments.caller(caller_env(), as_name=as_name)
     except LaneError:
         return assignments.DEFAULT_CALLER
 
@@ -153,7 +159,8 @@ def view(target: str, who: str, start: Mapping[str, Any] | None = None, *, ask: 
     """`target`'s assignment as `who` sees it now. A lane's record is found from its start record (`start`, read when
     not given) with no multiplexer call when the start recorded the pane's identity; a bare pane's asks the provider
     (assignment.send_target; `ask` False: never, the legacy view instead, as `status` reads every lane). No record
-    (forwarded here, no pane instance, the provider cannot tell): the legacy view."""
+    (no pane instance, the provider cannot tell): the legacy view. A command forwarded here judges by this machine's
+    record too, with the caller's cursor from its envelope (reread)."""
     if start is None and LANE_NAME.fullmatch(target):
         start = start_record(target)
     if not ask and not (start and start.get("server") and start.get("instance")):
@@ -219,7 +226,9 @@ def commit(delivered: bool) -> None:
     staged, ctx.DELIVERY = list(ctx.DELIVERY), []
     if not delivered:
         return
-    if ctx.FORWARDED is not None:  # a watch's local group in a child: printed to its parent, which writes them (apply)
+    # A child process: a watch's local group (printed to its parent, which writes record and cursor: apply) or a command
+    # forwarded from another machine (the record is written here, the cursor goes back to that machine: keep_cursors).
+    if ctx.FORWARDED is not None:
         if forwarded_here():
             for item in staged:
                 with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError):
@@ -237,8 +246,9 @@ WRITTEN = ("sha256", "line", "state", "checkpoints", "reported", "quota", "via",
 
 
 def exported(item: Staged) -> dict:
-    """A staged outcome as a watch's local child sends it back (JSON): its target, caller, pane instance, send and
-    send time, kind and the fields write() reads."""
+    """A staged outcome as a child sends it back in its trailer (JSON), a watch's local child to its parent or a
+    command forwarded here to the machine it came from: its target, caller, pane instance, send and send time, kind and
+    the fields write() reads."""
     found = item.view
     fields = {key: item.fields[key] for key in WRITTEN if item.fields.get(key) is not None}
     if "reported" in fields:
@@ -365,14 +375,15 @@ def keep_cursors(rows: object, who: str, lanes: list[str]) -> int:
         with contextlib.suppress(StateLockBusy, OSError, LaneError, ValueError, TypeError, KeyError):
             target, send_id, sent = str(row["target"]), row["send_id"], row["sent"]
             if (target not in lanes or row["who"] != who or not isinstance(send_id, str) or not send_id
-                    or not isinstance(sent, (int, float))):
+                    or not isinstance(sent, (int, float)) or isinstance(sent, bool)):
                 continue
             fields = row["fields"] if isinstance(row["fields"], dict) else {}
             cursor = cursor_fields(str(row["kind"]), {key: fields[key] for key in WRITTEN if key in fields})
             directory = assignments.lane_meta(target)
             with records_locked(timeout=lock_timeout()):
                 held = mux_shared.read_json(assignments.cursor_path(directory, who)) or {}
-                if isinstance(held.get("sent"), (int, float)) and held["sent"] > sent:
+                if (isinstance(held.get("sent"), (int, float)) and not isinstance(held["sent"], bool)
+                        and held["sent"] > sent):
                     continue  # a later send's cursor, kept here by a later wait
                 kept = {key: value for key, value in held.items() if key not in ("caller", "send_id", "updated")}
                 if held.get("send_id") != send_id or kept.get("sent") != sent:
@@ -383,9 +394,11 @@ def keep_cursors(rows: object, who: str, lanes: list[str]) -> int:
 
 
 def drop_kept_cursors(lane: str) -> None:
-    """Every caller's cursor of a lane on another machine, kept here (keep_cursors): its pointer is gone."""
-    with contextlib.suppress(LaneError, OSError):
+    """Every caller's cursor of a lane on another machine, kept here (keep_cursors): its pointer is gone. Under the
+    records lock, as keep_cursors writes them: a wait finishing meanwhile never leaves a cursor behind a removal."""
+    with contextlib.suppress(StateLockBusy, LaneError, OSError):
         directory = assignments.lane_meta(lane)
-        assignments.drop_cursors(directory)
-        for path in (directory, directory.parent):  # only once empty: nothing else of this machine's is removed
-            path.rmdir()
+        with records_locked(timeout=lock_timeout()):
+            assignments.drop_cursors(directory)
+            for path in (directory, directory.parent):  # only once empty: nothing else of this machine's is removed
+                path.rmdir()
