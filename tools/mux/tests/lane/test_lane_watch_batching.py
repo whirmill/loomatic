@@ -18,7 +18,7 @@ import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_CODEX, temporary_directory  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
 from test_herdr_events import FakeServer  # noqa: E402
-from test_lane_core import ROOT, TOOL, lane_module, no_auto_prune, path_without_ff  # noqa: E402
+from test_lane_core import ROOT, TOOL, lane_module, no_auto_prune, path_without_ff, watch_marker  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase  # noqa: E402
 
 
@@ -204,16 +204,18 @@ class HerdrWatchBatchingTests(unittest.TestCase):
         return predicate()
 
     def wait_watch_armed(self, proc: subprocess.Popen[str], lane: str, timeout: float = 10.0) -> None:
-        watch_file = self.dir / f"{lane}.watch"
+        def watch_file() -> Path:  # re-read: the marker's name is its watch's caller
+            return watch_marker(self.dir, lane)
+
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if watch_file.exists():
+            if watch_file().exists():
                 return
             if proc.poll() is not None:
                 out, err = proc.communicate(timeout=5)
                 self.fail(f"watch exited ({proc.returncode}) before arming {lane}: {out}{err}")
             time.sleep(0.03)
-        self.assertTrue(watch_file.exists(), f"watch never armed {lane}")
+        self.assertTrue(watch_file().exists(), f"watch never armed {lane}")
 
     def wait_subscribers_or_exit(self, server: FakeServer, proc: subprocess.Popen[str], count: int, timeout: float = 10.0) -> None:
         deadline = time.monotonic() + timeout
@@ -550,10 +552,12 @@ class HerdrWatchBatchingTests(unittest.TestCase):
 
         # 3) Codex wake path: detached `lane watch --thread` wakes via `codex queue`.
         def cleanup_detached() -> None:
-            watch_file = self.dir / "lane-pi.watch"
-            if watch_file.exists():
+            def watch_file() -> Path:  # re-read: the marker's name is its watch's caller
+                return watch_marker(self.dir, "lane-pi")
+
+            if watch_file().exists():
                 try:
-                    pid = json.loads(watch_file.read_text()).get("pid")
+                    pid = json.loads(watch_file().read_text()).get("pid")
                     if isinstance(pid, int):
                         os.kill(pid, signal.SIGTERM)
                 except (OSError, ValueError):
@@ -565,7 +569,7 @@ class HerdrWatchBatchingTests(unittest.TestCase):
         )
         self.assertEqual(armed.returncode, 0, armed.stdout + armed.stderr)
         self.assertIn("armed:", armed.stdout)
-        self.assertTrue(self.wait_until(lambda: (self.dir / "lane-pi.watch").exists()), "detached watch never armed")
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.dir, "lane-pi").exists()), "detached watch never armed")
         t2 = time.monotonic()
         self.assertEqual(self.checkpoint_as("lane-pi", "--kind", "question", "codex question").returncode, 0)
         self.assertTrue(
@@ -762,7 +766,9 @@ class RexWatchBatchingTests(LaneRexTestCase):
         msg: str | None = None,
         kind: str | None = None,
     ) -> None:
-        pairs = [f"state={state}", f"app={app}"]
+        # `t`: the wall time Rex stamps the report with (the fake's updated_at), so a report made after the send is
+        # never taken for the idle before it (#234 B4).
+        pairs = [f"state={state}", f"app={app}", f"t={time.time():.6f}"]
         if kind:
             pairs.append(f"kind={kind}")
         if msg:
@@ -778,7 +784,9 @@ class RexWatchBatchingTests(LaneRexTestCase):
         num_lanes: int,
         timeout: float = 10.0,
     ) -> None:
-        watch_file = self.lanes / f"{lane}.watch"
+        def watch_file() -> Path:  # re-read: the marker's name is its watch's caller
+            return watch_marker(self.lanes, lane)
+
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -786,7 +794,7 @@ class RexWatchBatchingTests(LaneRexTestCase):
                 self.fail(f"Rex watch exited ({proc.returncode}) before subscribing: {out}{err}")
             calls = self.calls()
             event_indices = [i for i, call in enumerate(calls) if call[:1] == ["events"]]
-            if watch_file.exists() and len(event_indices) > prior_events:
+            if watch_file().exists() and len(event_indices) > prior_events:
                 after = calls[event_indices[-1] + 1:]
                 refreshes = sum(1 for call in after if call[:2] == ["block", "call"] and call[-1:] == ["program_status"])
                 if refreshes >= num_lanes:
@@ -804,16 +812,18 @@ class RexWatchBatchingTests(LaneRexTestCase):
         )
 
     def wait_watch_armed(self, proc: subprocess.Popen[str], lane: str, timeout: float = 10.0) -> None:
-        watch_file = self.lanes / f"{lane}.watch"
+        def watch_file() -> Path:  # re-read: the marker's name is its watch's caller
+            return watch_marker(self.lanes, lane)
+
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if watch_file.exists():
+            if watch_file().exists():
                 return
             if proc.poll() is not None:
                 out, err = proc.communicate(timeout=5)
                 self.fail(f"Rex watch exited ({proc.returncode}) before arming {lane}: {out}{err}")
             time.sleep(0.03)
-        self.assertTrue(watch_file.exists(), f"Rex watch never armed {lane}")
+        self.assertTrue(watch_file().exists(), f"Rex watch never armed {lane}")
 
     def test_rex_checkpoint_kind_records_and_validates(self) -> None:
         block = self.start("lane-r")["pane_id"]

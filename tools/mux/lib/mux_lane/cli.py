@@ -181,6 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
                               "reported together in one wake; any other event wakes at once "
                               "(default LANE_WATCH_COALESCE_S, else 30 over two or more lanes, 1 over one; "
                               "0 disables)")
+    watcher.add_argument("--as", dest="as_name", metavar="NAME",
+                         help="who reads the outcomes, outside a pane (default: your pane, else \"default\")")
     watch_mode = watcher.add_mutually_exclusive_group()
     watch_mode.add_argument("--foreground", action="store_true", help="wait here (implied in Claude Code)")
     watch_mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
@@ -244,6 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
                           help="wait here and print the outcome (Pi; implied in Claude Code)")
         mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
         command.add_argument("--no-detach", action="store_true", help=argparse.SUPPRESS)
+        command.add_argument("--as", dest="as_name", metavar="NAME",
+                             help="who reads the outcome, outside a pane (default: your pane, else \"default\"): "
+                                  "each caller gets each outcome once")
     return parser
 
 

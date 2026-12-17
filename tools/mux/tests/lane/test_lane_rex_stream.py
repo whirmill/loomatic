@@ -141,6 +141,21 @@ class RexStreamRulesTest(unittest.TestCase):
 
     # the rules ------------------------------------------------------------------------------------------
 
+    def test_a_harness_error_read_off_the_screen_carries_no_report_time(self) -> None:
+        # #234 B4 re-review: a look that answers from the block's screen (a harness error line, no report now) has no
+        # report time, so a wait never takes that live failure for the idle from before its send; the look before
+        # it, answered from a report, had that report's time.
+        self.records = [self.root("working", at(1))]
+        self.assertEqual(self.backend.look(self.BLOCK, record={})[1], "working")
+        self.assertEqual(self.backend.look_time(self.BLOCK), self.rex.parse_stamp(at(1)).timestamp())
+        self.records = []  # the report is gone; the harness printed its error and stopped
+        screen = ["● Working on it", "■ stream error: unexpected status 401 Unauthorized"]
+        with mock.patch.object(self.backend, "capture_lines", return_value=screen):
+            _, state, error, note = self.backend.look(self.BLOCK, record={})
+        self.assertEqual((state, error), ("idle", None))
+        self.assertIn("401", note or "")
+        self.assertIsNone(self.backend.look_time(self.BLOCK))
+
     def test_twenty_working_reports_then_idle_take_at_most_two_status_calls(self) -> None:
         self.records = [self.root("working", at(1))]
         lines = [report_line(self.BLOCK, "working", at(2 + n), msg=f"tool {n}") for n in range(20)]
@@ -610,7 +625,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
     def test_degraded_mode_opens_no_stream_per_round(self) -> None:
         self.script = Script(self.clock)
 
-        def dies():
+        def dies():  # every subscription dies a second later: subscribed again RECONNECTS times (#234 B4), then polled
+            self.script.at(self.clock.now + 1, dies)
             raise self.m.events.EventsUnavailable("rex events ended (the server went away?)")
         self.script.at(self.start_at + 3, dies)
         sends = iter((2.0, 3.0))
@@ -625,7 +641,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         with mock.patch.object(self.m.events.Waker, "wait", autospec=True, side_effect=waits):
             watch, (message, _) = self.watch(self.LANES, 0.5)
         self.assertIn("no event from", message)
-        self.assertEqual(len(self.opened), 1, "the stream that died, and none in any polled round after it")
+        self.assertEqual(len(self.opened), 1 + self.m.following.RECONNECTS,
+                         "the stream that died and its reconnects, and none in any polled round after them")
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(watch.trackers["lane-b"].since, 3.0, "the polled rounds still follow the sends")
 

@@ -39,15 +39,15 @@ from queue import Queue
 import mux_provider
 import mux_shared
 
-from . import ctx
+from . import ctx, delivery
 from .config import CHECKPOINT_EXIT, FORWARD_INTERFACE, LANE_NAME, PUT_MAX
 from .ctx import CURRENT, stopped_with
 from .errors import LaneError, Unreachable
 from .forwarded import FILE_MARK, SEEN_DIGEST, TRAILER
 from .ledger import coordinator_pane, last_seq
-from .processes import running_wait
+from .processes import any_wait
 from .quota import marker_path
-from .state import records_locked, state_dir, state_path
+from .state import records_locked, state_dir
 
 POINTER = ".forward"  # <lane>.forward: the lane's machine and the identity of its block there
 HOSTS_TIMEOUT_S = 30.0  # one `mux hosts` listing per backend
@@ -325,7 +325,7 @@ def envelope(command: Command, target: Target, nonce: str) -> dict:
     return {"interface": FORWARD_INTERFACE, "nonce": nonce, "argv": command.argv, "backend": target.backend,
             "caller": {**caller(), "target": target.label, **command.caller},
             "files": command.files, "cursors": command.cursors, "expect": command.expect, "start": command.start,
-            "held": command.held}
+            "held": command.held, **({"local": True} if target.local else {})}
 
 
 def launcher() -> list[str]:
@@ -594,7 +594,7 @@ def status_rows(coordinators: set[str] | None) -> tuple[list[dict], list[str]]:
                        "role": record.get("role"), "route": None, "branch": record.get("branch"),
                        "coordinator": record.get("coordinator"), "orphaned": False, "own_job": None,
                        "situation": None, "last_event": ""}
-            armed = running_wait(state_path(lane, ".pid"), lane) or running_wait(state_path(lane, ".watch"), lane)
+            armed = any_wait(lane)
             rows.append({**row, "machine": label, "wait_armed": bool(armed or row.get("wait_armed"))})
     return rows, warnings
 
@@ -651,9 +651,12 @@ class Pending:
     shipped: dict
     lanes: list[str]
     record: dict | None = None
+    local: bool = False  # a watch's group of this machine's own lanes (its child's `deliveries` are taken too)
 
     def take(self) -> None:
         apply(self.answer, self.shipped, skip_events=("armed",))
+        if self.local:  # this machine's own lanes, judged in a child: their records and cursors, written here now
+            delivery.apply((self.answer.trailer or {}).get("deliveries"))
         records = (self.answer.trailer or {}).get("records") or {}
         for lane in self.lanes:
             if lane in records and records[lane] is None and self.record is not None:
@@ -715,6 +718,8 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
 
     def one(label: str, target: Target, group: list[str], expect: dict) -> None:
         argv = ["watch", *group, "--foreground", "--timeout-min", f"{minutes:g}", *coalesce.split()]
+        if target.local:  # the child has no pane variable: it judges by this caller's cursors
+            argv += ["--as", ctx.CALLER]
         command = Command(argv, lanes=group, expect=expect, held=True)
 
         def started(proc: subprocess.Popen) -> None:
@@ -743,6 +748,8 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
         with contextlib.suppress(Exception):
             finished.append(done.get(timeout=max(0.1, deadline - time.monotonic())))
     messages, pending, code = [], [], None
+    rearm: set[str] = set(lanes)  # every name without an outcome that ends its work: one re-arm line for them all
+    reporting: list[tuple[int, object]] = []  # (its message's index, its `rearm`) per group that told an outcome
     for label, group, answer, error, command in finished:
         where = label or "this machine"
         if error is not None:
@@ -751,13 +758,30 @@ def fan_out_watch(lanes: list[str], minutes: float, coalesce: str) -> tuple[str,
                 code = 1 if code is None else code
             continue
         if answer is None or answer.trailer is None or answer.refused:
-            if answer is not None and answer.refused and (label, group) == finished[0][:2]:
-                messages.append(f"{ctx.TOOL} watch on {where}: {last_error(answer)}")
-                code = 1 if code is None else code
+            if answer is not None and answer.refused:
+                rearm -= set(group)  # refused there (a stale pointer): never re-armed as it is
+                if (label, group) == finished[0][:2]:
+                    messages.append(f"{ctx.TOOL} watch on {where}: {last_error(answer)}")
+                    code = 1 if code is None else code
             continue
         if answer.code not in (0, 4) and (label, group) != finished[0][:2]:
-            continue  # stopped by the first outcome: nothing of it was told
+            continue  # stopped by the first outcome: nothing of it was told, every lane of it re-armed
+        kept = answer.trailer.get("rearm")
+        if isinstance(kept, list):
+            rearm -= set(group) - {str(lane) for lane in kept}
+        reporting.append((len(messages), kept))
         messages.append(answer.stdout.rstrip("\n"))
-        pending.append(Pending(answer, command.cursors, group))
+        pending.append(Pending(answer, command.cursors, group, local=not label))
         code = answer.code if code is None or code == 0 else code
+    # One re-arm line for every group, once each group that told an outcome named its lanes (`rearm`; an older lane
+    # there names none: then each group's own line stays as it printed it); none when no group told one.
+    if reporting and all(isinstance(kept, list) for _, kept in reporting):
+        for index, _ in reporting:
+            messages[index] = "\n".join(line for line in messages[index].splitlines() if not line.startswith("Re-arm:"))
+        names = [lane for lane in lanes if lane in rearm]
+        if names:
+            messages.append(f"Re-arm: {ctx.TOOL} watch {' '.join(names)} --timeout-min {minutes:g}{coalesce}")
+        else:
+            messages.append(f"Re-arm: nothing left to watch (every lane settled or is gone): read the results, then "
+                            f"close the accepted lanes ({ctx.TOOL} close <lane>).")
     return "\n".join(message for message in messages if message), code or 0, pending

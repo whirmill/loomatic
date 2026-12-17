@@ -8,10 +8,11 @@ from collections.abc import Callable
 
 from mux_provider import EventStream
 
-from .api import lane_look
+from .api import lane_look, look_time
 from .backend import named, using
 from .config import CHECKPOINT_BACKSTOP_S, FILE_BACKSTOP_S, REMOTE_BACKSTOP_S
 from .engine import Tracker, Verdict
+from .kinds import Outcome
 from .events import EventsUnavailable, Waker
 
 # How long a wake that ends a watch of several lanes waits for the others' news before it reports: the default
@@ -20,6 +21,7 @@ from .events import EventsUnavailable, Waker
 COALESCE_S = 1.0
 # The default batch window of a watch over two or more lanes: its summary checkpoints held up to 30 s (#131).
 MULTI_LANE_COALESCE_S = 30.0
+RECONNECTS = 3  # how often one follow subscribes again after its stream dropped, before it falls back to polling
 
 
 class Held:
@@ -125,52 +127,92 @@ def follow_on(mux, trackers: list[Tracker], deadline: float, alive: Callable[[],
               stop: Callable[[], bool] | None, tick: float | None,
               held: Held | None = None, linger: float = COALESCE_S) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
     files = min(FILE_BACKSTOP_S, CHECKPOINT_BACKSTOP_S if any(tracker.spec for tracker in trackers) else math.inf)
-    for _ in range(5 * max(1, len(trackers))):  # resubscriptions after pane moves
+    reconnects = 0
+    for _ in range(5 * max(1, len(trackers)) + RECONNECTS):  # resubscriptions after pane moves and dropped streams
         for tracker in trackers:
             tracker.refresh()
         if strict and trackers[0].error:
-            return [], trackers[0].error
+            return ahead(trackers[0])
         panes = sorted({tracker.pane for tracker in trackers if tracker.pane})
-        with opened(mux, panes, held) as (events, fresh):
-            if fresh:  # the states may have changed before the subscription started: read them once more
+        try:
+            found = follow_round(mux, trackers, panes, deadline, alive, strict, stop, tick, held, linger, files)
+        except Dropped as dropped:
+            reconnects += 1
+            if reconnects > RECONNECTS:  # it keeps dropping: the caller polls, with the stream's own reason
+                raise dropped.error from None
+            continue  # subscribe again, then read every lane again
+        if found is not None:
+            return found
+    return [], "the lane pane kept moving"
+
+
+def ahead(tracker: Tracker) -> tuple[list[tuple[Tracker, Verdict]], str | None]:
+    """A single-lane wait whose lane errs (gone, or its multiplexer cannot tell): its result or checkpoint, written
+    before, is the outcome first (a lane writes its result, then exits); else that error."""
+    verdict = tracker.judge()
+    if verdict.ends and verdict.kind in (Outcome.RESULT, Outcome.CHECKPOINT):
+        return [(tracker, verdict)], None
+    return [], tracker.error
+
+
+class Dropped(Exception):
+    """The held stream dropped mid-wait (next() raised EventsUnavailable, kept as `error`): subscribe again."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def follow_round(mux, trackers: list[Tracker], panes: list[str], deadline: float, alive: Callable[[], bool] | None,
+                 strict: bool, stop: Callable[[], bool] | None, tick: float | None, held: Held | None,
+                 linger: float, files: float) -> tuple[list[tuple[Tracker, Verdict]], str | None] | None:
+    """One subscription's round: its outcome, or None when a lane's pane moved (subscribe again)."""
+    with opened(mux, panes, held) as (events, fresh):
+        if fresh:  # the states and files may have changed before the subscription started: read them once more
+            for tracker in trackers:
+                tracker.refresh()
+                tracker.fresh = True  # judged again too (a reconnect: a result written while the stream was down)
+        if strict and trackers[0].error and trackers[0].error != "agent_not_found":
+            return ahead(trackers[0])
+        # alive() and stop() are asked at least this often
+        ask = min(REMOTE_BACKSTOP_S if alive else math.inf, (held.tick(tick) if held else tick) or math.inf)
+        read = judged = time.monotonic()
+        moved = any(tracker.pane and tracker.pane not in panes for tracker in trackers)
+        while not moved:
+            now = time.monotonic()
+            if now - judged >= files:  # the result files and checkpoints, even with nothing seen
+                judged = now
+                for tracker in trackers:
+                    tracker.fresh = True
+            found = [(tracker, verdict) for tracker in trackers
+                     if tracker.owes_judging(now) and (verdict := tracker.judge(now)).ends]
+            if found:
+                return reconcile(events, trackers, found, min(linger, max(0.0, deadline - now))), None
+            left = deadline - now
+            if left <= 0:
+                return [], "timeout"
+            if alive and not alive():
+                return [], "coordinator_gone"
+            if stop and stop():
+                return [], "stopped"
+            if now - read >= FILE_BACKSTOP_S:
+                read = now
                 for tracker in trackers:
                     tracker.refresh()
-            if strict and trackers[0].error and trackers[0].error != "agent_not_found":
-                return [], trackers[0].error
-            # alive() and stop() are asked at least this often
-            ask = min(REMOTE_BACKSTOP_S if alive else math.inf, (held.tick(tick) if held else tick) or math.inf)
-            read = judged = time.monotonic()
-            moved = any(tracker.pane and tracker.pane not in panes for tracker in trackers)
-            while not moved:
-                now = time.monotonic()
-                if now - judged >= files:  # the result files and checkpoints, even with nothing seen
-                    judged = now
-                    for tracker in trackers:
-                        tracker.fresh = True
-                found = [(tracker, verdict) for tracker in trackers
-                         if tracker.owes_judging(now) and (verdict := tracker.judge(now)).ends]
-                if found:
-                    return reconcile(events, trackers, found, min(linger, max(0.0, deadline - now))), None
-                left = deadline - now
-                if left <= 0:
-                    return [], "timeout"
-                if alive and not alive():
-                    return [], "coordinator_gone"
-                if stop and stop():
-                    return [], "stopped"
-                if now - read >= FILE_BACKSTOP_S:
-                    read = now
-                    for tracker in trackers:
-                        tracker.refresh()
-                    moved = any(tracker.pane and tracker.pane not in panes for tracker in trackers)
-                    continue
-                dues = [due - now for tracker in trackers if (due := tracker.due()) is not None]
-                event = events.next(max(0.0, min([left, ask, files - (now - judged), FILE_BACKSTOP_S - (now - read),
-                                                  *dues])))
-                if event is None:
-                    continue
-                moved = take(event, trackers) or moved
-    return [], "the lane pane kept moving"
+                moved = any(tracker.pane and tracker.pane not in panes for tracker in trackers)
+                continue
+            dues = [due - now for tracker in trackers if (due := tracker.due()) is not None]
+            try:
+                event = events.next(max(0.0, min([left, ask, files - (now - judged),
+                                                  FILE_BACKSTOP_S - (now - read), *dues])))
+            except EventsUnavailable as error:
+                if held is not None:
+                    held.close()
+                raise Dropped(error) from None
+            if event is None:
+                continue
+            moved = take(event, trackers) or moved
+    return None
 
 
 def take(event, trackers: list[Tracker]) -> bool:
@@ -182,11 +224,12 @@ def take(event, trackers: list[Tracker]) -> bool:
             if found_pane and found_pane != tracker.pane:
                 moved = True  # same agent, new pane ID
             if found_pane or (error == "agent_not_found" and not event.moved):
-                tracker.see(state, error, found_pane, note=note)
+                tracker.see(state, error, found_pane, note=note, at=look_time(found_pane))
         return moved
+    at = event.updated_at.timestamp() if event.updated_at is not None else None
     for tracker in trackers:
         if event.state and tracker.pane in event.panes:
-            tracker.see(event.state, note=event.note)
+            tracker.see(event.state, note=event.note, at=at)
     return moved
 
 

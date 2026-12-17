@@ -83,6 +83,7 @@ jobs:
         tools/mux/tests/lane/test_lane_state_dir_and_wakes.py
         tools/mux/tests/lane/test_lane_status.py
         tools/mux/tests/lane/test_lane_trust.py
+        tools/mux/tests/lane/test_lane_wait_record.py
         tools/mux/tests/lane/test_lane_watch.py
       os: ${{ matrix.os }}
       zsh: true

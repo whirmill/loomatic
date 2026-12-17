@@ -40,7 +40,8 @@ def _names_this_process(marker: Path) -> bool:
     return isinstance(record, dict) and record.get("pid") == os.getpid()
 
 
-# The replacement markers of this wait or watch (`<lane>.replaced`, `<lane>.watch.replaced`), set where its stop
+# The replacement markers of this wait or watch (processes.replaced_marker: `<lane>.replaced`, `<lane>.watch.replaced`,
+# `.meta/wait-<caller>.replaced`, `.meta/watch-<caller>.replaced`), set where its stop
 # handler is installed: stopped_with reads them.
 REPLACED_MARKERS: list[Path] = []
 # this watch's batch window (--coalesce-s, LANE_WATCH_COALESCE_S); None: 30 s over 2+ lanes, else 1 s
@@ -54,6 +55,10 @@ REPORTED: list[str] | None = None
 # What this wait or watch told the coordinator, staged until it has the outcome (ledger.stage/flush);
 # None: events are written at once.
 TOLD: list[tuple] | None = None
+# The outcomes this wait or watch gives its caller, written to the assignment record and the caller's cursor once it
+# has them (delivery.stage, delivery.commit).
+DELIVERY: list = []
+CALLER = "default"  # who reads this watch's outcomes (assignments.caller): the cursors it judges by and advances
 # Pending result-seen marks staged while building an outcome, executed in exact delivery order:
 # local: print -> mark_seen() (lock-free) -> ledger.flush(True);
 SEEN: list[tuple[str, Path, dict | None]] = []

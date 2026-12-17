@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 import fake_rex_hygiene as hygiene
 from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
-    GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
+    GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune, watch_marker,
 )
 
 
@@ -333,7 +333,7 @@ class CoordinationTests(unittest.TestCase):
         watcher = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-s",
                                     "--timeout-min", "0.3"], env=env, stdout=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 10
-        while not (self.xdg / "lane-w.watch").exists() and time.monotonic() < deadline:
+        while not watch_marker(self.xdg, "lane-w").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
         self.assertTrue(rows["lane-w"]["wait_armed"])  # the watch counts as armed
@@ -344,7 +344,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn(f"Herdr lane lane-w: {file} ends with 'RESULT: done' (lane idle). Read it: lane result "
                       "lane-w.", out)
         self.assertNotIn("lane-c settled", out)
-        self.assertFalse((self.xdg / "lane-w.watch").exists())
+        self.assertFalse(watch_marker(self.xdg, "lane-w").exists())
         self.assertEqual(self.run_tool("result", "lane-w").returncode, 0)  # reading acknowledges it
         # Delivered once: the next watch sees a checkpoint of lane-s (exit 4), not the result again.
         with (self.xdg / "lane-s.checkpoints").open("a") as handle:

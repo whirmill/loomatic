@@ -82,11 +82,13 @@ class Assigning:
     snapshot: dict | None = None
     before: dict | None = None
 
-    def begin(self, result_path: Path | None) -> dict:
+    def begin(self, result_path: Path | None, checkpoints: dict | None = None, sent: float | None = None) -> dict:
         """The snapshot, before the submission: a new assignment for `result_path` when rotating (or when the target
-        has none yet), else the current one with this send's time."""
+        has none yet), else the current one with this send's time (`sent`: the send marker's, so both name one
+        send); `checkpoints`, this send's checkpoint baseline."""
         self.before, self.snapshot = assignments.begin(self.directory, self.where, self.target, rotating=self.rotating,
-                                                       result_path=str(result_path) if result_path else None)
+                                                       result_path=str(result_path) if result_path else None,
+                                                       checkpoints=checkpoints, sent=sent)
         return self.snapshot
 
     def submitted(self, failure: str | None, shown: str | None) -> str:
@@ -137,10 +139,11 @@ def send_target(target: str, record: Mapping[str, Any] | None) -> tuple[Path, In
 
 
 def assigning(target: str, record: Mapping[str, Any] | None, *, brief: Path | None, named: Path | None,
-              new_result: bool) -> Assigning | None:
+              new_result: bool, found: tuple[Path, Instance] | None = None) -> Assigning | None:
     """This send's assignment record (None when its target has no pane instance: then no record is kept); a LaneError
-    from the provider when it cannot tell. `brief`: the --brief result path; `named`: the path --until-file named."""
-    found = send_target(target, record)
+    from the provider when it cannot tell. `brief`: the --brief result path; `named`: the path --until-file named;
+    `found`: send_target's answer when the caller has it already (None: asked here)."""
+    found = found or send_target(target, record)
     if found is None:
         return None
     directory, where = found

@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import acks, ctx, ledger
+from . import acks, ctx, delivery, ledger, usage
 from .api import lane_agent, mux_label, submit
 from .assignment import assigning, assignment_refusal, kickoff, new_result_file
 from .backend import current
@@ -57,6 +57,11 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     """Submit a prompt (send), then wait on the lane here or in a detached process."""
     if args.timeout_min <= 0:
         parser.error("--timeout-min must be positive")
+    ctx.DELIVERY, ctx.CHECKPOINTED, ctx.NOTICE = [], False, False  # this wait's own (one process may run several)
+    try:  # who reads the outcome: its terminal, else --as NAME, else "default" (its cursor, its armed wait)
+        who = delivery.assignments.caller(as_name=args.as_name)
+    except LaneError as error:
+        parser.error(str(error))
     # A lane on another machine (its pointer here): the send and the wait run there, in the foreground; the
     # pid, the detach and the Codex wake stay here (forwarding.py).
     remote = None if ctx.FORWARDED is not None or not LANE_NAME.fullmatch(args.lane) else checked_lane(args.lane)
@@ -113,9 +118,15 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             print(refused, flush=True)
             log(state_path(args.lane, ".log"), f"wait not armed: {refused.splitlines()[0][:300]}")
             return NOT_ARMED_EXIT
+    if args.until_file and remote is None and not args.until_file.expanduser().is_absolute():
+        # Judged before any multiplexer call (a bare target's record key asks the provider below).
+        parser.error("--until-file must be an absolute path: it resolves against your cwd, not the lane's")
     snapshot = start_record(args.lane)
     use_record(snapshot or {})
-    pid_path = state_path(args.lane, ".pid")
+    # This caller's view of the target's assignment record (delivery.py): where its armed wait keeps its pid (one per
+    # caller: only the same caller's new wait or send replaces it, exit 5) and, once sent, what the wait judges.
+    view = delivery.View(args.lane, who) if remote is not None else delivery.view(args.lane, who, snapshot)
+    pid_path = view.pid_path()
     running = running_wait(pid_path, args.lane)
 
     # Every argument is judged before anything changes (an invalid send changes no record, allocates nothing and
@@ -148,7 +159,11 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         brief_path = args.until_file if args.brief else None
         named_path = args.until_file if own_path is not None else None
         try:
-            plan = assigning(args.lane, snapshot, brief=brief_path, named=named_path, new_result=args.new_result)
+            if view.error is not None:  # the provider could not tell the pane's instance (asked once, above)
+                raise LaneError(view.error)
+            if view.directory is not None and view.where is not None:
+                plan = assigning(args.lane, snapshot, brief=brief_path, named=named_path, new_result=args.new_result,
+                                 found=(view.directory, view.where))
         except (LaneError, OSError, ValueError) as error:  # the provider's (LaneError), or a state file's
             log(state_path(args.lane, ".log"), f"no assignment record: {error}")
         if plan is not None and (refused := assignment_refusal(plan, brief=brief_path, named=named_path)):
@@ -235,7 +250,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             return 1
         if plan is not None:  # the snapshot, before the prompt goes in
             try:
-                plan.begin(args.until_file)
+                plan.begin(args.until_file, spec, float(marker["time"]))
             except (StateLockBusy, OSError) as error:
                 log(path, f"no assignment record: {error}")
         failure, submitted_note, submitted = submit(args.lane, args.text)
@@ -309,12 +324,17 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         return 0
     ctx.REPLACED_MARKERS = [pid_path.with_suffix(".replaced")]
     old_handlers = {signum: signal.signal(signum, stopped) for signum in STOP_SIGNALS}
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
     write_json(pid_path, {"pid": os.getpid(), "lane": args.lane,
                           "until_file": str(args.until_file) if args.until_file else None})
     ledger.append(args.lane, "armed", via="wait", pid=os.getpid(), timeout_min=args.timeout_min,
                   until_file=str(args.until_file) if args.until_file else None, by=ledger.coordinator_pane(),
                   best_effort=True)
     ledger.stage()  # what this wait tells is written once its coordinator has it
+    if remote is None:  # what the wait judges: the record as this send (if any) left it
+        view = delivery.reread(view)
+        usage.record("arm", target=args.lane, send_id=view.send_id, caller=who, backend=current().name,
+                     kind=(snapshot or {}).get("kind"))
     log(path, f"armed lane={args.lane} timeout={args.timeout_min:g}min pid={os.getpid()}"
               + ("" if args.foreground else f" thread={args.thread}")
               + (f" until_file={args.until_file}" if args.until_file else "")
@@ -324,7 +344,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         message, forwarded_code, pending = forward_wait(args, remote)
     else:
         message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints,
-                               snapshot=snapshot)
+                               snapshot=snapshot, view=view)
     log(path, message)
     release_pid()
     seen_pending, ctx.SEEN = list(ctx.SEEN), []
@@ -349,6 +369,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if delivered:
             for seen_lane, seen_path, _ in seen_pending:
                 mark_seen(seen_lane, seen_path)
+        delivery.commit(delivered)  # the record's `delivered` and this caller's cursor, now that it has the outcome
         ledger.flush(delivered, by=flush_by)
         if delivered and pending is not None:  # the target's records of the delivered outcome, here
             pending.take()

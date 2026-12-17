@@ -18,7 +18,9 @@ sys.dont_write_bytecode = True  # the file-backed machine-report import below mu
 import fake_rex_hygiene as hygiene
 from fake_mux_fixtures import temporary_directory  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff  # noqa: E402
+from test_lane_core import (  # noqa: E402
+    ROOT, TOOL, lane_events, lane_module, no_auto_prune, path_without_ff, watch_marker,
+)
 
 
 class WatchDeliveryCorrectnessTests(unittest.TestCase):
@@ -149,7 +151,7 @@ else:
         # Re-arm while still working, then transition to idle -> exactly one "settled"
         second = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-gap", "--foreground", "--timeout-min", "0.2"],
                                   env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.assertTrue(self.wait_until(lambda: (self.dir / "lane-gap.watch").exists()))
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.dir, "lane-gap").exists()))
         time.sleep(0.15)
         self.assertIsNone(second.poll(), "watch should stay silent while lane-gap is still working")
         self.set_state("lane-gap", "idle")
@@ -205,6 +207,43 @@ else:
                                 env=self.env, capture_output=True, text=True, timeout=20)
         self.assertIn("no event from lane-leg", legacy.stdout)
 
+    def test_a_watch_as_a_named_caller_is_replaced_by_its_own_and_kept_beside_anothers(self) -> None:
+        """`lane watch --as NAME` outside a terminal owns its watch as that caller (#234 B4 review): its own covering
+        watch replaces it (exit 5); another caller's watch on the same lane keeps a marker of its own, so the lane
+        still shows a wait armed once the first one ended."""
+        self.make_lane("lane-n", self.base / "rn.md", state="working")
+        env = {key: value for key, value in self.env.items() if key != "HERDR_PANE_ID"}
+        log = self.dir / "lane-n.log"
+
+        def armed(count: int) -> bool:
+            return log.exists() and log.read_text().count("watch armed lanes=lane-n") >= count
+
+        def watch(name: str, minutes: str = "1") -> subprocess.Popen[str]:
+            return subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-n", "--foreground", "--timeout-min",
+                                     minutes, "--as", name], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, start_new_session=True)
+        first = watch("alice")
+        self.addCleanup(hygiene.end_group, first)
+        self.assertTrue(self.wait_until(lambda: armed(1)))
+        other = watch("bob")
+        self.addCleanup(hygiene.end_group, other)
+        self.assertTrue(self.wait_until(lambda: armed(2)))
+        self.assertIsNone(first.poll(), "another caller's watch never replaces it")
+        again = watch("alice", "0.05")
+        self.addCleanup(hygiene.end_group, again)
+        self.assertTrue(self.wait_until(lambda: first.poll() is not None, 15), "its own covering watch never replaced it")
+        out, err = first.communicate(timeout=5)
+        self.assertEqual(first.returncode, 5, out + err)  # REPLACED_EXIT: its own caller's covering watch
+        out, err = again.communicate(timeout=30)
+        self.assertEqual(again.returncode, 0, out + err)
+        status = subprocess.run([sys.executable, str(TOOL), "status", "--json"], env=env, capture_output=True,
+                                text=True, timeout=20)
+        self.assertIsNone(other.poll(), "bob's watch still runs")
+        rows = {row["lane"]: row for row in json.loads(status.stdout)}
+        self.assertTrue(rows["lane-n"]["wait_armed"], rows["lane-n"])
+        other.terminate()
+        other.communicate(timeout=10)
+
     def test_watch_replacement_superset_partial_overlap_foreign_and_staged_result(self) -> None:
         r_a, r_b, r_c = self.base / "ra.md", self.base / "rb.md", self.base / "rc.md"
         self.make_lane("lane-a", r_a, state="working")
@@ -213,8 +252,8 @@ else:
         # Start watch 1 on lane-a
         w1 = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-a", "--foreground", "--timeout-min", "1"],
                               env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.assertTrue(self.wait_until(lambda: (self.dir / "lane-a.watch").exists()))
-        rec1 = json.loads((self.dir / "lane-a.watch").read_text())
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.dir, "lane-a").exists()))
+        rec1 = json.loads(watch_marker(self.dir, "lane-a").read_text())
         self.assertEqual((rec1["pid"], rec1["lanes"], rec1["by"]), (w1.pid, ["lane-a"], "w1:p7"))
         # Superset re-arm by same coordinator on lane-a + lane-b -> replaces w1 cleanly, 1 stream left
         w2 = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-a", "lane-b", "--foreground",
@@ -224,10 +263,10 @@ else:
         self.assertEqual(w1.returncode, 5, out1 + err1)  # REPLACED_EXIT
         self.assertIn("not a lane result", out1.lower())
         # w2 writes one record per lane, lane-b's after lane-a's: wait for both.
-        self.assertTrue(self.wait_until(lambda: all((self.dir / f"{lane}.watch").exists()
-                                                    and json.loads((self.dir / f"{lane}.watch").read_text())["pid"] == w2.pid
+        self.assertTrue(self.wait_until(lambda: all(watch_marker(self.dir, lane).exists()
+                                                    and json.loads(watch_marker(self.dir, lane).read_text())["pid"] == w2.pid
                                                     for lane in ("lane-a", "lane-b"))))
-        rec2 = json.loads((self.dir / "lane-b.watch").read_text())
+        rec2 = json.loads(watch_marker(self.dir, "lane-b").read_text())
         self.assertEqual((rec2["pid"], rec2["lanes"], rec2["by"]), (w2.pid, ["lane-a", "lane-b"], "w1:p7"))
         self.assertIsNone(w2.poll())
         # Partial overlap by same coordinator (lane-b + lane-c) -> refused (exit 1) with union command
@@ -245,7 +284,7 @@ else:
         out_other, err_other = w_other.communicate(timeout=15)
         self.assertEqual(w_other.returncode, 0, out_other + err_other)
         self.assertIsNone(w2.poll(), "foreign coordinator must never replace w2")
-        self.assertEqual(json.loads((self.dir / "lane-a.watch").read_text())["pid"], w2.pid)
+        self.assertEqual(json.loads(watch_marker(self.dir, "lane-a").read_text())["pid"], w2.pid)
         # Clean up w2
         w2.terminate()
         w2.communicate(timeout=10)
@@ -504,7 +543,7 @@ class ResultAckTests(unittest.TestCase):
         running = subprocess.Popen([sys.executable, str(TOOL), "watch", "lane-c", "--foreground", "--timeout-min",
                                     "1"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: running.poll() is None and running.kill())
-        self.assertTrue(self.wait_until(lambda: (self.dir / "lane-c.watch").exists()))
+        self.assertTrue(self.wait_until(lambda: watch_marker(self.dir, "lane-c").exists()))
         self.assertEqual(self.calls(), [])
         # The next watch including lane-b, beside a working lane: exit 2 at once, naming it; nothing armed.
         refused = self.run_lane("watch", "lane-b", "lane-c", "--foreground", "--timeout-min", "0.5",
@@ -525,7 +564,7 @@ class ResultAckTests(unittest.TestCase):
         self.assertFalse((self.dir / "lane-b.pid").exists())
         self.assertEqual(self.calls(), [], "the preflight asks no multiplexer")
         self.assertIsNone(running.poll(), "the running watch is left untouched")
-        self.assertEqual(json.loads((self.dir / "lane-c.watch").read_text())["pid"], running.pid)
+        self.assertEqual(json.loads(watch_marker(self.dir, "lane-c").read_text())["pid"], running.pid)
         self.assertIn("watch not armed:", (self.dir / "lane-b.log").read_text())
         # status flags it, counted with the lanes that need the coordinator.
         rows = {row["lane"]: row for row in json.loads(self.run_lane("status", "--json").stdout)}

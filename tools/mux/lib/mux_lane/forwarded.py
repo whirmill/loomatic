@@ -65,6 +65,7 @@ class Envelope:
     start: dict = field(default_factory=dict)
     held: bool = False
     nonce: str | None = None  # the caller's per-call token, echoed in the trailer (forwarding.call)
+    local: bool = False  # a watch's group of this machine's own lanes (forwarding.fan_out_watch): judged by their records
 
     @property
     def machine(self) -> str:
@@ -136,7 +137,7 @@ def read_envelope(raw: bytes) -> Envelope:
     if not (isinstance(nonce, str) and NONCE.fullmatch(nonce)):
         raise ValueError("the envelope carries no valid nonce")
     return Envelope(argv, backend, parts["caller"], files, parts["cursors"], parts["expect"], parts["start"],
-                    bool(data.get("held")), nonce)
+                    bool(data.get("held")), nonce, local=data.get("local") is True)
 
 
 def materialize(envelope: Envelope, scratch: Path) -> list[str]:
