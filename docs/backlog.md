@@ -15,7 +15,7 @@ at the worktree root (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install
 makes the worktree with `wt switch --no-hooks` and never hydrates it, since many
 lanes starting at once would all install at once: the lane runs `lane-heavy
 wt-hydrate` when its task needs the dependencies
-([orchestration](orchestration.md#hydrating-a-worktrees-dependencies)).
+([orchestration](orchestration.md#hydrating-dependencies)).
 
 Left to evaluate: a user-level `pre-start` or `post-start` hook in the managed
 `~/.config/worktrunk/config.toml` that runs `wt-hydrate` for worktrees created by
@@ -41,3 +41,19 @@ To re-measure, compare instruction file sizes, the description sums
 (`python3 tests/repo/test_skill_sizes.py --report`), Pi extension tool definitions
 (loaded through the Pi SDK as `installer/checks/check_pi_runtime.mjs` does) and
 `codex plugin list`.
+
+## Herdr upstream request: program status for non-agent panes
+
+Drafted for Herdr, not filed (filing is the user's); it would close the `program-status` row of
+[mux.md's capability table](mux.md#capability-differences):
+
+> **Program status for non-agent panes and child tasks.** Herdr shows lifecycle state only for panes it
+> knows as agents (`pane.report_agent` accepts only the integration agent IDs; an unknown `agent` is
+> ignored). Background jobs and services run in ordinary panes, so their state (running, done, failed)
+> appears nowhere in the sidebar, and an agent's own background work (a test run, a wait on another
+> agent) has no place either. Please consider (1) a `pane.report_status` method (or OSC sequence) any
+> program can call with `state` (`working`, `done`, `error`, `idle`, `blocked`), an `app` label and a
+> short message, shown in the sidebar and the tab like an agent's state, with notifications on
+> `done`/`error` following the agent rules; and (2) child records keyed by `id` (title, state) under a
+> pane, for an agent's background tasks. Today we approximate (1) with the tab label, a pane metadata
+> title and `notification show`, and (2) with one `$token` line in the agent row.

@@ -37,5 +37,5 @@ uses = []
 # its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths), each dropped by the stage-8 fixture
 # conversion that frees its last reader; with them the docs its suites compare (a test input: test_ci_paths.py finds
 # each), so a change to any other doc alone runs pr-gate only.
-reads = ["docs/mux.md", "docs/orchestration-coordination.md", "docs/orchestration.md", "dotfiles/codex",
+reads = ["docs/mux.md", "docs/orchestration.md", "dotfiles/codex",
          "pi-packages/pi-loomatic-core", "skills/orchestration", "tools/helpers"]

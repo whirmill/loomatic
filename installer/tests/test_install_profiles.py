@@ -40,7 +40,7 @@ NO_NETWORK = {name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy
 ZSH_FILES = {".zprofile": "dotfiles/zsh/.zprofile", ".zshenv": "dotfiles/zsh/.zshenv", ".zshrc": "dotfiles/zsh/.zshrc",
              ".p10k.zsh": "dotfiles/zsh/.p10k.zsh", ".zsh_plugins.txt": "dotfiles/zsh/.zsh_plugins.txt",
              ".bash_profile": "dotfiles/bash/.bash_profile"}
-# antidote v2.4.0's commit (docs/bootstrap.md, antidote) and the one before it, v2.3.0's.
+# antidote v2.4.0's commit (docs/package-sources.md, antidote) and the one before it, v2.3.0's.
 ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"
 ANTIDOTE_FORMER = "9bb69ab99c6f05d6e6ae237f7ce222eeeb5b4a14"
 
@@ -218,7 +218,7 @@ class AccessOnlyProfileTests(InstallerHome):
         (local_bin / "herdr").chmod(0o755)
         done = self.install("--yes", "--profile", "access-only")
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
-        step = 'docs/bootstrap.md, "access-only (a no-root Linux host)", step 3'
+        step = 'docs/package-sources.md, "access-only (a no-root Linux host)", step 3'
         self.assertNotIn("Manual step: the Herdr TUI", done.stdout)
         if not any((Path(entry) / "rex").exists() for entry in self.path.split(os.pathsep)):
             self.assertIn(f"[bootstrap] Manual step: the Rex Linux server is not installed (rex in ~/.local/bin or on "
@@ -284,7 +284,7 @@ class ProfileFileTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIsNone(re.search(r"/home/|/Users/|@|https?://|\b\d{1,3}(\.\d{1,3}){3}\b", text), path.name)
             for step in tomllib.loads(text).get("manual", []):
-                self.assertTrue(step["step"].startswith("docs/bootstrap.md, "), step)
+                self.assertTrue(step["step"].startswith("docs/package-sources.md, "), step)
 
     def test_invalid_profiles_are_refused(self) -> None:
         parse = self.profiles.parse_profile
@@ -385,7 +385,7 @@ class AntidoteManualStepTests(InstallerHome):
         self.assertEqual(antidote_state(root), "is missing")
 
     def test_the_named_command_checks_out_antidote_at_its_pinned_commit(self) -> None:
-        # docs/bootstrap.md carries the same command (tests/repo/test_bootstrap_docs.py).
+        # docs/package-sources.md carries the same command (tests/repo/test_bootstrap_docs.py).
         antidote_command = engine(self, "bootstrap_app.local").__dict__.get("antidote_command")
         self.assertIsNotNone(antidote_command, "bootstrap_app.local names no antidote_command")
         self.assertEqual(antidote_command(),

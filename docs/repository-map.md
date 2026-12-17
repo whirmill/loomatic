@@ -8,7 +8,7 @@ runbook where one exists.
 
 | Path | Contents |
 |---|---|
-| `installer/` | the installer: entry point `sync.py` (standard library only), engine `lib/loomatic_installer/` (`bootstrap_app/` with the `CUSTOM_KINDS` registry, selection, install, packages, overlay; the per-harness config helpers; `render_contracts.py`; `verify.py`; `loomatic_paths.py` the state paths, receipts and `LOOMATIC_*` knobs; `package_lists.py`; `bootstrap_preview.py`; `bootstrap_backups.py`; `rex_agents.py`, `herdr_agents.py` the multiplexers' agent integration; `setup_nvim.py`), `manifest.toml` (components, platform defaults, retired dependency names), `profiles/` ([Profiles](bootstrap.md#profiles)), the package lists (`Brewfile*`, `linux-packages.txt`, `mise.toml` and its locks, `uv-tools.toml`; [package sources](bootstrap.md#package-sources)), the runtime probes `checks/` and the tests ([bootstrap](bootstrap.md)) |
+| `installer/` | the installer: entry point `sync.py` (standard library only), engine `lib/loomatic_installer/` (`bootstrap_app/` with the `CUSTOM_KINDS` registry, selection, install, packages, overlay; the per-harness config helpers; `render_contracts.py`; `verify.py`; `loomatic_paths.py` the state paths, receipts and `LOOMATIC_*` knobs; `package_lists.py`; `bootstrap_preview.py`; `bootstrap_backups.py`; `rex_agents.py`, `herdr_agents.py` the multiplexers' agent integration; `setup_nvim.py`), `manifest.toml` (components, platform defaults, retired dependency names), `profiles/` ([Profiles](bootstrap.md#profiles)), the package lists (`Brewfile*`, `linux-packages.txt`, `mise.toml` and its locks, `uv-tools.toml`; [package sources](package-sources.md)), the runtime probes `checks/` and the tests ([bootstrap](bootstrap.md)) |
 | `contracts/` | the root contracts: shared fragments in `common/`, one template per harness, `profile.example.toml` (the machine-local `~/.config/loomatic/profile.toml`); rendered by `installer/sync.py render-contracts` |
 | `skills/` | the shared method skills of every harness, selected by `selection.toml` (provenance in `PROVENANCE.md`); Pi project resources in [`project-resources/`](../skills/project-resources/README.md) |
 | `dotfiles/zsh/`, `dotfiles/bash/`, `dotfiles/nvim/` | shell and editor sources ([shell and editor](shell-and-editor.md)); `dotfiles/bash/` holds the `bash-login` component's `~/.bash_profile`, which starts zsh for the `access-only` profile ([Profiles](bootstrap.md#profiles)) |
@@ -76,7 +76,7 @@ An install never removes a file, settings entry or plugin link it no longer mana
 
 | Concern | Source of truth |
 |---|---|
-| Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [policy](orchestration.md), [lane commands](orchestration-coordination.md), [machines](orchestration-machines.md), [routing](orchestration-routing.md) |
+| Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [orchestration](orchestration.md) |
 | Codex model, features, plugins | `dotfiles/codex/.codex/config.toml` |
 | Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`installer/lib/loomatic_installer/skill_selection.py`; a file may come from a tool's sources under `tools/`, as `forge-pr-workflow`'s scripts from `tools/forge/lib`; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
 | Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `tests/repo/check_third_party.py` |

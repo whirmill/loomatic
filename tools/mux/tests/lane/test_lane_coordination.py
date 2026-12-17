@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -216,6 +217,35 @@ class CoordinationTests(unittest.TestCase):
         self.assertLessEqual(len(index.stdout.splitlines()), 32, index.stdout)
         self.assertNotIn("lane start  <name>", index.stdout)
         self.assertIn("lane start  <name>", self.run_tool("help", "all").stdout)
+
+    def test_each_lane_help_entry_is_small_enough_to_be_read_in_the_cli(self) -> None:
+        """#139: command and topic help stays short; the longer guidance lives in the orchestration doc."""
+        texts = lane_module("texts")
+        for kind, entries in (("command", texts.COMMAND_HELP), ("topic", texts.TOPICS)):
+            for name, text in entries.items():
+                with self.subTest(kind=kind, name=name):
+                    self.assertLessEqual(len(text.encode("utf-8")), 1600)
+
+    def test_each_lane_help_topic_links_to_an_orchestration_heading(self) -> None:
+        """#139: topic help points readers to a real heading in the canonical orchestration guide, and every
+        orchestration link a command's help carries resolves too (headings outside fenced code only)."""
+        document = (Path(__file__).parents[4] / "docs/orchestration.md").read_text()
+        prose = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", document, flags=re.MULTILINE | re.DOTALL)
+        anchors = {
+            re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-")
+            for heading in re.findall(r"^#{1,6} +(.+?) *$", prose, re.MULTILINE)
+        }
+        texts = lane_module("texts")
+        for name, text in texts.TOPICS.items():
+            with self.subTest(topic=name):
+                links = re.findall(r"docs/orchestration\.md#([a-z0-9-]+)", text)
+                self.assertTrue(links, "topic help must link to docs/orchestration.md#<heading>")
+                for anchor in links:
+                    self.assertIn(anchor, anchors)
+        for name, text in texts.COMMAND_HELP.items():
+            with self.subTest(command=name):
+                for anchor in re.findall(r"docs/orchestration\.md#([a-z0-9-]+)", text):
+                    self.assertIn(anchor, anchors)
 
     def test_a_removed_command_is_argparses_invalid_choice(self) -> None:
         """#234: the commands removed in #138 (and `whoami`, folded into `status`; `history`, a jq recipe over the

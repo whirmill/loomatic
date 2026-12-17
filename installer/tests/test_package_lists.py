@@ -2,7 +2,7 @@
 """The package lists (#171, stage 8a) and the steps of an explicit install that read them.
 
 The table below is the one manifest and package-list check: each 8a pull request moves its inventory rows
-(docs/bootstrap.md, "Package sources") into it, and it holds the manifest's `packages`, installer/Brewfile and
+(docs/package-sources.md, "Package sources") into it, and it holds the manifest's `packages`, installer/Brewfile and
 Brewfile.optional, linux-packages.txt, mise.toml with mise.lock, and uv-tools.toml to exactly those rows. The steps run
 against fake brew, mise, uv, pacman and sudo first on PATH, each recording its calls; homes and every MISE_* directory
 are temporary, so the real ~/.local/share/mise is never touched.
@@ -77,7 +77,7 @@ PACKAGES = {
     "posting": {"uv": ["posting"], **UV_ENTRY},  # row 6
     "lazydocker": {"mise": ["aqua:jesseduffield/lazydocker"], **MISE_ENTRY},  # row 7
     "harlequin": {"uv": ["harlequin"], **UV_ENTRY},  # row 9
-    # rows 10-16; row 17 (az-log-analytics) is a manual step (docs/bootstrap.md, "az-log-analytics")
+    # rows 10-16; row 17 (az-log-analytics) is a manual step (docs/package-sources.md, "az-log-analytics")
     "kubernetes-azure": {"mise": ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin",
                                   "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd",
                                   "aqua:astral-sh/uv"],
@@ -120,7 +120,7 @@ PACKAGES = {
     "zsh": {"brew": ["zsh", "mise"], "distro": ["zsh", "mise"], "mise": [ANTIDOTE_KEY]},
     # The Rex and Herdr binaries: row 40 (the Herdr TUI, the herdr backend component), row 42 (the Rex Linux server, the
     # rex backend component; its http:rex key is Linux-only) and row 2 (the Herdr app cask); row 3 (herdr-core on
-    # Linux) is a manual step (F3, docs/bootstrap.md "Bootstrap order"); row 41, the Rex.app cask rex-app, from the
+    # Linux) is a manual step (F3, docs/package-sources.md "Bootstrap order"); row 41, the Rex.app cask rex-app, from the
     # Brewfile with the same rex component (macOS).
     "herdr": {"mise": ["github:herdrdev/herdr"], **MISE_ENTRY},
     "rex": {"brew": ["rex-app"], "mise": ["http:rex"], "distro": ["mise"]},
@@ -388,7 +388,7 @@ COMPONENT_DEPENDENCIES = {"posting": None, "harlequin": None, "lazydocker": None
                           "codex": None, "claude": None, "antigravity": None, "herdr": None, "rex": None,
                           "herdr-app": None, "agent-shell": None, "semgrep": None}
 # Former dependency names and aliases -> the components now carrying them ([retired.dependencies]; [] = a manual step,
-# docs/bootstrap.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
+# docs/package-sources.md "az-log-analytics" and "Bootstrap order"; "Retired dependency names").
 RETIRED = {
     **{name: ["toolkit"] for name in ("toolkit", "bat", "btop", "watch", "direnv", "tree", "pv", "gitleaks", "lazygit")},
     # The editor toolchain, curl (nvm, its last other reason, retired) and ruff left the nvim alias, base and full for
@@ -649,7 +649,7 @@ class PackageListTableTests(unittest.TestCase):
 
     def test_the_mise_lock_is_readable_by_the_oldest_mise_and_covers_every_platform(self) -> None:
         lock = read_toml("installer/mise.lock")
-        # mise 2026.11.8 reads lockfile format 4 at most (docs/bootstrap.md, "mise rules"): never mise lock --upgrade.
+        # mise 2026.11.8 reads lockfile format 4 at most (docs/package-sources.md, "mise rules"): never mise lock --upgrade.
         self.assertLessEqual(lock["lockfile_version"], 4)
         self.assertEqual(set(MISE_URLS) | set(NPM_SIDECARS) | set(GO_KEYS), set(MISE))
         for key, value in MISE.items():
@@ -1810,7 +1810,7 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(errors.getvalue().splitlines(), [
             "[bootstrap] Deprecated: --dependencies: 'base' is no longer a dependency: the package lists install it "
-            f"with the components {carriers} (docs/bootstrap.md, \"Package sources\"), selected instead; name "
+            f"with the components {carriers} (docs/package-sources.md, \"Package sources\"), selected instead; name "
             f"{carriers} in --components and drop 'base'"])
         self.assertIn("Retired dependency names: also installing agent-shell, herdr, nvim, toolkit, zsh", output)
 
@@ -1836,7 +1836,7 @@ class PackageStepTests(unittest.TestCase):
                     noun = "component" if len(carriers) == 1 else "components"
                     self.assertEqual(errors.getvalue().splitlines(), [
                         f"[bootstrap] Deprecated: --dependencies: {name!r} {moved} with the {noun} "
-                        f"{', '.join(carriers)} (docs/bootstrap.md, \"Package sources\"); {phrase}, {selected} "
+                        f"{', '.join(carriers)} (docs/package-sources.md, \"Package sources\"); {phrase}, {selected} "
                         f"installer/sync.py install --yes --components {','.join(carriers)}"])
                     self.assertNotIn("also installing", output)
                     for carrier in carriers:
@@ -2133,7 +2133,7 @@ class RetiredDependencyNameTests(unittest.TestCase):
             # full is no alias any more: the line names its carriers and says to drop it.
             self.assertEqual(notices[0], "[bootstrap] Deprecated: overlay: [selection] dependencies: 'full' is no longer "
                              "a dependency: the package lists install it with the components agent-shell, browser-debug, "
-                             "git, herdr, nvim, toolkit, zsh (docs/bootstrap.md, \"Package sources\"), selected instead; "
+                             "git, herdr, nvim, toolkit, zsh (docs/package-sources.md, \"Package sources\"), selected instead; "
                              "name agent-shell, browser-debug, git, herdr, nvim, toolkit, zsh in [selection] components "
                              "and drop 'full'")
             self.assertIn("name pandoc in [selection] components and drop 'pandoc'", notices[1])
@@ -2208,13 +2208,13 @@ class RetiredDependencyNameTests(unittest.TestCase):
             self.assertEqual((plan.selection.components, plan.selection.retired_components), ((), ("dive",)))
             self.assertEqual(plan.selection.deprecations[1],
                              "overlay: [selection] dependencies: 'tfswitch' is no longer a dependency: it is a "
-                             "documented manual step now (docs/bootstrap.md, \"Package sources\"), so nothing is "
+                             "documented manual step now (docs/package-sources.md, \"Package sources\"), so nothing is "
                              "selected for it; drop it")
             overlay = root / "overlay"
             (overlay / OVERLAY_MANIFEST).write_text('format = 1\n[selection]\ncomponents = ["dive", "tfswitch"]\n')
             with self.assertRaises(BootstrapError) as raised:
                 load_overlay(overlay, root, env={}, catalog=SelectionCatalog.of(manifest))
-            self.assertIn("[selection] components: 'tfswitch' was removed from Loomatic (docs/bootstrap.md, "
+            self.assertIn("[selection] components: 'tfswitch' was removed from Loomatic (docs/cleanup.md, "
                           "\"Retired: tfswitch\"); drop it from the overlay selection", str(raised.exception))
 
     def test_a_home_that_installed_the_former_dependencies_has_their_component(self) -> None:

@@ -21,7 +21,7 @@ change made there.
    archive tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv
    tree pv gitleaks lazygit`, from the package lists) and `full` (every former default) are opt-in too.
 2. Installs antidote with the zsh component from `installer/mise.toml` (`http:antidote`) and links
-   `~/.local/share/antidote` to it ([antidote](bootstrap.md#antidote)); every later sync names the explicit install
+   `~/.local/share/antidote` to it ([antidote](package-sources.md#antidote)); every later sync names the explicit install
    while that link is missing. Node (24.24.0) comes from `installer/mise.toml` with the
    components that run on it (`pi`, `nvim`, `lsp-extra`, `browser-debug`); nvm is no longer installed or used
    (F7), and an existing `~/.nvm` is left for you to remove.
@@ -32,7 +32,7 @@ change made there.
    has them). Old repo-backed directory symlinks inside managed targets are
    expanded first; generated zsh caches such as `~/.zcompdump` are cleared.
    The former Ghostty config and tmux profile are retired
-   ([Retired: Ghostty and the tmux profile](bootstrap.md#retired-ghostty-and-the-tmux-profile)).
+   ([Retired: Ghostty and the tmux profile](cleanup.md#retired-ghostty-and-the-tmux-profile)).
 4. Seeds `~/.gitconfig.local` from an old unmanaged `~/.gitconfig` when needed,
    and creates `~/.config/zsh/secrets.zsh`, `~/.gitconfig.local` and
    `~/.ssh/config.local` from examples when missing.
@@ -85,7 +85,7 @@ in `~/.local/bin` is replaced by the pinned link (and kept in the backup). A
 running server keeps its version until it restarts; `systemctl --user restart
 rex.service` ends its sessions, so it stays the user's call. Moving the pin: the version, the
 release commit's two URLs and both SHA-256 from `https://blob.superlogical.com/api/releases/rex/stable` in
-`installer/mise.toml`, then `mise lock` for `http:rex` ([mise rules](bootstrap.md#mise-rules)).
+`installer/mise.toml`, then `mise lock` for `http:rex` ([mise rules](package-sources.md#mise-rules)).
 
 ## sshd ClientAlive on a Linux machine
 
@@ -164,7 +164,7 @@ passwordless SSH from there, mask the suspend targets on a laptop
 hybrid-sleep.target suspend-then-hibernate.target`) and set this machine's
 heavy-command slots (`LANE_HEAVY_MAX`) in
 `~/.config/zsh/secrets.zsh` if the default does not fit.
-See [Lanes on other machines](orchestration.md#lanes-on-other-machines).
+See [Lanes on other machines](orchestration.md#9-lanes-on-other-machines).
 
 ## Neovim only
 

@@ -1,7 +1,7 @@
 # The access-only profile (stage 8f, #171): a home-only host reached over SSH, without root. It syncs the zsh
 # configuration and a ~/.bash_profile that starts zsh for interactive login shells, and nothing else: no package step,
 # dependency install, fetch or root command, no harness, lane, mux tool or service, no write outside the home. zsh, antidote
-# and the Rex Linux server are manual steps (docs/bootstrap.md, "access-only (a no-root Linux host)"): an install names
+# and the Rex Linux server are manual steps (docs/package-sources.md, "access-only (a no-root Linux host)"): an install names
 # each one missing. Its backend is Rex only (#239, one backend per machine): no Herdr TUI, no herdr-core. forge-task's
 # post-merge loop skips a home whose install record names this profile (.agents/forge.toml, [post_merge.skip]).
 description = "Home-only: the zsh configuration started from ~/.bash_profile; zsh, antidote and Rex (its one backend) are manual steps."
@@ -12,9 +12,9 @@ mux_backend = "rex"
 [[manual]]
 name = "zsh"
 commands = ["zsh"]
-step = "docs/bootstrap.md, \"access-only (a no-root Linux host)\", step 1"
+step = "docs/package-sources.md, \"access-only (a no-root Linux host)\", step 1"
 
 [[manual]]
 name = "the Rex Linux server"
 commands = ["rex"]
-step = "docs/bootstrap.md, \"access-only (a no-root Linux host)\", step 3"
+step = "docs/package-sources.md, \"access-only (a no-root Linux host)\", step 3"

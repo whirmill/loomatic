@@ -1,4 +1,4 @@
-"""Constants: the documented LANE_* settings (docs/mux.md, "Lane settings") read from the environment, the rest module
+"""Constants: the documented LANE_* settings (docs/orchestration.md, "Lane settings") read from the environment, the rest module
 constants (mux_shared.constant: only the test kit changes one)."""
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ ROLES = ("writer", "review", "ops", "coordinator")
 # Roles a routing table may no longer route, each with the issue that retired it: a table that still has one is
 # refused naming it (routing.load_table), as any unknown role is.
 RETIRED_ROLES = {"test-author": "#155", "harness-verify": "#155"}
-# How deep coordinator lanes nest (docs/principles.md 5): a root's lanes are depth 1, a coordinator lane's lanes
+# How deep coordinator lanes nest (docs/principles.md 3): a root's lanes are depth 1, a coordinator lane's lanes
 # its depth + 1. A coordinator lane at depth d starts lanes when d <= LANE_MAX_DEPTH, and a coordinator lane only
 # when d + 1 <= LANE_MAX_DEPTH (a root is depth 0); the default, 1, is one level below the root: a root's coordinator
 # lanes start plain lanes only (starting.depth_refusal). A value that is not a whole number >= 0 is refused there.

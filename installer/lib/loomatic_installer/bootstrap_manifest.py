@@ -69,13 +69,13 @@ def retired_dependency_notice(name: str, carriers: tuple[str, ...], where: str, 
     LOOMATIC_PACKAGES) chooses this run's components"); the line says none is added on this run and keeps the
     overlay fix."""
     if not carriers:
-        return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/bootstrap.md, "
+        return (f"{where}: {name!r} is no longer a dependency: it is a documented manual step now (docs/package-sources.md, "
                 f"\"Package sources\"), so nothing is selected for it; drop it")
     listed = f"{'component' if len(carriers) == 1 else 'components'} {', '.join(carriers)}"
     named = ", ".join(carriers)
     command = f"installer/sync.py install --yes --components {','.join(carriers)}"
     moved = (f"{where}: {name!r} is no longer a dependency: the package lists install it with the {listed} "
-             f"(docs/bootstrap.md, \"Package sources\")")
+             f"(docs/package-sources.md, \"Package sources\")")
     if ignored:
         return f"{moved}; {ignored}, so this run adds none of them for it; name {named} in {instead} and drop {name!r}"
     if no_components:

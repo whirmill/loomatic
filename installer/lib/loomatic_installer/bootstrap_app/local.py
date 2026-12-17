@@ -21,7 +21,7 @@ GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
 # antidote's static bundle of ~/.zsh_plugins.txt (and its compiled copy), which `antidote load` rebuilds only when the
 # list is newer: the sync copies the list with its checkout's mtime, so a changed list moves it aside.
 ANTIDOTE_STATIC = (".zsh_plugins.zsh", ".zsh_plugins.zsh.zwc")
-# antidote on the access-only profile (docs/bootstrap.md, antidote), a manual prerequisite: v2.4.0 checked out at its
+# antidote on the access-only profile (docs/package-sources.md, antidote), a manual prerequisite: v2.4.0 checked out at its
 # commit into ~/.antidote, which git verifies by the commit's hash. The installer never fetches it: it reads the
 # checkout's detached HEAD. ~/.zshrc falls back to it wherever ANTIDOTE_LINK is absent.
 ANTIDOTE = ".antidote"
@@ -36,7 +36,7 @@ _HEAD_MAX_BYTES = 256
 
 
 def antidote_command() -> str:
-    """The documented command that checks antidote out at its pinned commit into ~/.antidote (docs/bootstrap.md,
+    """The documented command that checks antidote out at its pinned commit into ~/.antidote (docs/package-sources.md,
     antidote); it installs and moves an existing checkout alike."""
     return (f"git init -q ~/{ANTIDOTE} && git -C ~/{ANTIDOTE} fetch -q --depth 1 {ANTIDOTE_URL} {ANTIDOTE_COMMIT} && "
             f"git -C ~/{ANTIDOTE} -c advice.detachedHead=false checkout -q --detach {ANTIDOTE_COMMIT}")
@@ -124,7 +124,7 @@ class LocalMixin:
             problem = antidote_state(self.home / ANTIDOTE)
             if problem is not None:
                 self.runner.log(f"Manual step: antidote (~/{ANTIDOTE}) {problem}, so the managed zsh loads no plugins; "
-                                f"install it (docs/bootstrap.md, antidote): {antidote_command()}")
+                                f"install it (docs/package-sources.md, antidote): {antidote_command()}")
         self.harden_zsh_completion_directories()
 
     def link_mise_antidote(self, mise: str, env: dict[str, str], cwd: Path) -> None:

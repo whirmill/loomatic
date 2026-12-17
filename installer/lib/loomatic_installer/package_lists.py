@@ -27,7 +27,7 @@ MISE_OS = {"darwin": "macos", "linux": "linux"}
 # The `os` values mise knows: another one (darwin for macos) would match no platform and skip every checksum check.
 MISE_OS_NAMES = ("linux", "macos", "windows")
 LOCK_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "macos-x64")
-# mise 2026.11.8, the oldest in use, reads lockfile format 4 at most (docs/bootstrap.md, "mise rules").
+# mise 2026.11.8, the oldest in use, reads lockfile format 4 at most (docs/package-sources.md, "mise rules").
 MAX_LOCKFILE_VERSION = 4
 # Backends whose lock entry carries no per-platform download sha256: npm: (aube) locks the whole dependency graph in a
 # sidecar directory beside mise.lock, recorded with its digest; go: builds from source with the host's Go, which checks

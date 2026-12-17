@@ -17,7 +17,6 @@ on:
       - ".github/workflows/unit-mux.yml"
       - ".python-version"
       - "docs/mux.md"
-      - "docs/orchestration-coordination.md"
       - "docs/orchestration.md"
       - "dotfiles/codex/**"
       - "installer/**"

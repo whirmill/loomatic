@@ -17,7 +17,7 @@ python3 installer/sync.py doctor --components claude
 Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
 
 The pin is exact and identical on every machine. The CLI comes from the package lists
-([package sources](bootstrap.md#package-sources)): `installer/mise.toml` names
+([package sources](package-sources.md)): `installer/mise.toml` names
 `aqua:anthropics/claude-code` 2.1.341, and an explicit install runs `mise install --locked`,
 which downloads the official GitHub release tarball for macOS (arm64/x64) or Linux
 (x86_64/ARM64), checks it against the sha256 `installer/mise.lock` records (each tarball
@@ -42,7 +42,7 @@ binary ignores it for native installs that set `autoUpdatesProtectedForNative`; 
 is why a Linux machine whose Claude settings lacked `DISABLE_AUTOUPDATER` updated
 itself from 2.1.329 to 2.1.332. An explicit `claude update` still works; moving
 the pin is a repository change (the version in `installer/mise.toml`, then `mise lock`
-with the oldest mise in use, [mise rules](bootstrap.md#mise-rules)), followed by an
+with the oldest mise in use, [mise rules](package-sources.md#mise-rules)), followed by an
 explicit install on every machine. A new CLI/model may require revalidating this baseline.
 
 ### Subscription login: user-owned
@@ -103,7 +103,7 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   looked different. Being a baseline leaf, a local value is reset on the next
   sync.
 - Retired hook scripts (the foreground advice, `~/.local/lib/mux/foreground_advice.py`, #159, and the lane authority
-  guard's `Bash` group, #167, [lane authority](orchestration.md#lane-authority)): their groups are removed by hand
+  guard's `Bash` group, #167, [lane authority](orchestration.md#1-the-model)): their groups are removed by hand
   since stage 8c, #171 ([cleanup.md](cleanup.md)). For the managed hooks it still owns, sync replaces every form
   an earlier sync wrote (`harness_config.drop_hook_matching`: a command naming the script single-quoted, beside no
   other path but the hooks' interpreter), keeping every other hook, matcher and the order; a form you edited stays
@@ -149,7 +149,7 @@ Effort: `effortLevel=high` is the starting value, which a lane's `--effort` chan
 the cap Claude clamps every request to (`/effort`, `--effort`, a model default). There is no
 `CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for; the `high`
 an earlier sync wrote is removed by hand ([cleanup.md](cleanup.md)). The cap is a
-[billing setting](orchestration-routing.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
+[billing setting](orchestration.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
 effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Model aliases track upstream versions, not immutable model IDs.
 
 ## Lean context
@@ -333,7 +333,7 @@ The `engram-memory` component adds a SessionStart hook (recall, also after
 compaction) and a PostCompact hook (checkpoints `compact_summary`) so Claude shares
 one Engram memory per repository with Pi, Codex and Antigravity; see
 [shared Engram memory](pi-engram-memory.md). Herdr tab and pane naming is a Herdr
-plugin, not a Claude hook ([naming](orchestration.md#naming-every-root-session)).
+plugin, not a Claude hook ([naming](herdr.md#naming-every-root-session)).
 No ad-hoc notification hooks beyond the managed [root notifier](notify.md): the root contract
 allows no extra hook without an identified gap and explicit authorization.
 

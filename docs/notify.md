@@ -82,7 +82,7 @@ Only the hooks above send. A prompt no hook covers reaches you through the
 multiplexer's own notifications (Rex's Program Activity, Herdr's in-app toasts),
 not through ntfy. The Rex fallback that once sent a generic "is waiting for you"
 for such a prompt ran in the retired Rex lane guard and is gone with it
-([lane guard on Rex](mux.md#lane-guard-on-rex)); a `fallback_s` key left in an
+([capability differences](mux.md#capability-differences)); a `fallback_s` key left in an
 older `notify.toml` is ignored and dropped on the next save.
 
 ## Privacy

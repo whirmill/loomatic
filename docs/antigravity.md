@@ -33,7 +33,7 @@ python3 installer/sync.py install --yes --packages antigravity --skip-dependency
 python3 installer/sync.py doctor --components antigravity
 ```
 
-The CLI comes from the package lists ([package sources](bootstrap.md#package-sources), F4):
+The CLI comes from the package lists ([package sources](package-sources.md), F4):
 `installer/mise.toml` names the `http:antigravity-cli` key at 1.5.28 with each
 platform's official archive URL and SHA-256 (macOS and Linux glibc, x64/ARM64;
 recorded from the release manifest's SHA-512-verified download, kept by hand at
@@ -144,7 +144,7 @@ stay excluded by the contract too.
 
 The lane authority guard is retired (#167): its `loomatic-lane-authority` group (and the former
 `dotfiles-lane-authority`) is removed from `hooks.json` by hand ([cleanup.md](cleanup.md);
-[lane authority](orchestration.md#lane-authority)).
+[lane authority](orchestration.md#1-the-model)).
 
 Every managed agy hook exits 0 with an explicit `decision`. agy 1.5.18 denied
 an answer without one (`{}` failed with `tool call denied by pre-tool hook: `,
@@ -245,7 +245,7 @@ the plan review (`Artifact Review` in `/config`); a lane never enters `plan`.
 for any directory missing from `trustedWorkspaces` in
 `~/.gemini/antigravity-cli/settings.json`, and saves a "Yes" there. `start`
 applies the rule Claude's trust dialog has
-([orchestration](orchestration.md#coordination-procedure-and-limits)): when this machine's Claude
+([orchestration](orchestration.md#workspace-trust)): when this machine's Claude
 trusts a checkout whose normalized origin is the lane repository's, the lane's
 directory joins the same session-only `--settings` (`trustedWorkspaces`), so no
 dialog comes and nothing is saved; if the dialog comes anyway, it is answered

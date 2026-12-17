@@ -47,10 +47,6 @@ SOURCE_GLOBS = (
     "tools/**/README.md",
     "pi-packages/*/README.md",
 )
-# Excluded only while the stage 13 canary freezes this package (#139): its two links to ../../../../../docs/mux.md#mux-job
-# and ../../../../../docs/notify.md are stale, written for its location before the move to pi-packages (#174, 7d37c4cf).
-# Fix needed once the package is editable: ../../docs/mux.md#mux-job and ../../docs/notify.md, then drop this exclusion.
-FROZEN_SOURCES = frozenset({"pi-packages/pi-loomatic-core/README.md"})
 SKIPPED_DIRECTORIES = frozenset({"node_modules"})
 MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
 EXTERNAL_SCHEMES = frozenset({"http", "https", "mailto"})
@@ -64,13 +60,12 @@ ESCAPED_UNDERSCORE = "\ue000"
 
 
 def markdown_sources() -> list[Path]:
-    """Return the checked Markdown under ROOT, excluding the frozen sources and vendored or hidden directories."""
+    """Return the checked Markdown under ROOT, excluding vendored or hidden directories."""
     found = {path for pattern in SOURCE_GLOBS for path in ROOT.glob(pattern) if path.is_file()}
     return sorted(
         path
         for path in found
-        if path.relative_to(ROOT).as_posix() not in FROZEN_SOURCES
-        and not any(part in SKIPPED_DIRECTORIES or part.startswith(".") for part in path.relative_to(ROOT).parts[:-1])
+        if not any(part in SKIPPED_DIRECTORIES or part.startswith(".") for part in path.relative_to(ROOT).parts[:-1])
     )
 
 
@@ -430,6 +425,7 @@ def test_nested_tool_readmes_and_docs_are_sources(repo: Path) -> None:
     assert [path.relative_to(repo).as_posix() for path in markdown_sources()] == [
         "docs/a.md",
         "docs/sub/b.md",
+        "pi-packages/pi-loomatic-core/README.md",
         "tools/gpu/README.md",
         "tools/gpu/catalog/README.md",
     ]

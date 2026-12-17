@@ -84,7 +84,7 @@ def test_lane_reads_only_the_documented_settings() -> None:
 
 
 def test_each_setting_is_documented_and_named_in_lane_help() -> None:
-    docs = (ROOT / "docs/mux.md").read_text()
+    docs = (ROOT / "docs/orchestration.md").read_text()
     state_help = (LIB / "mux_lane/texts.py").read_text()
     assert sorted(name for name in DOCUMENTED | HEAVY if f"`{name}`" not in docs) == []
     assert sorted(name for name in DOCUMENTED | HEAVY if name not in state_help) == []

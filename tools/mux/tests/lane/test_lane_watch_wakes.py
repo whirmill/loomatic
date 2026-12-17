@@ -502,16 +502,15 @@ class CheckpointKindDocsAndBriefTests(unittest.TestCase):
             self.assertIn(kind, cp_help.stdout)
 
     def test_docs_orchestration_documents_checkpoint_kinds_and_no_batching(self) -> None:
-        """Re-pinned from test_lane_watch_batching.py's docs test (#234 B5): the runbooks name the checkpoint kinds and
-        that every one wakes at once; neither names the retired batch window or its setting."""
-        orch = (ROOT / "docs/orchestration.md").read_text()
-        coord = (ROOT / "docs/orchestration-coordination.md").read_text()
-        for text in (orch, coord):
-            for kind in ("summary", "question", "alert"):
-                self.assertIn(f"`{kind}`", text)
-            self.assertRegex(text, r"every kind wakes the (wait|coordinator) at once")
-            self.assertNotIn("LANE_WATCH_COALESCE_S", text)
-            self.assertNotIn("--coalesce-s N", text)
+        """Re-pinned from test_lane_watch_batching.py's docs test (#234 B5): the orchestration doc (the one document since
+        #139) names the checkpoint kinds and that every one wakes at once, and names neither the retired batch window
+        nor its setting."""
+        text = (ROOT / "docs/orchestration.md").read_text()
+        for kind in ("summary", "question", "alert"):
+            self.assertIn(f"`{kind}`", text)
+        self.assertRegex(text, r"every kind wakes the (wait|coordinator) at once")
+        self.assertNotIn("LANE_WATCH_COALESCE_S", text)
+        self.assertNotIn("--coalesce-s N", text)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

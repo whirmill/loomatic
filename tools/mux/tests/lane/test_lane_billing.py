@@ -233,7 +233,7 @@ class BillingStartTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", result.stdout)
 
     def test_no_marker_state_reaches_an_unlisted_metered_route(self) -> None:
-        # Principle 7, as a property: over every order of a chain of two subscriptions, a listed and an unlisted
+        # Principle 4, as a property: over every order of a chain of two subscriptions, a listed and an unlisted
         # metered route, and every set of marked entries, a start either is refused (the table, or billing when
         # the walk reaches the unlisted route as entry 1) or takes a route that is never the unlisted one.
         import itertools
