@@ -9,7 +9,7 @@
 //   state, and shutting down one instance does not disturb the other).
 // - session_shutdown kills every live child (including older waits on a lane) and silences
 //   late closes across session generations.
-// - Plain lane_wait surface (no new tool or option) and dedup/re-arm behavior stay unchanged.
+// - The lane_wait surface (its brief/new_result options aside) and dedup/re-arm behavior stay unchanged.
 // - brief / new_result (#234) map to `lane send --brief` / `--new-result`; conflicting combinations are refused
 //   before anything runs.
 //
@@ -622,7 +622,7 @@ try {
 		assert.equal(inst.sent[0].message.content, "Lane zeta: gen2 outcome");
 	});
 
-	// 7. Plain lane_wait surface (no new tool or option) and dedup/re-arm behavior otherwise unchanged.
+	// 7. The lane_wait surface (its brief/new_result options aside) and dedup/re-arm behavior otherwise unchanged.
 	await runCase("7. plain lane_wait surface and behavior otherwise unchanged", async ({ ctrlDir, track }) => {
 		const inst = track();
 		assert.deepEqual([...inst.tools.keys()].sort(), ["job_wait", "lane_wait"], "no new tool registered");
