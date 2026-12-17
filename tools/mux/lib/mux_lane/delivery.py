@@ -443,13 +443,13 @@ def keep_cursors(rows: object, who: str, lanes: list[str]) -> int:
     return written
 
 
-def drop_kept_cursor(lane: str, who: str) -> None:
-    """`who`'s cursor of a lane on another machine, kept here: a send there made it stale (a cursor is current only for
-    the record's last send), so laneguard here never counts an earlier send's result as this one's."""
+def drop_stale_cursors(lane: str) -> None:
+    """Every caller's cursor of a lane on another machine, kept here: a send there, whoever sent it, made them stale (a
+    cursor is current only for the record's last send), so laneguard here never counts an earlier send's result as
+    this one's. The pointer beside them stays; under the records lock, as keep_cursors writes them."""
     with contextlib.suppress(StateLockBusy, LaneError, OSError):
-        path = assignments.cursor_path(assignments.lane_meta(lane), who)
         with records_locked(timeout=lock_timeout()):
-            path.unlink(missing_ok=True)
+            assignments.drop_cursors(assignments.lane_meta(lane))
 
 
 def drop_kept_cursors(lane: str) -> None:

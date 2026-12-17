@@ -206,7 +206,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             # submission keeps the local send's exit (0 with --foreground).
             return 1 if submitted.refused or refused_there or not args.foreground else 0
         log(path, f"sent to {args.lane} on {remote['machine']}")
-        delivery.drop_kept_cursor(args.lane, who)  # stale now: the record there holds this send
+        delivery.drop_stale_cursors(args.lane)  # every caller's, stale now: the record there holds this send
         if no_wait:
             print(submitted.stdout.rstrip("\n"))
             return 0

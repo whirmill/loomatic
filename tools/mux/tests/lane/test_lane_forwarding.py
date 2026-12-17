@@ -1147,6 +1147,19 @@ class ForwardedWaitTests(ForwardTestCase):
         again = self.run_tool("wait", "fix-x", "--foreground", "--timeout-min", "0.05", "--until-file", str(result))
         self.assertNotIn("RESULT: done", again.stdout, again.stdout + again.stderr)
 
+    def test_a_forwarded_send_drops_every_callers_cursor_kept_here(self) -> None:
+        # #234 B5 review: a send there makes every caller's cursor kept here stale (a cursor is current only for the
+        # record's last send), not only the sender's: laneguard here (delivered_here) never counts an earlier send's
+        # result as delivered for this one. The pointer beside them stays.
+        self.start()
+        meta = self.lanes / "fix-x/.meta"
+        for who in ("w9:p1", "default", "block:zz"):
+            (meta / f"cursor-{who}").write_text(json.dumps({"send_id": "s-old", "result": "a" * 64, "sent": 1.0}))
+        sent = self.run_tool("send", "fix-x", "next", "--no-wait", "--as", "other-caller")
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        self.assertEqual(sorted(path.name for path in meta.glob("cursor-*")), [])
+        self.assertTrue((meta / "forward.json").is_file())
+
     def test_an_outcome_that_was_not_delivered_leaves_the_cursor_here(self) -> None:
         self.start()
         result = self.base / "result.md"
