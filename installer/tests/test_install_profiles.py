@@ -1,6 +1,6 @@
 """Install profiles (stage 8f, #171): installer/profiles, `install --profile access-only` on a fixture home, the
-profile in the install record; and antidote as a manual prerequisite (F5's antigen until #256), checked for its pinned
-checkout.
+profile in the install record; and antidote: on access-only a manual prerequisite (F5's antigen until #256), checked
+for its pinned checkout; on the full profile mise's install, checked through its ~/.local/share/antidote link (#262).
 
 Hermetic: temporary homes, a PATH of fakes that record any package-tool call (sudo among them) before the system
 directories, no network; the commands run from this checkout.
@@ -303,8 +303,9 @@ class ProfileFileTests(unittest.TestCase):
 
 
 class AntidoteManualStepTests(InstallerHome):
-    """antidote is a manual prerequisite (as antigen was, F5): no run fetches it, and every run checks that ~/.antidote
-    holds antidote.zsh with its git HEAD detached at the pinned commit, naming the command if not."""
+    """On the access-only profile antidote is a manual prerequisite (as antigen was, F5): no run fetches it, and every
+    run checks that ~/.antidote holds antidote.zsh with its git HEAD detached at the pinned commit, naming the command
+    if not (#262: the full profile's antidote is mise's, MiseAntidoteCheckTests)."""
 
     def place(self, head: str | None) -> Path:
         """~/.antidote with antidote.zsh and, unless head is None, a .git/HEAD holding head."""
@@ -321,9 +322,9 @@ class AntidoteManualStepTests(InstallerHome):
     def test_another_checkout_is_named_on_explicit_and_configuration_only_runs(self) -> None:
         for head in (f"{ANTIDOTE_FORMER}\n", "ref: refs/heads/main\n"):
             root = self.place(head)
-            for extra in (("--dependencies", "none"), ("--skip-dependency-install",)):
+            for extra in ((), ("--skip-dependency-install",)):
                 with self.subTest(head=head, extra=extra):
-                    done = self.install("--yes", "--components", "zsh", *extra)
+                    done = self.install("--yes", "--profile", "access-only", "--components", "zsh", *extra)
                     self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
                     named = self.manual_lines(done.stdout)
                     self.assertEqual(len(named), 1, done.stdout[-4000:])
@@ -334,9 +335,24 @@ class AntidoteManualStepTests(InstallerHome):
 
     def test_the_pinned_checkout_is_accepted(self) -> None:
         self.place(f"{ANTIDOTE_COMMIT}\n")
-        done = self.install("--yes", "--components", "zsh", "--skip-dependency-install")
+        done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
         self.assertEqual(self.manual_lines(done.stdout), [])
+
+    def test_access_only_checks_the_checkout_whatever_the_mise_link(self) -> None:
+        # A ~/.local/share/antidote link (a home that was a full one) neither satisfies nor joins the access-only check,
+        # which names the missing checkout and nothing of mise's.
+        install = self.home / ".local/share/mise/installs/http-antidote/2.4.0"
+        install.mkdir(parents=True)
+        (install / "antidote.zsh").write_text("# antidote\n")
+        (self.home / ".local/share/antidote").symlink_to(install)
+        done = self.install("--yes", "--profile", "access-only", "--components", "zsh")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        named = self.manual_lines(done.stdout)
+        self.assertEqual(len(named), 1, done.stdout[-4000:])
+        self.assertIn("antidote (~/.antidote) is missing", named[0])
+        self.assertNotIn("http:antidote", done.stdout)
+        self.assertEqual(self.package_calls(), "")
 
     def test_the_antidote_check_reads_a_bounded_head_and_never_blocks(self) -> None:
         antidote_state = engine(self, "bootstrap_app.local").__dict__.get("antidote_state")
@@ -376,6 +392,88 @@ class AntidoteManualStepTests(InstallerHome):
                          f"https://github.com/mattmc3/antidote.git {ANTIDOTE_COMMIT} && "
                          f"git -C ~/.antidote -c advice.detachedHead=false checkout -q --detach {ANTIDOTE_COMMIT}")
         self.assertEqual(MANIFEST["retired"]["dependencies"]["antigen"], [])
+
+
+class MiseAntidoteCheckTests(InstallerHome):
+    """On the full profile antidote is mise's (#262): every run, explicit or configuration-only, checks that
+    ~/.local/share/antidote points to mise's install of installer/mise.toml's http:antidote version (under
+    MISE_DATA_DIR/installs), naming the explicit install if not, and the pinned checkout ~/.antidote ~/.zshrc falls back
+    to meanwhile; ~/.antidote alone never satisfies it."""
+
+    def mise_install(self, version: str = "2.4.0") -> Path:
+        install = self.home / ".local/share/mise/installs/http-antidote" / version
+        install.mkdir(parents=True)
+        (install / "antidote.zsh").write_text("# antidote\n")
+        return install
+
+    def link(self, target: Path | str) -> Path:
+        link = self.home / ".local/share/antidote"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        return link
+
+    def check_lines(self, stdout: str) -> list[str]:
+        return [line for line in stdout.splitlines() if line.startswith("[bootstrap] antidote (~/")
+                or line.startswith("[bootstrap] Manual step: antidote ")]
+
+    def sync(self) -> subprocess.CompletedProcess[str]:
+        done = self.install("--yes", "--components", "zsh", "--skip-dependency-install")
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-4000:])
+        return done
+
+    def test_the_link_to_mises_pinned_install_is_accepted(self) -> None:
+        self.link(self.mise_install())
+        done = self.sync()
+        self.assertEqual(self.check_lines(done.stdout), [])
+        self.assertEqual(self.package_calls(), "")
+
+    def test_a_missing_or_wrong_link_names_the_explicit_install(self) -> None:
+        older = self.mise_install("2.3.0")
+        elsewhere = self.root / "antidote"
+        elsewhere.mkdir()
+        (elsewhere / "antidote.zsh").write_text("# antidote\n")
+        empty = self.home / ".local/share/mise/installs/http-antidote/2.4.0"
+        for case, place, problem in (
+                ("missing", None, "is missing"),
+                ("another version", older, "does not point to mise's antidote 2.4.0"),
+                ("outside mise", elsewhere, "does not point to mise's antidote 2.4.0"),
+                ("not installed", empty, f"points to {empty}, which holds no antidote.zsh"),
+                ("emptied install", "empty", f"points to {empty}, which holds no antidote.zsh"),
+                ("a directory", "directory", "is not a link to mise's install")):
+            with self.subTest(case):
+                link = self.home / ".local/share/antidote"
+                if link.is_symlink():
+                    link.unlink()
+                elif link.is_dir():
+                    (link / "antidote.zsh").unlink()
+                    link.rmdir()
+                if place == "empty":
+                    empty.mkdir(parents=True, exist_ok=True)
+                    self.link(empty)
+                elif place == "directory":
+                    link.mkdir(parents=True)
+                    (link / "antidote.zsh").write_text("# antidote\n")
+                elif place is not None:
+                    self.link(place)
+                done = self.sync()
+                named = self.check_lines(done.stdout)
+                self.assertEqual(len(named), 1, done.stdout[-4000:])
+                self.assertIn(f"antidote (~/.local/share/antidote) {problem}", named[0])
+                self.assertIn("an explicit install installs http:antidote 2.4.0 from mise and links it there", named[0])
+                self.assertTrue(named[0].endswith(": installer/sync.py install --yes"), named[0])
+                self.assertIn("the managed zsh loads no plugins until then", named[0])
+                self.assertEqual(self.package_calls(), "")
+
+    def test_the_pinned_checkout_alone_is_named_as_the_fallback(self) -> None:
+        root = self.home / ".antidote"
+        (root / ".git").mkdir(parents=True)
+        (root / "antidote.zsh").write_text("# antidote\n")
+        (root / ".git/HEAD").write_text(f"{ANTIDOTE_COMMIT}\n")
+        done = self.sync()
+        named = self.check_lines(done.stdout)
+        self.assertEqual(len(named), 1, done.stdout[-4000:])
+        self.assertIn("antidote (~/.local/share/antidote) is missing", named[0])
+        self.assertIn("~/.zshrc sources the pinned checkout ~/.antidote until then", named[0])
 
 if __name__ == "__main__":
     unittest.main()

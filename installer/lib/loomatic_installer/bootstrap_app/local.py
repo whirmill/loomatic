@@ -6,6 +6,8 @@ import shutil
 import stat
 from pathlib import Path
 
+from .core import EXPLICIT_INSTALL
+from .packages import MISE_ANTIDOTE, lies_under
 
 # The zsh completion directories under the home that compinit audits, with every directory beneath them: antidote
 # itself (its functions directory goes on fpath) and the home it clones its bundles into (they go on fpath), per
@@ -19,13 +21,17 @@ GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
 # antidote's static bundle of ~/.zsh_plugins.txt (and its compiled copy), which `antidote load` rebuilds only when the
 # list is newer: the sync copies the list with its checkout's mtime, so a changed list moves it aside.
 ANTIDOTE_STATIC = (".zsh_plugins.zsh", ".zsh_plugins.zsh.zwc")
-# antidote is a manual prerequisite (docs/bootstrap.md, antidote): v2.4.0 checked out at its commit into ~/.antidote,
-# which git verifies by the commit's hash (antidote publishes no release files and has no mise backend). The installer
-# never fetches it: it reads the checkout's detached HEAD.
+# antidote on the access-only profile (docs/bootstrap.md, antidote), a manual prerequisite: v2.4.0 checked out at its
+# commit into ~/.antidote, which git verifies by the commit's hash. The installer never fetches it: it reads the
+# checkout's detached HEAD. ~/.zshrc falls back to it wherever ANTIDOTE_LINK is absent.
 ANTIDOTE = ".antidote"
 ANTIDOTE_URL = "https://github.com/mattmc3/antidote.git"
 ANTIDOTE_VERSION = "v2.4.0"
 ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"
+# antidote on full profiles (#262): installer/mise.toml's MISE_ANTIDOTE (the same tag's source archive), installed by
+# the zsh component's package step, which links ANTIDOTE_LINK to mise's install of it; ~/.zshrc sources the link first,
+# so no shell runs mise to find antidote.
+ANTIDOTE_LINK = ".local/share/antidote"
 _HEAD_MAX_BYTES = 256
 
 
@@ -59,6 +65,19 @@ def antidote_state(root: Path) -> str | None:
     return None
 
 
+def mise_antidote_state(link: Path, installs: Path, version: str) -> str | None:
+    """None when link is a symlink to mise's install of antidote at version (a directory named version under installs,
+    holding antidote.zsh as a regular file), else what is wrong."""
+    if not link.is_symlink():
+        return "is not a link to mise's install" if os.path.lexists(link) else "is missing"
+    target = Path(os.path.realpath(link))
+    if target.name != version or not target.is_relative_to(os.path.realpath(installs)):
+        return f"does not point to mise's antidote {version} (under {installs})"
+    if not (target / "antidote.zsh").is_file():
+        return f"points to {target}, which holds no antidote.zsh"
+    return None
+
+
 class LocalMixin:
     def seed_gitconfig_local_from_existing(self) -> None:
         gitconfig = self.home / ".gitconfig"
@@ -71,26 +90,70 @@ class LocalMixin:
             shutil.copy2(gitconfig, gitconfig_local)
 
     def check_antidote(self) -> None:
-        """antidote for the managed zsh files, then the completion directories hardened. antidote is a manual
-        prerequisite: every install (explicit or configuration-only) checks ~/.antidote is antidote at its pinned
-        commit and otherwise names the documented command; it never fetches antidote itself."""
-        problem = antidote_state(self.home / ANTIDOTE)
-        if problem is not None:
-            self.runner.log(f"Manual step: antidote (~/{ANTIDOTE}) {problem}, so the managed zsh loads no plugins; "
-                            f"install it (docs/bootstrap.md, antidote): {antidote_command()}")
+        """antidote for the managed zsh files, then the completion directories hardened. Never fetches antidote.
+
+        On a profile with package steps (full, or none named) antidote comes from mise: every install, explicit or
+        configuration-only, checks that ANTIDOTE_LINK points to mise's install of installer/mise.toml's MISE_ANTIDOTE
+        version, and otherwise names the explicit install that installs and links it. On a profile without them
+        (access-only), antidote is a manual prerequisite: ~/.antidote must be antidote at its pinned commit, else the
+        documented command is named."""
+        if self.profile is None or self.profile.package_steps:
+            version = self.package_lists().mise.get(MISE_ANTIDOTE, {}).get("version", "")
+            problem = mise_antidote_state(self.home / ANTIDOTE_LINK, self.mise_installs(self.mise_data_env()), version)
+            if problem is not None:
+                fallback = ("~/.zshrc sources the pinned checkout ~/.antidote until then"
+                            if antidote_state(self.home / ANTIDOTE) is None else "the managed zsh loads no plugins until then")
+                self.runner.log(f"antidote (~/{ANTIDOTE_LINK}) {problem}; an explicit install installs {MISE_ANTIDOTE} "
+                                f"{version} from mise and links it there ({fallback}): {EXPLICIT_INSTALL}")
+        else:
+            problem = antidote_state(self.home / ANTIDOTE)
+            if problem is not None:
+                self.runner.log(f"Manual step: antidote (~/{ANTIDOTE}) {problem}, so the managed zsh loads no plugins; "
+                                f"install it (docs/bootstrap.md, antidote): {antidote_command()}")
         self.harden_zsh_completion_directories()
+
+    def link_mise_antidote(self, mise: str, env: dict[str, str], cwd: Path) -> None:
+        """Link ANTIDOTE_LINK to mise's install of MISE_ANTIDOTE (`mise where`), replacing a link to another of
+        mise's installs and moving anything else there into this run's backup. antidote has no executable to link
+        into ~/.local/bin; when `mise where` shows no antidote.zsh nothing is linked and check_antidote names it."""
+        link = self.home / ANTIDOTE_LINK
+        if self.runner.dry_run:
+            self.runner.log(f"Would link {link} to mise's install of {MISE_ANTIDOTE}")
+            return
+        result = self.runner.run([mise, "where", MISE_ANTIDOTE], cwd=cwd, env=env, capture_output=True)
+        where = result.stdout.strip() if result.stdout else ""
+        install = Path(where) if where else None
+        if install is None or not install.is_absolute() or not (install / "antidote.zsh").is_file():
+            self.runner.log(f"mise installed {MISE_ANTIDOTE} but `mise where` shows no antidote.zsh; {link} is not linked")
+            return
+        if link.is_symlink() and os.readlink(link) == str(install):
+            return
+        self.ensure_directory(link.parent)
+        if link.is_symlink() and lies_under(link, self.mise_installs(env)):
+            link.unlink()  # a link to another mise version of it: replaced, not backed up
+        else:
+            self.backup_path(link)
+        link.symlink_to(install)
+        self.runner.log(f"{MISE_ANTIDOTE}: linked {link} to {install}")
 
     def zsh_audited_directories(self) -> list[Path]:
         """The real directories compinit audits in the managed trees under the home; never through a symlink.
 
         Each tree that exists as a real directory inside the home contributes itself and every directory beneath it
         (symlinks are not followed); an fpath entry's tree its parent too (compaudit checks each fpath entry's
-        parent); the home itself is never included.
+        parent); the home itself is never included. The one link followed is ANTIDOTE_LINK, the installer's own, when
+        it points to mise's install of antidote (mise_antidote_state): antidote puts that install's functions
+        directory on fpath by its resolved path, and mise extracts it with the umask's mode.
         """
         home = self.home.resolve()
         antidote_home = ANTIDOTE_HOME.get(self.platform.key, ANTIDOTE_HOME_DEFAULT)
         trees = [(relative, False) for relative in (*ZSH_AUDITED_TREES, antidote_home)]
         trees += [(relative, True) for relative in ZSH_FPATH_ENTRIES]
+        link = self.home / ANTIDOTE_LINK
+        if link.is_symlink():
+            version = Path(os.path.realpath(link)).name
+            if mise_antidote_state(link, self.mise_installs(self.mise_data_env()), version) is None:
+                trees.append((os.path.realpath(link), False))
         found: list[Path] = []
         for relative, with_parent in trees:
             root = self.home / relative

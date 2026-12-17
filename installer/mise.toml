@@ -111,3 +111,10 @@ platforms = { linux-arm64 = { url = "https://blob.superlogical.com/download/rex/
 [tools."http:1password-cli"]
 version = "2.43.0"
 platforms = { linux-arm64 = { url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip", checksum = "sha256:1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857" }, linux-x64 = { url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_amd64_v2.43.0.zip", checksum = "sha256:bf8618bc435d44f024459f31c7e6c55f7497dcc4f05caf0168c59edd1facc751" }, macos-arm64 = { url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_arm64_v2.43.0.zip", checksum = "sha256:daa3d58fd20852a40607c1f0f7b4e1cc982c266e0894568d7ac3fdc8e70b9a3e" }, macos-x64 = { url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_amd64_v2.43.0.zip", checksum = "sha256:6ca833956fc1a7f87e957f94285557205f97e0cd741bc0bd8e3cc9e60f24ea7e" } }
+# antidote, the zsh plugin manager (the zsh component on full profiles; #262): it publishes no release files, so the
+# v2.4.0 tag's source archive from GitHub (the tag is commit db7fc72f, the access-only profile's pinned checkout), the
+# same url and sha256 on every platform, kept by hand at each pin bump. It has no executable: the installer links
+# ~/.local/share/antidote to its install, which ~/.zshrc sources without running mise.
+[tools."http:antidote"]
+version = "2.4.0"
+platforms = { linux-arm64 = { url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz", checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b" }, linux-x64 = { url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz", checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b" }, macos-arm64 = { url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz", checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b" }, macos-x64 = { url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz", checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b" } }

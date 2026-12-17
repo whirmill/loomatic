@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Hermetic tests for the zsh plugin directories' permissions under umask 002 (issue #54): antidote (#256)."""
+"""Hermetic tests for the zsh plugin directories' permissions under umask 002 (issue #54): antidote (#256), the pinned
+checkout ~/.antidote or mise's install behind ~/.local/share/antidote (#262)."""
 from __future__ import annotations
 
 import contextlib
@@ -16,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
+from bootstrap_app.profiles import load_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = load_manifest(ROOT / "installer/manifest.toml")
@@ -69,16 +71,30 @@ def make_dir(path: Path, mode: int) -> Path:
     return path
 
 
-def run_zsh_sync(home: Path, *, dry_run: bool = False, explicit: bool = False) -> str:
-    """The zsh component's install: configuration only, or `explicit` (the zsh component brings no dependency:
-    antidote is a manual prerequisite, as antigen was, F5, #171, #256)."""
+def mise_antidote(home: Path, mode: int) -> Path:
+    """mise's install of antidote 2.4.0 under the home's MISE_DATA_DIR (antidote.zsh and functions/, mode on its
+    directories), linked at ~/.local/share/antidote as the installer links it (#262)."""
+    install = make_dir(home / ".local/share/mise/installs/http-antidote/2.4.0", mode)
+    (install / "antidote.zsh").write_text("# fixture\n", encoding="utf-8")
+    (make_dir(install / "functions", mode) / "antidote").write_text("# fixture\n", encoding="utf-8")
+    (home / ".local/share/antidote").symlink_to(install, target_is_directory=True)
+    return install
+
+
+def run_zsh_sync(home: Path, *, dry_run: bool = False, explicit: bool = False, access_only: bool = False) -> str:
+    """The zsh component's install: configuration only, or `explicit` (on the full profile its package step installs
+    antidote with mise, #262: only a dry run here, never the host's mise); `access_only` as `install --profile
+    access-only` runs it (no package step: antidote is a manual prerequisite, as antigen was, F5, #171, #256)."""
+    assert not (explicit and not dry_run and not access_only), "an explicit full install would run the host's mise"
     app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=dry_run)
+    if access_only:
+        app.profile = load_profile(ROOT, "access-only", MANIFEST)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         app.apply_install(
             components=["zsh"],
             dependencies=[],
-            skip_dependency_install=not explicit,
+            skip_dependency_install=access_only or not explicit,
             deps_only=False,
         )
     return output.getvalue()
@@ -212,25 +228,26 @@ class ZshPluginPermissionsTests(unittest.TestCase):
             for directory in (*real_directories_under(antidote), *real_directories_under(bundles), docker_completions):
                 self.assert_not_group_or_other_writable(directory)
 
-            # Fresh home without antidote: neither a dry run nor a real explicit one creates ~/.antidote (antidote is a
-            # manual prerequisite, as antigen was, F5, #171).
+            # Fresh home without antidote: neither a dry run nor a real explicit one creates ~/.antidote (on access-only
+            # antidote is a manual prerequisite, as antigen was, F5, #171; the full profile's is mise's, #262).
             fresh_home = make_dir(root / "home-fresh", 0o755)
-            for dry_run in (True, False):
+            for dry_run, access_only in ((True, False), (True, True), (False, True)):
                 with process_umask(0o002):
-                    run_zsh_sync(fresh_home, dry_run=dry_run, explicit=True)
+                    run_zsh_sync(fresh_home, dry_run=dry_run, explicit=True, access_only=access_only)
                 self.assertFalse((fresh_home / ".antidote").exists(), f"dry_run={dry_run} created ~/.antidote")
+                self.assertFalse(os.path.lexists(fresh_home / ".local/share/antidote"), f"dry_run={dry_run} linked it")
 
     def test_every_sync_reports_a_missing_antidote_and_fetches_nothing(self) -> None:
-        # antidote is a manual prerequisite (as antigen was, F5, #171): neither the configuration-only sync nor an
-        # explicit install fetches it; a missing one is named, once, with the documented command (v2.4.0 checked out at
-        # its pinned commit), and the zsh trees are still hardened.
+        # On access-only antidote is a manual prerequisite (as antigen was, F5, #171): neither the configuration-only
+        # sync nor an explicit install fetches it; a missing one is named, once, with the documented command (v2.4.0
+        # checked out at its pinned commit), and the zsh trees are still hardened.
         for explicit in (False, True):
             with self.subTest(explicit=explicit), tempfile.TemporaryDirectory(prefix="zsh-antidote-manual-") as raw:
                 home = make_dir(Path(raw).resolve() / "home", 0o755)
                 make_dir(home / ".docker", 0o755)
                 docker_completions = make_dir(home / ".docker/completions", 0o775)
                 with process_umask(0o002):
-                    output = run_zsh_sync(home, explicit=explicit)
+                    output = run_zsh_sync(home, explicit=explicit, access_only=True)
                 self.assertFalse((home / ".antidote").exists())
                 named = [line for line in output.splitlines() if "antidote (~/.antidote) is missing" in line]
                 self.assertEqual(len(named), 1, output)
@@ -239,6 +256,47 @@ class ZshPluginPermissionsTests(unittest.TestCase):
                 self.assertIn(f"checkout -q --detach {ANTIDOTE_COMMIT}", named[0])
                 self.assertNotIn("Downloading", output)
                 self.assert_not_group_or_other_writable(docker_completions)
+
+    def test_mises_antidote_behind_its_link_is_hardened_and_satisfies_compaudit(self) -> None:
+        # #262: mise extracts antidote with the umask's mode, and antidote puts its install's functions directory on
+        # fpath by the resolved path, so the sync hardens the install ~/.local/share/antidote points to (inside the
+        # home, under mise's installs) and every directory beneath it; nothing above it, and no other link's target.
+        with tempfile.TemporaryDirectory(prefix="zsh-antidote-mise-") as raw:
+            root = Path(raw).resolve()
+            home = make_dir(root / "home", 0o755)
+            install = mise_antidote(home, 0o775)
+            os.chmod(install / "functions", 0o777)  # compaudit lets group write pass under a user private group
+            versions = install.parent
+            os.chmod(versions, 0o775)
+            if shutil.which("zsh"):
+                self.assertNotEqual(run_compaudit([install / "functions"]).returncode, 0, "the fixture is not flagged")
+            with process_umask(0o002):
+                output = run_zsh_sync(home, dry_run=True)
+            self.assertEqual(mode_of(install), 0o775, "a dry run modified mise's antidote")
+            self.assertIn("Would remove group/other write from 2 zsh completion directories", output)
+            with process_umask(0o002):
+                output = run_zsh_sync(home)
+            for directory in real_directories_under(install):
+                self.assert_not_group_or_other_writable(directory)
+            self.assertEqual(mode_of(versions), 0o775, "the sync hardened above mise's antidote install")
+            self.assertNotIn("antidote (~/", output)
+            if shutil.which("zsh"):
+                after = run_compaudit([install / "functions"])
+                self.assertEqual((after.returncode, after.stdout.strip()), (0, ""), after.stdout + after.stderr)
+
+            # A link outside mise's installs, or to a directory outside the home, is not followed.
+            for case, target in (("outside mise's installs", make_dir(home / "my-antidote", 0o775)),
+                                 ("outside the home", make_dir(root / "outside-antidote", 0o775))):
+                with self.subTest(case):
+                    (target / "antidote.zsh").write_text("# fixture\n", encoding="utf-8")
+                    functions = make_dir(target / "functions", 0o775)
+                    link = home / ".local/share/antidote"
+                    link.unlink()
+                    link.symlink_to(target, target_is_directory=True)
+                    with process_umask(0o002):
+                        output = run_zsh_sync(home)
+                    self.assertEqual((mode_of(target), mode_of(functions)), (0o775, 0o775), case)
+                    self.assertIn("antidote (~/.local/share/antidote) does not point to mise's antidote 2.4.0", output)
 
     def test_sync_never_touches_directories_outside_home_including_symlinks(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zsh-antidote-outside-") as raw:

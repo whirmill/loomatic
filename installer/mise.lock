@@ -1119,6 +1119,27 @@ url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_arm64_v2.43
 checksum = "sha256:6ca833956fc1a7f87e957f94285557205f97e0cd741bc0bd8e3cc9e60f24ea7e"
 url = "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_amd64_v2.43.0.zip"
 
+[[tools."http:antidote"]]
+version = "2.4.0"
+backend = "http:antidote"
+specifiers = ["2.4.0"]
+
+[tools."http:antidote"."platforms.linux-arm64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
+[tools."http:antidote"."platforms.linux-x64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
+[tools."http:antidote"."platforms.macos-arm64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
+[tools."http:antidote"."platforms.macos-x64"]
+checksum = "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+url = "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz"
+
 [[tools."http:antigravity-cli"]]
 version = "1.5.28"
 backend = "http:antigravity-cli"
