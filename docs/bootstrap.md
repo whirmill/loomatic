@@ -435,7 +435,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 
 | Component | What it brings |
 |---|---|
-| `zsh` | the zsh configuration ([shell notes](shell-and-editor.md)); zsh and antidote from the package lists ([antidote](#antidote); manual steps on access-only) |
+| `zsh` | the zsh configuration ([shell notes](shell-and-editor.md)); zsh and antidote from the package lists ([antidote](#antidote); manual steps on access-only); on macOS an empty `~/.hushlogin`, so new terminals print no "Last login" line |
 | `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`; git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
