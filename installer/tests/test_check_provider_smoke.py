@@ -88,8 +88,7 @@ class FakeServer:
                     buffer += chunk
                 request = json.loads(buffer)
                 self.calls.append((request["method"], request["params"]))
-                result = {"pane.layout": {"layout": {"tab_id": "w1:t1", "workspace_id": "w1"}},
-                          "events.subscribe": {"type": "subscription_started"}}.get(request["method"], {})
+                result = {"events.subscribe": {"type": "subscription_started"}}.get(request["method"], {})
                 client.sendall((json.dumps({"id": request["id"], "result": result}) + "\n").encode())
 
     def close(self) -> None:
@@ -174,7 +173,6 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         line = result.stdout
         self.assertIn(f"outside Herdr, through the running server ({PIN})", line)
         self.assertIn("pane list label, pane list agent_session not checked (no row has one)", line)
-        self.assertIn("socket pane.layout, layout.export, tab.list, pane.list", line)
         self.assertIn("herdr provider primitives list_hosts (1), list_panes (1), describe (work / coord), "
                       "capture (200 lines)", line)
         # The read a --ready poll makes (mux_service.core.READY_LINES), live: a --lines bound Herdr refuses fails here.
@@ -182,9 +180,10 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertIn("events.subscribe", line)
         self.assertIn("autoname plugin linked without warnings", line)
         # The status's socket (no HERDR_SOCKET_PATH outside Herdr), its first pane: no current pane is asked for.
-        self.assertEqual(self.server.calls[0], ("pane.layout", {"pane_id": "w1:p1"}))
-        self.assertEqual([method for method, _ in self.server.calls],
-                         ["pane.layout", "layout.export", "tab.list", "pane.list", "events.subscribe"])
+        method, params = self.server.calls[0]
+        self.assertEqual(method, "events.subscribe")
+        self.assertIn({"type": "pane.agent_status_changed", "pane_id": "w1:p1"}, params["subscriptions"])
+        self.assertEqual([method for method, _ in self.server.calls], ["events.subscribe"])
         self.assertNotIn("pane current --current", self.calls())
         self.assert_never_starts_or_stops_a_server()
 
@@ -283,6 +282,22 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertIn("mux_lane differs from tools/mux/lib/mux_lane in state.py; sync it", result.stderr)
         self.assertNotIn("mux_rex", result.stderr)
         self.assertIn("passed with 1 warning", result.stdout)
+
+    def test_a_home_whose_install_record_has_no_mux_component_skips_the_installed_helpers(self) -> None:
+        # One backend per machine (#239): a profile without lanes or mux tools has no ~/.local/lib/mux to check.
+        self.status(running=False)
+        shutil.rmtree(self.home / ".local/lib/mux")
+        record = self.home / ".local/state/loomatic/installed.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"format": 1, "profile": "access-only", "components": ["bash-login", "zsh"]}))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("installed helpers skipped: the install record", result.stdout)
+        # With the mux component recorded, the missing helpers fail as before.
+        record.write_text(json.dumps({"format": 1, "components": ["herdr", "mux"]}))
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is missing: install the mux and herdr components", result.stderr)
 
     def test_a_plugin_not_linked_is_reported_beside_a_linked_one(self) -> None:
         # The former-id check (dotfiles.*) left in stage 8c (#171): docs/cleanup.md names the unlink command.

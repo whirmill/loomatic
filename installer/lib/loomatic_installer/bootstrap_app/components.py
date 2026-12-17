@@ -208,9 +208,9 @@ class ComponentsMixin:
             return
         if config["kind"] == "dependencies":
             if self.skip_dependency_install:
-                self.runner.log(f"{name} syncs no files; its dependencies are skipped with dependency installation")
+                self.runner.log(f"{name} syncs no files; its packages are skipped on a configuration-only run")
                 return
-            # It syncs no files: its marker is written once its dependencies are (skipped above without them).
+            # It syncs no files: its marker is written once its packages are (skipped above without them).
             self.write_installed_marker(name, config)
             return
         if config["kind"] in CUSTOM_KINDS:

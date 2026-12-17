@@ -2,6 +2,15 @@
 # only one (one audited compinit per startup). Other systems ignore it.
 skip_global_compinit=1
 
+# A login shell's system profile may reorder the PATH it inherits (macOS's /etc/zprofile runs path_helper, which puts
+# the system directories first), and this file runs before it: remember the inherited order (and Homebrew prefix,
+# which `brew shellenv` resets) so env.zsh puts the entries the caller had ahead of the system directories (a lane's
+# guard shims) back in front. Shell variables only: a child shell takes its own snapshot.
+if [[ -o login ]]; then
+  _loomatic_inherited_path=("${path[@]}")
+  _loomatic_inherited_brew_prefix="${HOMEBREW_PREFIX:-}"
+fi
+
 [[ -r "$HOME/.cargo/env" ]] && . "$HOME/.cargo/env"
 
 # Homebrew rustup ships correct per-tool proxies in its keg. Links left in
@@ -18,8 +27,8 @@ unset _rustup_prefix
 
 # A remote command over SSH (`ssh host cmd`, a phone or desktop app probing for herdr or rex) runs `zsh -c` with
 # sshd's system PATH and reads only this file, so the CLIs the bootstrap installs in ~/.local/bin would be missing.
-# Only there (neither interactive nor login: env.zsh puts it first in those, and skips a directory already on
-# PATH), and appended only when absent, so a shell that inherits it (a lane whose guard shims must stay first)
+# Only there (neither interactive nor login: env.zsh puts it just ahead of the system and Homebrew directories in
+# those), and appended only when absent, so a shell that inherits it (a lane whose guard shims must stay first)
 # keeps its order.
 if [[ ! -o interactive && ! -o login ]] && (( ! ${path[(Ie)$HOME/.local/bin]} )); then
   path+=("$HOME/.local/bin")

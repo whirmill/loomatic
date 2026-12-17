@@ -1,8 +1,12 @@
 # nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on
 # demand: the repository tests and test kits, each Python unit's suites (the mux shards, the installer, the dotfiles)
 # and each Node unit, through the same reusable workflows the pull request workflows call, with macOS's Homebrew bash,
-# coreutils and `timeout` link for the kits' flows; ruff; and `installer/sync.py verify` on a fixture home. It catches
-# drift in runner images and upstream tools, and the macOS parity the pull request workflows (Ubuntu only) do not run.
+# coreutils and `timeout` link for the kits' flows; ruff (Ubuntu); and `installer/sync.py verify` on a fixture home. It
+# catches drift in runner images and upstream tools, and the macOS parity the pull request workflows (Ubuntu only) do
+# not run. Ubuntu runs one job per unit; macOS, whose hosted runners are scarce (stage 17, #240: jobs not acquired after
+# multiple attempts), runs the mux shards and verify as their own jobs, the small Python units in one job (one pytest
+# invocation per unit, each with its own configuration) and the Node packages in one job, each job's timeout the sum of
+# its parts'. nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
 # No secret, login or model call.
 name: nightly
 
@@ -19,15 +23,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  mux-lane:
-    name: mux-lane (${{ matrix.os }})
+  # The shards of unit-mux.yml, with the same file lists (tests/repo/test_ci_paths.py).
+  mux-lane-a:
+    name: mux-lane-a (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
-      pytest-paths: "tools/mux/tests/lane"
+      pytest-paths: >-
+        tools/mux/tests/lane/test_lane_close.py
+        tools/mux/tests/lane/test_lane_coordination.py
+        tools/mux/tests/lane/test_lane_forwarding.py
+        tools/mux/tests/lane/test_lane_sub_coordinator.py
+        tools/mux/tests/lane/test_lane_sub_coordinator_tree.py
+        tools/mux/tests/lane/test_lane_watch_batching.py
+      os: ${{ matrix.os }}
+      zsh: true
+
+  mux-lane-b:
+    name: mux-lane-b (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    uses: ./.github/workflows/_python-unit.yml
+    with:
+      pytest-paths: >-
+        tools/mux/tests/lane/test_lane_assignments.py
+        tools/mux/tests/lane/test_lane_batch_window.py
+        tools/mux/tests/lane/test_lane_billing.py
+        tools/mux/tests/lane/test_lane_coordinator_routing.py
+        tools/mux/tests/lane/test_lane_core.py
+        tools/mux/tests/lane/test_lane_engine.py
+        tools/mux/tests/lane/test_lane_fallback.py
+        tools/mux/tests/lane/test_lane_generic.py
+        tools/mux/tests/lane/test_lane_guard.py
+        tools/mux/tests/lane/test_lane_heavy.py
+        tools/mux/tests/lane/test_lane_heavy_only.py
+        tools/mux/tests/lane/test_lane_ledger.py
+        tools/mux/tests/lane/test_lane_only_engine.py
+        tools/mux/tests/lane/test_lane_prune.py
+        tools/mux/tests/lane/test_lane_quota.py
+        tools/mux/tests/lane/test_lane_reroute.py
+        tools/mux/tests/lane/test_lane_rex.py
+        tools/mux/tests/lane/test_lane_rex_calls.py
+        tools/mux/tests/lane/test_lane_rex_close.py
+        tools/mux/tests/lane/test_lane_rex_dialogs.py
+        tools/mux/tests/lane/test_lane_rex_lock.py
+        tools/mux/tests/lane/test_lane_rex_notice.py
+        tools/mux/tests/lane/test_lane_rex_runner.py
+        tools/mux/tests/lane/test_lane_rex_send.py
+        tools/mux/tests/lane/test_lane_rex_status.py
+        tools/mux/tests/lane/test_lane_rex_stream.py
+        tools/mux/tests/lane/test_lane_rex_wait.py
+        tools/mux/tests/lane/test_lane_start.py
+        tools/mux/tests/lane/test_lane_start_admission.py
+        tools/mux/tests/lane/test_lane_state_dir_and_wakes.py
+        tools/mux/tests/lane/test_lane_status.py
+        tools/mux/tests/lane/test_lane_trust.py
+        tools/mux/tests/lane/test_lane_watch.py
       os: ${{ matrix.os }}
       zsh: true
 
@@ -44,12 +100,47 @@ jobs:
       zsh: true
       basedpyright: true
 
+  # macOS: the small Python units in one job, one pytest invocation (line) per unit as its own Ubuntu job runs it; every
+  # line runs and the job fails if any did. Timeout: the units' 45 minutes each.
+  python-units-macos:
+    name: python-units (macos-latest)
+    uses: ./.github/workflows/_python-unit.yml
+    with:
+      pytest-paths: |
+        tools/engram
+        tools/forge
+        tools/gpu
+        tools/discord
+        tools/helpers
+        installer
+        tests/dotfiles
+        tests/repo tests/testkit tests/pi-testkit
+      os: macos-latest
+      zsh: true
+      timeout-minutes: 360
+
+  # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
+  # minutes each.
+  node-units-macos:
+    name: node-units (macos-latest)
+    uses: ./.github/workflows/_node-unit.yml
+    with:
+      package: |
+        pi-packages/pi-engram-memory
+        pi-packages/pi-gpu python-tests
+        pi-packages/pi-loomatic-core node-tests
+        pi-packages/pi-render node-tests
+        tests/pi-testkit node-tests
+      os: macos-latest
+      python: true
+      timeout-minutes: 150
+
   engram:
     name: engram (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/engram"
@@ -60,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/forge"
@@ -72,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/gpu"
@@ -84,7 +175,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/discord"
@@ -95,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tools/helpers"
@@ -106,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "installer"
@@ -118,7 +209,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tests/dotfiles"
@@ -130,7 +221,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: "tests/repo tests/testkit tests/pi-testkit"
@@ -141,7 +232,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-engram-memory"
@@ -152,7 +243,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-gpu"
@@ -165,7 +256,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-loomatic-core"
@@ -178,7 +269,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-render"
@@ -190,7 +281,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "tests/pi-testkit"
@@ -198,13 +289,14 @@ jobs:
       node-tests: true
       python: true
 
-  # The lint pr-gate runs on every pull request, here on both platforms as ci.yml's full-gate ran it.
+  # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
+  # uv.lock pin), and macOS runners are scarce (stage 17, #240).
   ruff:
     name: ruff (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

@@ -2,7 +2,8 @@
 
 source_environment() sets what a source check needs (no bytecode, no global Git config, no Rex or Herdr agent setup,
 no terminal notice); hermetic_env() then drops what a caller would leak into it (lane markers, XDG base directories,
-the heavy-slot directory, the caller's multiplexer session and harness homes).
+every lane-heavy variable, the caller's multiplexer session and harness homes, the test kit's constants). The plugin
+then points lane-heavy at its temporary home (plugin.heavy_dir).
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ def source_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
+HEAVY_PREFIX = "LANE_HEAVY_"  # lane-heavy's variables (mux_heavy.ENV_PREFIX, SLOT_ENV, THREADS_ENV)
 # The caller's multiplexer session and harness homes, never inherited by the source checks.
 CALLER_VARIABLES = ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
                     "REX_BIN_DIR", "REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
@@ -43,10 +45,11 @@ def hermetic_env(env: dict[str, str]) -> dict[str, str]:
     for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         env.pop(key, None)
 
-    # No test touches the real heavy slots: a caller's LANE_HEAVY_DIR goes and LANE_HEAVY_DIR_REQUIRED=1 refuses the
-    # shared default; LANE_HEAVY_CPU_SAMPLE_S=0: no test samples the machine's real CPU (lane start's admission
-    # then applies the load-average rule; the CPU tests inject their sample). The caller's multiplexer pane and the
-    # harness homes go too: a test must not reach the caller's Rex or Herdr session or real config.
-    dropped = ("LANE_HEAVY_DIR", "LANE_HEAVY_DIR_REQUIRED", "LANE_HEAVY_CPU_SAMPLE_S", *CALLER_VARIABLES)
-    return {key: value for key, value in env.items() if key not in dropped} | {"LANE_HEAVY_DIR_REQUIRED": "1",
-                                                                               "LANE_HEAVY_CPU_SAMPLE_S": "0"}
+    # Every caller LANE_HEAVY_* goes: its LANE_HEAVY_DIR (the plugin sets the run's own, so no test touches the real
+    # slots), its settings (LANE_HEAVY_MAX, LANE_HEAVY_LANE_BUDGET) and what an outer `lane-heavy uv run pytest` exports
+    # (LANE_HEAVY_SLOT, LANE_HEAVY_THREADS), so a test's lane-heavy never believes it already holds a slot. The
+    # caller's multiplexer pane and the harness homes go too: a test must not reach the caller's Rex or Herdr session
+    # or real config. So does a caller's LOOMATIC_TEST_CONSTANTS (constants.TEST_CONSTANTS): the plugin sets the marker
+    # that makes it live, so an inherited one would change module constants across the whole run; a test sets its own.
+    dropped = ("LOOMATIC_TEST_CONSTANTS", *CALLER_VARIABLES)
+    return {key: value for key, value in env.items() if key not in dropped and not key.startswith(HEAVY_PREFIX)}

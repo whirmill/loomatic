@@ -5,7 +5,9 @@
 Each probe checks a harness or tool as installed on this machine: the Pi node checks, check_claude_runtime.py (the
 pinned claude only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_provider_smoke.py --provider herdr (the
 Herdr provider's live smoke, read-only: it replaced check_herdr_runtime.py, #211) and check_rex_runtime.py (offline,
-never starting a Rex server). Without --changed every probe runs; with --changed [REF]
+never starting a Rex server). One backend per machine (#239): the rex and herdr probes run only where the home has that
+backend (its install record lists the component, or the recorded profile names it as its mux_backend; with no record,
+the command on PATH decides), any other is skipped. Without --changed every probe runs; with --changed [REF]
 (default origin/main, uncommitted work included; with HEAD at REF, as on main after a merge, since HEAD's first
 parent) only those the paths changed since REF call for (RUNTIME; a change of the manifest or installer/mise.toml counts
 when its diff names the tool as a whole word): a promotion pull request's workstation gate, as `check_all.py --changed --runtime-only` ran them
@@ -20,14 +22,18 @@ which the installer's tests keep equal.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from loomatic_paths import INSTALL_RECORD
 
 ROOT = Path(__file__).resolve().parents[3]
 PREFIX = "[verify] "
@@ -133,6 +139,33 @@ RUNTIME = {
             HARNESS_CONFIG),
             "rex"),
 }
+# The multiplexer backends' probes, each named as its component and its backend (one backend per machine, #239).
+BACKENDS = ("rex", "herdr")
+_PROFILE_NAME = re.compile(r"[a-z][a-z0-9-]*")  # bootstrap_app.profiles' names
+
+
+def home_backends(home: Path, root: Path = ROOT) -> set[str] | None:
+    """The multiplexer backends this home has, from its install record: the rex and herdr components it lists and the
+    backend its profile names (mux_backend in installer/profiles: access-only's Rex is a manual step, no component);
+    None without a readable record (no install here: the command on PATH decides, as before)."""
+    try:
+        record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("format") != 1:
+        return None
+    found = {name for name in record.get("components") or [] if name in BACKENDS}
+    profile = record.get("profile")
+    if isinstance(profile, str) and _PROFILE_NAME.fullmatch(profile):
+        try:
+            backend = tomllib.loads((root / "installer/profiles" / f"{profile}.toml").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            backend = {}
+        if backend.get("mux_backend") in BACKENDS:
+            found.add(backend["mux_backend"])
+    return found
+
+
 # The files whose diff calls for a probe naming its tool (RUNTIME's words).
 PIN_FILES = ("installer/manifest.toml", "installer/mise.toml")
 # probe -> the command it needs on PATH, when not named after the probe
@@ -187,12 +220,19 @@ def missing_rex_cli() -> str | None:
 
 
 def runtime_checks(root: Path, ref: str | None, env: dict[str, str],
-                   retries: Retries | None = None) -> tuple[list[str], list[str]]:
-    """The probes the changes since REF need (every probe when REF is None); (passed, skipped). A failed probe raises
-    (after its retry); so does a failure to list the changes (git's CalledProcessError, cmd[0] "git")."""
+                   retries: Retries | None = None, home: Path | None = None) -> tuple[list[str], list[str]]:
+    """The probes the changes since REF need (every probe when REF is None); (passed, skipped). A backend's probe runs
+    only where HOME (default: this user's) has that backend (home_backends). A failed probe raises (after its retry); so
+    does a failure to list the changes (git's CalledProcessError, cmd[0] "git")."""
     passed: list[str] = []
     skipped: list[str] = []
+    backends = home_backends(Path.home() if home is None else home, root)
     for name in (selected(*changed_paths(root, ref)) if ref else list(RUNTIME)):
+        if name in BACKENDS and backends is not None and name not in backends:
+            # One backend per machine: never a failure for the backend this machine does not install.
+            print(f"{PREFIX}Skipped {name} runtime check: this home's install record has no {name} backend")
+            skipped.append(name)
+            continue
         if name == "pi":
             if not shutil.which("node") or not shutil.which("pi"):
                 print(f"{PREFIX}Skipped Pi runtime checks: node or pi is not installed")

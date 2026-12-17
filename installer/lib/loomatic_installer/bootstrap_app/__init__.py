@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/gpu/install"
 
 from .codex import CodexMixin
 from .components import ComponentsMixin
-from .dependencies import DependenciesMixin
 from .files import FilesMixin
 from .install import InstallMixin
 from .local import LocalMixin
@@ -24,6 +23,6 @@ from .selection import SelectionMixin
 
 
 class BootstrapApp(SelectionMixin, ProbesMixin, FilesMixin, LocalMixin, CodexMixin, ComponentsMixin, PiMixin,
-                   NpmMixin, DependenciesMixin, PackagesMixin, OverlayMixin, PythonPinMixin,
+                   NpmMixin, PackagesMixin, OverlayMixin, PythonPinMixin,
                    InstallMixin):
     """One install, doctor or listing run for a home."""

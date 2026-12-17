@@ -23,9 +23,9 @@ below and prints the model line from its screen. Every root inside Herdr also na
   `mux-job` and `mux-service` key on it ([lane authority](orchestration.md#lane-authority)).
 - **No lane starts from a lane** but a coordinator lane's: see
   [Promoting a lane](orchestration.md#promoting-a-lane-to-coordinator).
-- **Load and budget.** Before creating anything, `start` prints the target machine's lane-heavy line and refuses when
-  the load or the lane budget forbids it, unless `--force` ([admission](orchestration.md#heavy-commands-and-machine-load)).
-  A refusal lists the idle or done lanes there.
+- **Lane cap.** Before creating anything, `start` prints the target machine's cap line (its lanes, starts in flight
+  included, against its lane budget) and refuses at the cap unless `--force`, which lifts only the cap
+  ([admission](orchestration.md#heavy-commands-and-machine-load)). A refusal lists the idle or done lanes there.
 - **Bounded calls.** Every herdr call is bounded (its own `--timeout` plus `LANE_CALL_S`, default 60 s, then
   `herdr_unresponsive`), and so is every forwarded command (a wait or watch at its timeout plus 120 s, any other
   `LANE_FORWARD_TIMEOUT_S`, 300 s): a wedged server ends a
@@ -62,7 +62,10 @@ its history event says `forced`; with `--cascade` it applies to the lanes closed
 once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close leaves the lane's jobs to `mux-job` ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
-`lane status` lists the caller's lanes (those whose recorded coordinator is the caller's pane) plus the orphans of its
+`lane status` first names the caller's own pane (`own pane: <id>  tab ..  workspace ..  label ..`: on Herdr from its
+agent session, else `HERDR_PANE_ID`; on Rex from `REX_BLOCK`; `own pane: unknown (<why>)` when it cannot tell, never a refusal; with
+`--json` on stderr, stdout the rows' JSON alone; `lane whoami` until #234). It lists the caller's lanes (those whose
+recorded coordinator is the caller's pane) plus the orphans of its
 workspace, marked `orphaned (coordinator pane gone)` (`--all` lists every record, `--json`): pane, task branch
 (`branch:`), Herdr state, armed wait, the last line of the result file the last `--until-file` named, the last
 outcome told (`told:`) and what was not told yet (`not told yet:`) and the last logged event. It marks the lanes that
@@ -177,7 +180,8 @@ mean a prompt was never delivered: inspect before resubmitting. `done` means rea
   - Codex: `lane send|wait …` as is. It detaches in a new session, then wakes the thread in `CODEX_THREAD_ID` with
     `codex queue` (on failure it logs it and shows a Herdr notification). `codex queue` writes only through the shared
     app-server, so a coordinator started in embedded mode (`-c`, `--profile`, `--dangerously-bypass-hook-trust`) is not reached.
-  - Pi: the `lane_wait` tool of the local `loomatic-core` package (`prompt` to send) runs `lane … --foreground` and wakes
+  - Pi: the `lane_wait` tool of the local `loomatic-core` package (`prompt` to send, `brief` for `send --brief`,
+    `new_result` with `prompt` for `send --new-result`) runs `lane … --foreground` and wakes
     Pi with its output as a follow-up message. A replaced or shut-down wait stays silent; any other end wakes Pi.
   - Antigravity: `lane send|wait|watch … --foreground` in an async `run_command` with a short `WaitMsBeforeAsync`
     (500 ms): agy moves it to the background and wakes the session with its output when it ends.
@@ -201,6 +205,18 @@ that line, at `blocked` or at the timeout, never at idle or done.
   result never ends the next wait. A closing code fence and Markdown emphasis, heading or quote marks around it are tolerated.
 - `send` takes `--until-file` too; without it, it keeps the one of the wait it replaces (a correction keeps it), else
   waits on the lane's recorded result file and says so, so a relayed answer never falls back to the plain settled wait.
+- Each `send` writes its target's assignment record on the target's machine (a lane's `.meta/assignment.json`, or a
+  bare pane's under `.pane/`; keyed to the pane instance, so a pane ID given out again starts blank) before the prompt
+  goes in: its send ID, result path and time. `--new-result`, `--brief` or an `--until-file` other than the current
+  one starts a new assignment (both result digests and every caller's cursor cleared) and, once the target has a
+  record (`--brief`: always), is refused (exit 2) when that file is already there (used before); `--brief` goes once
+  per assignment; plain contact and an addendum (no path, or the current one) keep it. A forwarded send is judged
+  there and its refusal exits 2 here too. A prompt that was not sent puts the previous record back; a submission that
+  failed once the prompt may have gone in, and an unconfirmed one, keep the new one, marked `unconfirmed`, and are
+  never resent. `lane start` asks the pane's server and instance once and keeps
+  them in the start record (`server`, `instance`), so a lane's send asks the multiplexer nothing for its key; a bare
+  pane's send (and one to a lane started before) asks it each time. Where the multiplexer cannot tell, the send goes
+  on without a record (its log says so). The wait does not read the record yet (stage 13, #234).
 - A lane writes its `RESULT:` line before its turn ends, so once the line is there the wait gives the lane up to 5 min
   to reach idle, done or blocked and reports that state (still working after that: stop it or `close --wait`).
   `--close-on-done` closes a recorded lane whose line is `RESULT: done` and whose state is idle or done, never after BLOCKED
@@ -232,7 +248,7 @@ like a local one.
   with `lane checkpoint`).
 - A final `RESULT:` line wins over a checkpoint (its outcome lists the checkpoints recorded since the send).
 - Checkpoints are read with the result file, on each lane state change and at the backstop, at most 15 s while they are
-  watched (`LANE_CHECKPOINT_BACKSTOP_S`); a wait without `--until-file` uses the same event-bus watch.
+  watched; a wait without `--until-file` uses the same event-bus watch.
 
 ## Herdr's event bus
 
@@ -255,8 +271,8 @@ server, a shell outside Herdr) the helpers fall back to polling and say so in th
   quoting its last screen line, so the coordinator reads the pane and re-arms only for a real background job.
 - The grace does not run out while the lane's own background job runs: a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`,
   `fish`) below the lane's harness, a descendant of the pane's shell (`herdr pane process-info` `shell_pid`) but not its
-  direct child, started at least `LANE_HARNESS_GRACE_S` (60 s) after its harness and running for `LANE_JOB_MIN_S`
-  (30 s); MCP servers and helpers start with the harness and stay excluded. The wait logs it once (pid and command
+  direct child, started at least 60 s after its harness and running for at least
+  30 s; MCP servers and helpers start with the harness and stay excluded. The wait logs it once (pid and command
   names, never arguments), keeps waiting and counts the grace from the last time it saw the job; `--timeout-min`
   (default 60) still bounds it. A wait with no send marker, or a pane Herdr gives no process info for, keeps the plain grace.
 - `herdr-service` (mux-service's one core, `mux_service`) subscribes to no event: its runner, which the pane's shell
@@ -281,8 +297,10 @@ All of these work the same for local and remote lanes.
   (one claim per resolved path, from the check until the record names it; a start forwarded there takes the same claim)
   is refused (`--share-cwd` for a read-only one); without `--wt-branch` a shared cwd only warns.
 - `put <lane> <file>` copies a brief (at most 1 MB) into the lane's directory on its machine and prints the path;
-  `send --new-result` allocates `result-<timestamp>.md` there, names it in the prompt (in English, with the `RESULT:`
-  rule) and waits on it, so a reused lane never meets the previous task's line.
+  `send --new-result` allocates `result-<timestamp>-<n>.md` there (its name reserved in the lane's `.meta/reserved`,
+  never one already reserved or there, so two in one second differ; the file stays missing until the lane writes
+  it), names it in the prompt (in English, with the `RESULT:` rule) and waits on it, so a reused lane
+  never meets the previous task's line.
 - `brief <lane> --task <file>` writes the whole assignment: the coordinator's objective and acceptance, the lane's fields
   (cwd, branch, ownership, authority, skills, checks, services) and the standing rules (`STANDING_RULES` in
   `lane`: a lane never loads the skill, and a coordinator rewriting them could drop one), with a new result file;
@@ -329,7 +347,7 @@ marker stays the truth, the agent state a hint; nothing touches the lane.
   reads the pane and re-arms, or answers. A lane machine's engine gives it only when the coordinator asks (`notice` in
   the marker or spec).
 - With Rex lanes the watch keeps one `rex events` stream across its rounds and checks records and send markers by their
-  stats every `LANE_WATCH_TICK_S` (10 s); another machine's rows wake it at once through an `os.pipe()`. With Herdr lanes
+  stats every 10 s; another machine's rows wake it at once through an `os.pipe()`. With Herdr lanes
   the pipe cannot wake the stream, so the watch keeps a 1-2 s tick for another machine's news.
 
 ## Delivery records and an event log per lane
@@ -419,7 +437,7 @@ stays silent then. It is a safety net, not a waker: it cannot start a coordinato
 Rex has no counterpart ([mux](mux.md#lane-guard-on-rex)): there the armed waits are the only safety net.
 
 The same plugin covers herdr-service panes: on `pane.exited` and `pane.closed` of a pane a running service's record
-names, the handler runs `mux-service closed <pane>` with `MUX_BACKEND=herdr` (found through `LANE_GUARD_SERVICE_BIN`, the
-server's PATH or `~/.local/bin`), that is `herdr-service closed`, which stays quiet for a deliberate `stop` or an exit
+names, the handler runs `mux-service closed <pane>` with `MUX_BACKEND=herdr` (found on the
+server's PATH or in `~/.local/bin`), that is `herdr-service closed`, which stays quiet for a deliberate `stop` or an exit
 already reported, tells once when both events fire, and otherwise notifies with `herdr-service restart <name>`
 ([Persistent services](herdr.md#persistent-services)). On Rex `mux-service closed` exits 69 naming the gap.

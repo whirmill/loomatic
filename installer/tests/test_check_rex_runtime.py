@@ -74,6 +74,11 @@ class RexRuntimeCheckTests(unittest.TestCase):
                 (home / ".local/lib/mux/mux_provider.py").write_text("# stale\n")
             if env.pop("missing_provider", ""):
                 (home / ".local/lib/mux/mux_provider.py").unlink()
+            if env.pop("no_mux_lib", ""):
+                shutil.rmtree(home / ".local/lib/mux")
+            if record := env.pop("record", ""):
+                (home / ".local/state/loomatic").mkdir(parents=True)
+                (home / ".local/state/loomatic/installed.json").write_text(record)
             if env.pop("stale_shared", ""):
                 (home / ".local/lib/mux/mux_service/core.py").write_text("# stale\n")
                 (home / ".local/lib/mux/mux_notify.py").unlink()
@@ -104,6 +109,20 @@ class RexRuntimeCheckTests(unittest.TestCase):
 
     def test_stale_mux_rex_fails(self) -> None:
         result, _ = self.run_check(stale="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("differs from tools/mux/lib/mux_rex in lane.py", result.stderr)
+
+    def test_an_access_only_home_without_the_mux_component_passes(self) -> None:
+        # One backend per machine (#239): access-only's Rex is a manual step beside zsh and bash-login, with no mux
+        # component, so its ~/.local/lib/mux checks are skipped, missing or left stale by an earlier install.
+        access_only = json.dumps({"format": 1, "profile": "access-only", "components": ["bash-login", "zsh"]})
+        for case in ({"no_mux_lib": "1"}, {"stale": "1"}):
+            with self.subTest(case=case):
+                result, _ = self.run_check(record=access_only, **case)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("lists no mux component", json.loads(result.stdout)["checks"]["mux_rex"])
+        # A record that lists the mux component still checks it.
+        result, _ = self.run_check(record=json.dumps({"format": 1, "components": ["mux", "rex"]}), stale="1")
         self.assertEqual(result.returncode, 1)
         self.assertIn("differs from tools/mux/lib/mux_rex in lane.py", result.stderr)
 

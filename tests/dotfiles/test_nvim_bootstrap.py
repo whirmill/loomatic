@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -18,6 +17,7 @@ import setup_nvim
 
 from bootstrap import BootstrapApp, load_manifest, parse_version, version_at_least
 from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
+from detached import run_detached
 from gate_python import system_path
 from setup_nvim import build_nvim_commands, isolated_environment, run_commands
 
@@ -34,15 +34,14 @@ class NvimBootstrapTests(unittest.TestCase):
         ensure(version_at_least("0.26.8", "0.26.1"), "newer tree-sitter was rejected")
         ensure(not version_at_least("0.11.5", "0.12.0"), "old Neovim was accepted")
 
-    def test_doctor_filters_components_and_dependencies(self) -> None:
+    def test_doctor_filters_components(self) -> None:
+        # The dependency filter retired with the dependency engine (#239).
         manifest = {
             "components": {"nvim": {"kind": "sync", "sync_roots": []}, "git": {"kind": "sync", "sync_roots": []}},
-            "dependencies": {"neovim": {}, "git": {}},
         }
         app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=True)
-        report = app.doctor(components=["nvim"], dependencies=["neovim"])
+        report = app.doctor(components=["nvim"])
         ensure(set(report["components"]) == {"nvim"}, "doctor ignored component filter")
-        ensure(set(report["dependencies"]) == {"neovim"}, "doctor ignored dependency filter")
 
     def test_setup_command_assembly_and_isolation(self) -> None:
         commands = build_nvim_commands("/test/nvim", Path("/tmp/health.txt"))
@@ -210,7 +209,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
                 if flag:
                     command += ["--cmd", flag]
                 command += ["-c", f"luafile {script}"]
-                completed = subprocess.run(
+                completed = run_detached(
                     command, env=env | {"LOOMATIC_TEST_LOG": str(log_path)}, text=True, capture_output=True, timeout=60, check=False
                 )
                 ensure(completed.returncode == 0, f"nvim failed for {flag or 'no flag'}: {completed.stderr}")
@@ -278,7 +277,7 @@ vim.cmd 'qall!'
                 (bin_dir / name).chmod(0o755)
             path = system_path(bin_dir)
             log_path = root / "result.json"
-            completed = subprocess.run(
+            completed = run_detached(
                 [nvim, "--headless", "-u", "NONE", "-i", "NONE", "--cmd", f"set rtp^={config_root}", "-c", f"luafile {script}"],
                 env=env | {"PATH": path, "LOOMATIC_TEST_LOG": str(log_path)}, text=True, capture_output=True, timeout=60,
                 check=False,
@@ -359,17 +358,22 @@ vim.cmd 'qall!'
             ensure(toolchain[name][1] == ".".join(minimum.groups()), f"{name} minimum drifted from config.lua")
         ensure((toolchain["neovim"][1], toolchain["tree-sitter"][1]) == ("0.12.0", "0.26.1"), "toolchain minimums drifted")
         # Each toolchain entry is one of the nvim component's package-list entries on both platforms (the macOS C
-        # compiler is the Xcode Command Line Tools, a manual step; Homebrew's CLI formula is tree-sitter-cli).
+        # compiler is the Xcode Command Line Tools, a manual step): Neovim and the tree-sitter CLI are mise keys on both
+        # (#249), pinned at or above the minimums, the rest Brewfile.optional and distro entries.
         manifest = tomllib.loads((root / "installer/manifest.toml").read_text())
         packages = manifest["components"]["nvim"]["packages"]
-        brew = {"neovim": "neovim", "tree-sitter": "tree-sitter-cli", "make": "make", "unzip": "unzip", "tar": "gnu-tar",
-                "curl": "curl"}
+        mise = {"neovim": "aqua:neovim/neovim", "tree-sitter": "aqua:tree-sitter/tree-sitter"}
+        brew = {"make": "make", "unzip": "unzip", "tar": "gnu-tar", "curl": "curl"}
         distro = {**brew, "tar": "tar", "c-compiler": "base-devel"}
-        ensure(set(distro) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
+        ensure(set(distro) | set(mise) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
+        ensure(set(mise.values()) <= set(packages["mise"]), f"mise: {packages['mise']}")
         ensure(set(brew.values()) <= set(packages["brew"]), f"brew: {packages['brew']}")
         ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
-        for name in toolchain:  # curl too, since nvm (its last other reason) retired
-            ensure(name not in manifest["dependencies"], f"{name} is still a manifest dependency")
+        pins = tomllib.loads((root / "installer/mise.toml").read_text())["tools"]
+        for name, key in mise.items():
+            ensure(version_at_least(pins[key], toolchain[name][1]), f"{key} {pins[key]} is below {toolchain[name][1]}")
+        for name in toolchain:  # curl too, since nvm (its last other reason) retired; no dependency table is left
+            ensure(manifest["retired"]["dependencies"].get(name) == ["nvim"], f"{name} does not select nvim")
         # Its consequences name the package-list tools with the explicit install, not as dependencies the
         # configuration-only sync would skip: it has none since nvm retired (Node is a package-list entry too).
         consequence = manifest["components"]["nvim"]["consequences"][0]

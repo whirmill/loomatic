@@ -1,5 +1,5 @@
 # One Python unit's tests (stage 7f, #174): called by the unit-<name>.yml pull request workflows (Ubuntu) and by
-# nightly.yml (Ubuntu and macOS). It installs only what the unit's suites need (the locked dev group of pyproject.toml,
+# nightly.yml (Ubuntu and macOS; on macOS several units in one job, one pytest invocation per line of pytest-paths). It installs only what the unit's suites need (the locked dev group of pyproject.toml,
 # test kit included) and runs no secret, no login and no model call. The pull request's head commit is checked out (not
 # the merge ref), so the tree a job tested is the head SHA its run reports; a scheduled run checks out the default
 # branch.
@@ -9,9 +9,17 @@ on:
   workflow_call:
     inputs:
       pytest-paths:
-        description: "The pytest paths, space-separated (tools/<unit>, a mux shard, installer, tests/dotfiles, ...)"
+        description: >-
+          The pytest paths, space-separated (tools/<unit>, a mux shard's files, installer, tests/dotfiles, ...): one
+          pytest invocation per line, each with the configuration of its paths' unit; every line runs, and the job
+          fails if any did
         required: true
         type: string
+      timeout-minutes:
+        description: "The job's timeout: 45 per unit (a job of several units, their sum)"
+        required: false
+        type: number
+        default: 45
       os:
         description: "The runner (pull request workflows: ubuntu-latest only)"
         required: false
@@ -35,7 +43,7 @@ jobs:
   pytest:
     name: pytest
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,12 +108,26 @@ jobs:
 
       # -ra: the summary lists every skipped case with its reason;
       # worksteal: an idle worker takes queued tests from a busy one (the suites' durations are uneven).
+      # One invocation per line (a unit keeps its own [tool.pytest.ini_options]); a failed one is annotated by its
+      # paths, the next ones still run, and the step fails at the end.
       - name: Tests
         env:
           PYTEST_PATHS: ${{ inputs.pytest-paths }}
         run: |
-          read -r -a paths <<< "$PYTEST_PATHS"
-          uv run --locked pytest "${paths[@]}" -n auto --dist=worksteal -ra
+          status=0
+          while IFS= read -r line; do
+            read -r -a paths <<< "$line"
+            [ "${#paths[@]}" -gt 0 ] || continue
+            echo "::group::pytest ${paths[*]}"
+            rc=0
+            uv run --locked pytest "${paths[@]}" -n auto --dist=worksteal -ra || rc=$?
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              status=1
+              echo "::error title=pytest failed (exit $rc)::${paths[*]}"
+            fi
+          done <<< "$PYTEST_PATHS"
+          exit "$status"
 
       - name: Lane state-machine types
         if: ${{ inputs.basedpyright }}

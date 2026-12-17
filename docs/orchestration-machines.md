@@ -30,7 +30,7 @@ differences (the lane's block lives on that host's Rex server, reached with
    plain SSH (nothing to set up).
 4. Run its bootstrap so the `mux` component (`lane`, `lane-heavy`,
    `mux-service`, `mux-job`, the lane engine and the guard), the `herdr`
-   component (`herdr-service`, `herdr-layout`, `herdr-job` and
+   component (`herdr-service`, `herdr-job` and
    both plugins) and, on a Linux Rex host, the pinned `rex` binary match the
    coordinator's checkout; the bootstrap links the Herdr plugins when the remote
    server runs.
@@ -48,8 +48,8 @@ side as `zsh -lc '…'`.
 ## How it works
 
 A `--machine` command is forwarded at its entry to the target's own `lane` (#220): the coordinator's `lane` runs
-`ssh <target> zsh -lc 'lane forwarded --interface 1'` (`LANE_REMOTE_TOOL` replaces the words `lane` there, for a
-checkout under test) and writes one JSON line on its stdin, the envelope: the command's words as typed (spaces and shell
+`ssh <target> zsh -lc 'lane forwarded --interface 1'`
+and writes one JSON line on its stdin, the envelope: the command's words as typed (spaces and shell
 words never cross a shell), the launcher's backend, the caller (its machine label, its pane, its lane for a coordinator
 lane, the target label), the local files the command reads (`--task`, `--file`, put's source) inline, the caller's
 cursors (below) and, for `start`, the route resolved here. The command runs there as a local one and prints its output;
@@ -59,7 +59,7 @@ envelope's per-call nonce: the caller takes no other trailer-like line (one the 
 - `lane start <name> --machine <label> --kind … --cwd <path there>`: the role is resolved on the coordinator (its
   route chain and the quota markers, never re-resolved there) and the resolved tuple and role label
   travel in the envelope. There `lane` checks the billing settings of that machine's routing table, the harness login,
-  the cwd, the load admission (that machine's lanes and coordinators, and its lane-heavy budget) and the same-origin
+  the cwd, the lane cap (that machine's lanes, its starts in flight included, against its lane budget) and the same-origin
   trust (answered with the coordinator's decision, sent in the envelope), then opens the lane without focus in the
   workspace (Herdr) or session (Rex) there labeled like the coordinator's own (created when missing). A login refused
   there moves the role to the next entry of its route chain here, which is forwarded in turn (reported as
@@ -142,10 +142,13 @@ leftover `<lane>.mirror` there); its `<lane>.released` evidence on the coordinat
 ## Lane directories: prune
 
 A lane's directory, `<state dir>/<lane>/` (put files, briefs, `--new-result`
-files), outlives its lane, so released ones pile up (gigabytes and hundreds of
-directories on a busy coordinator). Cleanup is per machine: explicit with
+files, its assignment record `.meta/assignment.json` and its reserved result names `.meta/reserved/`), outlives its lane, so released ones pile up (gigabytes and
+hundreds of directories on a busy coordinator). Cleanup is per machine: explicit with
 `lane prune`, and automatic at most once a day (below);
-`start` and `close` never scan a directory themselves.
+`start` and `close` never scan a directory themselves. A bare pane's assignment record sits in
+`<state dir>/.pane/` and the machine's usage log in `<state dir>/events.jsonl` (bounded: one rotation to
+`events.jsonl.1`); prune never removes the usage log, its rotation or its rotation lock (stage 13, #234: `send`
+writes the record, the wait engine moves onto it in a later step).
 
 - `lane prune --dry-run [--days N] [--json]` lists every directory with its
   state: `active` (a `.lane` record or a `.forward` pointer exists, an empty

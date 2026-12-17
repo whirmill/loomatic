@@ -9,8 +9,7 @@ verify runs it as the herdr probe), and the provider contract suite (tools/mux/t
 holds what each primitive does against the fakes.
 
 --provider herdr. After every Herdr bump: the helpers call only the CLI commands, flags and JSON fields listed here
-(git-ff-default reads pane list's cwds too), herdr-layout the socket methods below, and lane the event
-subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
+(git-ff-default reads pane list's cwds too), and lane the event subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
 herdr-service waited on before its generic runner, #211). It reads `--help`, then makes read-only calls and opens one
 event subscription on the Herdr server: inside Herdr its own (the current pane), outside Herdr (a Rex pane, a plain
 terminal) the one `herdr status server --json` finds running (HERDR_SOCKET_PATH, else ~/.config/herdr/herdr.sock; its
@@ -22,7 +21,8 @@ Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr conf
 ~/.local/lib/mux/mux_herdr (the Herdr provider and mux-job's entry), mux_job (mux-job's core) and the Herdr library
 (herdr_shared.py and herdr_events.py, beside them) and the provider interface (mux_provider.py) are installed and
 match the repository; the other shared tools/mux/lib modules (mux_service, mux_lane, mux_dispatch, ...) are a warning
-when missing or different (check_rex_runtime.py judges mux_rex).
+when missing or different (check_rex_runtime.py judges mux_rex). Those installed-helper checks are skipped where the
+home's install record lists no mux component (a profile without lanes or mux tools, #239).
 
 --provider rex. The Rex provider's read-only primitives against the server `rex whoami` reaches (never autostarted):
 list_hosts, and in a Rex terminal own_workspace, list_panes, describe and capture of its own block; with no server reachable
@@ -109,10 +109,6 @@ VALUES = {("pane", "read", "--source"): ("recent",),
           ("agent", "wait", "--until"): ("idle", "working", "blocked", "done", "unknown"),
           ("agent", "read", "--source"): ("recent-unwrapped",),
           ("agent", "start", "--kind"): ("claude", "codex", "pi", "agy")}
-# Read-only socket methods herdr-layout uses; pane.move, pane.zoom, pane.focus,
-# layout.set_split_ratio and its presets' tab.create, pane.split, pane.rename and
-# pane.send_input mutate and are covered by its fake-server tests.
-READ_METHODS = ("pane.layout", "layout.export", "tab.list", "pane.list")
 # events.subscribe subscriptions herdr_events documents (pane-scoped ones take the current pane).
 SUBSCRIPTIONS = ("pane.agent_status_changed", "pane.exited", "pane.closed", "pane.moved", "pane.updated",
                  "pane.output_matched")
@@ -185,8 +181,24 @@ def differing(installed: dict[str, bytes], source: dict[str, bytes], name: str) 
     return sorted(item or name for item in installed.keys() | source.keys() if installed.get(item) != source.get(item))
 
 
+INSTALL_RECORD = ".local/state/loomatic/installed.json"  # loomatic_paths.INSTALL_RECORD (this probe runs standalone)
+
+
+def mux_component_absent(home: Path) -> bool:
+    """Whether the home's install record exists and lists no mux component (a profile without lanes or mux tools, such
+    as access-only, #239): the installed-helper checks do not apply. No readable record: they do, as before."""
+    try:
+        record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("format") == 1 and "mux" not in (record.get("components") or [])
+
+
 def check_installed(home: Path, warnings: list[str]) -> str:
-    """The Herdr helpers' installed copies: the own ones must match (else fail), the shared ones should (warning)."""
+    """The Herdr helpers' installed copies: the own ones must match (else fail), the shared ones should (warning);
+    skipped where the install record lists no mux component."""
+    if mux_component_absent(home):
+        return f"installed helpers skipped: the install record ({INSTALL_RECORD}) lists no mux component"
     for target, source in OWN.items():
         installed, expected = files(home / target), files(ROOT / source) or {}
         if installed is None:
@@ -290,11 +302,6 @@ def herdr_smoke() -> tuple[list[str], list[str]]:
         if unset:
             checked.append(f"{', '.join(unset)} not checked (no row has one)")
         if socket_path:
-            layout = rpc(socket_path, "pane.layout", pane_id=current["pane_id"])["layout"]
-            rpc(socket_path, "layout.export", tab_id=layout["tab_id"])
-            rpc(socket_path, "tab.list", workspace_id=layout["workspace_id"])
-            rpc(socket_path, "pane.list", workspace_id=layout["workspace_id"])
-            checked.append("socket " + ", ".join(READ_METHODS))
             subscribe(socket_path, current["pane_id"])
             checked.append("events.subscribe " + ", ".join(SUBSCRIPTIONS))
         checked.append("read-only JSON")

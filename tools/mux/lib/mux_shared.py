@@ -34,7 +34,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 
 # The state library ------------------------------------------------------------------------------------------
@@ -147,7 +147,7 @@ def parse_lstart(value: object) -> int | None:
 
 def lock_held(path: Path) -> bool:
     """Whether a live process holds an flock on `path`: the kernel drops it when its holder dies, even by SIGKILL, and
-    a recycled pid cannot hold it, so it is the liveness of whoever took it (a lane-heavy ticket, a lane start's
+    a recycled pid cannot hold it, so it is the liveness of whoever took it (a lane start's
     in-flight entry). The probe takes the lock for an instant when it is free; a missing or unopenable file is
     held by nobody."""
     try:
@@ -386,6 +386,27 @@ def lane_env(suffix: str, default: str | None = None, env: Mapping[str, str] | N
 def lane_env_float(suffix: str, default: float) -> float:
     """lane_env as a number (a value that is not one raises ValueError, as float() does)."""
     return float(lane_env(suffix) or default)
+
+
+# A tuning value that is not a setting is a module constant. Only the test kit may change one, through its own seam:
+# TEST_CONSTANTS holds a JSON object of "<module>.<CONSTANT>" overrides, read only while the test kit's marker
+# (TEST_MARKER, the run's temporary HOME its pytest plugin sets) is set too.
+TEST_CONSTANTS = "LOOMATIC_TEST_CONSTANTS"
+TEST_MARKER = "LOOMATIC_TEST_HOME"
+Constant = TypeVar("Constant", bool, int, float, str)
+
+
+def constant(name: str, default: Constant, env: Mapping[str, str] | None = None) -> Constant:
+    """The module constant `name` ("<module>.<CONSTANT>"): `default`, or the test kit's override (TEST_CONSTANTS,
+    only with TEST_MARKER set) converted to the default's type."""
+    source = os.environ if env is None else env
+    raw = source.get(TEST_CONSTANTS)
+    if not raw or not source.get(TEST_MARKER):
+        return default
+    overrides = json.loads(raw)
+    if name not in overrides:
+        return default
+    return type(default)(overrides[name])
 
 
 # ---------------------------------------------------------------- a service started from a lane
@@ -954,8 +975,8 @@ class FileWatcher:
 
 # Backends: the two multiplexers as the code knows them ---------------------------------------------------------
 #
-# docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service,
-# mux-layout and the dispatcher):
+# docs/mux.md, Parity between Rex and Herdr. Three things, for every mux tool (lane, mux-job, mux-service and the
+# dispatcher):
 #
 # - BACKEND_NAMES: the backends, in no preferred order (alphabetical; neither is a default).
 # - Capabilities: the backend-native extras of docs/mux.md's "Capability differences" table, one Capability per
@@ -1051,7 +1072,6 @@ class Seam:
 
 # The `lane` records live in the lane state directory whatever the backend (each start record names its backend),
 # and the lane engine's backends are mux_lane/backend_herdr.py and backend_rex.py (providers: mux_provider.LaneProvider).
-# mux-layout on Herdr talks to Herdr's socket (HERDR_SOCKET_PATH), not to a CLI.
 SEAMS: dict[str, dict[str, Seam]] = {
     "lane": {
         "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV")),
@@ -1065,10 +1085,6 @@ SEAMS: dict[str, dict[str, Seam]] = {
         "herdr": Seam("herdr", (), ("HERDR_PANE_ID", "HERDR_ENV"), ("herdr-service",)),
         "rex": Seam("rex", ("MUX_SERVICE_REX",), ("REX_BLOCK",), ("mux-service", "rex")),
     },
-    "mux-layout": {
-        "herdr": Seam("", (), ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_ACTIVE_PANE_ID", "HERDR_PANE_ID")),
-        "rex": Seam("rex", (), ("REX_BLOCK",)),
-    },
 }
 
 
@@ -1081,7 +1097,7 @@ def seam_env(tool: str, backend: str, bin_dir: str | os.PathLike[str], env: Mapp
              commands_dir: str | os.PathLike[str] | None = None) -> dict[str, str]:
     """The environment that runs `tool` through its launcher on `backend` against the multiplexer CLI in `bin_dir` (a
     fake rex or herdr, named as the seam's `cli`): `env` (default os.environ) with MUX_BACKEND set, `bin_dir` first
-    on PATH (then `commands_dir`: where the launcher finds a Herdr command, herdr-service, herdr-layout, herdr-job,
+    on PATH (then `commands_dir`: where the launcher finds a Herdr command, herdr-service or herdr-job,
     when it is not beside the launcher, such as the repository's herdr/bin) and every `cli_env` variable naming
     `bin_dir/<cli>`. The other backend's pane variables are removed, so nothing but MUX_BACKEND picks the backend;
     the caller sets this backend's own (`pane_env`) when the scenario runs in a pane."""

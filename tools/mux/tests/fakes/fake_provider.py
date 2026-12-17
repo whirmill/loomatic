@@ -4,8 +4,9 @@ FakeProvider keeps its workspaces, panes, notices and sidebar reports in memory 
 a generic suite (mux-job's core, lane-heavy's sidebar status, the notifier) asserts what it asked of the multiplexer
 without a subprocess fake. Its capabilities are given (default: none, as a provider with no native extra), so one
 scenario runs with and without a capability. open_pane starts nothing: the suite drives the runner itself, and
-`opened` keeps the argv and env it was given. A pane can be moved to a new ID (move), as herdr-layout moves a Herdr
-pane, or closed behind the provider's back (vanish). The provider contract suite
+`opened` keeps the argv and env it was given. A pane can be moved to a new ID (move), as a Herdr pane moved to
+another tab, closed behind the provider's back (vanish), or its ID given to a new pane (reuse), as Herdr reuses pane IDs: the
+new pane is another instance (pane_instance), from the same counter as the IDs. The provider contract suite
 (tests/tools/test_mux_provider_contract.py) checks the real providers against their subprocess fakes; this one only
 stands in for them, and keeps the same contract (mux_provider.Provider's docstring; the contract suite runs its
 agreement cases over it too): a gone pane raises the provider's error where a real one would, never a KeyError.
@@ -48,6 +49,7 @@ class FakePane:
     prompts: list[str] = field(default_factory=list)  # what submit gave it
     pid: int = 4242  # its harness's PID (shell_pid)
     busy: bool = False  # a program, not the pane's shell, holds its foreground
+    instance: int = 0  # which pane holds the ID (pane_instance): a new one for an ID given out again (reuse)
 
 
 class FakeStream:
@@ -80,94 +82,6 @@ class FakeStream:
         return None
 
 
-class FakeLayout:
-    """mux_layout_plan.LayoutBackend in memory: each workspace's tabs as layout trees (the panes' order), the moves
-    applied to them, the focus kept."""
-
-    scope = "workspace"
-
-    def __init__(self, provider: FakeProvider) -> None:
-        self.provider = provider
-        self.tabs: dict[str, Any] = {}  # tab ID -> its tree
-        self.labels: dict[str, str] = {}  # tab ID -> its label
-        self.focused: str | None = None
-
-    def fail(self, message: str) -> Exception:
-        return self.provider.error(message, None)
-
-    def add_tab(self, tab: str, tree: Any, label: str = "") -> None:
-        self.tabs[tab], self.labels[tab] = tree, label
-
-    def tab_of(self, main: str) -> str:
-        from mux_layout_plan import leaves
-
-        found = next((tab for tab, tree in self.tabs.items() if main in leaves(tree)), None)
-        if found is None:
-            raise self.fail(f"{main} is in no fake tab")
-        return found
-
-    def tab_leaves(self, tab: str) -> list[str]:
-        from mux_layout_plan import leaves
-
-        return leaves(self.tabs[tab])
-
-    def area(self, tab: str, main: str) -> Any:
-        from mux_layout_plan import Area
-
-        return Area(200, 60)
-
-    def arrange(self, tab: str, main: str, target: Any) -> None:
-        self.tabs[tab] = target
-
-    def offload(self, tab: str, others: list[str]) -> None:
-        from mux_layout_plan import leaves
-
-        main = next(pane for pane in leaves(self.tabs[tab]) if pane not in others)
-        self.tabs[tab] = main
-        for pane in others:
-            self.add_tab(f"t-{pane}", pane, self.provider.table[pane].label if pane in self.provider.table else "")
-
-    def other_tabs(self, main: str) -> dict[str, str]:
-        home = self.tab_of(main)
-        return {tab: self.labels.get(tab, "") for tab in self.tabs if tab != home}
-
-    def tab_panes(self, tab_id: str) -> list[str]:
-        return self.tab_leaves(tab_id)
-
-    def bring(self, main: str, incoming: list[str]) -> None:
-        from mux_layout_plan import leaves, plan
-
-        home = self.tab_of(main)
-        for tab in [tab for tab in self.tabs if tab != home]:
-            left = [pane for pane in leaves(self.tabs[tab]) if pane not in incoming]
-            if left:
-                from mux_layout_plan import chain
-
-                self.tabs[tab] = chain(left, "right")
-            else:
-                del self.tabs[tab]
-        others = [pane for pane in leaves(self.tabs[home]) if pane != main] + incoming
-        self.tabs[home] = plan("main-left", main, others, self.area(home, main))
-
-    def gather_destination(self, source: str, target: str) -> str:
-        from mux_layout_plan import pick
-
-        home = self.tab_of(source)
-        panes = {pane: (self.provider.table[pane].label if pane in self.provider.table else "")
-                 for tab in self.tabs if tab != home for pane in self.tab_leaves(tab)}
-        self.source = home
-        return pick(self, "a pane of another tab of this workspace", target, panes)
-
-    def source_panes(self, source: str) -> list[str]:
-        return self.tab_leaves(self.source)
-
-    def focus(self, pane: str) -> None:
-        self.focused = pane
-
-    def open_preset(self, preset: Any, main: str) -> str:
-        return f"opened {getattr(preset, 'name', preset)}"
-
-
 class FakeProvider:
     """mux_provider.Provider in memory. `error` is the calling tool's error factory (message, code)."""
 
@@ -193,8 +107,8 @@ class FakeProvider:
         self.pending: list[Event] = []
         self.prepared = 0
         self.serial = itertools.count(1)
-        self.tabs = FakeLayout(self)  # the layout of its tabs (layout())
         self.streams = True  # whether its event stream can be used here
+        self.server = "fake:server-1"  # server_id
 
     def _call(self, *call: Any) -> None:
         self.calls.append(call)
@@ -209,12 +123,19 @@ class FakeProvider:
     pane_format = "{workspace}:p{serial}"  # its pane IDs (Herdr's form; "block:{serial:02d}" stands in for Rex's)
 
     def add_pane(self, label: str, workspace: str = "ws1", **fields: Any) -> str:
-        pane = self.pane_format.format(workspace=workspace, serial=next(self.serial))
-        self.table[pane] = FakePane(pane, label, workspace, **fields)
+        serial = next(self.serial)
+        pane = self.pane_format.format(workspace=workspace, serial=serial)
+        self.table[pane] = FakePane(pane, label, workspace, **{"instance": serial, **fields})
+        return pane
+
+    def reuse(self, pane: str, label: str, workspace: str = "ws1", **fields: Any) -> str:
+        """Give the ID `pane` (its pane gone, or replaced) to a new pane, as Herdr does after a restart: another
+        instance."""
+        self.table[pane] = FakePane(pane, label, workspace, **{"instance": next(self.serial), **fields})
         return pane
 
     def move(self, pane: str) -> str:
-        """Give the pane a new ID (herdr-layout moving it)."""
+        """Give the pane a new ID (a Herdr pane moved to another tab)."""
         moved = self.pane_format.format(workspace=self.table[pane].workspace, serial=next(self.serial))
         self.table[moved] = self.table.pop(pane)
         self.table[moved].pane_id = moved
@@ -242,6 +163,15 @@ class FakeProvider:
     def workspaces(self) -> dict[str, str]:
         self._call("workspaces")
         return dict(self.workspaces_by_id)
+
+    def server_id(self) -> str:
+        self._call("server_id")
+        return self.server
+
+    def pane_instance(self, pane: str) -> str | None:
+        self._call("pane_instance", pane)
+        found = self.table.get(pane)
+        return f"fake-{found.instance}" if found is not None else None
 
     # panes
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
@@ -341,11 +271,6 @@ class FakeProvider:
     def prepare_notify(self) -> None:
         self.prepared += 1
 
-    # layout
-    def layout(self, main: str) -> FakeLayout:
-        self._call("layout", main)
-        return self.tabs
-
     # machines
     def list_hosts(self, timeout: float = 30.0, env: Mapping[str, str] | None = None) -> HostListing:
         return HostListing("fake", "fake hosts", "listed", None, tuple(self.hosts))
@@ -366,6 +291,7 @@ class FakeProvider:
     # lanes (mux_provider.LaneProvider) -----------------------------------------------------------------------------
     unresponsive: str = "fake_unresponsive"
     restores_identity: bool = False
+    listing_s: float = 0.0  # how long panes() takes to list (a slow server: past a caller's timeout)
 
     def lane_pane(self, target: str, record: Mapping[str, Any] | None = None) -> FakePane | None:
         """The pane a lane name or pane ID stands for (the record's pane first), None once it is gone."""
@@ -386,8 +312,12 @@ class FakeProvider:
             raise self.error("cannot find your own fake pane: pass --workspace", None)
         return {"pane_id": pane.pane_id, "tab_id": None, "workspace_id": pane.workspace, "label": pane.label}
 
-    def panes(self, local: bool = False) -> list[dict]:
-        self._call("panes", local)
+    def panes(self, timeout: float | None = None, local: bool = False) -> list[dict]:
+        """Its panes; a listing that takes longer (`listing_s`) than `timeout` is the `unresponsive` error, as a real
+        provider's past its bound (no wait: the fake takes no time)."""
+        self._call("panes", local, timeout)
+        if timeout is not None and self.listing_s > timeout:
+            raise coded_error(self.error, f"fake pane list failed ({self.unresponsive})", self.unresponsive)
         return [{"pane_id": pane.pane_id, "label": pane.label} for pane in self.table.values()]
 
     def look(self, lane: str, *, restore: bool = True,

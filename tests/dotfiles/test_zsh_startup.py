@@ -13,7 +13,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from gate_python import system_path
+from detached import run_detached
+from gate_python import SBIN_DIRS, SYSTEM_DIRS, python_dir, system_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,8 +61,12 @@ def fixture(home: Path) -> dict[str, str]:
                  "CLAUDECODE", "CODEX_THREAD_ID", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID",
                  "LOOMATIC_ZSH_BASH_COMPAT", "LOOMATIC_FF_DEFAULT"):
         env.pop(name, None)
+    # Nor another home's ~/.local/bin (the invoking user's real tools, named as the stubs; the test kit's HOME is a
+    # temporary one): env.zsh keeps an inherited entry ahead of the system directories in front of the fixture
+    # home's ~/.local/bin (#249).
     env["PATH"] = os.pathsep.join(entry for entry in env["PATH"].split(os.pathsep)
-                                  if not (Path(entry) / "lane-shim.sh").is_file())
+                                  if not (Path(entry) / "lane-shim.sh").is_file()
+                                  and Path(entry).parts[-2:] != (".local", "bin"))
     # The fresh-default-branch hook stays off unless a test turns it on: a TTY
     # shell started in a real checkout must never fetch it.
     # A real mise on the machine stays out of these suites (test_zsh_mise_activation.py turns it back on).
@@ -74,7 +79,7 @@ def run_zsh(args: list[str], env: dict[str, str], *, tty: bool = False, cwd: Pat
     zsh = shutil.which("zsh")
     assert zsh, "zsh is required"
     if not tty:
-        result = subprocess.run([zsh, *args], env=env, cwd=cwd, text=True, capture_output=True, check=True, timeout=20)
+        result = run_detached([zsh, *args], env=env, cwd=cwd, text=True, capture_output=True, check=True, timeout=20)
         return result.stdout
     master, slave = pty.openpty()
     try:
@@ -537,6 +542,56 @@ class ZshStartupTests(unittest.TestCase):
                 assert str(keg) in entries and str(cargo_bin) in entries, (mode, entries)
                 assert entries.index(str(keg)) < entries.index(str(cargo_bin)), (mode, entries)
                 assert entries.count(str(keg)) == 1, (mode, entries)
+
+    def test_local_bin_wins_over_system_and_homebrew_copies_of_an_inherited_path(self) -> None:
+        # mise links the pinned tools into ~/.local/bin (#249) while a Homebrew or distro copy may stay: a login or
+        # interactive shell puts ~/.local/bin just ahead of the first system or Homebrew directory, whether the
+        # inherited PATH has it behind them or lacks it, and the entries the caller had in front of them (a lane's
+        # guard shims, a virtualenv) stay in front, also after macOS's path_helper (/etc/zprofile, which puts the
+        # system directories first: the managed .zshenv remembers the inherited order) and `brew shellenv`.
+        with tempfile.TemporaryDirectory(prefix="zsh-prefer-local-bin-") as raw:
+            home = Path(raw)
+            env = fixture(home)
+            (home / ".zshenv").write_text((ROOT / "dotfiles/zsh/.zshenv").read_text(encoding="utf-8")
+                                          + (home / ".zshenv").read_text(encoding="utf-8"), encoding="utf-8")
+            local_bin, shims, brew_bin, venv = home / ".local/bin", home / "shims", home / "brew/bin", home / "venv"
+            for directory in (shims, brew_bin, venv):
+                directory.mkdir(parents=True)
+            # The gate's python3 directory is the caller's, as the shims are; the system directories follow it.
+            gate, system = str(python_dir()), [*SYSTEM_DIRS, *SBIN_DIRS]
+            env["HOMEBREW_PREFIX"] = str(home / "brew")
+            modes = ("-lc", "-lic", "-ic")
+
+            def entries_for(inherited: list[str], mode: str) -> tuple[list[str], int]:
+                env["PATH"] = os.pathsep.join(inherited)
+                entries = run_zsh([mode, "print -rl -- $path"], env).splitlines()
+                assert "" not in entries, (mode, entries)
+                assert entries.count(str(local_bin)) == 1, (mode, entries)
+                at = entries.index(str(local_bin))
+                assert all(at < entries.index(entry) for entry in (str(brew_bin), *system) if entry in entries), (
+                    mode, entries)
+                return entries, at
+
+            # Behind the system directories, with the caller's shims in front.
+            for mode in modes:
+                entries, at = entries_for([str(shims), str(brew_bin), gate, *system, str(local_bin)], mode)
+                assert entries.index(str(shims)) < at, (mode, entries)
+            # Behind them, nothing of the caller's in front (the first entry is a system or Homebrew one): it goes
+            # first among the inherited entries; only what the startup files prepend may precede it.
+            for first in (str(brew_bin), "/usr/bin"):  # gate-python: zsh startup runs no python3
+                inherited = [first, *(entry for entry in [str(brew_bin), gate, *system] if entry != first),
+                             str(local_bin)]
+                for mode in modes:
+                    entries, at = entries_for(inherited, mode)
+                    assert not set(entries[:at]) & set(inherited), (mode, first, entries)
+            # Absent, with a caller's entry in front of the system directories: it stays in front.
+            for mode in modes:
+                entries, at = entries_for([str(venv), gate, *system], mode)
+                assert entries.index(str(venv)) < entries.index(gate) < at, (mode, entries)
+            # Absent, on a system PATH (a plain login on a fresh terminal): ahead of every system directory.
+            for mode in modes:
+                entries, at = entries_for(system, mode)
+                assert not set(entries[:at]) & set(system), (mode, entries)
 
     def test_remote_command_finds_local_bin_without_reordering(self) -> None:
         # `ssh host cmd` runs `zsh -c` on sshd's system PATH and reads only ~/.zshenv.

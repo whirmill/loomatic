@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import (  # noqa: E402
     GIT_ENV, LifecycleTestCase, TOOL, git_repo, lane_events, lane_module, no_auto_prune,
 )
@@ -90,7 +91,8 @@ class CoordinationTests(unittest.TestCase):
         path = Path(record["result_file"])
         self.assertEqual(path.parent, self.xdg / "lane-r")
         self.assertTrue(path.parent.is_dir())
-        self.assertRegex(path.name, r"^result-\d{8}-\d{6}\.md$")
+        self.assertRegex(path.name, r"^result-\d{8}-\d{6}-\d+\.md$")
+        self.assertIn("missing (not written yet)", self.run_tool("result", "lane-r").stdout)  # reserved, not created
         prompt = self.calls.read_text()  # the prompt spans lines
         self.assertIn(f"Write your whole result to {path}, in English; its last line is `RESULT: done`", prompt)
         self.assertEqual(self.run_tool("send", "lane-r", "x", "--new-result", "--until-file", str(path)).returncode, 2)
@@ -200,6 +202,25 @@ class CoordinationTests(unittest.TestCase):
         inside = self.run_tool("help", "wakers", LOOMATIC_LANE="lane-x")
         self.assertEqual(inside.returncode, 0, "help reads no state: a lane may use it")
 
+    def test_lane_help_fits_in_n_lines(self) -> None:
+        """#234: `lane --help` is a short index (63 lines before): one line per command, the pointers to each
+        command's --help and the topics; every command's synopsis stays in `help all`."""
+        index = self.run_tool("--help", COLUMNS="80")
+        self.assertEqual(index.returncode, 0, index.stderr)
+        self.assertLessEqual(len(index.stdout.splitlines()), 32, index.stdout)
+        self.assertNotIn("lane start  <name>", index.stdout)
+        self.assertIn("lane start  <name>", self.run_tool("help", "all").stdout)
+
+    def test_a_removed_command_is_argparses_invalid_choice(self) -> None:
+        """#234: the commands removed in #138 (and `whoami`, folded into `status`) are no commands: argparse's
+        refusal (exit 2), no pointer of their own."""
+        for command in ("inventory", "suspend", "resume", "ack", "whoami"):
+            with self.subTest(command=command):
+                done = self.run_tool(command)
+                self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+                self.assertIn(f"invalid choice: '{command}'", done.stderr)
+                self.assertNotIn("removed in #138", done.stderr)
+
     def test_lane_help_is_the_texts_unchanged_under_its_own_name(self) -> None:
         """lane prints texts.py as written (`lane` renders them for itself); prog is argv[0]'s."""
         texts = lane_module("texts")
@@ -297,7 +318,7 @@ class CoordinationTests(unittest.TestCase):
         file = self.base / "result-w.md"
         self.run_tool("send", "lane-w", "go", "--no-wait", "--until-file", str(file))
         self.run_tool("send", "lane-c", "go", "--no-wait")
-        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600"}
+        env = {**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}), "LANE_IDLE_GRACE_S": "600"}
         # lane-c is idle after its send with no result file: settled, reported once per send.
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-w", "lane-c", "lane-gone",
                                 "--timeout-min", "0.1"], env=env, capture_output=True, text=True, timeout=30)
@@ -357,7 +378,8 @@ class CoordinationTests(unittest.TestCase):
         file.write_text("RESULT: done\n")
         self.assertIn("complete", self.run_tool("result", "lane-d").stdout)  # delivered: marked seen
         quiet = subprocess.run([sys.executable, str(TOOL), "watch", "lane-d", "--timeout-min", "0.05"],
-                               env={**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "0.3"},
+                               env={**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}),
+                                    "LANE_IDLE_GRACE_S": "0.3"},
                                capture_output=True, text=True, timeout=30)
         self.assertIn("no event from lane-d", quiet.stdout)
         self.assertNotIn("without a RESULT: line", quiet.stdout)
@@ -375,7 +397,7 @@ class CoordinationTests(unittest.TestCase):
         self.started("lane-f")
         file = self.base / "result-f.md"
         self.run_tool("send", "lane-f", "go", "--no-wait", "--until-file", str(file))
-        env = {**self.env, "LANE_WATCH_POLL_S": "0.2", "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
+        env = {**self.env, **constants({"mux_lane.config.WATCH_POLL_S": 0.2}), "LANE_IDLE_GRACE_S": "600", "FAKE_SCREEN": "error"}
         first = subprocess.run([sys.executable, str(TOOL), "watch", "lane-f", "--timeout-min", "0.05"], env=env,
                                capture_output=True, text=True, timeout=30)
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -459,6 +481,32 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(rows["lane-t3"]["branch"], "feat/x")
         bad = self.run_tool("start", "lane-t4", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "-x", **env)
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_force_lifts_only_the_cap_never_a_taken_name_or_worktree(self) -> None:
+        # #234: --force lifts the lane cap and nothing else: a recorded lane's name and the worktree another live lane
+        # writes in stay refused, with nothing created, even at a cap that would admit the start.
+        (self.bin_dir / "wt").write_text(FAKE_WT)
+        (self.bin_dir / "wt").chmod(0o755)
+        repo = git_repo(self.base / "repo", None)
+        env = {"FAKE_WT_DIR": str(self.base)}
+        first = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x", **env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        tree = self.base / "wt-feat-x"
+        tabs = len(self.calls_of("tab create"))
+        same_name = self.run_tool("start", "lane-t", "--kind", "claude", "--cwd", str(self.cwd), "--force", **env)
+        self.assertEqual(same_name.returncode, 1, same_name.stdout + same_name.stderr)
+        self.assertIn("a lane named lane-t is already recorded", same_name.stderr)
+        same_tree = self.run_tool("start", "lane-t2", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/x",
+                                  "--force", **env)
+        self.assertEqual(same_tree.returncode, 1, same_tree.stdout + same_tree.stderr)
+        self.assertIn(f"lane lane-t already works in {tree}: one writer per worktree", same_tree.stderr)
+        self.assertFalse((self.xdg / "lane-t2.lane").exists())
+        self.assertEqual(len(self.calls_of("tab create")), tabs, "a refused start created a tab")
+        # --force does lift the cap: at budget 1 (lane-t is live) a start of another name and worktree is admitted.
+        other = self.run_tool("start", "lane-o", "--kind", "claude", "--cwd", str(repo), "--wt-branch", "feat/y",
+                              "--force", FAKE_BUDGET="1", **env)
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        self.assertIn("at the cap, started with --force", other.stdout)
 
     def test_a_writer_checked_before_another_writers_pane_existed_is_refused_after_its_claim(self) -> None:
         # B passes admission (its pane listing taken then: another lane's record makes it list them) and is held in

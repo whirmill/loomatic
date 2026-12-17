@@ -330,6 +330,18 @@ esac
  assert.equal(sent[14].message.customType,'mux-job');assert.equal(sent[14].options.deliverAs,'steer');
  assert.deepEqual(waitEvents,[{active:true,lane:'job-build',label:'Waiting for job build'},{active:false,lane:'job-build'}]);
  await hook('message_end',{type:'message_end',message:{role:'custom',customType:'mux-job',content:woken[14],details:sent[14].message.details}},busy);
+ // new_result (#234) runs `lane send <lane> <prompt> --new-result`: the lane engine allocates a result file in the
+ // lane's directory, names it in the prompt and waits on it (here a checkpoint ends the wait and names it).
+ process.env.FAKE_CHECKPOINT='halfway';
+ const beforeNew=woken.length;
+ await laneWait.execute('t12',{lane:'lane-n',prompt:'new task',new_result:true,timeout_minutes:1},undefined,undefined,idle);
+ await settle(beforeNew+1);
+ delete process.env.FAKE_CHECKPOINT;
+ assert.equal(woken.length,beforeNew+1);
+ const allocated=path.join(home,'.local/state/lane/lane-n/');
+ assert.match(woken[beforeNew],new RegExp(`lane-n: CHECKPOINT halfway \\(still \\w+\\); re-arm: lane wait lane-n --until-file ${allocated.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}result-\\d{8}-\\d{6}-\\d+\\.md`));
+ assert(fs.readFileSync(herdrLog,'utf8').includes(`agent prompt lane-n new task\n\nWrite your whole result to ${allocated}result-`),'the prompt names the new result file');
+ await hook('message_end',{type:'message_end',message:{role:'custom',customType:'lane',content:woken[beforeNew],details:sent[beforeNew].message.details}},busy);
  process.env.MUX_BACKEND='rex';
  // Session shutdown stops a running wait silently and clears its Rex child record (an inactive event).
  writeJob('held','running',{runner_pid:process.pid});
@@ -383,7 +395,7 @@ esac
   delete process.env.LOOMATIC_LANE;
  }
  assert.equal(network,0);
- console.log(JSON.stringify({status:'PASS',installationSource:'bootstrap-local-files',privateRegistryRequired:false,packageInstalls:0,hostCacheDependency:null,nativeSubagents:0,memorySkills:1,exactLocalSkillPath:true,memoryExtensionTools:0,memoryExtensionLoaded:true,localLauncher:true,renderOnlyRenderer:true,laneWaitTool:true,laneWaitResumesFirst:true,laneWaitSignalWakes:true,laneWaitCheckpointWakes:true,laneWaitInLane:true,jobWaitTool:true,jobWaitKeepsTurn:true,laneWaitOnRex:true,jobWaitOnHerdr:true,lostWakeGuard:true,readOnlyStatus:true,inferenceCalls:0,runtimeNetworkCalls:network},null,2));
+ console.log(JSON.stringify({status:'PASS',installationSource:'bootstrap-local-files',privateRegistryRequired:false,packageInstalls:0,hostCacheDependency:null,nativeSubagents:0,memorySkills:1,exactLocalSkillPath:true,memoryExtensionTools:0,memoryExtensionLoaded:true,localLauncher:true,renderOnlyRenderer:true,laneWaitTool:true,laneWaitResumesFirst:true,laneWaitSignalWakes:true,laneWaitCheckpointWakes:true,laneWaitInLane:true,laneWaitNewResult:true,jobWaitTool:true,jobWaitKeepsTurn:true,laneWaitOnRex:true,jobWaitOnHerdr:true,lostWakeGuard:true,readOnlyStatus:true,inferenceCalls:0,runtimeNetworkCalls:network},null,2));
 } finally {
  if(previous===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=previous;
  if(previousOffline===undefined)delete process.env.PI_OFFLINE;else process.env.PI_OFFLINE=previousOffline;

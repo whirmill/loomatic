@@ -20,7 +20,7 @@ export const SUBCOMMAND_PROGRAMS = new Set(`
 agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
 dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr
 herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl make mamba mise mux-job
-mux-layout mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl packer pacman pdm pi-memory pip pip3 pipx
+mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl packer pacman pdm pi-memory pip pip3 pipx
 playwright pnpm podman poetry prisma pulumi railway rex ruff rustup service snap supabase svn swift systemctl
 tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite wrangler wt yarn yum zellij zig
 `.split(/\s+/).filter(Boolean));
@@ -125,7 +125,7 @@ export function toolActivity(toolName: string, args: unknown, cwd: string, home 
 		text = sub && SUBCOMMAND.test(sub) ? `Worktrunk ${sub}` : "Running Worktrunk";
 	} else if (toolName === "lane_wait") {
 		const lane = oneLine(record.lane, 32);
-		const sending = typeof record.prompt === "string" && record.prompt.trim().length > 0;
+		const sending = record.brief === true || (typeof record.prompt === "string" && record.prompt.trim().length > 0);
 		text = lane ? `${sending ? "Sending to" : "Waiting for"} lane ${lane}` : "Waiting for lane";
 	} else {
 		text = `Running ${toolName.replace(/[_-]+/g, " ").trim() || "tool"}`;

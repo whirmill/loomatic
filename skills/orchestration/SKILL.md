@@ -10,7 +10,7 @@ Your root contract sets the limits (root-only, Worktrunk, authority); this is th
 `lane <command> --help` and `lane help <topic>` the mechanics; each outcome prints its next step. Reference for every rule
 below: Loomatic's `docs/orchestration.md` and the topic documents it lists. The `rex` skill and `herdr --skill` cover
 anything else, but where their defaults differ (sibling pane, plain `--wait`, no result file) this procedure wins.
-`lane`, `lane-heavy`, `mux-layout` and `mux-service` are backend-neutral; a lane's start record names its backend and
+`lane`, `lane-heavy` and `mux-service` are backend-neutral; a lane's start record names its backend and
 every command on it goes there.
 
 ## Start
@@ -25,8 +25,8 @@ every command on it goes there.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`
   makes it; add `--base origin/develop` where the repository's PRs target a develop branch); worktrees still share refs, databases and ports. A read-only review gets its own pinned worktree
   (`--wt-branch <branch> --base <sha>`: `--base` alone is ignored; a branch others wrote: at the default branch, read with `git diff`/`show`, never
-  run). Never split, move or re-layout panes (`mux-layout` is the user's) or reuse a user's session.
-- `start` refuses a taken name or a machine over its measured CPU, rising load or lane budget (`--force`). Only a
+  run). Arrange panes only when the user asks, never taking focus; never reuse a user's session.
+- `start` refuses a taken name, a taken `--wt-branch` worktree, and a machine at its lane cap (`--force` lifts only the cap). Only a
   `--role coordinator` lane starts lanes, on its own lanes, as deep as `LANE_MAX_DEPTH`
   allows (default 1: its lanes start none). `lane-heavy status` shows slots
   and load: keep to about cores/1.5 lanes while they install or typecheck. A Spotlight warning (`lane-heavy doctor`) is the user's.
@@ -39,11 +39,11 @@ A delegated root loads its own instructions, not your conversation and not this 
 be in the assignment. Write the task (objective, acceptance, context, evidence, constraints, excluded actions) in a file
 and run `lane brief <name> --task <file>` with `--writes` (what it may change) or `--read-only`; it adds the lane's fields,
 the standing rules and a new result file ending with `RESULT: done` or `RESULT: BLOCKED <reason>`. Then `lane send <name>
---brief` (Pi: `lane_wait` with the `prompt` and `result_file` that `lane brief` printed). You decide and pass `--forge` (the
-authority it carries; without it a writer commits locally only and a reader does nothing), `--skill` and `--check` (heavy
-checks run as `lane-heavy <command>`; the rest is CI's) and `--service` (shared or rate-limited services and how to use
-them). A new task on a kept lane gets a new brief (or `send --new-result`); a correction is a plain `send`. While a lane
-owns a worktree or an external system, you do not write to it: send the change to that lane, or close it first.
+--brief` (Pi: `lane_wait` with `brief`). You decide and pass `--forge` (the authority it carries; without it a writer
+commits locally only and a reader does nothing), `--skill` and `--check` (heavy checks run as `lane-heavy <command>`; the
+rest is CI's) and `--service` (shared or rate-limited services and how to use them). A new task on a kept lane gets a new
+brief (or `send --new-result`; Pi: `lane_wait` with `prompt` and `new_result`); a correction is a plain `send`. While a
+lane owns a worktree or an external system, you do not write to it: send the change to that lane, or close it first.
 
 ## Tests and review
 

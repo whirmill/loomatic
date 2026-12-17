@@ -143,7 +143,11 @@ gate runs once, where it can:
   install command for each machine it synced, which the owner runs there. A machine whose install record names
   the access-only profile is skipped by name (`[post_merge.skip]`; [Profiles](bootstrap.md#profiles)).
 - `nightly` runs every unit on macOS and Ubuntu nightly and on demand
-  (`workflow_dispatch`).
+  (`workflow_dispatch`): Ubuntu one job per unit; macOS the three mux shards
+  and verify as their own jobs, the small Python units in one job and the Node
+  packages in one job; ruff on Ubuntu only. `nightly-rerun` reruns a failed
+  nightly's failed jobs once when no runner acquired them, never after a test
+  failure ([validation](bootstrap.md#validation)).
 - After each promotion merges, the runtime probes run on `main`: `python3
   installer/sync.py verify --changed`. A failure there stops the next promotion
   until it is fixed.
@@ -233,7 +237,7 @@ is that limiter, made durable, with the same slots on Rex and Herdr:
 ```sh
 lane-heavy pnpm install
 lane-heavy --wait-min 10 pnpm -F api exec tsc --noEmit
-lane-heavy status          # busy slots, waiters in queue order, lanes, projects, load, lane budget
+lane-heavy status          # busy slots, waiters (oldest first), lanes, projects, load, lane budget
 lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
 ```
 
@@ -243,62 +247,55 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   same for every session. A default directory that is a symlink, or any slot directory owned by another user, is
   refused; when the directory cannot be used the command does not run and the message points at `LANE_HEAVY_DIR`.
   `LANE_HEAVY_MAX` sets the count (default `max(2, round(cores / 4))`); export it in the shell so every lane sees
-  the same value. `LANE_HEAVY_DIR_REQUIRED=1` refuses the shared default directory (the pytest suite sets it, so a
-  test that forgets a temporary `LANE_HEAVY_DIR` fails instead of touching the real slots).
+  the same value. These three (`LANE_HEAVY_DIR`, `LANE_HEAVY_MAX`, `LANE_HEAVY_LANE_BUDGET`, below) are its only
+  settings. The pytest suite's test kit points `LANE_HEAVY_DIR` inside the run's temporary home, so no test touches
+  the real slots.
 - A command in a slot gets `LANE_HEAVY_SLOT` (a nested `lane-heavy` reads it as the slot already held, so nesting
   cannot deadlock) and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, an opt-in hint (`pytest -n
   "${LANE_HEAVY_THREADS:-auto}"`, `make -j"$LANE_HEAVY_THREADS"`); `lane-heavy` sets no runner variable.
 - A slot is a `flock(2)` held by the `lane-heavy` process, so the kernel frees a dead owner's slot at once, even after
   SIGKILL; the command itself does not inherit the lock. `status` only observes (no lock, nothing removed); a record or
   waiting marker left by a SIGKILLed process is shown as stale.
-- The command runs under `nice -n 10` (`LANE_HEAVY_NICE`); its output, exit code and death by signal are its own,
+- The command runs under `nice -n 10`; its output, exit code and death by signal are its own,
   except a crash signal (ABRT, SEGV, BUS, ILL, FPE, TRAP, SYS, QUIT): then `lane-heavy` exits 128 + signal instead of
   crashing itself (on macOS that would add a "Python quit unexpectedly" dialog). TERM and HUP are forwarded.
-- Without a free slot it waits up to `--wait-min` minutes (`LANE_HEAVY_WAIT_MIN`, default 30; 0 tries once, without
-  queueing), then names the holders and exits 75 without running the command. Waiters are served first come, first
-  served across lanes and projects: a waiter takes a numbered ticket (`waiting/<pid>.json`) under a short queue lock,
-  and a free slot goes to it only when the free slots outnumber the live waiters ahead of it; a new command, even
-  with `--wait-min 0`, never takes a slot ahead of one already waiting. Each waiter holds `flock(2)` on its ticket,
-  so one that dies leaves the queue at once.
+- Without a free slot it waits up to `--wait-min` minutes (default 30; 0 tries once, without a marker), trying the
+  slots every 2 s, then names the holders and exits 75 without running the command. Waiters are not queued: a freed
+  slot goes to the first live command that tries it, a waiter or a new one. A waiter records itself in
+  `waiting/<pid>.json` (for `status` and the queued notice) and removes it when it gets a slot or gives up, or when
+  TERM, HUP or Ctrl-C end its wait (it then dies of that signal); the next `lane-heavy` run removes the markers of dead
+  ones (SIGKILL).
 - Slots and waiters record their lane (`LOOMATIC_LANE`, else the lane whose record names the Herdr pane or Rex block)
   and project (the Git repository holding the current directory, the main repository for a worktree).
-- `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters in queue
-  order (`--json`: `lane`, `project`, `seq`), the load average against the core count (`load`: 1, 5 and 15 minutes),
+- `status` lists each busy slot (PID, pane or block, lane, project, cwd, command, time held), the waiters, oldest
+  first (`--json`: `lane`, `project`), the load average against the core count (`load`: 1, 5 and 15 minutes),
   the measured CPU use (`cpu_busy_pct`, below) and the lane budget:
   `int(cores / 1.5)`, or `LANE_HEAVY_LANE_BUDGET` (a whole number, at least 1; `lane_budget_source`; an invalid value
   is ignored with a note, `lane_budget_note`), and the live count `lane start` holds against it (`live`).
-- **Lane start admission** (#105). The budget counts what loads the machine: its live lanes (starts in flight
-  included; a lane another machine forwarded here counts as one) and each distinct live coordinator pane of this
-  machine owning one (a forwarded lane's coordinator is on its machine: never counted here). With one coordinator,
-  enforced, a budget B admits B - 1 lanes: the coordinator counts. The check and
-  the start's in-flight entry hold the target machine's lock (`.admission/` in the lane state directory), so N
-  concurrent starts against K free places admit at most K; an entry is flock-ed while it runs, so a killed start stops
-  counting, and a second concurrent start of the same name is refused as a duplicate. The count lists each
-  multiplexer once within one 20 s deadline: a missing, down or wedged server counts no live pane. The lanes alone at
-  the budget, or the load rule below, are refused as before; the wider count is the gated `lane_admission`
-  guard: `warn` by default (the start proceeds, prints one line naming the refusal and how to enforce it, and records
-  an `admission` event), `enforce` refuses, `off` is silent (`[guards] lane_admission` in
-  `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml`, or `MUX_GUARD_LANE_ADMISSION` for one call). `--force` passes any
-  budget refusal and is recorded the same way. A start on another machine is admitted there, by that machine's
-  `lane`, against its own count and lane-heavy budget ([forwarding](orchestration-machines.md#how-it-works)). `lane status` shows the slot a lane's pane holds
-  and the busy count.
-- **Load rule** (measured CPU first, the load average as the predictive signal). `lane-heavy status` samples the CPU
-  use over `LANE_HEAVY_CPU_SAMPLE_S` (default 1 s, at most 10, 0 turns it off): Linux reads `/proc/stat` twice (busy
-  is the total minus idle and iowait, so tasks waiting on I/O do not count); macOS runs `iostat -n 0 -c 2 -w N`
-  (100 minus the idle of the window's row, whole seconds; it costs about 1.0 s wall and no measurable CPU, where
+- **Lane start cap** (#105, one cap since #234). The one admission rule: a machine's lanes against its lane budget.
+  The count is its live lanes (each asked on its own multiplexer through the provider interface; a lane another
+  machine forwarded here counts as one) plus the starts in flight there, each lane once (a start whose pane already
+  lives and whose entry is still held is one); no coordinator pane counts, and the load and the CPU are not read. The
+  count and the start's in-flight entry hold the target machine's lock (`.admission/` in the lane state directory), so
+  N concurrent starts against K free places admit at most K; an entry is flock-ed while its start runs and removed
+  when it ends either way, so a failed or killed start stops counting, and a second concurrent start of the same name
+  is refused as a duplicate. Each multiplexer is listed once per count, every call of the count within one 20 s
+  bound (`panes(timeout=...)` of the provider interface), so a slow server never holds the lock long. A multiplexer
+  it could not ask is named on the start's line (`not asked: rex (timed out, 6 lane(s) not counted)`): a missing or
+  down one counts no live pane; a slow or wedged one (timed out, or left out of the 20 s) may still run its lanes, so
+  when they and the counted lanes reach the cap the start is refused unless `--force`. Without a lane-heavy report the budget is read in the start itself (`LANE_HEAVY_LANE_BUDGET`, else
+  `int(cores / 1.5)`): the cap is never skipped. `--force` lifts only the cap and is recorded as an `admission`
+  event; a taken name and a `--wt-branch` worktree another lane or mux-job works in are refused with `--force` too.
+  A start on another machine is admitted there, by that machine's `lane`, against its own count and lane budget
+  ([forwarding](orchestration-machines.md#how-it-works)). `lane status` shows the slot a lane's pane holds and the
+  busy count.
+- **CPU and load** (shown, never an admission rule). `lane-heavy status` samples the CPU use over 1 s: Linux reads
+  `/proc/stat` twice (busy is the total minus idle and iowait, so tasks waiting on I/O do not count); macOS runs
+  `iostat -n 0 -c 2 -w 1` (100 minus the idle of the window's row; it costs about 1.0 s wall and no measurable CPU, where
   `top -l 2 -n 0 -s 1` took 1.4-1.5 s and about 0.35 s of system CPU walking every process, and prints malformed
-  decimals). `lane start` refuses a machine when (1) its measured CPU is at or above `LANE_HEAVY_MAX_CPU_PCT`
-  (default 90), or (2) its 1-minute load is above the cores and rising, above the 5-minute load by more than
-  `LANE_HEAVY_LOAD_RISE_PCT` percent (default 10): work that is starting has not shown in the sample yet, while the
-  load average alone lags after a burst and on Linux counts tasks in uninterruptible I/O. A high load that is flat or
-  falling with the CPU under the threshold is admitted. The load line names the signal that refused, e.g. `load on
-  tuxedo: CPU 42% busy (1 s sample), load 38.3 on 16 cores (5-min 40.1, not rising), ...`. Without a sample (it
-  failed or is off, or that machine's lane-heavy predates it) the start falls back to the load-average rule, the
-  1-minute load above the cores, and the line ends `CPU not sampled (<why>): the load-average rule`. The thresholds
-  are the target machine's (its report carries `cpu_max_pct` and `load_rise_pct`); the defaults are the author's,
-  set the variables in that machine's shell environment (`secrets.zsh`, as `LANE_HEAVY_LANE_BUDGET`). Busy
-  `lane-heavy` slots stay reported as the explicit signal of heavy work in flight. The gate's hermetic environment
-  sets `LANE_HEAVY_CPU_SAMPLE_S=0`, so no test samples the real machine.
+  decimals). It and the load average are for the coordinator's judgment; `lane start` reads neither (the CPU and
+  rising-load refusals, `LANE_HEAVY_MAX_CPU_PCT` and `LANE_HEAVY_LOAD_RISE_PCT`, are retired, #234). Busy
+  `lane-heavy` slots stay reported as the explicit signal of heavy work in flight.
 
 Rules for lanes (skill and every assignment): heavy local commands, that is
 pnpm/npm install, tsc or typecheck, lint, prisma generate and local builds when
@@ -306,7 +303,7 @@ the assignment allows them, run through `lane-heavy`, and lanes prefer focused
 checks (one package, the changed files) and leave full suites to CI. The
 coordinator reads `lane-heavy status` before opening lanes and, while lanes
 install and typecheck, keeps to about cores/1.5 lanes (7 on 11 cores), opening
-none while `lane-heavy status` says to open no new lane (the load rule above). There is deliberately no
+fewer while its CPU and load show the machine saturated (`lane-heavy status`). There is deliberately no
 PATH wrapper that intercepts `pnpm` or `tsc` in lanes: shims are invasive and
 hide what runs.
 
@@ -567,15 +564,10 @@ orphans) and is shown for another pane's lane (a `coordinator:` line, `--json`
 none of them moves the lane to another coordinator. A coordinator lane still
 drives only the lanes it started ([sub-coordinators](#sub-coordinators-coordinator-lanes)).
 
-Gated guards (`lane_admission`) read their mode the same way
-(`tools/mux/lib/mux_lane/guards.py`: `MUX_GUARD_<KEY>`, then `[guards] <key>` in
-`~/.config/mux/config.toml`, else warn; an invalid value warns and reads as
-warn): `off` is silent, `warn` proceeds with one line, `enforce` refuses with the
-way through.
 
 ### Maintenance and session resume (`lane start --resume`)
 
-Removed in #138: `lane suspend` and `lane resume` (they exit 2 naming `lane start --resume`). For a harness, Rex or
+Removed in #138: `lane suspend` and `lane resume` (`lane start --resume` replaces them). For a harness, Rex or
 Herdr upgrade, a restart or a reboot that needs zero running lanes: (1) let the lanes settle and note the session
 ID of each lane to resume BEFORE closing it (it is gone once the pane is closed): Herdr's `agent_session`,
 the Rex resume record, `<lane>.session` for Codex and agy, or the harness's own picker in the lane's cwd (`codex

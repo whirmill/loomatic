@@ -390,48 +390,59 @@ rent GPUs. They are not default components and spend money only when you start t
 
 ## 8. Rex and Herdr are peers
 
-**Goal, partly in place.** This principle is an owner decision of 2026-12-11; the code does not fully match it
-yet (see Status).
+**Goal, partly in place.** This principle is an owner decision of 2026-12-11, narrowed on 2026-12-16 to code parity
+(one backend per machine, #239); the code does not fully match it yet (see Status).
 
-**What.** Orchestration works the same on both multiplexers: `lane`, `mux-job`, `mux-service`,
-`mux-layout`, `lane-heavy` and notifications. A change to one of them
+**What.** Code parity, not install parity. Orchestration works the same on both multiplexers: `lane`, `mux-job`,
+`mux-service`, `lane-heavy` and notifications, through one provider interface, with capabilities and
+contract tests on both fakes. A change to one of them
 lands on both in the same change. Where a multiplexer simply has a feature the other lacks (for example Rex's
 status display of any program, or Herdr's local interface on Linux), it is to be a declared capability: a
 command that needs it exits 69 on the other backend and names the gap, instead of a poor imitation. Neither
-backend is preferred.
+backend is preferred, and there is no built-in default one. Each machine installs and runs only the backend it
+chose (`install --mux-backend`, the overlay's or the home's `~/.config/mux/config.toml` from `mux backend set`); the
+other is an opt-in component. Told nothing, an interactive install asks which backend, and a non-interactive one
+(`--yes`) installs none and says how to choose, without failing the rest of the install. A profile may name its
+backend (`access-only`: Rex): a profile is the owner's selection, not a built-in default. A backend a machine
+already has stays: an install never uninstalls one (the development machines keep Herdr installed and stopped
+beside Rex for live smokes), and `installer/sync.py verify` probes only the backends a machine has.
 
 **Why.** You choose the terminal you like, per machine, and lose nothing in orchestration. One shared core
-(`mux_lane`, `mux_job.core`, `mux_service.core`, `mux_layout_plan` under `tools/mux/lib/`) keeps the two from
-drifting.
+(`mux_lane`, `mux_job.core`, `mux_service.core` under `tools/mux/lib/`) keeps the two from
+drifting. Installing and running one backend per machine keeps each machine simple (one server, one set of
+integrations); parity lives in the code and its tests on both fakes, not in what every machine installs.
 
-**Rejected.** Emulating a missing native feature badly on the other backend; a built-in default backend;
-installing only one of the two: the default install brings both (Herdr as a default dependency everywhere; on
-macOS the `rex` component installs Rex.app from its Homebrew cask, adopting an existing copy, with its
-configuration and CLI shim; on Linux the Rex server
-is a default dependency).
+**Rejected.** Emulating a missing native feature badly on the other backend; a built-in default backend (in the
+mux commands or in the installer's defaults: neither `rex` nor `herdr` is a default component); install parity,
+the default install bringing both backends to every machine (the rule until 2026-12-16), which ran a second server
+and its integrations on machines that never used them.
 
 **Status.** The rule and the table of capability differences are in
 [`docs/mux.md`](mux.md#parity-between-rex-and-herdr). Until the tracking issues close:
 - there is no built-in default backend: when nothing selects one (no session, no `MUX_BACKEND`,
   no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
-  that create something (`lane start`, `mux-job run`, `mux-service start`, `mux-layout`) exit 2 naming
+  that create something (`lane start`, `mux-job run`, `mux-service start`) exit 2 naming
   `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
   backend;
 - the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
   Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
   so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in
   `tools/mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
-- known gaps between the backends are tracked as bugs in issue #141.
+- known gaps between the backends are tracked as bugs in issue #141;
+- one backend per machine (#239) is in the installer: `installer/manifest.toml`'s `[defaults.components]` names no
+  backend, the machine's choice selects one (`installer/tests/test_one_backend_per_machine.py`), the `access-only`
+  profile names Rex (`installer/profiles/access-only.toml`, `mux_backend`), and `verify` skips a backend the home
+  does not have (`installer/tests/test_verify.py`).
 
-**Enforced today.** The shared core above (the service and layout lifecycles included: `mux_service.core`,
-`mux_layout_plan`, with thin backend adapters), the lane provider Protocol (`LaneProvider` in
+**Enforced today.** The shared core above (the service lifecycle included: `mux_service.core`, with thin backend
+adapters), the lane provider Protocol (`LaneProvider` in
 `tools/mux/lib/mux_provider.py`, `LaneBackend` in `tools/mux/lib/mux_lane/backend.py`, checked by
 `tools/mux/tests/check_lane_types.py`), the generic suites that run each tool's core once in process against the
 in-memory fake provider (for example `tools/mux/tests/tools/test_mux_job_generic.py`), and one provider contract suite,
 `tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and capability parameterized over the Rex
-and Herdr providers on their fakes (with the layout commands over both adapters, the capability table against
+and Herdr providers on their fakes (with the capability table against
 `docs/mux.md` and the seams of `mux_shared.SEAMS`); each provider's own forms in its suite
-(`test_mux_rex_provider.py`, `test_mux_herdr_provider.py`, `tests/lane/test_lane_rex*.py`). The mirrored suites
+(`test_mux_herdr_provider.py`, `tests/lane/test_lane_rex*.py`). The mirrored suites
 retired in #211.
 
 ## 9. Machine-local and secret data stays on the machine

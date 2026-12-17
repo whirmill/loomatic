@@ -12,8 +12,7 @@ HerdrBackend over the same fakes, and the fake) covers what the three keep alike
 close_lane, look, named_agent, events_unavailable and check_events, and a stream's wake_on; the agent primitives that
 need a running harness (start_agent, submit, wait_state) stay with the lane suites (tests/lane).
 
-Then the layout commands over each provider's adapter (RexLayout, HerdrLayout on fakes/fake_layouts.py) and
-mux-layout end to end, and the typed interfaces (the LaneBackend Protocol, structurally and through basedpyright),
+Then the typed interfaces (the LaneBackend Protocol, structurally and through basedpyright),
 the capability table against docs/mux.md and the seams: the cases of the retired test_mux_conformance_* suites (#211).
 """
 from __future__ import annotations
@@ -27,7 +26,6 @@ import select
 import shlex
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -55,19 +53,14 @@ from mux_lane.backend import EventStream, LaneBackend
 from mux_lane.backend_herdr import HerdrBackend, HerdrStream
 from mux_lane.backend_rex import RexStream
 from mux_rex import job as rex_job
-from mux_rex import layout as rex_layout
 from mux_rex import service as rex_service
 from mux_shared import (BACKEND_LABELS, CAPABILITIES, EX_UNAVAILABLE, SEAMS, SELECT_ENV, backend_capabilities,
                         capability_gap, has_capability, require_capability, seam)
 import fake_rex_hygiene as hygiene
 import mux_provider
 import mux_shared
-from fake_layouts import DESKTOP, FAKE_REX as FAKE_REX_LAYOUT_BODY, FakeHerdr, LayoutDriver, _assert_trees_equal, _HerdrSocketServer, herdr_layout
 from fake_mux_fixtures import FAKE_HERDR_PANES, FAKE_REX, temporary_directory, write_fakes
 from fake_provider import FakeProvider
-import mux_layout_plan
-from gate_python import system_path
-from mux_layout_plan import Split, chain, leaves, plan
 from mux_shared import BACKEND_NAMES, Capability, seam_env
 
 SESSION = "session:01-test"
@@ -75,8 +68,6 @@ OTHER_SESSION = "session:02-other"
 REX_CALLER = "block:00"
 HERDR_CALLER = "w1:p1"
 EVENTS_UNAVAILABLE = "events_unavailable"  # mux_provider.EVENTS_UNAVAILABLE: an event stream's failure code
-LAYOUT_LAUNCHER = Path(__file__).resolve().parents[2] / "bin/mux-layout"
-HERDR_BIN = Path(__file__).resolve().parents[2] / "bin"
 OSC7501 = re.compile(r"\x1b\]7501;([^\x1b\x07]*)(?:\x1b\\|\x07)")
 # The pane's program, one line (Herdr types it): says hello with its MARK, reports itself working (OSC 7501, a root
 # record), then sleeps.
@@ -370,7 +361,7 @@ def test_a_herdr_pane_that_cannot_run_its_command_is_closed_and_refused(herdr: H
 
 
 def test_a_moved_herdr_pane_is_found_by_its_label_and_shell_and_a_reused_id_is_not_the_programs(herdr: Harness) -> None:
-    """Herdr reuses pane IDs and herdr-layout moves a pane to a new ID: a pane is the program's only with its label
+    """Herdr reuses pane IDs and a pane moved to another tab gets a new ID: a pane is the program's only with its label
     and its shell's PID. A moved one is found where it is (its new IDs), also through its former ID that Herdr 0.9.5
     still answers; a pane with the label and another shell, or the ID with another label or shell, is not it. A
     sidebar status follows the moved pane."""
@@ -405,6 +396,90 @@ def test_a_moved_herdr_pane_is_found_by_its_label_and_shell_and_a_reused_id_is_n
         herdr.edit(lambda state, change=change: state["panes"].update(
             {pane: {**original, **change, "workspace_id": "w1", "tab_id": "w1:t2"}}))
         assert herdr.provider.locate(ids, "job-probe") is None
+
+
+def test_a_reused_pane_id_is_a_new_instance(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """(server_id, pane ID, pane_instance) names one pane for its whole life: the instance is the same on every ask
+    while the pane lives, another pane's differs, a gone pane has none, and a pane later given the same ID is a new
+    instance. Herdr reuses pane IDs: another shell under the old ID is another instance, while a moved pane
+    keeps its shell and so its instance. A Rex block's ID is never given out again: once the block closes,
+    nothing holds it. The fake gives an ID out again with reuse, and keeps the instance across move."""
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "herdr.sock"))
+    provider = every.provider
+    for member in ("server_id", "pane_instance"):
+        assert callable(getattr(provider, member, None)), f"the {every.name} provider has no {member}"
+    server = provider.server_id()
+    assert isinstance(server, str) and server and provider.server_id() == server
+    pane = every.pane_of(every.open())
+    first = provider.pane_instance(pane)
+    assert first is not None and provider.pane_instance(pane) == first
+    other = every.pane_of(every.open("job-other", mark="m2"))
+    second = provider.pane_instance(other)
+    assert second is not None and second != first
+    assert provider.pane_instance(every.gone) is None
+    if every.name == "rex":
+        provider.close_pane(pane)
+        assert provider.pane_instance(pane) is None
+        assert provider.pane_instance(other) == second
+        return
+    if every.name == "herdr":
+        every.edit(lambda state: state["panes"].__setitem__("w1:p9", state["panes"].pop(pane)))  # moved
+        assert provider.pane_instance("w1:p9") == first and provider.pane_instance(pane) is None
+        every.edit(lambda state: state["panes"].__setitem__(pane, state["panes"].pop(other)))  # its ID reused
+    else:
+        assert isinstance(provider, FakeProvider)
+        moved = provider.move(pane)
+        assert provider.pane_instance(moved) == first and provider.pane_instance(pane) is None
+        provider.reuse(pane, "job-probe", every.workspace)
+    assert provider.pane_instance(pane) not in (None, first)
+
+
+def test_server_id_names_the_server_and_refuses_when_it_cannot_tell(
+        harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rex: the server's host_id (`rex whoami --json`), its instance_id when it reports no host_id. Herdr: the
+    session's socket path (HERDR_SOCKET_PATH, resolved); the provider's error without one."""
+    assert callable(getattr(harness.provider, "server_id", None)), f"the {harness.name} provider has no server_id"
+    if harness.name == "rex":
+        assert harness.provider.server_id() == "host_id:fake-host-1"
+        harness.edit(lambda state: state.update(no_host_id=True, instance_id="run-2"))
+        assert harness.provider.server_id() == "instance_id:run-2"
+        harness.edit(lambda state: state.update(instance_id=""))
+        with pytest.raises(mux_provider.ProviderError, match="names no host_id or instance_id"):
+            harness.provider.server_id()
+        return
+    (harness.base / "link").symlink_to(harness.base, target_is_directory=True)
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(harness.base / "link" / "herdr.sock"))
+    assert harness.provider.server_id() == str((harness.base / "herdr.sock").resolve())
+    monkeypatch.delenv("HERDR_SOCKET_PATH")
+    monkeypatch.setenv("HOME", str(harness.base))  # no default socket there
+    with pytest.raises(mux_provider.ProviderError, match="no session socket"):
+        harness.provider.server_id()
+
+
+def test_the_herdr_server_is_the_default_socket_without_the_event_module(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Without herdr_events the Herdr server is still HERDR_SOCKET_PATH, else the default socket under HOME, for the
+    provider and the lane engine's backend alike; the error names both when there is neither."""
+    import mux_herdr.provider as herdr_provider
+    import mux_lane.backend_herdr as lane_herdr
+    from mux_lane.errors import LaneError
+
+    monkeypatch.setattr(herdr_provider, "herdr_events", None, raising=False)
+    monkeypatch.setattr(lane_herdr, "EVENTS", None)
+    monkeypatch.delenv("HERDR_SOCKET_PATH", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    provider, backend = mux_provider.provider("herdr", "mux-job"), lane_herdr.HerdrBackend()
+    gap = r"HERDR_SOCKET_PATH is unset and there is no ~/\.config/herdr/herdr\.sock"
+    with pytest.raises(mux_provider.ProviderError, match=gap):
+        provider.server_id()
+    with pytest.raises(LaneError, match=gap):
+        backend.server_id()
+    default = tmp_path / ".config/herdr/herdr.sock"
+    default.parent.mkdir(parents=True)
+    default.touch()
+    assert provider.server_id() == backend.server_id() == str(default.resolve())
+    monkeypatch.setenv("HERDR_SOCKET_PATH", str(tmp_path / "named.sock"))
+    assert provider.server_id() == backend.server_id() == str((tmp_path / "named.sock").resolve())
 
 
 def test_a_pane_in_another_workspace_than_the_callers_is_alive_read_and_closed(every: Harness) -> None:
@@ -565,37 +640,6 @@ def test_a_gone_pane_is_the_providers_error_for_input_and_screen(every: Harness)
                  lambda: every.provider.capture(every.gone)):
         with pytest.raises(mux_provider.ProviderError):
             call()
-
-
-# layout ------------------------------------------------------------------------------------------------------
-
-LAYOUT_MEMBERS = ("scope", "fail", "tab_of", "tab_leaves", "area", "arrange", "offload", "other_tabs", "tab_panes",
-                  "bring", "gather_destination", "source_panes", "focus", "open_preset")
-
-
-def test_layout_is_the_tab_layout_the_layout_commands_run_on(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
-    """layout(main) is a mux_layout_plan.LayoutBackend: Rex's over its control API (the session of main), Herdr's
-    over the server's socket, which outside Herdr it cannot reach; the commands are mux_layout_plan's over it (the
-    adapters' own behavior: test_mux_rex_provider, test_mux_herdr_provider)."""
-    import mux_layout_plan
-
-    if every.name == "herdr":
-        with pytest.raises(mux_provider.ProviderError, match="HERDR_SOCKET_PATH"):
-            every.provider.layout(every.caller)
-        monkeypatch.setenv("HERDR_SOCKET_PATH", str(every.base / "herdr.sock"))
-    layout = every.provider.layout(every.caller)
-    assert all(hasattr(layout, member) for member in LAYOUT_MEMBERS)
-    assert layout.scope == ("session" if every.name == "rex" else "workspace")
-    assert isinstance(layout.fail("nope"), Exception)
-    if every.name == "rex":
-        assert layout.rex.session == every.caller  # its calls name main's session through main
-    if every.name == "fake":
-        others = [every.pane_of(every.open(f"job-{index}")) for index in range(3)]
-        layout.add_tab("t1", mux_layout_plan.chain([every.caller, *others], "down"))
-        assert mux_layout_plan.run(layout, "main-left", every.caller, []) == "main-left: 4 pane(s)"
-        assert mux_layout_plan.leaves(layout.tabs["t1"]) == [every.caller, *others]
-        assert mux_layout_plan.run(layout, "offload", every.caller, []) == "moved 3 pane(s) to their own tabs"
-        assert mux_layout_plan.run(layout, "collect", every.caller, ["job-0", "job-2"]).startswith("collected 2")
 
 
 # input and screen ----------------------------------------------------------------------------------------------
@@ -989,6 +1033,13 @@ def test_open_lane_labels_the_pane_after_the_lane_and_close_lane_refuses_a_gone_
     assert str(gone.value).endswith("(pane_not_found)"), str(gone.value)
 
 
+def test_panes_takes_one_bound_for_the_whole_listing(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """panes(timeout=...) (lane start's count, admission.Listing): within the bound, the same rows as panes()."""
+    lanes = lane_provider(every, monkeypatch)
+    assert {row.get("pane_id") for row in lanes.panes(timeout=30.0)} == {row.get("pane_id") for row in lanes.panes()}
+    assert every.caller in {row.get("pane_id") for row in lanes.panes(timeout=30.0)}
+
+
 def test_a_lane_with_no_agent_is_agent_not_found(every: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     lanes = lane_provider(every, monkeypatch)
     assert lanes.look("lane-none", restore=False) == (None, None, "agent_not_found", None)
@@ -1234,256 +1285,6 @@ def test_a_lane_providers_pane_busy_is_false_once_the_pane_is_gone(every: Harnes
     assert lane_provider(every, monkeypatch).pane_busy(every.gone) is False
 
 
-# the layout commands over each provider's adapter (moved from test_mux_conformance_layout.py, #211) --------------
-#
-# The same mux_layout_plan commands (apply, collect, gather, run) over RexLayout and HerdrLayout on their fakes
-# (fake_layouts.py), and mux-layout's command end to end through mux_shared.seam_env: the exact tree, the calls each
-# adapter makes, the refusals before any move.
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-@pytest.mark.parametrize("template", ["main-left", "main-top", "grid"])
-def test_layout_apply_templates_produce_planned_tree(backend: str, template: str) -> None:
-    initial = chain(["p1", "p2", "p3", "p4"], "right")
-    driver = LayoutDriver(backend, {"t1": initial})
-
-    report = mux_layout_plan.apply(driver.adapter, template, "p1")
-    assert report == f"{template}: 4 pane(s)"
-
-    expected = plan(template, "p1", ["p2", "p3", "p4"], DESKTOP)
-    actual = driver.trees()["t1"]
-    _assert_trees_equal(actual, expected)
-    assert leaves(actual) == ["p1", "p2", "p3", "p4"]
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_reapply_same_shape_only_resizes(backend: str) -> None:
-    # Already has main-left shape, but with skewed ratios (0.25 / 0.25).
-    skewed = Split("right", 0.25, "p1", Split("down", 0.25, "p2", "p3"))
-    driver = LayoutDriver(backend, {"t1": skewed})
-
-    report = mux_layout_plan.apply(driver.adapter, "main-left", "p1")
-    assert report == "main-left: 3 pane(s)"
-    _assert_trees_equal(driver.trees()["t1"], plan("main-left", "p1", ["p2", "p3"], DESKTOP))
-
-    calls = driver.call_names()
-    if backend == "rex":
-        assert "session.resize_pane" in calls
-        assert "session.detach_block" not in calls
-        assert "session.move_block" not in calls
-    else:
-        assert "layout.set_split_ratio" in calls
-        assert "pane.move" not in calls
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_apply_rebuild_uses_backend_call_sequence(backend: str) -> None:
-    # Vertical stack -> main-left requires a full rebuild on both adapters.
-    stacked = chain(["p1", "p2", "p3"], "down")
-    driver = LayoutDriver(backend, {"t1": stacked})
-
-    mux_layout_plan.apply(driver.adapter, "main-left", "p1")
-    calls = driver.call_names()
-    if backend == "rex":
-        detach_idx = [i for i, c in enumerate(calls) if c == "session.detach_block"]
-        move_idx = [i for i, c in enumerate(calls) if c == "session.move_block"]
-        assert len(detach_idx) == 2 and len(move_idx) == 2
-        assert max(detach_idx) < min(move_idx), f"Rex must detach all others before moving them back: {calls}"
-    else:
-        moves = driver.fake.moves
-        assert len(moves) == 4  # 2 to holding tab, 2 back to t1
-        assert moves[0][1]["type"] == "new_tab" and moves[0][1]["label"] == herdr_layout.HOLDING_LABEL
-        assert moves[1][1]["type"] == "tab" and moves[1][1]["tab_id"] != "t1"
-        assert all(m[1]["type"] == "tab" and m[1]["tab_id"] == "t1" for m in moves[2:])
-        assert "layout.set_split_ratio" in calls
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_offload_and_noop_when_alone(backend: str) -> None:
-    initial = chain(["p1", "p2", "p3"], "right")
-    driver = LayoutDriver(backend, {"t1": initial}, labels={"p1": "coord", "p2": "api", "p3": "web"})
-
-    report = mux_layout_plan.apply(driver.adapter, "offload", "p1")
-    assert report == "moved 2 pane(s) to their own tabs"
-
-    trees = driver.trees()
-    assert trees["t1"] == "p1", "main pane must remain alone in its tab"
-    assert len(trees) == 3
-    other_tab_panes = {driver.tab_labels()[tid]: leaves(root) for tid, root in trees.items() if tid != "t1"}
-    assert other_tab_panes == {"api": ["p2"], "web": ["p3"]}
-
-    if backend == "rex":
-        calls = driver.call_names()
-        assert calls.count("session.new_window") == 2
-        assert calls.count("block.close") == 2  # placeholders closed
-
-    again = mux_layout_plan.apply(driver.adapter, "offload", "p1")
-    assert again == "nothing to offload"
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_collect_by_label_suffix_and_full_id(backend: str) -> None:
-    driver = LayoutDriver(
-        backend,
-        {"tab:main": "p1", "tab:alpha-1": "p2", "tab:beta-2": Split("down", 0.5, "p3", "p4")},
-        tab_labels={"tab:main": "coord", "tab:alpha-1": "workers", "tab:beta-2": "review"},
-    )
-
-    # Collect by label ("workers") and unique ID suffix ("beta-2").
-    report = mux_layout_plan.collect(driver.adapter, "p1", ["workers", "beta-2"])
-    assert report == "collected 3 pane(s) from 2 tab(s) beside p1"
-
-    trees = driver.trees()
-    assert list(trees.keys()) == ["tab:main"]
-    _assert_trees_equal(trees["tab:main"], plan("main-left", "p1", ["p2", "p3", "p4"], DESKTOP))
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_collect_refuses_unknown_target_without_moving(backend: str) -> None:
-    driver = LayoutDriver(
-        backend,
-        {"t1": "p1", "t2": "p2"},
-        tab_labels={"t1": "coord", "t2": "worker"},
-    )
-    before = driver.trees()
-    with pytest.raises(driver.error_type):
-        mux_layout_plan.collect(driver.adapter, "p1", ["nonexistent"])
-    assert driver.trees() == before
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_gather_moves_panes_and_focuses_destination(backend: str) -> None:
-    driver = LayoutDriver(
-        backend,
-        {"t1": Split("right", 0.5, "p1", "p2"), "t2": "p3"},
-        labels={"p1": "a", "p2": "b", "p3": "dest-pane"},
-        tab_labels={"t1": "src", "t2": "dst"},
-    )
-
-    report = mux_layout_plan.gather(driver.adapter, "p1", "dest-pane")
-    assert report == "gathered 2 pane(s) beside p3"
-
-    trees = driver.trees()
-    assert list(trees.keys()) == ["t2"]
-    _assert_trees_equal(trees["t2"], plan("main-left", "p3", ["p1", "p2"], DESKTOP))
-    assert driver.fake.focused == "p3"
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_gather_refuses_same_tab_target(backend: str) -> None:
-    driver = LayoutDriver(
-        backend,
-        {"t1": Split("right", 0.5, "p1", "p2"), "t2": "p3"},
-        labels={"p1": "a", "p2": "b", "p3": "c"},
-    )
-    before = driver.trees()
-    with pytest.raises(driver.error_type):
-        mux_layout_plan.gather(driver.adapter, "p1", "p2")
-    assert driver.trees() == before
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_layout_run_dispatches_all_commands(backend: str) -> None:
-    driver = LayoutDriver(
-        backend,
-        {"t1": Split("down", 0.5, "p1", "p2"), "t2": "p3"},
-        labels={"p1": "main", "p2": "side", "p3": "other"},
-        tab_labels={"t1": "one", "t2": "two"},
-    )
-
-    assert mux_layout_plan.run(driver.adapter, "main-left", "p1", []) == "main-left: 2 pane(s)"
-    assert mux_layout_plan.run(driver.adapter, "collect", "p1", ["two"]) == "collected 1 pane(s) from 1 tab(s) beside p1"
-    assert mux_layout_plan.run(driver.adapter, "offload", "p1", []) == "moved 2 pane(s) to their own tabs"
-    assert leaves(driver.trees()["t1"]) == ["p1"]
-
-
-@pytest.mark.parametrize("backend", BACKEND_NAMES)
-def test_mux_layout_cli_apply_offload_collect_roundtrip(backend: str) -> None:
-    # Keep Unix socket paths well under macOS's 104-byte AF_UNIX limit.
-    with tempfile.TemporaryDirectory(prefix="mlc-", dir="/tmp" if Path("/tmp").is_dir() else None) as raw:
-        tmp = Path(raw)
-        bin_dir = tmp / "bin"
-        bin_dir.mkdir()
-        home = tmp / "home"
-        home.mkdir()
-
-        base_env = {
-            "PATH": system_path(),
-            "HOME": str(home),
-            "LANG": "C.UTF-8",
-            "LC_ALL": "C.UTF-8",
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
-        env = seam_env("mux-layout", backend, bin_dir, base_env, commands_dir=HERDR_BIN)
-        server: _HerdrSocketServer | None = None
-
-        if backend == "herdr":
-            fake_herdr = FakeHerdr(
-                {"t1": Split("down", 0.5, "p1", "p2")},
-                labels={"p1": "coord", "p2": "worker"},
-            )
-            sock_path = tmp / "h.sock"
-            server = _HerdrSocketServer(sock_path, fake_herdr)
-            env.update({"HERDR_SOCKET_PATH": str(sock_path), "HERDR_PANE_ID": "p1", "HERDR_ENV": "1"})
-        else:
-            rex_script = bin_dir / "rex"
-            rex_script.write_text(f"#!{sys.executable}\n{FAKE_REX_LAYOUT_BODY}", encoding="utf-8")
-            rex_script.chmod(0o755)
-            state_file = tmp / "rex-layout.json"
-            log_file = tmp / "rex-layout.jsonl"
-            log_file.touch()
-            state_file.write_text(json.dumps({
-                "session_id": "session:s1",
-                "active": "window:w1",
-                "windows": [{
-                    "window_id": "window:w1",
-                    "label": "main",
-                    "focused": "block:b1",
-                    "layout": {
-                        "split": {
-                            "split_id": "split:1",
-                            "direction": "vertical",
-                            "ratio": 0.5,
-                            "before": {"block_id": "block:b1"},
-                            "after": {"block_id": "block:b2"},
-                        }
-                    },
-                    "blocks": {"block:b1": "coord", "block:b2": "worker"},
-                }],
-                "detached": [],
-                "detached_labels": {},
-                "sizes": {"block:b1": [258, 39, True], "block:b2": [258, 40, True]},
-                "titles": {},
-                "next": 0,
-            }), encoding="utf-8")
-            env.update({"REX_BLOCK": "block:b1", "FAKE_REX_STATE": str(state_file), "FAKE_REX_LOG": str(log_file)})
-
-        try:
-            def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-                return subprocess.run(
-                    [sys.executable, str(LAYOUT_LAUNCHER), *args],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=20.0,
-                    check=False,
-                )
-
-            r_apply = run_cli("main-left")
-            assert r_apply.returncode == 0, r_apply.stdout + r_apply.stderr
-            assert "main-left: 2 pane(s)" in r_apply.stdout
-
-            r_offload = run_cli("offload")
-            assert r_offload.returncode == 0, r_offload.stdout + r_offload.stderr
-            assert "moved 1 pane(s) to their own tabs" in r_offload.stdout
-
-            r_collect = run_cli("collect", "worker")
-            assert r_collect.returncode == 0, r_collect.stdout + r_collect.stderr
-            assert "collected 1 pane(s) from 1 tab(s)" in r_collect.stdout
-        finally:
-            if server is not None:
-                server.close()
-
-
 # the typed interfaces, the capability table and the seams (moved from test_mux_conformance_contracts.py, #211) -----
 #
 # Both lane backends satisfy the LaneBackend Protocol (and their streams EventStream), structurally and through
@@ -1560,7 +1361,7 @@ def _parse_docs_capability_table() -> list[dict[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# LaneBackend, EventStream and LayoutBackend Protocol conformance
+# LaneBackend and EventStream Protocol conformance
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("backend", BACKEND_NAMES)
@@ -1614,17 +1415,6 @@ def test_event_stream_satisfies_protocol(stream_cls: type[Any]) -> None:
     assert methods == {"__enter__", "__exit__", "next", "wake_on"}
     for method in sorted(methods):
         assert callable(getattr(stream_cls, method, None)), f"{stream_cls.__name__} missing EventStream.{method}"
-
-
-def test_layout_adapters_satisfy_layout_backend_protocol() -> None:
-    herdr_layout_mod = _load_script_module("_conformance_herdr_layout", ROOT / "tools/mux/bin/herdr-layout")
-    attrs, methods = _protocol_members(mux_layout_plan.LayoutBackend)
-    assert attrs and methods
-    for name, cls in (("herdr", herdr_layout_mod.HerdrLayout), ("rex", rex_layout.RexLayout)):
-        for attr in sorted(attrs):
-            assert hasattr(cls, attr), f"{name} adapter {cls.__name__} missing LayoutBackend attribute {attr!r}"
-        for method in sorted(methods):
-            assert callable(getattr(cls, method, None)), f"{name} adapter {cls.__name__} missing {method!r}"
 
 
 def test_missing_lane_backend_member_is_detected_structurally() -> None:
@@ -1788,7 +1578,7 @@ def test_unknown_backend_raises_key_error_on_capability_lookup() -> None:
 # ---------------------------------------------------------------------------
 
 def test_seams_align_with_dispatch_tools_and_record_dirs() -> None:
-    assert set(SEAMS) == {"lane", "mux-job", "mux-service", "mux-layout"}
+    assert set(SEAMS) == {"lane", "mux-job", "mux-service"}
     for tool, per_backend in SEAMS.items():
         assert tool in dispatch_core.TOOLS, f"seam tool {tool!r} missing from mux_dispatch.core.TOOLS"
         assert set(per_backend) == set(BACKEND_NAMES)

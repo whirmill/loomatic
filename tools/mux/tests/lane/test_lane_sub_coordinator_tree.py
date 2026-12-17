@@ -30,6 +30,7 @@ from fake_mux_fixtures import (  # noqa: E402
     FAKE_AGENT, FAKE_HERDR_SERVER, FAKE_REX, FAKE_SHELL, write_fakes,
 )
 from gate_python import system_path  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_core import TOOL, LifecycleTestCase, no_auto_prune  # noqa: E402
 from fake_forwarding import (  # noqa: E402
     FAKE_CLAUDE, FAKE_HERDR, MACHINE_SSH as MACHINE_FAKE_SSH, MACHINE_ZSH as MACHINE_FAKE_ZSH,
@@ -401,8 +402,7 @@ class HerdrSubTestCase(_SubCoordAssertionsMixin, LifecycleTestCase):
             "FAKE_REX_STATE": str(rex_state),
             "SHELL": str(rex_bin / "ksh"),
             "FAKE_AGENT_MODE": "idle",
-            "LANE_REX_QUIET_READY_S": "0.5",
-            "LANE_REX_PASTE_SETTLE_S": "0.05",
+            **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05}),
             **hygiene.env(),
         }
         return rex_bin, rex_state, rex_env
@@ -721,19 +721,18 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
 
     def test_admission_counts_live_sub_with_children_once(self) -> None:
         """Non-blocking #4: `admission.count()` counts a live sub-coordinator with children once (as a lane),
-        not twice (lane + coordinator)."""
+        not twice; the count is lanes only (#234): the sub and its child, never their coordinators."""
         _, sub_env = self.start_sub("sub-a")
         self.start_child(sub_env, "child-1")
 
         counted = subprocess.run(
             [sys.executable, "-c",
              f"import json, sys; sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); "
-             "from mux_lane import admission; print(json.dumps(admission.count()[0].fields()))"],
+             "from mux_lane import admission; print(json.dumps(admission.report_fields()))"],
             env=self.env, capture_output=True, text=True, timeout=30, check=True,
         )
         fields = json.loads(counted.stdout)
-        self.assertEqual((fields["lanes"], fields["coordinators"], fields["total"]), (2, 1, 3),
-                         f"admission.count() double-counted live sub-coordinator: {fields!r}")
+        self.assertEqual(fields, {"lanes": 2}, f"admission.count() double-counted live sub-coordinator: {fields!r}")
 
 
 class RexSubTestCase(_SubCoordAssertionsMixin, LaneRexTestCase):
@@ -1105,11 +1104,11 @@ class RemoteHerdrTestCase(_SubCoordAssertionsMixin, unittest.TestCase):
             "FAKE_COORD_STATE": str(self.state), "FAKE_ROUTE_LOG": str(self.routes),
             "FAKE_PANE_PIDS": str(self.pane_pids),
             "HERDR_SOCKET_PATH": str(self.base / "no.sock"), "HERDR_PANE_ID": "w9:p1",
-            "LANE_HEAVY_BIN": str(heavy),
+            **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}),
         }
         for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "FAKE_SSH_DOWN", "CLAUDE_CONFIG_DIR"):
             self.env.pop(key, None)
-        for key in [k for k in self.env if k.startswith("LANE_HEAVY_") and k != "LANE_HEAVY_BIN"]:
+        for key in [k for k in self.env if k.startswith("LANE_HEAVY_")]:
             del self.env[key]
         clean_lane_env(self.env)
 

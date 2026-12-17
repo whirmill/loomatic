@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import ctx, ledger
 from .acks import age, owed_line
-from .backend import LocalPanes, current_name, pane_backend
+from .backend import LocalPanes, current_name, no_choice, pane_backend
 from .api import caller_lane, coordinator_lane, heavy_report, lane_look, lane_screen, mux_label, server_status_command
 from .checkpoints import checkpoint_news
 from .config import SCREEN_TAIL
@@ -157,18 +157,24 @@ def status(args: argparse.Namespace) -> int:
                              if record.get("pane_id") and not record.get("machine")}
         found, forwarded_warnings = status_rows(coordinators)
         rows += found
-    # This machine's remote pause (pausing.py), once: never in a status another machine forwarded here (its rows).
-    note = None
+    # This machine's remote pause (pausing.py) and the caller's own pane, once: never in a status another machine
+    # forwarded here (its rows; the caller is on that machine).
+    note = mine_line = None
     if ctx.FORWARDED is None:
         from .pausing import status_note
         note = status_note()
+        mine_line = own_pane_line(here)
     if args.json:
         print(json.dumps(rows, indent=2))
+        if mine_line:
+            print(mine_line, file=sys.stderr)  # stdout stays the rows' JSON
         for warning in forwarded_warnings:
             print(f"warning: {warning}", file=sys.stderr)
         if note:
             print(note, file=sys.stderr)  # stdout stays the rows' JSON
         return 0
+    if mine_line:
+        print(mine_line)
     if note:
         print(note)
     if not rows:
@@ -214,6 +220,20 @@ def status(args: argparse.Namespace) -> int:
     if flagged:
         print(f"warning: {len(flagged)} lane(s) need you: {', '.join(flagged)} (see each warning above)")
     return 0
+
+
+def own_pane_line(here: LocalPanes) -> str:
+    """The caller's own pane on the launcher's multiplexer (`own pane: <id>  tab ..  workspace ..  label ..`), or
+    `own pane: unknown (<why>)`: its multiplexer's error, or no backend chosen (never a refusal: status still lists
+    the records)."""
+    if not ctx.LAUNCHER_BACKEND:
+        return f"own pane: unknown ({no_choice()})"
+    pane = here.own(ctx.LAUNCHER_BACKEND)
+    if pane is None:
+        return f"own pane: unknown ({here.own_error(ctx.LAUNCHER_BACKEND) or 'no pane found'})"
+    return f"own pane: {pane.get('pane_id')}" + "".join(
+        f"  {word} {pane[key]}" for word, key in (("tab", "tab_id"), ("workspace", "workspace_id"), ("label", "label"))
+        if pane.get(key))
 
 
 def descendants(tops: list[tuple], rows: list[tuple]) -> list[tuple]:
@@ -393,11 +413,11 @@ def event_line(row: dict) -> str:
         parts.append(f"{row.get('command')} took it over: coordinator {row.get('owner') or '(none)'} -> {row.get('to')}")
     elif ev == "send-failed":
         parts.append(str(row.get("failure") or ""))
-    elif ev == "admission":  # a lane_admission warning, or a refusal passed with --force
+    elif ev == "admission":  # the cap passed with --force (an older history: a lane_admission warning too)
         if row.get("guard"):
             parts.append(f"{row['guard']} {row.get('mode')}")
         parts.append("; ".join(str(reason) for reason in row.get("over") or []) or "within budget")
-        if isinstance(row.get("live"), dict) and "total" in row["live"]:
+        if isinstance(row.get("live"), dict) and "total" in row["live"]:  # an event before the one cap (#234)
             live = row["live"]
             mirrored = f" + {live['mirrors']} mirrored" if "mirrors" in live else ""  # an event before #220
             parts.append(f"(live {live.get('lanes')} lane(s) + {live.get('coordinators')} coordinator(s)"

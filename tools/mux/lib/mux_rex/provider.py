@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, WORKSPACE_GONE, ErrorFactory, coded_error, Event, EventStream, Host,
-                          HostListing, Ids, Pane, ProviderError, host_listing_json, Wakeup, pick_workspace)
+from mux_provider import (EVENTS_UNAVAILABLE, WORKSPACE_GONE, ErrorFactory, code_of, coded_error, Event, EventStream,
+                          Host, HostListing, Ids, Pane, ProviderError, host_listing_json, Wakeup, pick_workspace)
 from mux_rex import client
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -38,8 +38,8 @@ STATUS_MAX = 400  # characters of an OSC 7501 message
 HOSTS_COMMAND = "rex hosts"
 HOSTS_ARGS = ("hosts", "--json", "--autostart=false", "--timeout=10s")
 SHIM_WITHOUT_APP = 127  # the managed rex shim's exit status without Rex.app: no Rex at all
-# How long a new event stream waits for its first line (LANE_REX_STREAM_READY_S, docs/mux.md's lane settings).
-STREAM_READY_S = float(mux_shared.lane_env("REX_STREAM_READY_S") or 3.0)
+# How long a new event stream waits for its first line (a module constant only the test kit changes).
+STREAM_READY_S = mux_shared.constant("mux_rex.provider.STREAM_READY_S", 3.0)
 STREAM_REPROBE_S = 0.3  # ...before it connects a client again (the first may have come before the stream did)
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
@@ -477,6 +477,24 @@ class RexProvider:
         return {str(row["session_id"]): str(row.get("label") or "") for row in rows
                 if isinstance(row, dict) and row.get("session_id")}
 
+    def server_id(self) -> str:
+        """The server's host_id (`rex whoami --json`: the machine and account it runs as, the same across its
+        restarts), else its instance_id (this run of the server) when it keeps no state directory."""
+        try:
+            info = self.rex_json("whoami", "--json", keep_scope=True)
+        except Exception as error:  # the tool's own error, from the client
+            raise coded_error(self.error, f"cannot tell the Rex server ({error})", code_of(error)) from None
+        for key in ("host_id", "instance_id"):
+            if isinstance(info.get(key), str) and info[key]:
+                return f"{key}:{info[key]}"
+        raise self.error("cannot tell the Rex server: rex whoami names no host_id or instance_id", None)
+
+    def pane_instance(self, pane: str) -> str | None:
+        """The block ID while the block is open, None once it is gone: Rex gives each new block a fresh time-ordered
+        UUID (v7), so a later block never takes a closed one's ID (Rex's documentation does not state it; the format
+        does)."""
+        return pane if self.client.block_open(pane) else None
+
     # panes ------------------------------------------------------------------------------------------------
 
     @staticmethod
@@ -676,17 +694,6 @@ class RexProvider:
 
     def prepare_notify(self) -> None:
         mux_shared.remember_terminal()
-
-    # layout -----------------------------------------------------------------------------------------------
-
-    def layout(self, main: str) -> Any:
-        """mux_rex.layout's RexLayout over the control API (`rex api call -s <main>`, the session main is in)."""
-        from mux_rex.layout import Rex, RexLayout
-
-        binary = client.find_rex(self.cli_names, executable=True)
-        if not binary:
-            raise self.error("rex not found on PATH or in Rex.app: install Rex or put rex on PATH", None)
-        return RexLayout(Rex(binary, main))
 
     # machines ---------------------------------------------------------------------------------------------
 

@@ -27,9 +27,9 @@ retired in stage 8a: run `installer/sync.py` (and `installer/sync.py render-cont
 `install --yes --skip-dependency-install` is the configuration-only sync (#171, stage 8.1), the one `forge-task finish`
 runs on every machine after a merge (`.agents/forge.toml` `[post_merge]`). Without `--components` it syncs the
 machine's recorded selection: the pinned selection or the platform defaults, every installed opt-in component (those
-of the dependencies kind too, which keep their skills although their dependencies are skipped) and the remembered
+of the dependencies kind too, which keep their skills although their packages are skipped) and the remembered
 overlay with its selection, as a full sync of their files with backups of what it replaces. It runs no package
-effect: no dependency install, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
+effect: no package list, no pinned CPython (a verified one already in `~/.local/share/loomatic/python` is
 used, else the `~/.local/lib/loomatic/python3` link keeps its target while it runs Python 3.11+, else the
 installer's own interpreter; never `uv python install`), no `npm ci` of the local Pi packages.
 Each skipped effect is one `Configuration only:` line naming the explicit command (run from the checkout) that runs
@@ -39,49 +39,80 @@ prerequisite on every run, explicit or not ([antigen](#antigen)): one `Manual st
 neither marked, recorded nor enabled by it.
 
 The install record (`~/.local/state/loomatic/installed.json`) is the machine's selection record: its installed
-components and opt-ins, dependencies, pinned selection, remembered overlay and [profile](#profiles). A record an earlier Loomatic wrote is
-migrated in place by the first run: those fields are read as before and the commit it held is dropped. Every install
+components and opt-ins, pinned selection, remembered overlay and [profile](#profiles). A record an earlier Loomatic wrote is
+migrated in place by the first run: those fields are read as before, and the commit and the dependencies it held are
+dropped (the dependencies once read: a component adopting them, `adopts_dependencies`, is recorded by name, and the
+retired-tool notices name what to remove). Every install
 syncs its whole selection: the partial sync of `--changed-since` and its commit retired in stage 8b (#171), so the
-flag is no longer accepted. Package updates (a new pin, a new dependency) need an explicit install.
+flag is no longer accepted. Package updates (a new pin, a new package-list entry) need an explicit install.
 
 ### Profiles
 
 An install runs under a profile, `installer/profiles/<name>.toml` (stage 8f, #171), which the install record keeps:
 later installs without `--profile`, the configuration-only sync among them, reapply it, and `--profile NAME` changes it.
 
-- `full` (the default): every component; without `--components` the platform defaults below, with the pinned
-  selection, the installed opt-ins and an overlay's selection; an explicit install runs the package steps.
+- `full` (the default): every component; without `--components` the platform defaults below, with the machine's
+  multiplexer backend ([one backend per machine](#one-multiplexer-backend-per-machine)), the pinned selection, the
+  installed opt-ins and an overlay's selection; an explicit install runs the package steps.
 - `access-only`: a home-only host reached over SSH, without root ([access-only](#access-only-a-no-root-linux-host)).
   `install --yes --profile access-only` syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads
   `~/.profile`, then starts zsh, `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start
-  leaves bash) and nothing else: no package step, dependency install, fetch or `sudo`, no harness, lane, mux tool or
-  service, no write outside the home. `--components` may name only those two; `--dependencies`, `--deps-only`,
-  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written, and
-  so is `deps install` on such a home. Each missing manual step (zsh, antigen, the Herdr TUI, the Rex Linux server) is
-  one `Manual step:` line naming its documented step. `forge-task finish` skips a machine whose install record names
+  leaves bash) and nothing else: no package step, fetch or `sudo`, no harness, lane, mux tool or
+  service, no write outside the home. `--components` may name only those two; `--dependencies`,
+  `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are refused before anything is written. Its
+  multiplexer backend is Rex only (`mux_backend = "rex"` in the profile: the owner's selection, not a built-in
+  default; no Herdr TUI, no herdr-core). Each missing manual step (zsh, antigen, the Rex Linux server) is one `Manual
+  step:` line naming its documented step. The install record lists what the profile syncs (`zsh`, `bash-login`): the
+  components and dependencies of a former full install leave it. `forge-task finish` skips a machine whose install record names
   `access-only`, with that reason (`.agents/forge.toml` `[post_merge.skip]`): no fast-forward, post-merge sync or
   package command reaches it; update it by hand (`git pull`, then the same install).
 
-Select components and dependencies explicitly with `--packages`/`--components`
-and `--dependencies` (comma or space separated, `none` to skip), or with the
-`LOOMATIC_PACKAGES` / `LOOMATIC_DEPENDENCIES` environment variables (the other
+Select components explicitly with `--packages`/`--components` (comma or space
+separated, `none` to skip), or with the `LOOMATIC_PACKAGES` environment variable.
+`--dependencies` (`LOOMATIC_DEPENDENCIES`) takes only [retired dependency
+names](#retired-dependency-names) now: the dependency engine retired (#239), and
+each name selects the components carrying it with a deprecation line (the other
 knobs: `LOOMATIC_INSTALL_LOCK_TIMEOUT`, `LOOMATIC_PROBE_TIMEOUT`,
 `LOOMATIC_REX_AGENT_SETUP`, `LOOMATIC_HERDR_AGENT_SETUP`, and the shell's
 `LOOMATIC_FF_DEFAULT` and `LOOMATIC_ZSH_BASH_COMPAT`). Other
 commands: `preview` (selection and declared destinations), `doctor` (manifest
-and platform state), `list`, `deps install|doctor`. `install --home <dir>`
+and platform state) and `list` (the components); `deps install|doctor` and
+`install --deps-only` retired with the dependency engine (#239). `install --home <dir>`
 selects a different target home.
 
 `install --mux-backend rex|herdr` writes this machine's multiplexer choice,
 `backend` in `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml` (the one `mux
 backend set` writes: inside a Rex or Herdr session the session decides, so it
-applies outside one; [backend choice](mux.md#backend-choice)). It is optional
-and explicit: without it nothing is written, `--yes`, CI and configuration-only
-runs never ask, and the interactive selector offers it (`m`) only while the
-mux component is selected and no backend is set. Both multiplexers stay
-installed. On Linux, Herdr is the local terminal UI and Rex a server you drive
+applies outside one; [backend choice](mux.md#backend-choice)), and selects that
+backend's component ([one backend per machine](#one-multiplexer-backend-per-machine)).
+It is explicit: without it nothing is written, `--yes`, CI and configuration-only
+runs never ask, and the interactive selector asks (`m`) only while the
+mux component is selected and nothing tells the machine its backend. On Linux,
+Herdr is the local terminal UI and Rex a server you drive
 from the Rex app or CLI. The write is backed up like an overlay
-file; `--deps-only` and an overlay that installs the same file refuse it.
+file; an overlay that installs the same file refuses it.
+
+### One multiplexer backend per machine
+
+Owner decision of 2026-12-16 (#239; [principle 8](principles.md#8-rex-and-herdr-are-peers)): each machine installs and
+runs one multiplexer backend, the `rex` or the `herdr` component; the other is an opt-in component. The defaults name
+neither: there is no built-in backend. An install without `--components` (and without a pinned selection, which is
+what the machine has) adds the backend the machine is told, the first of:
+
+1. `--mux-backend rex|herdr`;
+2. the remembered overlay's `~/.config/mux/config.toml`;
+3. `backend` in `~/.config/mux/config.toml` (`mux backend set`);
+4. the install profile's `mux_backend` (`access-only`: `rex`), the owner's selection for its machines.
+
+Told nothing, the interactive selector asks (`m` cycles not set, rex, herdr; a choice selects its component and
+writes the choice), and `install --yes` installs no backend: the rest of the install goes on, and one line says how
+to choose (`install --yes --mux-backend rex|herdr`). A backend the home already has (its marker
+`~/.local/state/loomatic/<rex|herdr>.installed` or the install record) stays selected on every install without
+`--components` (a pinned selection excepted: the pin says what the machine has), so a sync uninstalls nothing: the
+development machines keep Herdr installed (and stopped) beside Rex for live smokes. `installer/sync.py verify` probes
+only the backends the home has (the record's components, or its profile's `mux_backend`; with no record, the command
+on `PATH`) and skips the other, never failing for it; a backend's probe skips its `~/.local/lib/mux` checks where the
+record lists no `mux` component (`access-only`'s manual Rex).
 
 Every pin is a package list's (`installer/mise.toml`, `installer/uv-tools.toml`): `mise outdated` and uv report
 them; the `pins` command, which compared the manifest's own pins (Worktrunk's last) with upstream, retired with them
@@ -96,23 +127,22 @@ python3 installer/sync.py doctor --components claude
 
 ```sh
 python3 installer/sync.py preview
-python3 installer/sync.py preview --components pi,claude --dependencies none --home /path/to/home --format json
+python3 installer/sync.py preview --components pi,claude --home /path/to/home --format json
 ```
 
 `preview` uses the checkout's `installer/manifest.toml` and the current platform.
-It accepts the same component and dependency selectors and environment overrides
-as `install`. `--dependencies none` selects no dependencies directly; the
-report still includes component dependencies and prerequisites. `--home`
+It accepts the same component selectors, retired dependency names and environment
+overrides as `install`, and adds the components the selection implies. `--home`
 (default: `$HOME`; required if unset) only supplies the base for displaying
 `~/` paths. Neither that home nor its symlinks are inspected. Preview does not
 read installed settings, auth, secrets or install records, run shell or other
-commands, probe or download dependencies, render config, lock or write files.
+commands, probe or download packages, render config, lock or write files.
 These limits apply to the bootstrap code, not Python startup or user startup
 hooks. Use `preview` without a leading `--` for compatibility with older argument
 parsers (Python 3.11, early 3.12).
 
-Text is the default; `--format json` reports the selection, per-component
-metadata and dependency candidates. Sync components show the declared roots for
+Text is the default; `--format json` reports the selection and per-component
+metadata (with each component's package-list entries). Sync components show the declared roots for
 this platform, including any directory deletion policy; other components show
 only their manifest summaries and managed categories. Dynamic destinations stay
 as templates (`"path": null` in JSON). The report is not an exhaustive action list,
@@ -193,8 +223,8 @@ python3 installer/sync.py install --yes --components zsh,git,mux,nvim --pin-sele
 
 The run installs that list and records it as the machine's pinned selection
 (`pinned_components` in `~/.local/state/loomatic/installed.json`). A pin starts
-the record afresh: its components and dependencies become what this run
-installed (less the dependencies skipped or left pending, as for any install).
+the record afresh: its components become what this run installed (less those
+left pending, as for any install).
 Later runs follow the pin instead of the platform defaults:
 
 - `install --yes` (no `--components`) installs the pinned selection; a former
@@ -204,19 +234,16 @@ Later runs follow the pin instead of the platform defaults:
   synced.
 - `install --yes --skip-dependency-install` (the post-merge sync) syncs the pinned
   selection, the recorded opt-in components and the overlay's selection, never an
-  unselected default, and installs no dependency.
+  unselected default, and runs no package step.
 - `install --yes --components LIST` without `--pin-selection` is a partial
   install: it keeps the pin and the commit. Pinning again replaces the pin.
 - `install --yes --unpin-selection` forgets the pin and installs the platform
   defaults (it can be combined with `--components`).
 
-The platform's default dependencies (`[defaults.dependencies]`) are still
-installed on a pinned machine; `--dependencies` chooses others. A pinned name
-the manifest no longer has (removed, retired or unknown) stops every install
+A pinned name the manifest no longer has (removed, retired or unknown) stops every install
 before anything is written, as in `--components`, except one that pins a valid
-list again or passes `--unpin-selection`. `--pin-selection` needs `--components` and
-refuses `--deps-only`; it and `--unpin-selection` exclude
-each other.
+list again or passes `--unpin-selection`. `--pin-selection` needs `--components`;
+it and `--unpin-selection` exclude each other.
 
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup
 runs, install lock). The files that record what the bootstrap owns are the
@@ -343,7 +370,7 @@ link. A shell that inherits the overlay's `LG_CONFIG_FILE` from a process starte
 Homebrew `git-delta` or a distro `delta` is never uninstalled.
 
 The opt-in `glow` component (Markdown viewer) is gone too: read lane briefs, result
-files and runbooks in Neovim (`nvim -R FILE`; `mux-layout review` opens it) or
+files and runbooks in Neovim (`nvim -R FILE`) or
 `less`. Its last managed `glow.yml` (at `~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux), the
 `glow.installed` marker and the pinned `~/.local/share/glow/3.1.0` with its `~/.local/bin/glow` link are removed by
 hand ([cleanup.md](cleanup.md)). A Homebrew or distro `glow` stays,
@@ -376,8 +403,8 @@ The opt-in `gh-dash` component (GitHub dashboard) is gone; use `gh pr list`,
 its `~/.local/bin/gh-dash` link are removed by hand ([cleanup.md](cleanup.md)). gh-dash's
 own state and cache, and a Homebrew `gh-dash` or `gh` extension, stay.
 
-The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-layout ops`
-follows the mux-job logs with `tail -F`, and `jq` (in the harnesses' toolbelt, the `agent-shell` component) reads
+The opt-in `lnav-jless` component (lnav and jless) is gone: `mux-job log` and `tail -F`
+follow the mux-job logs, and `jq` (in the harnesses' toolbelt, the `agent-shell` component) reads
 JSON. The `lnav-jless.installed` marker and the pinned `~/.local/share/lnav/0.14.1` and `~/.local/share/jless/0.9.0`
 with their `~/.local/bin/lnav` and `~/.local/bin/jless` links are removed by hand ([cleanup.md](cleanup.md)).
 lnav's own configuration and state (`~/.config/lnav`, `~/.lnav`) and a Homebrew
@@ -429,6 +456,13 @@ The guard's hook groups (Claude Code, Codex, Antigravity's `loomatic-lane-author
 `~/.pi/agent/packages/loomatic-core/lane-authority.ts` are removed by hand since stage 8c (#171):
 [cleanup.md](cleanup.md).
 
+### Retired: `mux-layout` and `herdr-layout`
+
+The pane arranger is gone (owner decision, #251): panes are arranged in the Rex and Herdr apps. The next sync drops its Herdr key bindings (`~/.config/herdr/config.toml`) and the Rex "Layout…" action
+(`~/.config/rex/init.lua`); its commands `~/.local/bin/mux-layout` and `~/.local/bin/herdr-layout` and its modules
+(`mux_layout_plan.py`, `mux_layout_presets.py`, `mux_rex/layout.py` and `mux_herdr/layout.py` under
+`~/.local/lib/mux`) stay until removed by hand: [cleanup.md](cleanup.md).
+
 ### Overlay: your machine-local files from a repository of your own
 
 The machine-local files Loomatic reads but never writes (the contract profile,
@@ -458,38 +492,37 @@ format = 1
 
 [selection]                                # every machine: opt-in items to install with the defaults
 components = ["posting", "discord", "kubernetes-azure", "toolkit"]   # toolkit: the people tools
-dependencies = ["full"]                   # dependency names or aliases
 
 [machines.box2.selection]                  # only with --overlay-machine box2; added to [selection]
 components = ["lazydocker", "harlequin"]
 ```
 
-The optional `[selection]` names the opt-in components and dependencies you
+The optional `[selection]` names the opt-in components you
 want on your machines, so a new machine gets them from the overlay rather than
 from a `--components` list typed by hand:
 
 - **Adds, never removes.** An install without `--components`/`--packages` (or
   `LOOMATIC_PACKAGES`) installs the platform defaults plus `[selection]`
   `components` plus, with `--overlay-machine <label>`, that label's
-  `[machines.<label>.selection]` `components`; the same holds for
-  `dependencies` without `--dependencies` (or `LOOMATIC_DEPENDENCIES`). An
+  `[machines.<label>.selection]` `components`. An
   explicit list still wins, as without an overlay: `--components claude`
   installs claude only (`default` there means the platform defaults, without
   the selection). The interactive selector starts with the selection ticked.
-  A selected dependency limited to other platforms (`platforms` in the
-  manifest, such as `herdr-app`) is left out on this one, with a log line.
 - **Checked like the rest.** `[selection]` and every
   `[machines.<label>.selection]` (the other machines' too) may hold only
-  `components` and `dependencies`, lists of names; a name the manifest does not
+  `components` and `dependencies`, lists of names; a component name the manifest does not
   know stops the install before anything is written, listing the valid ones
   (`all`, `default` and `none` are not names here); a name Loomatic removed
   (such as `yazi`) stops it too, saying so and naming its "Retired" section
   above, so drop it from the selection. A component the manifest
   renamed (`renamed_from`) is accepted by its former name and installed under
-  its current one. A dependency name or alias that moved to the package lists
-  (`[retired.dependencies]` in `installer/manifest.toml`, such as `kubectl` or
-  the former `kubernetes-azure` alias) is accepted in `dependencies`, and in
-  `--dependencies`, with one `Deprecated:` line on stderr each: it selects the
+  its current one. `dependencies` may name only a former dependency name or
+  alias that moved to the package lists (`[retired.dependencies]` in
+  `installer/manifest.toml`, such as `kubectl` or the former `kubernetes-azure`
+  alias; the dependency engine retired, #239); any other name stops the install
+  like an unknown component, and so does one in `--dependencies` (`Unknown
+  selection item: NAME`). A retired name is accepted there and in
+  `--dependencies` with one `Deprecated:` line on stderr each: it selects the
   component that carries it now (`kubernetes-azure`), or nothing when it became
   a manual step (`az-log-analytics`), unless `--components` or `--dependencies`
   chooses the run's selection; name the component in `components`
@@ -498,8 +531,8 @@ from a `--components` list typed by hand:
 - **When a selection change lands.** The remembered overlay is reread on every
   install without `--components` and `--dependencies`: the configuration-only
   post-merge sync syncs a newly selected component's files (a dependencies-kind
-  one waits for its dependencies), and the next explicit install
-  (`python3 installer/sync.py install --yes`) installs the selected dependencies.
+  one waits for its packages), and the next explicit install
+  (`python3 installer/sync.py install --yes`) installs the selected components' packages.
   Once installed it is in the install record, and later configuration-only
   syncs keep it current. Removing a name from the selection uninstalls nothing.
 
@@ -554,16 +587,16 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   included, reapplies it (pull your overlay repository yourself first).
   `--overlay none` forgets it, leaving its installed files in place; a
   remembered overlay that moved stops the install until you pass the new path
-  or `none`. `--deps-only` and dry runs apply and record nothing (a
-  `--deps-only` run reads no overlay, so it installs no selected dependency).
+  or `none`. Dry runs apply and record nothing.
 
 Platform runbooks: [macOS](macos-bootstrap-runbook.md),
 [Linux](linux-bootstrap-runbook.md).
 
 ## Components
 
-`installer/manifest.toml` is the source of truth. Default on macOS and Linux (on Linux `rex` syncs no files: it
-installs the pinned `rex` server binary and runs `rex skill setup`):
+`installer/manifest.toml` is the source of truth. Default on macOS and Linux, with the machine's backend, `rex` or
+`herdr`, from its choice ([one backend per machine](#one-multiplexer-backend-per-machine); on Linux `rex` syncs no
+files: it installs the pinned `rex` server binary and runs `rex skill setup`):
 
 | Component | Source | Installs to |
 |---|---|---|
@@ -574,8 +607,8 @@ installs the pinned `rex` server binary and runs `rex skill setup`):
 | `pi` | `dotfiles/pi/`, `tools/helpers/bin/safe-run` | managed files in `~/.pi/agent`, `~/.config/rpiv-ask-user-question/config.json`, Pi helpers in `~/.local/bin` |
 | `claude` | `dotfiles/claude/` | managed files in `~/.claude` |
 | `antigravity` | `dotfiles/antigravity/` | managed files in `~/.gemini` ([Antigravity](antigravity.md)) |
-| `herdr` | `dotfiles/herdr/.config/herdr/`, `tools/mux/bin/herdr-{layout,service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-layout`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
-| `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-layout`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
+| `herdr` | `dotfiles/herdr/.config/herdr/`, `tools/mux/bin/herdr-{service,job}`, `tools/helpers/bin/via-mac-egress`, `tools/mux/herdr-plugins/` | `~/.config/herdr/config.toml`, `~/.local/bin/herdr-service`, `~/.local/bin/herdr-job`, `~/.local/bin/via-mac-egress`, the `autoname` and `laneguard` plugins (`~/.local/share/herdr/plugins/`) |
+| `mux` | `tools/mux/bin/`, `tools/mux/lib/` | `~/.local/bin/lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux`, `~/.local/lib/mux` (with the Herdr library `herdr_shared.py` and `herdr_events.py`; [neutral commands](mux.md)) |
 | `orchestration` | `skills/orchestration/` | shared skill for Pi/Codex (`~/.agents/skills`) and Claude, the Codex lane hooks in `~/.codex/hooks.json` (Antigravity gets its copy from the `antigravity` component) |
 | `engram-memory` | `tools/engram/` (`bin/agent-memory`, `hooks/`, `lib/`), `skills/engram-memory/` | `agent-memory` CLI, hooks and skill for Codex and Claude |
 | `worktrunk` | `dotfiles/worktrunk/`, `tools/helpers/bin/wt-hydrate` | `~/.config/worktrunk/config.toml`, Worktrunk hooks for Claude and Codex, `~/.local/bin/wt-hydrate`; `wt` 0.84.0 from `installer/mise.toml` (every harness component installs it too) |
@@ -613,8 +646,8 @@ A component that now carries what used to be a plain dependency names it in
 `adopts_dependencies` (`browser-debug` adopts `playwright-cli`, `semgrep` adopts
 `semgrep`): a home whose install record lists every one of them has the
 component, so the configuration-only sync keeps it (and its skill) without a new
-install; the manifest check allows only the opt-in component's own dependencies
-there.
+install; the manifest check allows only former dependency names
+`[retired.dependencies]` maps to the opt-in component there.
 
 Tool instructions come with their tool. An opt-in component may carry a whole
 shared skill (`[optional.<skill>] component = "<name>"` in
@@ -627,22 +660,22 @@ goes to the bootstrap backup, an edited copy stays and is reported. Selecting
 such a component alone (`--components browser-debug`) also syncs the installed
 harnesses in the same run, so the skill arrives at once. A dependencies-kind
 component (`browser-debug`, `semgrep`, `lazydocker`, `toolkit`, `kubernetes-azure`) is only
-its dependencies: with `--skip-dependency-install` one the home does not have yet
+its packages: with `--skip-dependency-install` one the home does not have yet
 is neither marked, recorded nor enabled (one it has stays, with its skill). No contract and no always-installed skill says "if
 installed"; the contracts keep only tool-neutral rules (static analyzers with
 local rules only).
 To have opt-in items on every machine of yours without typing them, list them
 in your overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own).
 
-There are no default dependencies (#171, 8d): the default `git` and `zsh` components bring git and zsh, the default
-`herdr` component the Herdr TUI and, on Linux, the default `rex` component the pinned Rex server and CLI binary, so a Linux machine can be a Rex host, both from the
-[package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
+There are no dependencies (#171, 8d; the dependency engine retired in #239): the default `git` and `zsh` components
+bring git and zsh, the machine's backend component the Herdr TUI (`herdr`) or, on Linux, the pinned Rex server and CLI
+binary (`rex`), so a Linux machine can be a Rex host, all from the [package lists](#package-sources). Loomatic installs what its defaults and the agents need, and nothing for people
 alone; everything else is opt-in, through the overlay's
 [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of-your-own), `--components` or `--dependencies`:
 - the `nvim` component brings, from the package lists, the editor's toolchain, `lazygit`, the default language
   servers, StyLua and `ruff` ([Language servers](#language-servers)); the `lsp-extra` component the opt-in ones;
-- the `toolkit` component is the people tools (`bat btop watch direnv tree pv lazygit`, and `gitleaks` from mise),
-  from the [package lists](#package-sources);
+- the `toolkit` component is the people tools (`bat glances watch direnv tree pv lazygit gitleaks`), from the
+  [package lists](#package-sources);
 - `full` and `base`, the former aliases, are retired names now ([Retired dependency
   names](#retired-dependency-names)): naming `full` selects the `agent-shell`, `browser-debug`, `git`, `herdr`,
   `nvim`, `toolkit` and `zsh` components, which carry its former git, zsh, agent toolbelt, Playwright CLI, Herdr TUI,
@@ -651,8 +684,8 @@ alone; everything else is opt-in, through the overlay's
 - stack-specific tools ([Opt-in tools](#opt-in-tools)).
 
 A home installed before the minimal defaults keeps what it has: the install record lists the former default
-components and dependencies, so `nvim` and `ssh` stay synced; the recorded dependencies are updated by an explicit
-install that selects them (`deps install --dependencies <names>`); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
+components, so `nvim` and `ssh` stay synced (its former dependencies are read once, for the components adopting
+them, and dropped); nothing is uninstalled. A new machine gets them only from its overlay (`[selection]`
 `components = ["nvim", "ssh", "toolkit", "agent-shell", "browser-debug", "git", "herdr", "zsh"]` restores the former
 default set, which the retired `dependencies = ["full"]` still selects with a deprecation line).
 Harness components also pull their own CLIs (Worktrunk, Claude Code, Codex, agy and Pi, with the Node it runs on, from
@@ -685,37 +718,37 @@ manager. Notable install paths:
 - On macOS `timeout` comes from Homebrew `coreutils`, which links it unprefixed
   and g-prefixes only the tools macOS already has; `gnubin` stays off `PATH`, so
   the BSD tools are not shadowed. Linux already ships it in `coreutils`.
-- The `toolkit` component's tools come from the [package lists](#package-sources): `bat`, `btop` (the resource
-  monitor `mux-layout ops` opens), `watch`, `direnv`, `tree`, `pv` and `lazygit` (`nvim`'s too) unpinned, from
-  `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the distribution
-  on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75); `gitleaks`
-  8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git --staged` or `gitleaks dir` before a commit)
-  from `installer/mise.toml`, locked in `installer/mise.lock`, linked from `~/.local/bin/gitleaks`. The bootstrap
-  installs only the CLIs and adds no hook or CI job. A former archive install's `~/.local/bin` link moves to the run's
+- The `toolkit` component's tools come from the [package lists](#package-sources): `bat` 0.27.0, `direnv` 2.38.2,
+  `lazygit` 0.68.0 (`nvim`'s too) and `gitleaks` 8.30.1 (secret scanning: `gitleaks git` over history, `gitleaks git
+  --staged` or `gitleaks dir` before a commit) from `installer/mise.toml`, locked in `installer/mise.lock`, linked from
+  `~/.local/bin`; `glances` 5.0.0, a standalone system monitor nothing in Loomatic runs, from `installer/uv-tools.toml`
+  (#249: it replaces `btop`, which no list names any more; an installed `btop` stays); `watch`, `tree` and `pv`
+  unpinned, from `installer/Brewfile.optional` on macOS (`brew bundle --no-upgrade` keeps an installed version) and the
+  distribution on Linux (`watch` is `procps-ng`; checked, a missing one named with its `sudo pacman -S` and exit 75).
+  The bootstrap installs only the CLIs and adds no hook or CI job. A former archive install's `~/.local/bin` link moves to the run's
   backup; its `~/.local/share/<tool>/<version>` directory is left for manual removal.
 - The `agent-shell` component's toolbelt comes from the [package lists](#package-sources) (rows 29, 30, 32-34, 39,
-  65-70, 73 and 74): on macOS every tool from `installer/Brewfile` (`brew bundle --no-upgrade`, so Homebrew keeps
-  upgrading them; `timeout` is `coreutils`); on Linux `shellcheck shfmt actionlint ripgrep fd fzf jq github-cli
-  coreutils` from the distribution (checked, a missing one named with its `sudo pacman -S` and exit 75), and uv
-  0.13.9, yq 4.54.3, ast-grep 0.51.3 and glab 1.131.0 from `installer/mise.toml` (the Arch packages lag those floors,
-  and Arch's `yq` is another implementation, F12), linked from `~/.local/bin`; ast-grep without its `sg` alias, which
-  collides with the Linux `sg` command (F10; Homebrew links `sg` on macOS, where nothing collides). The versions
-  `check_agent_shell_tools.py` probes are floors. The checksum-verified archive installs and the `gh` release
-  fallback retired: on Linux mise replaces a former archive link of uv, yq, ast-grep or glab (moved to the run's
-  backup); any other former link (`~/.local/bin/<tool>` into `~/.local/share/<tool>/<version>`, from a run without
-  Homebrew or the gh fallback) stays and shadows the package-list copy until you remove it: `ls -l ~/.local/bin`,
-  then `rm ~/.local/bin/<tool>` and `rm -r ~/.local/share/<tool>` for each.
+  65-70, 73 and 74), the same pins on macOS and Linux (#249): uv 0.13.9, yq 4.54.3, ast-grep 0.51.3, glab 1.131.0,
+  shellcheck 0.11.0, shfmt 3.14.1, actionlint 1.7.12, ripgrep 16.0.0, fd 10.5.2, fzf 0.76.0, jq 1.8.2 and gh 2.107.0
+  from `installer/mise.toml`, linked from `~/.local/bin`; `timeout` is `coreutils`, from `installer/Brewfile` on macOS
+  and the distribution on Linux (checked, a missing one named with its `sudo pacman -S` and exit 75). ast-grep links
+  without its `sg` alias, which collides with the Linux `sg` command (F10). `check_agent_shell_tools.py` probes the
+  pins as floors, so a newer copy of your own first on `PATH` passes too. A Homebrew or distribution copy installed
+  before #249 stays: see [Copies from Homebrew or the distribution](#copies-from-homebrew-or-the-distribution). The
+  checksum-verified archive installs and the `gh` release fallback retired: mise replaces a former archive link of a
+  toolbelt tool (moved to the run's backup).
 - `ruff` comes with the `nvim` component from `installer/uv-tools.toml` (row 71): `uv tool install ruff==0.17.7` on
   Python 3.13 with `--exclude-newer`, in `~/.local/share/uv/tools/ruff` and linked from `~/.local/bin/ruff`. The
   bootstrap installs the CLI only and configures no project for it.
 - `yamllint` 1.38.0 (the YAML linter the implementation skill's focused checks run) comes with the `agent-shell`
   component from `installer/uv-tools.toml` (row 73): an exact uv tool (`--exclude-newer 2026-01-14T00:00:00Z`), linked
-  from `~/.local/bin/yamllint`; uv itself is the Brewfile's on macOS and mise's on Linux, and runs before it in the same
-  install. The opt-in `semgrep` component's Semgrep 1.186.0 likewise (row 83, `--exclude-newer 2026-11-19T00:00:00Z`).
-- The `nvim` component's Neovim and tree-sitter CLI are unpinned (rows 23 and 24: `Brewfile.optional`, the distro);
-  the Neovim config's health check and `setup_nvim.py` require Neovim `0.12+` and tree-sitter CLI `0.26.1+`. The
-  checksum-verified Linux archive fallbacks retired (F9): where the distribution ships older ones, see [apt and dnf
-  hosts](#apt-and-dnf-hosts).
+  from `~/.local/bin/yamllint`; uv itself is mise's (#249), and runs before it in the same install. The opt-in `semgrep` component's Semgrep 1.186.0 likewise (row 83, `--exclude-newer 2026-11-19T00:00:00Z`).
+- The `nvim` component's Neovim and tree-sitter CLI are mise pins (rows 23 and 24, #249): `aqua:neovim/neovim` 0.12.7
+  and `aqua:tree-sitter/tree-sitter` 0.26.13, on the minor lines the Neovim config's health check and `setup_nvim.py`
+  require (`0.12+`, `0.26.1+`) and its parser pins were checked with; a minor bump is a change of its own
+  ([nvim-treesitter notes](nvim-treesitter-bootstrap-notes.md)). The tree-sitter release is a single binary, so
+  `~/.local/bin` also gets its platform-named file (`tree-sitter-linux-x64`, `tree-sitter-macos-arm64`, ...) beside
+  the `tree-sitter` link.
 - On Linux, as on macOS, Claude Code, Codex, agy, Worktrunk and `herdr` always
   install their pinned, checksum-verified artifacts under `~/.local` (Pi its
   locked npm package, on mise's Node).
@@ -734,8 +767,8 @@ on the `node` on `PATH`: mise's Node 24.24.0, which `nvim` and `lsp-extra` insta
 |---|---|---|
 | `basedpyright` (types, hover) | mise `npm:basedpyright` 1.39.9 | `nvim` |
 | `ruff` (lint, format, imports) | uv `ruff==0.17.7` (`installer/uv-tools.toml`) | `nvim` |
-| `lua_ls` | `Brewfile.optional` / distro `lua-language-server` | `nvim` |
-| `marksman` | `Brewfile.optional` / distro `marksman` | `nvim` |
+| `lua_ls` | mise `aqua:LuaLS/lua-language-server` 3.19.4 | `nvim` |
+| `marksman` | mise `aqua:artempyanykh/marksman` 2026-02-08 (its releases are named by date) | `nvim` |
 | `ts_ls` | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | `nvim` |
 | `html`, `cssls`, `eslint`, `jsonls` | mise `npm:vscode-langservers-extracted` 4.10.0 (one package for the four) | `nvim` |
 | `bashls` (ShellCheck diagnostics) | mise `npm:bash-language-server` 5.8.1 | `nvim` |
@@ -783,7 +816,7 @@ the distribution (`installer/linux-packages.txt`, checked, never installed with 
 
 | Component | Tool | macOS | Linux |
 |---|---|---|---|
-| `pandoc` | document converter; no LaTeX engine | Homebrew `pandoc` | distro `pandoc-cli` |
+| `pandoc` | document converter; no LaTeX engine | mise `github:jgm/pandoc` 3.14 | same |
 | `act` | GitHub Actions run locally in Docker (needs a running Docker) | mise `aqua:nektos/act` 0.2.99 | same |
 | `psql` | PostgreSQL client for databases outside Docker | Homebrew `libpq` (keg-only, put on `PATH` by `env.zsh`) | distro `postgresql-libs` |
 | `redis-cli` | Redis/Valkey client for servers outside Docker | Homebrew `redis` (not started) | distro `valkey` (`valkey-cli`, and its `redis-cli` link) |
@@ -791,7 +824,7 @@ the distribution (`installer/linux-packages.txt`, checked, never installed with 
 | `ty` | Astral's Python type checker | uv tool `ty==1.4.0` (`exclude-newer 2026-12-11T00:00:00Z`) | same |
 | `bash` | bash 4+ on macOS (`/bin/bash` is 3.2) | Homebrew `bash` | nothing (the distribution's bash) |
 | `tfswitch` | Terraform version switcher | mise `github:warrensbox/terraform-switcher` 1.21.0 | same |
-| `1password-cli` | 1Password CLI `op` | Homebrew cask `1password-cli` | manual: 1Password's documented Linux install ([Bootstrap order](#full-profile-arch-family-linux)) |
+| `1password-cli` | 1Password CLI `op` | mise `http:1password-cli` 2.43.0 ([1password-cli](#1password-cli)) | same |
 | `dive` | Docker image layer explorer, beside `lazydocker` | mise `aqua:wagoodman/dive` 0.13.1 | same |
 
 Loomatic never runs `op`: nothing probes it, signs in or reads a secret with it. The stack-specific language servers
@@ -823,9 +856,8 @@ naming the new spelling, for example:
 [bootstrap] Deprecated: overlay: [selection] dependencies: 'dive' is no longer a dependency: the package lists install it with the component dive (docs/bootstrap.md, "Package sources"), selected instead; name dive in [selection] components and drop 'dive'
 ```
 
-A name that is still an alias keeps its key only with carriers, and keeps its other members; its line says that part
-moved and to keep the alias (`... is still a dependency alias, but part of it is no longer a dependency ...`). No
-alias is left: `full` and `base` named only git and zsh at the end, which moved to the git and zsh components (#171,
+No alias is left (the dependency engine, its aliases and default dependencies retired in #239): `full` and `base`
+named only git and zsh at the end, which moved to the git and zsh components (#171,
 8d), so both are retired names and select the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components,
 `full` also `browser-debug`:
 
@@ -840,12 +872,13 @@ component (which a home that recorded it keeps) and `curl` the `nvim` component.
 `--components zsh,git --dependencies nvm`) gets the whole Pi harness, as its deprecation line says; drop `nvm` there,
 or name `nvim`, `lsp-extra` or `browser-debug` for Node without Pi. `full` and `base` bring Node through `nvim`.
 
-Move the names from `dependencies` to `components` in your overlay when convenient; a name that is neither a
-dependency, an alias nor a retired name still fails closed. `preview` shows the components a retired name selects.
-`deps install`, `install --deps-only`, `doctor` and `deps doctor` select no component: for a retired name they install
-or check nothing (only an alias's remaining members), and the line names the install command instead, for example
-`...; deps install installs no component, so nothing is selected for it; install it with installer/sync.py install
---yes --components kubernetes-azure`. The command line wins over an overlay as everywhere else: with `--components` or
+Move the names from `dependencies` to `components` in your overlay when convenient; any other name (the former
+selectors `all` and `default` included) still fails closed before anything is written: in an overlay with the valid
+retired names listed, in `--dependencies` with `bootstrap error: Unknown selection item: NAME` (a name Loomatic removed,
+such as `tmux`, names its "Retired" section instead), the error an unknown dependency always raised. `preview` shows
+the components a retired name selects. `doctor` selects no component: for a retired name it checks nothing, and the
+line names the install command instead, for example `...; doctor checks no component for a --dependencies name, so
+nothing is selected for it; install it with installer/sync.py install --yes --components kubernetes-azure`. The command line wins over an overlay as everywhere else: with `--components` or
 `--dependencies` (or their environment knobs) given, the components an overlay's retired names select are not added,
 and their lines say so (`...; --dependencies (or LOOMATIC_DEPENDENCIES) chooses this run's dependencies, so this run
 adds none of them for it; ...`). A name given twice is one name (one line), and `none` among `--dependencies` selects
@@ -854,7 +887,7 @@ component adopts (`adopts_dependencies`) counts as having that component, so its
 
 | Former name | Now selects |
 |---|---|
-| `toolkit`, `bat`, `btop`, `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
+| `toolkit`, `bat`, `btop` (glances in its place, #249), `watch`, `direnv`, `tree`, `pv`, `gitleaks`, `lazygit` | the `toolkit` component |
 | `full`, `base` (the former aliases) | the `agent-shell`, `git`, `herdr`, `nvim`, `toolkit` and `zsh` components (`full` also `browser-debug`) |
 | `agent-shell`, `agent-search`, `agent-checks` (the former aliases), `uv`, `yq`, `shellcheck`, `shfmt`, `actionlint`, `ast-grep`, `glab`, `ripgrep`, `fd`, `fzf`, `jq`, `gh`, `timeout`, `yamllint` | the `agent-shell` component (which every harness also implies) |
 | `semgrep` | the `semgrep` component |
@@ -893,8 +926,9 @@ Each group's pull request adds its own former names to the table (one line per k
 
 kubelogin is Azure/kubelogin (the AKS credential plugin; its `--login azurecli` uses az), never int128's OIDC plugin
 of the same name, which is what a bare `kubelogin` names in mise's registry, Homebrew core and the AUR (F11, pinned by
-`installer/tests/test_package_lists.py`). `~/.local/bin` must come first on `PATH`: a Homebrew or distro copy of a
-tool stays installed and shadowed, and a different `~/.local/bin/<command>` moves to the run's backup (a former
+`installer/tests/test_package_lists.py`). `~/.local/bin` must come before the system and Homebrew directories on
+`PATH`: a Homebrew or distro copy of a tool stays installed and shadowed, and a different `~/.local/bin/<command>`
+moves to the run's backup (a former
 archive install's link included; its `~/.local/share/<tool>/<version>` directory stays, unused: remove it by hand). k9s,
 stern and argocd write no config here: k9s skins and `~/.config/argocd` contexts stay user-owned, and `argocd login`
 is yours to run. Nothing logs in or touches a kubeconfig: `az login`, `~/.azure` and `~/.kube` stay user-owned.
@@ -904,7 +938,7 @@ former dependencies (`kubectl`, `helm`, `kubelogin`, `k9s`, `stern`, `argocd`, `
 former `kubernetes-azure` alias selects this component instead, with a deprecation line.
 
 ```sh
-python3 installer/sync.py install --yes --components kubernetes-azure --dependencies none
+python3 installer/sync.py install --yes --components kubernetes-azure
 ```
 
 ## AI harnesses
@@ -999,7 +1033,10 @@ with the git and zsh components; the rex-app cask, row 41, with `rex`; Worktrunk
 `aqua:max-sixty/worktrunk` with the `worktrunk` component and every harness), the package-manager and `sudo` steps,
 the `brew-cask` and `archive-release` methods, the version and pin probes and the `pins` report. Antigen (row 38), the
 manifest's last dependency, became the manual step F5 names in stage 8f, and the `download-file` method left with it:
-no dependency has an installer any more, and the manifest refuses one. This section
+no dependency has an installer any more, and the manifest refuses one. #249 then moved the command-line tools
+Homebrew or the distribution still supplied to mise wherever a checksummed release exists (the agent toolbelt, the
+editor's tools, the toolkit's bat, direnv and lazygit, pandoc, the 1Password CLI, and uv on macOS), so macOS and Linux
+get the same pins without `sudo`, and replaced btop with glances. This section
 is the inventory those pull requests cite: one row per managed dependency of the manifest (83), its source per platform and
 profile, the rules behind each choice, and the manual prerequisites in bootstrap order. The pins, the default and
 opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -1016,14 +1053,19 @@ Each row has exactly one source per platform:
    (opt-in) on macOS, and from a **distro package** listed in **`installer/linux-packages.txt`** on Linux. The
    installer never runs `sudo`: it checks the list, prints the exact install command for what is missing and exits
    75.
-3. **Linux exceptions:** where the Arch package is below the manifest's minimum, the item comes from mise on Linux
-   (uv, yq, ast-grep, glab; F12). Where aqua publishes no checksum but the distro package meets the minimum, the
-   distro package wins (shellcheck).
+3. **Command-line tools from mise wherever a checksummed release exists** (#249): an aqua, github or `http:` key
+   whose lock entry has a sha256 for every platform, even when the item has no minimum (ripgrep, jq, pandoc). What
+   stays a system package: mise itself; git, zsh, bash, curl, coreutils, tar, make, unzip, tree, procps-ng (watch),
+   pv and the C compiler (`base-devel`), the system's own tools other packages and the installer's prerequisites
+   build on; the database clients `libpq`/`postgresql-libs` and `redis`/`valkey` (the owner keeps them as they are);
+   and the casks (Rex.app, the Herdr app). The installer itself needs only Python, git (the checkout) and, for its
+   package steps, Homebrew or pacman and then mise, all before `mise install`; none of the moved tools runs earlier.
 4. **A tool's own install command** (`az extension add`, `rustup component add`), a self-updating vendor build or
    an item with no verified source is a **documented manual prerequisite** (F3, F5, F8): the installer runs no
    tool's installer and downloads nothing itself.
 5. **access-only** (a no-root Linux host without mise, the 8f profile) covers only zsh, antigen, the zsh
-   configuration, the Rex Linux server and the Herdr TUI; each binary there is a manual step, applied where absent.
+   configuration and the Rex Linux server (its one backend, #239); each binary there is a manual step, applied where
+   absent.
 
 Legend: `BF` = `installer/Brewfile`, `BFO` = `installer/Brewfile.optional`, `mise` = an `installer/mise.toml` key at
 the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `installer/linux-packages.txt` (manual
@@ -1034,8 +1076,8 @@ the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `instal
 
 A component names the package-list entries it needs in `installer/manifest.toml`, per list: `packages = { brew =
 [...], distro = [...], mise = [...], uv = [...] }` (lazydocker: `mise = ["aqua:jesseduffield/lazydocker"]`, with `brew
-= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, after the manifest's
-dependencies and before any configuration is written, runs for the selected components only, in this order:
+= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, before any configuration is written, runs for the selected components only,
+in this order:
 
 1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
    and `Brewfile.optional` (Homebrew missing stops the run, naming <https://brew.sh>). A cask line adopts an app
@@ -1063,6 +1105,10 @@ dependencies and before any configuration is written, runs for the selected comp
    `installer/uv-tools.toml`, into `~/.local/share/uv/tools`, linked from `~/.local/bin`; without `--force`, so a
    `~/.local/bin` executable uv does not manage stops the run instead of being replaced.
 
+After linking a tool that #249 moved off Homebrew or the distribution, the install names each copy of its
+executables still on `PATH` outside the home ([Copies from Homebrew or the
+distribution](#copies-from-homebrew-or-the-distribution)); it removes none.
+
 The configuration-only sync (`--skip-dependency-install`, the post-merge) runs none of them and says so in one
 `Configuration only: package lists skipped` line; a dry run logs the commands and checks nothing. The preflight
 refuses a selection whose lists disagree with the manifest or `mise.lock` (an entry missing, an entry no component
@@ -1088,10 +1134,13 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   whole dependency graph with an sha512 per tarball, and `--locked` replays it without resolving again. Each `npm:`
   key has a `minimum_release_age` equal to the manifest's former `npm install --before` date: it gates the whole
   transitive graph at lock time, exact pins included. This replaces `npm --before`.
-- **`http:` keys** (F4: antigravity-cli and the Linux Rex server) carry a `url` and a `checksum = "sha256:…"` per
-  platform, kept by hand at each pin bump (the manifest's sha256 today).
+- **`http:` keys** (F4: antigravity-cli, the Linux Rex server and, since #249, the 1Password CLI) carry a `url` and a
+  `checksum = "sha256:…"` per platform, kept by hand at each pin bump (the manifest's sha256 today).
+- **Exact versions:** dotted numbers, or the full date of a project that names its releases by date (marksman's
+  `2026-02-08`); never a prefix, a range or `latest`.
 - **taplo 0.10.0** (F10) has four per-platform `checksum` values in `mise.toml`: its release assets publish no
-  digest. **ast-grep** on Linux has `filter_bins = ["ast-grep"]`, so its `sg` alias never shadows `/usr/bin/sg`.
+  digest. **ast-grep** has `filter_bins = ["ast-grep"]` (every platform), so its `sg` alias never shadows Linux's
+  `/usr/bin/sg`.
 - **Explicit backends, never a registry short name** that resolves to another upstream or to an unaudited first
   backend: `aqua:Azure/kubelogin`, never bare `kubelogin` (int128's OIDC plugin, as Homebrew core's `kubelogin` is;
   F11, pinned by a test); `aqua:max-sixty/worktrunk` (the registry's first backend is `packslip:`).
@@ -1101,6 +1150,36 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
 - **glab**'s aqua spec lists no versions: its exact pin is bumped by hand (`mise lock --bump` and `mise outdated`
   skip it). **gopls** builds with the host's Go and the Go checksum database; Go itself is the user's.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.
+
+### Copies from Homebrew or the distribution
+
+The tools #249 moved to mise may still be installed from Homebrew or the distribution on a machine set up before it.
+The installer never removes them: after linking a moved tool into `~/.local/bin`, an explicit install logs each copy
+of its executables on `PATH` outside the home, with the command that removes its package when it can tell (Homebrew's
+formula from its `Cellar` path, the `1password-cli` cask from its `Caskroom`, pacman's owner from `pacman -Qqo`, a
+read-only query); it runs none of them. The zsh configuration puts `~/.local/bin` just ahead of the first system or
+Homebrew directory in every login and interactive shell, whether the inherited `PATH` lacks it or has it behind them
+(a nested login shell after `brew shellenv`), so mise's copy wins while the entries the caller put in front (a lane's
+guard shims, a virtualenv) stay there. A login shell also undoes macOS's `path_helper` (`/etc/zprofile`), which moves
+the system directories ahead of an inherited `PATH`: `.zshenv` remembers the inherited order and `env.zsh` puts the
+entries that preceded the first system directory back in front (none on a plain login, whose `PATH` starts with one).
+`ssh host cmd` is the exception: it appends `~/.local/bin` after the system directories (see `.zshenv`).
+
+Once an explicit install has linked them (`ls -l ~/.local/bin`), the former copies can go, each only if nothing else
+of yours needs it (both package managers refuse to remove a package another one requires):
+
+```sh
+# macOS (Homebrew)
+brew uninstall actionlint ast-grep bat btop direnv fd fzf gh glab jq lazygit lua-language-server marksman neovim \
+  pandoc ripgrep shellcheck shfmt tree-sitter-cli uv yq
+brew uninstall --cask 1password-cli
+# Arch-family Linux (pacman); uv, yq, ast-grep and glab were mise's there already
+sudo pacman -Rs actionlint bat btop direnv fd fzf github-cli jq lazygit lua-language-server marksman neovim \
+  pandoc-cli ripgrep shellcheck shfmt tree-sitter-cli
+```
+
+Leave out any name your package manager says is not installed. Nothing in Loomatic runs btop any more; glances, the
+`toolkit` component's uv tool, is a standalone monitor in its place.
 
 ### Inventory
 
@@ -1130,34 +1209,34 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 20 | git | default | BF `git` | distro `git` | manual | Needed for the checkout itself |
 | 21 | zsh | default | BF `zsh` | distro `zsh` | manual (F2) | mise has no zsh; see [access-only](#access-only-a-no-root-linux-host) |
 | 22 | curl | opt-in (nvim) | BFO `curl` | distro `curl` | — | macOS also ships `/usr/bin/curl` |
-| 23 | neovim | opt-in (nvim) | BFO `neovim` | distro `neovim` (≥ 0.12.0) | — | F9: the upstream-tarball fallback retires |
-| 24 | tree-sitter | opt-in (nvim) | BFO `tree-sitter-cli` | distro `tree-sitter-cli` (≥ 0.26.1) | — | Brew `tree-sitter` is the library, not the CLI; F9: the archive fallback retires |
+| 23 | neovim | opt-in (nvim) | mise `aqua:neovim/neovim` 0.12.7 | same | — | Lock sha256; the 0.12 line the config needs (#249) |
+| 24 | tree-sitter | opt-in (nvim) | mise `aqua:tree-sitter/tree-sitter` 0.26.13 | same | — | aqua checksum; the 0.26 line the parser pins were checked with (#249) |
 | 25 | c-compiler | opt-in (nvim) | manual (F8) | distro `base-devel` | — | Xcode Command Line Tools |
 | 26 | make | opt-in (nvim) | BFO `make` | distro `make` | — | |
 | 27 | unzip | opt-in (nvim) | BFO `unzip` | distro `unzip` | — | |
 | 28 | tar | opt-in (nvim) | BFO `gnu-tar` | distro `tar` | — | |
-| 29 | ripgrep | default (agent-shell) | BF `ripgrep` | distro `ripgrep` | — | |
-| 30 | fd | default (agent-shell) | BF `fd` | distro `fd` | — | apt names it `fd-find` |
-| 31 | bat | opt-in (toolkit) | BFO `bat` | distro `bat` | — | |
-| 32 | fzf | default (agent-shell) | BF `fzf` | distro `fzf` | — | |
-| 33 | jq | default (agent-shell) | BF `jq` | distro `jq` | — | |
+| 29 | ripgrep | default (agent-shell) | mise `aqua:BurntSushi/ripgrep` 16.0.0 | same | — | Lock sha256 (#249) |
+| 30 | fd | default (agent-shell) | mise `aqua:sharkdp/fd` 10.5.2 | same | — | aqua checksum (#249) |
+| 31 | bat | opt-in (toolkit) | mise `aqua:sharkdp/bat` 0.27.0 | same | — | Lock sha256 (#249) |
+| 32 | fzf | default (agent-shell) | mise `aqua:junegunn/fzf` 0.76.0 | same | — | Lock sha256 (#249) |
+| 33 | jq | default (agent-shell) | mise `aqua:jqlang/jq` 1.8.2 | same | — | aqua checksum (#249) |
 | 34 | timeout | default (agent-shell) | BF `coreutils` | distro `coreutils` | — | |
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
-| 36 | direnv | opt-in (toolkit) | BFO `direnv` | distro `direnv` | — | |
+| 36 | direnv | opt-in (toolkit) | mise `aqua:direnv/direnv` 2.38.2 | same | — | Lock sha256 (#249) |
 | 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
 | 38 | antigen | default (zsh) | manual (F5) | manual (F5) | manual (F5) | Pinned commit and sha256 |
-| 39 | gh | default (agent-shell) | BF `gh` | distro `github-cli` | — | F9: the `gh-release` fallback retired |
-| 40 | herdr | default | mise `github:herdrdev/herdr` 0.9.5 | same | manual | GitHub attestations at lock |
-| 41 | rex-app | default (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
-| 42 | rex | default (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
-| 43 | lazygit | opt-in (toolkit, nvim) | BFO `lazygit` | distro `lazygit` | — | F9: the archive fallback retires |
-| 44 | btop | opt-in (toolkit) | BFO `btop` | distro `btop` | — | |
+| 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.107.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
+| 40 | herdr | backend (herdr) | mise `github:herdrdev/herdr` 0.9.5 | same | — | GitHub attestations at lock; access-only is Rex only (#239) |
+| 41 | rex-app | backend (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
+| 42 | rex | backend (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
+| 43 | lazygit | opt-in (toolkit, nvim) | mise `aqua:jesseduffield/lazygit` 0.68.0 | same | — | Lock sha256 (#249) |
+| 44 | btop → glances | opt-in (toolkit) | uv `glances==5.0.0` | same | — | PyPI, cutoff 2026-12-06; btop retired (#249), a standalone monitor nothing runs |
 | 45 | tree | opt-in (toolkit) | BFO `tree` | distro `tree` | — | |
 | 46 | pv | opt-in (toolkit) | BFO `pv` | distro `pv` | — | |
-| 47 | lsp-markdown | opt-in (nvim) | BFO `marksman` | distro `marksman` | — | F9: the `download-binary` fallback retires |
+| 47 | lsp-markdown | opt-in (nvim) | mise `aqua:artempyanykh/marksman` 2026-02-08 | same | — | Lock sha256 (#249); releases named by date |
 | 48 | lsp-web | opt-in (nvim) | mise `npm:vscode-langservers-extracted` 4.10.0 | same | — | F6 sidecar; cutoff 2024-05-09 |
 | 49 | lsp-js-ts | opt-in (nvim) | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | same | — | F6 sidecars; cutoff 2026-07-09 |
-| 50 | lsp-lua | opt-in (nvim) | BFO `lua-language-server` | distro `lua-language-server` | — | F9: the archive fallback retires |
+| 50 | lsp-lua | opt-in (nvim) | mise `aqua:LuaLS/lua-language-server` 3.19.4 | same | — | Lock sha256 (#249) |
 | 51 | lsp-rust | opt-in (lsp-extra) | manual (F8) | manual (F8) | — | Follows the user's rustup toolchain |
 | 52 | lsp-python | opt-in (nvim) | mise `npm:basedpyright` 1.39.9 | same | — | F6 sidecar; cutoff 2026-06-28 |
 | 53 | lsp-bash | opt-in (nvim) | mise `npm:bash-language-server` 5.8.1 | same | — | F6 sidecar; cutoff 2026-09-20 |
@@ -1172,66 +1251,69 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 62 | tfswitch | opt-in (tfswitch) | mise `github:warrensbox/terraform-switcher` 1.21.0 | same | — | Lock sha256 |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
 | 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.84.0 | same | — | aqua checksum; cosign or attestations at lock |
-| 65 | uv | default (agent-shell) | BF `uv` | mise `aqua:astral-sh/uv` 0.13.9 (F12) | — | GitHub attestations at lock; a distro uv may lag the minimum |
-| 66 | yq | default (agent-shell) | BF `yq` | mise `aqua:mikefarah/yq` 4.54.3 | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
-| 67 | shellcheck | default (agent-shell) | BF `shellcheck` | distro `shellcheck` | — | aqua publishes no checksum for it |
-| 68 | shfmt | default (agent-shell) | BF `shfmt` | distro `shfmt` | — | |
-| 69 | actionlint | default (agent-shell) | BF `actionlint` | distro `actionlint` | — | |
-| 70 | ast-grep | default (agent-shell) | BF `ast-grep` | mise `github:ast-grep/ast-grep` 0.51.3, `filter_bins = ["ast-grep"]` | — | F10; Lock sha256 |
+| 65 | uv | default (agent-shell) | mise `aqua:astral-sh/uv` 0.13.9 | same | — | GitHub attestations at lock; F12, macOS too since #249 |
+| 66 | yq | default (agent-shell) | mise `aqua:mikefarah/yq` 4.54.3 | same | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
+| 67 | shellcheck | default (agent-shell) | mise `aqua:koalaman/shellcheck` 0.11.0 | same | — | Lock sha256 (#249: aqua publishes none, mise's versions host does) |
+| 68 | shfmt | default (agent-shell) | mise `aqua:mvdan/sh` 3.14.1 | same | — | Lock sha256 (#249) |
+| 69 | actionlint | default (agent-shell) | mise `aqua:rhysd/actionlint` 1.7.12 | same | — | aqua checksum (#249) |
+| 70 | ast-grep | default (agent-shell) | mise `github:ast-grep/ast-grep` 0.51.3, `filter_bins = ["ast-grep"]` | same | — | F10; Lock sha256 |
 | 71 | ruff | opt-in (nvim) | uv `ruff==0.17.7` | same | — | PyPI |
 | 72 | gitleaks | opt-in (toolkit) | mise `aqua:gitleaks/gitleaks` 8.30.1 | same | — | Lock sha256 |
 | 73 | yamllint | default (agent-shell) | uv `yamllint==1.38.0` | same | — | PyPI |
-| 74 | glab | default (agent-shell) | BF `glab` | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | — | aqua checksum; bumped by hand |
-| 75 | pandoc | opt-in (pandoc) | BFO `pandoc` | distro `pandoc-cli` | — | |
+| 74 | glab | default (agent-shell) | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | same | — | aqua checksum; bumped by hand |
+| 75 | pandoc | opt-in (pandoc) | mise `github:jgm/pandoc` 3.14 | same | — | GitHub's asset digest at lock (#249) |
 | 76 | act | opt-in (act) | mise `aqua:nektos/act` 0.2.99 | same | — | Lock sha256 |
 | 77 | psql | opt-in (psql) | BFO `libpq` | distro `postgresql-libs` | — | |
 | 78 | redis-cli | opt-in (redis-cli) | BFO `redis` | distro `valkey` | — | |
 | 79 | hadolint | opt-in (hadolint) | mise `aqua:hadolint/hadolint` 2.16.1 | same | — | GitHub attestations at lock |
 | 80 | ty | opt-in (ty) | uv `ty==1.4.0` | same | — | PyPI |
 | 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
-| 82 | 1password-cli | opt-in (1password-cli) | BFO cask `1password-cli` | manual (F8) | — | 1Password publishes signatures, no checksum |
+| 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 39 keys: 34 on every platform (`node`, a mise core tool, the one
-key without a backend prefix), plus five Linux-only keys (`os = ["linux"]`: uv, yq, glab, ast-grep and rex).
+which is not a manifest row. `installer/mise.toml` has 56 keys: 55 on every platform (`node`, a mise core tool, the one
+key without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
 
 Rows by source (counted from the table):
 
 | Source | macOS (full) | Linux (full) | access-only |
 |---|---|---|---|
-| Brewfile (`BF`) | 16 | — | — |
-| `Brewfile.optional` (`BFO`) | 21 | — | — |
-| mise | 33 | 38 | — |
-| `uv-tools.toml` | 7 | 7 | — |
-| distro (`linux-packages.txt`) | — | 30 | — |
-| manual | 4 | 5 | 5 |
+| Brewfile (`BF`) | 4 | — | — |
+| `Brewfile.optional` (`BFO`) | 11 | — | — |
+| mise | 54 | 55 | — |
+| `uv-tools.toml` | 8 | 8 | — |
+| distro (`linux-packages.txt`) | — | 13 | — |
+| manual | 4 | 4 | 4 |
 | n/a | 2 | 3 | 3 |
-| outside the profile (`—`) | — | — | 75 |
+| outside the profile (`—`) | — | — | 76 |
 | **Total** | **83** | **83** | **83** |
 
 ### Decisions
 
 The owner's decisions on the inventory (#171), all as recommended by the cross-vendor review:
 
-- **F1** Every pinned item comes from mise on both platforms; Brewfiles hold only unpinned items, `mise` and the
-  macOS `uv`.
+- **F1** Every pinned item comes from mise on both platforms; Brewfiles hold only unpinned items and `mise` (#249:
+  uv too comes from mise on macOS).
 - **F2** access-only zsh: the host's zsh when it has one, else `romkatv/zsh-bin` at a pinned commit with its sha256,
   installed in `~/.local` ([access-only](#access-only-a-no-root-linux-host)).
 - **F3, F5, F8** Manual prerequisites: herdr-core (F3); antigen, with a sha256 check (F5); az-log-analytics, lsp-rust,
-  1password-cli on Linux and the macOS C compiler (F8).
+  the macOS C compiler (F8; 1password-cli on Linux was one until #249 put it on mise).
 - **F4** mise `http:` with a sha256 per platform for antigravity-cli and the Linux Rex server.
 - **F6** mise's npm backend through aube, with the `mise.lock` sidecars, a per-tool `minimum_release_age` and
   `mise install --locked`, in place of `npm install --before`.
 - **F7** nvm is dropped; mise `node` replaces it.
-- **F9** The apt and dnf fallbacks retire (the archive, `download-binary` and `gh-release` installers); their mise
-  equivalents are [documented](#apt-and-dnf-hosts).
+- **F9** The apt and dnf fallbacks retire (the archive, `download-binary` and `gh-release` installers); their tools
+  are `installer/mise.toml` keys since #249 ([apt and dnf hosts](#apt-and-dnf-hosts)).
 - **F10** `mise install --locked` is mandatory; taplo has explicit checksums; ast-grep has `filter_bins`.
 - **F11** `aqua:Azure/kubelogin`, pinned by a test.
-- **F12** On Linux, uv comes from mise (`aqua:astral-sh/uv`).
-- The Brewfile names `tree-sitter-cli`: Homebrew's `tree-sitter` is the parsing library.
+- **F12** On Linux, uv comes from mise (`aqua:astral-sh/uv`); since #249 on macOS too.
+- **#249** (2026-12-17) The command-line tools Homebrew or the distribution supplied move to mise wherever a
+  checksummed release exists ([Source rules](#source-rules), rule 3); btop is replaced by glances, a uv tool nothing in
+  Loomatic runs; the 1Password CLI comes from 1Password's own archives through an `http:` key; existing system copies
+  stay and the install log names them.
 
 ### Bootstrap order
 
@@ -1247,7 +1329,7 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
    run the installer with `/opt/homebrew/bin/python3`.
 4. antigen (F5): see [antigen](#antigen).
 5. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
-   opt-ins), which brings `mise` and `uv`; `mise install --locked`, with `node` before the `npm:` tools;
+   opt-ins), which brings `mise`; `mise install --locked`, with `node` before the `npm:` tools, which brings `uv`;
    `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
 6. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, row 51, with your own rustup;
    the installer no longer runs it), the [az-log-analytics](#az-log-analytics) step, and Go for gopls (before the
@@ -1263,26 +1345,16 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
    `hc update` to update it.
 3. The first explicit install runs, in order: the distro-package check (a missing package exits 75 with the exact
    command); `mise install --locked`, which brings uv and `node`; `uv tool install`; `uv python install`.
-4. Opt-in manual steps as on macOS, plus 1password-cli from 1Password's documented Linux install (its signed
-   package).
+4. Opt-in manual steps as on macOS.
 
 #### apt and dnf hosts
 
 The archive, `download-binary` and `gh-release` fallbacks that covered missing or old apt and dnf packages retire
-(F9), and no apt or dnf package list is shipped untested. On such a host, add the mise equivalents of the items your
-distribution lacks or ships below the minimum to your own mise configuration, at the version you choose:
-
-| Item | mise backend |
-|---|---|
-| neovim | `aqua:neovim/neovim` |
-| tree-sitter-cli | `aqua:tree-sitter/tree-sitter` |
-| gh | `aqua:cli/cli` |
-| lazygit | `aqua:jesseduffield/lazygit` |
-| marksman | `aqua:artempyanykh/marksman` |
-| lua-language-server | `aqua:LuaLS/lua-language-server` |
-
-These backends are the ones mise's registry names (checked with `mise registry`); they have not been locked or
-installed on an apt or dnf host.
+(F9), and no apt or dnf package list is shipped untested. Since #249 the tools those fallbacks covered (Neovim, the
+tree-sitter CLI, gh, lazygit, marksman, lua-language-server) are `installer/mise.toml` keys, installed by `mise install
+--locked` on any Linux with mise; what such a host still maps by hand to its own package names is the rest of
+`installer/linux-packages.txt` (git, zsh, curl, make, unzip, tar, tree, pv, procps, a C compiler, the database
+clients), which the installer names when pacman is missing.
 
 #### access-only (a no-root Linux host)
 
@@ -1298,12 +1370,11 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
    zsh-bin ships zsh 5.8, which predates the fix for CVE-2021-45444 (prompt expansion under `PROMPT_SUBST`), and it
    cannot load dynamic modules. `~/.bash_profile` starts zsh for interactive shells only when it is present.
 2. A Python 3.11 or later able to run `installer/sync.py` (the host's `python3`).
-3. Where absent, the Herdr TUI (row 40) and the Rex Linux server (row 42), into `~/.local/bin` (x86_64 shown; on
-   aarch64 use `herdr-linux-aarch64` with sha256 `17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c`
-   and `rex-linux-arm64.tar.gz` with sha256 `8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea`):
+3. Where absent, the Rex Linux server (row 42), its one backend (no Herdr TUI, no herdr-core: #239), into
+   `~/.local/bin` (x86_64 shown; on aarch64 use `rex-linux-arm64.tar.gz` with sha256
+   `8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea`):
 
    ```sh
-   mkdir -p ~/.local/bin && curl -fsSL -o ~/.local/bin/herdr.new https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64 && echo "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  $HOME/.local/bin/herdr.new" | sha256sum -c - && chmod 755 ~/.local/bin/herdr.new && mv ~/.local/bin/herdr.new ~/.local/bin/herdr
    d=$(mktemp -d) && curl -fsSL -o "$d/rex.tar.gz" https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz && echo "5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac  $d/rex.tar.gz" | sha256sum -c - && tar -xzf "$d/rex.tar.gz" -C "$d" rex && mkdir -p ~/.local/bin && install -m 755 "$d/rex" ~/.local/bin/rex
    ```
 
@@ -1335,6 +1406,24 @@ The log-analytics 1.0.0b3 wheel, checked, then added from the file (needs azure-
 d=$(mktemp -d) && w="$d/log_analytics-1.0.0b3-py2.py3-none-any.whl" && curl -fsSL -o "$w" https://azcliprod.blob.core.windows.net/cli-extensions/log_analytics-1.0.0b3-py2.py3-none-any.whl && echo "d35a34b5d1a1e9823fd99e770f9f8653b8cb4783a5a961e25b3fd1e62436f7a9  $w" | shasum -a 256 -c - && az extension add --source "$w" --yes
 ```
 
+#### 1password-cli
+
+`op` comes from the `1password-cli` component's `http:1password-cli` key (#249): 1Password's own archives on
+`cache.agilebits.com`, the host its documentation and the Homebrew cask download from, with a url and sha256 per
+platform in `installer/mise.toml` and `installer/mise.lock` (1Password publishes no checksum file; each archive's `op`
+was checked against its `op.sig` with 1Password's code-signing key `3FEF9748469ADBE15DA7CA80AC2D62742012EA22` when the
+pin moved, and a pin bump repeats that check). On macOS the archive's `op` carries AgileBits' Developer ID signature
+as shipped, and 1Password's desktop-app integration (biometric unlock) needs `op` in `/usr/local/bin` only for
+1Password for Mac 8.10.12 or earlier, so the mise copy in `~/.local/bin` works with it. On Linux, 1Password's
+documented install also puts `op` in the `onepassword-cli` group with setgid, which the app integration may need; that
+is a `sudo` step Loomatic never runs:
+
+```sh
+op_real=$(readlink -f ~/.local/bin/op) && sudo groupadd -f onepassword-cli && sudo chgrp onepassword-cli "$op_real" && sudo chmod g+s "$op_real"
+```
+
+Repeat it after each pin bump (a new version is a new file). Loomatic never runs `op`.
+
 ## Git and SSH
 
 - `git`: a versioned base config includes `~/.gitconfig.local` last, which holds
@@ -1356,7 +1445,7 @@ reference before a merge:
 
 ```sh
 uv run pytest tools/forge -n auto            # one unit's tests, with its own configuration (tools/<unit>, installer,
-                                             # tests/dotfiles, pi-packages/pi-gpu/test; a mux shard: tools/mux/tests/lane)
+                                             # tests/dotfiles, pi-packages/pi-gpu/test; mux's lane tests: tools/mux/tests/lane)
 uv run pytest tools/forge/tests/test_forge_task.py     # the focused tests of an area (-k, ::Class::test as usual)
 uv run pytest tests/repo -n auto             # the repository-level tests (bare `uv run pytest`: tests/repo, tests/testkit)
 node --test pi-packages/pi-render/test/test_*.mjs      # a Pi package's hermetic Node tests (a clean environment)
@@ -1385,7 +1474,10 @@ install from a fixture repository (`installer/tests/fixture_tree.py`, #228: the
 unit, the runtime code of the members it `uses` and the small stand-ins of
 `installer/tests/fixtures/tree`), never from the checkout's dotfiles, skills,
 contracts, tools or Pi packages, so a change to those runs pr-gate and not the
-installer's unit. What they assert about the real trees is pr-gate's: the checks
+installer's unit. Every executable it copies keeps an interpreter line and its
+mode (a stub of one is a `/bin/sh` script that exits 1; the rex shim's stand-in
+runs `$REX_BIN_DIR/rex`, else exits 127), checked by
+`installer/tests/test_fixture_tree.py` (#244). What they assert about the real trees is pr-gate's: the checks
 of the real sources (`tests/repo/test_installer_sources.py`,
 `tests/repo/test_python_hygiene.py`, `tests/repo/test_codex_rules_seed.py`) and
 the suites whose assertions name the real baselines, rerun on the checkout
@@ -1407,8 +1499,9 @@ registered through its `pytest11` entry point so pytest loads it once in any run
 of the workspace's environment: it gives every test, and every process a test
 starts, the hermetic environment (`loomatic_testkit.environment.hermetic_env`)
 and a temporary `HOME`: no bytecode written, no global Git config, no Rex agent
-setup or terminal notice, no lane markers, no XDG base directories,
-`LANE_HEAVY_DIR_REQUIRED=1`. The kit also ships, as top-level modules,
+setup or terminal notice, no lane markers, no XDG base directories, no
+caller `LANE_HEAVY_*` variable, and `LANE_HEAVY_DIR` inside the temporary
+home, so no test touches the real heavy slots. The kit also ships, as top-level modules,
 `gate_python`, `lane_markers` and `bytecode_snapshot` (their
 users import them by name), and `loomatic_testkit/check_gate_python.py`.
 `tools/mux/tests/conftest.py` keeps what only the mux suites need: one
@@ -1445,7 +1538,10 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   `npm ci --dry-run`, `pytest tests/repo tests/testkit tests/pi-testkit` and
   `node --test` on `tests/pi-testkit`, on a shallow checkout (no test reads Git history since stage 8c).
 - `unit-<name>.yml` (`ubuntu-latest`), one per unit: the mux shards
-  (`tools/mux/tests/lane`, `tools/mux/tests/tools`), engram, forge, gpu, discord,
+  (`tools/mux/tests/lane` split in two, `mux-lane-a` and `mux-lane-b`, by
+  explicit file lists balanced on measured times, which `test_ci_paths.py` keeps
+  covering every `tools/mux/tests/lane/test_*.py` exactly once: a new lane test
+  file goes into one of them; `mux-tools`: `tools/mux/tests/tools`), engram, forge, gpu, discord,
   helpers, installer, dotfiles (`tests/dotfiles`) through `_python-unit.yml`,
   and the Pi packages pi-loomatic-core, pi-engram-memory, pi-render and pi-gpu
   through `_node-unit.yml` (`npm ci`, the package's manifest, `node --test` on its
@@ -1467,12 +1563,27 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   Every unit checks out a shallow tree: the history-backed cases retired in stage 8c (#171).
 - `nightly.yml` (`macos-latest` and `ubuntu-latest`, nightly and on
   `workflow_dispatch`): every unit and the repository suites through the same
-  reusable workflows, ruff, and `installer/sync.py verify` on a fixture home.
+  reusable workflows, ruff (Ubuntu only), and `installer/sync.py verify` on a
+  fixture home. Ubuntu runs one job per unit, as the pull requests do. macOS,
+  whose hosted runners are scarce (stage 17, #240), runs six jobs: the three mux
+  shards and verify, the small Python units in one job (one pytest invocation
+  per unit with its own configuration; every unit runs, and the job fails if
+  any did) and the Node packages in one job; a grouped job's timeout is the
+  sum of its parts'.
+- `nightly-rerun.yml` (after each scheduled or dispatched nightly run of this
+  repository completes; `actions: write`, `checks: read`): when the run failed
+  only because hosted runners never acquired some jobs (each ended without
+  steps or a runner, with GitHub's "was not acquired by Runner" annotation),
+  `.github/scripts/nightly_rerun.py` reruns its failed jobs once (`gh run
+  rerun <id> --failed`) and logs the request as a notice naming the jobs;
+  never a second time for the same run (it reads the run's current attempt
+  first), and never when a failed job had started (a test failure).
 
 With workers, pytest-xdist distributes with `--dist=worksteal`. The workflows
-have read-only repository permissions, run no secrets and no
-`pull_request_target`, and pin every action by commit SHA. They install only
-what the suites need:
+have read-only repository permissions (`nightly-rerun.yml` alone adds
+`actions: write` to rerun and `checks: read` for the annotations), run no
+secrets and no `pull_request_target`, and pin every action by commit SHA. They
+install only what the suites need:
 
 | Dependency | Why | How |
 |---|---|---|
@@ -1483,7 +1594,7 @@ what the suites need:
 | Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
 | zsh | the shell startup tests and the zsh-driven fakes (dotfiles, mux, installer, forge, gpu) | apt, with the `compaudit` permission fix; macOS: system zsh |
 | bash 4+, coreutils `timeout` | the kits' flows on macOS (nightly) | Homebrew |
-| gh | the tool-versions step reports it; the tests use fakes | preinstalled on both runner images |
+| gh | the tool-versions step reports it; the tests use fakes; `nightly-rerun.yml` reads the run and reruns it | preinstalled on both runner images |
 
 `installer/sync.py verify` runs the installed-runtime probes of
 `installer/checks` (Pi, Claude Code, Worktrunk, Antigravity, Herdr, Rex;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`lane` on Rex: status, read, whoami, checkpoint, lanes across Rex and Herdr, cross-session scoping and moved blocks."""
+"""`lane` on Rex: status (with its own-pane line), read, checkpoint, lanes across Rex and Herdr, cross-session scoping and moved blocks."""
 from __future__ import annotations
 
 import json
@@ -12,13 +12,14 @@ import unittest
 
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
+from loomatic_testkit.constants import constants  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, HERDR_LANE, LaneRexTestCase, SESSION  # noqa: E402
 
 
 class LaneRexStatusTest(LaneRexTestCase):
-    """status, read, whoami, checkpoint, nesting and cross-session scoping on Rex."""
+    """status, read, checkpoint, nesting and cross-session scoping on Rex."""
 
-    # status, read, whoami, checkpoint, nesting ------------------------------------------------------
+    # status, read, checkpoint, nesting ------------------------------------------------------
 
     def test_the_coordinator_pane_is_found_from_either_launcher(self) -> None:
         # A Rex coordinator running lane (or a Herdr one running lane on Rex): its own pane, by the other
@@ -69,15 +70,14 @@ class LaneRexStatusTest(LaneRexTestCase):
         self.assertTrue(any(block in call for call in self.calls()[before:]), "the Rex lane asked on Rex")
         self.assertFalse(any("herdr-x" in call for call in self.calls()[before:]), "the Herdr lane never on Rex")
 
-    def test_status_read_whoami_and_checkpoint(self) -> None:
+    def test_status_read_own_pane_and_checkpoint(self) -> None:
         record = self.start("lane-r")
         block = record["pane_id"]
         rows = json.loads(self.lane("status", "--json").stdout)
         self.assertEqual([(row["lane"], row["state"]) for row in rows], [("lane-r", "idle")])
         self.assertIn("fake agent ready", self.lane("read", "lane-r").stdout)
-        mine = json.loads(self.lane("whoami").stdout)
-        self.assertEqual(mine, {"pane_id": CALLER, "tab_id": "window:00", "workspace_id": SESSION,
-                                "label": "coordinator"})
+        mine = self.lane("status").stdout.splitlines()[0]  # the caller's own pane (`whoami` until #234)
+        self.assertEqual(mine, f"own pane: {CALLER}  tab window:00  workspace {SESSION}  label coordinator")
         noted = self.lane("checkpoint", "need a decision", REX_BLOCK=block, LOOMATIC_LANE="lane-r",
                           CLAUDE_CODE_SESSION_ID="lane-session")
         self.assertEqual(noted.returncode, 0, noted.stderr)
@@ -153,7 +153,7 @@ class LaneRexStatusTest(LaneRexTestCase):
     def test_with_no_backend_chosen_record_keyed_commands_follow_their_records(self) -> None:
         # No built-in backend. Outside any session, without MUX_BACKEND or this machine's config (HOME
         # is a temporary one without config.toml), `lane` runs each lane's command on its record's backend, and
-        # stops what needs a backend of its own (start, whoami) with exit 2 and the fix, before doing anything.
+        # stops what needs a backend of its own (start, reroute) with exit 2 and the fix, before doing anything.
         record = self.start("lane-r")  # a Rex lane, started from its Rex coordinator's block
         self.herdr_backend_lane_record("herdr-x", "w1:p2")
         herdr = self.with_herdr(lanes=("herdr-x",))
@@ -179,12 +179,16 @@ class LaneRexStatusTest(LaneRexTestCase):
         done = self.lane("watch", "herdr-x", "--foreground", "--timeout-min", "0.5", **none)
         self.assertIn("Herdr lane herdr-x: no agent in its pane", done.stdout, done.stdout + done.stderr)
         before = len(self.calls())
-        for args in (("start", "lane-new", "--kind", "claude", "--cwd", str(self.cwd)), ("whoami",)):
-            refused = self.lane(*args, **none)
-            self.assertEqual((refused.returncode, refused.stdout), (2, ""), args)
-            self.assertIn(f"lane {args[0]}: no backend chosen", refused.stderr)
-            self.assertIn("run `mux backend set rex|herdr`", refused.stderr)
+        refused = self.lane("start", "lane-new", "--kind", "claude", "--cwd", str(self.cwd), **none)
+        self.assertEqual((refused.returncode, refused.stdout), (2, ""))
+        self.assertIn("lane start: no backend chosen", refused.stderr)
+        self.assertIn("run `mux backend set rex|herdr`", refused.stderr)
         self.assertEqual(self.calls()[before:], [], "a refused command calls no multiplexer")
+        # status names no own pane then, with the fix, and lists the records (#234: `whoami` exited 2 here).
+        listed = self.lane("status", **none)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertTrue(listed.stdout.startswith("own pane: unknown (no backend chosen"), listed.stdout)
+        self.assertIn("run `mux backend set rex|herdr`", listed.stdout.splitlines()[0])
         self.assertFalse((self.lanes / "lane-new.lane").exists())
         # A lane name with no record has no backend either.
         refused = self.lane("read", "lane-none", **none)
@@ -246,9 +250,9 @@ class LaneRexStatusTest(LaneRexTestCase):
         heavy.write_text("import json\nprint(json.dumps({'load': [0.1], 'cores': 8, 'lane_budget': 1, "
                          "'slots': [], 'max': 2}))\n")
         done = self.lane("start", "lane-b", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
-                         LANE_HEAVY_BIN=str(heavy), **herdr)
+                         **constants({"mux_lane.api.HEAVY_BIN": str(heavy)}), **herdr)
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("1 lanes reach the budget of 1", done.stderr)
+        self.assertIn("1 lane(s) reach the cap of 1", done.stderr)
         self.assertIn("herdr-w (idle", done.stderr)
         done = self.lane("start", "lane-w", "--kind", "claude", "--cwd", str(self.cwd), FAKE_AGENT_MODE="idle",
                          **herdr)
@@ -267,9 +271,10 @@ class LaneRexStatusTest(LaneRexTestCase):
         record = self.record("lane-other")
         block = record["pane_id"]
         self.assertEqual(record["workspace_id"], other)
-        # own_pane / whoami keeps REX_BLOCK and REX_SESSION.
-        mine = json.loads(self.lane("whoami", REX_SESSION=SESSION).stdout)
-        self.assertEqual((mine["pane_id"], mine["workspace_id"]), (CALLER, SESSION))
+        # own_pane (status's own pane line) keeps REX_BLOCK and REX_SESSION.
+        mine = self.lane("status", REX_SESSION=SESSION).stdout.splitlines()[0]
+        self.assertTrue(mine.startswith(f"own pane: {CALLER}  "), mine)
+        self.assertIn(f"  workspace {SESSION}  ", mine)
         # look (via status) and read from SESSION on a lane in session:02-other:
         rows = json.loads(self.lane("status", "--json", REX_SESSION=SESSION).stdout)
         self.assertEqual([(row["lane"], row["state"]) for row in rows], [("lane-other", "idle")])

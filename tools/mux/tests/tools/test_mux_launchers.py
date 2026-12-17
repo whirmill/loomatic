@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lane, lane-heavy, mux-layout, mux-service, mux-job and mux: backend selection, env mapping, exec pass-through and the Rex slot."""
+"""lane, lane-heavy, mux-service, mux-job and mux: backend selection, env mapping, exec pass-through and the Rex slot."""
 from __future__ import annotations
 
 import json
@@ -20,9 +20,8 @@ from gate_python import system_path  # noqa: E402
 ROOT = Path(__file__).resolve().parents[4]
 BIN = ROOT / "tools/mux/bin"
 LIB = ROOT / "tools/mux/lib"
-NAMES = ("lane", "lane-heavy", "mux-layout", "mux-service", "mux-job", "mux")
-HERDR = {"mux-layout": "herdr-layout", "mux-service": "herdr-service",
-         "mux-job": "herdr-job"}
+NAMES = ("lane", "lane-heavy", "mux-service", "mux-job", "mux")
+HERDR = {"mux-service": "herdr-service", "mux-job": "herdr-job"}
 
 def mux_tree(tree: Path) -> Path:
     """A copy of the mux launchers and their lib/: tools/mux without the Herdr commands, plugins and tests (#174)."""
@@ -168,10 +167,10 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertEqual((config.is_symlink(), target.read_text()), (True, 'backend = "rex"\n'))
 
     def rex_tree(self) -> Path:
-        """A copy of mux/ whose Rex job, service and layout modules print their arguments (no rex needed)."""
+        """A copy of mux/ whose Rex job and service modules print their arguments (no rex needed)."""
         tree = self.tmp / "tree"
         mux_tree(tree)
-        for module in ("job", "service", "layout"):
+        for module in ("job", "service"):
             (tree / f"lib/mux_rex/{module}.py").write_text(
                 f"def main(argv):\n    print('rex {module}', argv)\n    return 0\n")
         return tree
@@ -193,7 +192,7 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertTrue(done.stdout.startswith("none (no backend chosen"), done.stdout)
         for tool, args in (("mux-job", ("run", "build", "--", "true")), ("mux-service", ("start", "web", "--cwd", ".",
                                                                                          "--", "true")),
-                           ("mux-layout", ("menu",)), ("mux-layout", ()), ("mux-job", ()),
+                           ("mux-job", ()),
                            ("mux-service", ("list", "--machine", "box")), ("mux-job", ("wait",)),
                            ("mux-job", ("frobnicate",))):
             done = self.run_tool(tool, *args, bin_dir=tree / "bin")
@@ -209,17 +208,18 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("usage: lane", done.stdout)
         self.assertIn("delegated Rex or Herdr lanes", done.stdout)
-        for tool in ("mux-job", "mux-service", "mux-layout"):
+        for tool in ("mux-job", "mux-service"):
             done = self.run_tool(tool, "--help", bin_dir=tree / "bin")
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn(f"MUX_BACKEND=rex {tool} --help, MUX_BACKEND=herdr {tool} --help", done.stdout)
         # Any choice runs it: the session, MUX_BACKEND or this machine's config.
+        start = ("start", "web", "--cwd", ".", "--", "true")
         for env in ({"REX_BLOCK": "block:1"}, {"MUX_BACKEND": "rex"}):
-            done = self.run_tool("mux-layout", "menu", bin_dir=tree / "bin", **env)
-            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "rex layout ['menu']\n", ""), env)
+            done = self.run_tool("mux-service", *start, bin_dir=tree / "bin", **env)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, f"rex service {list(start)}\n", ""), env)
         self.assertEqual(self.run_tool("mux", "backend", "set", "herdr").returncode, 0)
-        done = self.run_tool("mux-layout", "menu", bin_dir=tree / "bin")
-        self.assertEqual((done.returncode, done.stdout.splitlines()[0]), (0, "tool=herdr-layout"), done.stderr)
+        done = self.run_tool("mux-service", *start, bin_dir=tree / "bin")
+        self.assertEqual((done.returncode, done.stdout.splitlines()[0]), (0, "tool=herdr-service"), done.stderr)
         # lane-heavy needs no backend.
         config.unlink()
         done = self.run_tool("lane-heavy", "status", "--json", LANE_HEAVY_DIR=str(self.tmp / "heavy"))
@@ -334,8 +334,8 @@ class MuxLaunchersTest(unittest.TestCase):
         self.assertIn("its mux_heavy module is missing: sync the mux component", done.stderr)
 
     def test_rex_backend_without_its_module(self) -> None:
-        for name, step in (("lane", "mux_rex.lane"), ("mux-layout", "mux_rex.layout"), ("mux-service", "mux_rex.service")):
-            module = {"lane": "lane", "mux-layout": "layout", "mux-service": "service"}[name]
+        for name, step in (("lane", "mux_rex.lane"), ("mux-service", "mux_rex.service")):
+            module = {"lane": "lane", "mux-service": "service"}[name]
             if (LIB / "mux_rex" / f"{module}.py").exists():
                 continue  # landed: its own test covers it
             done = self.run_tool(name, "status", REX_BLOCK="block:1")
@@ -399,15 +399,16 @@ class MuxLaunchersTest(unittest.TestCase):
     def test_lane_on_rex_runs_the_lane_tool_with_rex_as_its_backend(self) -> None:
         done = self.run_tool("lane", "help", REX_BLOCK="block:1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        # Rex is the launcher's backend: whoami asks Rex for the caller's block, never Herdr for its pane
+        # Rex is the launcher's backend: status's own pane asks Rex for the caller's block, never Herdr for its pane
         # (no rex here, so it says why; lane would look for a Herdr pane instead).
         for env, why in (({"REX_BLOCK": "block:1"}, "REX_BLOCK=block:1 (rex not found"),
                          ({"MUX_BACKEND": "rex"}, "REX_BLOCK is unset")):
-            done = self.run_tool("lane", "whoami", **env)
-            self.assertEqual(done.returncode, 1, done.stdout)
-            self.assertIn("cannot find your own Rex block", done.stderr)
-            self.assertIn(why, done.stderr)
-            self.assertNotIn("Herdr pane", done.stderr)
+            done = self.run_tool("lane", "status", **env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            own = (done.stdout.splitlines() or [""])[0]
+            self.assertTrue(own.startswith("own pane: unknown (cannot find your own Rex block"), done.stdout)
+            self.assertIn(why, own)
+            self.assertNotIn("Herdr pane", done.stdout + done.stderr)
         self.assertFalse(any((ROOT / "tools/mux/lib/mux_lane").rglob("__pycache__")), "lane must not write bytecode")
 
     def test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode(self) -> None:
@@ -429,15 +430,15 @@ class MuxLaunchersTest(unittest.TestCase):
         mux_tree(tree)
         (tree / "lib/mux_rex").mkdir(exist_ok=True)
         (tree / "lib/mux_rex/__init__.py").write_text("")
-        (tree / "lib/mux_rex/layout.py").write_text(textwrap.dedent("""\
+        (tree / "lib/mux_rex/job.py").write_text(textwrap.dedent("""\
             import sys
             def main(argv):
-                print("rex layout", argv)
+                print("rex job", argv)
                 return 5
             """))
         (tree / "lib/mux_rex/service.py").write_text("import missing_dependency_of_service\n")
-        done = self.run_tool("mux-layout", "menu", "x y", bin_dir=tree / "bin", REX_BLOCK="block:1")
-        self.assertEqual((done.returncode, done.stdout), (5, "rex layout ['menu', 'x y']\n"), done.stderr)
+        done = self.run_tool("mux-job", "menu", "x y", bin_dir=tree / "bin", REX_BLOCK="block:1")
+        self.assertEqual((done.returncode, done.stdout), (5, "rex job ['menu', 'x y']\n"), done.stderr)
         # A module that exists but fails to import is a real error, not "not available yet".
         done = self.run_tool("mux-service", bin_dir=tree / "bin", REX_BLOCK="block:1")
         self.assertEqual(done.returncode, 1)

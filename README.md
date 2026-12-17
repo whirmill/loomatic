@@ -20,7 +20,7 @@ The orchestration toolkit ([`tools/mux`](tools/mux/README.md)) runs on the Rex a
   down/up notifications and optional respawn;
 - smaller helpers: `lane start --role` (a routed harness and model per role),
   `lane-heavy` (a slot limit for heavy commands),
-  `mux-layout` and `mux notify` (forward a root session's questions to ntfy).
+  and `mux notify` (forward a root session's questions to ntfy).
 
 Native subagents stay off in every harness: delegated work is always a separate
 root CLI session that the coordinating session briefs, waits on and verifies
@@ -49,9 +49,10 @@ and where each rule is enforced are in [principles](docs/principles.md).
 - **Your accounts, no surprises:** no paid usage, highest effort levels
   (`xhigh`/`max`) or model/provider fallback without your decision; the one
   fallback is a subscription route you declare for a role, always reported.
-- **Rex and Herdr are peers** (a goal, not yet complete): orchestration is to
+- **Rex and Herdr are peers in code** (a goal, not yet complete): orchestration is to
   work the same on both multiplexers, and neither is a built-in default: each
-  machine chooses with `mux backend set rex|herdr`
+  machine chooses one with `install --mux-backend rex|herdr` or `mux backend set rex|herdr`
+  and installs only that one, the other opt-in
   ([details](docs/principles.md#8-rex-and-herdr-are-peers)).
 - **Your data stays yours:** secrets, logins and per-machine settings live in
   local files, never in the repository; a private overlay can version the
@@ -81,8 +82,9 @@ python3 installer/sync.py install --yes              # non-interactive, platform
 python3 installer/sync.py install --yes --skip-dependency-install   # files only, no packages
 ```
 
-Choose components with `--components` and dependencies with `--dependencies`
-(`none` skips them). Conflicting files are backed up under
+Choose components with `--components` (`none` skips them); `--dependencies`
+takes only retired dependency names, which select the components carrying them.
+Conflicting files are backed up under
 `~/.local/state/loomatic/backups/` before they are replaced (see [docs/cleanup.md](docs/cleanup.md)
 for what an old home may still hold). The bootstrap never
 logs in, buys usage or runs paid prompts: harness logins stay yours.
@@ -186,7 +188,7 @@ the default branch after each promotion. Details:
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
 | [orchestration.md](docs/orchestration.md) with [lane commands](docs/orchestration-coordination.md), [machines](docs/orchestration-machines.md) and [routing](docs/orchestration-routing.md) | root-only delegation on Rex or Herdr: lane authority and the guard, lane start/wait/result mechanics, lanes on other machines, role routing |
 | [herdr.md](docs/herdr.md) | Herdr preferences, plugins, services and the optional `herdr-app` component (Herdr desktop app on macOS; herdr-core on Linux is a manual step) |
-| [mux.md](docs/mux.md) | multiplexer-neutral `lane`, `lane-heavy`, `mux-layout`, `mux-service`, and `mux-job` (background jobs on either backend; Rex/Herdr parity): backend choice, env names, lane on Rex |
+| [mux.md](docs/mux.md) | multiplexer-neutral `lane`, `lane-heavy`, `mux-service`, and `mux-job` (background jobs on either backend; Rex/Herdr parity): backend choice, env names, lane on Rex |
 | [notify.md](docs/notify.md) | root notifier: forward a root session's questions to an ntfy server (`mux notify on/off/status/test`), what is sent, privacy |
 | [rex.md](docs/rex.md) | Rex terminal: Rex.app from its Homebrew cask, managed config, CLI shim, app-only settings, agent status |
 | [pi-engram-memory.md](docs/pi-engram-memory.md) | shared Engram memory |
@@ -200,7 +202,7 @@ the default branch after each promotion. Details:
 | [posting.md](docs/posting.md) | optional Posting API client (requests as YAML files): install, collections, curl/Postman/OpenAPI import, key bindings |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional lazydocker container TUI and Harlequin SQL TUI (PostgreSQL adapter) for the Docker-only databases on 127.0.0.1: install, connect, adapters, key bindings |
 | [tools/gpu/catalog/README.md](tools/gpu/catalog/README.md) | model catalog shared by the Colab, Vast and Azure kits |
-| [tools/mux/README.md](tools/mux/README.md) | where `lane`, `lane-heavy`, `mux-job`, `mux-service`, `mux-layout` and `mux` live in `tools/mux` (launchers, modules, Herdr plugins, tests) |
+| [tools/mux/README.md](tools/mux/README.md) | where `lane`, `lane-heavy`, `mux-job`, `mux-service` and `mux` live in `tools/mux` (launchers, modules, Herdr plugins, tests) |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | editor |
 | [backlog.md](docs/backlog.md) | initiatives to evaluate (harness weight, worktree dependencies), not decisions |
 | [codex-storage-portability-todo.md](docs/codex-storage-portability-todo.md) | deferred TODO, not current state |

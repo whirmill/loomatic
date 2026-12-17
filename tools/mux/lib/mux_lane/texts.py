@@ -22,7 +22,12 @@ def engine(its: bool = False) -> str:
 
 USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
 
-  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
+Each command's flags and rules: `lane <command> --help`. What several share: `lane help <topic>`
+(machines, async, until-file, checkpoints, wakers, state, history). `lane help all` prints
+everything, with every command's synopsis (to search it).
+"""
+# Every command's flags at a glance: `lane help all` only (`--help` stays a short index).
+SYNOPSIS = """  lane start  <name> (--kind agy|claude|codex|pi | --role R [--route N | --no-fallback]) --cwd PATH
                     [--model M] [--effort E] [--machine M] [--wt-branch B [--base REF] [--share-cwd]]
                     [--resume SESSION] [--force]
   lane send   <lane> (<text> | --file PATH | --brief) [--timeout-min N] [--foreground | --thread ID]
@@ -43,12 +48,7 @@ USAGE = """Start, send to, wait for, list and close delegated Herdr lanes.
   lane quota  [list [--json] | mark ROLE|KEY [--hours N|--until TIME|--until-cleared] | clear [ROLE|KEY]]
   lane route  [ROLE] [--json]
   lane remote (pause [REASON] | resume | status [--json])
-  lane whoami
   lane help   [<topic>]
-
-Each command's rules are in `lane <command> --help`; what several share is in
-`lane help <topic>`: machines, async, until-file, checkpoints, wakers, state, history. `lane help all` prints
-everything (to search it).
 """
 READ_RESULT = "Read its result (lane result {lane}), else its pane (lane read {lane})."
 # `lane <command> --help` ends with its text here; `--help` alone stays a short index.
@@ -125,24 +125,22 @@ harness inherits it; harness hooks, mux-job and mux-service key on it. Only
 is a recorded lane, it is refused unless that lane's record names role
 coordinator, with nothing created.
 
-Before it creates anything, `start` reads the target machine's lane-heavy
-report (here, where the lane runs) and prints its load line; it
-refuses, unless --force, when that machine's measured CPU use (a 1 s sample)
-is at or above LANE_HEAVY_MAX_CPU_PCT (default 90), when its 1-minute load is
-above the cores and rising over the 5-minute load by more than
-LANE_HEAVY_LOAD_RISE_PCT (default 10%), or when its live lanes
-(starts in flight included) reach lane-heavy's lane budget (about cores/1.5).
-The load line names the signal that refused. Without a CPU sample (sampling
-failed or off, an older lane-heavy) it applies the load-average rule: the
-1-minute load above the cores. The check and the start's reservation hold one
-lock, so concurrent starts cannot all pass. A start with --machine is admitted
-there, by that machine's own `lane` (`help machines`). The live count (its
-lanes and their distinct live coordinators, shown in the load line and by
-lane-heavy status) reaching the budget
-is the lane_admission guard: warn by default (one line, recorded in the lane
-history), refused with "enforce", silent with "off": [guards] lane_admission
-in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml, MUX_GUARD_LANE_ADMISSION for
-one call. --force passes any of them and is recorded in the lane history.
+Before it creates anything, `start` counts the lanes of the machine the lane
+runs on (here, where the lane runs) and prints its cap line: its live lanes
+(each asked on its own multiplexer; a lane another machine forwarded here is
+one) plus the starts in flight there, each lane once. It refuses, unless
+--force, when that count reaches lane-heavy's lane budget (LANE_HEAVY_LANE_BUDGET,
+else about cores/1.5): the one admission rule (no load, CPU or coordinator
+count). A multiplexer the count cannot ask is named on that line ("not asked:
+rex (timed out, ...)"): a down one counts no live lane; one that timed out may
+still run its lanes, so the start is refused, unless --force, when they could
+reach the cap. The count and the start's reservation hold one lock, so
+concurrent starts cannot all pass, and a start that fails frees its place. A
+start with --machine is admitted there, by that machine's own `lane` (`help
+machines`).
+--force lifts only the cap, and is recorded in the lane history: a taken name,
+and a --wt-branch worktree another lane or mux-job works in, are refused with
+--force too.
 
 Before the root starts, `start` fast-forwards the lane machine's primary checkout
 of the --cwd repository with `git-ff-default <cwd>` there (fast-forward only, on
@@ -205,11 +203,16 @@ then waits like `wait`. `--no-wait` only submits: it arms no wait, leaves a
 running one armed (and says whether it watches this send's result file) and
 needs no --foreground or thread, so it may run in the foreground of a turn;
 then `watch` or `wait`. `--new-result` allocates <state dir>/<lane>/result-
-<YYYYmmdd-HHMMSS>.md on the lane's machine, appends to the prompt "Write your
+<YYYYmmdd-HHMMSS>-<n>.md (a name never given out before) on the lane's machine, appends to the prompt "Write your
 whole result to <path>, in English; its last line is `RESULT: done` or
 `RESULT: BLOCKED <reason>`..." and waits on it: a lane reused for a new task
 never meets the previous task's line. A send whose result file already ends
-with a RESULT: line says that only a rewrite counts. `--file PATH` (on this machine, for a remote lane too)
+with a RESULT: line says that only a rewrite counts. Each send writes its target's
+assignment record on its machine (a lane's, or a bare pane's): `--new-result`,
+`--brief` or an --until-file other than the current one starts a new assignment
+and, once there is a record (`--brief`: always), is refused (exit 2) when that file
+is already there; `--brief` goes once per assignment; plain contact and an
+addendum keep it. `--file PATH` (on this machine, for a remote lane too)
 submits the file's text instead, so shell quoting never breaks a prompt.
 Without --until-file, `send` waits on the lane's recorded result file (the last
 --until-file named) and says so. Use
@@ -239,9 +242,9 @@ See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `
 outcome, printing each lane's and the re-arm command. Lanes here are followed on
 Herdr's event bus with one subscription for all their panes (each state change,
 pane moves and exits followed as `wait` does), the result files and checkpoints
-re-read at least every LANE_CHECKPOINT_BACKSTOP_S (15 s) and the states
+re-read at least every 15 s and the states
 every LANE_FILE_BACKSTOP_S (60 s); without the bus they are polled every
-LANE_WATCH_POLL_S (5 s), logged once. Lanes on other machines are watched
+5 s, logged once. Lanes on other machines are watched
 there: one forwarded `watch` per machine (`help machines`), and the first
 outcome of any machine ends the others. It judges
 each lane as `wait` does (one engine), reporting:
@@ -330,7 +333,11 @@ as they were. The new record keeps the brief (`send --brief` and a later reroute
 The send arms no wait: arm the one it prints. A restart stopped on a startup dialog or
 sign-in (exit 3) runs on the new route: handle that, then send the kickoff its error
 names. A lane without a brief is restarted only; send its prompt yourself. Run it on the lane's coordinator machine.""",
-    "status": """`status` lists your lanes: those whose coordinator is your pane, plus the
+    "status": """`status` first names your own pane ("own pane: <id>  tab ..  workspace ..  label .."; with
+--json on stderr, the rows' JSON staying on stdout): on Herdr the pane whose agent session is
+yours (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID;
+on Rex, REX_BLOCK; "own pane: unknown (<why>)" when it cannot be told, with no
+multiplexer chosen too (exit 0). Then it lists your lanes: those whose coordinator is your pane, plus the
 orphans of your workspace, marked "orphaned (coordinator pane gone)" (--all:
 every record; inside a lane, that lane only; inside a coordinator lane, it and the lanes
 under it), each coordinator lane's lanes listed under it, nested ones too (a "parent:" line, --json "depth" and
@@ -389,10 +396,10 @@ Objective and one headed Acceptance, plus context, evidence and constraints)
 between the fields below and the standing rules every lane gets beyond its root
 contract (write scope, paid runs and model changes, lane-heavy, questions,
 checkpoints, the result file and its RESULT: line). It is stored in the lane's directory on its machine, with a new
-result file name, and `lane send <lane> --brief` submits the kickoff
-prompt and waits on that file (until then `status` and `watch` keep the
-previous task's). `brief` prints both paths and the prompt (Pi: lane_wait's
-`prompt` and `result_file`). Run it again for a follow-up task on a kept lane.
+result file name, and `lane send <lane> --brief` (Pi: lane_wait with `brief`)
+submits the kickoff prompt and waits on that file (until then `status` and
+`watch` keep the previous task's). `brief` prints both paths and the prompt.
+Run it again for a follow-up task on a kept lane.
 
 --writes names what the lane may change (paths, an app, a database; repeat it);
 --read-only: nothing but its result file. --branch defaults to the --wt-branch
@@ -472,8 +479,6 @@ marker that is there but cannot be read is a pause too, naming the problem; only
 a missing one is not. Pause and resume are refused inside a worker lane, as start
 is. Pause every participating machine (each coordinator and each machine that
 only receives remote lanes) before a cutover (docs/orchestration-machines.md).""",
-    "whoami": """`whoami` prints your own pane: the one whose agent session is yours
-(CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID), else HERDR_PANE_ID.""",
 }
 # What several commands share: `lane help <topic>`.
 TOPICS = {
@@ -484,7 +489,7 @@ interface number: a machine with another refuses before anything and names the
 machine to sync), its words and its local files (--task, --file, put's source)
 in one JSON line on stdin. The role is resolved here (its route chain and the
 quota markers), never there; billing, login, --cwd (a path there), the
-load admission and the same-origin trust are checked there, against this
+lane cap and the same-origin trust are checked there, against this
 machine's trust decision and that machine's billing settings. The lane opens in
 the session or workspace there labeled like yours (created without focus when
 missing); its coordinator is your pane, recorded there with your machine.
@@ -537,8 +542,8 @@ own job (without the event bus such a lane is noticed only at the timeout).
 The idle grace does not run out while the lane's own background job runs: a
 shell (sh, bash, zsh, dash, ksh, fish) below the lane's harness (a descendant of
 the pane's shell, `herdr pane process-info` shell_pid, not its direct child), started at least
-LANE_HARNESS_GRACE_S (default 60 s) after its harness, before or after the
-last send, and running for LANE_JOB_MIN_S (default 30 s), such as a CI or
+60 s after its harness, before or after the
+last send, and running for 30 s, such as a CI or
 backup watch run in the background (Claude Code's "N shells"). The wait then keeps waiting (logged once per job, by pid and
 command name, never its arguments) and the grace counts from the last time the
 job was seen, checked every grace period; --timeout-min still bounds it. A wait
@@ -583,7 +588,7 @@ checkpoints recorded since the send (removed in #138: --checkpoint-file,
 --checkpoint-pattern and --no-checkpoints; a lane records one with `checkpoint`).
 Checkpoints are read where the result file is: on each
 lane state change and at the file backstop, at most
-LANE_CHECKPOINT_BACKSTOP_S (default 15 s) while they are watched; a wait
+15 s apart while they are watched; a wait
 without --until-file watches them on the event bus only (without it, only the
 settle ends it).""",
     "wakers": """How the coordinator is woken:
@@ -603,7 +608,13 @@ settle ends it).""",
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody
 waits for, and "Coordinator pane <pane> stopped with N lane(s) nobody waits on".""",
     "state": """Each setting named here is read as LANE_<X>, its one name; the call bound also as
-MUX_CALL_S (after LANE_CALL_S).
+MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
+LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
+LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
+LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_DIR, LANE_HEAVY_MAX and
+LANE_HEAVY_LANE_BUDGET, and LANE_AUTO_PRUNE, LANE_WATCH_COALESCE_S and a few
+other transitional ones until their mechanisms retire; every other bound is
+fixed.
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every forwarded command (a wait at
 its timeout plus 120 s, any other LANE_FORWARD_TIMEOUT_S, default 300 s). A wait stopped by a signal (SIGTERM from a replacement or

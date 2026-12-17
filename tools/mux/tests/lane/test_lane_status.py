@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lane status, history, read, whoami and checkpoint."""
+"""lane status (with the caller's own pane), history, read and checkpoint."""
 from __future__ import annotations
 
 import hashlib
@@ -14,18 +14,32 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the file-backed machine-report import below must not write into scripts/
 
 import fake_rex_hygiene as hygiene
+from loomatic_testkit.constants import constants
 from test_lane_core import LifecycleTestCase, TOOL, no_auto_prune  # noqa: E402
 
 
 class LifecycleStatusTests(LifecycleTestCase):
-    """status, history, read, whoami, checkpoint."""
+    """status, history, read, checkpoint."""
 
-    def test_whoami_finds_the_own_pane_by_session_not_the_inherited_pane_id(self) -> None:
-        result = self.run_tool("whoami")
-        self.assertEqual(json.loads(result.stdout)["pane_id"], "w1:p1")
+    def test_status_names_your_own_pane_by_session_not_the_inherited_pane_id(self) -> None:
+        """#234: `status` names the caller's own pane (the retired `whoami`'s): its agent session's pane, never the
+        inherited HERDR_PANE_ID (w9:p9 here); with --json on stderr, stdout the rows' JSON alone; one it cannot tell
+        is "unknown" with the reason, never a refusal."""
+        result = self.run_tool("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0],
+                         "own pane: w1:p1  tab w1:t1  workspace w1  label coordinator", result.stdout)
         # agy exports its conversation, the session Herdr records for it.
-        agy = self.run_tool("whoami", CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="own-session")
-        self.assertEqual(json.loads(agy.stdout or "{}").get("pane_id"), "w1:p1", agy.stderr)
+        agy = self.run_tool("status", CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="own-session")
+        self.assertEqual(agy.stdout.splitlines()[:1], ["own pane: w1:p1  tab w1:t1  workspace w1  label coordinator"],
+                         agy.stdout + agy.stderr)
+        as_json = self.run_tool("status", "--json")
+        self.assertEqual(json.loads(as_json.stdout), [])
+        self.assertIn("own pane: w1:p1  tab w1:t1", as_json.stderr)
+        lost = self.run_tool("status", CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
+        self.assertEqual(lost.returncode, 0, lost.stderr)
+        self.assertTrue(lost.stdout.startswith("own pane: unknown (cannot find your own Herdr pane"), lost.stdout)
+        self.assertIn("Pass --workspace", lost.stdout.splitlines()[0])
 
     def test_an_unknown_own_pane_explains_the_recovery(self) -> None:
         result = self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd),
@@ -87,7 +101,7 @@ class LifecycleStatusTests(LifecycleTestCase):
             deadline = time.monotonic() + 10
             while not list(Path(self.env["LANE_HEAVY_DIR"]).glob("slot-*.json")) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            real = {"LANE_HEAVY_MAX": "2", "LANE_HEAVY_BIN": str(heavy)}
+            real = {"LANE_HEAVY_MAX": "2", **constants({"mux_lane.api.HEAVY_BIN": str(heavy), "mux_heavy.CPU_SAMPLE_S": 0})}
             rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json", **real).stdout)}
             self.assertEqual([(slot["slot"], slot["pid"]) for slot in rows["lane-h"]["heavy"]], [(1, holder.pid)])
             text = self.run_tool("status", **real).stdout

@@ -58,6 +58,7 @@ sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from fake_mux_fixtures import FAKE_AGENT, FAKE_HERDR_JSON, FAKE_REX, FAKE_SHELL, write_fakes  # noqa: E402
+from loomatic_testkit.constants import constants, merged  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -116,9 +117,10 @@ class LaneRexTestCase(unittest.TestCase):
         env = {"PATH": system_path(self.bin), "HOME": str(self.home), "XDG_STATE_HOME": str(self.state_home),
                "FAKE_REX_STATE": str(self.state), "REX_BLOCK": CALLER, "LANE_REX": str(self.bin / "rex"),
                "SHELL": str(self.bin / "ksh"), "CLAUDE_CODE_SESSION_ID": "coordinator-session",
-               "LANE_REX_QUIET_READY_S": "0.5", "LANE_REX_PASTE_SETTLE_S": "0.05",
-               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANE_HEAVY_BIN": str(self.heavy), **hygiene.env()}
-        return {**env, **extra}
+               **constants({"mux_lane.backend_rex.QUIET_READY_S": 0.5, "mux_lane.backend_rex.PASTE_SETTLE_S": 0.05,
+                            "mux_lane.api.HEAVY_BIN": str(self.heavy)}),
+               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", **hygiene.env()}
+        return merged(env, extra)
 
     def lane(self, *args: str, tool: Path = LANE, timeout: float = 90, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(tool), *args], env=self.env(**env), text=True,
@@ -298,7 +300,7 @@ class LaneRexTest(LaneRexTestCase):
     def test_the_runner_starts_nothing_without_its_record(self) -> None:
         marker = self.tmp / "ran"
         done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
-                               str(marker)], env=self.env(LANE_START_READY_S="0.3", REX_BLOCK="block:99"),
+                               str(marker)], env=self.env(**constants({"mux_rex.lane_runner.START_READY_S": 0.3}), REX_BLOCK="block:99"),
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 1)
         self.assertIn("no start record of this lane", done.stderr)
@@ -307,14 +309,14 @@ class LaneRexTest(LaneRexTestCase):
         self.lanes.mkdir(parents=True)
         (self.lanes / "lane-z.lane").write_text(json.dumps({"generation": "other", "pane_id": "block:99"}))
         done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
-                               str(marker)], env=self.env(LANE_START_READY_S="0.3", REX_BLOCK="block:99"),
+                               str(marker)], env=self.env(**constants({"mux_rex.lane_runner.START_READY_S": 0.3}), REX_BLOCK="block:99"),
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 1)
         self.assertFalse(marker.exists())
         # This generation, recorded for another block: a runner in the wrong block starts nothing either.
         (self.lanes / "lane-z.lane").write_text(json.dumps({"generation": "abc", "pane_id": "block:99"}))
         done = subprocess.run([sys.executable, str(RUNNER), "lane-z", "--generation", "abc", "--", "touch",
-                               str(marker)], env=self.env(LANE_START_READY_S="0.3", REX_BLOCK="block:98"),
+                               str(marker)], env=self.env(**constants({"mux_rex.lane_runner.START_READY_S": 0.3}), REX_BLOCK="block:98"),
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertFalse(marker.exists())

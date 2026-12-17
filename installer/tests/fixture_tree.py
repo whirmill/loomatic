@@ -35,6 +35,10 @@ USES = ("tools/gpu", "tools/mux/bin", "tools/mux/lib", "tools/mux/herdr-plugins"
 CLOSURE = (".python-version", "tests/testkit/src")
 IGNORE = shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache", "node_modules", "*.pyc")
 STUB = "# A fixture stub (installer/tests/fixture_tree.py): the installer copies it, nothing runs it.\n"
+# An executable's stub keeps an interpreter line, as every real one has (#244): without it, running the installed
+# copy fails with ENOEXEC (Exec format error) in place of the stub's own exit, and only on the platform whose
+# sync roots install it.
+EXECUTABLE_STUB = f"#!/bin/sh\n{STUB}echo \"fixture stub $0: nothing runs it\" >&2\nexit 1\n"
 
 # The switch to the checkout's own trees (tests/repo/test_installer_real_trees.py).
 TREES = "LOOMATIC_INSTALLER_TREES"
@@ -91,7 +95,7 @@ def copy_fixture_repo(destination: Path) -> Path:
             (source / "README").write_text(STUB, encoding="utf-8")
         else:
             source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text(STUB, encoding="utf-8")
+            source.write_text(EXECUTABLE_STUB if executable else STUB, encoding="utf-8")
             if executable:
                 source.chmod(0o755)
     # A Git checkout of one commit, as the real one is: a test reads its HEAD or checks that an install leaves its

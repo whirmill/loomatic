@@ -25,10 +25,14 @@ from .config import LANE_NAME, LOCK_TIMEOUT_S, PRUNE_DAYS, PUT_MAX, PUT_NAME
 from .errors import LaneError, StateLockBusy
 
 
+# Where records_locked() and try_locked() log each hold (_trace_lock), "" for nowhere: a module constant only the test
+# kit changes (mux_shared.constant), read at each hold.
+LOCK_TRACE = ""
+
+
 def lock_timeout() -> float:
-    """Bounded wait (seconds) for the state directory lock (LANE_LOCK_TIMEOUT_S, default 10)."""
-    raw = mux_shared.lane_env("LOCK_TIMEOUT_S")
-    return float(raw) if raw else LOCK_TIMEOUT_S
+    """Bounded wait (seconds) for the state directory lock (config.LOCK_TIMEOUT_S, 10), read at each call."""
+    return mux_shared.constant("mux_lane.config.LOCK_TIMEOUT_S", LOCK_TIMEOUT_S)
 
 
 def state_dir() -> Path:
@@ -68,7 +72,7 @@ def records_locked(timeout: float | None = None, *, create: bool = True) -> Iter
     past the bound (never blocking indefinitely). When `create` is False, never creates a missing state directory
     and raises FileNotFoundError if it is gone before or during acquisition.
 
-    Set LANE_LOCK_TRACE=<path> to log one JSON line per hold (wait_s, hold_s, and timeout=True on timeout)
+    Set LOCK_TRACE=<path> (a test constant) to log one JSON line per hold (wait_s, hold_s, and timeout=True on timeout)
     for contention measurements; unset incurs no I/O.
     """
     if getattr(_LOCK, "depth", 0):
@@ -83,7 +87,7 @@ def records_locked(timeout: float | None = None, *, create: bool = True) -> Iter
         directory.mkdir(parents=True, exist_ok=True)
     elif not directory.is_dir():
         raise FileNotFoundError(directory)
-    trace = mux_shared.lane_env("LOCK_TRACE")
+    trace = mux_shared.constant("mux_lane.state.LOCK_TRACE", LOCK_TRACE)
     asked = held = time.monotonic() if trace else 0.0
     timed_out = False
     fd = os.open(directory, os.O_RDONLY)
@@ -135,7 +139,7 @@ def try_locked(*, create: bool = True) -> Iterator[bool]:
 
     Re-entrant within a thread (yields True when already inside records_locked or try_locked). Used for
     best-effort pre-outcome saves so a busy lock never stalls wait/watch startup or progress. Set
-    LANE_LOCK_TRACE=<path> to log acquired holds (wait_s=0.0, hold_s).
+    LOCK_TRACE=<path> (a test constant) to log acquired holds (wait_s=0.0, hold_s).
     """
     if getattr(_LOCK, "depth", 0):
         _LOCK.depth += 1
@@ -150,7 +154,7 @@ def try_locked(*, create: bool = True) -> Iterator[bool]:
     elif not directory.is_dir():
         yield False
         return
-    trace = mux_shared.lane_env("LOCK_TRACE")
+    trace = mux_shared.constant("mux_lane.state.LOCK_TRACE", LOCK_TRACE)
     held = 0.0
     try:
         fd = os.open(directory, os.O_RDONLY)
@@ -197,7 +201,7 @@ def _caller_frame() -> types.FrameType | None:
 
 def _trace_lock(path: str, waited: float, held: float, frame: types.FrameType | None,
                 *, timed_out: bool = False) -> None:
-    """LANE_LOCK_TRACE=<path>: one JSON line per records_locked()/try_locked() hold (who, how long it
+    """LOCK_TRACE=<path>: one JSON line per records_locked()/try_locked() hold (who, how long it
     waited and held the lock; plus timeout=True when a bounded wait expired). Only the program's name and
     subcommand are kept, never its arguments (a prompt, a path). The row of an acquired hold is written
     before the lock is released, so these rows are in the lock's order (a waiter's row never precedes
@@ -333,18 +337,23 @@ def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
     return rows
 
 
+USAGE_LOG = "events.jsonl"  # this machine's usage log (usage.py), and its rotation (events.jsonl.1)
+USAGE_FILES = frozenset({USAGE_LOG, f"{USAGE_LOG}.1", f".{USAGE_LOG}.lock"})  # the log, its rotation, its lock
+
+
 def prune_state(days: float = PRUNE_DAYS) -> int:
     """Remove state files of released lanes (no start record, no pointer to another machine) not touched for `days`.
 
-    Flat files only, never a lane directory (`lane prune` removes those) and never the release
-    evidence (<lane>.released) of a lane directory still there: prune needs it."""
+    Flat files only, never a lane directory (`lane prune` removes those), never the release
+    evidence (<lane>.released) of a lane directory still there: prune needs it, and never the usage log, its rotation
+    or its rotation lock (USAGE_FILES)."""
     directory = state_dir()
     cutoff = time.time() - days * 86_400
     removed = 0
     with contextlib.suppress(OSError):
         for path in directory.iterdir():
             base = path.name.lstrip(".").split(".", 1)[0]
-            if path.suffix in (".lane", ".forward") or not path.is_file():
+            if path.suffix in (".lane", ".forward") or not path.is_file() or path.name in USAGE_FILES:
                 continue
             if path.name.endswith(".released") and os.path.lexists(directory / path.name.removesuffix(".released")):
                 continue

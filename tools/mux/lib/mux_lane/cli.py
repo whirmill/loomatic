@@ -17,12 +17,12 @@ from pathlib import Path
 from . import ctx
 from .config import ACCESS, ROLES, CHECKPOINT_KINDS, CLOSE_WAIT_MIN, PRUNE_DAYS, RESULT_LINES
 from .errors import LaneError, LoginFailed, StartupQuota
-from .texts import COMMAND_HELP, TOPICS, USAGE, tool_words
+from .texts import COMMAND_HELP, SYNOPSIS, TOPICS, USAGE, tool_words
 
-# The commands that act for the caller rather than on one lane's record (a new lane, the caller's own pane, every
-# lane and coordinator at once): with no backend chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing
-# anything. Every other command works from its lane's record, and stops the same way where it needs more.
-NEEDS_LAUNCHER_BACKEND = ("start", "reroute", "whoami")
+# The commands that act for the caller rather than on one lane's record (a new lane, its restart): with no backend
+# chosen (ctx.LAUNCHER_BACKEND None) they exit 2 before doing anything. Every other command works from its lane's
+# record, and stops the same way where it needs more (`status` names the caller's own pane as unknown then).
+NEEDS_LAUNCHER_BACKEND = ("start", "reroute")
 # The remote protocol number a retired `lane remote` answers with: above the last one (6), so a coordinator that still
 # speaks it names its own machine as the one to sync.
 RETIRED_PROTOCOL = 7
@@ -30,9 +30,6 @@ RETIRED_PROTOCOL = 7
 RETIRED_REMOTE_OPS = frozenset({"version", "preflight", "stat", "result", "watch", "heavy", "origin", "fresh",
                                 "checkpoints", "record", "release", "close-mirror", "read", "seen", "dir", "put",
                                 "worktree", "job", "poll", "lanes", "status-batch", "session"})
-# Removed in #138, refused for one release with a pointer to what replaces them (not parser commands: `--help` omits them).
-REMOVED_COMMANDS = {"inventory": "prune --dry-run", "suspend": "start --resume SESSION",
-                    "resume": "start --resume SESSION", "ack": "result LANE"}
 
 
 def retired_remote(rest: list[str]) -> bool:
@@ -59,6 +56,7 @@ def show_help(topic: str | None) -> int:
     """`lane help [topic]`: one shared topic, or every command's and topic's text (`all`)."""
     if topic == "all":
         print(tool_words(USAGE).strip())
+        print(f"\n{tool_words(SYNOPSIS).rstrip()}")
         for title, text in [*((f"{ctx.TOOL} {name}", text) for name, text in COMMAND_HELP.items()), *TOPICS.items()]:
             print(f"\n== {title}\n\n{tool_words(text)}")
     elif topic:
@@ -104,8 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
                            ctx.LAUNCHER_BACKEND, "a saved Herdr machine (herdr machine list): start the lane there")
                        + "; --cwd is a path on that machine")
     begin.add_argument("--force", action="store_true",
-                       help="start even when the target machine is over its CPU, load or lane budget (recorded in the "
-                            "lane history)")
+                       help="start even when the target machine's lanes reach its lane cap (lane-heavy's lane budget; "
+                            "recorded in the lane history); never lifts a taken name or worktree")
     begin.add_argument("--wt-branch", metavar="BRANCH",
                        help="--cwd is the repository: start in BRANCH's Worktrunk worktree there, created when "
                             "missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "
@@ -131,19 +129,17 @@ def build_parser() -> argparse.ArgumentParser:
     end.add_argument("--cascade", action="store_true",
                      help="a coordinator lane: close its own lanes first (else refused while it has any), then it; "
                           "one that does not close leaves it open")
-    again = commands.add_parser("reroute", help="restart a lane that failed on its quota on its role's next route, "
-                                                "keeping its worktree, and resend its brief")
+    again = commands.add_parser("reroute", help="restart a lane that hit its quota on its role's next route")
     again.add_argument("lane")
     again.add_argument("--route", type=int, metavar="N",
                        help="start entry N of its role's chain as it is (default: walk on from the entry after the "
                             "failed one)")
     again.add_argument("--reason", metavar="TEXT",
                        help="why, when its last outcome is no recorded quota or credit failure (else refused)")
-    listing = commands.add_parser("status", help="list your lanes and what needs you")
+    listing = commands.add_parser("status", help="name your own pane, list your lanes and what needs you")
     listing.add_argument("--all", action="store_true",
                          help="every recorded lane, not only yours (and your workspace's orphans)")
     listing.add_argument("--json", action="store_true", help="print the rows as JSON")
-    commands.add_parser("whoami", help="print your own pane")
     reader = commands.add_parser("read", help="print the lane's recent screen, read on the lane's machine")
     reader.add_argument("lane", help="lane name (or pane ID)")
     reader.add_argument("--lines", type=int, metavar="N", help="last N lines (default: the lane's multiplexer's)")
@@ -161,7 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
     copier.add_argument("lane")
     copier.add_argument("source", type=Path, help="a file on this machine")
     copier.add_argument("--name", help="file name there (default: the source's)")
-    briefer = commands.add_parser("brief", help="write the lane's assignment: your task plus the standing lane rules")
+    briefer = commands.add_parser("brief", help="write the lane's assignment: task plus standing lane rules")
     briefer.add_argument("lane")
     briefer.add_argument("--task", type=Path, required=True, metavar="FILE",
                          help="your text, with sections headed Objective and Acceptance (a path on this machine)")
@@ -177,8 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
     briefer.add_argument("--forge", metavar="TEXT", help="the Git and forge authority it carries")
     briefer.add_argument("--result", type=Path, metavar="PATH",
                          help="absolute result path on the lane's machine (default: a new one in its directory)")
-    watcher = commands.add_parser("watch", help="wait on several lanes: the first fresh result, checkpoint, "
-                                                "blocked lane or gone pane of any of them")
+    watcher = commands.add_parser("watch", help="wait on several lanes: the first event of any of them")
     watcher.add_argument("lanes", nargs="+")
     watcher.add_argument("--timeout-min", type=float, default=60, help="bound (default 60)")
     watcher.add_argument("--coalesce-s", type=float, metavar="N",
@@ -189,25 +184,21 @@ def build_parser() -> argparse.ArgumentParser:
     watch_mode = watcher.add_mutually_exclusive_group()
     watch_mode.add_argument("--foreground", action="store_true", help="wait here (implied in Claude Code)")
     watch_mode.add_argument("--thread", help="Codex thread to wake (default CODEX_THREAD_ID)")
-    mark = commands.add_parser("checkpoint", help="from a lane's own pane: record a checkpoint that wakes its "
-                                                  "coordinator's armed wait without settling it")
+    mark = commands.add_parser("checkpoint", help="from a lane's own pane: wake its coordinator's armed wait")
     mark.add_argument("text", nargs="?", help="what the coordinator should know or decide (or --file)")
     mark.add_argument("--file", type=Path, metavar="PATH", dest="text_file", help="take the text from this file")
     mark.add_argument("--kind", choices=CHECKPOINT_KINDS, default=CHECKPOINT_KINDS[0],
                       help="summary (default: news a watch may batch), question (the coordinator must decide; you go on) or "
                            "alert (something broke or is at risk): a question or an alert wakes every watch at once")
-    pruner = commands.add_parser("prune", help="remove this machine's released lane directories (with release "
-                                               "evidence, nothing newer than --days)")
+    pruner = commands.add_parser("prune", help="remove this machine's released lane directories")
     pruner.add_argument("--days", type=float, default=PRUNE_DAYS, metavar="N",
                         help=f"keep a directory with a file newer than N days (default {PRUNE_DAYS:g})")
     pruner.add_argument("--dry-run", action="store_true", help="only list what it would remove and why")
     pruner.add_argument("--json", action="store_true", help="print the rows as JSON")
-    routes = commands.add_parser("route", help="show each role's route chain: billing, quota markers, eligibility "
-                                               "and the entry a start would take now (read-only)")
+    routes = commands.add_parser("route", help="show each role's route chain and the entry a start takes now")
     routes.add_argument("role", nargs="?", choices=ROLES, help="one role (default: every role in the table)")
     routes.add_argument("--json", action="store_true", help="print the chains as JSON")
-    quotas = commands.add_parser("quota", help="list the quota markers that make start --role skip a route; "
-                                               "mark or clear one")
+    quotas = commands.add_parser("quota", help="list, mark or clear the quota markers start --role skips")
     quotas.add_argument("action", nargs="?", choices=("list", "mark", "clear"), help="default: list (read-only)")
     quotas.add_argument("target", nargs="?", metavar="ROLE|KEY",
                         help="a role (its primary route in the routing table) or a key <kind>[/<model>]; "
@@ -340,11 +331,6 @@ def plain_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
                 parser.error("the checkpoint text is empty")
             from .checkpoints import checkpoint
             return checkpoint(text.strip(), args.kind)
-        if args.command == "whoami":
-            from .api import own_pane
-            pane = own_pane()
-            print(json.dumps({key: pane.get(key) for key in ("pane_id", "tab_id", "workspace_id", "label")}))
-            return 0
     except LaneError as error:
         print(f"{ctx.TOOL} {args.command}: {error}", file=sys.stderr)
         if ctx.FORWARD_RESULT is not None and isinstance(error, LoginFailed):
@@ -453,9 +439,6 @@ def forward_lane_command(args: argparse.Namespace, parser: argparse.ArgumentPars
 def main() -> int:
     parser = build_parser()
     argv = sys.argv[1:]
-    if argv[:1] and argv[0] in REMOVED_COMMANDS:
-        print(f"{ctx.TOOL} {argv[0]}: removed in #138; use `{ctx.TOOL} {REMOVED_COMMANDS[argv[0]]}`.", file=sys.stderr)
-        return 2
     if argv[:1] == ["allow"]:
         print(f"{ctx.TOOL} allow: retired with the lane authority guard (#167): lanes hold no capabilities.",
               file=sys.stderr)

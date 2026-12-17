@@ -37,7 +37,7 @@ class HerdrBootstrapTests(unittest.TestCase):
         self.assertEqual(config["ui"]["status_indicators"], "symbols")
         # In-app delivery is the user's saved choice: it also reaches SSH sessions.
         self.assertEqual(config["ui"]["toast"], {"delivery": "herdr"})
-        self.assertNotIn("terminal-notifier", MANIFEST["dependencies"])
+        self.assertNotIn("terminal-notifier", str(MANIFEST["components"]["herdr"]))
         self.assertEqual(config["theme"], {"name": "dracula", "auto_switch": False})
         self.assertFalse(config["onboarding"])
         # Exact preferences imported from Herdr, not earlier proposed defaults.
@@ -45,17 +45,11 @@ class HerdrBootstrapTests(unittest.TestCase):
         self.assertNotIn("sound", config["ui"])
         for section in ("session", "terminal", "update"):
             self.assertNotIn(section, config)
-        # Keys stay native except the user-chosen on-demand layout commands.
-        self.assertEqual(set(config["keys"]), {"command"})
-        bindings = {entry["key"]: (entry["type"], entry["command"]) for entry in config["keys"]["command"]}
-        tool = '"$HOME/.local/bin/herdr-layout"'
-        self.assertEqual(bindings, {"prefix+shift+l": ("popup", f"{tool} menu"),
-                                    "prefix+shift+m": ("shell", f"{tool} main-left"),
-                                    "prefix+shift+o": ("shell", f"{tool} offload"),
-                                    "prefix+shift+c": ("popup", f"{tool} collect"),
-                                    "prefix+shift+i": ("popup", f"{tool} gather")})
+        # Keys stay native: the on-demand layout commands are retired with herdr-layout (#251).
+        self.assertNotIn("keys", config)
+        # One backend per machine (#239): herdr is the backend of a machine that chooses it, no default.
         for platform in ("darwin", "linux", "default"):
-            self.assertIn("herdr", MANIFEST["defaults"]["components"][platform])
+            self.assertNotIn("herdr", MANIFEST["defaults"]["components"][platform])
         for field in ("pane_borders", "pane_gaps", "pane_scrollbars", "hide_tab_bar_when_single_tab"):
             self.assertNotIn(field, config["ui"], "Keep native layout defaults")
         # The sidebar keeps Herdr's default rows; only Pi's entry adds its activity (herdr-status.ts).
@@ -83,7 +77,7 @@ class HerdrBootstrapTests(unittest.TestCase):
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
             expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
-            for name in ("herdr-layout", "herdr-service", "herdr-job", "via-mac-egress"):
+            for name in ("herdr-service", "herdr-job", "via-mac-egress"):
                 tool = home / ".local/bin" / name
                 source = (REPO / ("tools/helpers/bin" if name == "via-mac-egress" else "tools/mux/bin") / name).read_bytes()
                 self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
@@ -170,12 +164,10 @@ class HerdrBootstrapTests(unittest.TestCase):
                 app.platform.key = platform
                 # The herdr TUI is the component's package step (installer/mise.toml), never a dependency or the app.
                 steps: list[dict[str, list[str]]] = []
-                with patch.object(app, "install_dependency") as install, \
-                        patch.object(app, "install_package_lists",
+                with patch.object(app, "install_package_lists",
                                      side_effect=lambda components: steps.append(app.package_selection(components))), \
                         contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["herdr"], dependencies=[], skip_dependency_install=False, deps_only=False)
-                self.assertEqual([call.args[0] for call in install.call_args_list], [])
                 self.assertEqual([step["mise"] for step in steps], [["github:herdrdev/herdr"]])
                 self.assertEqual([step["brew"] + step["distro"] for step in steps], [["mise"]])
 

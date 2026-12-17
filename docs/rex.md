@@ -2,17 +2,19 @@
 
 [Rex](https://www.superlogical.com/rex) (superlogical) is a native terminal app
 with a persistent multiplexer server, built-in Tailscale and an iOS app. Rex
-and Herdr are peers: both stay installed, and each machine chooses
-([backend choice](mux.md#backend-choice)). The `rex` component manages Rex's config and puts the CLI on PATH.
+and Herdr are peers in code; each machine installs and runs the one it chooses, the other being an opt-in component
+([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine), [backend choice](mux.md#backend-choice)). The `rex` component manages Rex's config and puts the CLI on PATH.
 Root-session orchestration runs through Rex or Herdr
 ([policy](orchestration.md)) with the backend-neutral `lane`, `lane-heavy`,
-`mux-layout`, `mux-service`, `mux-job` and `mux` commands ([mux](mux.md)). They run on the
+`mux-service`, `mux-job` and `mux` commands ([mux](mux.md)). They run on the
 multiplexer of the pane they start in and, elsewhere, on the machine's choice
 (`mux backend set rex|herdr`); the `herdr-*` names stay their Herdr aliases.
 
 ## Install
 
-The `rex` component is a default component on macOS and Linux (`installer/manifest.toml`), as `herdr` is. On
+The `rex` component is the backend component of a machine that chooses Rex (`install --mux-backend rex` or `mux
+backend set rex`; [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)), as `herdr` is for
+Herdr; neither is a default component, and one a machine has stays. On
 Linux it syncs no file: an explicit install installs the pinned `rex` server binary from `installer/mise.toml`
 ([Linux runbook](linux-bootstrap-runbook.md#rex-server-linux-only)) and runs `rex skill setup` (below). On
 macOS an explicit install brings Rex.app from the official Homebrew cask,
@@ -79,12 +81,8 @@ on PATH only inside its own terminals, through `REX_BIN_DIR`. Two pieces make
 
 The managed `init.lua` keeps Rex's **native shortcuts**. The `ctrl+b` prefix key map
 that Rex migrated from other terminals on first launch is removed.
-Two things remain:
-
-- `shift+enter` sends `ctrl+j`, so Claude Code and similar prompts insert a
-  newline instead of submitting.
-- The `mux_layout` action ("Layout…" in the command palette) runs
-  `mux-layout`. It binds no key ([mux](mux.md)).
+One binding remains: `shift+enter` sends `ctrl+j`, so Claude Code and similar
+prompts insert a newline instead of submitting. Panes are arranged in the Rex app.
 
 The main native shortcuts on the Mac (full list: `rex -C CLIENT actions`):
 

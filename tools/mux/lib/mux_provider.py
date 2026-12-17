@@ -3,11 +3,12 @@
 Rex and Herdr are two providers of one interface, Provider (a typed Protocol): RexProvider (mux_rex/provider.py) and
 HerdrProvider (mux_herdr/provider.py) are thin adapters over their CLIs, and the generic logic of mux-job,
 mux-service, lane-heavy's sidebar status, the notifier and the lane guard (mux_lane.guard, the handler of Herdr's
-pane-state hook) calls only these members; mux-layout through Provider.layout, and the lane engine through LaneProvider (below).
+pane-state hook) calls only these members, and the lane engine through LaneProvider (below).
 Its primitives:
 
 - identity: own_ids (this process's terminal, from its environment), own_workspace, resolve_workspace, workspaces
-  (every workspace's ID and label);
+  (every workspace's ID and label), server_id (the server whose pane IDs these are), pane_instance (the pane that
+  holds an ID now, which a later pane given the same ID never shares);
 - panes: open_pane (a pane, in Rex terms a window, in a session or workspace, running a command), open_workspace (a new
   workspace whose one pane runs a command), locate (a recorded pane, wherever it moved; None once it is gone),
   pane_alive, pane_busy (a program, not the pane's shell, holds its foreground), list_panes, close_pane, describe (its
@@ -15,7 +16,6 @@ Its primitives:
 - input and screen: send_text, send_keys, capture;
 - agents: agent_state, named_agent_state (by the agent's name), events (the event stream about some panes);
 - outputs: notify (a notification to the user), sidebar_status (a program's status beside its pane);
-- layout: layout (the tab layout around a pane: mux_layout_plan.LayoutBackend, which mux-layout's commands run on);
 - machines: list_hosts (the saved machines this provider reaches: `mux hosts --json`'s host records, schema 1;
   mux_dispatch/hosts.py lists both providers' through it);
 - presentation: where, read_hint, agent_read_hint (the command that reads a named agent, for a notice), child_env.
@@ -40,13 +40,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, Self
+from typing import Any, Protocol, Self
 
 import mux_shared
 from mux_shared import Capability, Host, HostListing, host_listing_json  # noqa: F401  (the machine registry's records)
-
-if TYPE_CHECKING:
-    from mux_layout_plan import LayoutBackend
 
 NAMES = mux_shared.BACKEND_NAMES
 LABELS = mux_shared.BACKEND_LABELS
@@ -167,12 +164,14 @@ class Provider(Protocol):
     - Timeouts: every multiplexer call is bounded; a bound that passes is the provider's error with code None. The
       bounds are the provider's own: 30 s a call by default, DESCRIBE_S (3 s) for describe, 5 s for Herdr's
       sidebar_status; list_hosts and EventStream.next take theirs as an argument.
-    - A gone pane: locate None, pane_alive False, close_pane nothing, describe ('', ''), agent_state None;
-      send_text, send_keys and capture raise the provider's error.
+    - A gone pane: locate None, pane_alive False, pane_instance None, close_pane nothing, describe ('', ''),
+      agent_state None; send_text, send_keys and capture raise the provider's error.
     - "Alive" is the pane's ID only: pane_alive says whether the multiplexer still has a pane with that ID, not
       whether its program still runs (a Rex block may stay open after its program exits) nor whether it is still
       the one recorded (Herdr reuses pane IDs). Only locate proves a recorded pane is still the program's; close
       what locate found, never a pane by a recorded ID alone.
+    - Instances: (server_id, pane ID, pane_instance) names one pane for its whole life. pane_instance differs for a
+      pane that is later given the same ID (Herdr after a restart), so a record keyed by it goes stale with the pane.
     """
 
     name: str  # "rex" | "herdr": the key of NAMES, LABELS and mux_shared.CAPABILITIES
@@ -206,6 +205,19 @@ class Provider(Protocol):
         multiplexer's order. The provider's error when it cannot list them."""
         ...
 
+    def server_id(self) -> str:
+        """The multiplexer server this provider talks to, as a stable string: the namespace its pane IDs are unique in
+        (Rex: the server's host_id, the same across its restarts, else its instance_id; Herdr: its session's socket
+        path). No secret in it; the provider's error when it cannot tell."""
+        ...
+
+    def pane_instance(self, pane: str) -> str | None:
+        """The identity of the pane that holds the ID `pane` now, never shared by a pane later given the same ID (Rex:
+        the block ID itself, since Rex does not hand a block's ID to another; Herdr: its shell's PID and that
+        process's start time, which follow a pane moved to a new ID); None once the pane is gone. The
+        provider's error when the multiplexer cannot tell."""
+        ...
+
     # panes
     def open_pane(self, workspace: str, label: str, cwd: Path, argv: list[str], env: Mapping[str, str]) -> Ids:
         """Open a pane labeled `label` in `workspace` (an ID), never focused, running `argv` in `cwd` with `env`
@@ -224,7 +236,7 @@ class Provider(Protocol):
 
     def locate(self, ids: Mapping[str, Any], label: str) -> Ids | None:
         """Where the recorded pane `ids` (labeled `label`) is now: `ids` updated to its current IDs, None once it
-        is gone or no longer the program's (Herdr: its label and shell PID both, following a pane herdr-layout
+        is gone or no longer the program's (Herdr: its label and shell PID both, following a pane
         moved to a new ID). The provider's error when the multiplexer cannot tell."""
         ...
 
@@ -275,7 +287,7 @@ class Provider(Protocol):
 
     def named_agent_state(self, name: str) -> str | None:
         """The state of the live agent called `name` (Herdr names a lane's agent after its lane, and the name follows
-        a pane herdr-layout moved), None when no agent has that name or the provider names no agents (Rex: the start
+        a moved pane), None when no agent has that name or the provider names no agents (Rex: the start
         record is the only registry, so ask agent_state of its pane). The provider's error when the multiplexer
         cannot tell."""
         ...
@@ -305,15 +317,6 @@ class Provider(Protocol):
     def prepare_notify(self) -> None:
         """Before a wait detaches from the caller's terminal: keep what a later notify needs from it (Rex remembers
         the terminal in MUX_NOTICE_TTY; Herdr needs nothing). Never raises."""
-        ...
-
-    # layout
-    def layout(self, main: str) -> LayoutBackend:
-        """The layout of the tab holding pane `main` (mux_layout_plan.LayoutBackend: read its tree, rearrange it,
-        bring panes from other tabs, open a preset), on the multiplexer's own layout interface (Rex: the control API
-        through `rex api call`; Herdr: the server's socket). Its commands raise the layout's own error (its fail():
-        mux-layout's LayoutError, herdr-layout's HerdrError); building it raises the provider's error where that
-        interface cannot be reached (no rex; Herdr without HERDR_SOCKET_PATH)."""
         ...
 
     # machines
@@ -360,7 +363,9 @@ class LaneProvider(Provider, Protocol):
     code at the end of its message where it has one ("... failed (pane_not_found)").
 
     - identity: own_pane (the caller's pane: {pane_id, tab_id, workspace_id, label}, or the error saying to pass
-      --workspace), panes (the live panes as {pane_id, label} rows; `local`: this machine's server, not the lane's).
+      --workspace), panes (the live panes as {pane_id, label} rows; `local`: this machine's server, not the lane's;
+      `timeout`: one bound, in seconds, for every multiplexer call of the listing together, past which it is the
+      `unresponsive` error).
     - agents: look ((pane, state, error, note) of the lane's agent now: note is a harness error or a dialog's text
       where the provider knows it; error "agent_not_found" once it is gone), restore_identity (give a restarted
       harness its lane name back: `restores_identity` says whether the provider names agents at all), agent_name (the
@@ -385,7 +390,7 @@ class LaneProvider(Provider, Protocol):
     # identity
     def own_pane(self) -> dict: ...
 
-    def panes(self) -> list[dict]: ...
+    def panes(self, timeout: float | None = None) -> list[dict]: ...
 
     # agents
     def look(self, lane: str, *, restore: bool = True,

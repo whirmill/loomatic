@@ -149,9 +149,9 @@ class LaneRexCloseTest(LaneRexTestCase):
         index = ran("--help")
         self.assertTrue(index.stdout.startswith("usage: lane "), index.stdout[:200])
         self.assertIn("delegated Rex lanes", index.stdout)
-        self.assertIn("  lane start  <name>", index.stdout)
         self.assertTrue(ran("send", "--help").stdout.startswith("usage: lane send "))
         everything = ran("help", "all").stdout
+        self.assertIn("  lane start  <name>", everything)  # the synopsis: `help all` only since #234
         self.assertIn("== lane start", everything)
         self.assertIn("Rex lane <lane>: CHECKPOINT <text> (still <state>); re-arm: lane wait <lane>", everything)
         self.assertIn("lane/<lane>", everything, "a state path is no command word")

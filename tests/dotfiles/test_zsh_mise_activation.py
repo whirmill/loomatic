@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from detached import run_detached
 from gate_python import SYSTEM_DIRS, python_dir, system_path
 from test_zsh_startup import fixture, run_zsh
 
@@ -74,8 +75,8 @@ def mise_calls(home: Path) -> list[str]:
 def run(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     zsh = shutil.which("zsh")
     assert zsh, "zsh is required"
-    return subprocess.run([zsh, *args], env=env, cwd=env["HOME"], text=True, capture_output=True, check=False,
-                          timeout=20)
+    return run_detached([zsh, *args], env=env, cwd=env["HOME"], text=True, capture_output=True, check=False,
+                        timeout=20)
 
 
 def rows(output: str) -> list[list[str]]:
