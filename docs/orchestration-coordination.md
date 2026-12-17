@@ -434,21 +434,22 @@ the lane's machine) and the caller's cursor beside it (stage 13, #234):
 ```sh
 usage_log() ( # this machine's usage log, its rotation first
   dir="${XDG_STATE_HOME:-$HOME/.local/state}/lane"
-  cat "$dir/events.jsonl.1" "$dir/events.jsonl" 2>/dev/null
+  cat "$dir/events.jsonl.1" "$dir/events.jsonl" 2>/dev/null || true # no rotation yet: no error
 )
 # A lane's timeline: its rows since its last start (every lane of that name: drop the line with rindex).
 lane_timeline() {
   usage_log | jq -nRr --arg lane "$1" '
     [inputs | fromjson? | objects | select(.target == $lane)]
     | .[(map(.ev) | rindex("start")) // 0:]
-    | .[] | [.ts, .ev, (del(.v, .ts, .machine, .ev, .target) | to_entries | map("\(.key)=\(.value)") | join(" "))]
+    | .[] | [(.ts, .ev | tostring), (del(.v, .ts, .machine, .ev, .target) | to_entries
+      | map("\(.key)=\(.value)") | join(" "))]
     | @tsv'
 }
 # A day's starts (YYYY-MM-DD, today by default): time, lane, harness, backend, caller and `forced` (over the cap).
 lane_starts() {
   usage_log | jq -nRr --arg day "${1:-$(date -u +%F)}" '
-    inputs | fromjson? | objects | select(.ev == "start" and (.ts | startswith($day)))
-    | [.ts, .target, .kind // "", .backend // "", .caller // "", if .forced then "forced" else "" end] | @tsv'
+    inputs | fromjson? | objects | select(.ev == "start" and (.ts | strings // "" | startswith($day)))
+    | [(.ts, .target, .kind, .backend, .caller | . // "" | tostring), if .forced then "forced" else "" end] | @tsv'
 }
 ```
 
