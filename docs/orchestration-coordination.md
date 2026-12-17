@@ -206,16 +206,18 @@ alone would end while the lane has not finished. Every result therefore goes to 
 `RESULT: done` or `RESULT: BLOCKED <reason>`: `send --new-result` allocates one (Pi: `lane_wait` with `prompt` and
 `new_result`) and `send --brief` uses the brief's (Pi: `lane_wait` with `brief`). The lane's assignment record keeps
 it, so every wait on the lane, a re-armed `lane wait <lane>` and an addendum's included, waits on it: after the resume
-phase it ends at that line, at `blocked` or at the timeout, never at idle or done. No command names a path (#234 B9
-retired `--until-file` on `send` and `wait`, and Pi's `result_file`); `lane result --file PATH` still reads any file.
+phase it ends at that line, at `blocked` or at the timeout, never at idle or done. No command names a path but
+`lane result --file PATH`, which reads any file.
 
 - The line is the assignment's: its file is new (a name `--new-result` never gave out before, a brief's refused once
-  it is there), and no file time or earlier content is compared (#234 B9 retired that freshness marker, the record's
-  `prior_result`). What a caller was given is no news to it: the result its wait, watch or `lane result` gave it
-  (its cursor), and after an addendum the one it was given before (the cursor's `answered`: an answered `RESULT:
-  BLOCKED` never ends the addendum's wait, which judges the lane by its state until the file changes). A reused
-  lane's new task gets a new file, so it never meets the previous task's line. A closing code fence and Markdown
-  emphasis, heading or quote marks around the line are tolerated.
+  it is there), and no file time is compared. Each send records the file as it found it (the record's `at_send`
+  digest, under the records lock before the prompt goes in): a `RESULT:` line whose file still has that digest is no
+  result of that send, for every caller (one mid-flight, one taking over from another pane, the shared `default`), so
+  an addendum's wait, `lane status` and the lane guard judge the lane by its state until the file changes. What a
+  caller was given is no news to it either: the result its wait, watch or `lane result` gave it (its cursor), and after
+  an addendum the one it was given before (the cursor's `answered`). A wait reports, delivers and closes on one read
+  of the file, taken once the lane settled. A reused lane's new task gets a new file, so it never meets the previous
+  task's line. A closing code fence and Markdown emphasis, heading or quote marks around the line are tolerated.
 - Each `send` writes its target's assignment record on the target's machine (a lane's `.meta/assignment.json`, or a
   bare pane's under `.pane/`; keyed to the pane instance, so a pane ID given out again starts blank) before the prompt
   goes in: its send ID, result path and time. `--new-result` or `--brief` starts a new assignment (both result digests
@@ -237,9 +239,9 @@ retired `--until-file` on `send` and `wait`, and Pi's `result_file`); `lane resu
   that much of the cursors kept here too), so two callers each get every outcome once. The shared `default` caller (no terminal, no `--as`: anyone may be it) keeps no cursor:
   each of its waits replays the send's result and checkpoints rather than one `default` waiter taking them from
   another. A result is news to a caller until its cursor holds its digest: a result only announced (laneguard's
-  notice, or the notice of a Codex wake that failed) is returned by the next wait, and one delivered before (to another
-  caller, to `default`, or before an addendum) is given again, marked "already delivered before": a duplicate at worst,
-  never a loss. A cursor is written only while the record still holds the pane instance, send and send time the wait
+  notice, or the notice of a Codex wake that failed) is returned by the next wait, and one delivered before to another
+  caller or to `default` (and not the file as the last send found it) is given again, marked "already delivered
+  before": a duplicate at worst, never a loss. A cursor is written only while the record still holds the pane instance, send and send time the wait
   judged, so an older wait ending late never overwrites a newer send's.
   A re-armed wait of the same caller stays silent on a late idle or done of a result it was given. Only once the
   outcome was printed (Codex: `codex queue` exited 0) does the wait write the record's `delivered` digest, its `failure` (a failed
