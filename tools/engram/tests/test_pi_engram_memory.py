@@ -172,6 +172,8 @@ class MemoryPackageTests(unittest.TestCase):
                          "Engram project memory is active here (rules: skill `engram-memory`).")
         self.assertIn('run `agent-memory search "<terms>"`', memory.PROTOCOL)
         self.assertNotIn("pi-memory", memory.PROTOCOL)
+        self.assertIn("save it to project scope without being asked.", memory.PROTOCOL)
+        self.assertIn("- Verify the paths, commands and state a note names before relying on it.", memory.PROTOCOL)
         self.assertEqual(empty["notes"], 0)
         self.assertEqual(empty["text"], "")  # unchanged for Pi, which formats text itself
         self.assertEqual(empty["context"], f"{memory.PROTOCOL}\n\nNo notes saved yet for this repository.")
