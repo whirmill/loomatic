@@ -13,8 +13,12 @@ count through `reserve()`, which leaves an in-flight entry of its own attempt (`
 and machine inside) until the start ends either way (release()): concurrent starts see each other, so N of them
 against K free places admit at most K. Each entry stays flock-ed by its attempt, so it counts exactly while that
 attempt runs: the kernel drops the lock even after SIGKILL (no PID reuse), and the next reserve() sweeps it.
-A multiplexer that cannot be asked counts no live lane, its provider's calls bounded by their own timeouts; one whose
-server failed (not one that timed out) is `down`, and the start's one-writer check does not ask it again.
+Every multiplexer call of one count shares one bound (PROBE_S, well below LOCK_WAIT_S), passed to each provider's
+panes(timeout=...): each multiplexer is listed once, so a slow or wedged server never holds the lock long enough to
+starve another start. A multiplexer that cannot be asked is `unasked`, with why: one whose server failed (not one
+that timed out) is `down`, its lanes counted as gone, and the start's one-writer check does not ask it again; one
+that timed out, or was left out of time, may well have live panes: its lanes are `unknown`, and lane start refuses
+when they could reach the cap (starting.admission_check).
 """
 from __future__ import annotations
 
@@ -30,11 +34,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .api import live_lanes
-from .backend import LocalPanes, named
+from .backend import LocalPanes, named, pane_ids, record_backend
 from .errors import LaneError
-from .state import read_json, state_dir
+from .state import lane_records, read_json, state_dir
 
-LOCK_WAIT_S = 120.0  # holders list each multiplexer once (bounded calls) and write one small file
+LOCK_WAIT_S = 120.0  # holders list each multiplexer once (bounded by PROBE_S) and write one small file
+PROBE_S = 20.0  # every multiplexer call of one count together, well below LOCK_WAIT_S
 
 
 def flights_dir() -> Path:
@@ -159,29 +164,45 @@ def release(flight: Flight) -> None:
 
 
 class Listing(LocalPanes):
-    """LocalPanes for a count (each multiplexer listed once, through the provider interface), keeping `down`: the
-    multiplexers whose server failed, which the start's one-writer check (checkouts.cwd_taken) skips; never one that
-    only timed out (its panes may well be alive: that check asks it again)."""
+    """LocalPanes for a count: each multiplexer listed once, through the provider interface, every call within what
+    is left of the count's one bound (PROBE_S; `budget`: another). `unasked`: the multiplexers it could not list, with
+    why ("timed out", "out of time": the bound was spent before it was asked, "failed"); `down`: those whose server
+    failed, which the start's one-writer check (checkouts.cwd_taken) skips; never one that only timed out or ran out
+    of time (its panes may well be alive: that check asks it again)."""
 
-    def __init__(self) -> None:
+    def __init__(self, budget: float | None = None) -> None:
         super().__init__()
+        self.deadline = time.monotonic() + (PROBE_S if budget is None else budget)
+        self.unasked: dict[str, str] = {}
         self.down: set[str] = set()
 
     def live(self, name: str) -> set[str] | None:
         if name not in self._live:
+            self._live[name] = None
+            left = self.deadline - time.monotonic()
+            if left <= 0.05:
+                self.unasked[name] = "out of time"
+                return None
             try:
-                self._live[name] = {item["pane_id"] for item in named(name).panes()}
+                self._live[name] = pane_ids(named(name).panes(timeout=left))
             except (LaneError, OSError) as error:
-                self._live[name] = None
-                if not unresponsive(error):
+                if unresponsive(error, name):
+                    self.unasked[name] = "timed out"
+                else:
+                    self.unasked[name] = "failed"
                     self.down.add(name)
         return self._live[name]
 
+    def unknown(self) -> dict[str, str]:
+        """The multiplexers not asked whose panes may be alive (timed out, out of time): name -> why."""
+        return {name: why for name, why in self.unasked.items() if name not in self.down}
 
-def unresponsive(error: BaseException) -> bool:
-    """Whether a multiplexer call failed by its timeout (backend_herdr.herdr_json's herdr_unresponsive,
-    backend_rex.rex_run's rex_unresponsive), not by a server that answered with a failure or could not be run."""
-    return str(error).endswith(("(herdr_unresponsive)", "(rex_unresponsive)"))
+
+def unresponsive(error: BaseException, name: str) -> bool:
+    """Whether a call to multiplexer `name` failed by its bound (the provider's `unresponsive` code ending the error:
+    backend_herdr.herdr_json's herdr_unresponsive, backend_rex.rex_run's rex_unresponsive), not by a server that
+    answered with a failure or could not be run."""
+    return str(error).endswith(f"({named(name).unresponsive})")
 
 
 def count(skip: str | None = None, here: LocalPanes | None = None) -> tuple[int, list[tuple[str, dict]]]:
@@ -191,6 +212,21 @@ def count(skip: str | None = None, here: LocalPanes | None = None) -> tuple[int,
     names = {lane for lane, _ in live}
     flights = [lane for lane, _ in in_flight(None, skip) if lane not in names]
     return len(live) + len(flights), live
+
+
+def unknown_lanes(skip: str | None, here: Listing) -> dict[str, list[str]]:
+    """After a count on `here`: per multiplexer it could not ask whose panes may be alive (Listing.unknown), the
+    lanes of this machine recorded on it that the count did not include (a start in flight is counted already)."""
+    unknown = here.unknown()
+    if not unknown:
+        return {}
+    flying = {lane for lane, _ in in_flight(None, skip)}
+    found: dict[str, list[str]] = {}
+    for lane, record in lane_records():
+        backend = record_backend(record) or "herdr"
+        if lane != skip and not record.get("machine") and backend in unknown and lane not in flying:
+            found.setdefault(backend, []).append(lane)
+    return found
 
 
 def report_fields() -> dict | None:

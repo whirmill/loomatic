@@ -20,7 +20,7 @@ import mux_shared
 from . import ctx
 from .backend import LocalPanes, chosen_name, current, record_backend
 from .backend_herdr import (  # noqa: F401  (Herdr's transport, re-exported for its callers)
-    call_bound, herdr, herdr_argv, herdr_json, herdr_session, pane_run, pinned_herdr,
+    call_bound, herdr, herdr_argv, herdr_json, pane_run,
 )
 from .config import LANE_NAME
 from .errors import LaneError

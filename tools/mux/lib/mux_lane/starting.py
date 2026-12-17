@@ -310,22 +310,44 @@ def admission_check(name: str, force: bool, report: dict | None = None) -> Admis
     raises it once the lock is released). The only admission rule: no load, CPU or coordinator count. `report`:
     this machine's lane-heavy report, asked before the admission lock; without one (lane-heavy unavailable) the
     budget is read here (mux_heavy.lane_budget_info), so the cap always holds. A start forwarded here is admitted
-    here, as one typed here."""
+    here, as one typed here.
+
+    A multiplexer the count could not ask is named on the cap line ("not asked: rex (timed out)"). One whose server
+    failed counts its lanes as gone (a down or missing server has no live pane); one that timed out or ran out of the
+    count's bound may still run its lanes, so the start never crosses the cap unknowingly: when those lanes and the
+    counted ones reach the cap, it is refused unless --force."""
     budget, origin = (report or {}).get("lane_budget"), (report or {}).get("lane_budget_source")
     if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
         budget, origin, _ = mux_heavy.lane_budget_info()
     source = " from LANE_HEAVY_LANE_BUDGET" if origin == "LANE_HEAVY_LANE_BUDGET" else ""
     here = admission.Listing()
     lanes, live = admission.count(name, here)
+    unknown = admission.unknown_lanes(name, here)
     line = (f"lanes on this machine: {lanes} (starts in flight included) of its cap {budget} (lane-heavy's lane "
             f"budget{source})")
+    notes = []
+    for backend, why in sorted(here.unasked.items()):
+        if unknown.get(backend):
+            why += f", {len(unknown[backend])} lane(s) not counted"
+        elif why == "failed":
+            why += ", its lanes counted as gone"
+        notes.append(f"{backend} ({why})")
+    if notes:
+        line += f"; not asked: {', '.join(notes)}"
     down = frozenset(here.down)
-    if lanes < budget:
+    unseen = sum(len(lanes_there) for lanes_there in unknown.values())
+    if lanes + unseen < budget:
         return Admission(line, down=down)
-    over = f"{lanes} lane(s) reach the cap of {budget}"
+    if lanes >= budget:
+        over = f"{lanes} lane(s) reach the cap of {budget}"
+        refused, forced = f"this machine is at its lane cap: {over} ({line})", "at the cap"
+    else:
+        where = ", ".join(sorted(unknown))
+        over = f"{lanes} lane(s) and {unseen} not asked on {where} may reach the cap of {budget}"
+        refused, forced = f"this machine may be at its lane cap: {over} ({line})", "maybe at the cap"
     if not force:
-        return Admission(line, refused=f"this machine is at its lane cap: {over} ({line})", live=live, down=down)
-    return Admission(f"{line}; at the cap, started with --force",
+        return Admission(line, refused=refused, live=live, down=down)
+    return Admission(f"{line}; {forced}, started with --force",
                      {"budget": budget, "over": [over], "live": {"lanes": lanes}, "forced": "--force"}, down=down)
 
 

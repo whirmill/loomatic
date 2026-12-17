@@ -131,9 +131,13 @@ runs on (here, where the lane runs) and prints its cap line: its live lanes
 one) plus the starts in flight there, each lane once. It refuses, unless
 --force, when that count reaches lane-heavy's lane budget (LANE_HEAVY_LANE_BUDGET,
 else about cores/1.5): the one admission rule (no load, CPU or coordinator
-count). The count and the start's reservation hold one lock, so concurrent
-starts cannot all pass, and a start that fails frees its place. A start with
---machine is admitted there, by that machine's own `lane` (`help machines`).
+count). A multiplexer the count cannot ask is named on that line ("not asked:
+rex (timed out, ...)"): a down one counts no live lane; one that timed out may
+still run its lanes, so the start is refused, unless --force, when they could
+reach the cap. The count and the start's reservation hold one lock, so
+concurrent starts cannot all pass, and a start that fails frees its place. A
+start with --machine is admitted there, by that machine's own `lane` (`help
+machines`).
 --force lifts only the cap, and is recorded in the lane history: a taken name,
 and a --wt-branch worktree another lane or mux-job works in, are refused with
 --force too.

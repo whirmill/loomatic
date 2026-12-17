@@ -27,6 +27,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_HERDR_JSON, FAKE_REX, guarded, write_fakes  # noqa: E402
+from fake_provider import FakeProvider  # noqa: E402
 from gate_python import system_path  # noqa: E402
 from test_lane_core import FAKE_HEAVY, LifecycleTestCase, ROOT, TOOL, lane_module, no_auto_prune  # noqa: E402
 from test_lane_rex import CALLER, HERDR_COORDINATOR, SESSION, LaneRexTestCase  # noqa: E402
@@ -114,6 +115,24 @@ with open(os.environ["FAKE_REX_CALLS"], "a") as log:
 time.sleep(float(os.environ.get("FAKE_REX_HANG_S") or 10.0))
 """)
 
+# Fake `rex` with sessions (FAKE_REX_SESSIONS of them) whose `rex ls` answers at once and whose every `block ls` is
+# slow (FAKE_REX_BLOCK_S), each answering within its own LANE_CALL_S: logs every call. (A `block ls` past its own bound
+# ends the listing there, rex_unresponsive; slow ones that answer are what only one bound for the count limits.)
+FAKE_REX_SLOW_SESSIONS = guarded(r"""#!/usr/bin/env python3
+import json, os, sys, time
+# @fake-mux-guard@
+fixture_guard()
+with open(os.environ["FAKE_REX_CALLS"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\n")
+    log.flush()
+if "block" in sys.argv[1:]:
+    time.sleep(float(os.environ.get("FAKE_REX_BLOCK_S") or 1.5))
+    print(json.dumps({"blocks": []}))
+    sys.exit(0)
+sessions = int(os.environ.get("FAKE_REX_SESSIONS") or 4)
+print(json.dumps({"sessions": [{"session_id": f"session:{idx}"} for idx in range(sessions)]}))
+""")
+
 # Wrapper around fake `rex`: adds an optional delay on `window new` (FAKE_WINDOW_DELAY_S) so concurrent
 # starts remain in-flight while siblings race admission. (FAKE_REX itself already flocks its state file.)
 DELAYED_REX_WRAPPER = r"""#!/usr/bin/env python3
@@ -170,14 +189,16 @@ def wait_for_file(path: Path, timeout_s: float = 10.0) -> bool:
     return path.exists()
 
 
-def run_lane_with_lock_wait(env: dict[str, str], lock_wait_s: float, *args: str,
+def run_lane_with_lock_wait(env: dict[str, str], lock_wait_s: float, *args: str, probe_s: float | None = None,
                             timeout: float = 30.0) -> subprocess.CompletedProcess[str]:
-    """Run the real `lane` launcher with a shortened `mux_lane.admission.LOCK_WAIT_S` for lock-starvation tests."""
+    """Run the real `lane` launcher with a shortened `mux_lane.admission.LOCK_WAIT_S` for lock-starvation tests (and
+    `probe_s`: a shortened PROBE_S, the bound of one count's multiplexer calls)."""
     code = (
         "import sys; from pathlib import Path; "
         f"sys.path.insert(0, {str(ROOT / 'tools/mux/lib')!r}); "
         "import mux_lane.admission as _adm; "
         f"_adm.LOCK_WAIT_S = {lock_wait_s!r}; "
+        + (f"_adm.PROBE_S = {probe_s!r}; " if probe_s is not None else "") +
         "from mux_dispatch.core import main; "
         f"sys.exit(main('lane', sys.argv[1:], Path({str(ROOT / 'tools/mux/bin')!r})))"
     )
@@ -209,7 +230,7 @@ def install_concurrency_wrappers(bin_dir: Path, backend: str) -> None:
 
 
 class HerdrAdmissionTests(LifecycleTestCase):
-    """Atomic admission, coordinator counts and gated modes on Herdr."""
+    """The cap on Herdr: atomic, lanes only (forwarded and cross-backend ones included), its probes bounded."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -482,6 +503,8 @@ class HerdrAdmissionTests(LifecycleTestCase):
         started = self.run_tool("start", "herdr-down", "--kind", "claude", "--cwd", str(self.cwd), FAKE_BUDGET="5",
                                 LANE_REX=str(down_rex), FAKE_REX_CALLS=str(calls_log))
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        # A down server has no live pane: its lanes count as gone (no refusal), and the cap line says it was not asked.
+        self.assertIn("not asked: rex (failed, its lanes counted as gone)", started.stdout)
         start_calls = calls_log.read_text().splitlines()
         self.assertLessEqual(len(start_calls), 1, f"expected <=1 failing rex call, got {len(start_calls)}: {start_calls}")
 
@@ -494,6 +517,7 @@ class HerdrAdmissionTests(LifecycleTestCase):
         missing_start = self.run_tool("start", "herdr-missing", "--kind", "claude", "--cwd", str(self.cwd),
                                       "--share-cwd", FAKE_BUDGET="5")
         self.assertEqual(missing_start.returncode, 0, missing_start.stdout + missing_start.stderr)
+        self.assertIn("not asked: rex (failed, its lanes counted as gone)", missing_start.stdout)
 
     def test_the_starts_own_multiplexer_down_in_admission_is_asked_again_for_its_one_writer_check(self) -> None:
         # Review nit (#220): Herdr fails the admission count's `pane list`, then recovers before the one-writer check:
@@ -521,6 +545,8 @@ class HerdrAdmissionTests(LifecycleTestCase):
         # call of the start, the fake Herdr's too (two Python processes behind a flock, each a start-up on a
         # loaded machine): 0.4 s made them fail as `herdr_unresponsive`, so the bound is 2 s and the lock wait
         # 3x it (one hanging probe fits, six do not).
+        # A Rex that timed out may still run those 6 lanes (#234 review): the cap line names it, and a start they
+        # could put at the cap is refused unless --force.
         install_concurrency_wrappers(self.bin_dir, "herdr")
         self.seed_rex_records(lanes=4, forwarded=2)
         hang_rex = self.base / "rex-hang"
@@ -535,10 +561,11 @@ class HerdrAdmissionTests(LifecycleTestCase):
             "FAKE_REX_CALLS": str(calls_log),
             "FAKE_REX_HANG_S": "10.0",
             "LANE_CALL_S": "2.0",
-            "FAKE_BUDGET": "5",
+            "FAKE_BUDGET": "10",
         }
         # Two concurrent Herdr starts synchronized before admission.locked(): neither is refused as
-        # "admission is busy" under LOCK_WAIT_S=6, and at most 1 failing Rex call runs per start.
+        # "admission is busy" under LOCK_WAIT_S=6, and at most 1 failing Rex call runs per start. 0 lanes counted
+        # and 6 not asked stay under the cap of 10: admitted, the line naming Rex.
         barrier = self.base / "barrier-hang"
         names = ["herdr-hang-1", "herdr-hang-2"]
 
@@ -553,9 +580,28 @@ class HerdrAdmissionTests(LifecycleTestCase):
         for name, res in results.items():
             self.assertEqual(res.returncode, 0, f"{name} failed (admission lock starved?): {res.stdout}\n{res.stderr}")
             self.assertNotIn("admission is busy", res.stderr)
+            self.assertIn("not asked: rex (timed out, 6 lane(s) not counted)", res.stdout)
         total_calls = calls_log.read_text().splitlines()
         self.assertLessEqual(len(total_calls), len(names),
                              f"expected <=1 failing rex call per start (<= {len(names)}), got {len(total_calls)}")
+
+        # 2 Herdr lanes counted and 6 Rex lanes not asked reach the cap of 8: refused, nothing recorded; under 9
+        # admitted; --force lifts the refusal and says so.
+        refused = run_lane_with_lock_wait({**common, "FAKE_BUDGET": "8"}, 6.0, "start", "herdr-hang-3", "--kind",
+                                          "claude", "--cwd", str(self.cwd), "--share-cwd")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("this machine may be at its lane cap: 2 lane(s) and 6 not asked on rex may reach the cap of 8",
+                      refused.stderr)
+        self.assertIn("--force", refused.stderr)
+        self.assertFalse((self.lanes / "herdr-hang-3.lane").exists())
+        forced = run_lane_with_lock_wait({**common, "FAKE_BUDGET": "8"}, 6.0, "start", "herdr-hang-3", "--kind",
+                                         "claude", "--cwd", str(self.cwd), "--share-cwd", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        self.assertIn("maybe at the cap, started with --force", forced.stdout)
+        admitted = run_lane_with_lock_wait({**common, "FAKE_BUDGET": "10"}, 6.0, "start", "herdr-hang-4", "--kind",
+                                           "claude", "--cwd", str(self.cwd), "--share-cwd")
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertIn("lanes on this machine: 3 ", admitted.stdout)
 
         # Single `lane-heavy status --json`: at most one timed-out Rex call.
         calls_log.write_text("")
@@ -564,6 +610,38 @@ class HerdrAdmissionTests(LifecycleTestCase):
         self.assertEqual(heavy_res.returncode, 0, heavy_res.stderr)
         heavy_calls = calls_log.read_text().splitlines()
         self.assertLessEqual(len(heavy_calls), 1, f"expected <=1 hanging rex call, got {len(heavy_calls)}")
+
+    def test_a_multi_session_rex_whose_block_ls_hangs_holds_the_lock_within_one_count_bound(self) -> None:
+        # #234 review: `rex ls` answers 6 sessions and each `block ls` takes 1.5 s, within its own LANE_CALL_S=2.
+        # Each call bounded on its own, one count holds the admission lock ~9 s, past a concurrent start's
+        # LOCK_WAIT_S=6 ("busy"); every call of the count shares one bound (PROBE_S, 2.5 s here), so both starts
+        # are admitted, the cap line naming the Rex it could not finish listing.
+        install_concurrency_wrappers(self.bin_dir, "herdr")
+        self.seed_rex_records(lanes=2, forwarded=0)
+        slow_rex = self.base / "rex-slow-sessions"
+        slow_rex.write_text(FAKE_REX_SLOW_SESSIONS)
+        slow_rex.chmod(0o755)
+        calls_log = self.base / "rex-sessions-calls.jsonl"
+        calls_log.touch()
+        common = {**self.env, "LANE_REX": str(slow_rex), "FAKE_REX_CALLS": str(calls_log), "FAKE_REX_SESSIONS": "6",
+                  "FAKE_REX_BLOCK_S": "1.5", "LANE_CALL_S": "2.0", "FAKE_BUDGET": "10"}
+        barrier = self.base / "barrier-sessions"
+        names = ["herdr-sess-1", "herdr-sess-2"]
+
+        def launch(name: str) -> subprocess.CompletedProcess[str]:
+            env = {**common, "FAKE_BARRIER_DIR": str(barrier), "FAKE_BARRIER_N": str(len(names))}
+            return run_lane_with_lock_wait(env, 6.0, "start", name, "--kind", "claude", "--cwd", str(self.cwd),
+                                           "--share-cwd", probe_s=2.5)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
+            results = dict(zip(names, pool.map(launch, names)))
+        for name, res in results.items():
+            self.assertNotIn("admission is busy", res.stderr, f"{name}: one count held the lock past the bound")
+            self.assertEqual(res.returncode, 0, f"{name}: {res.stdout}\n{res.stderr}")
+            self.assertIn("not asked: rex (timed out, 2 lane(s) not counted)", res.stdout)
+        block_calls = [line for line in calls_log.read_text().splitlines() if '"block"' in line]
+        # Within 2.5 s at most two `block ls` calls start per count (the second gets what is left), never all 6.
+        self.assertLessEqual(len(block_calls), 2 * len(names), block_calls)
 
     def test_concurrent_same_name_start_preserves_in_flight_reservation(self) -> None:
         # Start A and Start B both start lane `dup` against budget 1:
@@ -859,6 +937,90 @@ class AdmissionListingDownTests(unittest.TestCase):
                           unittest.mock.patch.object(backend_rex, "rex_bin", lambda s=script: str(s))):
                         self.assertIsNone(listing.live(name))
                     self.assertEqual(name in listing.down, down, listing.down)
+
+
+class AdmissionListingBoundTests(unittest.TestCase):
+    """#234 review: one count's multiplexer calls share one bound (admission.PROBE_S), passed through the provider
+    interface (LaneProvider.panes(timeout=...)); a multiplexer past it is not asked, its lanes unknown, never `down`;
+    a malformed panes() row never matches a record."""
+
+    def setUp(self) -> None:
+        self.admission = lane_module("admission")
+        self.backend = importlib.import_module("mux_lane.backend")
+        provider_error = importlib.import_module("mux_lane.events").provider_error
+        self.herdr, self.rex = FakeProvider(error=provider_error), FakeProvider(error=provider_error)
+        self.rex.pane_format = "block:{serial:02d}"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lanes = Path(tmp.name) / "lane"
+        self.lanes.mkdir()
+        for patcher in (unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": tmp.name}),
+                        unittest.mock.patch.dict(self.backend._INSTANCES, {"herdr": self.herdr, "rex": self.rex})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def record(self, lane: str, pane_id: str | None, **fields: object) -> None:
+        record = {"kind": "claude", "cwd": "/tmp", "started": time.time(), **fields}
+        if pane_id is not None:
+            record["pane_id"] = pane_id
+        (self.lanes / f"{lane}.lane").write_text(json.dumps(record))
+
+    def test_each_listing_gets_what_is_left_of_one_bound_and_a_slow_one_is_unknown_not_down(self) -> None:
+        self.rex.listing_s = 30.0
+        listing = self.admission.Listing(budget=5.0)
+        self.assertIsNone(listing.live("rex"))
+        timeout = [call for call in self.rex.calls if call[0] == "panes"][-1][2]
+        self.assertTrue(timeout is not None and 0 < timeout <= 5.0, timeout)
+        self.assertEqual((listing.unasked, listing.down, listing.unknown()), ({"rex": "timed out"}, set(),
+                                                                             {"rex": "timed out"}))
+        # The bound spent: the next multiplexer is not asked at all.
+        listing.deadline = time.monotonic()
+        self.assertIsNone(listing.live("herdr"))
+        self.assertEqual(listing.unasked["herdr"], "out of time")
+        self.assertNotIn("panes", [call[0] for call in self.herdr.calls])
+        self.assertNotIn("herdr", listing.down)
+
+    def test_unknown_lanes_are_this_machines_records_on_a_multiplexer_not_asked(self) -> None:
+        live = self.herdr.add_pane("h-1")
+        self.record("h-1", live)
+        self.record("r-1", "block:01", backend="rex")
+        self.record("r-2", "block:02", backend="rex")
+        self.record("r-out", "block:03", backend="rex", machine="other-box")  # forwarded there: counted there
+        self.rex.listing_s = 30.0
+        listing = self.admission.Listing(budget=5.0)
+        lanes, _ = self.admission.count("new", listing)
+        self.assertEqual(lanes, 1)
+        self.assertEqual(self.admission.unknown_lanes("new", listing), {"rex": ["r-1", "r-2"]})
+        self.assertEqual(self.admission.unknown_lanes("r-1", listing), {"rex": ["r-2"]})
+
+    def test_a_malformed_panes_row_never_matches_a_record(self) -> None:
+        self.record("ghost", None, backend="rex")  # a corrupt record: no pane_id
+        self.record("real", "block:07", backend="rex")
+        rows: list[object] = [{"pane_id": None, "label": "x"}, {"pane_id": "block:07", "label": "real"}]
+        self.rex.panes = lambda timeout=None, local=False: rows  # type: ignore[method-assign]
+        self.assertEqual(self.admission.count("new", self.admission.Listing())[0], 1)
+        rows += [{"label": "no id"}, "junk", {"pane_id": ""}, {"pane_id": 7}]
+        listing = self.admission.Listing()
+        self.assertEqual(listing.live("rex"), {"block:07"})
+        self.assertEqual(self.backend.LocalPanes().live("rex"), {"block:07"})
+
+    def test_herdr_and_rex_listings_honor_the_bound_over_their_own_call_bound(self) -> None:
+        admission = lane_module("admission", LANE_CALL_S="30")
+        backend_herdr = importlib.import_module("mux_lane.backend_herdr")
+        backend_rex = importlib.import_module("mux_lane.backend_rex")
+        with tempfile.TemporaryDirectory() as raw:
+            hang = Path(raw) / "hang"
+            hang.write_text("#!/bin/sh\nexec sleep 30\n")
+            hang.chmod(0o755)
+            for name in ("herdr", "rex"):
+                with self.subTest(backend=name):
+                    listing = admission.Listing(budget=0.5)
+                    began = time.monotonic()
+                    with (unittest.mock.patch.object(backend_herdr, "herdr_argv", lambda args: [str(hang), *args]),
+                          unittest.mock.patch.object(backend_rex, "rex_bin", lambda: str(hang))):
+                        self.assertIsNone(listing.live(name))
+                    self.assertLess(time.monotonic() - began, 10.0)
+                    self.assertEqual(listing.unasked, {name: "timed out"})
 
 
 class LaneHeavyStatusBreakdownTests(unittest.TestCase):
