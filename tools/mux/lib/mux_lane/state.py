@@ -230,8 +230,8 @@ def _trace_lock(path: str, waited: float, held: float, frame: types.FrameType | 
 def lane_claim(lane: str) -> Iterator[bool]:
     """Nonblocking per-name start/close ownership; the kernel drops it even on SIGKILL.
 
-    Keep lock inodes stable across generations, outside the flat prune. The record directory lock is
-    only needed for each identity check and state change, not for the lifetime of this claim.
+    Keep lock inodes stable across generations, outside the lane's directory (close archives it). The record
+    directory lock is only needed for each identity check and state change, not for the lifetime of this claim.
     """
     directory = state_dir() / ".claims"
     directory.mkdir(parents=True, exist_ok=True)

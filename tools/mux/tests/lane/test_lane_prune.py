@@ -159,6 +159,7 @@ class PruneTests(PruneFixture):
         # An old link in the archive itself: removed, never followed.
         (self.outside / "data").mkdir()
         (self.outside / "data/file.md").write_text("target of a symlink")
+        (old / "nested/dirlink").symlink_to(self.outside / "data", target_is_directory=True)  # unlinked, not followed
         (self.archive_dir / "link-f-g4").symlink_to(self.outside / "data", target_is_directory=True)
         self.age(old)
         when = time.time() - self.OLD
@@ -253,6 +254,38 @@ class PruneTests(PruneFixture):
         code, rows = self.prune_here(pruning)  # that one's removal, interrupted, is finished by the next prune
         self.assertEqual((code, list(self.archive_dir.iterdir())), (0, []))
 
+    def test_a_prune_skips_an_archive_another_prune_is_removing(self) -> None:
+        """#234 D2 review: an archive another prune holds (its flock on the directory: taken before its claim, kept
+        through its removal) is skipped, never removed twice nor counted by this prune; once that prune is gone
+        (its lock with it) the next prune finishes it."""
+        import fcntl
+        busy = self.archived(".removing-busy-a-g1-0a1b2c3d", 0)  # claimed: another prune is removing it
+        held = self.archived("held-b-g2")  # locked by another prune about to claim it
+        self.archived("old-c-g3")
+        pruning = self.pruning()
+        fds = [os.open(path, os.O_RDONLY) for path in (busy, held)]
+        try:
+            for fd in fds:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]}):
+                self.assertEqual(pruning.after_close(), "; pruned 1 archive older than 14 days")  # old-c-g3 only
+            self.assertEqual(sorted(path.name for path in self.archive_dir.iterdir()),
+                             [".removing-busy-a-g1-0a1b2c3d", "held-b-g2"])
+            self.assertTrue((busy / "nested/deeper/result.md").exists() and (held / "brief.md").exists())
+            code, rows = self.prune_here(pruning)
+            self.assertEqual(code, 0)
+            for name in (".removing-busy-a-g1-0a1b2c3d", "held-b-g2"):
+                self.assertFalse(rows[name]["removed"], rows)
+                self.assertNotIn("failure", rows[name])
+                self.assertEqual(rows[name]["reason"], "taken by another prune")
+            self.assertTrue(busy.exists() and held.exists())
+        finally:
+            for fd in fds:
+                os.close(fd)
+        code, rows = self.prune_here(pruning)
+        self.assertEqual((code, list(self.archive_dir.iterdir())), (0, []))
+        self.assertTrue(rows["held-b-g2"]["removed"] and rows[".removing-busy-a-g1-0a1b2c3d"]["removed"], rows)
+
     def test_prune_and_its_dry_run_take_no_records_lock(self) -> None:
         import fcntl
         self.archived("old-a-g1")
@@ -302,6 +335,13 @@ class CloseBoundTests(PruneFixture):
         self.assertEqual(self.after_close(pruning), "")
         self.assertEqual([path.name for path in self.archive_dir.iterdir()], ["lane-3-g3"])
 
+    def test_a_zero_time_bound_starts_no_removal_even_within_one_clock_tick(self) -> None:
+        self.archived("lane-a-g1", 40)
+        pruning = self.pruning()
+        with unittest.mock.patch.object(pruning.time, "monotonic", return_value=1000.0):  # the clock never ticks
+            self.assertEqual(self.after_close(pruning, PRUNE_BOUND_S=0.0), "")
+        self.assertTrue((self.archive_dir / "lane-a-g1").exists())
+
     def test_a_cutoff_under_a_day_or_not_finite_prunes_nothing_at_close(self) -> None:
         self.archived("lane-a-g1", 0.6)
         for days in ("0.5", "0", "nan", "-1"):
@@ -310,6 +350,94 @@ class CloseBoundTests(PruneFixture):
                 with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]}):
                     self.assertEqual(pruning.after_close(), "")
                 self.assertTrue((self.archive_dir / "lane-a-g1").exists())
+
+
+class ArchiveTests(PruneFixture):
+    """pruning.archive and the archive's listing, in process: what close moves, where, and when it is old."""
+
+    def lane(self, name: str, days_ago: float = 30) -> Path:
+        """A lane's directory with its .meta, as old as `days_ago` (writes inside .meta never touch its mtime)."""
+        directory = self.dir / name
+        (directory / ".meta").mkdir(parents=True)
+        (directory / ".meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "generation": "g1"}))
+        (directory / "brief.md").write_text("brief")
+        self.age(directory, days_ago * 86_400)
+        return directory
+
+    def test_an_old_lane_directory_is_archived_young_before_a_concurrent_prune_can_see_it(self) -> None:
+        """#234 D2 review: the archive's age is set before the move, so a prune right after it keeps it."""
+        self.lane("lane-a")
+        pruning = self.pruning()
+        real, pending, seen = os.rename, [True], []
+
+        def rename_then_prune(source, target):
+            real(source, target)
+            if pending:  # a prune running right after the move, before archive returns
+                pending.pop()
+                seen.append(pruning.prune(1.0))
+        with unittest.mock.patch.object(pruning.os, "rename", rename_then_prune):
+            target = pruning.archive("lane-a", "g1")
+        self.assertEqual(target, self.archive_dir / "lane-a-g1")
+        self.assertEqual([entry.name for entry in seen[0].removed], [])
+        self.assertTrue((target / "brief.md").exists())
+        self.assertGreater(target.lstat().st_mtime, time.time() - 600)
+        self.assertFalse(os.path.lexists(self.dir / "lane-a"))
+
+    def test_a_link_in_place_of_the_lane_directory_is_left_alone(self) -> None:
+        (self.outside / "lane-dir").mkdir()
+        (self.outside / "lane-dir/brief.md").write_text("not this lane's")
+        (self.dir / "lane-b").symlink_to(self.outside / "lane-dir", target_is_directory=True)
+        pruning = self.pruning()
+        self.assertIsNone(pruning.archive("lane-b", "g1"))
+        self.assertIsNone(pruning.archive("lane-none", "g1"))  # no directory: nothing to move
+        self.assertTrue((self.dir / "lane-b").is_symlink())
+        self.assertEqual((self.outside / "lane-dir/brief.md").read_text(), "not this lane's")
+        self.assertFalse(os.path.lexists(self.archive_dir))  # nothing archived, so no archive made
+
+    def test_archive_names_clashing_unsafe_or_missing_generations(self) -> None:
+        pruning = self.pruning()
+        names = []
+        for generation in ("g1", "g1", "g1", "a-b/c.d", None):
+            self.lane("lane-c", 0)
+            names.append(pruning.archive("lane-c", generation).name)
+        self.assertEqual(names[:4], ["lane-c-g1", "lane-c-g1.2", "lane-c-g1.3", "lane-c-a_b_c_d"])
+        self.assertRegex(names[4], r"^lane-c-\d{14}$")  # no generation: the time of the close
+        self.assertEqual({path.name for path in pruning.archived("lane-c")}, set(names))
+        self.assertFalse(os.path.lexists(self.dir / "lane-c"))
+
+    def test_an_entry_without_a_hyphen_is_no_lanes_archive(self) -> None:
+        for name in ("solo", "solo-g1"):
+            (self.archive_dir / name).mkdir(parents=True)
+        pruning = self.pruning()
+        self.assertEqual([path.name for path in pruning.archived("solo")], ["solo-g1"])
+        self.assertEqual(pruning.lane_of("solo"), "")
+
+    def test_a_linked_archive_is_never_followed(self) -> None:
+        """#234 D2 review: an archive that is a link (to a directory elsewhere) is never followed: archive refuses to
+        move a lane into it, the listing is empty, prune and close's prune remove nothing there."""
+        elsewhere = self.outside / "elsewhere"
+        (elsewhere / "victim-a-g1").mkdir(parents=True)
+        (elsewhere / "victim-a-g1/keep.md").write_text("not an archive")
+        self.age(elsewhere / "victim-a-g1")
+        self.archive_dir.symlink_to(elsewhere, target_is_directory=True)
+        self.lane("lane-d")
+        pruning = self.pruning()
+        with self.assertRaises(NotADirectoryError):
+            pruning.archive("lane-d", "g1")
+        self.assertTrue((self.dir / "lane-d/brief.md").exists())
+        self.assertEqual(pruning.archived("victim-a"), [])
+        with unittest.mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.env["XDG_STATE_HOME"]}):
+            self.assertEqual(pruning.after_close(),
+                             "; archives not pruned (the archive is no real directory: a link is never followed)")
+        for args in (("prune",), ("prune", "--dry-run"), ("prune", "--days", "0")):
+            with self.subTest(args=args):
+                result = self.run_tool(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn(f"{self.archive_dir}: the archive is no real directory", result.stderr)
+        self.assertEqual([path.name for path in elsewhere.iterdir()], ["victim-a-g1"])
+        self.assertEqual((elsewhere / "victim-a-g1/keep.md").read_text(), "not an archive")
+        self.assertTrue(self.archive_dir.is_symlink())
 
 
 NO_AUTO_PRUNE = no_auto_prune()

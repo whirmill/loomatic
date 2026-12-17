@@ -156,6 +156,45 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(self.run_tool("close", "lane-h").returncode, 0)
         self.assertEqual(len([name for name in self.archives() if name.startswith("lane-h-")]), 2)
 
+    def test_close_on_done_writes_the_wait_outcome_into_the_archive_never_into_a_recreated_directory(self) -> None:
+        """#234 D2 review: once --close-on-done archived the lane, its wait's outcome line goes to the archive's log
+        and its pid marker is released there: nothing recreates the lane's directory, so its next start finds it
+        fresh."""
+        self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd))
+        generation = self.record("lane-p")["generation"]
+        lane = self.base / "xdg/lane/lane-p"
+        auto = self.run_tool("wait", "lane-p", "--until-file", str(self.result_file("RESULT: done\n")), "--close-on-done")
+        self.assertEqual(auto.returncode, 0, auto.stdout + auto.stderr)
+        self.assertIn("--close-on-done: lane-p: pane w1:p2 closed and released", auto.stdout)
+        self.assertFalse(os.path.lexists(lane))
+        archived = self.base / f"xdg/lane/.archive/lane-p-{generation}"
+        log = (archived / ".meta/log").read_text()
+        self.assertIn("closed pane w1:p2", log)
+        self.assertIn("ends with 'RESULT: done'", log.split("closed pane w1:p2", 1)[1])  # the outcome, after it
+        self.assertEqual([path.name for path in (archived / ".meta").iterdir() if path.name.endswith(".pid")], [])
+        started = self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertNotIn("RESULT: done", (lane / ".meta/log").read_text() if (lane / ".meta/log").exists() else "")
+
+    def test_close_never_follows_a_linked_archive_and_still_releases_the_lane(self) -> None:
+        """#234 D2 review: with the archive a link to a directory elsewhere, close moves nothing into it: the lane is
+        released (its start record goes), its directory stays and the close says so; close's prune touches nothing."""
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        self.run_tool("start", "lane-h", "--kind", "claude", "--cwd", str(self.cwd))
+        lane = self.base / "xdg/lane/lane-h"
+        (lane / "brief.md").write_text("the brief")
+        (self.base / "xdg/lane/.archive").symlink_to(elsewhere, target_is_directory=True)
+        closed = self.run_tool("close", "lane-h")
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIn("lane-h: pane w1:p2 closed and released (its directory could not be archived: the archive is no "
+                      f"real directory: a link is never followed; it stays in {lane})", closed.stdout)
+        self.assertIn("; archives not pruned (the archive is no real directory", closed.stdout)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertEqual((lane / "brief.md").read_text(), "the brief")
+        self.assertFalse((lane / ".meta/lane.json").exists())  # released: its record goes all the same
+        self.assertIn("closed pane w1:p2", (lane / ".meta/log").read_text())
+
     def test_lane_result_of_an_archived_lane_says_where_its_files_are(self) -> None:
         self.run_tool("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd))
         generation = self.record("lane-x")["generation"]
@@ -375,6 +414,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertIn("--close-on-done: lane-p: pane ", auto.stdout)
         self.assertIn("closed and released", auto.stdout)
         self.assertFalse((self.base / "xdg/lane/lane-p/.meta/lane.json").exists())
+        self.assertFalse(os.path.lexists(self.base / "xdg/lane/lane-p"))  # nothing recreated it (#234 D2 review)
 
     def test_an_orphaned_lane_is_marked_and_closes_freely(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))

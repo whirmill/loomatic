@@ -7,7 +7,7 @@ IDs), so a record left by a pane that is gone never speaks for the next pane giv
 - a lane's: <state>/<lane>/.meta/assignment.json, in the lane's own directory;
 - a bare pane's (a pane with no start record here): <state>/.pane/<provider>-<server hash>-<pane>/assignment.json.
 
-Both are dot names: `lane put` cannot write one (config.PUT_NAME) and prune's survey of the state directory skips them.
+Both are dot names: `lane put` cannot write one (config.PUT_NAME); prune never removes one (it removes only archives).
 Beside the record, one cursor per caller (cursor-<caller>): the caller is the terminal it runs in (REX_BLOCK, or
 HERDR_PANE_ID in a Herdr pane), else its --as NAME, else "default" (caller). A cursor belongs to one send: read for
 another send, it is empty.

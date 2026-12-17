@@ -87,6 +87,9 @@ FORWARD_RESULT: dict | None = None
 # What a stopped wait or watch runs before os._exit skips every `finally` (a forwarded command's scratch and its
 # `.remote-pid` markers there): each called once, errors ignored.
 AT_STOP: list = []
+# The lane directories this process moved to the archive (pruning.archive): each one's archive, where this process's
+# later writes of that lane's files go (pruning.moved), never into a recreated directory of its name.
+ARCHIVED: dict[Path, Path] = {}
 
 
 def run_at_stop() -> None:

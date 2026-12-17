@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ctx, delivery, usage
+from . import ctx, delivery, pruning, usage
 from .api import lane_agent, mux_label, server_status_command, submit
 from .assignment import assigning, assignment_refusal, kickoff, new_result_file
 from .backend import current
@@ -344,6 +344,10 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     else:
         message = wait_message(args.lane, args.timeout_min, note, args.until_file, args.close_on_done, checkpoints,
                                snapshot=snapshot, view=view)
+        # --close-on-done archived the lane: its log and pid marker are in the archive now, written there (never a
+        # recreated directory of its name, which its next start must find fresh).
+        path, pid_path = pruning.moved(path), pruning.moved(pid_path)
+        ctx.REPLACED_MARKERS = [pruning.moved(marker) for marker in ctx.REPLACED_MARKERS]
     log(path, message)
     release_pid()
     ctx.DELIVERING = True
