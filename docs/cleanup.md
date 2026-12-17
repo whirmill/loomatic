@@ -58,6 +58,21 @@ for release in delta/0.23.0 glow/3.1.0 gh-dash/4.27.0 yazi/26.9.1 elixir-ls/v0.3
 done
 ```
 
+### Antigen (zsh component)
+
+antidote replaced antigen as the zsh plugin manager (#256, [antidote](bootstrap.md#antidote)): the managed `~/.zshrc`
+no longer reads anything of antigen's. Once antidote loads your plugins (install it first), remove antigen's directory:
+`antigen.zsh`, its bundle clones, its cache `init.zsh` with `init.zsh.zwc`, its `.zcompdump`, `debug.log` and
+`revert-info`. A file of yours kept there goes with it, so look first.
+
+```sh
+rm -r -- "$HOME/.antigen"
+brew uninstall antigen   # only if you installed it from Homebrew (an older ~/.zshrc read its copy)
+```
+
+Earlier syncs moved stale antigen caches into the run backups (`.antigen/init.zsh` beneath a backup directory); the
+backup rotation removes them with their run.
+
 ### Orchestration (mux and herdr components)
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,
