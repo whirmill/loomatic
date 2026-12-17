@@ -270,7 +270,9 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 
 `lane-heavy` reads its own `LANE_HEAVY_*` (`LANE_HEAVY_DIR`, `LANE_HEAVY_MAX`, `LANE_HEAVY_LANE_BUDGET` and,
 until #234 reduces them, its other tuning). `LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
-mechanisms retire (#234). `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
+mechanisms retire (#234), and so do three transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
+`LANE_FLUSHER_TIMEOUT_S` and the Codex wake-up's `LANE_CODEX_QUEUE_TIMEOUT_S`.
+`LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
 `MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
 backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
 polling and checkpoint backstop, the state lock's timeout, the own-job thresholds) is a module constant.
@@ -909,8 +911,8 @@ lanes that exist and local starts are never refused ([cutover](orchestration-mac
   is `unreachable`, as for a Herdr machine, and releases nothing. The host's Rex is the Linux `rex` pin
   (`installer/manifest.toml`).
 
-The tuning variables are `LANE_*` ("Lane settings" above):
-`LANE_REX` names the `rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
+The Rex backend reads the lane settings ("Lane settings" above). `LANE_REX`, a locator rather than a setting, names the
+`rex` CLI (default: `MUX_SERVICE_REX`, then `rex` on PATH, then the one in Rex.app). Every rex call runs
 with `--autostart=false`. Tests: `tools/mux/tests/lane/test_lane_rex*.py` (a fake rex with a host and a fake agent;
 the fakes are `tools/mux/tests/fakes/fake_mux_fixtures.py`'s) and `tools/mux/tests/lane/test_lane_forwarding.py` (lanes on
 another machine, Herdr and Rex, through `tools/mux/tests/fakes/fake_forwarding.py`'s ssh and zsh).
