@@ -62,7 +62,10 @@ its history event says `forced`; with `--cascade` it applies to the lanes closed
 once the wait times out; a remote lane's close (and `--force`) is forwarded to its machine. A close leaves the lane's jobs to `mux-job` ([mux-job](mux.md#mux-job)).
 Close local lanes from their original Herdr session.
 
-`lane status` lists the caller's lanes (those whose recorded coordinator is the caller's pane) plus the orphans of its
+`lane status` first names the caller's own pane (`own pane: <id>  tab ..  workspace ..  label ..`: on Herdr from its
+agent session, else `HERDR_PANE_ID`; on Rex from `REX_BLOCK`; `own pane: unknown (<why>)` when it cannot tell, never a refusal; with
+`--json` on stderr, stdout the rows' JSON alone; `lane whoami` until #234). It lists the caller's lanes (those whose
+recorded coordinator is the caller's pane) plus the orphans of its
 workspace, marked `orphaned (coordinator pane gone)` (`--all` lists every record, `--json`): pane, task branch
 (`branch:`), Herdr state, armed wait, the last line of the result file the last `--until-file` named, the last
 outcome told (`told:`) and what was not told yet (`not told yet:`) and the last logged event. It marks the lanes that
