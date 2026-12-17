@@ -123,7 +123,7 @@ def assign(directory: Path, lane: str, *, sent: float, result_file: Path | None 
     """Write a lane's assignment record as a send's (assignments.begin, then submitted), keyed to the pane identity its
     start record names: a server and an instance are added to the start record when it has none, so the lane engine
     finds the record with no multiplexer call. `sent`: the send's time; `submitted`: what its submission showed."""
-    start_path = directory / f"{lane}.lane"
+    start_path = directory / lane / ".meta" / "lane.json"
     start = json.loads(start_path.read_text())
     start.setdefault("server", "fake-server")
     start.setdefault("instance", f"fake-instance-{lane}")
@@ -176,7 +176,7 @@ class LaneTests(unittest.TestCase):
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
     def log(self, lane: str) -> str:
-        return (self.state / f"lane/{lane}.log").read_text()
+        return (self.state / f"lane/{lane}/.meta/log").read_text()
 
     def wait_for(self, condition, seconds: float = 15) -> None:
         deadline = time.monotonic() + seconds
@@ -486,7 +486,7 @@ class LaneTests(unittest.TestCase):
         self.assertIn("replaced by a newer `lane wait`", result.stdout)
         self.assertNotIn("the wait failed", result.stdout + self.log("lane-replaced"))
         self.assertIn("stopped by SIGTERM", self.log("lane-replaced"))
-        self.assertFalse((self.state / "lane/lane-replaced.pid").exists())
+        self.assertFalse((self.state / "lane/lane-replaced/.meta/pid").exists())
 
     def test_an_agent_get_stopped_by_a_replacement_is_the_wait_stopped(self) -> None:
         """As a stopped `agent wait` above, and as Rex's rex_run: a JSON call (`agent get`, the polled wait's look)
@@ -496,7 +496,7 @@ class LaneTests(unittest.TestCase):
         herdr.rename(real)
         herdr.write_text('#!/bin/sh\nif [ "$1 $2" = "agent get" ] && [ -n "$FAKE_GET_STOP" ]; then\n'
                          '  printf \'{"pid": %s, "by": "lane wait"}\' "$PPID" '
-                         '> "$XDG_STATE_HOME/lane/$3.replaced"; kill -TERM $$\nfi\n'
+                         '> "$XDG_STATE_HOME/lane/$3/.meta/pid.replaced"; kill -TERM $$\nfi\n'
                          'if [ -n "$FAKE_STDIN_PROBE" ]; then cat >> "$FAKE_STDIN_PROBE"; fi\n'
                          f'exec "{real}" "$@"\n')
         herdr.chmod(0o755)
@@ -536,7 +536,7 @@ class LaneTests(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(wait.kill)
         self.wait_for(lambda: any(line.endswith("--timeout 3600000") for line in self.lines()))  # holding
-        self.assertTrue((self.state / "lane/lane-n.pid").exists())  # armed
+        self.assertTrue((self.state / "lane/lane-n/.meta/pid").exists())  # armed
         lock = os.open(self.state / "lane", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)  # held while the stop runs, after its log line
@@ -570,7 +570,7 @@ class LaneTests(unittest.TestCase):
     def test_a_stale_pid_file_is_no_armed_wait_and_is_removed(self) -> None:
         sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "lane", "wait", "lane-p2"])
         try:
-            pid_file = self.state / "lane/lane-p.pid"
+            pid_file = self.state / "lane/lane-p/.meta/pid"
             pid_file.parent.mkdir(parents=True, exist_ok=True)
             pid_file.write_text(json.dumps({"pid": sleeper.pid, "until_file": None}))  # a reused pid: another lane's
             # No pane identity (FAKE_SHELL_PID ""): the wait's marker is that flat <lane>.pid.
@@ -674,13 +674,13 @@ class LaneTests(unittest.TestCase):
 
     def checkpoint(self, lane: str, text: str) -> None:
         """What `lane checkpoint` appends (LifecycleStatusTests in test_lane_status.py cover the command itself)."""
-        path = self.state / f"lane/{lane}.checkpoints"
+        path = self.state / f"lane/{lane}/.meta/checkpoints"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as handle:
             handle.write(json.dumps({"time": "2026-11-26T18:36:00+0100", "pane": "w1:p1", "text": text}) + "\n")
 
     def armed(self, lane: str) -> bool:
-        path = self.state / f"lane/{lane}.log"
+        path = self.state / f"lane/{lane}/.meta/log"
         return path.exists() and "armed" in path.read_text()
 
     def background(self, *args: str, **env: str) -> subprocess.Popen[str]:
@@ -929,7 +929,7 @@ effort = "high"
         return self.base / "home/.codex/config.toml"
 
     def record(self, lane: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{lane}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{lane}/.meta/lane.json").read_text())
 
 
 def wait_for(path: Path, seconds: float = 15) -> bool:

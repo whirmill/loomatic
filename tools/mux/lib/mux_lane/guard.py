@@ -5,7 +5,7 @@ server's event and passes it to hook(): an agent's state changed (`pane.agent_st
 closed (`pane.exited`, `pane.closed`). The handler decides what is news and says it through the provider's notify
 (mux_provider.Provider), the unattended notifications nobody's wait reports:
 
-- a lane with no armed wait (its `.pid` or `.watch` here, or a forwarded wait's `.remote-pid`, names a live lane wait on
+- a lane with no armed wait (its `.meta/pid` or `.meta/watch` here, or a forwarded wait's `.meta/remote-pid`, names a live lane wait on
   that lane) that turns `blocked` (an approval or question dialog): the lane and the commands to read and re-arm it;
   or (a lane started here) that settles (`idle`, `done`) with a fresh final RESULT: line in its current result file
   (the assignment record's result path, else the start record's; written after the last send; a lane forwarded here
@@ -125,7 +125,7 @@ def wait_armed(lane: str) -> bool:
     from .assignments import WATCH_PREFIX, lane_meta, wait_markers  # the wait machinery, only once a lane is in question
     from .processes import waits_on
 
-    paths = [state.state_dir() / f"{lane}{suffix}" for suffix in (".pid", ".watch", ".remote-pid")]
+    paths = [state.state_path(lane, suffix) for suffix in (".pid", ".watch", ".remote-pid")]
     for path in paths + wait_markers(lane_meta(lane)) + wait_markers(lane_meta(lane), WATCH_PREFIX):
         try:
             record = json.loads(path.read_text())

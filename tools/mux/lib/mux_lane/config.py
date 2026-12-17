@@ -63,7 +63,8 @@ CALL_S = float(call_s_env() or 60)
 # Bounded waits for the state directory flock: `send` errors cleanly past this, and a delivered outcome's record and
 # cursor are left unwritten past it (the next wait gives it again).
 LOCK_TIMEOUT_S = constant("mux_lane.config.LOCK_TIMEOUT_S", 10.0)
-CODEX_QUEUE_TIMEOUT_S = lane_env_float("CODEX_QUEUE_TIMEOUT_S", 30)
+# The bound on `codex queue` (processes.wake): past it the Codex wake falls back to a notification.
+CODEX_QUEUE_TIMEOUT_S = constant("mux_lane.config.CODEX_QUEUE_TIMEOUT_S", 30.0)
 PRUNE_DAYS = lane_env_float("PRUNE_DAYS", 14)  # state of released lanes older than this goes
 REMOTE_BACKSTOP_S = 10  # a follow with an `alive` check asks it this often
 RESULT_TEXT_MAX = 1_000_000
@@ -121,7 +122,7 @@ LANE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 # A checkpoint ends a wait without settling it: this exit code (foreground) and a CHECKPOINT outcome.
 CHECKPOINT_EXIT = 4
 CHECKPOINT_PATTERN = "^CHECKPOINT"
-# A checkpoint's kind (`checkpoint --kind`, the `kind` of its <lane>.checkpoints line), the default first. Every
+# A checkpoint's kind (`checkpoint --kind`, the `kind` of its .meta/checkpoints line), the default first. Every
 # checkpoint wakes a wait or watch at once, whatever its kind. A line without a kind (recorded before kinds) or with one
 # this copy does not know, are summaries.
 CHECKPOINT_KINDS = ("summary", "question", "alert")

@@ -40,7 +40,7 @@ from mux_shared import read_json
 from . import ctx
 from .config import FORWARD_INTERFACE, LANE_NAME
 from .routing import table_path
-from .state import same_identity, start_record, state_dir
+from .state import same_identity, start_record, state_dir, state_path
 
 TRAILER = "\x1elane-forwarded "  # the trailer's prefix: a record separator no command prints
 FILE_MARK = "\x00file:"  # an argv word standing for the envelope's file N (no real argument holds a NUL)
@@ -281,7 +281,9 @@ def forwarded_main(interface: int, run: Callable[[list[str]], int]) -> int:
             # Where the lane guard and `status` here see the wait (the forwarded one's own `.pid` is a scratch one).
             for lane in lanes:
                 with contextlib.suppress(OSError):
-                    (state_dir() / f"{lane}.remote-pid").write_text(json.dumps({"pid": os.getpid(), "lane": lane}))
+                    marker = state_path(lane, ".remote-pid")
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_text(json.dumps({"pid": os.getpid(), "lane": lane}))
             watch_stdin()
         code = 1
         ctx.FORWARD_RESULT = {}
@@ -310,7 +312,7 @@ def cleanup(scratch: Path, lanes: list[str]) -> None:
     shutil.rmtree(scratch, ignore_errors=True)
     for lane in lanes:
         with contextlib.suppress(OSError, ValueError, AttributeError):
-            marker = state_dir() / f"{lane}.remote-pid"
+            marker = state_path(lane, ".remote-pid")
             if json.loads(marker.read_text()).get("pid") == os.getpid():
                 marker.unlink()
 

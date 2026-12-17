@@ -43,7 +43,8 @@ class RecordWriteTests(unittest.TestCase):
         self.state = lane_module("state")
 
     def test_a_reader_never_sees_a_partial_record(self) -> None:
-        record = self.dir / "lane-r.lane"
+        record = self.dir / "lane-r/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         big = {"pane_id": "w1:p1", "allow": ["merge"], "pad": "x" * 400_000}
         self.state.write_json(record, {**big, "n": 0})
         writer = subprocess.Popen([sys.executable, "-c", (
@@ -59,26 +60,28 @@ class RecordWriteTests(unittest.TestCase):
             reads += 1
         self.assertEqual(writer.wait(timeout=60), 0)
         self.assertEqual(json.loads(record.read_text())["n"], 299)
-        self.assertEqual(sorted(path.name for path in self.dir.iterdir()), ["lane-r.lane"])  # no temporary left
+        self.assertEqual(sorted(path.name for path in record.parent.iterdir()), ["lane.json"])  # no temporary left
 
     def test_a_failed_write_keeps_the_old_record_and_no_temporary(self) -> None:
-        record = self.dir / "lane-f.lane"
+        record = self.dir / "lane-f/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         self.state.write_json(record, {"pane_id": "w1:p1", "allow": []})
         self.assertEqual(record.stat().st_mode & 0o777, 0o644)
         with unittest.mock.patch.object(self.state.os, "fsync", side_effect=OSError("disk full")), \
                 self.assertRaises(OSError):
             self.state.write_json(record, {"pane_id": "w1:p1", "allow": ["merge"]})
         self.assertEqual(json.loads(record.read_text()), {"pane_id": "w1:p1", "allow": []})
-        self.assertEqual([path.name for path in self.dir.iterdir()], ["lane-f.lane"])
+        self.assertEqual([path.name for path in record.parent.iterdir()], ["lane.json"])
         # update_record: a failed replace raises and keeps the old record, with no temporary left.
         with unittest.mock.patch.object(self.state.os, "replace", side_effect=OSError("read-only")), \
                 self.assertRaises(OSError):
             self.state.update_record(record, lambda data: data.update(allow=["merge"]))
         self.assertEqual(json.loads(record.read_text())["allow"], [])
-        self.assertEqual([path.name for path in self.dir.iterdir()], ["lane-f.lane"])
+        self.assertEqual([path.name for path in record.parent.iterdir()], ["lane.json"])
 
     def test_update_record_skips_a_record_being_created_or_gone(self) -> None:
-        record = self.dir / "lane-e.lane"
+        record = self.dir / "lane-e/.meta/lane.json"
+        record.parent.mkdir(parents=True)
         record.touch()  # start's O_EXCL placeholder: being created
         self.assertIsNone(self.state.update_record(record, lambda data: data.update(brief="b")))
         self.assertEqual(record.read_text(), "")
@@ -285,7 +288,8 @@ class BoundedLockTests(unittest.TestCase):
         self.assertEqual(set(rows[1]), {"at", "pid", "who", "where", "thread", "wait_s", "hold_s"})
 
     def test_send_with_lock_held_errors_cleanly_and_submits_nothing(self) -> None:
-        (self.dir / "lane-s.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude"}))
+        (self.dir / "lane-s/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / "lane-s/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude"}))
         holder = self.start_lock_holder(30.0)
         try:
             for extra in (("--foreground",), ("--no-wait",)):
@@ -313,15 +317,16 @@ class BoundedLockTests(unittest.TestCase):
             with self.subTest(target=target):
                 lane = f"lane-{target}"
                 rpath = self.base / f"{lane}.md"
-                (self.dir / f"{lane}.lane").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
+                (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+                (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p2", "kind": "claude",
                                                                    "result_file": str(rpath)}))
                 sent = subprocess.run([sys.executable, str(TOOL), "send", lane, "go", "--no-wait", "--until-file",
                                        str(rpath)], env=self.env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
                 # The pane identity a start records (B3): a watch finds the record with no provider call.
                 keyed = json.loads((self.dir / lane / ".meta" / "assignment.json").read_text())
-                start = json.loads((self.dir / f"{lane}.lane").read_text())
-                (self.dir / f"{lane}.lane").write_text(json.dumps({**start, "server": keyed["server"],
+                start = json.loads((self.dir / f"{lane}/.meta/lane.json").read_text())
+                (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps({**start, "server": keyed["server"],
                                                                     "instance": keyed["instance"]}))
                 rpath.write_text("RESULT: done\n")
                 cli_mod = lane_module("cli", XDG_STATE_HOME=str(self.state))
@@ -363,7 +368,7 @@ class BoundedLockTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 record = json.loads((self.dir / lane / ".meta" / "assignment.json").read_text())
                 self.assertEqual(record.get("delivered"), hashlib.sha256(rpath.read_bytes()).hexdigest(), target)
-                self.assertNotIn("stopped by", (self.dir / f"{lane}.log").read_text(), target)
+                self.assertNotIn("stopped by", (self.dir / f"{lane}/.meta/log").read_text(), target)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

@@ -40,7 +40,7 @@ def _names_this_process(marker: Path) -> bool:
     return isinstance(record, dict) and record.get("pid") == os.getpid()
 
 
-# The replacement markers of this wait or watch (processes.replaced_marker: `<lane>.replaced`, `<lane>.watch.replaced`,
+# The replacement markers of this wait or watch (processes.replaced_marker: `.meta/pid.replaced`, `.meta/watch.replaced`,
 # `.meta/wait-<caller>.replaced`, `.meta/watch-<caller>.replaced`), set where its stop
 # handler is installed: stopped_with reads them.
 REPLACED_MARKERS: list[Path] = []

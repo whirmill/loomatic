@@ -46,7 +46,7 @@ try {
  fs.writeFileSync(path.join(fakeBin,'herdr'),`#!/bin/sh
 echo "$*" >> "${herdrLog}"
 case "$1 $2 $4 $5" in
-  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/lane/$3.checkpoints"
+  "agent prompt"*) [ -n "$FAKE_CHECKPOINT" ] && mkdir -p "$HOME/.local/state/lane/$3/.meta" && printf '{"text": "%s"}\n' "$FAKE_CHECKPOINT" >> "$HOME/.local/state/lane/$3/.meta/checkpoints"
     echo '{"result":{"agent":{"agent_status":"working"}}}' ;;
   "agent wait --until working") case "$FAKE_RESUME" in
     timeout) echo '{"error":{"code":"timeout"}}' >&2; exit 1 ;;
@@ -303,7 +303,8 @@ case "$*" in
   *) exit 1 ;;
 esac
 `,{mode:0o755});
- fs.writeFileSync(path.join(home,'.local/state/lane/lane-x.lane'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
+ fs.mkdirSync(path.join(home,'.local/state/lane/lane-x/.meta'),{recursive:true});
+ fs.writeFileSync(path.join(home,'.local/state/lane/lane-x/.meta/lane.json'),JSON.stringify({backend:'rex',pane_id:'block:7',kind:'pi',cwd}));
  waitEvents.length=0;
  const rexArmed=await laneWait.execute('t11',{lane:'lane-x',timeout_minutes:1},undefined,undefined,idle);
  assert.equal(rexArmed.terminate,true,'lane_wait on Rex ends the turn too');

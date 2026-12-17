@@ -46,15 +46,19 @@ OVERLAY_SUFFIXES = frozenset({".pid", ".replaced", ".watch", ".watch.replaced"})
 
 
 def state_path(lane: str, suffix: str) -> Path:
-    name = re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix
+    """The lane's file of this kind here: in its lane directory's metadata directory for a lane name and a kind the
+    lane directory holds (mux_shared.LANE_FILES: its record, pointer, session, log, checkpoints and pid markers), else
+    flat beside the lane directories; a forwarded command's delivery records and wait markers in its scratch
+    directory (OVERLAY_SUFFIXES)."""
     if ctx.OVERLAY is not None and suffix in OVERLAY_SUFFIXES:
-        return ctx.OVERLAY / name
-    return state_dir() / name
+        return ctx.OVERLAY / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)
+    return mux_shared.lane_file(lane, suffix)
 
 
 def lane_dir(lane: str) -> Path:
-    """The lane's own directory in this machine's state directory: files `put` copies, --new-result files."""
-    return state_path(lane, "")
+    """The lane's own directory in this machine's state directory: files `put` copies, --new-result files, and its
+    metadata directory (mux_shared.LANE_META)."""
+    return state_dir() / re.sub(r"[^A-Za-z0-9_.-]", "_", lane)
 
 
 _LOCK = threading.local()  # this thread's depth in records_locked
@@ -328,12 +332,24 @@ def notify(title: str, body: str) -> None:
 
 
 def lane_records(suffix: str = ".lane") -> list[tuple[str, dict]]:
-    """Every start record here (or every record of another suffix: the pointers, ".forward"): (lane, record)."""
-    rows = []
-    for path in sorted(state_dir().glob(f"*{suffix}")):
-        if (data := read_json(path)) is not None:
-            rows.append((path.name.removesuffix(suffix), data))
-    return rows
+    """Every start record here (or every record of another kind: the pointers, ".forward"), each in its lane's
+    directory: (lane, record). A flat record of the previous layout is never read (flat_records names it)."""
+    return [(lane, data) for lane, path in mux_shared.lane_records(suffix) if (data := read_json(path)) is not None]
+
+
+def flat_records() -> list[str]:
+    """The flat start records and pointers of the previous layout still here (<lane>.lane, <lane>.forward): named by
+    `status` and refused by `start`, never read."""
+    return mux_shared.flat_records()
+
+
+def flat_record_note(lane: str | None = None) -> str:
+    """What to do about the flat records of the previous layout here (of `lane` only, when given); "" for none."""
+    found = [name for name in flat_records() if lane is None or name.rsplit(".", 1)[0] == lane]
+    if not found:
+        return ""
+    return (f"{', '.join(found)} in {state_dir()}: a lane record of the previous layout (before one directory per lane), "
+            "never read by this version: close that lane with the previous version, or remove the file")
 
 
 USAGE_LOG = "events.jsonl"  # this machine's usage log (usage.py), and its rotation (events.jsonl.1)
@@ -356,8 +372,8 @@ def prune_state(days: float = PRUNE_DAYS) -> int:
                 continue
             if path.name.endswith(".released") and os.path.lexists(directory / path.name.removesuffix(".released")):
                 continue
-            if not path.name.startswith(".") and ((directory / f"{base}.lane").exists()
-                                                  or (directory / f"{base}.forward").exists()):
+            if not path.name.startswith(".") and (state_path(base, ".lane").exists()
+                                                  or state_path(base, ".forward").exists()):
                 continue
             with contextlib.suppress(OSError):
                 if path.stat().st_mtime < cutoff:

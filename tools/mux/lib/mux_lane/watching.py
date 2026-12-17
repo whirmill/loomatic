@@ -29,7 +29,7 @@ from .forwarded import coordinator_pane
 from .forwarding import any_forwarded, checked_lane, fan_out_watch, pointer
 from .engine import SETTLED_STATES, Tracker, Verdict, reported_of, result_unsettled_of
 from .processes import (
-    async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
+    NOTIFIED, QUEUED, async_list, detach, own_group, replace_watch, replaced_marker, running_watch, wake, watch_replaced_by,
 )
 from .results import result_step
 from .state import digest, lane_record, log, notify, recorded_result_file, state_path, write_json
@@ -414,7 +414,7 @@ def watch_owner(thread: str | None = None) -> str | None:
 def watch_marker(lane: str) -> Path:
     """Where this caller's watch on `lane` keeps its pid: watch-<caller>.pid in the lane's metadata directory; a watch
     another machine forwarded here, and one on a lane of another machine (its pointer here), keep the legacy
-    `<lane>.watch` (no lane directory here for it)."""
+    `.meta/watch` (state_path)."""
     if ctx.FORWARDED is not None or pointer(lane) is not None:
         return state_path(lane, ".watch")
     return delivery.assignments.watch_marker(delivery.assignments.lane_meta(lane), ctx.CALLER)
@@ -548,6 +548,7 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     ctx.DELIVERING = True
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
+        announced = False
         if args.foreground:
             delivered = False
             try:
@@ -557,12 +558,17 @@ def watch_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                 delivered = False
             exit_code = code
         else:
-            delivered = wake(",".join(lanes)[:60], args.thread, message, log_path, ": watch event")
+            woken = wake(",".join(lanes)[:60], args.thread, message, log_path, ": watch event")
+            delivered, announced = woken == QUEUED, woken == NOTIFIED
             exit_code = 0
-        delivery.commit(delivered)  # each lane's record and this caller's cursor, now that it has the outcomes
+        # Each lane's record and this caller's cursor, now that it has the outcomes (only `announced`: a notice).
+        delivery.commit(delivered, announced=announced)
         if delivered:  # the forwarded groups' records of the delivered outcomes, here
             for taken in pending:
                 taken.take()
+        elif announced:  # a notification told the user instead: the local group's results stay unread, announced
+            for taken in pending:
+                taken.announce()
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         signal.sigpending()

@@ -492,6 +492,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
             path = Path(path)
             if root not in path.parents:
                 return None
+            if path.parent.name == ".meta":  # a lane's own files, in its lane directory (#234, 13d): by their kind
+                return {"lane.json": ".lane", "checkpoints": ".checkpoints", "log": ".log"}.get(path.name, path.name)
             return "result" if path.name.startswith("result-") else path.suffix
 
         real_text, real_bytes, real_open = Path.read_text, Path.read_bytes, Path.open
@@ -536,7 +538,8 @@ class FewerCallsWatchRexTest(unittest.TestCase):
         record = {"backend": "rex", "pane_id": block, "tab_id": "window:01", "workspace_id": SESSION, "kind": "pi",
                   "cwd": str(self.tmp), "coordinator": CALLER, "started": 1.0, "generation": f"gen-{lane}",
                   "result_file": str(result), **extra}
-        self.m.state.write_json(self.state_dir / f"{lane}.lane", record)
+        (self.state_dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+        self.m.state.write_json(self.state_dir / f"{lane}/.meta/lane.json", record)
         result.write_text("Working on it.\n")  # no RESULT: line yet
 
     def send(self, lane: str, when: float) -> None:

@@ -54,6 +54,7 @@ jobs:
         tools/mux/tests/lane/test_lane_assignments.py
         tools/mux/tests/lane/test_lane_batch_window.py
         tools/mux/tests/lane/test_lane_billing.py
+        tools/mux/tests/lane/test_lane_codex_wake.py
         tools/mux/tests/lane/test_lane_coordinator_routing.py
         tools/mux/tests/lane/test_lane_core.py
         tools/mux/tests/lane/test_lane_engine.py

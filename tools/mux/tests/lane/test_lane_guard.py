@@ -22,6 +22,10 @@ from mux_provider import ProviderError
 from mux_rex.provider import RexProvider
 
 
+# Where a lane's files are in its lane directory's .meta (mux_shared.LANE_FILES), spelled out here.
+LANE_FILES = {".lane": "lane.json", ".forward": "forward.json", ".pid": "pid", ".watch": "watch",
+              ".remote-pid": "remote-pid"}
+
 class Scene:
     """A state directory with lane fix-auth in pane w1:p4, a service record, and a fake provider."""
 
@@ -51,8 +55,14 @@ class Scene:
         self.provider.table[pane] = FakePane(pane, label, "ws1", agent=agent, agent_name=name)
         return self.provider.table[pane]
 
+    def file(self, name: str, suffix: str) -> Path:
+        """The lane's file of this kind in its lane directory (#234, 13d): <lanes>/<name>/.meta/<file>."""
+        path = self.lanes / name / ".meta" / LANE_FILES[suffix]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     def record(self, name: str, suffix: str = ".lane", **record: object) -> None:
-        (self.lanes / f"{name}{suffix}").write_text(json.dumps(record))
+        self.file(name, suffix).write_text(json.dumps(record))
 
     def assign(self, lane: str, result: Path, *, sent: float | None = None, rotating: bool = True,
                identity: bool = True) -> None:
@@ -60,7 +70,7 @@ class Scene:
         cleared, else an addendum to the current one): its assignment record, keyed to the pane instance its start
         record names (`identity`: written into it, as `lane start` does) or, without, to the one the provider names
         for its recorded pane now; `result` its result path, `sent` its time (default now)."""
-        path = self.lanes / f"{lane}.lane"
+        path = self.lanes / f"{lane}/.meta/lane.json"
         start = json.loads(path.read_text())
         where = assignments.instance_of(self.provider, start["pane_id"])
         assert where is not None
@@ -89,8 +99,8 @@ class Scene:
         return process.pid
 
     def arm(self, lane: str, suffix: str = ".pid", *argv: str) -> None:
-        (self.lanes / f"{lane}{suffix}").write_text(json.dumps({"pid": self.sleeper(*(argv or ("lane", "wait", lane))),
-                                                               "lane": lane}))
+        self.file(lane, suffix).write_text(json.dumps({"pid": self.sleeper(*(argv or ("lane", "wait", lane))),
+                                                       "lane": lane}))
 
     def fire(self, pane: str, status: str = "", kind: str = "pane.agent_status_changed") -> list[tuple[str, str]]:
         """The notices one event gave: (title, body). Each asked for its body uncut (`whole`): it ends with the command
@@ -151,7 +161,8 @@ def test_a_moved_lane_is_found_by_its_label(scene: Scene) -> None:
 def test_an_armed_wait_other_states_and_other_panes_stay_silent(scene: Scene) -> None:
     scene.arm("fix-auth")
     assert scene.fire("w1:p4", "blocked") == []
-    (scene.lanes / "fix-auth.pid").write_text(json.dumps({"pid": 999999, "until_file": None}))
+    (scene.lanes / "fix-auth/.meta").mkdir(parents=True, exist_ok=True)
+    (scene.lanes / "fix-auth/.meta/pid").write_text(json.dumps({"pid": 999999, "until_file": None}))
     assert len(scene.fire("w1:p4", "blocked")) == 1  # a dead wait does not count
     for status in ("idle", "working", "done", "unknown"):  # no result file recorded
         assert scene.fire("w1:p4", status) == []
@@ -182,7 +193,7 @@ def test_a_lane_forwarded_from_another_machine_is_found_by_its_start_record(scen
     # A result there is the coordinator's to judge (its delivery record is on its machine, a forwarded wait never
     # marks it seen here): settling with one is no "result nobody is waiting for" here.
     for suffix in (".remote-pid",):
-        (scene.lanes / f"fix-db{suffix}").unlink()
+        scene.file("fix-db", suffix).unlink()
     result = scene.base / "fix-db-result.md"
     result.write_text("RESULT: done\n")
     scene.record("fix-db", lane="fix-db", pane_id="w3:p2", machine_label="box2", coordinator="w9:p1",
@@ -254,7 +265,7 @@ def test_a_result_the_record_moved_past_before_its_announcement_stays_silent(sce
     what the record holds."""
     result = scene.base / "result.md"
     scene.record("fix-auth", pane_id="w1:p4", result_file=str(result))
-    start = json.loads((scene.lanes / "fix-auth.lane").read_text())
+    start = json.loads((scene.lanes / "fix-auth/.meta/lane.json").read_text())
     handler, judge = guard.Guard(scene.provider), guard.fresh_result
     between: list = []
 
@@ -299,7 +310,7 @@ def test_a_lane_with_no_assignment_record_is_never_announced(scene: Scene) -> No
     assert scene.fire("w1:p4", "idle") == []
     assert scene.fire("w1:p4", "done") == []
     assert not [path for suffix in (".announced", ".seen") if (path := scene.lanes / f"fix-auth{suffix}").exists()]
-    assert not (scene.lanes / "fix-auth" / assignments.META).exists()  # no record written for it
+    assert not (scene.lanes / "fix-auth" / assignments.META / assignments.RECORD).exists()  # no record written for it
 
 
 def test_a_lane_whose_wait_is_armed_or_that_works_again_during_the_settle_stays_silent(
@@ -308,11 +319,11 @@ def test_a_lane_whose_wait_is_armed_or_that_works_again_during_the_settle_stays_
     armed the wait (.pid written meanwhile) is no false alarm."""
     monkeypatch.setenv("LANE_GUARD_SETTLE_S", "1.5")
     pid = scene.sleeper("lane", "wait", "fix-auth")
-    timer = threading.Timer(0.3, lambda: (scene.lanes / "fix-auth.pid").write_text(json.dumps({"pid": pid})))
+    timer = threading.Timer(0.3, lambda: (scene.lanes / "fix-auth/.meta/pid").write_text(json.dumps({"pid": pid})))
     timer.start()
     assert scene.fire("w1:p4", "blocked") == []
     timer.join()
-    (scene.lanes / "fix-auth.pid").unlink()
+    (scene.lanes / "fix-auth/.meta/pid").unlink()
     scene.provider.table["w1:p4"].agent_name = "fix-auth"
     timer = threading.Timer(0.3, lambda: setattr(scene.provider.table["w1:p4"], "agent", "working"))
     timer.start()
@@ -409,7 +420,7 @@ def test_armed_lanes_settled_lanes_and_other_panes_stay_silent(scene: Scene) -> 
     scene.arm("fix-ui", ".watch", "lane", "watch", "fix-db", "fix-ui", "--foreground")
     assert scene.fire("w1:p1", "idle") == []  # every open lane has a live wait or watch
     assert not list(scene.lanes.glob(".laneguard-idle-*"))
-    (scene.lanes / "fix-db.pid").unlink()
+    (scene.lanes / "fix-db/.meta/pid").unlink()
     scene.provider.table["w1:p5"].agent = "idle"
     assert scene.fire("w1:p1", "done") == []  # no open lane needs a wait
     assert scene.fire("w1:p3", "idle") == []  # a pane that started no lane
@@ -420,11 +431,11 @@ def test_a_wait_armed_or_work_resumed_during_the_settle_stays_silent(
     scene.coordinate({"fix-db": "working"}, **{"fix-db": {"pane_id": "w1:p5"}})
     monkeypatch.setenv("LANE_GUARD_SETTLE_S", "1.5")
     pid = scene.sleeper("lane", "wait", "fix-db")
-    timer = threading.Timer(0.3, lambda: (scene.lanes / "fix-db.pid").write_text(json.dumps({"pid": pid})))
+    timer = threading.Timer(0.3, lambda: (scene.lanes / "fix-db/.meta/pid").write_text(json.dumps({"pid": pid})))
     timer.start()
     assert scene.fire("w1:p1", "idle") == []
     timer.join()
-    (scene.lanes / "fix-db.pid").unlink()
+    (scene.lanes / "fix-db/.meta/pid").unlink()
     timer = threading.Timer(0.3, lambda: setattr(scene.provider.table["w1:p1"], "agent", "working"))
     timer.start()
     assert scene.fire("w1:p1", "idle") == []
@@ -478,7 +489,8 @@ def test_internal_errors_in_the_coordinator_check_are_silent(scene: Scene, monke
         assert scene.fire("w1:p1", "idle") == []
     finally:
         scene.lanes.chmod(0o755)
-    (scene.lanes / "broken.lane").write_text("not json")
+    (scene.lanes / "broken/.meta").mkdir(parents=True, exist_ok=True)
+    (scene.lanes / "broken/.meta/lane.json").write_text("not json")
     assert len(scene.fire("w1:p1", "idle")) == 1
 
 

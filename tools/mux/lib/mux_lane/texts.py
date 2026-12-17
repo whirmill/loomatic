@@ -269,8 +269,8 @@ once: nothing is held or batched (the batch window and its setting are
 removed, #234). A lane with no start record (closed) is dropped with a
 note; when none is left the watch ends. It never replaces a lane's wait; while
 it runs, its caller's marker (.meta/watch-<caller>.pid, the caller as for wait,
---as NAME included; <lane>.watch for a lane on another machine, <lane>.remote-pid
-on that machine) names it, so `status` and
+--as NAME included; .meta/watch for a lane on another machine, .meta/remote-pid
+on that machine, in the lane's directory) names it, so `status` and
 laneguard count the lane as armed. Modes as for `wait` (Claude Code: one
 run_in_background command).
 
@@ -279,7 +279,7 @@ one ends): read all of it. It ends with a block: `Summary (N events):` one line
 per event, a passive `Jobs:` line with the told lanes' mux-jobs when they have
 any (read then; a job's end never wakes a watch), and the re-arm command, pruned
 of lanes that settled with their result or are gone. Each lane's own event goes
-to its <lane>.log.
+to its log (<lane>/.meta/log).
 
 A printed result is delivered to you (your cursor, and the assignment record's
 `delivered`: `help state`): your next watch or wait does not give it again, and
@@ -484,8 +484,8 @@ lane cap and the same-origin trust are checked there, against this
 machine's trust decision and that machine's billing settings. The lane opens in
 the session or workspace there labeled like yours (created without focus when
 missing); its coordinator is your pane, recorded there with your machine.
-This machine keeps a pointer (<lane>.forward: the machine and the lane's block
-there) and the delivery record: every later command on that name (brief, send,
+This machine keeps a pointer (<lane>/.meta/forward.json: the machine and the
+lane's block there) and the delivery record: every later command on that name (brief, send,
 wait, watch, read, result, put, close; status lists it, one call per machine) is
 forwarded with the instance the pointer binds (a reused name is refused there)
 and this machine's cursors; a wait or watch runs in the foreground there, judged
@@ -564,7 +564,7 @@ same way at each) and logs that.""",
 `lane checkpoint "<text>"` (or --file PATH), run by the lane in its own
 pane on whatever machine it runs on, finds its lane from its pane (the agent
 name `start` gave it, else the start record here; a pane that is no lane is told
-so, exit 1), appends a timestamped JSON line to <lane>.checkpoints in the
+so, exit 1), appends a timestamped JSON line to <lane>/.meta/checkpoints in the
 state directory there and shows the Herdr notification "Lane <lane>:
 checkpoint" there. --kind summary (the default: progress worth knowing),
 question (the coordinator must decide while you go on) or alert (something
@@ -594,7 +594,9 @@ settle ends it).""",
                the conversation.
   Codex        default: detaches (Codex kills a plain `nohup ... &`) and wakes
                the thread (--thread, default CODEX_THREAD_ID) with `codex
-               queue`, or shows a Herdr notification if that fails. `codex
+               queue`, or shows a notification (Herdr's, or Rex's terminal
+               notice) if that fails (a result it told stays unread: the
+               next wait returns it). `codex
                queue` reaches only a coordinator on the shared app-server, not
                one started in embedded mode.
 With no wait armed, laneguard notifies instead: a blocked lane, a result nobody
@@ -613,22 +615,26 @@ Claude Code's TaskStop, SIGHUP, SIGINT) logs it and removes its pid file; a pid
 file counts only while it names a lane wait on that lane. A harness that
 restarted in the lane's recorded pane gets the lane's agent name back.
 
-Log, start record and checkpoints:
-${XDG_STATE_HOME:-~/.local/state}/lane/<lane>.{log,lane,checkpoints},
-and the lane's directory <lane>/ (its assignment record and each caller's cursor and
-armed wait in <lane>/.meta/; put files, --new-result files: `prune --dry-run`
-lists them, `prune` removes released ones, by itself at most once a day after a
-release unless LANE_AUTO_PRUNE=0: `help prune`).
+One directory per lane: ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>/ holds
+its put files and --new-result files, and in .meta/ its start record
+(lane.json), log, checkpoints, session (a Codex or agy lane's), pid markers
+(pid, watch, remote-pid, the callers' wait-<caller>.pid and watch-<caller>.pid),
+assignment record and cursors; forward.json there is the pointer of a lane this
+machine forwarded to another (`help machines`). `prune --dry-run` lists the
+directories, `prune` removes released ones, by itself at most once a day after a
+release unless LANE_AUTO_PRUNE=0 (`help prune`). A flat <lane>.lane or
+<lane>.forward of the previous layout is never read: `status` names it and
+`start` refuses its name; close that lane with the previous version, or remove
+the file.
 <lane>.released is release evidence (a generation-stamped lane released here),
-kept while its directory is. <lane>.forward is the pointer of a lane this machine
-forwarded to another (`help machines`).
+kept while its directory is.
 The assignment record is on the lane's machine: its result path, the send's time,
 `delivered` (the digest of the last result a wait, watch or `result` gave a caller,
 which laneguard never announces as unread), `announced` (the last one laneguard told
 the user about, which the next wait still returns) and `failure` (`reroute` reads
 it). A caller's cursor of a lane on another machine is kept here, beside its pointer.
 The usage log events.jsonl (`help history`) and the quota markers in .quota/
-(`quota --help`) are this machine's; on a lane's machine also <lane>.remote-pid, a
+(`quota --help`) are this machine's; on a lane's machine also its .meta/remote-pid, a
 forwarded wait's. Files a lane engine before #234 wrote (<lane>.sent, .events,
 .seen, .announced) are no longer read or written. laneguard
 keeps .laneguard-idle-<pane> while it has notified about a coordinator pane idle with

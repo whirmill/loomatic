@@ -27,7 +27,10 @@ from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
 from .forwarding import checked_lane, forward_wait, last_error
 from .forwarding import send as forward_send
-from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
+from .processes import (
+    NOTIFIED, QUEUED, async_list, detach, own_group, replace_running, replaced_marker, running_wait, stopped_message,
+    wake,
+)
 from .results import result_line
 from .state import (
     digest, lane_record, lock_timeout, log, notify, rearm_command, recorded_result_file, records_locked,
@@ -299,7 +302,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         print(f"armed: {ctx.TOOL} {args.command} {args.lane} wakes Codex thread {args.thread} "
               f"within {args.timeout_min:g} min; log {path}.{note}")
         return 0
-    ctx.REPLACED_MARKERS = [pid_path.with_suffix(".replaced")]
+    ctx.REPLACED_MARKERS = [replaced_marker(pid_path)]
     old_handlers = {signum: signal.signal(signum, stopped) for signum in STOP_SIGNALS}
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     write_json(pid_path, {"pid": os.getpid(), "lane": args.lane,
@@ -323,6 +326,7 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     ctx.DELIVERING = True
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
+        announced = False
         if args.foreground:
             delivered = False
             try:
@@ -334,10 +338,12 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             if remote is not None and forwarded_code not in (0, CHECKPOINT_EXIT):
                 exit_code = forwarded_code
         else:
-            delivered = wake(args.lane, args.thread, message, path,
-                             ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
+            woken = wake(args.lane, args.thread, message, path,
+                         ": job notice" if ctx.NOTICE else ": checkpoint" if ctx.CHECKPOINTED else " needs its coordinator")
+            delivered, announced = woken == QUEUED, woken == NOTIFIED
             exit_code = 0
-        delivery.commit(delivered)  # the record's `delivered` and this caller's cursor, now that it has the outcome
+        # The record's `delivered` and this caller's cursor, now that it has the outcome (only `announced`: a notice).
+        delivery.commit(delivered, announced=announced)
         if delivered and pending is not None:  # the target's records of the delivered outcome, here
             pending.take()
     finally:

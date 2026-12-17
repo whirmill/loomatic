@@ -174,7 +174,7 @@ class RexNoticeTest(LaneRexTestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn(b"\x1b]9;Lane lane-cq needs its coordinator", self.shown(master))
         self.assertFalse((self.lanes / "notices.jsonl").exists())
-        self.assertIn("fell back to a Rex notification", (self.lanes / "lane-cq.log").read_text())
+        self.assertIn("fell back to a Rex notification", (self.lanes / "lane-cq/.meta/log").read_text())
 
     def test_an_osc9_notice_is_one_line_without_control_characters_and_bounded(self) -> None:
         shared = self.shared()

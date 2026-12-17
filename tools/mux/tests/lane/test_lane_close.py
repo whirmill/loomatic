@@ -26,12 +26,12 @@ class LifecycleCloseTests(LifecycleTestCase):
         result = self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd),
                                FAKE_RECORD_HOOK="reserve:empty")
         self.assertIn("tab_create_failed", result.stderr)
-        path = self.base / "xdg/lane/lane-r.lane"
+        path = self.base / "xdg/lane/lane-r/.meta/lane.json"
         self.assertEqual(path.read_bytes(), b"")
         self.assertIn("empty or unreadable", self.run_tool("close", "lane-r").stdout)
         self.assertEqual(path.read_bytes(), b"")
         self.assertEqual(self.calls_of("pane close"), [])
-        self.assertFalse(path.with_suffix(".released").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
 
     def test_close_only_recorded_idle_lanes_and_verify_release(self) -> None:
         self.run_tool("start", "lane-c", "--kind", "claude", "--cwd", str(self.cwd))
@@ -56,7 +56,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("pane(s) w1:p9 carry its label", done.stdout)
         self.assertIn("close it yourself (herdr pane close <id>)", done.stdout)
-        self.assertTrue((self.base / "xdg/lane/lane-l.lane").exists())
+        self.assertTrue((self.base / "xdg/lane/lane-l/.meta/lane.json").exists())
 
     def test_start_begins_a_lanes_history_and_close_ends_it(self) -> None:
         """Re-pinned from the per-lane event log to the usage log (#234 B5): a start writes a `start` row, a close a
@@ -141,7 +141,7 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
         self.assertIn("lane-w: pane w1:p2 closed and released (--force)", forced.stdout)
         self.assertEqual([p["label"] for p in self.panes()], ["coordinator"])
-        self.assertFalse((self.base / "xdg/lane/lane-w.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-w/.meta/lane.json").exists())
         self.assertTrue((self.base / "xdg/lane/lane-w.released").exists())  # released as a normal close
         last = usage_rows(self.base / "xdg/lane", "lane-w")[-1]
         self.assertEqual((last["ev"], last["outcome"], last.get("forced")), ("close", "released", True))
@@ -209,7 +209,7 @@ class LifecycleCloseTests(LifecycleTestCase):
 
     def test_close_finalization_preserves_a_replacement_and_checkpoints(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
-        path = self.base / "xdg/lane/lane-r.checkpoints"
+        path = self.base / "xdg/lane/lane-r/.meta/checkpoints"
         path.write_text("checkpoints\n")
         result = self.run_tool("close", "lane-r", FAKE_RECORD_HOOK="close:replace")
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -217,8 +217,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertEqual(self.record("lane-r")["generation"], "foreign-generation")
         self.assertIn("w2:p4", {row["pane_id"] for row in self.panes()})
         self.assertEqual(path.read_text(), "checkpoints\n")
-        self.assertFalse(path.with_suffix(".released").exists())
-        self.assertEqual([row["ev"] for row in usage_rows(path.parent, "lane-r")], ["start"])  # no close row
+        self.assertFalse((self.base / "xdg/lane/lane-r.released").exists())
+        self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-r")], ["start"])  # no close row
 
     def test_close_finalization_with_removed_record_continues_other_names(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -308,19 +308,19 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.assertNotIn("warning", sent.stderr)
         self.assertEqual([row["ev"] for row in usage_rows(self.base / "xdg/lane", "lane-o")], ["start", "send"])
         self.assertEqual(self.record("lane-o")["coordinator"], "w1:p9")  # sending never moves it
-        checkpoints = self.base / "xdg/lane/lane-o.checkpoints"
+        checkpoints = self.base / "xdg/lane/lane-o/.meta/checkpoints"
         checkpoints.write_text('{"text": "x"}\n')
         closed = self.run_tool("close", "lane-o")
         self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
         self.assertIn("lane-o: pane w1:p3 closed and released", closed.stdout)
         self.assertFalse(checkpoints.exists())
-        self.assertIn("closed pane w1:p3", (self.base / "xdg/lane/lane-o.log").read_text())
+        self.assertIn("closed pane w1:p3", (self.base / "xdg/lane/lane-o/.meta/log").read_text())
         self.run_tool("start", "lane-p", "--kind", "claude", "--cwd", str(self.cwd), CLAUDE_CODE_SESSION_ID="other-session")
         auto = self.run_tool("wait", "lane-p", "--until-file", str(self.result_file("RESULT: done\n")), "--close-on-done")
         self.assertIn("ends with 'RESULT: done'", auto.stdout)
         self.assertIn("--close-on-done: lane-p: pane ", auto.stdout)
         self.assertIn("closed and released", auto.stdout)
-        self.assertFalse((self.base / "xdg/lane/lane-p.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/lane-p/.meta/lane.json").exists())
 
     def test_an_orphaned_lane_is_marked_and_closes_freely(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd))
@@ -328,7 +328,8 @@ class LifecycleCloseTests(LifecycleTestCase):
         self.run_tool("wait", "lane-r", "--until-file", str(result))
         record = self.record("lane-r")
         record["coordinator"] = "w1:p77"  # a coordinator pane that went away
-        (self.base / "xdg/lane/lane-r.lane").write_text(json.dumps(record))
+        (self.base / "xdg/lane/lane-r/.meta").mkdir(parents=True, exist_ok=True)
+        (self.base / "xdg/lane/lane-r/.meta/lane.json").write_text(json.dumps(record))
         os.utime(result, (time.time() + 5, time.time() + 5))
         (self.base / "xdg/lane/lane-r.sent").write_text(json.dumps({"time": time.time() - 60}))
         [row] = json.loads(self.run_tool("status", "--json").stdout)
@@ -365,7 +366,8 @@ def write_job(root: Path, name: str, lane: str | None, state: str, *, backend: s
         (directory / f"{name}.result").write_text(f"mux-job {name}\nRESULT: {'done' if state == 'done' else 'BLOCKED exit 1'}\n")
     record.update(extra)
     (directory / f"{name}.json").write_text(json.dumps(record))
-    (directory / f"{name}.log").write_bytes(log)
+    (directory / f"{name}/.meta").mkdir(parents=True, exist_ok=True)
+    (directory / f"{name}/.meta/log").write_bytes(log)
     return directory
 
 
@@ -401,12 +403,12 @@ class LaneCloseJobsTests(unittest.TestCase):
     def test_herdr_backend_lanes_export_their_generation_for_mux_job(self) -> None:
         self.started()
         typed = next(p for p in self.panes() if p["label"] == "lane-j")["typed"][0]
-        generation = json.loads((self.xdg / "lane/lane-j.lane").read_text())["generation"]
+        generation = json.loads((self.xdg / "lane/lane-j/.meta/lane.json").read_text())["generation"]
         self.assertIn(f" LOOMATIC_LANE_GENERATION={generation} ", typed)
 
     def test_close_lists_its_running_jobs_with_their_stop_command_and_leaves_them_running(self) -> None:
         self.started()
-        generation = json.loads((self.xdg / "lane/lane-j.lane").read_text())["generation"]
+        generation = json.loads((self.xdg / "lane/lane-j/.meta/lane.json").read_text())["generation"]
         pid = self.running("build", owner_generation=generation)
         self.running("old", owner_generation="an-earlier-start")  # an earlier lane of that name: not this one's
         self.running("theirs", lane="lane-z")  # another lane's
@@ -419,7 +421,7 @@ class LaneCloseJobsTests(unittest.TestCase):
         for other in ("old", "theirs", "lint"):
             self.assertNotIn(f"{other} (", result.stdout)
         self.assertNotIn("lane-j", [p["label"] for p in self.panes()])
-        self.assertFalse((self.xdg / "lane/lane-j.lane").exists())
+        self.assertFalse((self.xdg / "lane/lane-j/.meta/lane.json").exists())
         # The job runs on, and mux-job keeps every record; nothing is moved into the lane's directory.
         os.kill(pid, 0)
         for name in ("build", "old", "theirs", "lint"):

@@ -32,8 +32,8 @@ from .results import lane_result
 from .routing import Route, check_billing, take
 from .sessions import resume_argv
 from .state import (
-    cwd_claim, lane_claim, log, prune_state, recorded_result_file, records_locked,
-    same_identity, start_record, state_path, update_record, write_json,
+    cwd_claim, flat_record_note, lane_claim, log, prune_state, recorded_result_file, records_locked,
+    same_identity, start_record, state_dir, state_path, update_record, write_json,
 )
 from .texts import DIALOG_RULE
 from .trust import (
@@ -280,7 +280,10 @@ def model_line(name: str, model: str | None, settle_s: float = 0) -> str:
 
 
 def existing_lane(name: str) -> str | None:
-    """Why `name` cannot be started again: its start record here, or a live agent of that name there."""
+    """Why `name` cannot be started again: its start record here, a flat record of the previous layout of that name
+    (never read: the lane it names may still run), or a live agent of that name there."""
+    if flat := flat_record_note(name):
+        return f"{name}: {flat}"
     record = start_record(name) or forwarding.pointer(name)
     if record is not None:
         where = f" on {record['machine']}" if record.get("machine") else ""
@@ -415,7 +418,9 @@ def start(args: argparse.Namespace) -> int:
     --workspace, the lane opens in this machine's session or workspace labeled like the coordinator's (created
     without focus when missing)."""
     record = state_path(args.name, ".lane")
-    record.parent.mkdir(parents=True, exist_ok=True)
+    state_dir().mkdir(parents=True, exist_ok=True)  # the lane's own directory only once its start reserves the name
+    if flat := flat_record_note(args.name):  # the previous layout's record of that name, never read: refused first
+        raise LaneError(f"{args.name}: {flat}")
     if reason := existing_lane(args.name) if start_record(args.name) is not None else None:
         raise LaneError(reason)  # before anything is checked or created
     envelope = forwarded()
@@ -473,6 +478,7 @@ def start_on_route(args: argparse.Namespace, record: Path, cwd: str, login: str,
                 if not claimed:
                     raise FileExistsError
                 with records_locked():  # keep the intentional empty exclusive reservation
+                    record.parent.mkdir(parents=True, exist_ok=True)  # its lane directory's .meta (#234, 13d)
                     reservation = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             except FileExistsError:
                 raise LaneError(f"another {ctx.TOOL} start or close of {args.name} is running or already recorded "
@@ -664,6 +670,9 @@ def start_reserved(args: argparse.Namespace, record: Path, reservation: int, cwd
             with records_locked():
                 if owns_record():
                     record.unlink(missing_ok=True)
+                    for directory in (record.parent, record.parent.parent):  # its lane directory, once empty
+                        with contextlib.suppress(OSError):
+                            directory.rmdir()
         raise
     finally:
         claims.close()
@@ -702,6 +711,8 @@ def forward_start(args: argparse.Namespace) -> int:
     the target checks its billing and login there and refuses before creating anything. A login refusal there, or a
     start rolled back there on its harness's quota error (its marker kept here), moves an auto plan to its next entry,
     as a local start's. The pointer is written once the lane runs there."""
+    if flat := flat_record_note(args.name):  # a flat record here of that name: refused before anything crosses SSH
+        raise LaneError(f"{args.name}: {flat}")
     if (reason := existing_lane(args.name)) and (start_record(args.name) is not None or forwarding.pointer(args.name)):
         raise LaneError(reason)
     target = forwarding.resolve(args.machine)

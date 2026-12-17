@@ -72,19 +72,19 @@ class LaneRexWaitTest(LaneRexTestCase):
                              (f"s-{kind}", model, "high"))
             outputs.append(done.stdout + done.stderr)
         for path in self.lanes.rglob("*"):
-            if path.is_file() and path.suffix != ".lane":
+            if path.is_file() and path.name != "lane.json":  # every file but the start records
                 self.assertFalse(any(f"s-{kind}" in path.read_text(errors="replace") for kind in expected), path)
         self.assertFalse(any(f"s-{kind}" in text for text in outputs for kind in expected))
         # One start in the usage log (#234 B5: was the lane's .events), its lane log naming the resume.
         starts = [row for row in usage_rows(self.lanes, "lane-claude") if row["ev"] == "start"]
         self.assertEqual(len(starts), 1)
-        self.assertIn("resumed its session", (self.lanes / "lane-claude.log").read_text())
+        self.assertIn("resumed its session", (self.lanes / "lane-claude/.meta/log").read_text())
 
     def test_start_resume_rejects_bad_sessions_before_creating_a_lane(self) -> None:
         for bad in ("--last", "a b"):
             done = self.lane("start", "lane-x", "--kind", "claude", "--cwd", str(self.cwd), "--resume", bad)
             self.assertEqual(done.returncode, 2, done.stderr)
-        self.assertFalse((self.lanes / "lane-x.lane").exists())
+        self.assertFalse((self.lanes / "lane-x/.meta/lane.json").exists())
         self.assertEqual(self.calls(), [])
 
     def test_removed_checkpoint_flags_are_rejected_by_send_and_wait(self) -> None:
@@ -178,7 +178,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         self.start(name)
         result = self.tmp / f"{name}.md"
         working, gate = self.tmp / f"{name}.working", self.tmp / f"{name}.gate"
-        log = self.lanes / f"{name}.log"
+        log = self.lanes / f"{name}/.meta/log"
         began = time.monotonic()
         waiting = subprocess.Popen(
             [sys.executable, str(LANE), "send", name,
@@ -245,7 +245,7 @@ class LaneRexWaitTest(LaneRexTestCase):
                                     stderr=subprocess.PIPE, start_new_session=True)
             self.addCleanup(hygiene.end_group, proc)
             self.addCleanup(lambda: [stream.close() for stream in (proc.stdout, proc.stderr) if stream])
-            log = self.lanes / "lane-p.log"
+            log = self.lanes / "lane-p/.meta/log"
             self.assertTrue(self.wait_until(lambda: f"armed lane=lane-p timeout=1min pid={proc.pid}" in log.read_text(),
                                             timeout=30), f"the wait of {caller} never armed")
             return proc
@@ -272,7 +272,7 @@ class LaneRexWaitTest(LaneRexTestCase):
         screen = self.screen(record["pane_id"])
         self.assertIn("fake shell", screen)
         self.assertIn("\x1b]7501;state=clear", screen)
-        self.assertIn("exited (0)", (self.lanes / "lane-g.log").read_text())
+        self.assertIn("exited (0)", (self.lanes / "lane-g/.meta/log").read_text())
         # A block closed by hand while the wait runs.
         record = self.start("lane-q")
         sent = self.lane("send", "lane-q", f"work:60:{result}:RESULT: done", "--no-wait")
@@ -324,8 +324,8 @@ class LaneRexWaitTest(LaneRexTestCase):
         for name in ("lane-x", "lane-y"):
             self.assertEqual(sum(row.startswith(f"  {name}: result 'RESULT: done' (lane ") for row in rows), 1,
                              done.stdout)
-        self.assertIn("watch: Rex lane lane-x:", (self.lanes / "lane-x.log").read_text())
-        self.assertNotIn("watch: Rex lane lane-x:", (self.lanes / "lane-y.log").read_text())
+        self.assertIn("watch: Rex lane lane-x:", (self.lanes / "lane-x/.meta/log").read_text())
+        self.assertNotIn("watch: Rex lane lane-x:", (self.lanes / "lane-y/.meta/log").read_text())
         self.assertEqual(self.lane("result", "lane-x").returncode, 0)
 
     def test_a_result_after_the_watch_ended_is_reported_by_the_next_one(self) -> None:
@@ -459,6 +459,7 @@ class WatchDeliveryCorrectnessRexTest(LaneRexTestCase):
         self.assertEqual(at_once.returncode, 0, at_once.stdout + at_once.stderr)
         self.assertLess(time.monotonic() - began, 5.0)
         self.assertIn("Rex lane lane-now settled:", at_once.stdout)
+
 
     def test_rex_watch_replacement_superset_one_stream_partial_overlap_foreign_and_staged_result(self) -> None:
         self.start("lane-a")

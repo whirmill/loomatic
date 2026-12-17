@@ -90,7 +90,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         """A started lane given a task (its assignment record) whose result file is `rpath`."""
         rec = self.record(name)
         rec["result_file"] = str(rpath)
-        (self.lanes / f"{name}.lane").write_text(json.dumps(rec))
+        (self.lanes / f"{name}/.meta/lane.json").write_text(json.dumps(rec))
         assign(self.lanes, name, sent=sent_time, result_file=rpath, send_id=send_id,
                checkpoints={"lane": name, "file": None, "pattern": "^CHECKPOINT", "log": 0, "lines": 0})
 
@@ -239,7 +239,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
                 self.assertTrue(self.wait_until(lambda: bool(self.sent(name).get("delivered"))),
                                 f"{mode}: delivered missing after a SIGTERM while writing it")
                 self.assertEqual([row["outcome"] for row in self.deliveries(name)], ["result"])
-                self.assertNotIn("stopped", (self.lanes / f"{name}.log").read_text().splitlines()[-1])
+                self.assertNotIn("stopped", (self.lanes / f"{name}/.meta/log").read_text().splitlines()[-1])
 
     def test_rex_codex_queue_timeout_records_not_delivered_and_falls_back_to_a_notice(self) -> None:
         self.start("lane-rcq")
@@ -254,7 +254,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         res = self.lane(
             "wait", "lane-rcq", "--until-file", str(rpath), "--thread", "thread-rex", "--no-detach",
             PATH=system_path(slow_bin, self.bin),
-            LANE_CODEX_QUEUE_TIMEOUT_S="0.4",
+            **constants({"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 0.4}),
             CLAUDE_CODE_SESSION_ID="",
         )
         elapsed = time.monotonic() - started
@@ -265,7 +265,7 @@ class RexBoundedLockAndSignalTests(LaneRexTestCase):
         self.assertIn("notice: Lane lane-rcq needs its coordinator", res.stderr)
         self.assertFalse((self.lanes / "notices.jsonl").exists())  # no terminal: stderr and the log only
         # The wait's log says nobody got the notice, not that it fell back to one.
-        log = (self.lanes / "lane-rcq.log").read_text()
+        log = (self.lanes / "lane-rcq/.meta/log").read_text()
         self.assertIn("Rex notification not shown: no Rex terminal took it (stderr only)", log)
         self.assertNotIn("fell back to a Rex notification", log)
 

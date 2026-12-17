@@ -89,7 +89,8 @@ else:
         record = {"pane_id": f"w1:p-{lane}", "kind": "claude", "cwd": str(self.base), "coordinator": "w1:p7"}
         if result_file is not None:
             record["result_file"] = str(result_file)
-        (self.dir / f"{lane}.lane").write_text(json.dumps(record))
+        (self.dir / f"{lane}/.meta").mkdir(parents=True, exist_ok=True)
+        (self.dir / f"{lane}/.meta/lane.json").write_text(json.dumps(record))
         # Sent 5 s ago: its assignment record (#234 B5; was the send marker).
         assign(self.dir, lane, sent=time.time() - 5.0, result_file=result_file, **(sent_extra or {}))
         return result_file
@@ -204,7 +205,7 @@ else:
         still shows a wait armed once the first one ended."""
         self.make_lane("lane-n", self.base / "rn.md", state="working")
         env = {key: value for key, value in self.env.items() if key != "HERDR_PANE_ID"}
-        log = self.dir / "lane-n.log"
+        log = self.dir / "lane-n/.meta/log"
 
         def armed(count: int) -> bool:
             return log.exists() and log.read_text().count("watch armed lanes=lane-n") >= count
@@ -400,11 +401,11 @@ else:
                       "  lane-a: result 'RESULT: done' (lane idle): lane result lane-a\n"
                       "  lane-b: result 'RESULT: done' (lane idle): lane result lane-b\n"
                       "Re-arm: lane watch lane-c --timeout-min 0.2", both.stdout)  # settled lanes pruned
-        log_a = (self.dir / "lane-a.log").read_text()
+        log_a = (self.dir / "lane-a/.meta/log").read_text()
         self.assertIn("watch: Herdr lane lane-a:", log_a)
         self.assertNotIn("watch: Herdr lane lane-b:", log_a)
-        self.assertIn("watch: Herdr lane lane-b:", (self.dir / "lane-b.log").read_text())
-        self.assertIn("watch: ended by lane-a, lane-b (no event of its own)", (self.dir / "lane-c.log").read_text())
+        self.assertIn("watch: Herdr lane lane-b:", (self.dir / "lane-b/.meta/log").read_text())
+        self.assertIn("watch: ended by lane-a, lane-b (no event of its own)", (self.dir / "lane-c/.meta/log").read_text())
         for lane, path in (("lane-a", ra), ("lane-b", rb)):
             self.assertEqual(assignment(self.dir, lane)["delivered"], hashlib.sha256(path.read_bytes()).hexdigest())
 

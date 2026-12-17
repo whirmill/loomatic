@@ -271,12 +271,13 @@ A lane setting is `LANE_<X>`, its one name (no Herdr alias). The lane tools read
 `lane-heavy` reads its own three, `LANE_HEAVY_DIR`, `LANE_HEAVY_MAX` and `LANE_HEAVY_LANE_BUDGET`
 ([heavy commands](orchestration.md#heavy-commands-and-machine-load)); its wait, polling, niceness and CPU sampling window are module constants.
 `LANE_AUTO_PRUNE` and `LANE_WATCH_COALESCE_S` stay read until their
-mechanisms retire (#234), and so do three transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
-`LANE_FLUSHER_TIMEOUT_S` and the Codex wake-up's `LANE_CODEX_QUEUE_TIMEOUT_S`.
+mechanisms retire (#234), and so do two transitional bounds: the ledger flush's `LANE_FLUSH_TIMEOUT_S` and
+`LANE_FLUSHER_TIMEOUT_S`.
 `LANE_REX` names the `rex` CLI the lane tools run (Rex backend, below), like
 `MUX_JOB_REX` and `MUX_SERVICE_REX` do for theirs: a locator, not a setting. Every other bound (the Rex
 backend's paste settle, quiet readiness, submission and stream waits, the runner's start wait, the watch's
-polling and checkpoint backstop, the state lock's timeout, the own-job thresholds) is a module constant.
+polling and checkpoint backstop, the state lock's timeout, the own-job thresholds, the Codex wake-up's `codex queue`
+bound) is a module constant.
 `lane help` names the settings on either backend.
 
 `LANE_MAX_DEPTH` (default 1) bounds how deep coordinator lanes nest, read by each `lane start`: a root's lanes
@@ -458,7 +459,7 @@ mux-job prune [--dry-run]
 - Each record keeps who started the job, from the environment only: the owner lane (`LOOMATIC_LANE`), its
   generation (`LOOMATIC_LANE_GENERATION`, when set) and the owner pane (`REX_BLOCK`; on Herdr
   `HERDR_PANE_ID`). A lane counts as open while this machine's lane state directory holds its start
-  record (`<lane>.lane`: a lane started here, or forwarded here by another machine), by name: a lane started again under its name has a
+  record (`<lane>/.meta/lane.json`: a lane started here, or forwarded here by another machine), by name: a lane started again under its name has a
   new generation and its earlier jobs stay its own. A lane re-runs its own names, and the coordinator
   (outside any lane) the names it owns; a record without an owner lane (the coordinator's, or one
   written before owners were recorded) is never guarded.
@@ -849,7 +850,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   the log, the ledger (`"resumed": true`) and the output never show the session ID. These flags take a known
   ID (`pi --session` also a session file); they list nothing.
 - **Finding the session ID, before `lane close`.** Herdr's `agent_session`, Rex's
-  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>.session` for Codex and agy
+  `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>/.meta/session` for Codex and agy
   (the lane session hook below; on the lane's machine for a lane on another machine), or the harness's own picker in the lane's cwd (`codex resume`, `claude --resume`,
   `pi --resume`). For Herdr maintenance alone, `herdr update --handoff` keeps the PTYs.
 - **The lane session hook** (`~/.local/lib/mux/lane_session.py`, mux component). Codex hands its
@@ -857,7 +858,7 @@ lane start <name> --kind claude --cwd <path> --resume <session>   # one lane, on
   (`conversationId`): the same fields Herdr's own integration reads. The orchestration component adds
   the Codex hook to `~/.codex/hooks.json`, the antigravity component the `loomatic-lane-session` group
   to `~/.gemini/config/hooks.json`. Inside a lane the harness runs it in the lane's environment, and
-  it writes `<state dir>/<lane>.session` (0600, atomic: harness, session, cwd, generation, pane) only
+  it writes `<state dir>/<lane>/.meta/session` (0600, atomic: harness, session, cwd, generation, pane) only
   when the lane's start record here has this `LOOMATIC_LANE_GENERATION` and this
   harness as its kind, the harness is the lane's own (a harness started from the lane's tool shell
   inherits its parent's `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID`, which differs from its own:

@@ -41,6 +41,46 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertTrue(lost.stdout.startswith("own pane: unknown (cannot find your own Herdr pane"), lost.stdout)
         self.assertIn("Pass --workspace", lost.stdout.splitlines()[0])
 
+    def test_a_flat_record_from_the_previous_layout_is_named_not_read(self) -> None:
+        """#234 (13d): a lane's start record is in its lane directory (<lane>/.meta/lane.json); a flat <lane>.lane or
+        <lane>.forward the previous layout left is never read as a lane: `status` lists no row for it and names the
+        file with what to do, and `start` refuses its name (the lane it names may still run) before opening a tab."""
+        lanes = self.base / "xdg/lane"
+        lanes.mkdir(parents=True)
+        (lanes / "lane-old.lane").write_text(json.dumps({
+            "pane_id": "w1:p5", "coordinator": "w1:p1", "kind": "claude", "cwd": str(self.cwd), "backend": "herdr",
+            "generation": "0" * 16, "started": 1.0}))
+        (lanes / "lane-far.forward").write_text(json.dumps({"machine": "box2", "pane_id": "w1:p6", "target": "box2"}))
+        as_json = self.run_tool("status", "--all", "--json")
+        self.assertEqual(as_json.returncode, 0, as_json.stderr)
+        self.assertEqual(json.loads(as_json.stdout), [])
+        self.assertIn("warning: lane-far.forward, lane-old.lane in ", as_json.stderr)
+        self.assertIn("never read by this version: close that lane with the previous version, or remove the file",
+                      as_json.stderr)
+        shown = self.run_tool("status", "--all")
+        self.assertIn("lane-old.lane", shown.stdout)
+        self.assertNotIn("lane-old  w1:p5", shown.stdout)
+        refused = self.run_tool("start", "lane-old", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("lane-old: lane-old.lane in ", refused.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        # Refused first, before its workspace, cwd, billing or login is checked: no other error names it.
+        for name, flat in (("lane-old", "lane-old.lane"), ("lane-far", "lane-far.forward")):
+            with self.subTest(name=name):
+                early = self.run_tool("start", name, "--kind", "claude", "--cwd", str(self.base / "absent"),
+                                      "--workspace", "no-such-workspace")
+                self.assertEqual(early.returncode, 1, early.stdout + early.stderr)
+                self.assertEqual(early.stderr.strip().splitlines()[-1:], [
+                    f"lane start: {name}: {flat} in {lanes}: a lane record of the previous layout (before one directory "
+                    "per lane), never read by this version: close that lane with the previous version, or remove "
+                    "the file"], early.stderr)
+        self.assertEqual(self.calls_of("tab create"), [])
+        started = self.run_tool("start", "lane-new", "--kind", "claude", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertTrue((lanes / "lane-new/.meta/lane.json").is_file())
+        self.assertFalse((lanes / "lane-new.lane").exists())
+        self.assertEqual(json.loads((lanes / "lane-old.lane").read_text())["pane_id"], "w1:p5")  # never touched
+
     def test_an_unknown_own_pane_explains_the_recovery(self) -> None:
         result = self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd),
                                CLAUDE_CODE_SESSION_ID="other", HERDR_PANE_ID="w9:p9")
@@ -123,7 +163,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         # lane-a has an armed wait: a live process that is a lane wait on it.
         armed = subprocess.Popen(["sh", "-c", "sleep 30; :", "lane", "wait", "lane-a"])
         try:
-            pid = self.base / "xdg/lane/lane-a.pid"
+            pid = self.base / "xdg/lane/lane-a/.meta/pid"
             pid.write_text(json.dumps({"pid": armed.pid, "lane": "lane-a"}))
             rows = {row["lane"]: row for row in json.loads(self.run_tool("status", "--json").stdout)}
             self.assertEqual(rows["lane-b"]["marks"], ["WAITING FOR INPUT", "NO WAIT ARMED"])
@@ -179,7 +219,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.run_tool("start", "lane-u", "--kind", "claude", "--cwd", str(self.cwd), "--force")
         record = self.record("lane-u")
         record.pop("result_file", None)
-        (self.base / "xdg/lane/lane-u.lane").write_text(json.dumps(record))
+        (self.base / "xdg/lane/lane-u/.meta/lane.json").write_text(json.dumps(record))
         self.run_tool("send", "lane-u", "go", "--no-wait")
         [row] = json.loads(self.run_tool("status", "--json").stdout)
         self.assertEqual((row["situation"], row["owed"]), ("settled", ["settled"]))
@@ -226,7 +266,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIn("lane-none: no events in this machine's usage log", none.stdout)
         self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
         # Inside a lane started from another machine (forwarded here), the history is on its coordinator's machine.
-        (self.base / "xdg/lane/lane-m.lane").write_text(json.dumps({"pane_id": "w1:p1",
+        (self.base / "xdg/lane/lane-m/.meta").mkdir(parents=True, exist_ok=True)
+        (self.base / "xdg/lane/lane-m/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p1",
                                                                           "coordinator_machine": "box3"}))
         inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
         self.assertEqual(inside.returncode, 0, inside.stderr)
@@ -247,7 +288,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         lane_env = {"CLAUDE_CODE_SESSION_ID": "lane-session", "HERDR_PANE_ID": pane}
         result = self.run_tool("checkpoint", "night lanes may be released", **lane_env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        log = self.base / "xdg/lane/lane-c.checkpoints"
+        log = self.base / "xdg/lane/lane-c/.meta/checkpoints"
         self.assertIn(f"checkpoint recorded for lane lane-c in {log}", result.stdout)
         self.assertIn("Keep working.", result.stdout)
         entry = json.loads(log.read_text().splitlines()[-1])
@@ -255,7 +296,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertIn("herdr notification show Lane lane-c: checkpoint --body night lanes may be released",
                       self.calls_of("notification"))
         # On a lane's machine the start record lives with the coordinator: the agent name suffices.
-        (self.base / "xdg/lane/lane-c.lane").unlink()
+        (self.base / "xdg/lane/lane-c/.meta/lane.json").unlink()
         text = self.base / "decision.md"
         text.write_text("pick a db:\npostgres or sqlite\n")
         remote = self.run_tool("checkpoint", "--file", str(text), **lane_env)
@@ -270,7 +311,7 @@ class LifecycleStatusTests(LifecycleTestCase):
         pane = state["panes"][-1]["pane_id"]
         result = self.run_tool("checkpoint", "x", CLAUDE_CODE_SESSION_ID="lane-session", HERDR_PANE_ID=pane)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.base / "xdg/lane/lane-r.checkpoints").exists())
+        self.assertTrue((self.base / "xdg/lane/lane-r/.meta/checkpoints").exists())
 
     def test_checkpoint_outside_a_lane_explains_and_fails(self) -> None:
         coordinator = self.run_tool("checkpoint", "x")  # the coordinator's own pane: no agent name, no record
@@ -284,8 +325,8 @@ class LifecycleStatusTests(LifecycleTestCase):
         for args in ((), ("x", "--file", "y"), ("  ",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_tool("checkpoint", *args).returncode, 2)
-        self.assertFalse((self.base / "xdg/lane").exists() and
-                         list((self.base / "xdg/lane").glob("*.checkpoints")))
+        # No checkpoints file anywhere: a lane's (<lane>/.meta/checkpoints, #234) nor a flat one.
+        self.assertEqual(list((self.base / "xdg/lane").rglob("*checkpoints*")), [])
         self.assertEqual(self.calls_of("notification"), [])
 
     def test_send_without_until_file_waits_on_the_recorded_result_file(self) -> None:

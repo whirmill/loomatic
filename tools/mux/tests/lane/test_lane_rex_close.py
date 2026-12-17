@@ -43,7 +43,7 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertNotIn(record["pane_id"], self.rex_state()["blocks"])
         released = json.loads((self.lanes / "lane-z.released").read_text())
         self.assertEqual((released["generation"], released["pane_id"]), (record["generation"], record["pane_id"]))
-        self.assertFalse((self.lanes / "lane-z.lane").exists())
+        self.assertFalse((self.lanes / "lane-z/.meta/lane.json").exists())
         again = self.lane("close", "lane-z")
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("not started by lane start", again.stdout)
@@ -69,7 +69,7 @@ class LaneRexCloseTest(LaneRexTestCase):
         subprocess.run([str(self.bin / "rex"), "block", "close", record["pane_id"]], env=self.env(), check=True)
         done = self.lane("close", "lane-f")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertFalse((self.lanes / "lane-f.lane").exists())
+        self.assertFalse((self.lanes / "lane-f/.meta/lane.json").exists())
 
     def test_a_gone_block_with_a_block_carrying_its_label_names_rex_s_close(self) -> None:
         record = self.start("lane-l")
@@ -80,7 +80,7 @@ class LaneRexCloseTest(LaneRexTestCase):
         self.assertIn("pane(s) block:78-label carry its label", done.stdout + done.stderr)
         self.assertIn("close it yourself (rex block close <id>)", done.stdout + done.stderr)
         self.assertNotIn("herdr pane close", done.stdout + done.stderr)
-        self.assertTrue((self.lanes / "lane-l.lane").exists())
+        self.assertTrue((self.lanes / "lane-l/.meta/lane.json").exists())
 
     def test_close_refuses_a_working_lane(self) -> None:
         self.start("lane-k")

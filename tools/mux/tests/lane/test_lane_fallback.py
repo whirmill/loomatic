@@ -411,7 +411,7 @@ class QuotaRulesTests(unittest.TestCase):
                 self.assertIsNone(quota.classify("pi", quota.SCREEN, line))
 
     def record(self, lane: str, **fields: object) -> None:
-        path = Path(self.tmp.name) / "lane" / f"{lane}.lane"
+        path = Path(self.tmp.name) / "lane" / f"{lane}/.meta/lane.json"
         fields = {"model": "google-ai-ultra/gemini-4-neon", **fields}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"pane_id": "block:01", "kind": "pi", "backend": "rex", **fields}))
@@ -511,7 +511,7 @@ class QuotaRulesTests(unittest.TestCase):
         (coordinator started on explicit flags, with or without routing.toml), and names what to do instead."""
         quota = self.quota
         self.record("sub-exp", role="coordinator", orchestrate=True, depth=1, effort="high", cwd="/w/tree")
-        rec = json.loads((Path(self.tmp.name) / "lane/sub-exp.lane").read_text())
+        rec = json.loads((Path(self.tmp.name) / "lane/sub-exp/.meta/lane.json").read_text())
 
         # 1. No routing.toml at all (default setUp config dir has none).
         for label, out in (
@@ -592,7 +592,7 @@ class ChainStartTests(LifecycleTestCase):
         return self.run_tool("start", name, "--role", "review", "--cwd", str(self.cwd), *flags, **{**self.table, **env})
 
     def lane_record(self, name: str) -> dict:
-        return json.loads((self.base / f"xdg/lane/{name}.lane").read_text())
+        return json.loads((self.base / f"xdg/lane/{name}/.meta/lane.json").read_text())
 
     def events(self, name: str) -> list[dict]:
         """The lane's rows in the usage log (#234 B5: were its .events)."""
@@ -646,12 +646,12 @@ class ChainStartTests(LifecycleTestCase):
         shown_result = self.run_tool("result", "rev-a", "--file", str(result_file))
         self.assertIn(f"route: {shown}", shown_result.stdout, shown_result.stderr)
         self.assertIn("on route 2/2 of role review, skipped pi/google-ai-ultra/gemini-4-neon/high",
-                      (self.base / "xdg/lane/rev-a.log").read_text())
+                      (self.base / "xdg/lane/rev-a/.meta/log").read_text())
 
     def test_a_record_from_before_the_chains_still_shows_its_fallback(self) -> None:
         # A lane started by the former single fallback keeps `fallback` in its record: status reads it as entry 2.
         self.assertEqual(self.start("rev-o", FAKE_PI_LOGIN="not_ready").returncode, 0)
-        path = self.base / "xdg/lane/rev-o.lane"
+        path = self.base / "xdg/lane/rev-o/.meta/lane.json"
         record = json.loads(path.read_text())
         del record["route"]
         record["fallback"] = {"primary": {"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "old"}
@@ -683,7 +683,7 @@ class ChainStartTests(LifecycleTestCase):
                 self.assertNotIn("FALLBACK", result.stdout + result.stderr)
                 self.assertNotIn("agy models", self.calls.read_text())
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+                self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
 
     def test_an_error_after_a_skip_stops_the_walk_naming_both(self) -> None:
         # Entry 1 (agy) is logged out: skipped; entry 2 (pi) fails its check for another reason: the start stops
@@ -699,7 +699,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertNotIn("role review", result.stdout)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
 
     def test_every_entry_skipped_stops_naming_each_reason(self) -> None:
         result = self.start("rev-z", FAKE_PI_LOGIN="not_ready", FAKE_LOGIN="false")
@@ -712,7 +712,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertNotIn("FALLBACK", result.stdout)
         self.assertNotIn("role review", result.stdout)
         self.assertEqual(self.calls_of("tab create"), [])
-        self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
 
     def test_a_three_route_chain_skips_every_marked_entry_on_one_fallback_line(self) -> None:
         table = self.routing(REVIEW + CODEX)
@@ -735,7 +735,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("every route of its chain is skipped", refused.stderr)
         self.assertEqual(refused.stderr.count("quota marker"), 3, refused.stderr)
-        self.assertFalse((self.base / "xdg/lane/rev-d.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-d/.meta/lane.json").exists())
 
     def test_route_n_takes_that_entry_as_it_is_without_checking_the_others(self) -> None:
         result = self.start("rev-f", "--route", "2")
@@ -768,7 +768,7 @@ class ChainStartTests(LifecycleTestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(words, result.stderr)
                 self.assertEqual(self.calls_of("tab create"), [])
-                self.assertFalse((self.base / "xdg/lane/rev-z.lane").exists())
+                self.assertFalse((self.base / "xdg/lane/rev-z/.meta/lane.json").exists())
         alone = self.run_tool("start", "rev-z", "--kind", "pi", "--model", "a/b", "--route", "2", "--cwd",
                               str(self.cwd))
         self.assertIn("need --role", alone.stderr)
@@ -858,7 +858,7 @@ class ChainStartTests(LifecycleTestCase):
         self.assertIn("pi is not logged in", result.stderr)
         self.assertNotIn("FALLBACK", result.stdout + result.stderr)
         self.assertNotIn("agy models", self.calls.read_text())
-        self.assertFalse((self.base / "xdg/lane/rev-r.lane").exists())
+        self.assertFalse((self.base / "xdg/lane/rev-r/.meta/lane.json").exists())
 
     def test_quota_command_rules(self) -> None:
         self.assertEqual(self.mark("mark", "codex", "--hours", "2").returncode, 0)
@@ -910,7 +910,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
         done = self.lane("start", name, "--kind", "pi", "--model", "google-ai-ultra/gemini-4-neon", "--cwd",
                          str(self.cwd), "--share-cwd", FAKE_AGENT_MODE="idle")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.start_evidence(name))
-        path = self.lanes / f"{name}.lane"
+        path = self.lanes / f"{name}/.meta/lane.json"
         record = json.loads(path.read_text())
         record.update(role="review", brief=str(self.tmp / "brief.md"), brief_result=str(self.tmp / "result.md"))
         path.write_text(json.dumps(record))
@@ -984,7 +984,7 @@ class QuotaWaitRexTests(LaneRexTestCase):
         # No --model, no route key. A pi start without one is refused since #160, so this is a lane recorded
         # without one (an older start): its record loses the model it started with.
         self.start("rev-m", kind="pi", model="google-ai-ultra/gemini-4-neon")
-        path = self.lanes / "rev-m.lane"
+        path = self.lanes / "rev-m/.meta/lane.json"
         record = json.loads(path.read_text())
         del record["model"]
         path.write_text(json.dumps(record))
