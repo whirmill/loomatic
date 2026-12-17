@@ -575,7 +575,9 @@ class HeavyTests(unittest.TestCase):
         # In-process: no flock, no unlink, whatever status finds.
         module = load_tool()
         output = io.StringIO()
-        with (mock.patch.dict(os.environ, {"LANE_HEAVY_DIR": str(self.dir), "LANE_HEAVY_MAX": "1"}),
+        with (mock.patch.dict(os.environ, {"LANE_HEAVY_DIR": str(self.dir), "LANE_HEAVY_MAX": "1",
+                                           **constants({"mux_heavy.CPU_SAMPLE_S": 0})}),
+              mock.patch.object(module, "cpu_sample", side_effect=AssertionError("status sampled this machine's CPU")),
               mock.patch.object(module.fcntl, "flock", side_effect=AssertionError("status took a lock")),
               mock.patch.object(module.os, "unlink", side_effect=AssertionError("status removed a file")),
               mock.patch.object(Path, "unlink", side_effect=AssertionError("status removed a file")),
@@ -590,6 +592,24 @@ class HeavyTests(unittest.TestCase):
         self.assertEqual(self.run_tool("--wait-min", "0.005", "true").returncode, 75)
         self.assertFalse(stale_marker.exists())
         self.assertTrue(live_marker.exists())
+
+    def test_status_lists_live_waiters_oldest_first(self) -> None:
+        # #234: without FIFO tickets status still orders the waiters by their start (JSON and text), whatever order
+        # the directory lists their markers in.
+        (self.dir / "waiting").mkdir(parents=True, mode=0o700)
+        sleepers = [subprocess.Popen(["sleep", "30"]) for _ in range(3)]
+        self.addCleanup(lambda: [(sleeper.kill(), sleeper.wait()) for sleeper in sleepers])
+        now = time.time()
+        for sleeper, name, age in zip(sleepers, ("middle", "oldest", "newest"), (20, 30, 10), strict=True):
+            (self.dir / "waiting" / f"{sleeper.pid}.json").write_text(
+                json.dumps({"pid": sleeper.pid, "command": name, "started": now - age}))
+        order = ["oldest", "middle", "newest"]
+        self.assertEqual([row["command"] for row in self.status()["waiting"]], order)
+        text = self.run_tool("status").stdout
+        self.assertIn("waiting: 3", text)
+        lines = text.splitlines()
+        listed = lines[lines.index("waiting: 3") + 1:][:3]
+        self.assertEqual([line.rsplit("  ", 1)[-1] for line in listed], order, text)
 
     def test_term_or_hup_while_waiting_removes_the_marker_and_dies_of_it(self) -> None:
         # #234: a waiter stopped by TERM or HUP leaves no waiting marker behind (only SIGKILL does), and dies of
@@ -645,6 +665,32 @@ class HeavyTests(unittest.TestCase):
         self.assertFalse(dead.exists())
         self.assertTrue(live.exists())
         self.assertEqual(self.status()["stale_waiting"], [])
+
+    def test_a_waiter_takes_whichever_of_two_busy_slots_frees(self) -> None:
+        # Two slots, both busy: the waiter runs in the one whose holder ends, while the other holder keeps its own.
+        release_one, release_two = self.base / "release-1", self.base / "release-2"
+
+        def holding(release: Path) -> tuple[str, ...]:
+            return (sys.executable, "-c", "import os, time\nend = time.time() + 30\n"
+                    f"while not os.path.exists({str(release)!r}) and time.time() < end: time.sleep(0.05)")
+
+        first = self.hold(*holding(release_one), LANE_HEAVY_MAX="2")
+        second = self.hold(*holding(release_two), LANE_HEAVY_MAX="2")
+        slot_of = {row["pid"]: row["slot"] for row in self.status(LANE_HEAVY_MAX="2")["slots"]}
+        waiter = subprocess.Popen([sys.executable, str(TOOL), sys.executable, "-c",
+                                   "import os; print(os.environ['LANE_HEAVY_SLOT'])"],
+                                  env={**self.env, "LANE_HEAVY_MAX": "2"}, cwd=self.base, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
+        self.holders.append(waiter)
+        deadline = time.monotonic() + 10
+        while not self.status(LANE_HEAVY_MAX="2")["waiting"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        release_two.touch()
+        second.wait(timeout=10)
+        out, err = waiter.communicate(timeout=10)
+        self.assertEqual((waiter.returncode, out), (0, f"{slot_of[second.pid]}\n"), err)
+        self.assertIsNone(first.poll())
+        release_one.touch()
 
     def test_a_held_lock_without_a_record_is_not_probed(self) -> None:
         # Status used to try each lock; now a lock taken a moment before its record is written reads as free,

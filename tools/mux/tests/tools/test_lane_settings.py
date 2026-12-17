@@ -89,7 +89,7 @@ def test_each_setting_is_documented_and_named_in_lane_help() -> None:
     docs = (ROOT / "docs/mux.md").read_text()
     state_help = (LIB / "mux_lane/texts.py").read_text()
     assert sorted(name for name in DOCUMENTED | HEAVY if f"`{name}`" not in docs) == []
-    assert sorted(name for name in DOCUMENTED if name not in state_help) == []
+    assert sorted(name for name in DOCUMENTED | HEAVY if name not in state_help) == []
 
 
 def probe(env: dict[str, str]) -> dict[str, float]:
