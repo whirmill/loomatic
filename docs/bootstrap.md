@@ -1355,7 +1355,7 @@ reference before a merge:
 
 ```sh
 uv run pytest tools/forge -n auto            # one unit's tests, with its own configuration (tools/<unit>, installer,
-                                             # tests/dotfiles, pi-packages/pi-gpu/test; a mux shard: tools/mux/tests/lane)
+                                             # tests/dotfiles, pi-packages/pi-gpu/test; mux's lane tests: tools/mux/tests/lane)
 uv run pytest tools/forge/tests/test_forge_task.py     # the focused tests of an area (-k, ::Class::test as usual)
 uv run pytest tests/repo -n auto             # the repository-level tests (bare `uv run pytest`: tests/repo, tests/testkit)
 node --test pi-packages/pi-render/test/test_*.mjs      # a Pi package's hermetic Node tests (a clean environment)
@@ -1447,7 +1447,10 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   `npm ci --dry-run`, `pytest tests/repo tests/testkit tests/pi-testkit` and
   `node --test` on `tests/pi-testkit`, on a shallow checkout (no test reads Git history since stage 8c).
 - `unit-<name>.yml` (`ubuntu-latest`), one per unit: the mux shards
-  (`tools/mux/tests/lane`, `tools/mux/tests/tools`), engram, forge, gpu, discord,
+  (`tools/mux/tests/lane` split in two, `mux-lane-a` and `mux-lane-b`, by
+  explicit file lists balanced on measured times, which `test_ci_paths.py` keeps
+  covering every `tools/mux/tests/lane/test_*.py` exactly once: a new lane test
+  file goes into one of them; `mux-tools`: `tools/mux/tests/tools`), engram, forge, gpu, discord,
   helpers, installer, dotfiles (`tests/dotfiles`) through `_python-unit.yml`,
   and the Pi packages pi-loomatic-core, pi-engram-memory, pi-render and pi-gpu
   through `_node-unit.yml` (`npm ci`, the package's manifest, `node --test` on its
@@ -1469,12 +1472,27 @@ so the tree a job tested is the head SHA its run reports) and nightly:
   Every unit checks out a shallow tree: the history-backed cases retired in stage 8c (#171).
 - `nightly.yml` (`macos-latest` and `ubuntu-latest`, nightly and on
   `workflow_dispatch`): every unit and the repository suites through the same
-  reusable workflows, ruff, and `installer/sync.py verify` on a fixture home.
+  reusable workflows, ruff (Ubuntu only), and `installer/sync.py verify` on a
+  fixture home. Ubuntu runs one job per unit, as the pull requests do. macOS,
+  whose hosted runners are scarce (stage 17, #240), runs six jobs: the three mux
+  shards and verify, the small Python units in one job (one pytest invocation
+  per unit with its own configuration; every unit runs, and the job fails if
+  any did) and the Node packages in one job; a grouped job's timeout is the
+  sum of its parts'.
+- `nightly-rerun.yml` (after each scheduled or dispatched nightly run of this
+  repository completes; `actions: write`, `checks: read`): when the run failed
+  only because hosted runners never acquired some jobs (each ended without
+  steps or a runner, with GitHub's "was not acquired by Runner" annotation),
+  `.github/scripts/nightly_rerun.py` reruns its failed jobs once (`gh run
+  rerun <id> --failed`) and logs the request as a notice naming the jobs;
+  never a second time for the same run (it reads the run's current attempt
+  first), and never when a failed job had started (a test failure).
 
 With workers, pytest-xdist distributes with `--dist=worksteal`. The workflows
-have read-only repository permissions, run no secrets and no
-`pull_request_target`, and pin every action by commit SHA. They install only
-what the suites need:
+have read-only repository permissions (`nightly-rerun.yml` alone adds
+`actions: write` to rerun and `checks: read` for the annotations), run no
+secrets and no `pull_request_target`, and pin every action by commit SHA. They
+install only what the suites need:
 
 | Dependency | Why | How |
 |---|---|---|
@@ -1485,7 +1503,7 @@ what the suites need:
 | Git 2.43+ | Worktrunk and the git fixtures | Ubuntu 24.04's; macOS: Homebrew |
 | zsh | the shell startup tests and the zsh-driven fakes (dotfiles, mux, installer, forge, gpu) | apt, with the `compaudit` permission fix; macOS: system zsh |
 | bash 4+, coreutils `timeout` | the kits' flows on macOS (nightly) | Homebrew |
-| gh | the tool-versions step reports it; the tests use fakes | preinstalled on both runner images |
+| gh | the tool-versions step reports it; the tests use fakes; `nightly-rerun.yml` reads the run and reruns it | preinstalled on both runner images |
 
 `installer/sync.py verify` runs the installed-runtime probes of
 `installer/checks` (Pi, Claude Code, Worktrunk, Antigravity, Herdr, Rex;
