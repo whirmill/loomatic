@@ -19,7 +19,6 @@ node = "24.24.0"
 "aqua:jesseduffield/lazydocker" = "0.25.2"
 "aqua:nektos/act" = "0.2.99"
 "aqua:wagoodman/dive" = "0.13.1"
-"github:warrensbox/terraform-switcher" = "1.21.0"
 "aqua:kubernetes/kubernetes/kubectl" = "1.37.4"
 "aqua:helm/helm" = "4.3.3"
 # Azure/kubelogin, the AKS credential plugin: never the registry's bare kubelogin, int128's OIDC plugin (F11).

@@ -134,7 +134,9 @@ RETIRED = {"Ghostty and the tmux profile": {"components": ("ghostty", "tmux"), "
                "components": ("delta", "glow", "gh-dash", "lnav-jless"),
                "dependencies": ("delta", "glow", "gh-dash", "lnav", "jless", "elixir", "lsp-elixir")},
            "chafa and yaml-tools": {"dependencies": ("chafa", "yaml-tools")},
-           "yazi": {"components": ("yazi",), "dependencies": ("yazi",)}}
+           "yazi": {"components": ("yazi",), "dependencies": ("yazi",)},
+           # The tfswitch component (#255); its former dependency name stays in [retired.dependencies], selecting none.
+           "tfswitch": {"components": ("tfswitch",)}}
 RETIRED_NAMES = {kind: {name: f'docs/bootstrap.md, "Retired: {section}"' for section, kinds in RETIRED.items()
                         for name in kinds.get(kind, ())} for kind in SELECTION_KINDS}
 

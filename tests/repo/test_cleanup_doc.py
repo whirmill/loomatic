@@ -134,6 +134,28 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in share.iterdir()), ["delta", "glow", "lnav", "yazi"])
         self.assertEqual([path for path in share.glob("*/*")], [])
 
+    def test_the_tfswitch_link_goes_only_while_it_points_into_its_mise_install(self) -> None:
+        # The retired tfswitch component (#255): its marker and its mise install go (mise stubbed: the command it runs is
+        # recorded), and its ~/.local/bin link only while it points into that install.
+        command = 'mise() { echo "mise $*" >> "$HOME/mise-calls"; }\n' + block("terraform-switcher")
+        installs = self.home / ".local/share/mise/installs"
+        bin_dir, marker = self.home / ".local/bin", self.home / ".local/state/loomatic/tfswitch.installed"
+        for target, kept in ((f"{installs}/github-warrensbox-terraform-switcher/1.21.0/tfswitch", False),
+                             ("/opt/homebrew/bin/tfswitch", True), ("tfswitch-mine", True)):
+            with self.subTest(target=target):
+                bin_dir.mkdir(parents=True, exist_ok=True)
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text("", encoding="utf-8")
+                (bin_dir / "tfswitch").unlink(missing_ok=True)
+                (bin_dir / "tfswitch").symlink_to(target)
+                (self.home / "mise-calls").unlink(missing_ok=True)
+                result = self.run_sh(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((bin_dir / "tfswitch").is_symlink(), kept)
+                self.assertFalse(marker.exists())
+                self.assertEqual((self.home / "mise-calls").read_text(encoding="utf-8"),
+                                 "mise uninstall github:warrensbox/terraform-switcher@1.21.0\n")
+
     # The Codex skill catalog.
 
     def test_the_skill_catalog_goes_with_what_its_receipt_lists_only(self) -> None:
