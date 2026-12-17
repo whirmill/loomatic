@@ -147,7 +147,7 @@ else:
                                env=self.env, capture_output=True, text=True, timeout=20)
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertIn("ends with 'RESULT: done' (lane working)", first.stdout)
-        self.assertEqual(self.cursor("lane-gap")["state"], "working")
+        self.assertEqual(self.cursor("lane-gap").get("state"), "working")
         self.assertEqual(assignment(self.dir, "lane-gap")["delivered"], hashlib.sha256(r1.read_bytes()).hexdigest())
         self.assertEqual(self.read_result("lane-gap").returncode, 0)
         # Re-arm while still working, then transition to idle -> exactly one "settled"

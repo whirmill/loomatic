@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 import fake_rex_hygiene as hygiene  # noqa: E402
 from fake_mux_fixtures import FAKE_CODEX, temporary_directory  # noqa: E402
 from loomatic_testkit.constants import constants  # noqa: E402
-from test_lane_core import TOOL, assign, lane_module, no_auto_prune, path_without_ff, watch_marker  # noqa: E402
+from test_lane_core import ROOT, TOOL, assign, lane_module, no_auto_prune, path_without_ff, watch_marker  # noqa: E402
 from test_lane_rex import LANE, LaneRexTestCase  # noqa: E402
 
 
@@ -251,7 +251,7 @@ class HerdrWatchWakeTests(unittest.TestCase):
         self.wait_watch_armed(proc, "lane-res")
         t0 = time.monotonic()
         self.assertEqual(self.checkpoint_as("lane-res", "--kind", "summary", "before result").returncode, 0)
-        out, err = proc.communicate(timeout=20)
+        out, err = proc.communicate(timeout=45)  # past the 30 s a watch once held a summary: the bound below fails
         self.assertEqual(proc.returncode, 4, out + err)
         self.assertIn("CHECKPOINT before result", out)
         self.assertLess(time.monotonic() - t0, 8.0, "a summary checkpoint must wake at once")
@@ -496,6 +496,18 @@ class CheckpointKindDocsAndBriefTests(unittest.TestCase):
         self.assertIn("--kind", cp_help.stdout)
         for kind in ("summary", "question", "alert"):
             self.assertIn(kind, cp_help.stdout)
+
+    def test_docs_orchestration_documents_checkpoint_kinds_and_no_batching(self) -> None:
+        """Re-pinned from test_lane_watch_batching.py's docs test (#234 B5): the runbooks name the checkpoint kinds and
+        that every one wakes at once; neither names the retired batch window or its setting."""
+        orch = (ROOT / "docs/orchestration.md").read_text()
+        coord = (ROOT / "docs/orchestration-coordination.md").read_text()
+        for text in (orch, coord):
+            for kind in ("summary", "question", "alert"):
+                self.assertIn(f"`{kind}`", text)
+            self.assertRegex(text, r"every kind wakes the (wait|coordinator) at once")
+            self.assertNotIn("LANE_WATCH_COALESCE_S", text)
+            self.assertNotIn("--coalesce-s N", text)
 
 
 NO_AUTO_PRUNE = no_auto_prune()

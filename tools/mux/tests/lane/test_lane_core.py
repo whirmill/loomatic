@@ -313,7 +313,7 @@ class LaneTests(unittest.TestCase):
         self.assertIn("already ends with 'RESULT: done' from before this send", sent.stdout)
         record = self.record("lane-s")
         self.assertEqual((record["submitted"], record["result_path"]), ("working", str(result_file)))
-        self.assertEqual(record["prior_result"], {"file": str(result_file),
+        self.assertEqual(record.get("prior_result"), {"file": str(result_file),
                                                   "sha256": hashlib.sha256(result_file.read_bytes()).hexdigest()})
         self.assertFalse((self.state / "lane/lane-s.sent").exists())
         self.assertFalse((self.state / "lane/lane-s.events").exists())
