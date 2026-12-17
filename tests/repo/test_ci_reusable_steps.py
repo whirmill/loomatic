@@ -112,6 +112,44 @@ def test_python_tests_and_manifests_run_per_package_line(tmp_path: Path) -> None
     code, calls, output = run_step(tmp_path, "_node-unit.yml", "Python tests",
                                    {"PACKAGES": PACKAGES, "PYTHON_TESTS": "false"})
     assert (code, calls) == (0, ["uv run --locked pytest pi-packages/kit -n auto -ra"]), output
+    # A failing package does not stop the next one, and the step fails.
+    code, calls, output = run_step(tmp_path, "_node-unit.yml", "Python tests",
+                                   {"PACKAGES": "pi-packages/broken python-tests\n" + PACKAGES, "PYTHON_TESTS": "false"})
+    assert calls == [f"uv run --locked pytest pi-packages/{name} -n auto -ra" for name in ("broken", "kit")], output
+    assert code == 1
+    assert "::error title=python tests failed (exit 3)::pi-packages/broken" in output
     code, calls, output = run_step(tmp_path, "_node-unit.yml", "Manifest", {"PACKAGES": PACKAGES})
     assert calls == [f"npm pack --dry-run --workspace pi-packages/{name}" for name in ("broken", "plain", "kit")]
     assert code == 1, output
+
+
+def steps(file: str) -> list[dict[str, str]]:
+    """A reusable workflow's steps: each one's `id` and `if` (empty when it has none) and its first line."""
+    found: list[dict[str, str]] = []
+    for line in (WORKFLOWS / file).read_text(encoding="utf-8").splitlines():
+        if line.startswith("      - "):
+            found.append({"line": line.strip(), "id": "", "if": ""})
+        elif found and line.startswith(("        id: ", "        if: ")):
+            key, _, value = line.strip().partition(": ")
+            found[-1][key] = value
+    return found
+
+
+def test_a_step_that_runs_after_a_failure_still_needs_the_setup() -> None:
+    # `!cancelled()` replaces the implicit success(), so such a step also runs after a setup step failed (checkout,
+    # setup-node, the pinned Python, Homebrew, npm ci): it must require the workspace step's success (npm ci runs only
+    # when every earlier step succeeded) or that of a step which does, as Node tests and Python tests do.
+    reusable = sorted(path.name for path in WORKFLOWS.glob("_*.yml"))
+    assert "_node-unit.yml" in reusable
+    checked = []
+    for file in reusable:
+        gated = {"workspace"} if file == "_node-unit.yml" else set()
+        for step in steps(file):
+            if "!cancelled()" not in step["if"]:
+                continue
+            needs = set(re.findall(r"steps\.([\w-]+)\.outcome == 'success'", step["if"]))
+            assert needs & gated, f"{file}: {step['line']} runs without its setup: {step['if']}"
+            checked.append((file, step["line"]))
+            if step["id"]:
+                gated.add(step["id"])
+    assert ("_node-unit.yml", "- name: Install the dev group") in checked

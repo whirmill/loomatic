@@ -139,7 +139,7 @@ jobs:
 
       - name: Install the dev group
         id: devgroup
-        if: ${{ !cancelled() && (inputs.python-tests || contains(inputs.package, 'python-tests')) }}
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' && (inputs.python-tests || contains(inputs.package, 'python-tests')) }}
         run: uv sync --locked
 
       - name: Python tests
