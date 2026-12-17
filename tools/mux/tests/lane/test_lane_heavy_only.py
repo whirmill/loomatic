@@ -4,8 +4,9 @@
 Covers:
 - Removal: `herdr/bin/herdr-heavy` deleted, removed from `installer/manifest.toml`, never installed (an installed copy
   is removed by hand: docs/cleanup.md).
-- `lane-heavy` without the `herdr` component: default slot dir `/tmp/lane-heavy-<uid>` (via `status --json`),
-  and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
+- `lane-heavy` without the `herdr` component: default slot dir `lane-heavy-<uid>` (via `status --json`; its parent
+  /tmp is the mux_heavy.DEFAULT_ROOT constant, pointed here at the test's own directory so no run reads the machine's
+  slots, and pinned in test_lane_heavy.py), and a command in a slot sees `LANE_HEAVY_SLOT` and NOT `HERDR_HEAVY_SLOT`.
 - Env policy: neutral `LANE_HEAVY_*` take effect and legacy `HERDR_HEAVY_*` alone have no effect (MAX,
   LANE_BUDGET, DIR, SLOT, the report's HEAVY_BIN constant, and the test kit's `hermetic_env`); the former
   WAIT_MIN, POLL_S and NICE settings are ignored too (module constants since #234).
@@ -67,6 +68,13 @@ def clean_env(home: Path, *bin_dirs: Path, **extra: str) -> dict[str, str]:
     }
 
 
+def own_default(root: Path) -> tuple[dict[str, str], str]:
+    """The variables that point lane-heavy's default slot directory under `root` (never the machine's
+    /tmp/lane-heavy-<uid>, #234), and that directory."""
+    return (constants({"mux_heavy.DEFAULT_ROOT": str(root / "default-tmp")}),
+            f"{root}/default-tmp/lane-heavy-{os.getuid()}")
+
+
 def heavy_status_json(tool: Path, env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], dict]:
     proc = subprocess.run([str(tool), "status", "--json"], env=env, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, f"status --json failed ({proc.returncode}): stdout={proc.stdout!r} stderr={proc.stderr!r}"
@@ -101,7 +109,7 @@ def test_herdr_heavy_removed_from_repo_manifest_and_install() -> None:
 
 def test_lane_heavy_without_herdr_uses_default_lane_heavy_dir() -> None:
     """With only the `mux` component installed and `LANE_HEAVY_DIR` unset, `lane-heavy status --json`
-    reports default slot dir `/tmp/lane-heavy-<uid>` (ignoring TMPDIR)."""
+    reports the default slot dir `<DEFAULT_ROOT>/lane-heavy-<uid>` (ignoring TMPDIR)."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw).resolve()
         home = root / "home"
@@ -112,11 +120,11 @@ def test_lane_heavy_without_herdr_uses_default_lane_heavy_dir() -> None:
 
         lane_heavy = home / ".local/bin/lane-heavy"
         assert lane_heavy.is_file()
-        env = clean_env(home, home / ".local/bin", TMPDIR=str(root / "ignored-tmp"))
+        default, expected_dir = own_default(root)
+        env = clean_env(home, home / ".local/bin", TMPDIR=str(root / "ignored-tmp"), **default)
         assert shutil.which("herdr-heavy", path=env["PATH"]) is None
 
         _proc, report = heavy_status_json(lane_heavy, env)
-        expected_dir = f"/tmp/lane-heavy-{os.getuid()}"
         assert report["dir"] == expected_dir, f"expected default dir {expected_dir!r}, got {report!r}"
         assert report["dir_source"] == "default", report
 
@@ -224,18 +232,18 @@ def test_lane_heavy_dir_slot_and_wait_env_ignore_legacy() -> None:
         home = root / "home"
         home.mkdir()
         slot_dir = root / "slots"
-        expected_default = f"/tmp/lane-heavy-{os.getuid()}"
+        default, expected_default = own_default(root)
 
         # 1. HERDR_HEAVY_DIR alone is ignored (default dir is reported).
         _proc, legacy_dir = heavy_status_json(
-            LANE_HEAVY, clean_env(home, HERDR_HEAVY_DIR=str(slot_dir)),
+            LANE_HEAVY, clean_env(home, HERDR_HEAVY_DIR=str(slot_dir), **default),
         )
         assert legacy_dir["dir"] == expected_default, f"HERDR_HEAVY_DIR was not ignored: {legacy_dir!r}"
         assert legacy_dir["dir_source"] == "default", legacy_dir
 
         # 2. HERDR_HEAVY_DIR_REQUIRED=1 alone is ignored.
         _proc, legacy_req = heavy_status_json(
-            LANE_HEAVY, clean_env(home, HERDR_HEAVY_DIR_REQUIRED="1"),
+            LANE_HEAVY, clean_env(home, HERDR_HEAVY_DIR_REQUIRED="1", **default),
         )
         assert legacy_req["dir"] == expected_default, legacy_req
 

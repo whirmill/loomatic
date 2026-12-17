@@ -128,6 +128,7 @@ THREADS_ENV = "LANE_HEAVY_THREADS"  # its opt-in share of the cores: max(1, core
 WAIT_MIN = 30.0  # minutes a command waits for a slot unless --wait-min says otherwise (0 tries once)
 POLL_S = 2.0  # how often a waiting command tries the slots again
 NICE = 10  # the niceness a command in a slot runs at
+DEFAULT_ROOT = "/tmp"  # the default slot directory's parent (lane-heavy-<uid> in it); a test points it at its own
 
 
 def heavy_env(suffix: str) -> tuple[str, str] | None:
@@ -142,7 +143,8 @@ def state_dir() -> tuple[Path, str]:
     explicit = heavy_env("DIR")
     if explicit:
         return Path(explicit[1]).expanduser(), explicit[0]
-    return Path("/tmp") / f"lane-heavy-{os.getuid()}", "default"
+    root = mux_shared.constant("mux_heavy.DEFAULT_ROOT", DEFAULT_ROOT)
+    return Path(root) / f"lane-heavy-{os.getuid()}", "default"
 
 
 def slot_dir(*, create: bool) -> Path:
