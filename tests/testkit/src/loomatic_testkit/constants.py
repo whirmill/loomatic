@@ -1,7 +1,7 @@
 """The test kit's seam for module constants: a tuning value that is not a documented setting is a module constant
 (mux_shared.constant), and only a test changes one, through LOOMATIC_TEST_CONSTANTS: a JSON object of
 "<module>.<CONSTANT>" overrides, read only while the plugin's marker (plugin.TEST_HOME) is set. Never a setting:
-no document names it (tools/mux/tests/tools/test_lane_settings.py).
+no document names it (tests/repo/test_lane_settings_docs.py).
 """
 from __future__ import annotations
 
@@ -23,8 +23,11 @@ def constants(overrides: Mapping[str, object], env: Mapping[str, str] | None = N
 
 
 def merged(env: Mapping[str, str], extra: Mapping[str, str]) -> dict[str, str]:
-    """{**env, **extra}, except that the constants `extra` sets (TEST_CONSTANTS) go on top of those `env` sets."""
+    """{**env, **extra}, except that the constants `extra` sets (TEST_CONSTANTS) go on top of those `env` sets; a
+    marker `extra` sets (TEST_MARKER, even an empty one) wins over the one `env` or the run carries."""
     result = {**env, **extra}
     if extra.get(TEST_CONSTANTS):
-        result |= constants(json.loads(extra[TEST_CONSTANTS]), env)
+        result[TEST_CONSTANTS] = constants(json.loads(extra[TEST_CONSTANTS]), env)[TEST_CONSTANTS]
+        if TEST_MARKER not in extra:
+            result[TEST_MARKER] = constants({}, env)[TEST_MARKER]
     return result

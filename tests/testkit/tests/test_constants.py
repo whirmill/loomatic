@@ -22,3 +22,13 @@ def test_later_constants_merge_over_earlier_ones() -> None:
     assert (both["PATH"], both["HOME"]) == ("/bin", "/h")
     assert json.loads(both[TEST_CONSTANTS]) == {"a.A": 1, "a.B": 2, "a.C": 4}
     assert merged(base, {"HOME": "/h"})[TEST_CONSTANTS] == base[TEST_CONSTANTS]
+
+
+def test_a_marker_extra_sets_wins_over_the_runs() -> None:
+    # A negative case sets the marker empty beside its constants: merging keeps it empty (the seam stays off).
+    base = {"PATH": "/bin", **constants({"a.A": 1})}
+    off = merged(base, {**constants({"a.B": 2}), TEST_MARKER: ""})
+    assert off[TEST_MARKER] == ""
+    assert json.loads(off[TEST_CONSTANTS]) == {"a.A": 1, "a.B": 2}
+    assert merged(base, {**constants({"a.B": 2}), TEST_MARKER: "/other"})[TEST_MARKER] == "/other"
+    assert merged(base, constants({"a.B": 2}))[TEST_MARKER] == base[TEST_MARKER]  # none in extra: the run's
