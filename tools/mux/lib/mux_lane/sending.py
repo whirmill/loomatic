@@ -29,7 +29,7 @@ from .config import (
 )
 from .ctx import CURRENT
 from .errors import LaneError, StateLockBusy
-from .forwarding import checked_lane, forward_wait
+from .forwarding import checked_lane, forward_wait, last_error
 from .forwarding import send as forward_send
 from .processes import async_list, detach, own_group, replace_running, running_wait, stopped_message, wake
 from .results import result_line
@@ -167,6 +167,11 @@ def send_or_wait(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         lane_agent(args.lane, record=snapshot)
     if args.command == "send" and remote is not None:
         submitted = forward_send(args, remote)
+        if submitted.code == 2 and not submitted.refused:
+            # Its arguments refused there (argparse: its assignment record's rules), before anything was sent: exit 2,
+            # as a local send's; the message reached stderr already (forwarding.call streams it).
+            log(path, f"send to {args.lane} refused on {remote['machine']}: {last_error(submitted)}")
+            return 2
         if submitted.code != 0:
             failure = (submitted.stdout + submitted.stderr).strip() or f"send on {remote['machine']} failed"
             log(path, f"sent to {args.lane} on {remote['machine']}: {failure[:300]}")

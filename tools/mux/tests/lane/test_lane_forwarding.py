@@ -1853,6 +1853,29 @@ class ForwardedRexTests(RemoteRexTestCase):
                          "RESULT: done")
         self.assertFalse((self.peer_lanes / "fwd-r.sent").exists())
 
+    def test_a_send_refused_there_by_its_assignment_record_exits_2_here_as_a_local_one(self) -> None:
+        # #234 B3 review: the target judges the send against its own record; its refusal (argparse's exit 2) comes
+        # back with the same code and message, once, in every mode, and nothing is sent or armed.
+        started = self.lane("start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", str(self.cwd))
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        first, used = self.tmp / "first.md", self.tmp / "used.md"
+        sent = self.lane("send", "fwd-r", "task one", "--no-wait", "--until-file", str(first))
+        self.assertEqual(sent.returncode, 0, sent.stdout + sent.stderr)
+        record = json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text())
+        self.assertEqual(record["result_path"], str(first))
+        used.write_text("old\nRESULT: done\n")
+        lanes = Path(self.env()["XDG_STATE_HOME"]) / "lane"
+        marker = (lanes / "fwd-r.sent").read_text()
+        for mode in (("--no-wait",), ("--foreground", "--timeout-min", "0.2"), ("--thread", "thread-1")):
+            refused = self.lane("send", "fwd-r", "task two", *mode, "--until-file", str(used))
+            self.assertEqual(refused.returncode, 2, (mode, refused.stdout + refused.stderr))
+            self.assertEqual(refused.stderr.count(f"{used} is already used"), 1, (mode, refused.stderr))
+            self.assertIn("send --new-result", refused.stderr, mode)
+            self.assertNotIn("already used", refused.stdout, mode)
+            self.assertNotIn("task two", self.peer_log.read_text(), mode)
+            self.assertEqual((lanes / "fwd-r.sent").read_text(), marker, mode)
+            self.assertEqual(json.loads((self.peer_lanes / "fwd-r/.meta/assignment.json").read_text()), record, mode)
+
     def env(self, **extra: str) -> dict[str, str]:
         return merged(super().env(**constants({"mux_lane.forwarding.MACHINE_LABEL": "mac"})), extra)
 
