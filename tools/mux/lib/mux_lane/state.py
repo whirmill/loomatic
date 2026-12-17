@@ -48,7 +48,7 @@ OVERLAY_SUFFIXES = frozenset({".pid", ".replaced", ".watch", ".watch.replaced"})
 def state_path(lane: str, suffix: str) -> Path:
     """The lane's file of this kind here: in its lane directory's metadata directory for a lane name and a kind the
     lane directory holds (mux_shared.LANE_FILES: its record, pointer, session, log, checkpoints and pid markers), else
-    flat beside the lane directories; a forwarded command's delivery records and wait markers in its scratch
+    flat beside the lane directories; a forwarded command's wait markers in its scratch
     directory (OVERLAY_SUFFIXES)."""
     if ctx.OVERLAY is not None and suffix in OVERLAY_SUFFIXES:
         return ctx.OVERLAY / (re.sub(r"[^A-Za-z0-9_.-]", "_", lane) + suffix)

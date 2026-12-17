@@ -227,7 +227,7 @@ See also: `lane help until-file`, `lane help checkpoints`, `lane help wakers`, `
 so the lane first gets up to 20 s to resume (`--until working`); a stale
 `blocked` or `idle` never ends the wait early. Then one bounded wait for `idle`,
 `done` or `blocked`. The first phase is skipped when the send's submission was
-confirmed (the delivery record's `submitted`: working, blocked or exited) and
+confirmed (the assignment record's `submitted`: working, blocked or exited) and
 no dialog is known since (`submitted` blocked, or a `blocked` outcome told):
 an unconfirmed submission or an older record keeps it. Without --until-file a wait
 waits on the target's current result file (its assignment record's: it never
@@ -485,7 +485,7 @@ machine's trust decision and that machine's billing settings. The lane opens in
 the session or workspace there labeled like yours (created without focus when
 missing); its coordinator is your pane, recorded there with your machine.
 This machine keeps a pointer (<lane>/.meta/forward.json: the machine and the
-lane's block there) and the delivery record: every later command on that name (brief, send,
+lane's block there) and each caller's cursor: every later command on that name (brief, send,
 wait, watch, read, result, put, close; status lists it, one call per machine) is
 forwarded with the instance the pointer binds (a reused name is refused there)
 and this machine's cursors; a wait or watch runs in the foreground there, judged
@@ -606,8 +606,8 @@ MUX_CALL_S (after LANE_CALL_S). The settings (docs/mux.md): LANE_MAX_DEPTH,
 LANE_CALL_S, LANE_IDLE_GRACE_S, LANE_PRUNE_DAYS, LANE_QUOTA_HOURS,
 LANE_FORWARD_TIMEOUT_S, LANE_ASYNC_OK, LANE_FILE_BACKSTOP_S, LANE_JOB_NOTICE_S,
 LANE_GUARD_SETTLE_S, lane-heavy's LANE_HEAVY_DIR, LANE_HEAVY_MAX and
-LANE_HEAVY_LANE_BUDGET, and LANE_AUTO_PRUNE and a few other transitional ones
-until their mechanisms retire; every other bound is fixed.
+LANE_HEAVY_LANE_BUDGET, and LANE_AUTO_PRUNE, transitional until its mechanism
+retires; every other bound is fixed.
 Every herdr call is bounded (its own --timeout plus LANE_CALL_S, default
 60 s; herdr_unresponsive past it), and so is every forwarded command (a wait at
 its timeout plus 120 s, any other LANE_FORWARD_TIMEOUT_S, default 300 s). A wait stopped by a signal (SIGTERM from a replacement or

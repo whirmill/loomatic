@@ -777,7 +777,7 @@ def forward_start(args: argparse.Namespace) -> int:
         raise LaneError(f"{args.name}: {target.label} reported no record of the lane it started: read it there")
     forwarding.write_pointer(args.name, target, identity, identity.get("coordinator") or coordinator_pane())
     print(f"forwarded to {target.label} ({mux_shared.BACKEND_LABELS.get(target.backend or '', '?')}): {ctx.TOOL} "
-          f"commands on {args.name} run there; this machine keeps its pointer and delivery record")
+          f"commands on {args.name} run there; this machine keeps its pointer and your cursors")
     return 0
 
 

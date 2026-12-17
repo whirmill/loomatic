@@ -12,7 +12,7 @@ This runbook holds the rules; three topic documents hold the mechanics behind th
 | Document | What it covers |
 | --- | --- |
 | This file | Owners, the skill, the [coordination rules](#coordination-procedure-and-limits) and the [develop flow](#gating-pull-requests-the-develop-flow), [tests and review](#tests-and-review), [steering](#steering-a-busy-harness), [background jobs](#background-jobs-foreground-mux-job-mux-service), [heavy commands](#heavy-commands-and-machine-load), [Worktrunk](#worktrunk), [naming](#naming-every-root-session), [sub-coordinators](#sub-coordinators-coordinator-lanes), [promoting a lane](#promoting-a-lane-to-coordinator) and [who drives a lane](#who-drives-a-lane), the [saved machine list](#the-saved-machine-list-rex-hosts-and-herdr-machines) |
-| [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, delivery records and acknowledgements, laneguard |
+| [orchestration-coordination.md](orchestration-coordination.md) | `lane start`/`send`/`wait`/`watch`/`close`/`status` in full: startup steps and workspace trust, result files, checkpoints, the event bus, many lanes, the lane engine, assignment records and cursors, laneguard |
 | [orchestration-machines.md](orchestration-machines.md) | Lanes on other machines: setup, how remote lanes work, the remote call budget, mixed versions, lane directories, clones and memory |
 | [orchestration-routing.md](orchestration-routing.md) | Routing by role, cross-vendor review, quota and failure rules |
 
