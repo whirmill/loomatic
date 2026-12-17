@@ -119,7 +119,7 @@ global `~/.agents/skills`, and its `skills.json` excludes never filter skills
 inherited from the user's environment (its bundled `json_configs.md`), so
 Loomatic cannot keep one out for agy as it does for Pi and Codex: Railway's
 `use-railway`, which the Railway CLI syncs there
-([Pi project resources](../pi/project-resources/README.md#railway-use-railway)),
+([Pi project resources](../skills/project-resources/README.md#railway-use-railway)),
 loads in every agy session while it is there. Permission mode (`toolPermission`,
 `agentMode`) stays at the CLI default for interactive sessions (Auto where the
 account has it, else Default, which asks before edits and commands); lanes set
