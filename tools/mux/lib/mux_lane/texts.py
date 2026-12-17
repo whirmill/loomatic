@@ -508,10 +508,12 @@ machine keeps it, so an addendum, a re-armed `wait` and `watch` wait on it too
 wait ends when the file ends with a `RESULT:` line, when the lane is `blocked`
 or at the timeout. "Ends with" means the last non-empty line (a closing code
 fence aside) starts with `RESULT:`, Markdown emphasis, heading or quote marks
-allowed. No file time or earlier content is compared: each assignment's file is
-new (a brief's is refused once there), so its line is the assignment's, and a
-result your wait, watch or `result` gave you is no news to you again in that
-assignment, an addendum included (a rewrite with other content is). Once the
+allowed. No file time is compared: each assignment's file is new (a brief's is
+refused once there), so its line is the assignment's; the file as each send
+found it is no result of that send, whoever waits (an addendum's wait judges
+the lane by its state until the lane rewrites it); and a result your wait,
+watch or `result` gave you is no news to you again in that assignment (a
+rewrite with other content is). Once the
 line is there the wait gives the lane up to 5 min to finish its turn (idle,
 done or blocked) and reports that state, so `close` right after it does not
 meet a working lane. --close-on-done then closes a lane `start` created when

@@ -46,7 +46,6 @@ call did not run or timed out) ends the run. hook() never fails loudly.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -183,7 +182,8 @@ def fresh_result(lane: str, start: dict, found: Assigned | None,
     """(RESULT: line, file digest, result file) when the lane's current result file ends with a RESULT: line
     whose digest none of `told` holds: `delivered`, a wait or watch delivered it; `announced`, this handler told the
     user. By the lane's assignment record (`found`): its result path (new for each assignment, so its RESULT: line is
-    the assignment's) and its digests; None without one (no send since records) or with no result path."""
+    the assignment's), its digests and the file as its last send found it (`at_send`: an addendum keeps the path, and
+    that content is no result of it); None without one (no send since records) or with no result path."""
     current = found.record if found is not None else None
     if current is None:
         return None
@@ -191,10 +191,9 @@ def fresh_result(lane: str, start: dict, found: Assigned | None,
     if not isinstance(named, str) or not named:
         return None
     path = Path(named).expanduser()
-    line = results.result_line(path)
-    if not line:
+    line, digest = results.read_result(path)
+    if not line or digest is None or digest == assignments.at_send_digest(current):
         return None
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
     # The record's digests are this assignment's: a new one (rotate) clears both, so an earlier assignment's identical
     # result (a bare "RESULT: done") is not this one.
     return None if digest in {current.get(field) for field in told} else (line, digest, path)

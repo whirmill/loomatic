@@ -22,8 +22,8 @@ from .checkpoints import checkpoint_counts, checkpoint_news
 from .config import ERROR_LINE, ERROR_TAIL, IDLE_GRACE_S, JOB_NOTICE_S, SCREEN_TAIL
 from .jobs import Job, own_job, own_mux_job
 from .kinds import Outcome
-from .results import result_line
-from .state import digest, log, state_path
+from .results import before_send, read_result
+from .state import log, state_path
 
 SETTLED_STATES = ("idle", "done")
 # Every outcome, most important first. The first seven end a wait or a watch (when not reported yet,
@@ -133,8 +133,8 @@ class Tracker:
     `fresh` says what is seen of it changed since it was last judged; a sighting (an event about it) with
     nothing new judges it only when its files' stats changed since (the result file, the checkpoint log and
     file): a follower reads no file for a working lane reported working again.
-    A result is judged by the caller's cursor alone (the result it was given, the marker's `delivered`, and the one
-    it was given before an addendum, `answered`, which is no result of the addendum); a
+    A result is judged by the marker (the result the caller was given, `delivered`; the file as the last send found
+    it, `at_send`, and the result the caller was given before an addendum, `answered`, both no result of that send); a
     settled state its multiplexer stamped before the send (see `at`) is the idle before the submission, never
     this send's.
     """
@@ -284,10 +284,9 @@ class Tracker:
             self._screen, self._job, self._job_read, self.probed = None, None, False, now
         result, delivered = None, False
         if self.path:
-            result = result_line(self.path)
-            sha = digest(self.path) if result else None
-            if result and sha == self.marker.get("answered"):
-                result = None  # what this caller was given before the last send (an addendum): no result of it yet
+            result, sha = read_result(self.path)
+            if result and before_send(self.marker, sha):
+                result = None  # what the file held when the last send went (an addendum): no result of it yet
             if result:
                 # This caller's cursor: the result it was given (every caller gets each result once).
                 prior = self.marker.get("delivered")

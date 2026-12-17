@@ -656,9 +656,10 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
             self.assertLess(closes.index(f"herdr pane close {child_rec['pane_id']}"),
                             closes.index(f"herdr pane close {sub_rec['pane_id']}"), closes)
 
-        # send --close-on-done with a working child: write the result only after the send's assignment record exists
-        # (#234 B5: was its send marker) so the send contract sees a fresh result, then verify close-on-done refuses
-        # and never orphans.
+        # send --close-on-done with a working child: write the result only after the send's own snapshot is in the
+        # assignment record (a send time other than name_result's: the file as the send found it is no result of it,
+        # #234 B9 at_send; B5: was its send marker) so the send contract sees a fresh result, then verify
+        # close-on-done refuses and never orphans.
         sub_b_rec, sub_b_env = self.start_sub("sub-b")
         self.start_child(sub_b_env, "child-w")
         self.set_status("child-w", "working")
@@ -674,6 +675,9 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                     except (OSError, ValueError):
                         stop.wait(0.02)
                         continue
+                    if marker_time == named:  # name_result's record: the send's snapshot is not there yet
+                        stop.wait(0.02)
+                        continue
                     tmp_res = res_file_b.with_suffix(".tmp")
                     tmp_res.write_text("done\nRESULT: done\n")
                     mtime = max(time.time(), marker_time + 1.0)
@@ -683,10 +687,11 @@ class HerdrSubCoordinatorTests(HerdrSubTestCase):
                 stop.wait(0.02)
 
         self.calls.unlink(missing_ok=True)
+        self.name_result("sub-b", res_file_b)
+        named = float(json.loads(sent_marker.read_text()).get("sent") or 0)
         writer = threading.Thread(target=finish_sub_b, daemon=True)
         writer.start()
         try:
-            self.name_result("sub-b", res_file_b)
             sent = self.run_tool("send", "sub-b", "finish", "--foreground",
                                  "--close-on-done")
         finally:

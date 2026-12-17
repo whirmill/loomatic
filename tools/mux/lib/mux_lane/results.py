@@ -1,12 +1,15 @@
 """Result files: their RESULT: line and next step.
 
 A result file is judged by its content only: its final RESULT: line. Whether it is news is the assignment record's
-(delivery.py): each assignment's result path is new (--new-result allocates one, a brief's is refused once used), and
-the result a caller was given is no news to it again; no file time or content from before a send is compared."""
+(delivery.py): each assignment's result path is new (--new-result allocates one, a brief's is refused once used), the
+content the file held when the last send went (the record's `at_send` digest: an addendum keeps the path) is no result
+of that send, and the result a caller was given is no news to it again; no file time is compared."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import ctx
@@ -17,13 +20,29 @@ from .state import digest, use_lane_record
 
 def result_line(path: Path) -> str | None:
     """The file's final RESULT: line, if it ends with one."""
+    return read_result(path)[0]
+
+
+def read_result(path: Path) -> tuple[str | None, str | None]:
+    """The file's final RESULT: line (None: it ends with none) and the digest of the same bytes (None: no file), read
+    once: a line and a digest from two reads may be of two writes."""
     try:
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
-    except (OSError, ValueError):
-        return None
+        data = path.read_bytes()
+    except OSError:
+        return None, None
+    return line_of(data.decode("utf-8-sig", errors="replace")), hashlib.sha256(data).hexdigest()
+
+
+def line_of(text: str) -> str | None:
     lines = [line.strip() for line in text.splitlines()]
     lines = [line for line in lines if line and not re.fullmatch(r"(```|~~~)\S*", line)]
     return lines[-1] if lines and RESULT_LINE.match(lines[-1]) else None
+
+
+def before_send(marker: Mapping[str, object], sha: str | None) -> bool:
+    """Whether the result file's content `sha` is no result of the marker's send (delivery.View.marker): the file as
+    that send found it (`at_send`, any caller's send), or the result this caller was given before it (`answered`)."""
+    return sha is not None and sha in (marker.get("at_send"), marker.get("answered"))
 
 
 def lane_result(path: Path, text: bool = False) -> dict:

@@ -52,7 +52,8 @@ def watch_spec(lane: str, view: delivery.View | None = None) -> dict:
     file = view.result_path() if view is not None else None
     delivered = marker.get("delivered") if isinstance(marker.get("delivered"), dict) else None
     return {"lane": lane, "file": str(file) if file else None,
-            "marker": {**{key: marker.get(key) for key in ("time", "assigned", "answered") if key in marker},
+            "marker": {**{key: marker.get(key) for key in ("time", "assigned", "answered", "at_send")
+                          if key in marker},
                        **({"delivered": delivered} if delivered else {}),
                        "reported": sorted(reported_of(marker))},
             "result_unsettled": result_unsettled_of(marker),

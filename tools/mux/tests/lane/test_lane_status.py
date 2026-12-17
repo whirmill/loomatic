@@ -347,6 +347,29 @@ class LifecycleStatusTests(LifecycleTestCase):
         self.assertEqual(list((self.base / "xdg/lane").rglob("*checkpoints*")), [])
         self.assertEqual(self.calls_of("notification"), [])
 
+    def test_status_after_an_addendum_judges_the_lane_not_the_result_before_it(self) -> None:
+        """#234 B9 review (blocking 1): after an addendum over a delivered `RESULT: BLOCKED`, the file unchanged, `lane
+        status` takes that line for no result of the addendum (the record's `at_send`): an idle lane is "IDLE, NO
+        RESULT", a blocked one is blocked, nothing is owed as a result; the lane's rewrite is news again."""
+        self.run_tool("start", "lane-z", "--kind", "claude", "--cwd", str(self.cwd), "--force")
+        result = self.name_result("lane-z", self.result_file("RESULT: BLOCKED which port?\n"))
+        told = self.run_tool("wait", "lane-z", "--timeout-min", "0.05")
+        self.assertIn("ends with 'RESULT: BLOCKED which port?'", told.stdout, told.stdout + told.stderr)
+        self.assertEqual(self.run_tool("send", "lane-z", "use 8080", "--no-wait").returncode, 0)
+        self.set_status("lane-z", "idle")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertNotEqual(row["situation"], "result", row)
+        self.assertIn("IDLE, NO RESULT", row["marks"], row)
+        self.assertNotIn("result", row["owed"], row)
+        self.assertEqual(row["result"], "RESULT: BLOCKED which port? (from before the last send)", row)
+        self.set_status("lane-z", "blocked")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["marks"][:1]), ("blocked", ["WAITING FOR INPUT"]), row)
+        self.set_status("lane-z", "idle")
+        result.write_text("port 8080 set\nRESULT: done\n")
+        [row] = json.loads(self.run_tool("status", "--json").stdout)
+        self.assertEqual((row["situation"], row["owed"], row["result"]), ("result", ["result"], "RESULT: done"), row)
+
     def test_send_waits_on_the_current_assignment_path(self) -> None:
         """Re-pinned from the recorded --until-file default (#234 B9): a plain send (an addendum) waits on the result
         file its lane's assignment record names, never on a start record's `result_file` an older engine kept; the

@@ -309,6 +309,81 @@ def test_an_old_result_line_is_never_taken_as_fresh(engine: Engine) -> None:
     assert f"{path} ends with 'RESULT: done'." in out and "already delivered" not in out, out
 
 
+def addendum_waits_for_the_lanes_answer(engine: Engine, pane: str, path: Path, old: str) -> None:
+    """An addendum sent while the result file ends with `old` (a RESULT: line this caller's cursor does not hold): its
+    own wait does not end on it (the lane works on the addendum: it runs to its bound), and the lane's rewrite is the
+    addendum's answer."""
+    code, out, err = engine.run("send", pane, "use 8080", "--foreground", "--timeout-min", "0.005")
+    assert code == 0 and "wait timed out" in out, (out, err)
+    assert old not in out, out
+    record, _ = record_of(engine, pane)
+    assert record is not None and record["at_send"]["digest"] == digest(path), record  # the file as the send found it
+    engine.fake.table[pane].agent = "blocked"  # a dialog, the file unchanged: judged by its state
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "settled: blocked" in out and old not in out, (out, err)
+    path.write_text("port 8080 in use\nRESULT: done\n")
+    engine.fake.table[pane].agent = "idle"
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and f"{path} ends with 'RESULT: done'." in out, (out, err)
+
+
+def test_a_mid_flight_addendum_never_ends_on_the_result_before_it(engine: Engine) -> None:
+    """#234 B9 review (blocking 2, case 1): the lane wrote its result just before its caller sent a correction, which
+    nobody waited for (this caller's cursor is empty): the addendum's wait does not end on that line (the record's
+    `at_send`: the file as the send found it is no result of it)."""
+    pane, path = task(engine)
+    path.write_text("first pass\nRESULT: done\n")
+    addendum_waits_for_the_lanes_answer(engine, pane, path, "first pass")
+
+
+def test_a_second_caller_answering_a_result_never_gets_it_back(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B9 review (blocking 2, case 2): one coordinator pane was given `RESULT: BLOCKED`; another pane (its cursor
+    empty) answers it without reading it first: its addendum's wait does not end on that BLOCKED line."""
+    pane, path = task(engine)
+    engine.fake.table[pane].agent = "idle"
+    path.write_text("RESULT: BLOCKED which port?\n")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "RESULT: BLOCKED which port?" in out, (out, err)
+    as_caller(monkeypatch, engine, engine.fake.add_pane("second-coordinator"))
+    addendum_waits_for_the_lanes_answer(engine, pane, path, "which port?")
+
+
+def test_the_default_caller_answering_a_result_never_gets_it_back(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B9 review (blocking 2, case 3): the shared "default" caller keeps no cursor, yet its addendum's wait over
+    the `RESULT: BLOCKED` it was given does not end on it: the record says what the file held at the send."""
+    as_caller(monkeypatch, engine, None)
+    pane, path = task(engine)
+    engine.fake.table[pane].agent = "idle"
+    path.write_text("RESULT: BLOCKED which port?\n")
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02")
+    assert code == 0 and "RESULT: BLOCKED which port?" in out, (out, err)
+    addendum_waits_for_the_lanes_answer(engine, pane, path, "which port?")
+
+
+def test_a_wait_reports_and_delivers_the_file_as_it_is_once_settled(engine: Engine,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """#234 B9 review (blocking 2, finished): the lane rewrites its result while the wait lets it settle (here
+    `RESULT: done`, then `RESULT: BLOCKED need X`): the wait prints, delivers and judges --close-on-done by one read
+    of the file after the settle, never the line it saw first with the digest it read after."""
+    waiting = engine.modules["waiting"]
+    pane, path = task(engine)
+    path.write_text("RESULT: done\n")
+    engine.fake.table[pane].agent = "idle"
+    settle = waiting.wait_state
+
+    def rewritten(lane: str, states: object, ms: int) -> object:
+        if states == waiting.SETTLED_UNTIL:
+            path.write_text("RESULT: BLOCKED need X\n")
+        return settle(lane, states, ms)
+    monkeypatch.setattr(waiting, "wait_state", rewritten)
+    code, out, err = engine.run("wait", pane, "--foreground", "--timeout-min", "0.02", "--close-on-done")
+    assert code == 0 and "ends with 'RESULT: BLOCKED need X'" in out, (out, err)
+    assert "'RESULT: done'" not in out and "left open" in out, out
+    record, _ = record_of(engine, pane)
+    assert record is not None and record["delivered"] == digest(path)
+    assert engine.fake.table.get(pane) is not None  # never closed on a BLOCKED result
+
+
 def test_a_cursor_is_written_only_while_the_record_holds_the_judged_send(engine: Engine) -> None:
     """An older wait committing late never overwrites the cursor its caller keeps for what the record holds now: a
     later send (a new assignment), an addendum (the same one sent again) or a new pane instance holding the ID."""

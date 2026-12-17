@@ -6,8 +6,9 @@ and never a file used before, so any RESULT: line in it is the assignment's), th
 checkpoint baseline and what its submission showed. Each caller (assignments.caller: its terminal, else --as NAME)
 keeps its own cursor beside it, for the assignment the record holds now: the result digest, checkpoint counts and
 once-per-send outcomes it was given for the last send, and the result it was given before it (`answered`: after an
-addendum, that content is no result of the new send, whose wait judges the lane by its state until the file changes).
-A wait judges by its caller's cursor, so two callers each get every outcome once. The shared "default" caller (no terminal, no --as: anyone may be
+addendum, that content is no result of the new send, whose wait judges the lane by its state until the file changes;
+the record's `at_send` says the same of the file as any send found it, for every caller, the shared "default"
+included). A wait judges by its caller's cursor, so two callers each get every outcome once. The shared "default" caller (no terminal, no --as: anyone may be
 it) keeps none: its waits replay every outcome of the send rather than lose one to another "default" caller; a result
 delivered before is given again, marked so.
 
@@ -100,9 +101,10 @@ class View:
     def marker(self) -> dict:
         """What the engine (engine.Tracker, waiting) judges by, in the send marker's shape: the send's time, its
         checkpoint baseline (the cursor's, when current), the once-per-send outcomes reported, the result last
-        delivered to this caller for that send (`delivered`) and the one it was given before it (`answered`: a result
+        delivered to this caller for that send (`delivered`), the one it was given before it (`answered`: a result
         file is judged by its content alone, so the content a caller was given before an addendum is no result of the
-        addendum). A target with no record: no send ({"time": 0.0})."""
+        addendum) and the file's digest as that send found it, whoever sent it (`at_send`: the record's, the same for
+        every caller, a cursor or none). A target with no record: no send ({"time": 0.0})."""
         if not self.assigned or self.record is None:
             return {"time": 0.0}
         record, cursor = self.record, self.cursor
@@ -120,6 +122,8 @@ class View:
         answered = cursor.get("answered") if current else cursor.get("result") or cursor.get("answered")
         if isinstance(answered, str) and answered:
             marker["answered"] = answered
+        if (at_send := assignments.at_send_digest(record)) is not None:
+            marker["at_send"] = at_send
         if current and isinstance(cursor.get("result"), str):
             marker["delivered"] = {"sha256": cursor["result"], "line": cursor.get("line"), "state": cursor.get("state")}
         return marker

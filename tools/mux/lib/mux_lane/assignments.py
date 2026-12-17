@@ -14,7 +14,10 @@ another send, it is empty.
 
 The record (RECORD_V): target, provider, server, pane, instance; send_id and result_path (the current assignment);
 sent (when the last send's snapshot was written, before its submission) and submitted (what that submission showed:
-kinds.Submitted, None until it returned); checkpoints (the checkpoint baseline that send counted); announced and
+kinds.Submitted, None until it returned); at_send (the result file as that send found it: {send_id, digest}, digest None
+when there was no file; a RESULT: line whose file still has that digest is no result of that send, whoever waits:
+an addendum keeps the result path, and the file may already end with the RESULT: line of the work before it);
+checkpoints (the checkpoint baseline that send counted); announced and
 delivered (the result digests a notice announced and a wait delivered); failure (the last failed outcome's detail, for
 `lane reroute`; every send clears it, as does any later outcome); updated. A new assignment (rotate) clears both digests
 and the failure and drops every cursor.
@@ -47,7 +50,7 @@ from mux_shared import read_json
 
 from .config import LANE_NAME
 from .errors import LaneError
-from .state import lane_dir, lock_timeout, records_locked, state_dir
+from .state import digest, lane_dir, lock_timeout, records_locked, state_dir
 
 RECORD_V = 1
 RECORD = "assignment.json"
@@ -61,7 +64,7 @@ SERVER_HASH_LEN = 12  # hex digits of the server's hash in a bare pane's directo
 WAIT_PREFIX = "wait-"  # a caller's armed wait: wait-<caller>.pid
 WATCH_PREFIX = "watch-"  # a caller's armed watch: watch-<caller>.pid
 FIELDS = frozenset({"v", "target", "provider", "server", "pane", "instance", "send_id", "result_path", "sent",
-                    "submitted", "checkpoints", "announced", "delivered", "failure", "updated"})
+                    "submitted", "at_send", "checkpoints", "announced", "delivered", "failure", "updated"})
 # Fields an older engine wrote, dropped on the record's next write: prior_result (the result file a send named and its
 # digest then, the freshness marker retired with --until-file in #234 B9).
 RETIRED_FIELDS = frozenset({"prior_result"})
@@ -174,7 +177,8 @@ def keyed(where: Instance) -> dict[str, str]:
 def blank(where: Instance, target: str | None = None) -> dict:
     """A record with no assignment yet."""
     return {"target": target or where.pane, **keyed(where), "send_id": None, "result_path": None, "sent": None,
-            "submitted": None, "checkpoints": None, "announced": None, "delivered": None, "failure": None}
+            "submitted": None, "at_send": None, "checkpoints": None, "announced": None, "delivered": None,
+            "failure": None}
 
 
 def new_send_id() -> str:
@@ -200,18 +204,32 @@ def begin(directory: Path, where: Instance, target: str, *, rotating: bool,
     """A send's snapshot, written before its submission (one read-modify-write under the lock): a new assignment when
     `rotating` or when `where` has none yet (a new send_id and `result_path`, both digests cleared), else the current
     one kept as it is; either way `sent` is now (or the send's own time, `sent`), `submitted` None, `checkpoints` this
-    send's baseline, and the failure cleared (a send is a new outcome to wait for). The cursors are left: a new send's are dropped once its prompt went
-    in (submitted), so a prompt that was never sent (restore) keeps them. (the current record before it, or None; the
-    snapshot written)."""
+    send's baseline, the failure cleared (a send is a new outcome to wait for), and `at_send` the result file's digest
+    now (read under the lock, before the submission: what the file holds is no result of this send; at_send_digest).
+    The cursors are left: a new send's are dropped once its prompt went in (submitted), so a prompt that was never sent
+    (restore) keeps them. (the current record before it, or None; the snapshot written)."""
     with records_locked(timeout=lock_timeout()):
         prior = current(directory, where)
         if rotating or prior is None:
             record = {**blank(where, target), "send_id": new_send_id(), "result_path": result_path}
         else:
             record = {**prior, **keyed(where)}
+        path = record.get("result_path")
         record.update(sent=time.time() if sent is None else sent, submitted=None, failure=None,
-                      checkpoints=dict(checkpoints) if checkpoints else None)
+                      checkpoints=dict(checkpoints) if checkpoints else None,
+                      at_send={"send_id": record["send_id"],
+                               "digest": digest(Path(path)) if isinstance(path, str) and path else None})
         return prior, write(directory, record)
+
+
+def at_send_digest(record: Mapping[str, Any] | None) -> str | None:
+    """The result file's digest as the record's last send found it (`at_send`, for the send it holds), None when that
+    send found no file or the record keeps none (an older engine's)."""
+    at = (record or {}).get("at_send")
+    if not isinstance(at, dict) or at.get("send_id") != (record or {}).get("send_id"):
+        return None
+    found = at.get("digest")
+    return found if isinstance(found, str) and found else None
 
 
 def ours(record: Mapping[str, Any] | None, snapshot: Mapping[str, Any]) -> bool:

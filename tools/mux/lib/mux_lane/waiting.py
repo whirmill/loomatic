@@ -21,8 +21,8 @@ from .errors import LaneError
 from .events import EventsUnavailable
 from .following import follow_events
 from .kinds import Outcome, Submitted
-from .results import lane_result, result_step
-from .state import digest, log, rearm_command, state_path
+from .results import before_send, read_result, result_step
+from .state import log, rearm_command, state_path
 from .texts import DIALOG_RULE, READ_RESULT, tool_words
 
 # A send marker's `submitted` that shows the prompt was taken.
@@ -156,15 +156,22 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
     """The result line is there: let the lane finish its turn, then report (and close). A result delivered before,
     though not to this caller, is given again, marked so (never lost for a caller whose cursor is gone).
 
-    `seen`: the caller's lane_result answer, not asked again."""
+    What it reports, delivers and closes on is one read of the file once the lane settled (read_result: its line and
+    digest from the same bytes; a lane that rewrote it meanwhile is reported as it is now). A file with no RESULT: line
+    then (being rewritten, or gone) is reported as `seen` found it (the caller's unread() answer, else read here
+    before the settle)."""
     if seen is None:
-        seen = lane_result(path)
-    line = seen["line"] or "RESULT:"
+        line, sha = read_result(path)
+        seen = {"line": line, "sha256": sha}
     state, error = wait_state(lane, SETTLED_UNTIL, SETTLE_MS)
     if close_on_done and state == "unknown":
         # No report and nothing on its screen: it may still work. A close needs a known settled state (#159).
         known, _ = wait_state(lane, KNOWN_SETTLED, SETTLE_MS)
         state = known or state
+    line, sha = read_result(path)
+    if not line:
+        line, sha = seen["line"], seen.get("sha256")
+    line = line or "RESULT:"
     if state:
         after = f" The lane is {state}."
     elif error == "timeout":
@@ -172,8 +179,7 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
                  f"{ctx.TOOL} close {lane} --wait.")
     else:
         after = f" The lane state is unknown ({error})."
-    again = " (already delivered before: given again)" if view.delivered_elsewhere(
-        digest(path)) else ""
+    again = " (already delivered before: given again)" if view.delivered_elsewhere(sha) else ""
     message = (f"{mux_label()} lane {lane}: {path} ends with {line[:160]!r}{again}.{after}{note} "
                f"{result_step(lane, line, close_on_done)}")
     counts, texts = None, None
@@ -184,7 +190,6 @@ def finished(view: View, lane: str, path: Path, marker: dict, note: str, close_o
                 texts = list(news["texts"])
                 message += f" Checkpoints since the send: {checkpoint_text(texts)}."
                 counts = {**spec, "log": news.get("log", 0), "lines": news.get("lines", 0)}
-    sha = digest(path)
     # Still working past the settle bound: told so, a re-armed wait reports its settle (engine.result_unsettled_of).
     tell(view, lane, "result", marker, line=line, sha256=sha, file=str(path),
          state=state or ("working" if error == "timeout" else None), checkpoints=counts, reported=reported)
@@ -237,10 +242,13 @@ def lane_wait_message(lane: str, minutes: float, note: str, close_on_done: bool,
     prior = marker.get("delivered")
 
     def unread() -> dict | None:
-        """The result file's answer when it holds a fresh result this caller was not given yet."""
-        if result_file and (seen := lane_result(result_file))["line"] and digest(result_file) not in (
-                prior.get("sha256") if isinstance(prior, dict) else None, marker.get("answered")):
-            return seen
+        """The result file's line and digest (one read) when it holds a result of the last send (its digest is not
+        the file as that send found it: before_send) this caller was not given yet."""
+        if result_file is None:
+            return None
+        line, sha = read_result(result_file)
+        if line and not before_send(marker, sha) and sha != (prior.get("sha256") if isinstance(prior, dict) else None):
+            return {"line": line, "sha256": sha}
         return None
     if (seen := unread()) is not None:
         # A fresh result this caller was not given yet: at once (a re-armed wait over it returns it again).

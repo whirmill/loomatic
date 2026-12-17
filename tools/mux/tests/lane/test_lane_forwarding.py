@@ -1119,15 +1119,17 @@ class ForwardedWaitTests(ForwardTestCase):
 
     def wait_for_result(self, result: Path, *args: str, delay: float = 1.0, **env: str) -> subprocess.CompletedProcess:
         def write() -> None:
-            # After the send's assignment record is there (the result a send judges is one written after it; #234 B5:
-            # was the send marker here), then `delay`.
+            # After the send's record is there, a send's own snapshot (a send time other than the one before it: the
+            # file as the send found it is no result of it, #234 B9 at_send; #234 B5: was the send marker here), then
+            # `delay`.
             deadline = time.monotonic() + 30
-            while not (self.peer / "fix-x" / ".meta" / "assignment.json").exists() and time.monotonic() < deadline:
+            while time.monotonic() < deadline and assignment(self.peer, "fix-x").get("sent") in (None, before):
                 time.sleep(0.05)
             time.sleep(delay)
             result.write_text("findings\nRESULT: done\n")
         if assignment(self.peer, "fix-x").get("result_path") != str(result):
             self.name_result("fix-x", result)
+        before = assignment(self.peer, "fix-x").get("sent") if args[0] == "send" else None
         writer = threading.Thread(target=write)
         writer.start()
         try:
