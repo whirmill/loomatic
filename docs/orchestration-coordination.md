@@ -420,7 +420,8 @@ the lane's machine) and the caller's cursor beside it (stage 13, #234):
   delivered outcome and close of any lane here (time, machine, target, send ID, caller, the outcome, a result's digest,
   a checkpoint's kind, the delivery latency, `forced` for a start over the lane cap or `close --force`), never a
   result body, a brief or a prompt. `lane history <lane>` prints the lane's rows since its last start (`--all`, `--json`,
-  `--lines N`), also inside a lane; a lane forwarded here keeps its history on its coordinator's machine.
+  `--lines N`), also inside a lane. A lane's rows are on its own machine, where its start, sends and waits run: a lane
+  forwarded here keeps them here, and for a lane on another machine `history` names that machine.
 - A watch's output ends with a block: `Summary (N events):` one line per event and `Re-arm:`, pruned of the lanes that
   settled with their result or are gone. Each lane's own event line goes to its `.meta/log`.
 - The files a lane engine before #234 wrote (`<lane>.sent`, `.events`, `.seen`, `.announced`) are neither written nor

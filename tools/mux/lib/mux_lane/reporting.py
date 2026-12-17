@@ -20,7 +20,7 @@ from .delivery import caller as delivery_caller, view as assignment_view
 from .processes import any_wait
 from .results import lane_result, route_of, route_text
 from .scope import is_child
-from .state import digest, flat_record_note, lane_records, last_line, read_json, state_path, use_record
+from .state import digest, flat_record_note, lane_records, last_line, state_path, use_record
 from .texts import engine
 
 
@@ -375,17 +375,21 @@ def event_line(row: dict) -> str:
 
 def history(lane: str, every: bool, as_json: bool, lines: int) -> int:
     """`lane history`: the usage log's rows about the lane on this machine (usage.py: its start, sends, waits armed,
-    outcomes delivered, close), from its last start on (`every`: all of them). A lane on another machine: there."""
+    outcomes delivered, close), from its last start on (`every`: all of them). A lane on another machine (its pointer
+    here): there, where its start, sends and waits write them; a lane forwarded here from another machine: here."""
+    from .forwarding import pointer
     rows = [row for row in usage.rows() if row.get("target") == lane]
     if not every:
         starts = [index for index, row in enumerate(rows) if row.get("ev") == "start"]
         rows = rows[starts[-1]:] if starts else rows
+    if (far := pointer(lane)) is not None and not every:
+        # Its rows are on its machine: an earlier lane of that name that ran here is --all's.
+        hint = f"{lane}: it runs on {far['machine']}: its history is there: run {ctx.TOOL} history {lane} on {far['machine']}"
+        print("[]" if as_json else hint)
+        if as_json:
+            print(hint, file=sys.stderr)
+        return 0
     if not rows:
-        record = read_json(state_path(lane, ".lane")) or {}
-        if record.get("coordinator_machine"):  # forwarded here: its coordinator keeps the history
-            print(f"{lane}: its history is on its coordinator's machine ({record['coordinator_machine']}): "
-                  f"run {ctx.TOOL} history {lane} there")
-            return 0
         if as_json:
             print("[]")
             return 0

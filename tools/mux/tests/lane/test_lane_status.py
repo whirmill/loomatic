@@ -265,13 +265,25 @@ class LifecycleStatusTests(LifecycleTestCase):
         none = self.run_tool("history", "lane-none")
         self.assertIn("lane-none: no events in this machine's usage log", none.stdout)
         self.assertEqual(self.run_tool("history", "lane-none", "--json").stdout.strip(), "[]")
-        # Inside a lane started from another machine (forwarded here), the history is on its coordinator's machine.
+        # A lane started here from another machine (forwarded here): its rows are here, where its start, sends and
+        # waits write them, so no row is no pointer to its coordinator's machine (#234 B5: the ledger kept them there).
         (self.base / "xdg/lane/lane-m/.meta").mkdir(parents=True, exist_ok=True)
         (self.base / "xdg/lane/lane-m/.meta/lane.json").write_text(json.dumps({"pane_id": "w1:p1",
                                                                           "coordinator_machine": "box3"}))
         inside = self.run_tool("history", "lane-m", LOOMATIC_LANE="lane-m")
         self.assertEqual(inside.returncode, 0, inside.stderr)
-        self.assertIn("lane-m: its history is on its coordinator's machine (box3)", inside.stdout)
+        self.assertIn("lane-m: no events in this machine's usage log", inside.stdout)
+        self.assertNotIn("box3", inside.stdout)
+        # A lane on another machine (its pointer here): its rows are on the lane's machine.
+        (self.base / "xdg/lane/lane-f/.meta").mkdir(parents=True, exist_ok=True)
+        (self.base / "xdg/lane/lane-f/.meta/forward.json").write_text(json.dumps({"machine": "box4",
+                                                                             "pane_id": "block:09"}))
+        far = self.run_tool("history", "lane-f")
+        self.assertEqual(far.returncode, 0, far.stderr)
+        self.assertEqual(far.stdout.strip(), "lane-f: it runs on box4: its history is there: run lane history lane-f on box4")
+        far = self.run_tool("history", "lane-f", "--json")
+        self.assertEqual((far.stdout.strip(), far.stderr.strip()),
+                         ("[]", "lane-f: it runs on box4: its history is there: run lane history lane-f on box4"))
 
     def test_read_prints_the_lanes_recent_screen(self) -> None:
         self.run_tool("start", "lane-r", "--kind", "claude", "--cwd", str(self.cwd), "--force")
