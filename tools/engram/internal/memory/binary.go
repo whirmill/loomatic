@@ -201,3 +201,9 @@ func extractEngram(data []byte) ([]byte, error) {
 func regular(header *tar.Header) bool {
 	return header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA || header.Typeflag == tar.TypeCont
 }
+
+// Pin is the pinned core's version and this platform's archive name and SHA-256 (what a receipt records).
+func Pin() (version, platform, sha string, err error) {
+	platform, sha, err = newApp(Deps{Environ: []string{}}).archiveSpec()
+	return Version, platform, sha, err
+}

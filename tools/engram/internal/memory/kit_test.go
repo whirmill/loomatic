@@ -69,7 +69,9 @@ func (k *kit) runEnv(env []string, cwd, stdin string, args ...string) outcome {
 	return outcome{code, stdout.String(), stderr.String()}
 }
 
-func (k *kit) run(cwd, stdin string, args ...string) outcome { return k.runEnv(k.env, cwd, stdin, args...) }
+func (k *kit) run(cwd, stdin string, args ...string) outcome {
+	return k.runEnv(k.env, cwd, stdin, args...)
+}
 
 // invoke is the Python suites' invoke: success is exit 0 with JSON on stdout, failure a nonzero exit with JSON on
 // stderr.

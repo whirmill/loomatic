@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
@@ -558,3 +559,32 @@ func (c *core) export() {
 	fmt.Fprintln(c.stdout, "Created chunk "+chunk)
 }
 
+// Install makes root a memory home (as agent-memory's initialize does) whose verified core is script, for the pin
+// memory.Pin names: the receipt records the script's hash.
+func Install(root string, script []byte, version, platform, sha string) error {
+	if _, err := os.Stat(root); err != nil {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return err
+		}
+		marker := `{"format": 1, "application": "pi-engram-memory"}` + "\n"
+		if err := os.WriteFile(filepath.Join(root, "memory.json"), []byte(marker), 0o600); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"runtime", "projects", "backups"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o700); err != nil {
+			return err
+		}
+	}
+	directory := filepath.Join(root, "runtime", version, platform)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(directory, "engram"), script, 0o700); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(script)
+	receipt := pyjson.NewObject("version", version, "platform", platform, "archive_sha256", sha,
+		"binary_sha256", hex.EncodeToString(sum[:]))
+	return os.WriteFile(filepath.Join(directory, "receipt.json"), []byte(dumps(receipt, 2)+"\n"), 0o600)
+}
