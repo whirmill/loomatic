@@ -39,10 +39,10 @@ const program = `printf 'hello %s\n' "$MARK"; printf '\033]7501;state=working:ap
 var programArgv = []string{"sh", "-c", program}
 
 type harness struct {
-	t                                   *testing.T
-	name, base, bin, state, log         string
-	p                                   provider.Provider
-	fake                                *fakes.Provider
+	t                                    *testing.T
+	name, base, bin, state, log          string
+	p                                    provider.Provider
+	fake                                 *fakes.Provider
 	caller, workspace, otherWS, gonePane string
 }
 
