@@ -165,6 +165,12 @@ class SelectionMixin:
         harness is installed where its root contract is."""
         selected = self.implied_components(components)
         run = self.effective_components(selected, skip_dependency_install)
+        if skip_dependency_install:
+            # Configuration only, Go readiness is known before the run (no package step installs Go): a component it
+            # stops brings no skill that would pull harnesses in (go_unready; apply_install sets the mode again).
+            self.skip_dependency_install = True
+            unready = self.go_unready(run)
+            run = [name for name in run if name not in unready]
         newly = (skill_selection.enabled_optional(self.repo_root, self.home, run)
                  - skill_selection.enabled_optional(self.repo_root, self.home))
         if not newly:

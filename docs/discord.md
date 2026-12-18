@@ -5,22 +5,30 @@ with the `discord-bot` CLI and the shared `discord` skill. Nothing keeps a
 connection open: every command is one or a few REST API v10 calls, and `wait`
 polls.
 
-Source: `tools/discord/bin/discord-bot`, a launcher over the `tools/discord/lib/discord_cli` package (standard library Python). Skill:
+Source: `tools/discord`, a Go unit (the Go port, #303/#305): the command `cmd/discord-bot`, its packages in `internal/`
+(standard library Go and the repository's shared `internal/cli` and `internal/jsonout`). Skill:
 `skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
 only where this component is installed.
-Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
+Test: `go test ./tools/discord/...` (hermetic through `tests/gokit`, a fake Discord on loopback HTTP); the install:
+`installer/tests/test_discord_bot_command.py`.
 
 ## Setup
 
 1. Install the opt-in component on the machine that drives the bot:
 
    ```sh
-   python3 installer/sync.py install --yes --skip-dependency-install --components discord,pi,claude,codex,antigravity
+   python3 installer/sync.py install --yes --components discord,pi,claude,codex,antigravity
    ```
 
-   It installs `~/.local/bin/discord-bot` (not `discord`: the Linux Discord client installs a `discord` executable;
-   a `~/.local/bin/discord` of the former name stays until removed by hand, [cleanup.md](cleanup.md)) and
-   `~/.local/lib/discord/discord_cli`, and the harnesses synced in the same
+   It builds `~/.local/bin/discord-bot` from `tools/discord/cmd/discord-bot` with the Go pinned in
+   `installer/mise.toml` (a `type = "go"` sync root, [bootstrap](bootstrap.md)), offline from the Go module cache: this
+   explicit install puts the pinned Go there and downloads the modules first. `--skip-dependency-install` works only
+   once they are there; without them that configuration-only sync skips the component, and brings none of its skill,
+   with one line naming the explicit install. The name is not
+   `discord`: the Linux Discord client installs a `discord` executable; a `~/.local/bin/discord` of the former name,
+   and the former Python CLI's `~/.local/lib/discord`, stay until removed by hand ([cleanup.md](cleanup.md); the
+   former Python launcher at `~/.local/bin/discord-bot` moves into the bootstrap backup when the binary replaces
+   it). The harnesses synced in the same
    run get the `discord` skill. A harness synced later gets it too while
    the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
    keeps it current in the later configuration-only syncs (the post-merge one); machines without it never get it. Once the
@@ -41,7 +49,7 @@ Test: `tools/discord/tests/test_discord_cli.py` (hermetic, fake HTTP).
    and the file is never executed. Still missing, it exits 2 naming both
    remedies (add the line, open a new shell); a revoked token fails with HTTP
    401. Rotate it in the Developer Portal (Bot, Reset Token) and update the
-   file. API requests never follow a redirect (urllib would copy the
+   file. API requests never follow a redirect (it would carry the
    `Authorization` header to the new URL): one fails with `Discord API
    redirected to <host>; not followed`.
 3. Developer Portal, Bot tab, Privileged Gateway Intents: enable **Message
@@ -171,8 +179,8 @@ A 403 names the missing permission or intent.
   server's tier (`GET /guilds/{id}`) after the channel lookup and refuses a
   larger file before sending (exit 2); `--max-bytes 30m` sets the per-file
   limit instead, checked before any request. Discord shows the basename
-  (it turns spaces into `_`); the content type comes from Python's built-in
-  extension table (`application/octet-stream` otherwise). `--dry-run` lists
+  (it turns spaces into `_`); the content type comes from a fixed extension table
+  (Python 3.14's built-in `mimetypes` one, never the system's files) (`application/octet-stream` otherwise). `--dry-run` lists
   each file's name, size and type and sends nothing; output, `--json`
   included, gives the message id and each file's name and size. A 413 (or
   code 40005) says a file is over the server's limit.

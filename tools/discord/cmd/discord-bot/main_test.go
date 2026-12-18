@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 }
 
 // The installed command (one binary: no package beside it to miss) names itself discord-bot
-// (tools/discord/tests/test_discord_cli.py's InstalledLayoutTests).
+// (the former Python suite test_discord_cli.py's InstalledLayoutTests).
 func TestTheInstalledCommandNamesItself(t *testing.T) {
 	home := gokit.Home(t)
 	tool := filepath.Join(home, ".local/bin/discord-bot")

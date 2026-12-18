@@ -23,7 +23,7 @@ import claude_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
 from harness_config import HOOK_PYTHON
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -134,6 +134,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
             with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
                 home = Path(raw).resolve()
                 skill = home / ".claude/skills/discord/SKILL.md"
+                provide_fake_go(home, REPO)  # the discord component builds its Go command (stood in for)
                 self.install(self.app(home))
                 self.assertFalse(skill.parent.exists(), "discord skill without the discord component")
                 with contextlib.redirect_stdout(io.StringIO()):

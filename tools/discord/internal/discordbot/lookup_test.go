@@ -1,7 +1,7 @@
 package discordbot
 
 // Name resolution, rate limits, wait, webhooks, roles, threads and system messages
-// (tools/discord/tests/test_discord_cli.py, one test each).
+// (the former Python suite test_discord_cli.py, one test each).
 
 import (
 	"strings"
