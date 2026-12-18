@@ -271,8 +271,10 @@ python3 tests/repo/check_codex_plugins.py
 ```
 
 The pytest suites check the repository source and run in pr-gate with `tests/repo`.
-The three `check_codex_*.py` scripts remain for installed-runtime inspection until
-`verify --live` takes it over; each repeats the source checks first, and
+The three `check_codex_*.py` scripts inspect the installed runtime; `python3
+installer/sync.py verify --live` runs them (through the adapters `installer/checks/check_codex_*.py`, the agents
+one with `--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never
+under CI ([Validation](bootstrap.md#validation)). Each repeats the source checks first, and
 `--source-only` stops `check_codex_skills` and `check_codex_plugins` there. Run
 without it, those two inspect the installed runtime (`--strict-prompt-discovery`
 makes missing plugin skills fail; with `features.plugins` off, `check_codex_plugins`

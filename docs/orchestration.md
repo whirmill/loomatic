@@ -321,8 +321,8 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
   or canceled check stops it); no issue closes, no machine syncs.
 - **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check: ruff, lock checks, repository tests,
   test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs `python3
-  installer/sync.py verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; from Rex the Herdr
-  probe says whether it used a running server). Its `forge-task finish` closes the stage's issues and runs the
+  installer/sync.py verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; its Herdr probe is
+  offline, the server's checks are `verify --live`'s). Its `forge-task finish` closes the stage's issues and runs the
   `[post_merge]` sync on the saved machines (printing the install command where a package list changed; access-only
   machines skipped, [Profiles](bootstrap.md#profiles)).
 - **`nightly`** runs every unit on macOS and Ubuntu; `nightly-rerun` reruns jobs no runner acquired, never a test failure

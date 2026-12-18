@@ -10,7 +10,7 @@ python3 installer/sync.py                      # interactive TUI in a terminal
 python3 installer/sync.py install --yes        # non-interactive, platform defaults
 python3 installer/sync.py install --yes --skip-dependency-install   # configuration only (the post-merge sync)
 python3 installer/sync.py render-contracts [--write]                # check or regenerate the root contracts
-python3 installer/sync.py verify [--changed [REF]]                  # the installed-runtime probes (Validation)
+python3 installer/sync.py verify [--changed [REF]] [--live]         # the installed-runtime probes (Validation)
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
 python3 installer/sync.py doctor --components claude                # manifest and platform state
 ```
@@ -628,7 +628,21 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   and its `RUNTIME` map, a missing runtime skipped and never passing, a failed probe retried once, the exit codes). It
   probes only the multiplexer backends the home has (the record's components or its profile's `mux_backend`; with no
   record, the command on `PATH`), and a backend's probe skips its `~/.local/lib/mux` checks where the record lists no
-  `mux` component (`access-only`'s manual Rex).
+  `mux` component (`access-only`'s manual Rex). Bare `verify` is offline and CI-safe: it contacts no multiplexer
+  server and no account (Herdr's probe is `check_herdr_runtime.py`, the CLI, config and installed helpers).
+- `installer/sync.py verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` or
+  `GITHUB_ACTIONS` is present (empty included), and no workflow passes it. After the same probes it runs the live
+  ones, each only where this home has it:
+  `check_provider_smoke.py --provider rex|herdr --write` for each backend the home has (the read-only calls on the
+  server already running, then a `mux-job` and a `mux-service` in a scratch state directory, closed on a failure too;
+  it never starts, stops or restarts a server, and `--write` needs a terminal of that backend: run it from a Rex
+  terminal or a Herdr pane), and, for a component the install record lists, `check_claude_auth.py` (`claude auth
+  status --json` only), `check_pi_credentials.py` (Pi's local `auth.json`, offline, nothing printed but a count) and
+  the three Codex diagnostics (`check_codex_agents.py --runtime-models`, `check_codex_plugins.py`,
+  `check_codex_skills.py`, adapters that run `tests/repo`'s CLIs). No login, token refresh, model prompt, install or
+  sync. A live probe whose command is missing, or whose component the record does not list (or with no record), is
+  skipped and never passing; `--changed` selects live probes as it does the others, and they get the same retry.
+  Sync `$HOME` first (`install --yes --skip-dependency-install`) so the installed helpers match the tree it checks.
 
 ## Shell, editor and terminal notes
 

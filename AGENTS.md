@@ -56,8 +56,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   its own configuration; `uv run pytest tests/repo` (or bare `uv run pytest`: `tests/repo` and `tests/testkit`) for
   the repository-level tests; `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's; `uv run ruff check`
   to lint.
-- `python3 installer/sync.py verify [--changed [REF]]`: the installed-runtime probes of `installer/checks` (with
-  `--changed`, only those the changes since REF call for).
+- `python3 installer/sync.py verify [--changed [REF]] [--live]`: the installed-runtime probes of `installer/checks` (with
+  `--changed`, only those the changes since REF call for); `--live` adds the probes that contact real servers and
+  CLIs (provider write smokes, harness auth status, Codex diagnostics), never in CI.
 - `python3 installer/sync.py render-contracts [--write]`: check or regenerate the root contracts.
 - `semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]` (where semgrep is installed): the
   repository's own rules on the changed files (the implementation skill's focused checks run it), the whole tree
