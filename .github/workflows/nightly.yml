@@ -109,7 +109,6 @@ jobs:
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: |
-        tools/engram
         tools/gpu
         installer
         tests/dotfiles
@@ -119,7 +118,7 @@ jobs:
       # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them, and the
       # installer's Go build test uses a real toolchain where there is one.
       go: true
-      timeout-minutes: 225
+      timeout-minutes: 180
 
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
   # minutes each.
@@ -136,17 +135,6 @@ jobs:
       os: macos-latest
       python: true
       timeout-minutes: 150
-
-  engram:
-    name: engram (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "tools/engram"
-      os: ${{ matrix.os }}
 
   gpu:
     name: gpu (${{ matrix.os }})
@@ -286,6 +274,17 @@ jobs:
       packages: "./tools/discord/..."
       os: ${{ matrix.os }}
 
+  go-engram:
+    name: go-engram (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./tools/engram/..."
+      os: ${{ matrix.os }}
+
   go-forge:
     name: go-forge (${{ matrix.os }})
     strategy:
@@ -314,9 +313,9 @@ jobs:
     name: go-units (macos-latest)
     uses: ./.github/workflows/_go-unit.yml
     with:
-      packages: "./tools/discord/... ./tools/forge/... ./tools/helpers/..."
+      packages: "./tools/discord/... ./tools/engram/... ./tools/forge/... ./tools/helpers/..."
       os: macos-latest
-      timeout-minutes: 90
+      timeout-minutes: 120
 
   # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
   # uv.lock pin), and macOS runners are scarce (stage 17, #240).

@@ -478,10 +478,29 @@ kind = "sync_engram"
 group = "ai"
 label = "Shared Engram memory"
 description = "One Engram memory per Git repository shared by Pi, Codex and Claude Code: agent-memory CLI, recall/checkpoint hooks and a neutral skill."
-consequences = ["Installs the agent-memory launcher (and its pi-memory alias) and Engram CLI (~/.local/share/agent-memory), which the Pi extension runs, and the neutral engram-memory skill into ~/.codex/skills, ~/.claude/skills and ~/.pi/agent/skills; one archive and one data set for every harness.", "Idempotently merges SessionStart recall hooks (plus Claude Code's PostCompact checkpoint) into ~/.claude/settings.json and ~/.codex/hooks.json, preserving other hooks; Codex asks once to trust them.", "Silent outside Git, before `agent-memory install` or in disabled repositories; never installs the core, deletes notes or imports native memories."]
-targets = ["~/.local/share/agent-memory", "~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.codex/skills/engram-memory", "~/.claude/skills/engram-memory", "~/.pi/agent/skills/engram-memory", "~/.claude/settings.json", "~/.codex/hooks.json"]
-backup_targets = ["~/.local/share/agent-memory", "~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.claude/settings.json", "~/.codex/hooks.json"]
+consequences = ["Builds ~/.local/bin/agent-memory, its pi-memory alias (the same command) and ~/.local/bin/agent-memory-hook from tools/engram/cmd with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as managed real files (a conflicting copy, the former shell launchers included, moves to the run's backup); the Pi extension runs agent-memory. Without that Go or its modules the configuration-only sync still syncs the skill and hooks and skips only these commands (their former files stay) with one line naming the explicit install; an explicit install also brings mise and that Go. Installs the neutral engram-memory skill into ~/.codex/skills, ~/.claude/skills and ~/.pi/agent/skills; one archive and one data set for every harness.", "Idempotently merges SessionStart recall hooks (plus Claude Code's PostCompact checkpoint) running ~/.local/bin/agent-memory-hook into ~/.claude/settings.json and ~/.codex/hooks.json, replacing the former Python hook's lines and preserving other hooks; without the hook installed they print one line naming the explicit install (exit 2), never run a missing file; Codex asks once to trust them.", "Silent outside Git, before `agent-memory install` or in disabled repositories; never installs the core, deletes notes or imports native memories. The former Python CLI under ~/.local/share/agent-memory is left in place (docs/cleanup.md)."]
+targets = ["~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.codex/skills/engram-memory", "~/.claude/skills/engram-memory", "~/.pi/agent/skills/engram-memory", "~/.claude/settings.json", "~/.codex/hooks.json"]
+backup_targets = ["~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.claude/settings.json", "~/.codex/hooks.json"]
 managed_sections = ["cli", "hooks", "skills"]
+
+# agent-memory, its pi-memory alias and agent-memory-hook, Go commands (the Go port, #306): the custom kind syncs the
+# skill copies and hooks, then the go sync roots build them with the pinned Go (docs/bootstrap.md, go sync roots);
+# without that Go only these commands are skipped (their former files stay), and the skill and hooks still sync.
+[[components.engram-memory.sync_roots]]
+type = "go"
+source = "tools/engram/cmd/agent-memory"
+target = "~/.local/bin/agent-memory"
+
+# The former Pi command: the same command under another name (its usage names it).
+[[components.engram-memory.sync_roots]]
+type = "go"
+source = "tools/engram/cmd/agent-memory"
+target = "~/.local/bin/pi-memory"
+
+[[components.engram-memory.sync_roots]]
+type = "go"
+source = "tools/engram/cmd/agent-memory-hook"
+target = "~/.local/bin/agent-memory-hook"
 
 [components.worktrunk]
 kind = "sync_worktrunk"

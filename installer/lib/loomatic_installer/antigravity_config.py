@@ -27,7 +27,7 @@ from typing import Any
 import billing_config
 from harness.merge import merge_leaves
 from harness.registry import ANTIGRAVITY
-from engram_config import SKILL_SOURCE, hook_command
+from engram_config import SKILL_SOURCE, hook_command, runs_former_hook
 import rex_agents
 from harness_config import (Write, harness_file_writes, harness_files, json_write, lane_session_command, notify_command,
                             pending, read_json, safe_target)
@@ -103,13 +103,19 @@ def managed_hooks(home: Path) -> dict[str, dict[str, Any]]:
     }
 
 
-def merge_hooks(current: dict[str, Any], home: Path) -> dict[str, Any]:
+def merge_hooks(current: dict[str, Any], home: Path, *, keep_former_hook: bool = False) -> dict[str, Any]:
+    """current with the managed groups set over it; keep_former_hook (engram_config.plan's): an Engram group running
+    the former Python hook stays as it is."""
     result = copy.deepcopy(current)
-    result.update(copy.deepcopy(managed_hooks(home)))
+    managed = managed_hooks(home)
+    if keep_former_hook and runs_former_hook(current.get(ENGRAM_GROUP), home):
+        del managed[ENGRAM_GROUP]
+    result.update(copy.deepcopy(managed))
     return result
 
 
-def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[str] | None = None) -> list[Write]:
+def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[str] | None = None,
+         keep_former_hook: bool = False) -> list[Write]:
     pairs = source_files(repo, home, optional)
     settings, hooks = home / SETTINGS, home / HOOKS
     # Validate every destination and both JSON files before the first write.
@@ -120,7 +126,7 @@ def plan(repo: Path, home: Path, *, preflight: bool = False, optional: Iterable[
     merged_settings = merge_settings(current_settings, read_json(repo / SETTINGS_SOURCE, "Antigravity settings baseline"),
                                      billing=billing_config.load_overrides(home).get("antigravity"))
     current_hooks = read_json(hooks, "Antigravity hooks.json")
-    merged_hooks = merge_hooks(current_hooks, home)
+    merged_hooks = merge_hooks(current_hooks, home, keep_former_hook=keep_former_hook)
     if preflight:
         return []
     desired = harness_file_writes(repo, home, ANTIGRAVITY, pairs)

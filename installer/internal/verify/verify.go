@@ -81,8 +81,9 @@ type Entry struct {
 
 // Runtime is the runtime probes in order.
 var Runtime = []Entry{
-	{"pi", join([]string{"dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/bin/",
-		"tools/engram/hooks/", "tools/engram/lib/", "tools/mux/bin/lane"}, laneEngine, muxJob,
+	{"pi", join([]string{"dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/",
+		"tools/engram/internal/memory/", "tools/engram/internal/hook/", "tools/engram/internal/pyjson/",
+		"tools/mux/bin/lane"}, laneEngine, muxJob,
 		[]string{checksDir + "check_pi_", engine + "pi_config.py", engine + "skill_selection.py",
 			"tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run"},
 		harnessConfig), []string{"pi-coding-agent"}},

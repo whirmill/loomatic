@@ -148,7 +148,9 @@ far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-setti
 (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
 `browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
-#307).
+#307); `agent-memory`, its `pi-memory` alias (a second go sync root of the same package) and `agent-memory-hook`
+(`engram-memory`, a custom kind: its hook lines run the Go hook and fail closed with one line naming the explicit
+install where it is not built, #306).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
@@ -225,14 +227,15 @@ checks and path-safety rules, `UV_PYTHON_DOWNLOADS=never` and the cleanup of a f
 `installer/lib/loomatic_installer/bootstrap_app/python_pin.py`. A newer patch comes only with a new pin or once the
 directory is removed; moving the pin is a repository change and a new install on each machine.
 
-Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on that link, never on
-the `python3` first on `PATH`, and fail closed with one line naming the fix when it is missing (Antigravity's Engram hook
-injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
+Every managed Python hook (the root notifier, the lane session hook) runs on that link, never on the `python3` first
+on `PATH`, and does nothing without it (they only notify or record). Engram's hook and the Pi engram extension run the
+Go commands themselves (#306): the hook command fails closed with one line naming the explicit install when
+`agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
 `~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`, `wt-hydrate`,
-`rex-app-settings`, `focused-checks`, `browser-session` and `forge-task` are Go binaries) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
+`rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `agent-memory`, `pi-memory` and
+`agent-memory-hook` are Go binaries) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
 link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
-cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. Shell wrappers (`agent-memory`,
-`pi-memory`, the `rex` shim) name the link themselves. A launcher or Herdr plugin started on a Python older than 3.11
+cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. A launcher or Herdr plugin started on a Python older than 3.11
 reruns on the link once, or stops with one line. None writes bytecode, and the install compiles nothing.
 
 If the link is missing or dangling (an interrupted first install, a Homebrew Python removed after an upgrade), no root
@@ -396,7 +399,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`, `forge-task` (a Go command, [Go commands](#go-commands)); git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
-| `engram-memory` | the `agent-memory` CLI, hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
+| `engram-memory` | the `agent-memory` CLI and its hook (Go commands), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
 | `mux` | `lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux` and `~/.local/lib/mux` ([neutral commands](mux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |

@@ -270,6 +270,39 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "git"}},
 		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "git", "--format", "text"}},
 		{code: 0, args: []string{"preview", "--components", "git"}},
+		// #306: the engram-memory component's Go commands (agent-memory, pi-memory, agent-memory-hook), go sync roots
+		// of a custom kind: skipped without the pinned Go (the former launchers kept, the skill and hooks synced, the
+		// component recorded and go_skipped), twice; an earlier sync's Python hook lines (on the recorded interpreter
+		// and on a bare python3) replaced by the Go hook's, beside a local hook; with Antigravity's group; the doctor.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "engram-memory"},
+			seed: map[string]string{".local/bin/agent-memory": "#!/bin/sh\n# the former agent-memory\n",
+				".local/bin/pi-memory": "#!/bin/sh\n# the former pi-memory\n"}, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "engram-memory"},
+			seed: map[string]string{
+				".claude/settings.json": `{"hooks": {"SessionStart": [{"matcher": "^(startup|resume|clear|compact)$", ` +
+					`"hooks": [{"type": "command", "command": "[ -f '{home}/.local/lib/loomatic/python3' ] && [ -x ` +
+					`'{home}/.local/lib/loomatic/python3' ] || { exit 2; }; '{home}/.local/lib/loomatic/python3' ` +
+					`'{home}/.local/share/agent-memory/agent-memory-hook' claude", "timeout": 30}]}, {"hooks": [{"type": ` +
+					`"command", "command": "local-hook"}]}], "PostCompact": [{"hooks": [{"type": "command", "command": ` +
+					`"python3 '{home}/.local/share/agent-memory/agent-memory-hook' claude", "timeout": 30}]}]}}`,
+				".codex/hooks.json": `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 ` +
+					`'{home}/.local/share/agent-memory/agent-memory-hook' codex", "timeout": 30}]}]}}`}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "engram-memory,antigravity"}},
+		// A home of the Python era (its record names engram-memory, the former hook is there): without the pinned Go,
+		// its lines running the Python hook (Claude's, Antigravity's group) stay as they are; Codex's, without one, gets
+		// the Go line. Twice.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "engram-memory,antigravity"},
+			seed: map[string]string{
+				recordPath: `{"format": 1, "components": ["engram-memory"]}`,
+				".local/share/agent-memory/agent-memory-hook": "#!/usr/bin/env python3\n# the former hook\n",
+				".claude/settings.json": `{"hooks": {"SessionStart": [{"matcher": "^(startup|resume|clear|compact)$", ` +
+					`"hooks": [{"type": "command", "command": "'{home}/.local/lib/loomatic/python3' ` +
+					`'{home}/.local/share/agent-memory/agent-memory-hook' claude", "timeout": 30}]}]}}`,
+				".codex/hooks.json": `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "local-hook"}]}]}}`,
+				".gemini/config/hooks.json": `{"loomatic-engram": {"SessionStart": [{"type": "command", "command": ` +
+					`"python3 '{home}/.local/share/agent-memory/agent-memory-hook' antigravity", "timeout": 30}]}}`},
+			twice: true},
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "engram-memory", "--format", "text"}},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))
@@ -290,6 +323,8 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 				if err := os.MkdirAll(filepath.Dir(filepath.Join(side.home, relative)), 0o755); err != nil {
 					t.Fatal(err)
 				}
+				// A seed naming {home} gets the side's own (a hook line holds the home's absolute paths).
+				content = strings.ReplaceAll(content, "{home}", side.home)
 				if err := os.WriteFile(filepath.Join(side.home, relative), []byte(content), 0o644); err != nil {
 					t.Fatal(err)
 				}

@@ -17,7 +17,6 @@ import antigravity_config
 import check_antigravity_runtime
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
-from harness_config import HOOK_PYTHON, hook_python_missing
 from render_contracts import render
 from fixture_tree import fixture_repo, provide_fake_go
 
@@ -89,15 +88,18 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertEqual(set(groups), {"herdr", *antigravity_config.managed_hooks(home)})
             self.assertEqual(groups["herdr"], HERDR["herdr"])
             engram = groups[antigravity_config.ENGRAM_GROUP]["SessionStart"]
-            # On the interpreter the bootstrap records, never a bare python3; without it the line on stderr
-            # and as an injected message, exit 0 (agy expects JSON on every exit; memory never blocks).
-            python = home / HOOK_PYTHON
-            reply = json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": hook_python_missing(home)}}]})
+            # The Go hook the engram-memory component builds (#306), never a Python one; without it (a sync that
+            # could not build it) the line naming the explicit install on stderr and as an injected message, exit 0
+            # (agy expects JSON on every exit; memory never blocks).
+            hook = home / ".local/bin/agent-memory-hook"
+            missing = (f"Loomatic: no agent-memory-hook at {hook} (a Go command of the engram-memory component, "
+                       "built with the pinned Go): run python3 installer/sync.py install --yes --components engram-memory "
+                       "from the Loomatic checkout")
+            reply = json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": missing}}]})
             self.assertEqual(engram, [{"type": "command", "timeout": 30,
-                                       "command": f"[ -f '{python}' ] && [ -x '{python}' ] || {{ printf '%s\\n' "
-                                                  f"'{hook_python_missing(home)}' >&2; printf '%s\\n' '{reply}'; "
-                                                  f"exit 0; }}; '{python}' "
-                                                  f"'{home}/.local/share/agent-memory/agent-memory-hook' antigravity"}])
+                                       "command": f"[ -f '{hook}' ] && [ -x '{hook}' ] || {{ printf '%s\\n' "
+                                                  f"'{missing}' >&2; printf '%s\\n' '{reply}'; "
+                                                  f"exit 0; }}; '{hook}' antigravity"}])
             root_only = groups[antigravity_config.ROOT_ONLY_GROUP]["PreToolUse"]
             # Every native subagent, swarm and workflow tool of agy 1.5.28 (invoke/define/manage subagents,
             # send_message; the swarm coordinator's swarm, post_message, read_board, swarm_wait; run_workflow), and

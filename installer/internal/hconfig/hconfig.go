@@ -263,32 +263,6 @@ func HookPythonCheck(home, onMissing string) string {
 	return HookPythonUsable(home) + " || { " + onMissing + "; }"
 }
 
-// HookPythonNotice is shell: the answer of a hook whose harness needs a JSON object on every exit (Antigravity)
-// without its interpreter: HookPythonMissing on stderr, reply on stdout, exit 0.
-func HookPythonNotice(home string, reply *py.Object) string {
-	return "printf '%s\\n' '" + HookPythonMissing(home) + "' >&2; printf '%s\\n' '" +
-		py.MustDumps(reply, py.DumpOptions{}) + "'; exit 0"
-}
-
-// HookPythonCommand is shell: run script with args (shell words, quoted by the caller) on the recorded interpreter;
-// when it is unusable, run onMissing (nil: fail closed, HookPythonRefusal).
-func HookPythonCommand(home, script string, args []string, onMissing *string) (string, error) {
-	for _, path := range []string{filepath.Join(home, HookPython), script} {
-		if strings.Contains(path, "'") {
-			return "", errors.New("Home path cannot be quoted safely for a hook command")
-		}
-	}
-	refusal := HookPythonRefusal(home)
-	if onMissing != nil {
-		refusal = *onMissing
-	}
-	command := HookPythonCheck(home, refusal) + "; '" + filepath.Join(home, HookPython) + "' '" + script + "'"
-	for _, arg := range args {
-		command += " " + arg
-	}
-	return command, nil
-}
-
 // LaneSessionCommand is the lane session hook's command (codex: SessionStart, agy: PreInvocation).
 func LaneSessionCommand(home, kind string) (string, error) {
 	target := filepath.Join(home, LaneSession)
@@ -640,6 +614,9 @@ var hookFileLabels = map[string][3]string{
 	"Claude": {"Claude settings", "an object", " hooks"},
 	"Codex":  {"Codex hooks.json", "a JSON object", ""},
 }
+
+// HookFileLabels is kind's hookFileLabels: its reader's label and shape, and what the report adds.
+func HookFileLabels(kind string) [3]string { return hookFileLabels[kind] }
 
 // WithHooks is settings with the managed hook groups merged into its hooks object (MergeHooks, kind naming it in an
 // error), after dropping every earlier sync's form of scripts but the current one; every other key stays in place.

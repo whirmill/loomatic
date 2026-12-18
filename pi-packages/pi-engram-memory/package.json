@@ -20,10 +20,5 @@
     "extensions": [
       "./extensions/engram.ts"
     ]
-  },
-  "loomatic": {
-    "reads": [
-      "tools/engram/bin/pi-memory"
-    ]
   }
 }

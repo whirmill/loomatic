@@ -167,7 +167,7 @@ func TestEngramSyncReplacesTheBarePython3HookWithExactlyOne(t *testing.T) {
 	writeJSON(t, settings, py.NewObject("hooks", py.NewObject("SessionStart", []any{localGroup, old["claude"]},
 		"PostCompact", []any{old["claude"]})))
 	writeJSON(t, codex, py.NewObject("hooks", py.NewObject("SessionStart", []any{old["codex"]})))
-	for _, write := range must(engramcfg.Plan(repo, h.home, false)) {
+	for _, write := range must(engramcfg.Plan(repo, h.home, false, false)) {
 		if err := os.MkdirAll(filepath.Dir(write.Path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func TestEngramSyncReplacesTheBarePython3HookWithExactlyOne(t *testing.T) {
 		"SessionStart": {must(engramcfg.HookCommand(h.home, "codex"))}}) {
 		t.Errorf("codex %v", got)
 	}
-	if writes := must(engramcfg.Plan(repo, h.home, false)); len(writes) != 0 {
+	if writes := must(engramcfg.Plan(repo, h.home, false, false)); len(writes) != 0 {
 		t.Errorf("a second sync changes something: %d writes", len(writes))
 	}
 }

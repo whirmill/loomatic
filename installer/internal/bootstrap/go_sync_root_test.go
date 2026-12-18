@@ -878,6 +878,74 @@ func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWitho
 
 // addHelloSkill adds an optional skill, hello, bound to the gohello component (skills/selection.toml); its Claude
 // copy's path.
+// test_go_sync_root.py::test_the_engram_components_commands_are_its_go_sync_roots_builds_and_the_former_launchers_move_to_the_backup
+// (#306): the engram-memory component (a custom kind) syncs its skill copies and hooks, then builds agent-memory, its
+// pi-memory alias (the same package) and agent-memory-hook. Without the pinned Go they are skipped with one line and
+// the former Python launchers stay; the explicit install brings the Go, builds them and moves those launchers to the
+// run's backup.
+func TestTheEngramComponentsCommandsAreItsGoSyncRootsBuildsAndTheFormerLaunchersMoveToTheBackup(t *testing.T) {
+	m := newGoMachine(t)
+	bin := filepath.Join(m.home, ".local/bin")
+	former := map[string]string{}
+	for _, name := range []string{"agent-memory", "pi-memory"} {
+		former[name] = "#!/bin/sh\n# the former " + name + " launcher\n"
+		writeText(t, filepath.Join(bin, name), former[name])
+	}
+	code, output := m.install(t, "engram-memory", []string{"--skip-dependency-install"})
+	if code != 0 {
+		t.Fatal(tail(output))
+	}
+	if lines := goLines(output, "engram-memory:", "not built"); !reflect.DeepEqual(lines, []string{
+		"[bootstrap] Configuration only: engram-memory: its Go commands agent-memory, pi-memory, agent-memory-hook " +
+			"not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
+			filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it " +
+			"there: installer/sync.py install --yes --components engram-memory"}) {
+		t.Fatalf("%q\n%s", lines, tail(output))
+	}
+	for name, text := range former {
+		if readText(t, filepath.Join(bin, name)) != text {
+			t.Fatalf("%s replaced", name)
+		}
+	}
+	if exists(filepath.Join(bin, "agent-memory-hook")) || !slices.Contains(m.recorded(t), "engram-memory") ||
+		!isRegularFile(filepath.Join(m.home, ".claude/skills/engram-memory/SKILL.md")) {
+		t.Fatal(tail(output))
+	}
+	code, output = m.install(t, "engram-memory", nil)
+	if code != 0 {
+		t.Fatal(tail(output))
+	}
+	if calls := m.calls(t, "mise install --locked"); !reflect.DeepEqual(calls, []string{"mise install --locked go"}) {
+		t.Fatalf("mise %q", calls)
+	}
+	for _, name := range []string{"agent-memory", "pi-memory", "agent-memory-hook"} {
+		path := filepath.Join(bin, name)
+		if info, err := os.Lstat(path); err != nil || readText(t, path) != "fake binary\n" ||
+			info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o755 {
+			t.Fatalf("%s: %v\n%s", name, err, tail(output))
+		}
+	}
+	built := map[string]string{}
+	for _, line := range m.calls(t, "go-args ") {
+		out := strings.Fields(strings.SplitN(line, " -o ", 2)[1])[0]
+		built[filepath.Base(out)] = line[strings.LastIndex(line, " ")+1:]
+	}
+	if !reflect.DeepEqual(built, map[string]string{"agent-memory": "./tools/engram/cmd/agent-memory",
+		"pi-memory": "./tools/engram/cmd/agent-memory", "agent-memory-hook": "./tools/engram/cmd/agent-memory-hook"}) {
+		t.Fatalf("built %q", built)
+	}
+	backups := map[string]string{}
+	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && strings.HasSuffix(entry.Name(), "-memory") && strings.Contains(path, "backups") {
+			backups[entry.Name()] = readText(t, path)
+		}
+		return nil
+	})
+	if !reflect.DeepEqual(backups, former) || !slices.Contains(m.recorded(t), "engram-memory") {
+		t.Fatalf("backups %q", backups)
+	}
+}
+
 func (m *goMachine) addHelloSkill(t *testing.T) string {
 	t.Helper()
 	selection := filepath.Join(m.repo, "skills/selection.toml")

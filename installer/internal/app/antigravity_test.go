@@ -171,15 +171,17 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 	if !py.Equal(groups.Value("herdr"), herdrGroup) {
 		t.Fatal("the herdr group changed")
 	}
-	// On the interpreter the bootstrap records, never a bare python3; without it the line on stderr and as an
-	// injected message, exit 0 (agy expects JSON on every exit; memory never blocks).
-	python := filepath.Join(home, hconfig.HookPython)
-	missing := hconfig.HookPythonMissing(home)
+	// The Go hook the engram-memory component builds (#306), never a Python one; without it (a sync that could not
+	// build it) the line naming the explicit install on stderr and as an injected message, exit 0 (agy expects JSON
+	// on every exit; memory never blocks).
+	memoryHook := filepath.Join(home, ".local/bin/agent-memory-hook")
+	missing := "Loomatic: no agent-memory-hook at " + memoryHook + " (a Go command of the engram-memory component, built " +
+		"with the pinned Go): run python3 installer/sync.py install --yes --components engram-memory from the Loomatic " +
+		"checkout"
 	reply := py.MustDumps(py.NewObject("injectSteps", []any{py.NewObject("systemMessage",
 		py.NewObject("systemMessage", missing))}), py.DumpOptions{})
-	command := "[ -f '" + python + "' ] && [ -x '" + python + "' ] || { printf '%s\\n' '" + missing + "' >&2; " +
-		"printf '%s\\n' '" + reply + "'; exit 0; }; '" + python + "' '" + home +
-		"/.local/share/agent-memory/agent-memory-hook' antigravity"
+	command := "[ -f '" + memoryHook + "' ] && [ -x '" + memoryHook + "' ] || { printf '%s\\n' '" + missing + "' >&2; " +
+		"printf '%s\\n' '" + reply + "'; exit 0; }; '" + memoryHook + "' antigravity"
 	engram := py.Dict(groups.Value(antigravitycfg.EngramGroup)).Value("SessionStart")
 	if !py.Equal(engram, []any{py.NewObject("type", "command", "timeout", int64(30), "command", command)}) {
 		t.Fatalf("engram %s", py.Repr(engram))
@@ -219,7 +221,7 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 		t.Fatal("settings mode or credentials")
 	}
 	before := mtimes(t, home)
-	if writes, err := antigravitycfg.Plan(repo, home, false, nil); err != nil || len(writes) > 0 {
+	if writes, err := antigravitycfg.Plan(repo, home, false, nil, false); err != nil || len(writes) > 0 {
 		t.Fatalf("plans %v, %v", writes, err)
 	}
 	installAntigravity(t, newTestApp(t, repo, home, false, nil), true)

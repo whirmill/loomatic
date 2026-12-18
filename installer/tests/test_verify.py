@@ -170,13 +170,16 @@ def test_forge_task_is_the_git_components_command_and_calls_for_no_harness_check
 
 
 def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> None:
-    # The memory CLI, its launchers and hook left engram/ and the Pi package for tools/engram, its skill for
-    # skills/engram-memory (#174); each still calls for the checks its former path did, the tests and bench for none.
-    for path in ("tools/engram/bin/agent-memory", "tools/engram/bin/pi-memory", "tools/engram/hooks/agent-memory-hook",
-                 "tools/engram/lib/engram_memory.py", "tools/engram/lib/engram_app/store.py"):
+    # The memory CLI and its hook left engram/ for tools/engram (#174), then became Go commands (#306): their commands
+    # and packages call for the checks the Python CLI, launchers and hook did; the skill for the harnesses' that copy
+    # it; the fake core of the tests and the bench for none.
+    for path in ("tools/engram/cmd/agent-memory/main.go", "tools/engram/cmd/agent-memory-hook/main.go",
+                 "tools/engram/internal/memory/store.go", "tools/engram/internal/hook/hook.go",
+                 "tools/engram/internal/pyjson/pyjson.go"):
         assert verify.selected({path}, "") == ["pi"], path
     assert verify.selected({"skills/engram-memory/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
-    for path in ("tools/engram/tests/test_engram_list.py", "tools/engram/bench/measure_engram_recall.py"):
+    for path in ("tools/engram/internal/fakecore/fakecore.go", "tools/engram/unit.toml",
+                 "tools/engram/bench/measure_engram_recall.py"):
         assert verify.selected({path}, "") == [], path
 
 

@@ -13,12 +13,33 @@ import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
 import {dropLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 
 assert.equal(process.argv.length,2,'No flags supported; this check never accesses a registry');
+// The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
+// else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
+// GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
+// own. Without them, an error naming the explicit install that puts them there.
+const EXPLICIT_INSTALL='python3 installer/sync.py install --yes --components engram-memory';
+const userGo=repo=>{
+ const home=os.homedir();
+ const version=/^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo,'installer/mise.toml'),'utf8'))?.[1];
+ assert(version,'installer/mise.toml pins no go');
+ const miseData=process.env.MISE_DATA_DIR||path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'mise');
+ const go=path.join(miseData,'installs/go',version,'bin/go');
+ const gopath=(process.env.GOPATH??'').split(path.delimiter)[0];
+ const modCache=process.env.GOMODCACHE||(gopath?path.join(gopath,'pkg/mod'):path.join(home,'go/pkg/mod'));
+ const usableGo=(()=>{try{fs.accessSync(go,fs.constants.X_OK);return fs.statSync(go).isFile();}catch{return false;}})();
+ if(!usableGo)throw new Error(`The pinned Go ${version} is not at ${go}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ if(!path.isAbsolute(modCache)||!fs.statSync(modCache,{throwIfNoEntry:false})?.isDirectory())
+  throw new Error(`No Go module cache at ${modCache}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ return {miseData,go,modCache};
+};
 // The check behaves the same inside a delegated lane: its coordinator phase runs as a coordinator, and no lane
 // marker (LOOMATIC_LANE*, the former DOTFILES_LANE*, the shim PATH entries, the guard's Git hook pairs) reaches the fake environment, where
 // lane would refuse lane_wait's call before the fake herdr runs.
 dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const sdk=resolvePiSdk();
+// The engram-memory component's Go commands build in the temporary home from these, never written.
+const user=userGo(repo);
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-package-check-')));
 const previous=process.env.PI_CODING_AGENT_DIR;
 const previousOffline=process.env.PI_OFFLINE;
@@ -28,9 +49,14 @@ let network=0;
 try {
  const home=path.join(base,'home');
  const agent=path.join(home,'.pi/agent');
- const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never'}; // never the real Herdr CLI's integrations, never a CPython download
+ const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never', // never the real Herdr CLI's integrations, never a CPython download
+  MISE_DATA_DIR:user.miseData,GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')};
  execFileSync('python3',[path.join(repo,'installer/sync.py'),'install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
+ for(const name of ['agent-memory','pi-memory','agent-memory-hook']){
+  const built=path.join(home,'.local/bin',name);
+  assert(fs.statSync(built,{throwIfNoEntry:false})?.isFile(),`${name} was not built (a module go.sum pins missing from ${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once`);
+ }
  const memory=path.join(agent,'packages/pi-engram-memory');
  for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']){
   const metadata=JSON.parse(fs.readFileSync(path.join(agent,'packages',name,'package.json')));

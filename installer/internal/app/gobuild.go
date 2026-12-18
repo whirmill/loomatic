@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/whirmill/loomatic/installer/internal/engramcfg"
 	"github.com/whirmill/loomatic/installer/internal/gobuild"
 	"github.com/whirmill/loomatic/installer/internal/manifest"
 	"github.com/whirmill/loomatic/installer/internal/pkglists"
@@ -145,6 +146,28 @@ func withoutUnready(components []string, unready map[string]bool) []string {
 		}
 	}
 	return kept
+}
+
+// KeepFormerEngramHook reports whether this run keeps the hook lines running the former Python hook (engramcfg.Plan's
+// and antigravitycfg.Plan's keepFormerHook): a configuration-only sync, in a home that still has that hook, that cannot
+// build the engram-memory component's Go commands (GoReady, decided here when not yet). As an existing former command
+// stays while its Go cannot build, a working hook stays: the guarded Go line would only fail at every session until
+// the explicit install. A fresh home, or an explicit install, gets the Go line; the first sync that builds the Go hook
+// replaces the kept lines.
+func (a *App) KeepFormerEngramHook() (bool, error) {
+	if !a.SkipDependencyInstall || !isFile(filepath.Join(a.Home, engramcfg.FormerHookTarget)) {
+		return false, nil
+	}
+	ready, err := a.GoReady(engramcfg.Component)
+	return !ready, err
+}
+
+// keepFormerEngramHookOnSync is KeepFormerEngramHook on a sync; a preflight (the doctor's) plans no hook file.
+func (a *App) keepFormerEngramHookOnSync(preflight bool) (bool, error) {
+	if preflight {
+		return false, nil
+	}
+	return a.KeepFormerEngramHook()
 }
 
 // GoReady reports component name's Go commands can be built now, decided once per run per component. A dry run always

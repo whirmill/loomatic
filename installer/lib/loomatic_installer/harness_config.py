@@ -158,23 +158,6 @@ def hook_python_check(home: Path, on_missing: str) -> str:
     return f"{hook_python_usable(home)} || {{ {on_missing}; }}"
 
 
-def hook_python_notice(home: Path, reply: dict[str, Any]) -> str:
-    """Shell: the answer of a hook whose harness needs a JSON object on every exit (Antigravity) without its
-    interpreter: hook_python_missing on stderr, `reply` on stdout, exit 0."""
-    return f"printf '%s\\n' '{hook_python_missing(home)}' >&2; printf '%s\\n' '{json.dumps(reply)}'; exit 0"
-
-
-def hook_python_command(home: Path, script: Path, *args: str, on_missing: str | None = None) -> str:
-    """Shell: run `script` with `args` (shell words, quoted by the caller) on the recorded interpreter; when it is
-    unusable, run `on_missing` (default: fail closed, hook_python_refusal)."""
-    for path in (home / HOOK_PYTHON, script):
-        if "'" in str(path):
-            raise ValueError("Home path cannot be quoted safely for a hook command")
-    refusal = hook_python_refusal(home) if on_missing is None else on_missing
-    return (f"{hook_python_check(home, refusal)}; '{home / HOOK_PYTHON}' '{script}'"
-            + "".join(f" {arg}" for arg in args))
-
-
 # The root notifier (mux component, tools/mux/lib/mux_notify.py, docs/notify.md). Its hook commands return at once in a
 # lane (LOOMATIC_LANE set: LANE_SET), without the notifier installed, or while notify.toml does
 # not say `enabled = true` (one grep, no python3); otherwise the notifier hands the question to a detached sender
