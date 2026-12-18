@@ -24,6 +24,7 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/picfg"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/runner"
+	"github.com/whirmill/loomatic/installer/internal/skills"
 )
 
 // SpecPath is the install spec, relative to the repository.
@@ -640,7 +641,7 @@ func (s *Spec) Plan(repo, home, kit string, env []string, models ModelsFunc) ([]
 		return nil, err
 	}
 	before := map[string]*string{}
-	repoReal := resolve(repo)
+	repoReal := skills.Resolve(repo)
 	for _, path := range all {
 		if err := SafeTarget(path); err != nil {
 			return nil, err
@@ -648,7 +649,7 @@ func (s *Spec) Plan(repo, home, kit string, env []string, models ModelsFunc) ([]
 		if before[path], err = Fingerprint(path); err != nil {
 			return nil, err
 		}
-		if resolved := resolve(path); resolved == repoReal || strings.HasPrefix(resolved, repoReal+"/") {
+		if resolved := skills.Resolve(path); resolved == repoReal || strings.HasPrefix(resolved, repoReal+"/") {
 			return nil, errorf("%s target must not be inside the repository", name)
 		}
 	}
@@ -871,16 +872,4 @@ func (s *Spec) Apply(writes []Write, kit string) error {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// resolve is Path.resolve() (non-strict).
-func resolve(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	parent := filepath.Dir(path)
-	if parent == path {
-		return path
-	}
-	return filepath.Join(resolve(parent), filepath.Base(path))
 }

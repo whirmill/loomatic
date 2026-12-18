@@ -191,3 +191,13 @@ func TestAuthoritativeDeletionStopsAtExclusionBoundary(t *testing.T) {
 		t.Error("runtime state was removed")
 	}
 }
+
+// A .pyc file is Path.suffix's: the name's leading dots are no suffix (frozen from Python 3.15's Path(...).suffix).
+func TestTransientPythonCacheFollowsPathSuffix(t *testing.T) {
+	for relative, want := range map[string]bool{"a.pyc": true, ".pyc.pyc": true, ".pycx.pyc": true, "d/__pycache__/x": true,
+		"x.pyc/": true, ".pyc": false, "..pyc": false, "...pyc": false, "a/.pyc": false, "a.pyc.": false, "pyc": false} {
+		if got := IsTransientPythonCache(relative); got != want {
+			t.Errorf("IsTransientPythonCache(%q) = %v, want %v", relative, got, want)
+		}
+	}
+}

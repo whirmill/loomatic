@@ -17,14 +17,17 @@ import (
 	"syscall"
 )
 
-// IsTransientPythonCache reports a __pycache__ part or a .pyc file.
+// IsTransientPythonCache reports a __pycache__ part or a .pyc file (Path.suffix: the name's leading dots are no
+// suffix, so .pyc is none and .pyc.pyc is one).
 func IsTransientPythonCache(relative string) bool {
 	for _, part := range strings.Split(relative, "/") {
 		if part == "__pycache__" {
 			return true
 		}
 	}
-	return filepath.Ext(relative) == ".pyc" && !strings.HasPrefix(filepath.Base(relative), ".pyc")
+	name := strings.TrimLeft(filepath.Base(relative), ".")
+	dot := strings.LastIndex(name, ".")
+	return dot >= 0 && name[dot:] == ".pyc"
 }
 
 // FnMatch is fnmatch.fnmatch on POSIX (case-sensitive; * and ? match a / too).

@@ -127,7 +127,8 @@ func LoadProfile(path string) (Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseProfile(string(data), path)
+	// Path.read_text(): universal newlines.
+	return ParseProfile(strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n"), path)
 }
 
 // HomeProfilePath is the home's profile (a link there is refused by LoadProfile).

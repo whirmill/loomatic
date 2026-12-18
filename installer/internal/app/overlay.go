@@ -346,10 +346,11 @@ func ReadSource(root string, relative any, targetName string) (string, []byte, e
 				"overlay", where, py.ReprString(text), current)
 		}
 	}
-	if !isFile(current) {
+	// One stat for both checks: the file cannot go between them.
+	info, err := os.Stat(current)
+	if err != nil || !info.Mode().IsRegular() {
 		return "", nil, runner.Errorf("%s: the source %s is missing or not a regular file", where, current)
 	}
-	info, _ := os.Stat(current)
 	if info.Size() > MaxSourceBytes {
 		return "", nil, runner.Errorf("%s: the source %s is %d bytes (limit %d)", where, current, info.Size(),
 			MaxSourceBytes)
