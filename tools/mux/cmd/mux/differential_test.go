@@ -46,6 +46,18 @@ func diffCases() []diffCase {
 		{"git-ff-default", []string{"--timeout", "x"}, nil}, {"git-ff-default", []string{"--bogus"}, nil},
 		{"git-ff-default", []string{"/nonexistent-x"}, nil}, {"git-ff-default", []string{"/"}, nil},
 	}
+	// lane through the launcher: its backend choice, help, usage errors and the no-backend refusals (the engine's own
+	// differential, tools/mux/internal/lane, covers the rest).
+	for _, env := range [][]string{nil, rex, herdr, {"REX_BLOCK=block:1"}, {"HERDR_ENV=1"}} {
+		cases = append(cases, diffCase{"lane", nil, env}, diffCase{"lane", []string{"--help"}, env},
+			diffCase{"lane", []string{"bogus"}, env}, diffCase{"lane", []string{"status", "--json"}, env},
+			diffCase{"lane", []string{"read", "lane-none"}, env}, diffCase{"lane", []string{"guard"}, env})
+	}
+	cases = append(cases, diffCase{"lane", []string{"help", "all"}, nil}, diffCase{"lane", []string{"start", "--help"}, rex},
+		diffCase{"lane", []string{"start", "x", "--kind", "claude", "--cwd", "/"}, nil},
+		diffCase{"lane", []string{"reroute", "x"}, nil}, diffCase{"lane", []string{"route"}, nil},
+		diffCase{"lane", []string{"quota"}, nil}, diffCase{"lane", []string{"status"}, []string{"MUX_BACKEND=rex"}},
+		diffCase{"lane", []string{"remote", "--help"}, nil}, diffCase{"lane", []string{"prune", "--days", "x"}, nil})
 	for _, tool := range []string{"mux-job", "mux-service"} {
 		cases = append(cases, diffCase{tool, nil, nil}, diffCase{tool, []string{"--help"}, nil},
 			diffCase{tool, []string{"status"}, nil})
@@ -110,7 +122,7 @@ func TestDifferentialAgainstPython(t *testing.T) {
 	links := filepath.Join(gokit.Home(t), "launchers")
 	os.MkdirAll(links, 0o755)
 	for _, name := range []string{"mux", "mux-job", "mux-service", "herdr-job", "herdr-service", "lane-heavy",
-		"git-ff-default"} {
+		"git-ff-default", "lane"} {
 		if err := os.Symlink(self, filepath.Join(links, name)); err != nil {
 			t.Fatal(err)
 		}
