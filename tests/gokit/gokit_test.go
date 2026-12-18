@@ -99,6 +99,10 @@ func TestEnvCarriesNoCredential(t *testing.T) {
 			t.Fatalf("Env kept the caller's %s", entry)
 		}
 	}
+	// A test's own fake credential, given explicitly, is kept (applied after the scrub).
+	if got, ok := Lookup(Env(t, "DISCORD_BOT_TOKEN=fake"), "DISCORD_BOT_TOKEN"); !ok || got != "fake" {
+		t.Fatalf("Env(t, \"DISCORD_BOT_TOKEN=fake\") gave %q, %v; want the fake", got, ok)
+	}
 }
 
 func TestScrubDropsALaneShimDirectoryFromPath(t *testing.T) {
