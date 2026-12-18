@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -63,6 +64,7 @@ type response struct {
 	headers map[string]string
 	body    any
 	chunks  [][]byte
+	stall   time.Duration // a CDN answer then waits this long (or until the client gives up) before it ends
 }
 
 func ok(body any) response { return response{status: 200, body: body} }
@@ -170,6 +172,12 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, chunk := range answer.chunks {
 			w.Write(chunk)
 			w.(http.Flusher).Flush()
+		}
+		if answer.stall > 0 {
+			select {
+			case <-time.After(answer.stall):
+			case <-r.Context().Done():
+			}
 		}
 		return
 	default:

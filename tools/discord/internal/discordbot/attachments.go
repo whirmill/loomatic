@@ -430,7 +430,7 @@ func (a *App) stream(body io.Reader, target string, limit int64, deadline float6
 			if errors.As(readErr, &discord) {
 				return 0, discord
 			}
-			if errors.Is(readErr, context.DeadlineExceeded) || strings.Contains(readErr.Error(), "timeout") {
+			if errors.Is(readErr, errTimedOut) || errors.Is(readErr, context.DeadlineExceeded) {
 				return 0, discordError("download failed: timed out")
 			}
 			return 0, discordError("download failed: " + readErr.Error())

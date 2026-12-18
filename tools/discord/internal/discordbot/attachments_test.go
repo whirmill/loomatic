@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func dirNames(t *testing.T, dir string) []string {
@@ -194,5 +195,27 @@ func TestCDNURLAllowlist(t *testing.T) {
 		"https://user@cdn.discordapp.com/a", "https://cdn.discordapp.com:8443/a", "https://discord.com/api/v10/x", "",
 		"https://[::1/a"} {
 		equal(t, cdnURLAllowed(link), false, link)
+	}
+}
+
+// A CDN that stops sending fails the download after the idle timeout (the Python's 30 s socket timeout), leaving
+// no partial file: the command never hangs on it.
+func TestADownloadThatStallsTimesOut(t *testing.T) {
+	previous := fetchIdleTimeout
+	fetchIdleTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { fetchIdleTimeout = previous })
+	s := newSuite(t)
+	slow := attachmentFixture(1, "slow.png", 6, "", "")
+	s.fake.route("GET", "/channels/"+ops+"/messages/"+messageOne, ok(m{"id": messageOne, "attachments": []any{slow}}))
+	s.fake.cdn(slow["url"].(string), response{status: 200, chunks: [][]byte{[]byte("PNG")}, stall: 5 * time.Second})
+	out := filepath.Join(s.home, "out")
+	started := time.Now()
+	status, stdout, stderr := s.run("attachments", "#ops", messageOne, "--out", out)
+	code(t, status, 1, stdout, stderr)
+	contains(t, stdout, "failed slow.png  6 bytes  image/png  message "+messageOne+": download failed: timed out")
+	contains(t, stderr, "1 attachment(s) not saved: slow.png: download failed: timed out")
+	equal(t, dirNames(t, out), []string(nil))
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
+		t.Errorf("the stalled download held the command %v", elapsed)
 	}
 }

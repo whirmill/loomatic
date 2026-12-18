@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
@@ -216,7 +217,9 @@ func networkError(ctx context.Context, err error) error {
 // Authorization header to the new URL): it is an error naming the host.
 func HTTPTransport(client *http.Client) Transport {
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableCompression = true // as urllib: no transparent gzip
+		client = &http.Client{Transport: transport, Timeout: 30 * time.Second}
 	}
 	noRedirects := *client
 	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -277,15 +280,46 @@ func cdnURLAllowed(raw string) bool {
 		(port == "" || port == "443") && parsed.User == nil
 }
 
-// HTTPFetch is one streamed CDN GET with a 30 s timeout per read; a redirect is followed only to another allowed CDN
-// URL.
+// fetchIdleTimeout is the longest a CDN download may wait for its response or its next bytes (the Python's socket
+// timeout): then it fails with "timed out".
+var fetchIdleTimeout = downloadTimeout * time.Second
+
+// errTimedOut is a CDN download that waited fetchIdleTimeout for bytes.
+var errTimedOut = errors.New("timed out")
+
+// idleBody is a response body whose reads must each come within the idle timeout.
+type idleBody struct {
+	body   io.ReadCloser
+	timer  *time.Timer
+	fired  *atomic.Bool
+	cancel context.CancelFunc
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	count, err := b.body.Read(p)
+	if b.fired.Load() {
+		return count, errTimedOut
+	}
+	b.timer.Reset(fetchIdleTimeout)
+	return count, err
+}
+
+func (b *idleBody) Close() error {
+	b.timer.Stop()
+	err := b.body.Close()
+	b.cancel()
+	return err
+}
+
+// HTTPFetch is one streamed CDN GET, each wait for bytes bounded (fetchIdleTimeout); a redirect is followed only to
+// another allowed CDN URL. Bodies come as served (no transparent decompression, as urllib's).
 func HTTPFetch(client *http.Client) Fetch {
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: downloadTimeout * time.Second}).DialContext,
-			TLSHandshakeTimeout:   downloadTimeout * time.Second,
-			ResponseHeaderTimeout: downloadTimeout * time.Second,
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         (&net.Dialer{Timeout: downloadTimeout * time.Second}).DialContext,
+			TLSHandshakeTimeout: downloadTimeout * time.Second,
+			DisableCompression:  true,
 		}}
 	}
 	cdn := *client
@@ -301,8 +335,13 @@ func HTTPFetch(client *http.Client) Fetch {
 	}
 	return func(ctx context.Context, target string, headers map[string]string) (int, map[string]string,
 		io.ReadCloser, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		requestContext, cancel := context.WithCancel(ctx)
+		fired := &atomic.Bool{}
+		timer := time.AfterFunc(fetchIdleTimeout, func() { fired.Store(true); cancel() })
+		stop := func() { timer.Stop(); cancel() }
+		request, err := http.NewRequestWithContext(requestContext, http.MethodGet, target, nil)
 		if err != nil {
+			stop()
 			return 0, nil, nil, discordError("network error: " + err.Error())
 		}
 		for key, value := range headers {
@@ -310,17 +349,23 @@ func HTTPFetch(client *http.Client) Fetch {
 		}
 		response, err := cdn.Do(request)
 		if err != nil {
+			stop()
 			var refused *DiscordError
-			if errors.As(err, &refused) {
+			switch {
+			case errors.As(err, &refused):
 				return 0, nil, nil, refused
+			case fired.Load():
+				return 0, nil, nil, discordError("network error: timed out")
 			}
 			return 0, nil, nil, networkError(ctx, err)
 		}
 		if response.StatusCode >= 400 {
 			response.Body.Close()
+			stop()
 			return response.StatusCode, lowerHeaders(response.Header), nil, nil
 		}
-		return response.StatusCode, lowerHeaders(response.Header), response.Body, nil
+		return response.StatusCode, lowerHeaders(response.Header),
+			&idleBody{body: response.Body, timer: timer, fired: fired, cancel: cancel}, nil
 	}
 }
 
