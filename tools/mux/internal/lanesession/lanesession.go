@@ -110,7 +110,7 @@ func record(harness, raw string, env shared.Env, now time.Time) (string, error) 
 	entry := pyjson.NewObject().Set("v", version).Set("harness", harness).Set("session", session).Set("cwd", cwd).
 		Set("generation", generation).Set("pane_id", data.Value("pane_id")).
 		Set("at", float64(now.UnixNano())/1e9)
-	return path, shared.WritePrivate(path, []byte(pyjson.Dump(entry)), false)
+	return path, shared.WritePrivate(path, []byte(pyjson.Dump(entry)), true)
 }
 
 // Main is lane_session.py's main: argv is the harness alone (codex or agy); anything else records nothing.

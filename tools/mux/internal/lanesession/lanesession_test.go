@@ -137,3 +137,17 @@ func TestTheHookRecordsOnlyTheLanesOwnHarnessAndAgyAlwaysAnswers(t *testing.T) {
 		t.Fatalf("two arguments: %d %q", code, out.String())
 	}
 }
+
+// TestTheSessionFileIsPutOnDiskBeforeItsReplace: the session file is flushed before its rename, as lane_session.py's
+// mux_shared.write_private does by default (Go-only: the fsync parity fix).
+func TestTheSessionFileIsPutOnDiskBeforeItsReplace(t *testing.T) {
+	l := newLanes(t, "codex")
+	saved := shared.Fsync
+	t.Cleanup(func() { shared.Fsync = saved })
+	flushed := 0
+	shared.Fsync = func(file *os.File) error { flushed++; return saved(file) }
+	l.hook("codex", "g1", codexStart("sess-1"))
+	if shared.ReadJSON(l.session()) == nil || flushed == 0 {
+		t.Fatalf("session file written without a flush (%d)", flushed)
+	}
+}
