@@ -1,0 +1,580 @@
+package bootstrap
+
+// test_bootstrap_python_pin.py: pinning the hooks' and launchers' CPython with uv (issue #96), against the Python
+// suite's own fake uv and fake CPython (testdata/python_pin.json, a frozen copy of its scripts: they are Python, so
+// these tests need a Python 3.11+ on the host and skip without one, as the installer itself needs one to pin). The
+// install runs in process (the Python suite started installer/sync.py); sys.executable, the Python installer's own
+// interpreter, is the host Python here: hconfig.BootstrapPython, the Go installer's fallback, is pointed at it.
+// PinContractTests (the .python-version contract against pyproject.toml) stays a repository test (tests/repo).
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/whirmill/loomatic/installer/internal/app"
+	"github.com/whirmill/loomatic/installer/internal/hconfig"
+	"github.com/whirmill/loomatic/installer/internal/py"
+	"github.com/whirmill/loomatic/tests/gokit"
+)
+
+// pinLiterals is the frozen fake tools and fixture literals of test_bootstrap_python_pin.py.
+func pinLiterals(t *testing.T) *py.Object {
+	t.Helper()
+	data, err := os.ReadFile("testdata/python_pin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := py.Loads(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return py.Dict(value)
+}
+
+// checkoutRoot is the repository the tests run in (the module root).
+func checkoutRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if lexists(filepath.Join(dir, "go.mod")) && lexists(filepath.Join(dir, ".python-version")) {
+			return dir
+		}
+	}
+	t.Fatal("no checkout root above the test directory")
+	return ""
+}
+
+var pythonSearch = []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}
+
+// hostPython is a Python 3.11+ of the host, resolved; the test skips without one.
+func hostPython(t *testing.T) string {
+	t.Helper()
+	dirs := append(filepath.SplitList(os.Getenv("PATH")), pythonSearch...)
+	for _, name := range []string{"python3", "python3.14", "python3.13", "python3.12", "python3.11"} {
+		for _, dir := range dirs {
+			candidate := filepath.Join(dir, name)
+			if resolved, err := filepath.EvalSymlinks(candidate); err == nil && filepath.IsAbs(dir) && hconfig.PythonAtLeast(resolved, [2]int{3, 11}) {
+				return resolved
+			}
+		}
+	}
+	t.Skip("no Python 3.11+ on this host: the fake uv and CPython are Python")
+	return ""
+}
+
+// realPinned is a real CPython binary (no #! script) of the pin, resolved, or "".
+func realPinned(pin string) string {
+	dirs := append(filepath.SplitList(os.Getenv("PATH")), pythonSearch...)
+	for _, dir := range dirs {
+		resolved, err := filepath.EvalSymlinks(filepath.Join(dir, "python"+pin))
+		if err != nil || !filepath.IsAbs(resolved) {
+			continue
+		}
+		head := make([]byte, 2)
+		file, err := os.Open(resolved)
+		if err != nil {
+			continue
+		}
+		_, _ = file.Read(head)
+		file.Close()
+		if string(head) == "#!" {
+			continue
+		}
+		out, err := exec.Command(resolved, "-I", "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')").Output()
+		if err == nil && strings.TrimSpace(string(out)) == pin {
+			return resolved
+		}
+	}
+	return ""
+}
+
+type pinMachine struct {
+	t                                                         *testing.T
+	lit                                                       *py.Object
+	base, home, fakeBin, emptyBin, uvLog, uvGlobal, repo, pin string
+	loomaticPython, python                                    string
+}
+
+func newPinMachine(t *testing.T) *pinMachine {
+	t.Helper()
+	python := hostPython(t)
+	raw, err := os.MkdirTemp("", "py-pin-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(raw) })
+	base, _ := filepath.EvalSymlinks(raw)
+	m := &pinMachine{t: t, lit: pinLiterals(t), base: base, home: filepath.Join(base, "home"), fakeBin: filepath.Join(base, "fake-bin"),
+		emptyBin: filepath.Join(base, "empty-bin"), uvLog: filepath.Join(base, "uv-calls.jsonl"), uvGlobal: filepath.Join(base, "uv-global"),
+		repo: filepath.Join(base, "repo"), python: python}
+	for _, dir := range []string{m.home, m.fakeBin, m.emptyBin} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pinText := readText(t, filepath.Join(checkoutRoot(t), ".python-version"))
+	m.pin = strings.TrimSpace(pinText)
+	m.loomaticPython = filepath.Join(m.home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")))
+	m.buildFixtureRepo(pinText)
+	writeText(t, filepath.Join(m.fakeBin, "uv"), py.Str(m.lit.Value("FAKE_UV")))
+	if err := os.Chmod(filepath.Join(m.fakeBin, "uv"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := hconfig.BootstrapPython
+	t.Cleanup(func() { hconfig.BootstrapPython = saved })
+	hconfig.BootstrapPython = func() string { return python }
+	return m
+}
+
+// buildFixtureRepo: one component whose launchers go into ~/.local/bin, the checkout's pin file and an empty skill
+// selection.
+func (m *pinMachine) buildFixtureRepo(pinText string) {
+	writeText(m.t, filepath.Join(m.repo, ".python-version"), pinText)
+	writeText(m.t, filepath.Join(m.repo, "skills/selection.toml"), "[skills]\n")
+	writeText(m.t, filepath.Join(m.repo, "installer/manifest.toml"), py.Str(m.lit.Value("FIXTURE_MANIFEST")))
+	launchers := py.Dict(m.lit.Value("FIXTURE_LAUNCHERS"))
+	for _, name := range launchers.Keys() {
+		path := filepath.Join(m.repo, py.Str(m.lit.Value("FIXTURE_SOURCE_DIR")), name)
+		writeText(m.t, path, py.Str(launchers.Value(name)))
+		if err := os.Chmod(path, 0o755); err != nil {
+			m.t.Fatal(err)
+		}
+	}
+}
+
+func (m *pinMachine) component() string { return py.Str(m.lit.Value("FIXTURE_COMPONENT")) }
+
+func (m *pinMachine) hookPython() string { return filepath.Join(m.home, hconfig.HookPython) }
+
+type pythonRun struct {
+	home, homeArg, uvMode, reportVersion string
+	withoutUV, uvInstallFail, dryRun     bool
+	configurationOnly                    bool
+	extra                                []string
+}
+
+type pinResult struct {
+	code   int
+	output string // stdout and stderr
+}
+
+// pathWithoutUV is the system PATH behind empty-bin, any directory with a uv mirrored without it.
+func (m *pinMachine) pathWithoutUV() string {
+	var entries []string
+	for _, entry := range filepath.SplitList(gokit.SystemPath(m.emptyBin)) {
+		if !lexists(filepath.Join(entry, "uv")) {
+			entries = append(entries, entry)
+			continue
+		}
+		mirror := filepath.Join(m.base, "no-uv"+strings.ReplaceAll(entry, "/", "-"))
+		items, _ := os.ReadDir(entry)
+		for _, item := range items {
+			if item.Name() != "uv" {
+				_ = os.MkdirAll(mirror, 0o755)
+				_ = os.Symlink(filepath.Join(entry, item.Name()), filepath.Join(mirror, item.Name()))
+			}
+		}
+		entries = append(entries, mirror)
+	}
+	return strings.Join(entries, ":")
+}
+
+func (m *pinMachine) env(run pythonRun) []string {
+	home := run.home
+	if home == "" {
+		home = m.home
+	}
+	path := gokit.SystemPath(m.fakeBin)
+	if run.withoutUV {
+		path = m.pathWithoutUV()
+		if hconfig.LookPath("uv", path) != "" {
+			m.t.Fatalf("the filtered PATH still has a uv")
+		}
+	}
+	mode := run.uvMode
+	if mode == "" {
+		mode = "real"
+	}
+	fail := "0"
+	if run.uvInstallFail {
+		fail = "1"
+	}
+	env := []string{"HOME=" + home, "PATH=" + path, "PYTHONDONTWRITEBYTECODE=1", "LOOMATIC_REX_AGENT_SETUP=0", "LOOMATIC_HERDR_AGENT_SETUP=0",
+		"FAKE_UV_LOG=" + m.uvLog, "FAKE_UV_GLOBAL_DIR=" + m.uvGlobal, "FAKE_UV_MODE=" + mode, "FAKE_UV_INSTALL_FAIL=" + fail,
+		"FAKE_UV_DEFAULT_PIN=" + m.pin, "FAKE_UV_HOST_PYTHON=" + m.python, "FAKE_UV_REAL_PYTHON=" + realPinned(m.pin)}
+	if run.reportVersion != "" {
+		env = append(env, "FAKE_UV_REPORT_VERSION="+run.reportVersion)
+	}
+	return append(env, run.extra...)
+}
+
+// install is the bootstrap's install of the fixture component (an explicit one, which installs the pinned CPython,
+// unless configurationOnly).
+func (m *pinMachine) install(run pythonRun) pinResult {
+	m.t.Helper()
+	home := run.home
+	if home == "" {
+		home = m.home
+	}
+	homeArg := run.homeArg
+	if homeArg == "" {
+		homeArg = home
+	}
+	argv := []string{"install", "--yes"}
+	if run.configurationOnly {
+		argv = append(argv, "--skip-dependency-install")
+	}
+	argv = append(argv, "--home", homeArg, "--components", m.component())
+	if run.dryRun {
+		argv = append(argv, "--dry-run")
+	}
+	var out bytes.Buffer
+	deps := Deps{Root: m.repo, App: appDeps(m.env(run), &out)}
+	args, code, ok := Parse(argv, deps)
+	if !ok {
+		return pinResult{code, out.String()}
+	}
+	code, err := Run(args, deps)
+	if err != nil {
+		code = 1
+		out.WriteString("bootstrap error: " + err.Error() + "\n")
+	}
+	return pinResult{code, out.String()}
+}
+
+func (m *pinMachine) ok(result pinResult) pinResult {
+	m.t.Helper()
+	if result.code != 0 {
+		m.t.Fatalf("exit %d: %s", result.code, tail(result.output))
+	}
+	return result
+}
+
+type uvCall struct {
+	Argv []string          `json:"argv"`
+	Env  map[string]string `json:"env"`
+	Cwd  string            `json:"cwd"`
+}
+
+func (m *pinMachine) uvCalls() []uvCall {
+	m.t.Helper()
+	data, err := os.ReadFile(m.uvLog)
+	if err != nil {
+		return nil
+	}
+	var calls []uvCall
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var call uvCall
+		if err := json.Unmarshal([]byte(line), &call); err != nil {
+			m.t.Fatal(err)
+		}
+		calls = append(calls, call)
+	}
+	return calls
+}
+
+func (m *pinMachine) clearUVLog() { _ = os.Remove(m.uvLog) }
+
+// uvSubcommand is argv from the subcommand on, past any leading global uv flags.
+func uvSubcommand(argv []string) []string {
+	valueFlags := map[string]bool{"--cache-dir": true, "--color": true, "--directory": true, "--project": true, "--config-file": true}
+	for index := 0; index < len(argv); index++ {
+		if !strings.HasPrefix(argv[index], "-") {
+			return argv[index:]
+		}
+		if valueFlags[argv[index]] && index+1 < len(argv) {
+			index++
+		}
+	}
+	return nil
+}
+
+func (m *pinMachine) pythonInstalls() []uvCall {
+	var out []uvCall
+	for _, call := range m.uvCalls() {
+		if sub := uvSubcommand(call.Argv); len(sub) >= 2 && sub[0] == "python" && sub[1] == "install" {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+func installDirOf(call uvCall) string {
+	for index, arg := range call.Argv {
+		switch {
+		case (arg == "-i" || arg == "--install-dir") && index+1 < len(call.Argv):
+			return filepath.Clean(call.Argv[index+1])
+		case strings.HasPrefix(arg, "--install-dir="):
+			return filepath.Clean(strings.TrimPrefix(arg, "--install-dir="))
+		case strings.HasPrefix(arg, "-i") && len(arg) > 2:
+			return filepath.Clean(arg[2:])
+		}
+	}
+	if dir := call.Env["UV_PYTHON_INSTALL_DIR"]; dir != "" {
+		return filepath.Clean(dir)
+	}
+	return ""
+}
+
+var warningWord = regexp.MustCompile(`(?i)\bwarning\b`)
+
+func (m *pinMachine) warned(result pinResult, context string) {
+	m.t.Helper()
+	if !warningWord.MatchString(result.output) {
+		m.t.Errorf("expected a WARNING for %s; output was:\n%s", context, tail(result.output))
+	}
+}
+
+// notDangling checks HOOK_PYTHON is a link to an executable file.
+func (m *pinMachine) notDangling(home string) string {
+	m.t.Helper()
+	if home == "" {
+		home = m.home
+	}
+	link := filepath.Join(home, hconfig.HookPython)
+	info, err := os.Stat(link)
+	if !isLink(link) || err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+		target, _ := os.Readlink(link)
+		m.t.Fatalf("HOOK_PYTHON at %s (-> %s) is missing, dangling or not executable", link, target)
+	}
+	return link
+}
+
+// preseeded is a distinct valid executable link at HOOK_PYTHON pointing at the host's interpreter.
+func (m *pinMachine) preseeded(name string) string {
+	m.t.Helper()
+	if name == "" {
+		name = "preseeded-python"
+	}
+	target := filepath.Join(m.base, name)
+	if err := os.Symlink(m.python, target); err != nil {
+		m.t.Fatal(err)
+	}
+	link := m.hookPython()
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(target, link); err != nil {
+		m.t.Fatal(err)
+	}
+	return target
+}
+
+func samefile(a, b string) bool {
+	first, err1 := os.Stat(a)
+	second, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(first, second)
+}
+
+func inside(path, root string) bool { return path == root || strings.HasPrefix(path, root+"/") }
+
+var _ = fs.ModeSymlink
+var _ = slices.Contains[[]string]
+
+func appDeps(environ []string, out *bytes.Buffer) app.Deps {
+	return app.Deps{Environ: environ, Stdout: out, Stderr: out}
+}
+
+func TestBootstrapPinsPythonWithUvIntoLoomaticDir(t *testing.T) {
+	m := newPinMachine(t)
+	m.ok(m.install(pythonRun{}))
+	installs := m.pythonInstalls()
+	if len(installs) == 0 {
+		t.Fatalf("expected `uv python install`; calls were %v", m.uvCalls())
+	}
+	for _, call := range m.uvCalls() {
+		if slices.Contains(call.Argv, "--default") {
+			t.Errorf("--default passed to uv: %v", call.Argv)
+		}
+	}
+	install := installs[0]
+	if !slices.Contains(install.Argv, "--no-bin") {
+		t.Errorf("no --no-bin: %v", install.Argv)
+	}
+	if !slices.Contains(install.Argv, m.pin) && !slices.Contains(install.Argv, "cpython-"+m.pin) && install.Env["UV_PYTHON"] != m.pin &&
+		install.Env["UV_PYTHON"] != "cpython-"+m.pin {
+		t.Errorf("the pin %s was not passed: %v", m.pin, install.Argv)
+	}
+	if got := installDirOf(install); got != m.loomaticPython {
+		t.Errorf("install dir %s", got)
+	}
+	// Never touches uv's global install dir or drops python* executables into ~/.local/bin.
+	if lexists(m.uvGlobal) || lexists(filepath.Join(m.home, ".local/share/uv")) {
+		t.Error("uv's global Python directory was written")
+	}
+	entries, _ := os.ReadDir(filepath.Join(m.home, ".local/bin"))
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "python") {
+			t.Errorf("a Python binary in ~/.local/bin: %s", entry.Name())
+		}
+	}
+	link := m.notDangling("")
+	target := readlink(t, link)
+	if !filepath.IsAbs(target) || !inside(target, m.loomaticPython) {
+		t.Errorf("HOOK_PYTHON -> %s", target)
+	}
+	out, err := exec.Command(link, "-I", "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')").Output()
+	if err != nil || strings.TrimSpace(string(out)) != m.pin {
+		t.Errorf("the pinned Python runs %q %v", out, err)
+	}
+}
+
+func TestRerunWithPinAlreadyInstalledIsIdempotent(t *testing.T) {
+	m := newPinMachine(t)
+	m.ok(m.install(pythonRun{}))
+	link := m.notDangling("")
+	first := readlink(t, link)
+	if !inside(first, m.loomaticPython) {
+		t.Fatalf("first install -> %s", first)
+	}
+	// A rerun with the pin already installed needs no reinstall (uv would fail) and keeps HOOK_PYTHON, unwarned.
+	m.clearUVLog()
+	second := m.ok(m.install(pythonRun{uvInstallFail: true}))
+	if got := m.pythonInstalls(); len(got) != 0 || readlink(t, link) != first || warningWord.MatchString(second.output) {
+		t.Errorf("reinstalls %v, target %s: %s", got, readlink(t, link), tail(second.output))
+	}
+}
+
+// A configuration-only install (--skip-dependency-install) never runs `uv python install`: it uses a verified pinned
+// CPython already there, else keeps the link's working target, naming the explicit install.
+func TestConfigurationOnlyInstallKeepsTheLinkAndNeverInstallsThePin(t *testing.T) {
+	m := newPinMachine(t)
+	preseeded := m.preseeded("")
+	result := m.ok(m.install(pythonRun{configurationOnly: true}))
+	if len(m.pythonInstalls()) != 0 || lexists(m.loomaticPython) || readlink(t, m.notDangling("")) != preseeded {
+		t.Errorf("a configuration-only install installed the pin or moved the link")
+	}
+	var named []string
+	for _, line := range strings.Split(result.output, "\n") {
+		if strings.HasPrefix(line, "[bootstrap] Configuration only: CPython "+m.pin+" ") {
+			named = append(named, line)
+		}
+	}
+	if len(named) != 1 || !strings.Contains(named[0], "an explicit install puts it there: installer/sync.py install --yes") || warningWord.MatchString(result.output) {
+		t.Errorf("named %q: %s", named, tail(result.output))
+	}
+}
+
+func TestConfigurationOnlyInstallUsesAVerifiedPinAlreadyInstalled(t *testing.T) {
+	m := newPinMachine(t)
+	m.ok(m.install(pythonRun{}))
+	link := m.notDangling("")
+	pinned := readlink(t, link)
+	if !inside(pinned, m.loomaticPython) {
+		t.Fatalf("-> %s", pinned)
+	}
+	os.Remove(link)
+	if err := os.Symlink(m.python, link); err != nil {
+		t.Fatal(err)
+	}
+	m.clearUVLog()
+	again := m.ok(m.install(pythonRun{configurationOnly: true}))
+	if len(m.pythonInstalls()) != 0 || readlink(t, link) != pinned || strings.Contains(again.output, "Configuration only: CPython") {
+		t.Errorf("the verified pinned CPython was not used: %s", tail(again.output))
+	}
+}
+
+// Failure modes warn, exit 0, preserve a valid previous link or fall back to the bootstrap's own, never dangle.
+func TestMissingUvWarnsAndPreservesPreseededHookPython(t *testing.T) {
+	m := newPinMachine(t)
+	preseeded := m.preseeded("")
+	result := m.ok(m.install(pythonRun{withoutUV: true}))
+	m.warned(result, "missing uv with pre-seeded HOOK_PYTHON")
+	if readlink(t, m.notDangling("")) != preseeded {
+		t.Error("missing uv must preserve an existing valid HOOK_PYTHON link")
+	}
+}
+
+func TestMissingUvOnFirstInstallWarnsAndFallsBackToBootstrapPython(t *testing.T) {
+	m := newPinMachine(t)
+	result := m.ok(m.install(pythonRun{withoutUV: true}))
+	m.warned(result, "missing uv on first install")
+	if link := m.notDangling(""); !samefile(link, m.python) {
+		t.Errorf("fell back to %s", readlink(t, link))
+	}
+}
+
+func TestMissingUvReplacesDanglingHookPythonNeverLeavesDangling(t *testing.T) {
+	m := newPinMachine(t)
+	if err := os.MkdirAll(filepath.Dir(m.hookPython()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.base, "deleted-python"), m.hookPython()); err != nil {
+		t.Fatal(err)
+	}
+	result := m.ok(m.install(pythonRun{withoutUV: true}))
+	m.warned(result, "missing uv with dangling HOOK_PYTHON")
+	if link := m.notDangling(""); !samefile(link, m.python) {
+		t.Errorf("fell back to %s", readlink(t, link))
+	}
+}
+
+func TestUvInstallFailureWarnsAndKeepsPreviousOrFallback(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: pre-seeded valid link is kept unchanged.
+	preseeded := m.preseeded("")
+	result := m.ok(m.install(pythonRun{uvInstallFail: true}))
+	m.warned(result, "uv install failure with pre-seeded HOOK_PYTHON")
+	link := m.notDangling("")
+	if len(m.uvCalls()) == 0 || readlink(t, link) != preseeded {
+		t.Error("a failed `uv python install` must preserve the pre-seeded HOOK_PYTHON")
+	}
+	// Case B: first install falls back to bootstrap's own interpreter.
+	os.Remove(link)
+	m.clearUVLog()
+	first := m.ok(m.install(pythonRun{uvInstallFail: true}))
+	m.warned(first, "uv install failure on first install")
+	if len(m.uvCalls()) == 0 || !samefile(m.notDangling(""), m.python) {
+		t.Error("a failed first install must fall back to the bootstrap Python")
+	}
+}
+
+func TestVerificationRejectsWrongMinorBelowMinAndBrokenInterpreter(t *testing.T) {
+	m := newPinMachine(t)
+	wrongMinor := "3.12"
+	if m.pin == "3.12" {
+		wrongMinor = "3.13"
+	}
+	// Case A: a wrong minor (>= MIN_PYTHON, != pin) -> rejected, pre-seeded kept.
+	preseeded := m.preseeded("")
+	result := m.ok(m.install(pythonRun{uvMode: "wrong-version", reportVersion: wrongMinor}))
+	m.warned(result, "wrong minor version")
+	link := m.notDangling("")
+	if len(m.uvCalls()) == 0 || readlink(t, link) != preseeded {
+		t.Error("a wrong-minor candidate replaced the pre-seeded HOOK_PYTHON")
+	}
+	// Case B: below MIN_PYTHON (3.9) on first install -> rejected, falls back to bootstrap.
+	os.Remove(link)
+	os.RemoveAll(m.loomaticPython)
+	m.clearUVLog()
+	old := m.ok(m.install(pythonRun{uvMode: "wrong-version", reportVersion: "3.9"}))
+	m.warned(old, "candidate below MIN_PYTHON (3.9)")
+	fallback := m.notDangling("")
+	if len(m.uvCalls()) == 0 || inside(readlink(t, fallback), m.loomaticPython) || !samefile(fallback, m.python) {
+		t.Errorf("-> %s", readlink(t, fallback))
+	}
+	// Case C: an interpreter that fails to run -> rejected, pre-seeded kept.
+	os.RemoveAll(m.loomaticPython)
+	preseeded = m.preseeded("preseeded-python-broken")
+	m.clearUVLog()
+	broken := m.ok(m.install(pythonRun{uvMode: "broken"}))
+	m.warned(broken, "broken candidate interpreter")
+	if len(m.uvCalls()) == 0 || readlink(t, m.notDangling("")) != preseeded {
+		t.Error("a broken candidate replaced the pre-seeded HOOK_PYTHON")
+	}
+}
