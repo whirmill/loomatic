@@ -12,11 +12,14 @@
 package py
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"math/big"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -533,4 +536,30 @@ func GetOr(value any, key string, fallback any) any {
 func Text(value any) string {
 	text, _ := value.(string)
 	return text
+}
+
+// OSErrorText is str() of the OSError Python would have raised for err: "[Errno N] <strerror>: '<path>'" for a path
+// error, else the error's text.
+func OSErrorText(err error) string {
+	var pathError *fs.PathError
+	if errors.As(err, &pathError) {
+		var errno syscall.Errno
+		if errors.As(pathError.Err, &errno) {
+			return fmt.Sprintf("[Errno %d] %s: %s", int(errno), Strerror(errno), ReprString(pathError.Path))
+		}
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Sprintf("[Errno %d] %s", int(errno), Strerror(errno))
+	}
+	return err.Error()
+}
+
+// Strerror is the C library's message of an errno (Go's, capitalized as the C library writes it).
+func Strerror(errno syscall.Errno) string {
+	text := errno.Error()
+	if text == "" {
+		return text
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
 }
