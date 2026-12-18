@@ -243,6 +243,13 @@ func joinSemicolon(parts []string) string {
 	return out
 }
 
+// rerouteClose and rerouteStart are the restart's close and start (seams: the Python test patches closing.close and
+// cli.start_main).
+var (
+	rerouteClose = Close
+	rerouteStart = func(p *parsed, args *StartArgs) (int, error) { return p.startMain(args) }
+)
+
 // restart closes the lane, starts it again on its new route and resends its brief.
 func (p *parsed) restart(name string, record, remote *pyjson.Object, args *StartArgs, argv []string,
 	why string) (int, error) {
@@ -266,7 +273,7 @@ func (p *parsed) restart(name string, record, remote *pyjson.Object, args *Start
 	backend := Backend
 	code, err := func() (int, error) {
 		defer func() { Backend = backend }()
-		return Close(CloseArgs{Names: []string{name}, TimeoutMin: CloseWaitMin})
+		return rerouteClose(CloseArgs{Names: []string{name}, TimeoutMin: CloseWaitMin})
 	}()
 	if err != nil {
 		return 0, err
@@ -274,7 +281,7 @@ func (p *parsed) restart(name string, record, remote *pyjson.Object, args *Start
 	if code != 0 {
 		return 0, Fail("%s was not closed (above): nothing was restarted", name)
 	}
-	started, err := p.startMain(args)
+	started, err := rerouteStart(p, args)
 	if err != nil {
 		failure := asLane(err)
 		if failure == nil {

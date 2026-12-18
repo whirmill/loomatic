@@ -1,0 +1,172 @@
+package lane
+
+// tools/mux/tests/lane/test_lane_reroute.py, part 2: the restart's backend, quota's help, and the start-time walk and
+// reroute on Rex.
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+// allowance is test_lane_fallback.py's ALLOWANCE: Google AI Ultra's monthly allowance with its reset time.
+const allowance = "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 5h 18m. " +
+	"Learn more: https://ai.dev/connect"
+
+// TestTheRestartRunsOnTheLaunchersBackendNeverTheClosedRecords: the restart (closing the lane, then starting it again)
+// starts on the launcher's backend, never the one the close's record set (the Python test drives reroute() with its
+// collaborators stubbed; here its restart, the step the property is about).
+func TestTheRestartRunsOnTheLaunchersBackendNeverTheClosedRecords(t *testing.T) {
+	stateDirFixture(t)
+	savedClose, savedStart := rerouteClose, rerouteStart
+	t.Cleanup(func() { rerouteClose, rerouteStart = savedClose, savedStart })
+	var seen []string
+	rerouteClose = func(CloseArgs) (int, error) { Backend = "rex"; return 0, nil } // what close leaves behind (a Rex record)
+	rerouteStart = func(*parsed, *StartArgs) (int, error) { seen = append(seen, Backend); return 5, nil }
+	Backend = ""
+	record := pyjsonObject(map[string]any{"pane_id": "w1:p2", "role": "review", "cwd": t.TempDir()})
+	code, err := buildParser().restart("rev-b", record, nil, &StartArgs{}, []string{"start", "rev-b"}, "limit")
+	if err != nil || code != 5 || len(seen) != 1 || seen[0] != "" {
+		t.Errorf("%d %v %q", code, err, seen)
+	}
+}
+
+func TestQuotaHelpNamesEveryMarkerSource(t *testing.T) {
+	tmp := t.TempDir()
+	bin := t.TempDir()
+	laneBin := installLane(t, bin)
+	shown := runProgram(t, laneBin, []string{"quota", "--help"}, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + tmp,
+		"XDG_STATE_HOME=" + tmp, "XDG_CONFIG_HOME=" + tmp, testChildEnv + "=1", backendEnv + "=", gokit.TestHome + "=" + os.Getenv(gokit.TestHome)})
+	flat := strings.Join(strings.Fields(shown.stdout), " ")
+	if shown.code != 0 || !strings.Contains(flat, "`quota` lists each marker's source (wait, watch, start or mark; structured or screen)") {
+		t.Error(shown)
+	}
+}
+
+type startupQuotaRex struct{ *rexFixture }
+
+func newStartupQuotaRex(t *testing.T) *startupQuotaRex {
+	f := newRexFixture(t)
+	os.MkdirAll(f.home+"/.config/mux", 0o755)
+	os.WriteFile(f.home+"/.config/mux/routing.toml", []byte(reviewChain2), 0o644)
+	return &startupQuotaRex{f}
+}
+
+func (s *startupQuotaRex) markers() []map[string]any {
+	found, _ := filepath.Glob(s.lanes + "/.quota/*.json")
+	var rows []map[string]any
+	for _, path := range found {
+		row := map[string]any{}
+		json.Unmarshal([]byte(fileText(path)), &row)
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (s *startupQuotaRex) laneBlocks() []string {
+	var blocks []string
+	for block, data := range s.rexState()["blocks"].(map[string]any) {
+		if data.(map[string]any)["label"] != "coordinator" {
+			blocks = append(blocks, block)
+		}
+	}
+	return blocks
+}
+
+func TestAStructuredQuotaErrorAtStartupRollsBackKeepsTheWorktreeAndWalksOn(t *testing.T) {
+	s := newStartupQuotaRex(t)
+	writeScript(t, s.bin+"/wt", fakeWT)
+	repo := s.tmp + "/repo"
+	gitIn(t, "init", "-q", repo)
+	tree := s.tmp + "/wt-feat-x"
+	done := s.lane([]string{"start", "rev-x", "--role", "review", "--cwd", repo, "--wt-branch", "feat/x"}, "FAKE_AGENT_MODE=idle",
+		"FAKE_AGENT_MODE_PI=start-error", "FAKE_START_TEXT="+allowance, "FAKE_WT_DIR="+s.tmp, "FAKE_LOG="+s.tmp+"/wt.log")
+	if done.code != 0 || !strings.Contains(done.stdout, "rev-x: pi/google-ai-ultra/gemini-4-neon came up on a quota or credit error before any "+
+		"prompt: rolled back (no pane, no record; its worktree "+tree+" is kept)") || !strings.Contains(done.stdout, "FALLBACK: role review: pi / "+
+		"google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / gemini-4-neon-high: skipped pi / google-ai-ultra/gemini-4-neon / high (startup "+
+		"quota error: pi/google-ai-ultra/gemini-4-neon reports Google AI Ultra allowance") {
+		t.Fatal(done, s.startEvidence("rev-x"))
+	}
+	record := s.record("rev-x")
+	markers := s.markers()
+	if record["kind"] != "agy" || record["cwd"] != tree || record["branch"] != "feat/x" || record["route"].(map[string]any)["index"] != 2.0 ||
+		!isDir(tree) || strings.Join(s.laneBlocks(), ",") != record["pane_id"] || len(markers) != 1 ||
+		markers[0]["key"] != "pi/google-ai-ultra/gemini-4-neon" || markers[0]["source"] != "start" || markers[0]["origin"] != "structured" ||
+		math.Abs(markers[0]["until"].(float64)-(float64(time.Now().Unix())+5*3600+18*60)) > 120 {
+		t.Errorf("%v %v", record, markers)
+	}
+}
+
+func TestASilentHarnessOnItsQuotaBannerPinnedStopsRolledBack(t *testing.T) {
+	s := newStartupQuotaRex(t)
+	done := s.lane([]string{"start", "rev-y", "--role", "review", "--route", "2", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle",
+		"FAKE_AGENT_MODE_AGY=start-banner", "FAKE_START_TEXT="+agyBanner)
+	markers := s.markers()
+	if done.code != 1 || !strings.Contains(done.stderr, "rev-y: "+agyKey+" came up on a quota or credit error before any prompt: rolled back "+
+		"(no pane, no record)") || exists(s.lanes+"/rev-y/.meta/lane.json") || strings.Contains(done.stdout, "FALLBACK") ||
+		len(s.laneBlocks()) != 0 || len(markers) != 1 || markers[0]["key"] != agyKey || markers[0]["source"] != "start" ||
+		markers[0]["origin"] != "screen" || math.Abs(markers[0]["until"].(float64)-(float64(time.Now().Unix())+34*3600+46*60+5)) > 120 {
+		t.Error(done, markers)
+	}
+}
+
+func TestAMeteredEntryRolledBackAtStartupPrintsNoBillingLine(t *testing.T) {
+	s := newStartupQuotaRex(t)
+	os.WriteFile(s.home+"/.config/mux/routing.toml", []byte("[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\n"+
+		"provider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n"+
+		"\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"), 0o644)
+	done := s.lane([]string{"start", "rev-m", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle", "FAKE_AGENT_MODE_PI=start-error",
+		"FAKE_START_TEXT="+allowance)
+	line := fallbackLine(done.stdout)
+	if done.code != 0 || !strings.Contains(done.stdout, "rev-m: pi/openrouter-alt/vendor/model-a came up on a quota or credit error before any "+
+		"prompt: rolled back") || strings.Contains(done.stdout, "billing:") || !strings.Contains(line, "-> route 2/2 agy / gemini-4-neon-high: "+
+		"skipped pi / openrouter-alt/vendor/model-a (startup quota error: ") || s.record("rev-m")["kind"] != "agy" {
+		t.Error(done, s.startEvidence("rev-m"))
+	}
+}
+
+func TestRerouteOnRexRestartsAFailedLaneOnItsNextRouteWithItsBrief(t *testing.T) {
+	s := newStartupQuotaRex(t)
+	if started := s.lane([]string{"start", "rev-p", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
+		t.Fatal(started, s.startEvidence("rev-p"))
+	}
+	old := s.record("rev-p")
+	task := s.tmp + "/task.md"
+	os.WriteFile(task, []byte(rerouteTask), 0o644)
+	if brief := s.lane([]string{"brief", "rev-p", "--task", task, "--read-only"}); brief.code != 0 {
+		t.Fatal(brief)
+	}
+	s.nameResult("rev-p", s.record("rev-p")["brief_result"].(string))
+	if failed := s.lane([]string{"send", "rev-p", "error:" + allowance, "--timeout-min", "1"}); !strings.Contains(failed.stdout,
+		"Recovery, never automatic: lane reroute rev-p (") {
+		t.Fatal(failed)
+	}
+	done := s.lane([]string{"reroute", "rev-p"}, "FAKE_AGENT_MODE=idle")
+	if done.code != 0 {
+		t.Fatal(done, s.startEvidence("rev-p"))
+	}
+	record := s.record("rev-p")
+	block := record["pane_id"].(string)
+	if _, still := s.rexState()["blocks"].(map[string]any)[old["pane_id"].(string)]; record["kind"] != "agy" ||
+		record["route"].(map[string]any)["index"] != 2.0 || still {
+		t.Fatal(record)
+	}
+	if !waitUntil(15*time.Second, func() bool {
+		return strings.Contains(s.screen(block), "The previous lane rev-p stopped on its route's quota")
+	}) ||
+		!strings.Contains(s.screen(block), "> You are a delegated root") || strings.Contains(s.screen(block), "git status") {
+		t.Error(s.screen(block))
+	}
+}
+
+// pyjsonObject is a JSON object of fields (its keys sorted).
+func pyjsonObject(fields map[string]any) *pyjson.Object {
+	return pyjson.LoadsObject(pyjson.Dump(fields))
+}
