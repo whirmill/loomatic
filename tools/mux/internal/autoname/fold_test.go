@@ -1,6 +1,8 @@
 package autoname
 
 import (
+	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -40,6 +42,9 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// updateFold rewrites fold_table.go from the running Python's unicodedata (go test -run Fold -update-fold).
+var updateFold = flag.Bool("update-fold", false, "rewrite fold_table.go from python3's unicodedata")
+
 // The fold table against Python's unicodedata for every code point, where a Python of the table's Unicode version
 // runs (another version's NFKD differs by its new characters only: skipped, not failed).
 func TestTheFoldTableIsUnicodedatasNFKD(t *testing.T) {
@@ -52,6 +57,18 @@ func TestTheFoldTableIsUnicodedatasNFKD(t *testing.T) {
 		t.Skipf("python3 cannot run the driver: %v", err)
 	}
 	version, table, _ := strings.Cut(strings.TrimRight(string(out), "\n"), "\n")
+	if *updateFold {
+		header := "// Code generated from Python's unicodedata " + version + "; DO NOT EDIT. The differential test (fold_test.go) checks it.\n\n" +
+			"package autoname\n\n// foldVersion is the Unicode version of the table (Python's unicodedata.unidata_version).\n" +
+			fmt.Sprintf("const foldVersion = %q\n\n", version)
+		body := strings.SplitN(string(mustRead(t, "fold_table.go")), "// foldTable is", 2)[1]
+		comment, _, _ := strings.Cut(body, "const foldTable")
+		text := header + "// foldTable is" + comment + "const foldTable = `" + table + "`\n"
+		if err := os.WriteFile("fold_table.go", []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if version != foldVersion {
 		t.Skipf("Python's Unicode is %s, the table's %s: no differential check", version, foldVersion)
 	}
@@ -64,4 +81,12 @@ func TestTheFoldTableIsUnicodedatasNFKD(t *testing.T) {
 			t.Errorf("fold(%q) = %q, want %q", text, got, want)
 		}
 	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
