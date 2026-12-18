@@ -806,3 +806,108 @@ func TestSymlinkedInstallDirOrAncestorSkipsUvWarnsAndFallsBack(t *testing.T) {
 		t.Error("no bootstrap Python fallback")
 	}
 }
+
+func TestCandidateSymlinkEscapeRejectedWhileInternalUvLinkAllowed(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: a candidate entry symlinking outside install_dir is never executed nor recorded.
+	outside := filepath.Join(m.base, "outside-candidate")
+	marker := filepath.Join(m.base, "escape-executed.marker")
+	m.fakePython(filepath.Join(outside, "bin/python"+m.pin), "", "    open("+py.ReprString(marker)+", 'w', encoding='utf-8').write('executed')\n")
+	linkAt(t, outside, filepath.Join(m.loomaticPython, "cpython-"+m.pin+"-escape"))
+	result := m.ok(m.install(pythonRun{withoutUV: true}))
+	if lexists(marker) {
+		t.Error("a candidate link resolving outside install_dir was executed")
+	}
+	m.warned(result, "escaping candidate symlink with no other candidate")
+	fallback := m.notDangling("")
+	if inside(readlink(t, fallback), m.loomaticPython) || !samefile(fallback, m.python) {
+		t.Errorf("the escaping candidate was recorded: %s", readlink(t, fallback))
+	}
+	// Case B: uv's own internal `cpython-<pin>-<plat> -> cpython-<pin>.<patch>-<plat>` link is allowed.
+	home := m.newHome("home-internal-uv-link")
+	pyDir := filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")))
+	patch := filepath.Join(pyDir, "cpython-"+m.pin+".9-test")
+	m.fakePython(filepath.Join(patch, "bin/python"+m.pin), "", "")
+	minor := filepath.Join(pyDir, "cpython-"+m.pin+"-test")
+	linkAt(t, filepath.Base(patch), minor)
+	m.clearUVLog()
+	result = m.ok(m.install(pythonRun{home: home, uvInstallFail: true}))
+	if len(m.uvCalls()) != 0 || warningWord.MatchString(result.output) {
+		t.Errorf("the valid internal uv link was not reused quietly: %v %s", m.uvCalls(), tail(result.output))
+	}
+	if got := readlink(t, m.notDangling(home)); got != filepath.Join(minor, "bin/python"+m.pin) {
+		t.Errorf("HOOK_PYTHON -> %s", got)
+	}
+}
+
+func TestUvZeroExitUnverifiedCandidateRemovesCreatedDir(t *testing.T) {
+	m := newPinMachine(t)
+	result := m.ok(m.install(pythonRun{uvMode: "broken"}))
+	if len(m.uvCalls()) == 0 {
+		t.Error("uv did not run on a fresh home")
+	}
+	m.warned(result, "uv exit 0 with unverified interpreter")
+	if lexists(m.loomaticPython) || lexists(filepath.Join(m.home, ".local/share/loomatic")) {
+		t.Error("the directories this run created were not removed after the verification failure")
+	}
+	if !samefile(m.notDangling(""), m.python) {
+		t.Error("no bootstrap Python fallback")
+	}
+}
+
+func TestPostInstallSelectsWorkingCandidateWhenBrokenSortsFirst(t *testing.T) {
+	m := newPinMachine(t)
+	result := m.ok(m.install(pythonRun{uvMode: "broken-and-good"}))
+	expected := filepath.Join(m.loomaticPython, "cpython-"+m.pin+".9-good/bin/python"+m.pin)
+	if len(m.pythonInstalls()) == 0 || readlink(t, m.notDangling("")) != expected || warningWord.MatchString(result.output) {
+		t.Errorf("HOOK_PYTHON -> %s, want %s: %s", readlink(t, m.hookPython()), expected, tail(result.output))
+	}
+}
+
+func TestUnreadableInstallDirWarnsAndFallsBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses 0o000 directory permissions")
+	}
+	m := newPinMachine(t)
+	if err := os.MkdirAll(m.loomaticPython, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(m.loomaticPython, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(m.loomaticPython, 0o700) })
+	result := m.ok(m.install(pythonRun{}))
+	m.warned(result, "unreadable install dir")
+	if !samefile(m.notDangling(""), m.python) {
+		t.Error("no bootstrap Python fallback")
+	}
+}
+
+func firstLine(t *testing.T, path string) string {
+	t.Helper()
+	line, _, _ := strings.Cut(readText(t, path), "\n")
+	return line
+}
+
+func TestRelativeHomeAndControlWhitespaceInHomeShebangs(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: `--home <relative path>` never writes a relative shebang.
+	relative := m.newHome("relhome")
+	t.Chdir(m.base)
+	m.ok(m.install(pythonRun{home: relative, homeArg: "relhome", extra: []string{"UV_PYTHON_DOWNLOADS=never"}}))
+	if line := firstLine(t, filepath.Join(relative, ".local/bin", m.pythonLauncher())); line != "#!/usr/bin/env python3" &&
+		line != "#!"+filepath.Join(relative, hconfig.HookPython) {
+		t.Errorf("a relative shebang: %q", line)
+	}
+	// Case B: a home path with a vertical tab or form feed keeps `#!/usr/bin/env python3`.
+	for label, char := range map[string]string{"vertical-tab": "\x0b", "form-feed": "\x0c"} {
+		home := m.newHome("h" + char + "d")
+		if length := len("#!" + filepath.Join(home, hconfig.HookPython)); length > 127 {
+			t.Fatalf("test path too long (%d > 127) to isolate the %s check", length, label)
+		}
+		m.ok(m.install(pythonRun{home: home, extra: []string{"UV_PYTHON_DOWNLOADS=never"}}))
+		if line := firstLine(t, filepath.Join(home, ".local/bin", m.pythonLauncher())); line != "#!/usr/bin/env python3" {
+			t.Errorf("%s: %q", label, line)
+		}
+	}
+}
