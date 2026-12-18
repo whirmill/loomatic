@@ -598,13 +598,19 @@ func lockFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 }
 
+// flock is syscall.Flock (a variable for the test of an interrupted call).
+var flock = syscall.Flock
+
 // tryLock waits up to wait for an exclusive flock on file, polling every step; false when it is still held.
 func tryLock(file *os.File, wait, step time.Duration) (bool, error) {
 	deadline := time.Now().Add(wait)
 	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return true, nil
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue // a signal interrupted the call: retried, as Python's fcntl.flock does (PEP 475)
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			return false, os.NewSyscallError("flock", err)

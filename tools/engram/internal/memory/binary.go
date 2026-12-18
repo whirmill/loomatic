@@ -170,6 +170,7 @@ func extractEngram(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, pyError("ReadError", err)
 	}
+	defer stream.Close()
 	reader := tar.NewReader(stream)
 	var matches []*tar.Header
 	var body []byte

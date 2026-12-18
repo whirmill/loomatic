@@ -498,6 +498,7 @@ func readChunk(path string) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer stream.Close()
 	data, err := io.ReadAll(io.LimitReader(stream, ChunkLimit+1))
 	if err != nil {
 		return nil, err

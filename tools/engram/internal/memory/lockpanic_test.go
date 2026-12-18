@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -96,5 +97,27 @@ func TestARekeyExceptionIsWrappedAndReleasesTheLock(t *testing.T) {
 	}
 	if exists(originStore(root, "github.com/acme/renamed").Dir) {
 		t.Fatal("a store was promoted")
+	}
+}
+
+// PR #317 review, finding 5: a flock interrupted by a signal is retried (Python's fcntl.flock retries EINTR, PEP 475),
+// not reported as a failure to lock.
+func TestAnInterruptedFlockIsRetried(t *testing.T) {
+	file, err := lockFile(filepath.Join(newKit(t).base, "operation.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	calls := 0
+	t.Cleanup(func() { flock = syscall.Flock })
+	flock = func(fd, how int) error {
+		calls++
+		if calls == 1 {
+			return syscall.EINTR
+		}
+		return syscall.Flock(fd, how)
+	}
+	if ok, err := tryLock(file, 0, 0); !ok || err != nil || calls != 2 {
+		t.Fatalf("tryLock after EINTR: %v %v (%d calls)", ok, err, calls)
 	}
 }
