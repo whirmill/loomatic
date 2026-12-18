@@ -162,6 +162,9 @@ func PiModels(repoDir, home, port string) py.Object {
 	return Provider(LoadProfiles(source, filepath.Join(repoDir, "tools/gpu/catalog/catalog.json")), port)
 }
 
+// cancelTimeout bounds mux-job stop (the Python's timeout=60; a variable for tests).
+var cancelTimeout = 60 * time.Second
+
 // CancelJob is the shared shutdown path of the terminal and Pi: it marks the recorded job cancelled, removes its
 // environment snapshot and stops its mux-job on the backend it started on; it never blocks the remote stop.
 func CancelJob(deps kit.Deps, home, session string) {
@@ -196,7 +199,7 @@ func CancelJob(deps kit.Deps, home, session string) {
 	if !common.Exists(tool) {
 		tool = "mux-job"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
 	defer cancel()
 	cancelled := false
 	path := tool
@@ -206,6 +209,7 @@ func CancelJob(deps kit.Deps, home, session string) {
 	if path != "" {
 		command := exec.CommandContext(ctx, path, "stop", jobText)
 		command.Env = append(append([]string{}, deps.Environ...), "MUX_BACKEND="+py.Str(backend))
+		command.WaitDelay = time.Second // a timed-out stop is over even if a descendant holds its output open
 		output, err := command.Output()
 		var exitError *exec.ExitError
 		switch {
