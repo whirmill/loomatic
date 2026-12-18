@@ -16,15 +16,42 @@ dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const installed=path.join(os.homedir(),'.local/share/pi-engram-memory/runtime');
 assert(fs.existsSync(installed),'Install the pinned core once with `agent-memory install`');
-// The installed memory CLI (the engram-memory component's Go command), copied into each disposable HOME: run there,
-// never in the real home.
-const binary=path.join(os.homedir(),'.local/bin/agent-memory');
-const usable=file=>{try{fs.accessSync(file,fs.constants.X_OK);return fs.statSync(file).isFile();}catch{return false;}};
-assert(usable(binary),'Install agent-memory with `python3 installer/sync.py install --yes --components engram-memory`');
+// The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
+// else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
+// GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
+// own. Without them, an error naming the explicit install that puts them there.
+const EXPLICIT_INSTALL='python3 installer/sync.py install --yes --components engram-memory';
+const userGo=repo=>{
+ const home=os.homedir();
+ const version=/^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo,'installer/mise.toml'),'utf8'))?.[1];
+ assert(version,'installer/mise.toml pins no go');
+ const miseData=process.env.MISE_DATA_DIR||path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'mise');
+ const go=path.join(miseData,'installs/go',version,'bin/go');
+ const gopath=(process.env.GOPATH??'').split(path.delimiter)[0];
+ const modCache=process.env.GOMODCACHE||(gopath?path.join(gopath,'pkg/mod'):path.join(home,'go/pkg/mod'));
+ const usableGo=(()=>{try{fs.accessSync(go,fs.constants.X_OK);return fs.statSync(go).isFile();}catch{return false;}})();
+ if(!usableGo)throw new Error(`The pinned Go ${version} is not at ${go}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ if(!path.isAbsolute(modCache)||!fs.statSync(modCache,{throwIfNoEntry:false})?.isDirectory())
+  throw new Error(`No Go module cache at ${modCache}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ return {miseData,go,modCache};
+};
+const user=userGo(repo);
 const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
+// The memory CLI of this checkout (the engram-memory component's Go command), built here and copied into each
+// disposable HOME: run there, never in the real home, and never the real home's installed one.
+const binary=path.join(base,'agent-memory');
+const buildCli=()=>{
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GO')&&!key.startsWith('CGO_')));
+ Object.assign(env,{GOTOOLCHAIN:'local',GOFLAGS:'-mod=readonly',GOWORK:'off',CGO_ENABLED:'0',GOENV:'off',GOPROXY:'off',
+  GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')});
+ try{execFileSync(user.go,['build','-trimpath','-buildvcs=false','-o',binary,'./tools/engram/cmd/agent-memory'],
+  {cwd:repo,env,stdio:['ignore','pipe','pipe']});}
+ catch(error){throw new Error(`agent-memory did not build from the checkout offline (a module go.sum pins missing from `+
+  `${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once\n${error.stderr??error.message}`);}
+};
 // The thin package as committed: the extension runs the CLI the engram-memory component installs at
-// ~/.local/bin/agent-memory, here a disposable HOME's copy of the installed one.
+// ~/.local/bin/agent-memory, here a disposable HOME's copy of the checkout's.
 const pkg=path.join(base,'package');
 fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true,filter:s=>!s.includes('node_modules')});
 const installCli=home=>{const target=path.join(home,'.local/bin/agent-memory');
@@ -43,9 +70,11 @@ const link=(home,rel,target)=>{fs.mkdirSync(path.dirname(path.join(home,rel)),{r
  fs.symlinkSync(target,path.join(home,rel));};
 link(linkHome,'.local/lib/loomatic/python3',failing);
 link(linkHome,'.local/share/agent-memory/engram_memory.py',failing);
-const cli=installCli(linkHome);
-process.env.HOME=linkHome;
+let cli;
 try {
+ buildCli();
+ cli=installCli(linkHome);
+ process.env.HOME=linkHome;
  // Reuse the verified pinned binary; the receipt check still applies.
  fs.mkdirSync(path.join(home,'runtime'),{recursive:true,mode:0o700});
  fs.writeFileSync(path.join(home,'memory.json'),JSON.stringify({format:1,application:'pi-engram-memory'}));

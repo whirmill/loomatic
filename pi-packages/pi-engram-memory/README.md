@@ -244,6 +244,8 @@ agent-memory export-obsidian [--scope personal] # one-way mirror under private s
 `go test ./tools/engram/...` (fake core, disposable repos),
 `node --test pi-packages/pi-engram-memory/test/test_*.mjs` (the extension's wiring, fake CLI),
 `node installer/checks/check_pi_engram_extension.mjs` (real Pi loader and pinned core,
-disposable home) and `node installer/checks/check_pi_packages.mjs` run offline. They verify
+disposable home) and `node installer/checks/check_pi_packages.mjs` run offline. Both build
+the checkout's Go commands with the pinned Go and module cache an explicit install of
+engram-memory put in place, reading them only. They verify
 wiring, not recall quality or model behavior. Uninstalling the package removes the
 capability, not the memories; back up before any separately requested deletion.
