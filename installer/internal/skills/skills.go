@@ -89,8 +89,14 @@ func (s *Selection) Every() []string {
 	return names
 }
 
-// Resolve is Path.resolve() (strict=False): the real path of the longest existing prefix, the rest appended.
-func Resolve(path string) string {
+// Resolve is Path.resolve() (strict=False, os.path.realpath): every link followed, a dangling one too (to its
+// target, whatever exists of it resolved), the missing rest appended; a link loop is left as it is.
+func Resolve(path string) string { return resolve(path, 0) }
+
+// maxLinks bounds the links resolve follows (a loop).
+const maxLinks = 40
+
+func resolve(path string, links int) string {
 	path, _ = filepath.Abs(path)
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
@@ -99,7 +105,15 @@ func Resolve(path string) string {
 	if parent == path {
 		return path
 	}
-	return filepath.Join(Resolve(parent), base)
+	directory := resolve(parent, links)
+	joined := filepath.Join(directory, base)
+	if target, err := os.Readlink(joined); err == nil && links < maxLinks {
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(directory, target)
+		}
+		return resolve(target, links+1)
+	}
+	return joined
 }
 
 // IsRelativeTo is PurePath.is_relative_to.
