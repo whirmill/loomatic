@@ -221,8 +221,18 @@ func (r *runner) which(name string) string {
 	return hconfig.LookPath(name, value)
 }
 
+// changedPaths is ChangedPaths and runProbe, when set, replaces run whole (variables: the suites' stand-ins for
+// the Python's patches of changed_paths and run).
+var (
+	changedPaths = ChangedPaths
+	runProbe     func(r *runner, command []string, quiet bool) error
+)
+
 // run is a probe; with enabled retries a failure is retried once at once.
 func (r *runner) run(command []string, quiet bool) error {
+	if runProbe != nil {
+		return runProbe(r, command, quiet)
+	}
 	attempt := func() int {
 		process := exec.Command(command[0], command[1:]...)
 		process.Dir, process.Env = r.deps.Root, r.env
@@ -509,7 +519,7 @@ func (r *runner) RuntimeChecks(ref string, live bool) ([]string, []string, error
 	var changes *Changes
 	if ref != "" {
 		var err error
-		if changes, err = ChangedPaths(r.deps.Root, ref); err != nil {
+		if changes, err = changedPaths(r.deps.Root, ref); err != nil {
 			return nil, nil, err
 		}
 	}
