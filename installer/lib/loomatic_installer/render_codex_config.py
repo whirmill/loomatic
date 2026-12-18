@@ -10,6 +10,8 @@ from pathlib import Path
 import tomllib
 
 import billing_config
+from harness.merge import merged as merge
+from harness.registry import CODEX
 from bootstrap_sync import atomic_write_bytes
 
 MANAGED_MARKER = "# Managed by loomatic bootstrap. Edit ~/.codex/config.local.toml for local overrides."
@@ -51,17 +53,6 @@ def parse_args() -> argparse.Namespace:
 def load_toml(path: Path) -> dict:
     with path.open("rb") as handle:
         return tomllib.load(handle)
-
-
-def merge(base: dict, overlay: dict) -> dict:
-    merged = dict(base)
-    for key, value in overlay.items():
-        current = merged.get(key)
-        if isinstance(current, dict) and isinstance(value, dict):
-            merged[key] = merge(current, value)
-        else:
-            merged[key] = value
-    return merged
 
 
 def quote_key(key: str) -> str:
@@ -278,9 +269,9 @@ def render_codex_config(
     repo_root = repo_root.resolve()
     home = home.resolve()
 
-    baseline_path = repo_root / "dotfiles/codex/.codex/config.toml"
+    baseline_path = repo_root / CODEX.settings_source
     overlay_path = home / ".codex/config.local.toml"
-    output_path = home / ".codex/config.toml"
+    output_path = home / CODEX.settings
 
     # Snapshot current app state before sanitizing the overlay. Do not recover
     # an absent bridge from the overlay: absence can be an intentional removal.
@@ -336,15 +327,14 @@ def render_codex_config(
 
     preserve_runtime_state(rendered, existing)
 
-    # Root-only orchestration is managed policy, not a stale overlay preference.
-    # Keep local overlay bytes/other keys, but do not reactivate native children.
-    for feature in ("multi_agent", "multi_agent_v2"):
-        rendered.setdefault("features", {})[feature] = False
-    # Engram is the shared memory: a stale overlay cannot re-enable native memories.
-    rendered["features"]["memories"] = False
-    memories = rendered.setdefault("memories", {})
-    memories["generate_memories"] = False
-    memories["use_memories"] = False
+    # Root-only orchestration is managed policy, not a stale overlay preference: keep local overlay bytes and other
+    # keys, but no overlay reactivates native children, nor native memories (Engram is the shared memory). The one
+    # table of these values is billing_config.CODEX_ROOT_ONLY, which the install log's notes read too.
+    for path, value in billing_config.CODEX_ROOT_ONLY:
+        table = rendered
+        for part in path[:-1]:
+            table = table.setdefault(part, {})
+        table[path[-1]] = value
 
     # User-approved persistent policy wins over stale local plugin overrides.
     for plugin_id in ("template-creator@openai-primary-runtime",):
@@ -363,7 +353,7 @@ def billing_notes(repo_root: Path, home: Path) -> list[str]:
     (billing_config.codex_notes): the install log and doctor report them."""
     overlay_path = home / ".codex/config.local.toml"
     overlay = load_toml(overlay_path) if overlay_path.exists() else None
-    return billing_config.codex_notes(load_toml(repo_root / "dotfiles/codex/.codex/config.toml"), overlay)
+    return billing_config.codex_notes(load_toml(repo_root / CODEX.settings_source), overlay)
 
 
 def main() -> int:

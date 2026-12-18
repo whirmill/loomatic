@@ -67,7 +67,7 @@ def execute(args: argparse.Namespace, cwd: Path) -> Any:
         initialize(root)
         return sync_setup(root, args.setup, args.confirm)
     if not root.exists() or not runtime_dir(root).exists():
-        raise ValueError("Engram core not installed; run `pi-memory install` once")
+        raise ValueError("Engram core not installed; run `agent-memory install` once")
     if args.command == "rekey":
         return rekey_command(args, root, repo)
     assert repo is not None
@@ -133,7 +133,7 @@ def locked_command(args: argparse.Namespace, root: Path, repo: dict[str, Any], c
         if args.command in ("enable", "disable"):
             return toggle(root, repo, args.command == "enable")
         if not enabled(root, repo):
-            raise ValueError("Memory is disabled for this repository (`pi-memory enable --confirm` re-enables it)")
+            raise ValueError("Memory is disabled for this repository (`agent-memory enable --confirm` re-enables it)")
         if args.command == "migrate":
             return migrate(root, repo, lock_fd, args.confirm)
         scope = getattr(args, "scope", "project")

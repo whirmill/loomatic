@@ -129,6 +129,7 @@ def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
     # check its former directory did.
     for path, check in (("tools/helpers/bin/rex", "rex"), ("tools/helpers/bin/rex-app-settings", "rex"),
                         ("tools/helpers/bin/wt-hydrate", "worktrunk"), ("tools/helpers/bin/safe-run", "pi"),
+                        ("tools/helpers/bin/via-egress", "herdr"),
                         ("tools/helpers/bin/via-mac-egress", "herdr")):
         assert verify.selected({path}, "") == [check], path
     assert verify.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
@@ -237,6 +238,12 @@ def test_selected_includes_harness_config_runtime_checks() -> None:
     # carbon-b F12: harness_config.py is imported by harness installers and must trigger runtime checks.
     selected = set(verify.selected({"installer/lib/loomatic_installer/harness_config.py"}, ""))
     assert {"claude", "antigravity", "worktrunk"} <= selected, selected
+
+
+def test_selected_includes_harness_registry_runtime_checks() -> None:
+    # The harness package (the registry, #239) is imported by every harness installer, as harness_config.py is.
+    selected = set(verify.selected({"installer/lib/loomatic_installer/harness/registry.py"}, ""))
+    assert {"pi", "claude", "worktrunk", "herdr", "antigravity", "rex"} <= selected, selected
 
 
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
