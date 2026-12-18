@@ -2,7 +2,7 @@ package discordbot
 
 import "regexp"
 
-// Constants of the Python CLI's config module (tools/discord/lib/discord_cli/config.py).
+// Constants of the Python CLI's config module (discord_cli/config.py, removed by #305).
 const (
 	Version   = "1.4.0"
 	API       = "https://discord.com/api/v10"

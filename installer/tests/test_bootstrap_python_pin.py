@@ -48,6 +48,7 @@ import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[2]
@@ -844,7 +845,9 @@ class BootstrapPinBase(unittest.TestCase):
         env = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith(("XDG_", "LOOMATIC_", "UV_", "GIT_CONFIG_", "HERDR_", "REX_"))
+            # MISE_*: an inherited MISE_DATA_DIR would point the test home's installer at the caller's mise installs,
+            # not the pinned Go the launcher test links into the home (#304 N2).
+            if not key.startswith(("XDG_", "LOOMATIC_", "UV_", "GIT_CONFIG_", "HERDR_", "REX_", "MISE_"))
             and key not in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
                             "MUX_BACKEND", "CI", "GITHUB_ACTIONS")
         }
@@ -930,6 +933,24 @@ class BootstrapPinBase(unittest.TestCase):
         self.assertTrue(link.is_file() and os.access(link, os.X_OK),
                         f"HOOK_PYTHON at {link} (-> {os.readlink(link)}) is dangling or not executable")
         return link
+
+
+class InstallEnvTests(BootstrapPinBase):
+    def test_an_inherited_mise_data_dir_does_not_move_the_test_homes_pinned_go(self) -> None:
+        # The environment the installs run in (HOME is the test home): the installer resolves the pinned Go under the
+        # test home's mise data, where the launcher test (tests/repo) links it, not under a caller's MISE_DATA_DIR.
+        inherited = self.base / "inherited-mise"
+        with mock.patch.dict(os.environ, {"MISE_DATA_DIR": str(inherited), "MISE_CACHE_DIR": str(inherited)}):
+            env = self.install_env()
+        with mock.patch.dict(os.environ, env, clear=True):
+            # Imported here: tests/repo loads this module by its file, without installer/tests on sys.path.
+            from fixture_tree import fixture_repo
+
+            repo = fixture_repo()  # its installer/mise.toml pins the go (this suite's own fixture has no mise.toml)
+            app = BootstrapApp(repo_root=repo, home=self.home,
+                               manifest=bootstrap.load_manifest(repo / skill_selection.MANIFEST), dry_run=True)
+            go = app.mise_go()
+        self.assertTrue(go.is_relative_to(self.home / ".local/share/mise/installs/go"), go)
 
 
 class SuccessfulPinTests(BootstrapPinBase):

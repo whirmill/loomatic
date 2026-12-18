@@ -23,15 +23,15 @@ required_checks = ["pr-gate"]
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-discord.yml"
-jobs = ["discord / pytest"]
+jobs = ["discord / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
     ".github/workflows/unit-discord.yml",
-    ".python-version",
-    "pyproject.toml",
-    "tests/testkit/**",
+    "go.mod",
+    "go.sum",
+    "internal/**",
+    "tests/gokit/**",
     "tools/discord/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]

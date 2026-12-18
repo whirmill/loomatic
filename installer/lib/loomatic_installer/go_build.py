@@ -12,6 +12,8 @@ name, never compiled into each harness's skill tree.
 """
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import subprocess
 from collections.abc import Callable, Mapping
@@ -54,14 +56,51 @@ def download_go_modules(go: Path, repo_root: Path, environ: Mapping[str, str], *
     run([str(go), "mod", "download"], cwd=repo_root, env=go_environment(environ, offline=False))
 
 
+def module_cache(environ: Mapping[str, str]) -> Path | None:
+    """The module cache Go uses in environ (GOENV=off: no go env file): GOMODCACHE, else pkg/mod under GOPATH's first
+    entry, else under ~/go (HOME); None when none is an absolute path."""
+    gopath = environ.get("GOPATH", "").split(os.pathsep)[0]
+    home = environ.get("HOME", "")
+    for candidate in (environ.get("GOMODCACHE", ""), gopath and f"{gopath}/pkg/mod", home and f"{home}/go/pkg/mod"):
+        if candidate:
+            return Path(candidate) if Path(candidate).is_absolute() else None
+    return None
+
+
+def remove_created_directories(path: Path, existing: Path) -> None:
+    """Remove path and its parents up to existing (excluded), each only while it is an empty directory: what a run
+    created that held nothing (an empty tree under it goes first, bottom up). Never a file or a non-empty directory."""
+    if not path.is_dir() or path.is_symlink():
+        return
+    for directory, _, _ in sorted(os.walk(path), key=lambda entry: entry[0].count(os.sep), reverse=True):
+        with contextlib.suppress(OSError):
+            os.rmdir(directory)
+    while path != existing and path.is_relative_to(existing):
+        if path.exists():
+            try:
+                path.rmdir()
+            except OSError:
+                return
+        path = path.parent
+
+
 def go_modules_cached(go: Path, repo_root: Path, environ: Mapping[str, str]) -> bool:
     """Whether every module go.mod requires is in the module cache, matching go.sum: `go mod download` with
-    GOPROXY=off, which fetches nothing."""
+    GOPROXY=off, which fetches nothing. A module cache that was not there before it (go creates it before finding a
+    module missing) is removed again while it holds nothing, with the parents it created: the check leaves no empty
+    ~/go/pkg/mod behind."""
+    cache = module_cache(environ)
+    existing = None
+    if cache is not None and not cache.exists():
+        existing = next((parent for parent in cache.parents if parent.exists()), None)
     try:
         result = subprocess.run([str(go), "mod", "download"], cwd=repo_root, env=go_environment(environ),
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=300, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
+    finally:
+        if cache is not None and existing is not None:
+            remove_created_directories(cache, existing)
     return result.returncode == 0
 
 

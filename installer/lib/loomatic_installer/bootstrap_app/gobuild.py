@@ -12,7 +12,7 @@ key downloads the modules go.sum pins into the user's module cache in its packag
 written (go mod download, online: a failure stops the run there, prefetch_go_modules). On the configuration-only sync
 a missing Go, or a module missing from the cache, stops that component with one line naming the explicit install, as
 the other skipped package steps do (the run goes on and exits 0); a stopped component the home did not have is not
-recorded as installed.
+recorded as installed, nor brings its optional skill (go_unready, decided before the harnesses sync).
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import filecmp
 import os
 import shutil
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,15 @@ class GoBuildMixin:
             if not self.go_ready_decided[name]:
                 self.stopped_components.add(name)
         return self.go_ready_decided[name]
+
+    def go_unready(self, components: Iterable[str]) -> set[str]:
+        """Those of components with a go sync root that the home does not have and whose Go commands this run cannot
+        build (go_ready, decided now): they bring the home nothing, not even their optional skills (optional_skills,
+        skill_dependents). One the home has keeps its skill, as it keeps its former command. Ask once readiness is
+        known: at any point of a configuration-only run, after the package step of an explicit one."""
+        return {name for name in components
+                if name in self.components and self.go_sync_roots(self.components[name])
+                and not self.has_component(name) and not self.go_ready(name)}
 
     def _go_ready_now(self, name: str) -> bool:
         if self.runner.dry_run:
