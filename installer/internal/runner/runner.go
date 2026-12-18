@@ -321,7 +321,9 @@ func lookupIn(name string, env []string) (string, bool) {
 }
 
 func (r *Runner) run(argv []string, options Options, env []string) (Result, error) {
-	cmd := command(context.Background(), argv, options.Cwd, env)
+	// The run's context: its cancellation (SIGTERM, SIGHUP: app.ApplyInstall) kills the command, as subprocess.run
+	// kills its child when the Python's signal handler raises.
+	cmd := command(r.ctx(), argv, options.Cwd, env)
 	var stdout, stderr bytes.Buffer
 	if options.Capture {
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -333,6 +335,8 @@ func (r *Runner) run(argv []string, options Options, env []string) (Result, erro
 	var exitError *exec.ExitError
 	switch {
 	case err == nil:
+	case r.ctx().Err() != nil:
+		return result, r.ctx().Err()
 	case errors.As(err, &exitError):
 		result.ReturnCode = exitCode(exitError)
 	default:

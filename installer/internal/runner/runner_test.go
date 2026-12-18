@@ -5,6 +5,8 @@ package runner
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,5 +103,18 @@ func TestInstallerCommandsAreNotBoundedByTheProbeTimeout(t *testing.T) {
 	probe, err := runner.Run([]string{"sh", "-c", "sleep 5"}, Options{Capture: true, NoCheck: true, Probe: true})
 	if err != nil || probe.ReturnCode != ProbeTimedOut {
 		t.Fatalf("the same command as a probe was not bounded: %+v, %v", probe, err)
+	}
+}
+
+// A cancelled run (SIGTERM, SIGHUP) stops the installer command it is running, as the probes: the command is killed
+// and the cancellation returned, instead of waiting for the command to finish on its own.
+func TestACancelledRunStopsItsRunningCommand(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := &Runner{Out: &bytes.Buffer{}, Context: ctx}
+	time.AfterFunc(200*time.Millisecond, cancel)
+	started := time.Now()
+	_, err := runner.Run([]string{"sh", "-c", "sleep 5"}, Options{})
+	if elapsed := time.Since(started); elapsed > 3*time.Second || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the command ran on for %v after the cancellation: %v", elapsed, err)
 	}
 }
