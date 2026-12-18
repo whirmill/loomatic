@@ -340,7 +340,7 @@ func (p *HerdrProvider) ServerID() (string, error) {
 		return "", Fail("cannot tell the Herdr server: no session socket (HERDR_SOCKET_PATH is unset and there is"+
 			" no ~/%s)", DefaultSocket)
 	}
-	if strings.HasPrefix(socket, "~") {
+	if socket == "~" || strings.HasPrefix(socket, "~/") { // expanduser(): ~user is not this home
 		socket = filepath.Join(shared.Home(), strings.TrimPrefix(socket, "~"))
 	}
 	return resolvePath(socket), nil

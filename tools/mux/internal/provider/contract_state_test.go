@@ -365,3 +365,20 @@ func TestAGonePaneIsTheProvidersErrorForInputAndScreen(t *testing.T) {
 }
 
 func contains2(text, part string) bool { return strings.Contains(text, part) }
+
+// The Herdr server's socket path expands ~ and ~/ only, as expanduser() does: ~name is no path in this home (review
+// A9 of PR #323).
+func TestTheHerdrServerSocketExpandsOnlyThisHomesTilde(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	cwd, _ := os.Getwd()
+	cwd, _ = filepath.EvalSymlinks(cwd)
+	p := provider.New("herdr", "mux-job")
+	for socket, expected := range map[string]string{
+		"~/herdr.sock":                      filepath.Join(home, "herdr.sock"),
+		"~no-such-user-loomatic/herdr.sock": filepath.Join(cwd, "~no-such-user-loomatic", "herdr.sock"),
+	} {
+		t.Setenv("HERDR_SOCKET_PATH", socket)
+		want(t, must(p.ServerID()), expected)
+	}
+}
