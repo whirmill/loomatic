@@ -13,6 +13,9 @@ import (
 // Format is format(value, spec), Python's format-spec mini-language for str, int, float, bool and None:
 // [[fill]align][sign][0][width][,][.precision][type] with the types s, d, f, F, e, E, g, G and %.
 func Format(value any, spec string) string {
+	if spec == "" {
+		return Str(value) // format(x, "") is str(x) for every type
+	}
 	s := parseSpec(spec)
 	switch v := value.(type) {
 	case nil:

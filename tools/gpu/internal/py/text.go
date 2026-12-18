@@ -261,3 +261,58 @@ func Pattern(expr string) *regexp.Regexp {
 	}
 	return regexp.MustCompile(out.String())
 }
+
+// DecodeReplace is bytes.decode("utf-8", "replace"): one U+FFFD per maximal invalid subsequence, as CPython does.
+func DecodeReplace(data []byte) string {
+	var out strings.Builder
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		if r != utf8.RuneError || size > 1 {
+			out.Write(data[:size])
+			data = data[size:]
+			continue
+		}
+		out.WriteRune(utf8.RuneError)
+		data = data[invalidPrefix(data):]
+	}
+	return out.String()
+}
+
+// invalidPrefix is the length of the maximal subpart of an ill-formed sequence at data[0] (at least 1).
+func invalidPrefix(data []byte) int {
+	lead := data[0]
+	var need int
+	low, high := byte(0x80), byte(0xbf)
+	switch {
+	case lead >= 0xc2 && lead <= 0xdf:
+		need = 1
+	case lead == 0xe0:
+		need, low = 2, 0xa0
+	case lead >= 0xe1 && lead <= 0xec, lead == 0xee, lead == 0xef:
+		need = 2
+	case lead == 0xed:
+		need, high = 2, 0x9f
+	case lead == 0xf0:
+		need, low = 3, 0x90
+	case lead >= 0xf1 && lead <= 0xf3:
+		need = 3
+	case lead == 0xf4:
+		need, high = 3, 0x8f
+	default:
+		return 1
+	}
+	size := 1
+	for index := 1; index <= need && index < len(data); index++ {
+		b := data[index]
+		if index == 1 && (b < low || b > high) || index > 1 && (b < 0x80 || b > 0xbf) {
+			break
+		}
+		size++
+	}
+	return size
+}
+
+// UniversalNewlines is Path.read_text's newline translation: \r\n and \r become \n.
+func UniversalNewlines(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}

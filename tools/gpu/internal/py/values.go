@@ -576,3 +576,35 @@ func ToFloat(value any) float64 {
 	}
 	return Float(value)
 }
+
+// Add is a + b on numbers: an int when both are ints (a bool counts as one), else a float.
+func Add(a, b any) any {
+	if IsIntOrBool(a) && IsIntOrBool(b) {
+		return new(big.Int).Add(IntBig(a), IntBig(b))
+	}
+	return Float(a) + Float(b)
+}
+
+// Sub is a - b on numbers.
+func Sub(a, b any) any {
+	if IsIntOrBool(a) && IsIntOrBool(b) {
+		return new(big.Int).Sub(IntBig(a), IntBig(b))
+	}
+	return Float(a) - Float(b)
+}
+
+// RoundAny is round(value, digits): an int stays the int, a float is rounded.
+func RoundAny(value any, digits int) any {
+	if IsIntOrBool(value) {
+		return IntBig(value)
+	}
+	return Round(Float(value), digits)
+}
+
+// JSONValue makes a computed value printable by pyjson: a *big.Int becomes a Number.
+func JSONValue(value any) any {
+	if number, ok := value.(*big.Int); ok {
+		return Number(number.String())
+	}
+	return value
+}
