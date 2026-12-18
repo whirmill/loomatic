@@ -1,8 +1,9 @@
 // Package forgetask is forge-task, the mechanical GitHub steps of the forge-pr-workflow skill (issue and Project
-// status, draft PR, verified finish), a port of tools/forge/lib/forge_task.py with the same commands, flags, output,
-// exit codes and messages: 0 done, 1 with a "needs a human" message on stderr, 2 on bad usage. Every command first
-// prints `Config <remote>/<branch>@<sha12>`, the policy read from the owning remote's default branch. It never
-// forces, resets, rebases or changes repository settings.
+// status, draft PR, verified finish), the port of the former Python forge_task.py (removed by #307) with the same
+// commands, flags, output, exit codes and messages: 0 done, 1 with a "needs a human" message on stderr, 2 on bad
+// usage. Every command first prints `Config <remote>/<branch>@<sha12>`, the policy read from the owning remote's
+// default branch. It never forces, resets, rebases or changes repository settings. Installed once as
+// ~/.local/bin/forge-task (the git component), it also holds the hidden remote post-merge watchdog (watchdog.go).
 package forgetask
 
 import (
@@ -171,6 +172,10 @@ func parser(args *Args) *cli.Parser {
 // Main runs forge-task with argv (without the program name) and returns its exit status.
 func Main(argv []string, deps Deps) (code int) {
 	a := newApp(deps)
+	// The hidden remote post-merge watchdog (watchdog.go): never in the help, no repository or policy needed.
+	if len(argv) > 0 && argv[0] == watchdogCommand {
+		return postMergeWatchdog(argv[1:], a.stdout, a.stderr)
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			unexpected, ok := recovered.(*Unexpected)

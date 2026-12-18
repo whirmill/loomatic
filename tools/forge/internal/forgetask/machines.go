@@ -1,6 +1,7 @@
 package forgetask
 
-// The other machines after a merge: fast-forward and post-merge command (the Python's forge/machines.py).
+// The other machines after a merge: fast-forward and post-merge command (the former Python's forge/machines.py,
+// removed by #307).
 
 import (
 	"bytes"
@@ -181,7 +182,11 @@ func (a *app) postMergeHere(repo *Repo, path, merged string) string {
 
 var shaPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// machinePostMerge runs the [post_merge] command on target, in the first of its checkouts at the merge.
+// machinePostMerge runs the [post_merge] command on target, in the first of its checkouts at the merge, through the
+// target's own forge-task (`forge-task __post-merge-watchdog --protocol 1 PAYLOAD`, watchdog.go): only that command
+// line and the bounded payload go over SSH. A target without forge-task (exit 127) or with one that lacks the
+// subcommand (exit 2) gets the legacy Python watchdog instead, on a second connection, its line saying so (until
+// stages 7+8 of the Go port retire it, #307).
 func (a *app) machinePostMerge(target string, paths []string, merged string, postMerge PostMerge) string {
 	command, timeout, grace := postMerge.Command, postMerge.Timeout, a.postMergeGrace
 	if !shaPattern.MatchString(merged) || !(timeout > 0 && timeout <= 3600 && grace > 0 && grace <= 3600) {
@@ -193,24 +198,66 @@ func (a *app) machinePostMerge(target string, paths []string, merged string, pos
 	if err != nil {
 		return fmt.Sprintf("post-merge unconfirmed (SSH failed or timed out; log %s)", log)
 	}
-	// The Python the target's bootstrap recorded (3.11+) before python3 on its PATH, often the system 3.9 on a Mac.
-	script := fmt.Sprintf(`py=%s; [ -x "$py" ] || py=python3; exec "$py" `, recordedPython) +
-		shellJoin([]string{"-I", "-c", remotePostMergeLauncher, remotePostMerge, string(payload)})
-	res, err := a.sshCall(target, script, timeout+2*grace+postMergeTransport)
+	if len(payload) > watchdogPayloadMax {
+		return fmt.Sprintf("post-merge skipped (supervisor input over %d bytes)", watchdogPayloadMax)
+	}
+	budget := timeout + 2*grace + postMergeTransport
+	script := "command -v forge-task >/dev/null || exit 127; exec forge-task " +
+		shellJoin([]string{watchdogCommand, "--protocol", watchdogProtocol, string(payload)})
+	res, err := a.sshCall(target, script, budget)
 	if err != nil {
 		return fmt.Sprintf("post-merge unconfirmed (SSH failed or timed out; log %s)", log)
 	}
-	stdout := pyRStrip(res.stdout)
-	line := stdout[strings.LastIndex(stdout, "\n")+1:]
-	status, isStatus := strings.CutPrefix(line, "forge-task-post-merge ")
+	if _, isStatus := statusLine(res.stdout); !isStatus && (res.code == 127 || res.code == 2) {
+		why := "forge-task not installed there"
+		if res.code == 2 {
+			why = "forge-task there has no watchdog"
+		}
+		note := legacyWatchdog + why + "); "
+		// The Python the target's bootstrap recorded (3.11+) before python3 on its PATH, often the system 3.9 on a Mac.
+		legacy := fmt.Sprintf(`py=%s; [ -x "$py" ] || py=python3; exec "$py" `, recordedPython) +
+			shellJoin([]string{"-I", "-c", remotePostMergeLauncher, remotePostMerge, string(payload)})
+		res, err = a.sshCall(target, legacy, budget)
+		if err != nil {
+			return note + fmt.Sprintf("post-merge unconfirmed (SSH failed or timed out; log %s)", log)
+		}
+		return note + postMergeOutcome(res, log, timeout, grace)
+	}
+	return postMergeOutcome(res, log, timeout, grace)
+}
+
+// legacyWatchdog starts the note of a post-merge line the legacy Python watchdog ran.
+const legacyWatchdog = "post-merge via the legacy Python watchdog ("
+
+// postMergeSkipped is whether a machine's post-merge line (after any legacy watchdog note) says it was skipped.
+func postMergeSkipped(ran string) bool {
+	if strings.HasPrefix(ran, legacyWatchdog) {
+		_, ran, _ = strings.Cut(ran, "); ")
+	}
+	return strings.HasPrefix(ran, "post-merge skipped")
+}
+
+// statusLine is the watchdog's status, from the last line of stdout (after any login shell output).
+func statusLine(stdout string) (string, bool) {
+	stdout = pyRStrip(stdout)
+	return strings.CutPrefix(stdout[strings.LastIndex(stdout, "\n")+1:], "forge-task-post-merge ")
+}
+
+// postMergeOutcome is a machine's post-merge line from the watchdog's answer.
+func postMergeOutcome(res *result, log string, timeout, grace float64) string {
+	status, isStatus := statusLine(res.stdout)
+	if isStatus && status == "protocol-unsupported" {
+		return fmt.Sprintf("post-merge skipped (target forge-task does not speak watchdog protocol %s; update Loomatic "+
+			"there)", watchdogProtocol)
+	}
 	if res.code != 0 || !isStatus {
 		return fmt.Sprintf("post-merge unconfirmed (no supervisor status; log %s)", log)
 	}
-	status = strings.TrimSuffix(status, " log-warning")
 	logNote := "log " + log
-	if strings.HasSuffix(line, " log-warning") {
+	if strings.HasSuffix(status, " log-warning") {
 		logNote += " (status footer may be incomplete)"
 	}
+	status = strings.TrimSuffix(status, " log-warning")
 	if exits := regexp.MustCompile(`^exit (-?[0-9]{1,3})$`).FindStringSubmatch(status); exits != nil {
 		code, _ := strconv.Atoi(exits[1])
 		return fmt.Sprintf("post-merge %s; %s", postMergeState(code), logNote)
@@ -379,7 +426,7 @@ func (a *app) machineFastForward(target, origin, localPath, merged string, postM
 	if postMerge != nil && merged != "" {
 		ran := a.machinePostMerge(target, paths, merged, *postMerge)
 		text += "; " + ran
-		if strings.HasPrefix(ran, "post-merge skipped") {
+		if postMergeSkipped(ran) {
 			return text, nil, nil
 		}
 	}
