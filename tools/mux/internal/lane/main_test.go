@@ -30,6 +30,8 @@ const (
 	// groupRaceEnv: run that many harnesses through runHarness and print the failures; groupProbeEnv: be one.
 	groupRaceEnv  = "LANE_TEST_GROUP_RACE"
 	groupProbeEnv = "LANE_TEST_GROUP_PROBE"
+	// streamSpawnEnv names the pid file the bare rex events writes: the stream is started, SIGTERM comes meanwhile.
+	streamSpawnEnv = "LANE_TEST_STREAM_SPAWN"
 )
 
 func TestMain(m *testing.M) {
@@ -60,6 +62,9 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Printf("{\"fixed\": [%d, %d]}\n", limit, failed)
 		os.Exit(0)
+	}
+	if os.Getenv(streamSpawnEnv) != "" { // a stop signal while the rex events stream spawns
+		streamSpawnMain(os.Getenv(streamSpawnEnv))
 	}
 	if os.Getenv(asyncProbeEnv) == "1" {
 		fmt.Println(AsyncList())

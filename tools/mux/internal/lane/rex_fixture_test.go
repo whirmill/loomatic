@@ -402,3 +402,20 @@ func (f *rexFixture) hasBlock(block string) bool {
 	_, ok := f.rexState()["blocks"].(map[string]any)[block]
 	return ok
 }
+
+// allEventStreams are the fake rex's events streams still running, whatever their parent (the fake rex is this test
+// binary; the package's tests run one at a time).
+func (f *rexFixture) allEventStreams() []string {
+	out, _ := exec.Command("ps", "-A", "-ww", "-o", "pid=,command=").Output()
+	var found []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "events --all --json") && strings.Contains(line, os.Args[0]) {
+			found = append(found, line)
+		}
+	}
+	return found
+}
+
+func systemPathWith(directories ...string) string { return gokit.SystemPath(directories...) }
+
+func filepathGlob(pattern string) ([]string, error) { return filepath.Glob(pattern) }
