@@ -7,10 +7,12 @@ package bootstrap
 
 import (
 	"bytes"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/whirmill/loomatic/installer/internal/app"
 	"github.com/whirmill/loomatic/installer/internal/fixture"
+	"github.com/whirmill/loomatic/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/installer/internal/platforms"
 	"github.com/whirmill/loomatic/installer/internal/py"
 )
@@ -41,6 +44,7 @@ type stepMachine struct {
 	lit                                     *py.Object
 	repo, root, home, bin, log, tools, inst string
 	missing                                 string
+	errs                                    *bytes.Buffer // stderr apart from stdout, when set
 }
 
 var stepSystemTools = []string{"sh", "bash", "env", "cat", "mkdir", "chmod", "basename", "git", "ls", "tr"}
@@ -123,7 +127,11 @@ func (m *stepMachine) env(home string) []string {
 func (m *stepMachine) run(platform platforms.Platform, argv []string, home string, extra ...string) (int, string) {
 	m.t.Helper()
 	var out bytes.Buffer
-	deps := Deps{Root: m.repo, App: app.Deps{Environ: append(m.env(home), extra...), Stdout: &out, Stderr: &out, Platform: &platform}}
+	var stderr io.Writer = &out
+	if m.errs != nil {
+		stderr = m.errs
+	}
+	deps := Deps{Root: m.repo, App: app.Deps{Environ: append(m.env(home), extra...), Stdout: &out, Stderr: stderr, Platform: &platform}}
 	args, code, ok := Parse(argv, deps)
 	if !ok {
 		return code, out.String()
@@ -1207,5 +1215,198 @@ func TestAFailingPacmanQueryStopsTheRun(t *testing.T) {
 	if code != 1 || !strings.Contains(output, "pacman -T mise failed (1): error: database is locked") ||
 		lexists(filepath.Join(m.home, ".local/state/loomatic/lazydocker.installed")) {
 		t.Errorf("exit %d: %s", code, tail(output))
+	}
+}
+
+func TestMacosBundlesOnlyTheSelectedBrewfileEntries(t *testing.T) {
+	m := newStepMachine(t)
+	m.ok(m.install(macOS(), "lazydocker"))
+	bundle := m.calls("brew bundle")
+	if len(bundle) != 1 || !regexp.MustCompile(`^brew bundle install --no-upgrade --file=\S+/Brewfile$`).MatchString(bundle[0]) {
+		t.Fatalf("bundle %v", bundle)
+	}
+	if got := m.bundled(); !slices.Equal(got[:1], []string{`brew "mise"`}) || len(m.calls("pacman")) != 0 ||
+		!slices.Contains(m.calls("mise "), "mise install --locked aqua:jesseduffield/lazydocker") {
+		t.Errorf("bundle %v", got)
+	}
+}
+
+// packageApp is an App on platform with the machine's environment, writing into output.
+func (m *stepMachine) packageApp(repo string, data *py.Object, platform platforms.Platform, output io.Writer) *app.App {
+	m.t.Helper()
+	a, err := app.New(repo, m.home, data, false, app.Deps{Environ: m.env(""), Stdout: output, Stderr: output, Platform: &platform})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return a
+}
+
+func copyFile(t *testing.T, source, target string) {
+	t.Helper()
+	writeText(t, target, readText(t, source))
+}
+
+// A fixture with entries in both Brewfiles, each claimed by its own component: one selected, one bundled.
+func TestMacosBundlesOnlyTheSelectedEntriesOfBothBrewfiles(t *testing.T) {
+	m := newStepMachine(t)
+	repo := filepath.Join(m.root, "repo")
+	for _, name := range []string{"linux-packages.txt", "mise.toml", "mise.lock", "uv-tools.toml"} {
+		copyFile(t, filepath.Join(m.repo, "installer", name), filepath.Join(repo, "installer", name))
+	}
+	if out, err := exec.Command("cp", "-R", filepath.Join(m.repo, "installer/.mise"), filepath.Join(repo, "installer/.mise")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// The real lists plus one fixture entry each (the other entries stay claimed by their components).
+	writeText(t, filepath.Join(repo, "installer/Brewfile"), readText(t, filepath.Join(m.repo, "installer/Brewfile"))+"brew \"fixture-core\"\n")
+	writeText(t, filepath.Join(repo, "installer/Brewfile.optional"), readText(t, filepath.Join(m.repo, "installer/Brewfile.optional"))+
+		"cask \"fixture-optional\"\n")
+	data := loadPackageManifest(t, m.repo)
+	components := py.Dict(data.Value("components"))
+	for _, name := range []string{"fixture-core", "fixture-optional"} {
+		config := py.Dict(components.Value("lazydocker")).Copy()
+		config.Set("packages", py.NewObject("brew", []any{name}))
+		components.Set(name, config)
+	}
+	if problems := pkglists.Problems(pkglists.Load(repo), data); len(problems) != 0 {
+		t.Fatalf("problems %v", problems)
+	}
+	for selected, line := range map[string]string{"fixture-optional": `cask "fixture-optional"`, "fixture-core": `brew "fixture-core"`} {
+		m.clearLog()
+		if err := m.packageApp(repo, data, macOS(), &bytes.Buffer{}).InstallPackageLists([]string{selected, "ssh"}); err != nil {
+			t.Fatal(err)
+		}
+		log := strings.Split(strings.TrimSpace(readText(t, m.log)), "\n")
+		if !regexp.MustCompile(`^brew bundle install --no-upgrade --file=\S+/Brewfile$`).MatchString(log[0]) || !slices.Equal(log[1:], []string{line}) {
+			t.Errorf("%s: %v", selected, log) // the bundle's whole Brewfile, then no other call
+		}
+	}
+}
+
+func TestTheLanguageServersComeFromTheListsForNvimAndLspExtraOnly(t *testing.T) {
+	m := newStepMachine(t)
+	data := loadPackageManifest(t, m.repo)
+	// The editor toolchain comes with nvim too (TestTheEditorToolchainAndRuffComeFromTheListsWithNvim).
+	keys := joined([]string{"node", "go"}, m.list("LSP_EXTRA_MISE"), m.list("EDITOR_MISE"), m.list("NVIM_MISE"), []string{"aqua:astral-sh/uv"})
+	for _, item := range []struct {
+		platform platforms.Platform
+		distro   []string
+	}{{linuxPacman(), []string{"pacman -T base-devel make unzip tar curl"}}, {macOS(), nil}} {
+		m.clearLog()
+		if err := m.packageApp(m.repo, data, item.platform, &bytes.Buffer{}).InstallPackageLists([]string{"ssh", "lsp-extra", "nvim"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.calls("pacman"); !slices.Equal(got, item.distro) {
+			t.Errorf("%s: pacman %v", item.platform.Key, got)
+		}
+		if bundle := m.calls("brew bundle"); len(bundle) != map[string]int{"darwin": 1, "linux": 0}[item.platform.Key] {
+			t.Errorf("%s: bundles %v", item.platform.Key, bundle)
+		} else if len(bundle) == 1 {
+			if got := m.bundled(); !slices.Equal(got[:5], []string{`brew "mise"`, `brew "make"`, `brew "unzip"`, `brew "gnu-tar"`, `brew "curl"`}) {
+				t.Errorf("bundle %v", got)
+			}
+		}
+		// One locked install of both components' keys (node first, then go; then lsp-extra's: components in name
+		// order), the editor's tools and uv (ruff's) on both platforms (#249).
+		if got := m.calls("mise install"); !slices.Equal(got, []string{"mise install --locked " + strings.Join(keys, " ")}) || len(m.calls("sudo")) != 0 {
+			t.Errorf("%s: mise %v", item.platform.Key, got)
+		}
+		for _, name := range []string{"gopls", "terraform-ls", "postgres-language-server", "language-server", "taplo", "StyLua", "basedpyright",
+			"compose-language-service"} {
+			if !isLink(filepath.Join(m.home, ".local/bin", name)) {
+				t.Errorf("%s: %s is not linked", item.platform.Key, name)
+			}
+		}
+	}
+	// lsp-rust is a manual step: nothing installs rust-analyzer.
+	if lexists(filepath.Join(m.home, ".local/bin/rust-analyzer")) || strings.Contains(readText(t, m.log), "rust") {
+		t.Error("rust-analyzer was installed")
+	}
+}
+
+func TestTheEditorToolchainAndRuffComeFromTheListsWithNvim(t *testing.T) {
+	m := newStepMachine(t)
+	data := loadPackageManifest(t, m.repo)
+	ruff := []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ruff==0.17.7"}
+	packageStep := func(platform platforms.Platform) (*app.App, string) {
+		m.clearLog()
+		var output bytes.Buffer
+		a := m.packageApp(m.repo, data, platform, &output)
+		if err := a.InstallPackageLists([]string{"ssh", "nvim"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.ReportPendingPackages(); err != nil {
+			t.Fatal(err)
+		}
+		return a, output.String()
+	}
+	// Linux (rows 22-28): the distro check names make, unzip, tar, curl and base-devel; a missing one is pending with
+	// its exact sudo command, never sudo. The editor's tools come from mise (#249); ruff (row 71) from uv-tools.toml.
+	editor := "mise install --locked node " + strings.Join(m.list("EDITOR_MISE"), " ")
+	m.missing = "curl"
+	a, output := packageStep(linuxPacman())
+	if got := m.calls("pacman"); !slices.Equal(got, []string{"pacman -T base-devel make unzip tar curl"}) || len(joined(m.calls("sudo"), m.calls("brew"))) != 0 {
+		t.Errorf("pacman %v", got)
+	}
+	if !slices.Equal(a.PendingPackages, []string{"curl"}) || !slices.Equal(a.PendingComponents, []string{"nvim"}) ||
+		!strings.Contains(output, "PENDING (distro packages the installer never installs, it runs no sudo): sudo pacman -S --needed curl;") {
+		t.Errorf("pending %v %v: %s", a.PendingPackages, a.PendingComponents, tail(output))
+	}
+	if len(m.calls(editor)) == 0 {
+		t.Errorf("mise %v", m.calls("mise install"))
+	}
+	for _, name := range []string{"nvim", "tree-sitter", "lazygit", "lua-language-server", "marksman", "rg", "fd"} {
+		if !isLink(filepath.Join(m.home, ".local/bin", name)) {
+			t.Errorf("%s is not linked", name)
+		}
+	}
+	if got := m.uvInstalls(); !slices.Equal(got, ruff) || lexists(filepath.Join(m.home, ".local/share/neovim")) ||
+		lexists(filepath.Join(m.home, ".local/share/tree-sitter")) {
+		t.Errorf("uv %v, or a leftover", got)
+	}
+	// macOS: one bundle from Brewfile.optional (make, unzip, tar, curl, mise) and the same mise keys.
+	m.missing = ""
+	a, _ = packageStep(macOS())
+	lines := m.bundled()
+	brew, _ := py.StringList(py.Get(py.Get(m.lit.Value("PACKAGES"), "nvim"), "brew"))
+	var want []string
+	for _, name := range brew {
+		want = append(want, `brew "`+name+`"`)
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(lines)), slices.Sorted(slices.Values(want))) || slices.Contains(lines, `brew "tree-sitter"`) {
+		t.Errorf("bundle %v", lines)
+	}
+	if len(m.calls(editor)) == 0 || len(joined(m.calls("pacman"), m.calls("sudo"))) != 0 || len(a.PendingComponents) != 0 ||
+		!slices.Equal(m.uvInstalls(), ruff) {
+		t.Errorf("macOS: mise %v uv %v pending %v", m.calls("mise install"), m.uvInstalls(), a.PendingComponents)
+	}
+}
+
+func TestTheToolkitInstallsFromTheDistroCheckAndMise(t *testing.T) {
+	m := newStepMachine(t)
+	m.missing = "procps-ng"
+	output := m.pending(m.install(linuxPacman(), "toolkit"))
+	// mise on PATH satisfies its entry: pacman checks the rest (no btop, #249), and the installer never runs sudo.
+	if got := m.calls("pacman"); !slices.Equal(got, []string{"pacman -T procps-ng tree pv"}) || len(joined(m.calls("sudo"), m.calls("brew"))) != 0 ||
+		!strings.Contains(m.lastLine(output), "sudo pacman -S --needed procps-ng;") {
+		t.Errorf("pacman %v: %s", got, tail(output))
+	}
+	// Its mise keys do not wait on the distro packages.
+	if !slices.Contains(m.calls("mise "), "mise install --locked aqua:gitleaks/gitleaks aqua:sharkdp/bat aqua:direnv/direnv "+
+		"aqua:jesseduffield/lazygit aqua:astral-sh/uv") || lexists(filepath.Join(m.home, ".local/state/loomatic/toolkit.installed")) {
+		t.Errorf("mise %v", m.calls("mise "))
+	}
+}
+
+func TestMacosBundlesTheToolkitFromBothBrewfiles(t *testing.T) {
+	m := newStepMachine(t)
+	m.ok(m.install(macOS(), "toolkit"))
+	// bat, direnv and lazygit moved to mise and btop left with no package (#249); glances is a uv tool.
+	if got := m.bundled(); !slices.Equal(got[:4], []string{`brew "mise"`, `brew "watch"`, `brew "tree"`, `brew "pv"`}) {
+		t.Errorf("bundle %v", got)
+	}
+	if !slices.Contains(m.calls("mise "), "mise install --locked aqua:gitleaks/gitleaks aqua:sharkdp/bat aqua:direnv/direnv "+
+		"aqua:jesseduffield/lazygit aqua:astral-sh/uv") || !slices.Equal(m.uvInstalls(), []string{"uv tool install --no-progress --python 3.13 " +
+		"--exclude-newer 2026-12-06T00:00:00Z glances==5.0.0"}) || !lexists(filepath.Join(m.home, ".local/state/loomatic/toolkit.installed")) {
+		t.Errorf("mise %v uv %v", m.calls("mise "), m.uvInstalls())
 	}
 }
