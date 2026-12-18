@@ -434,6 +434,9 @@ class InstallMixin:
             self.runner.log(f"{CONFIGURATION_ONLY} dependency installation skipped; an explicit install runs it: "
                             f"{EXPLICIT_INSTALL}")
             self.report_skipped_package_lists(selected_components)
+        # Known now (after the package step), before the harnesses compute their skills: a component whose Go commands
+        # cannot be built and that the home did not have brings none of its optional skills either (go_unready).
+        self._run_components -= self.go_unready(self._run_components)
 
         # The pinned CPython (python_pin.py), installed with uv when missing and verified, before any configuration
         # is written: uv's install is an external effect like a dependency's, and a download never runs with the
