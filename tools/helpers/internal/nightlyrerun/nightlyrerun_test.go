@@ -177,7 +177,12 @@ func (f *fakeGh) reruns() [][]string {
 	return found
 }
 
+// runMainWith runs Main with environ (never this process's: a GitHub Actions runner's GITHUB_STEP_SUMMARY is the
+// live job's summary) against gh.
 func runMainWith(gh *fakeGh, environ []string, args ...string) (int, string, string) {
+	if environ == nil {
+		environ = []string{}
+	}
 	var stdout, stderr bytes.Buffer
 	code := Main(args, Deps{Prog: "nightly_rerun.py", Environ: environ, Stdout: &stdout, Stderr: &stderr, Gh: gh.call})
 	return code, stdout.String(), stderr.String()
@@ -220,7 +225,20 @@ func TestMainRerunsTheFailedJobsOnceThroughGh(t *testing.T) {
 	}
 }
 
+// outsideSummary is a step summary in this process's environment, as a GitHub Actions runner sets it: a test must
+// leave it alone.
+func outsideSummary(t *testing.T) {
+	summary := filepath.Join(t.TempDir(), "runner-summary.md")
+	t.Setenv("GITHUB_STEP_SUMMARY", summary)
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(summary); err == nil {
+			t.Errorf("the test wrote the runner's step summary: %q", data)
+		}
+	})
+}
+
 func TestMainRequestsNoRerunForATestFailureOrASecondAttempt(t *testing.T) {
+	outsideSummary(t)
 	for _, c := range []struct {
 		attempt string
 		jobs    []any
@@ -238,6 +256,7 @@ func TestMainRequestsNoRerunForATestFailureOrASecondAttempt(t *testing.T) {
 }
 
 func TestMainReadsTheRunsCurrentAttemptAndActsOnNothingAfterARerun(t *testing.T) {
+	outsideSummary(t)
 	// A rerun of nightly-rerun's own first run: its event still says attempt 1, the nightly run is at attempt 2.
 	gh := &fakeGh{jobs: append(slices.Clone(passedJobs), unacquired...),
 		annotations: map[int][]any{10: notAcquired, 11: notAcquired}, current: 2}
