@@ -154,6 +154,15 @@ func (s diffSide) checkedLauncherDigest(t *testing.T, kitDirectory, text string)
 	return launcherDigest.ReplaceAllString(text, `"launcher": "<digest>"`)
 }
 
+type diffCase struct {
+	code int
+	args []string
+	// seed is written into each side's home first (relative path -> content); twice runs the invocation once before
+	// the compared run, in the same home (a repeat install).
+	seed  map[string]string
+	twice bool
+}
+
 type diffRun struct {
 	code           int
 	stdout, stderr string
@@ -178,7 +187,7 @@ func runPythonSync(t *testing.T, python, repo string, side diffSide, args []stri
 
 func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 	if testing.Short() {
-		t.Skip("the differential check runs 132 invocations on each side")
+		t.Skip("the differential check runs about 150 invocations on each side")
 	}
 	python := diffPython()
 	if python == "" {
@@ -188,15 +197,34 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, "installer/sync.py")); err != nil {
 		t.Skip("the fixture tree has no Python installer")
 	}
-	cases := [][]string{
-		{"--help"}, {}, {"nope"}, {"install", "--help"}, {"doctor", "--help"}, {"preview", "--help"}, {"list", "--help"},
-		{"install", "--bogus"}, {"list"}, {"list", "--json"},
-		{"preview", "--components", "git,zsh"}, {"preview", "--components", "nope"}, {"preview", "--json", "--components", "claude"},
-		{"doctor", "--home", "{home}", "--components", "git", "--json"},
-		{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "ssh,git"},
-		{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "ssh,git,zsh"},
-		{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "claude"},
-		{"install", "--yes", "--home", "{home}", "--components", "no-such-component"},
+	// Each case names the exit both sides must give, so an invocation that fails on both (a mistyped flag, a
+	// refusal) can never count as parity of the behavior it names.
+	cases := []diffCase{
+		{code: 0, args: []string{"--help"}}, {code: 0, args: []string{"install", "--help"}}, {code: 0, args: []string{"doctor", "--help"}},
+		{code: 0, args: []string{"preview", "--help"}}, {code: 0, args: []string{"list", "--help"}},
+		{code: 2, args: []string{"nope"}}, {code: 2, args: []string{"install", "--bogus"}}, {code: 2, args: []string{"list", "--json"}},
+		// Bare: the install's default selection, refused here (the test home has no Homebrew).
+		{code: 1, args: []string{}}, {code: 0, args: []string{"list"}}, {code: 0, args: []string{"list", "--format", "json"}},
+		{code: 0, args: []string{"list", "--kind", "components", "--format", "json"}},
+		{code: 0, args: []string{"preview", "--components", "git,zsh"}}, {code: 1, args: []string{"preview", "--components", "nope"}},
+		{code: 0, args: []string{"preview", "--format", "json", "--components", "claude"}},
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "git", "--format", "json"}},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "ssh,git"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "ssh,git,zsh"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "claude"}},
+		{code: 1, args: []string{"install", "--yes", "--home", "{home}", "--components", "no-such-component"}},
+		{code: 0, args: []string{"render-contracts"}}, {code: 0, args: []string{"render-contracts", "--print", "claude"}},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--profile", "access-only", "--home", "{home}"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--profile", "access-only", "--home", "{home}"}},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--mux-backend", "rex", "--home", "{home}", "--components", "git"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--mux-backend", "herdr", "--home", "{home}", "--components", "git"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--overlay", "none", "--home", "{home}", "--components", "git"}},
+		{code: 1, args: []string{"install", "--yes", "--skip-dependency-install", "--overlay-machine", "m", "--home", "{home}", "--components", "git"}},
+		// A conflicting unmanaged file: seeded into ~/.gitconfig.local, backed up, replaced.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "git,zsh"},
+			seed: map[string]string{".gitconfig": "[user]\n\tname = Someone\n", ".zshrc": "export UNMANAGED=1\n"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "ssh,git,zsh,claude"},
+			twice: true},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))
@@ -204,19 +232,38 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range py.Dict(data.Value("components")).Keys() {
-		cases = append(cases, []string{"preview", "--json", "--components", name},
-			[]string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", name},
-			[]string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", name})
+		cases = append(cases, diffCase{code: 0, args: []string{"preview", "--format", "json", "--components", name}},
+			diffCase{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", name}},
+			diffCase{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", name}})
 	}
 	identical := 0
-	for _, args := range cases {
+	for _, c := range cases {
+		args := c.args
 		pySide, goSide := newDiffSide(t, "py"), newDiffSide(t, "go")
+		for _, side := range []diffSide{pySide, goSide} {
+			for relative, content := range c.seed {
+				if err := os.WriteFile(filepath.Join(side.home, relative), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if c.twice {
+			first, second := runPythonSync(t, python, repo, pySide, args), runSync(t, repo, goSide.env(python), goSide.args(args)...)
+			if first.code != c.code || second.code != c.code {
+				t.Errorf("%q: first run exit %d (Python), %d (Go), want %d", strings.Join(args, " "), first.code, second.code, c.code)
+			}
+		}
 		pyResult := runPythonSync(t, python, repo, pySide, args)
 		goResult := runSync(t, repo, goSide.env(python), goSide.args(args)...)
 		pyRun := diffRun{pyResult.code, pySide.normalize(pyResult.stdout, python), pySide.normalize(pyResult.stderr, python), pySide.tree(t, python)}
 		goRun := diffRun{goResult.code, goSide.normalize(goResult.stdout, python), goSide.normalize(goResult.stderr, python), goSide.tree(t, python)}
 		label := strings.Join(args, " ")
 		same := true
+		if pyRun.code != c.code {
+			t.Errorf("%q: Python exit %d, want %d (the case does not exercise what it names)\n%s", label, pyRun.code, c.code,
+				pyRun.stderr)
+			same = false
+		}
 		if pyRun.code != goRun.code {
 			t.Errorf("%q: exit %d (Python) != %d (Go)", label, pyRun.code, goRun.code)
 			same = false
