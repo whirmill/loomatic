@@ -1,7 +1,9 @@
 package forgetask
 
-// tools/forge/tests/test_forge_task.py's JobHoldingTests, RemoteSupervisorTests and SkillInvariantTests, and its
-// repository post-merge command test, one to one.
+// The former Python suite's (tools/forge/tests/test_forge_task.py, removed by #307) JobHoldingTests,
+// RemoteSupervisorTests and SkillInvariantTests, and its repository post-merge command test, one to one.
+// RemoteSupervisorTests run on the legacy Python watchdog finish still sends to a machine without the Go one (until
+// stages 7+8); watchdog_test.go runs the same cases on the Go watchdog.
 
 import (
 	"encoding/json"
@@ -109,9 +111,9 @@ func TestAFailingOrGarbageStatusKeepsTheWorktree(t *testing.T) {
 	}
 }
 
-// supervisorHarness runs RemoteSupervisorTests' Python cases against the supervisor source this package ships
-// (argv[1]: that source's file; argv[2]: the case): the watchdog is Python that runs on each machine, so its own
-// tests stay Python, run by the Go suite on exactly the bytes forge-task sends.
+// supervisorHarness runs RemoteSupervisorTests' Python cases against the legacy supervisor source this package ships
+// (argv[1]: that source's file; argv[2]: the case): that watchdog is Python that runs on a machine without the Go one,
+// so its own tests stay Python, run by the Go suite on exactly the bytes forge-task sends.
 const supervisorHarness = `
 import json, signal, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -318,17 +320,21 @@ func TestLogFooterFailurePreservesStatusAndUsesAFixedWarning(t *testing.T) {
 	}
 }
 
-// The skills keep authority and judgement; the script holds the mechanics.
-func TestSkillsPointAtTheScriptAndKeepAuthorityLimits(t *testing.T) {
+// The skills keep authority and judgement; the command holds the mechanics. They call forge-task by name (the git
+// component's Go command, #307), never the retired Python script.
+func TestSkillsPointAtTheCommandAndKeepAuthorityLimits(t *testing.T) {
 	root := repoRoot(t)
 	forge, err := os.ReadFile(filepath.Join(root, "skills/forge-pr-workflow/SKILL.md"))
 	must(t, err)
 	finish, err := os.ReadFile(filepath.Join(root, "skills/finish-pr/SKILL.md"))
 	must(t, err)
 	for _, text := range []string{string(forge), string(finish)} {
-		contains(t, text, "scripts/forge_task.py")
+		contains(t, text, "`forge-task finish")
+		notContains(t, text, "forge_task.py")
+		notContains(t, text, "python3")
 	}
 	contains(t, string(forge), "need separate authority")
+	contains(t, string(finish), "mux-job run finish-pr-<pr> -- forge-task finish <pr> --head <sha>")
 }
 
 func TestRepositoryPolicyIsConfigWithoutAMirror(t *testing.T) {

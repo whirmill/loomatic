@@ -52,6 +52,29 @@ class CleanupDocTests(unittest.TestCase):
         return subprocess.run(["sh", "-c", f"{JQI}\n{script}"], cwd=self.cwd, env=self.env, capture_output=True,
                               text=True, check=False)
 
+    def test_the_former_forge_scripts_go_and_the_skill_stays(self) -> None:
+        # #307: the forge-pr-workflow skill's former Python command (scripts/forge_task.py, scripts/forge/ and its
+        # bytecode) goes from every harness's copy; its SKILL.md, a file someone added and other skills stay.
+        script = block('"$skills/forge-pr-workflow/scripts/forge_task.py"')
+        kept = []
+        for skills in (".claude/skills", ".codex/skills", ".pi/agent/skills", ".gemini/config/skills"):
+            skill = self.home / skills / "forge-pr-workflow"
+            for relative in ("scripts/forge_task.py", "scripts/forge/__init__.py", "scripts/forge/core.py",
+                             "scripts/__pycache__/forge_task.cpython-314.pyc", "SKILL.md"):
+                (skill / relative).parent.mkdir(parents=True, exist_ok=True)
+                (skill / relative).write_text("x\n", encoding="utf-8")
+            kept += [skill / "SKILL.md", self.home / skills / "implementation/SKILL.md"]
+            kept[-1].parent.mkdir(parents=True)
+            kept[-1].write_text("x\n", encoding="utf-8")
+        mine = self.home / ".claude/skills/forge-pr-workflow/scripts/mine.sh"
+        mine.write_text("x\n", encoding="utf-8")
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for skills in (".codex/skills", ".pi/agent/skills", ".gemini/config/skills"):
+            self.assertFalse((self.home / skills / "forge-pr-workflow/scripts").exists(), skills)
+        self.assertEqual(sorted(path.name for path in mine.parent.iterdir()), ["mine.sh"])
+        self.assertTrue(all(path.is_file() for path in kept))
+
     def write_json(self, relative: str, value: object) -> Path:
         path = self.home / relative
         path.parent.mkdir(parents=True, exist_ok=True)
