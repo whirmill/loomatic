@@ -5,6 +5,7 @@ package browsersession
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/tools/helpers/internal/py"
@@ -113,6 +115,9 @@ func OwnedEnvironment(environ []string, globalRoot string) []string {
 
 // Deps are the command's seams; the zero value is the real process.
 type Deps struct {
+	// Context ends the run when it is done (Ctrl-C, as the Python's KeyboardInterrupt): playwright-cli is given a
+	// quarter of a second (subprocess.run's) and then killed, the global configuration root removed, exit 130.
+	Context        context.Context
 	Prog           string // argparse's prog: the name the command was run by
 	Environ        []string
 	Stdin          io.Reader
@@ -123,6 +128,9 @@ type Deps struct {
 }
 
 func (d *Deps) fill() {
+	if d.Context == nil {
+		d.Context = context.Background()
+	}
 	if d.Prog == "" {
 		d.Prog = filepath.Base(os.Args[0])
 	}
@@ -228,7 +236,10 @@ func Main(argv []string, deps Deps) (code int) {
 	env := OwnedEnvironment(deps.Environ, globalRoot)
 	if args[0] == "open" {
 		var stdout bytes.Buffer
-		code, err := run([]string{"playwright-cli", "--version"}, env, nil, &stdout, io.Discard)
+		code, err := run(deps.Context, []string{"playwright-cli", "--version"}, env, nil, &stdout, io.Discard)
+		if deps.Context.Err() != nil {
+			return ExitInterrupted
+		}
 		if err != nil {
 			py.Raise("FileNotFoundError", "%s", err)
 		}
@@ -241,20 +252,29 @@ func Main(argv []string, deps Deps) (code int) {
 			py.Raise("OSError", "%s", py.OSError(err, configPath))
 		}
 	}
-	code, err = run(command, env, deps.Stdin, deps.Stdout, deps.Stderr)
+	code, err = run(deps.Context, command, env, deps.Stdin, deps.Stdout, deps.Stderr)
+	if deps.Context.Err() != nil {
+		return ExitInterrupted
+	}
 	if err != nil {
 		py.Raise("FileNotFoundError", "%s", err)
 	}
 	return code
 }
 
-// run runs argv (argv[0] on env's PATH) and returns its returncode (-N for a signal N).
-func run(argv, env []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+// ExitInterrupted is the exit status of a run its Context ended (Ctrl-C).
+const ExitInterrupted = 130
+
+// run runs argv (argv[0] on env's PATH) and returns its returncode (-N for a signal N). When ctx is done the command
+// has a quarter of a second to exit (a Ctrl-C reaches it too) before it is killed, as subprocess.run's.
+func run(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	found := py.Which(argv[0], env)
 	if found == "" {
 		return 0, fmt.Errorf("[Errno 2] No such file or directory: %s", py.Repr(argv[0]))
 	}
-	command := exec.Command(found, argv[1:]...)
+	command := exec.CommandContext(ctx, found, argv[1:]...)
+	command.Cancel = func() error { return nil } // WaitDelay's kill, not an immediate one
+	command.WaitDelay = 250 * time.Millisecond
 	command.Args[0] = argv[0]
 	command.Env = env
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
