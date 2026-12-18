@@ -276,7 +276,7 @@ var errBusy = errors.New("busy")
 
 // hold locks the archive entry for its removal: its descriptor (-1 for no directory); errBusy or not-exist.
 func hold(path string) (int, error) {
-	flags := syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW
+	flags := syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 	fd, err := syscall.Open(path, flags, 0)
 	if err == syscall.EACCES {
 		info, statErr := os.Lstat(path)

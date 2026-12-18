@@ -155,7 +155,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 		}
 		return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", pyjson.FormatG(*timeout)))
 	}
-	fd, err := syscall.Open(directory, syscall.O_RDONLY, 0)
+	fd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		<-lockGate
 		return &os.PathError{Op: "open", Path: directory, Err: err}
@@ -228,7 +228,7 @@ func TryLocked(create bool, body func(locked bool) error) error {
 	if !gate(time.Time{}, true) {
 		return body(false)
 	}
-	fd, err := syscall.Open(directory, syscall.O_RDONLY, 0)
+	fd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		<-lockGate
 		return body(false)
@@ -513,7 +513,7 @@ func appendLive(directory string, armed *fileID, relative, line string) {
 	if armed == nil {
 		return
 	}
-	handle, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	handle, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return
 	}
