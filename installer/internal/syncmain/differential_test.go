@@ -89,11 +89,12 @@ func maskDeliberate(text string) string {
 	return timestamp.ReplaceAllString(text, "<timestamp>")
 }
 
-// readinessLine is a line deciding a component's Go readiness (app.GoReady). The Python decides it before the install
-// lock for every configuration-only run; the Go installer inside the lock, after the preflight (#311): deliberately
-// later in the output.
-var readinessLine = regexp.MustCompile(`its Go commands build with the pinned Go|the Go modules go\.sum pins are not all in ` +
-	`the module cache|its Go commands wait on the pending packages`)
+// readinessLine is a line deciding a component's Go readiness (app.GoReady): a go-only component's "not synced" line
+// or another's "its Go commands <list> not built" one (#308). The Python decides it before the install lock for every
+// configuration-only run; the Go installer inside the lock, after the preflight (#311): deliberately later in the
+// output.
+var readinessLine = regexp.MustCompile(`(its Go commands|they) build with the pinned Go|the Go modules go\.sum pins are ` +
+	`not all in the module cache|(its Go commands|they) wait on the pending packages`)
 
 // readinessFirst moves the readiness lines first, in their order, on both sides: only their place differs.
 func readinessFirst(text string) string {
@@ -173,6 +174,9 @@ func (s diffSide) checkedLauncherDigest(t *testing.T, kitDirectory, text string)
 	return launcherDigest.ReplaceAllString(text, `"launcher": "<digest>"`)
 }
 
+// recordPath is the install record, relative to the home.
+const recordPath = ".local/state/loomatic/installed.json"
+
 type diffCase struct {
 	code int
 	args []string
@@ -244,6 +248,19 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 			seed: map[string]string{".gitconfig": "[user]\n\tname = Someone\n", ".zshrc": "export UNMANAGED=1\n"}},
 		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "ssh,git,zsh,claude"},
 			twice: true},
+		// #308: without the pinned Go, a component's Go commands are skipped and its optional skill stays off in either
+		// order, recorded under go_skipped, and on a later run that still cannot build them.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "claude,browser-debug"},
+			twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "browser-debug,claude"}},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "claude"},
+			seed: map[string]string{recordPath: `{"format": 1, "components": ["browser-debug", "claude"], "go_skipped": ["browser-debug"]}`,
+				".local/state/loomatic/browser-debug.installed": "browser-debug installed by loomatic bootstrap\n"}},
+		// A go_skipped entry of a component neither recorded nor marked any more is dropped.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "git"},
+			seed: map[string]string{recordPath: `{"format": 1, "components": ["git"], "go_skipped": ["browser-debug"]}`}},
+		// The doctor checks every kind's go sync roots (a dependencies and a custom kind's).
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "agent-shell,browser-debug,worktrunk", "--format", "json"}},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))
@@ -261,6 +278,9 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 		pySide, goSide := newDiffSide(t, "py"), newDiffSide(t, "go")
 		for _, side := range []diffSide{pySide, goSide} {
 			for relative, content := range c.seed {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(side.home, relative)), 0o755); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(filepath.Join(side.home, relative), []byte(content), 0o644); err != nil {
 					t.Fatal(err)
 				}
