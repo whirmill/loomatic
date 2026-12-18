@@ -382,6 +382,40 @@ def test_the_builder_refuses_a_package_that_is_no_units_command(tmp_path: Path) 
             go_build.build_go_binary(tmp_path / "go", tmp_path, package, tmp_path / "out", {})
 
 
+# A go whose offline `go mod download` creates the module cache (GOENV=off: GOMODCACHE, else GOPATH's, else ~/go's),
+# as the real one does before it finds a module missing, then fails; with $FAKE_CACHE_FILE it also writes that file
+# under the cache.
+CACHE_CREATING_GO = """#!/bin/sh
+cache="${GOMODCACHE:-${GOPATH:-$HOME/go}/pkg/mod}"
+mkdir -p "$cache/cache/download"
+[ -z "$FAKE_CACHE_FILE" ] || : > "$cache/$FAKE_CACHE_FILE"
+exit 1
+"""
+
+
+def test_the_offline_module_check_leaves_no_module_cache_it_created(tmp_path: Path) -> None:
+    # #304 N1: on a machine without ~/go/pkg/mod (tests/repo's launcher test, a fresh home), the configuration-only
+    # sync's check must not leave an empty module cache behind; a cache that was there, or one holding a file, stays.
+    import go_build
+    go = tmp_path / "go"
+    go.write_text(CACHE_CREATING_GO, encoding="utf-8")
+    go.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    base = {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+    for extra, created in (({}, home / "go"), ({"GOPATH": str(tmp_path / "gopath")}, tmp_path / "gopath"),
+                           ({"GOMODCACHE": str(tmp_path / "a/b/mod")}, tmp_path / "a")):
+        assert go_build.go_modules_cached(go, tmp_path, {**base, **extra}) is False
+        assert not created.exists(), f"{created} left behind ({extra or 'the default ~/go/pkg/mod'})"
+    existing = tmp_path / "existing-cache"
+    existing.mkdir()
+    assert go_build.go_modules_cached(go, tmp_path, {**base, "GOMODCACHE": str(existing)}) is False
+    assert existing.is_dir() and (existing / "cache/download").is_dir()
+    kept = tmp_path / "c/mod"
+    assert go_build.go_modules_cached(go, tmp_path, {**base, "GOMODCACHE": str(kept), "FAKE_CACHE_FILE": "x"}) is False
+    assert (kept / "x").is_file()
+
+
 def test_an_explicit_install_naming_only_the_go_key_downloads_the_modules(machine: Machine) -> None:
     # No go sync root selected (as agent-shell, which every harness machine has): the explicit install still downloads
     # the modules go.sum pins, in its package step, right after mise installs the pinned Go.
