@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """Verify installed pinned browser config isolation without launching a browser."""
-import importlib.util,tempfile,json,subprocess,os,pathlib,sys
-R=pathlib.Path(__file__).resolve().parents[2];H=R/'skills/browser-debug/scripts/browser_session.py'
-spec=importlib.util.spec_from_file_location('helper',H);m=importlib.util.module_from_spec(spec);sys.modules['helper']=m;spec.loader.exec_module(m)
+import tempfile,json,subprocess,os,pathlib,sys
+R=pathlib.Path(__file__).resolve().parents[2]
+# The configuration browser-session embeds and writes to ~/.local/state/loomatic/browser-session/owned-browser.json
+# before an open (tools/helpers/internal/browsersession, a Go command since #308).
+CONFIG=R/'tools/helpers/internal/browsersession/owned-browser.json'
+def owned_environment(environ,global_root):
+ # browser-session's OwnedEnvironment: the pinned resolver merges a global config even with an explicit --config,
+ # so the Playwright MCP and test variables and the shared session name are dropped and its config root isolated.
+ env={k:v for k,v in environ.items() if not k.startswith(('PLAYWRIGHT_MCP_','PWTEST_')) and k!='PLAYWRIGHT_CLI_SESSION'}
+ env['PWTEST_CLI_GLOBAL_CONFIG']=str(global_root);return env
 import shutil
+if not shutil.which('browser-session'): raise SystemExit('Install the browser-debug component first: python3 installer/sync.py install --yes --components browser-debug')
 cli=shutil.which('playwright-cli')
 if not cli: raise SystemExit('Install the browser-debug component first: python3 installer/sync.py install --yes --components browser-debug')
 assert subprocess.check_output([cli,'--version'],text=True).strip()=='0.1.25', 'Verify adapter compatibility before upgrading the CLI'
@@ -26,10 +34,7 @@ with tempfile.TemporaryDirectory() as raw:
  for d in (project,unsafe):
   (d/'.playwright').mkdir(parents=True);(d/'.playwright/cli.config.json').write_text(json.dumps(bad))
  env=dict(os.environ);env.update(PLAYWRIGHT_MCP_CDP_ENDPOINT='http://127.0.0.1:54322',PLAYWRIGHT_MCP_USER_DATA_DIR='/tmp/not-owned',PWTEST_CLI_GLOBAL_CONFIG=str(unsafe))
- original=os.environ.copy()
- try:
-  os.environ.update(env);owned=m.owned_environment(safe)
- finally:os.environ.clear();os.environ.update(original)
+ owned=owned_environment(env,safe)
  code='''const {tools}=require(process.argv[1]); (async()=>{let c=await tools.resolveCLIConfigForCLI(process.argv[2],"adversarial",{browser:"chrome",idleTimeout:600000,config:process.argv[3]},process.env);if(!c.browser.isolated||c.browser.cdpEndpoint||c.browser.remoteEndpoint||c.browser.userDataDir||c.extension||c.browser.initScript||c.browser.initPage||c.timeouts.idle!==600000||c.browser.launchOptions.channel!=="chrome")throw Error("ambient config escaped");console.log(JSON.stringify({isolated:c.browser.isolated,idleTimeout:c.timeouts.idle,channel:c.browser.launchOptions.channel}));})().catch(e=>{console.error(e.message);process.exit(1)});'''
- p=subprocess.run([node_executable,'-e',code,core,str(root/'daemon'),str(H.with_name('owned-browser.json'))],cwd=project,env=owned,text=True,capture_output=True);assert p.returncode==0,p.stderr
+ p=subprocess.run([node_executable,'-e',code,core,str(root/'daemon'),str(CONFIG)],cwd=project,env=owned,text=True,capture_output=True);assert p.returncode==0,p.stderr
  print(p.stdout)

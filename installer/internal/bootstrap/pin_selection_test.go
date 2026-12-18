@@ -108,6 +108,11 @@ func newPinFixture(t *testing.T) *pinFixture {
 			f.copy(t, source)
 		}
 	}
+	// The Go pin the default components' go sync roots build with (#308), and the pinned Go, stood in for.
+	f.copy(t, "installer/mise.toml")
+	if _, err := fixture.ProvideFakeGo(f.home, f.repo); err != nil {
+		t.Fatal(err)
+	}
 	f.write(t, "README.md", "base\n")
 	f.commit(t, "base")
 	return f

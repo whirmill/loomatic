@@ -2,7 +2,8 @@
 
 The Go of installer/mise.toml (the installer's build toolchain) is the one CI sets up: actions/setup-go in
 _go-unit.yml, pr-gate.yml, nightly.yml's verify job (linked where the installer resolves the pinned Go in its fixture
-home) and, behind their `go` input, _python-unit.yml and _node-unit.yml names the same version, pinned by commit SHA.
+home), nightly-rerun.yml (it builds the Go nightly-rerun) and, behind their `go` input, _python-unit.yml and
+_node-unit.yml names the same version, pinned by commit SHA.
 go.mod's module path is the repository's, its `go` directive the pin's language version (major.minor); it requires
 directly only the dependencies the owner approved (2026-12-18: BurntSushi/toml, modernc.org/sqlite, golang.org/x/sys,
 golang.org/x/term), the rest marked indirect, go.sum pins every one of them, and no Loomatic Go file imports another
@@ -26,7 +27,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 SETUP_GO = re.compile(r"^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$", re.MULTILINE)
 GO_VERSION = re.compile(r'^\s+go-version: "([^"]+)" # installer/mise\.toml go$', re.MULTILINE)
 GO_ENV = ("GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", 'GOWORK: "off"', 'CGO_ENABLED: "0"')
-SETUP_FILES = ("_go-unit.yml", "pr-gate.yml", "nightly.yml", "_python-unit.yml", "_node-unit.yml")
+SETUP_FILES = ("_go-unit.yml", "pr-gate.yml", "nightly.yml", "_python-unit.yml", "_node-unit.yml", "nightly-rerun.yml")
 # The owner's approved dependencies (principle 2): a new one is a new owner decision.
 DEPENDENCIES = {"github.com/BurntSushi/toml", "modernc.org/sqlite", "golang.org/x/sys", "golang.org/x/term"}
 MODULE = "github.com/whirmill/loomatic"
@@ -103,7 +104,7 @@ def test_the_nightly_verify_job_exposes_the_pinned_go_where_the_installer_resolv
     assert verify.index("Expose the pinned Go") < verify.index("Install into a fixture home")
 
 
-@pytest.mark.parametrize("file", ["_go-unit.yml", "pr-gate.yml"])
+@pytest.mark.parametrize("file", ["_go-unit.yml", "pr-gate.yml", "nightly-rerun.yml"])
 def test_the_go_commands_of_ci_run_offline(file: str) -> None:
     text = (WORKFLOWS / file).read_text(encoding="utf-8")
     for setting in GO_ENV:

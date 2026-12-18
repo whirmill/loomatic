@@ -5,6 +5,7 @@ package browsersession
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/whirmill/loomatic/tests/gokit"
@@ -86,18 +88,23 @@ func TestOwnedEnvironmentAndIsolatedConfig(t *testing.T) {
 	if !reflect.DeepEqual(env, []string{"KEEP=1", "PWTEST_CLI_GLOBAL_CONFIG=/isolated"}) {
 		t.Errorf("owned environment %q", env)
 	}
-	var shipped, embedded any
-	data, err := os.ReadFile(filepath.Join(root, "skills/browser-debug/scripts/owned-browser.json"))
-	if err != nil || json.Unmarshal(data, &shipped) != nil || json.Unmarshal(OwnedBrowserConfig, &embedded) != nil {
-		t.Fatalf("read the configurations: %v", err)
+	// The embedded configuration is the one the runtime probe checks (installer/checks/check_browser_runtime.py reads
+	// this package's owned-browser.json), the skill's former scripts/owned-browser.json.
+	var embedded any
+	if err := json.Unmarshal(OwnedBrowserConfig, &embedded); err != nil {
+		t.Fatalf("read the configuration: %v", err)
 	}
 	want := map[string]any{"browser": map[string]any{"isolated": true}}
-	if !reflect.DeepEqual(shipped, want) || !reflect.DeepEqual(embedded, want) {
-		t.Errorf("configurations %v and %v, want %v", shipped, embedded, want)
+	if !reflect.DeepEqual(embedded, want) {
+		t.Errorf("configuration %v, want %v", embedded, want)
+	}
+	probe, _ := os.ReadFile(filepath.Join(root, "installer/checks/check_browser_runtime.py"))
+	if !strings.Contains(string(probe), "'tools/helpers/internal/browsersession/owned-browser.json'") {
+		t.Error("the runtime probe does not check the embedded configuration")
 	}
 	skill, _ := os.ReadFile(filepath.Join(root, "skills/browser-debug/SKILL.md"))
-	if !strings.Contains(string(skill), "browser_session.py") && !strings.Contains(string(skill), "browser-session") {
-		t.Error("the browser-debug skill does not name its session helper")
+	if !strings.Contains(string(skill), "browser-session --session") {
+		t.Error("the browser-debug skill does not call its session helper by name")
 	}
 }
 
@@ -239,5 +246,25 @@ func TestMainRunsTheOwnedSession(t *testing.T) {
 	}
 	if _, err := os.Stat(log); err == nil {
 		t.Error("playwright-cli ran for a refused command or a pin mismatch")
+	}
+}
+
+// A command that exits 0 while a background process it started (playwright-cli's daemon) keeps non-file stdio open:
+// run reports its exit status once WaitDelay closes the pipes, never exec.ErrWaitDelay as a failed start (the PR #315
+// re-review: Main turned it into FileNotFoundError).
+func TestRunReportsTheStatusWhenABackgroundDaemonKeepsThePipesOpen(t *testing.T) {
+	home := gokit.Home(t)
+	bin := filepath.Join(home, "bin")
+	os.MkdirAll(bin, 0o755)
+	os.WriteFile(filepath.Join(bin, "daemonizing"), []byte("#!/bin/sh\necho started\nsleep 3 &\nexit 0\n"), 0o755)
+	var stdout, stderr bytes.Buffer
+	started := time.Now()
+	code, err := run(context.Background(), []string{"daemonizing"}, []string{"PATH=" + gokit.SystemPath(bin)},
+		strings.NewReader(""), &stdout, &stderr)
+	if err != nil || code != 0 || stdout.String() != "started\n" {
+		t.Fatalf("run: exit %d, error %v, stdout %q", code, err, stdout.String())
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Errorf("run waited %s for the daemon's pipes", elapsed)
 	}
 }

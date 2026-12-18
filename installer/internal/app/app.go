@@ -57,6 +57,9 @@ type App struct {
 	packageLists      *pkglists.Lists
 	goModules         goState
 	hooksPython       string
+	// goUnready is the run's components whose Go commands it cannot build and that the home did not have (GoUnready,
+	// set by the install before any harness syncs): no optional skill of theirs, whatever marker they get mid-run.
+	goUnready map[string]bool
 	// Preview is a metadata-only run: no home, overlay or machine backend is read.
 	Preview              bool
 	configurationStarted bool

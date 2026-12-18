@@ -10,6 +10,7 @@ package syncmain
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -261,6 +262,11 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	home := filepath.Join(f.base, "home-policy")
 	os.Mkdir(home, 0o777)
 	record := upgradedHome(t, f.repo, home, filepath.Join(f.base, "overlay-policy"), python)
+	// An upgraded home has the pinned Go its components' Go commands build with (agent-shell's go key since the Go
+	// port's stage 0; herdr, rex, worktrunk and the toolbelt build theirs since #308), stood in for.
+	if _, err := fixture.ProvideFakeGo(home, f.repo); err != nil {
+		t.Fatal(err)
+	}
 	postMerge := "{self} install --yes --skip-dependency-install"
 	done := f.shell(t, home, path, postMerge)
 	output := done.stdout + done.stderr

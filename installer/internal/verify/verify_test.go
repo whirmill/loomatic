@@ -331,13 +331,16 @@ func expectSelected(t *testing.T, want []string, paths ...string) {
 
 var harnessChecks = []string{"pi", "claude", "antigravity"}
 
-// The helper commands left their components' directories for tools/helpers/bin (#174); each still calls for the
-// check its former directory did.
+// The helper commands left their components' directories for tools/helpers (#174); each still calls for the check its
+// former directory did: the shell ones in bin/, the Go ones (#308) by their command and logic packages.
 func TestAMovedHelperCallsForTheRuntimeCheckOfItsComponent(t *testing.T) {
-	expectSelected(t, []string{"rex"}, "tools/helpers/bin/rex", "tools/helpers/bin/rex-app-settings")
-	expectSelected(t, []string{"worktrunk"}, "tools/helpers/bin/wt-hydrate")
+	expectSelected(t, []string{"rex"}, "tools/helpers/bin/rex", "tools/helpers/cmd/rex-app-settings/main.go",
+		"tools/helpers/internal/rexappsettings/rexappsettings.go")
+	expectSelected(t, []string{"worktrunk"}, "tools/helpers/cmd/wt-hydrate/main.go",
+		"tools/helpers/internal/wthydrate/wthydrate.go")
 	expectSelected(t, []string{"pi"}, "tools/helpers/bin/safe-run")
-	expectSelected(t, []string{"herdr"}, "tools/helpers/bin/via-egress")
+	expectSelected(t, []string{"herdr"}, "tools/helpers/cmd/via-egress/main.go",
+		"tools/helpers/internal/viaegress/viaegress.go")
 	expectSelected(t, nil, "tools/helpers/bin/agent-aware-ssh-sign")
 }
 

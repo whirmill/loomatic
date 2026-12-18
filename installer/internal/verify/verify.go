@@ -90,16 +90,17 @@ var Runtime = []Entry{
 		engine + "skill_selection.py", "tools/forge/lib/", checksDir + "check_claude_runtime.py"}, harnessConfig),
 		[]string{"claude-code"}},
 	{"worktrunk", join([]string{"dotfiles/worktrunk/", engine + "worktrunk_config.py",
-		checksDir + "check_worktrunk_runtime.py", "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate"},
+		checksDir + "check_worktrunk_runtime.py", "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/",
+		"tools/helpers/internal/wthydrate/"},
 		harnessConfig), []string{"worktrunk"}},
 	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
-		"tools/helpers/bin/via-egress", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py"},
+		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py"},
 		harnessConfig), []string{"herdr"}},
 	{"antigravity", join([]string{"dotfiles/antigravity/", "skills/", engine + "antigravity_config.py",
 		engine + "skill_selection.py", "tools/forge/lib/", checksDir + "check_antigravity_runtime.py"}, harnessConfig),
 		[]string{"antigravity", "antigravity-cli"}},
-	{"rex", join([]string{"dotfiles/rex/"}, mux, []string{"tools/helpers/bin/rex", engine + "rex_",
-		checksDir + "check_rex_runtime.py"}, harnessConfig), []string{"rex"}},
+	{"rex", join([]string{"dotfiles/rex/"}, mux, []string{"tools/helpers/bin/rex", "tools/helpers/cmd/rex-app-settings/",
+		"tools/helpers/internal/rexappsettings/", engine + "rex_", checksDir + "check_rex_runtime.py"}, harnessConfig), []string{"rex"}},
 }
 
 // LiveOnly is the components with a live probe only.

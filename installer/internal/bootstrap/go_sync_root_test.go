@@ -23,10 +23,12 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/app"
 	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/gobuild"
+	"github.com/whirmill/loomatic/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/installer/internal/manifest"
 	"github.com/whirmill/loomatic/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/installer/internal/platforms"
 	"github.com/whirmill/loomatic/installer/internal/py"
+	"github.com/whirmill/loomatic/installer/internal/skills"
 )
 
 const goHelloComponent = `
@@ -312,52 +314,66 @@ func TestAnUnchangedCommandIsLeftAsItIsAndAnotherFileThereMovesToTheBackup(t *te
 	}
 }
 
-func TestTheConfigurationOnlySyncWithoutThePinnedGoStopsTheComponentWithOneLine(t *testing.T) {
-	m := newGoMachine(t)
-	code, output := m.install(t, "", []string{"--skip-dependency-install"})
-	if code != 0 {
-		t.Fatal(tail(output))
-	}
+// goLines is output's lines naming component and containing marker (the Python's [line for line in ... if ...]).
+func goLines(output, component, marker string) []string {
 	var lines []string
 	for _, line := range strings.Split(output, "\n") {
-		if strings.Contains(line, "gohello not synced") {
+		if strings.Contains(line, component) && strings.Contains(line, marker) {
 			lines = append(lines, line)
 		}
 	}
+	return lines
+}
+
+// Owner decision (#308): the component's other files sync, marked and recorded as otherwise; only its Go commands are
+// skipped, one line naming the explicit install, and a former command stays in place.
+func TestTheConfigurationOnlySyncWithoutThePinnedGoSkipsOnlyTheGoCommandsWithOneLine(t *testing.T) {
+	m := newGoMachine(t)
+	writeText(t, m.target(), "the former hello\n")
+	code, output := m.install(t, "", []string{"--skip-dependency-install"})
+	if code != 0 { // the other skipped package steps' convention: a line, and the run goes on
+		t.Fatal(tail(output))
+	}
+	lines := goLines(output, "gohello", "Go")
 	goPath := filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go")
-	if !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello not synced: its Go commands build with the " +
-		"pinned Go " + m.pin + " (installer/mise.toml), which is not at " + goPath + "; an explicit install puts it there: " +
-		"installer/sync.py install --yes --components gohello"}) {
+	if !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not built: they " +
+		"build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " + goPath + "; an explicit install " +
+		"puts it there: installer/sync.py install --yes --components gohello"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
-	if exists(m.target()) || exists(filepath.Join(m.home, ".local/share/hello")) ||
-		exists(filepath.Join(m.home, ".local/state/loomatic/gohello.installed")) ||
-		len(m.calls(t, "go-")) > 0 || len(m.calls(t, "path-go")) > 0 || len(m.calls(t, "mise ")) > 0 {
-		t.Fatal("something of the component was synced or a go ran")
+	if readText(t, filepath.Join(m.home, ".local/share/hello/README")) != "hello\n" ||
+		!exists(filepath.Join(m.home, ".local/state/loomatic/gohello.installed")) || !slices.Contains(m.recorded(t), "gohello") {
+		t.Fatal("the component's other files were not synced, marked and recorded")
+	}
+	if readText(t, m.target()) != "the former hello\n" || len(m.backups(t)) > 0 {
+		t.Fatal("the former command was not left in place")
+	}
+	// No go ran (neither mise's nor the PATH's).
+	if len(m.calls(t, "go-")) > 0 || len(m.calls(t, "path-go")) > 0 || len(m.calls(t, "mise ")) > 0 {
+		t.Fatal("a go ran")
 	}
 }
 
-func TestTheConfigurationOnlySyncWithoutTheModulesInTheCacheStopsTheComponent(t *testing.T) {
+func TestTheConfigurationOnlySyncWithoutTheModulesInTheCacheSkipsOnlyTheGoCommands(t *testing.T) {
 	m := newGoMachine(t)
 	if code, output := m.install(t, "", nil); code != 0 || !isRegularFile(m.target()) {
 		t.Fatal(tail(output))
 	}
-	os.Remove(m.target())
-	code, output := m.install(t, "", []string{"--skip-dependency-install"}, "FAKE_MODULES_MISSING=1")
-	var lines []string
-	for _, line := range strings.Split(output, "\n") {
-		if strings.Contains(line, "gohello not synced") {
-			lines = append(lines, line)
-		}
-	}
-	if code != 0 || !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello not synced: the Go modules go.sum " +
-		"pins are not all in the module cache, and this sync downloads nothing; an explicit install downloads them: " +
-		"installer/sync.py install --yes --components gohello"}) {
+	os.Remove(filepath.Join(m.home, ".local/share/hello/README"))
+	code, output := m.install(t, "", []string{"--skip-dependency-install"}, "FAKE_MODULES_MISSING=1", "FAKE_BUILD=rebuilt")
+	lines := goLines(output, "gohello", "Go")
+	if code != 0 || !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not " +
+		"built: the Go modules go.sum pins are not all in the module cache, and this sync downloads nothing; an explicit " +
+		"install downloads them: installer/sync.py install --yes --components gohello"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
+	// The former build stays; the component's file syncs again.
 	if !reflect.DeepEqual(m.calls(t, "go-mod ")[1:], []string{"go-mod mod download proxy=off flags=-mod=readonly"}) ||
-		len(m.calls(t, "go-args ")) != 1 || exists(m.target()) {
-		t.Fatal("built without the modules")
+		len(m.calls(t, "go-args ")) != 1 || readText(t, m.target()) != "fake binary\n" {
+		t.Fatal("built without the modules, or the former build was not kept")
+	}
+	if readText(t, filepath.Join(m.home, ".local/share/hello/README")) != "hello\n" {
+		t.Fatal("the component's file was not synced again")
 	}
 }
 
@@ -432,7 +448,8 @@ func TestTheManifestRefusesAGoSyncRootOfAnotherShape(t *testing.T) {
 		{py.NewObject("type", "go", "source", "tools/hello/cmd/hello", "target", "/usr/local/bin/hello"), "sync"},
 		{py.NewObject("type", "go", "source", "tools/hello/cmd/hello", "target", "~/../hello"), "sync"},
 		{py.NewObject("type", "go", "source", "tools/hello/cmd/hello", "target", "~/.local/bin/hello", "backup", true), "sync"},
-		{py.NewObject("type", "go", "source", "tools/hello/cmd/hello", "target", "~/.local/bin/hello"), "dependencies"},
+		{py.NewObject("type", "go", "source", "tools/hello/hello", "target", "~/.local/bin/hello"), "dependencies"},
+		{py.NewObject("type", "go", "source", "tools/hello/cmd/hello", "target", "/usr/local/bin/hello"), "sync_worktrunk"},
 	} {
 		manifestData := m.manifest(t)
 		if issues := manifest.Validate(manifestData); len(issues) > 0 {
@@ -440,14 +457,38 @@ func TestTheManifestRefusesAGoSyncRootOfAnotherShape(t *testing.T) {
 		}
 		component := py.Dict(py.Dict(manifestData.Value("components")).Value("gohello"))
 		component.Set("kind", item.kind)
-		py.Iter(component.Value("sync_roots"))[0] = item.root
+		component.Set("sync_roots", []any{item.root})
 		if item.kind == "dependencies" {
 			component.Set("packages", py.NewObject("mise", []any{"node"}))
 		}
 		if !slices.ContainsFunc(manifest.Validate(manifestData), func(issue string) bool {
-			return strings.Contains(issue, "a go sync root of a sync component builds source tools/<unit>/cmd/<binary>")
+			return strings.Contains(issue, "a go sync root builds source tools/<unit>/cmd/<binary>")
 		}) {
 			t.Fatalf("%s accepted", py.Repr(item.root))
+		}
+	}
+}
+
+// The Go port's PR B (#308): a dependencies component's commands (agent-shell's focused-checks, browser-debug's
+// browser-session) and a custom kind's (worktrunk's wt-hydrate) are go sync roots; any other sync root of theirs would
+// be ignored by their sync, so the manifest refuses it.
+func TestAComponentOfAnotherKindMayHaveGoSyncRootsAndOnlyThem(t *testing.T) {
+	m := newGoMachine(t)
+	for _, kind := range []string{"dependencies", "sync_worktrunk"} {
+		manifestData := m.manifest(t)
+		component := py.Dict(py.Dict(manifestData.Value("components")).Value("gohello"))
+		component.Set("kind", kind)
+		component.Set("packages", py.NewObject("mise", []any{"node"}))
+		component.Set("sync_roots", slices.Clone(py.Iter(component.Value("sync_roots"))[:1]))
+		if issues := manifest.Validate(manifestData); len(issues) > 0 {
+			t.Fatalf("%s: %q", kind, issues)
+		}
+		component.Set("sync_roots", append(py.Iter(component.Value("sync_roots")),
+			py.NewObject("type", "file", "source", "tools/hello/README", "target", "~/README")))
+		if !slices.ContainsFunc(manifest.Validate(manifestData), func(issue string) bool {
+			return strings.Contains(issue, "components.gohello.sync_roots: a "+kind+" component has only go sync roots")
+		}) {
+			t.Fatalf("%s: a file sync root accepted", kind)
 		}
 	}
 }
@@ -548,12 +589,23 @@ func TestAFailedModuleDownloadStopsTheExplicitInstallBeforeAnyConfiguration(t *t
 	}
 }
 
-func TestAStoppedComponentTheHomeDidNotHaveIsNotRecorded(t *testing.T) {
+// A component that is nothing but its Go commands (GoOnly, as discord) has nothing else to sync: without its Go it is
+// stopped whole, and a home that did not have it does not record it (#320).
+func TestAComponentThatIsOnlyGoCommandsIsStoppedAndNotRecordedWhereTheHomeDidNotHaveIt(t *testing.T) {
 	m := newGoMachine(t)
-	if code, output := m.install(t, "", []string{"--skip-dependency-install"}); code != 0 || !strings.Contains(output, "gohello not synced") ||
-		slices.Contains(m.recorded(t), "gohello") {
+	manifestPath := filepath.Join(m.repo, "installer/manifest.toml")
+	readme := "\n[[components.gohello.sync_roots]]\ntype = \"file\"\nsource = \"tools/hello/README\"\n" +
+		"target = \"~/.local/share/hello/README\"\n"
+	if strings.Count(readText(t, manifestPath), readme) != 1 {
+		t.Fatal("the README root is not in the fixture manifest once")
+	}
+	writeText(t, manifestPath, strings.Replace(readText(t, manifestPath), readme, "", 1))
+	if code, output := m.install(t, "", []string{"--skip-dependency-install"}); code != 0 ||
+		!strings.Contains(output, "Configuration only: gohello not synced: its Go commands build with the pinned Go") ||
+		slices.Contains(m.recorded(t), "gohello") || exists(filepath.Join(m.home, ".local/state/loomatic/gohello.installed")) {
 		t.Fatal(tail(output))
 	}
+	// One the home has stays recorded while a sync cannot build it (its last build stays in place).
 	if code, output := m.install(t, "", nil); code != 0 || !slices.Contains(m.recorded(t), "gohello") {
 		t.Fatal(tail(output))
 	}
@@ -564,6 +616,9 @@ func TestAStoppedComponentTheHomeDidNotHaveIsNotRecorded(t *testing.T) {
 	}
 }
 
+// InstallGoBinary checks GoReady itself: on the configuration-only sync, modules missing from the cache or no pinned Go
+// skip the component's Go commands with its one line (once per run), build nothing and report false; the component
+// itself is not stopped (it has other files: not GoOnly).
 func TestACustomKindsGoCommandCannotSkipTheReadinessCheck(t *testing.T) {
 	m := newGoMachine(t)
 	if code, output := m.install(t, "", nil); code != 0 {
@@ -588,27 +643,22 @@ func TestACustomKindsGoCommandCannotSkipTheReadinessCheck(t *testing.T) {
 			}
 			results = append(results, built)
 		}
-		var lines []string
-		for _, line := range strings.Split(out.String(), "\n") {
-			if strings.Contains(line, "gohello not synced") {
-				lines = append(lines, line)
-			}
-		}
-		return results, a.StoppedComponents, lines
+		return results, a.StoppedComponents, goLines(out.String(), "gohello", "not built")
 	}
 	results, stopped, lines := calls("FAKE_MODULES_MISSING=1")
-	if !reflect.DeepEqual(results, []bool{false, false}) || !reflect.DeepEqual(stopped, map[string]bool{"gohello": true}) ||
-		!reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello not synced: the Go modules go.sum pins are not " +
-			"all in the module cache, and this sync downloads nothing; an explicit install downloads them: installer/sync.py " +
-			"install --yes --components gohello"}) {
+	if !reflect.DeepEqual(results, []bool{false, false}) || len(stopped) != 0 ||
+		!reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not built: the Go " +
+			"modules go.sum pins are not all in the module cache, and this sync downloads nothing; an explicit install " +
+			"downloads them: installer/sync.py install --yes --components gohello"}) {
 		t.Fatalf("%v %v %q", results, stopped, lines)
 	}
 	os.RemoveAll(filepath.Join(m.root, "mise/mise_data_dir/installs/go"))
 	results, stopped, lines = calls()
-	if !reflect.DeepEqual(results, []bool{false, false}) || !reflect.DeepEqual(stopped, map[string]bool{"gohello": true}) ||
-		!reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello not synced: its Go commands build with the " +
-			"pinned Go " + m.pin + " (installer/mise.toml), which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go",
-			m.pin, "bin/go") + "; an explicit install puts it there: installer/sync.py install --yes --components gohello"}) {
+	if !reflect.DeepEqual(results, []bool{false, false}) || len(stopped) != 0 ||
+		!reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not built: they " +
+			"build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
+			filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it there: " +
+			"installer/sync.py install --yes --components gohello"}) {
 		t.Fatalf("%v %v %q", results, stopped, lines)
 	}
 	if len(m.calls(t, "go-args ")) != builds || len(m.calls(t, "path-go")) > 0 || exists(m.target()) {
@@ -649,4 +699,376 @@ func TestAGoSyncRootImpliesMiseFromThePlatformsSystemList(t *testing.T) {
 	check("darwin", map[string][]string{"brew": {"mise"}, "distro": {}, "mise": {"go"}, "uv": {}})
 	py.Dict(py.Iter(py.Dict(py.Dict(manifestData.Value("components")).Value("gohello")).Value("sync_roots"))[0]).Set("platform", "darwin")
 	check("linux", map[string][]string{"brew": {}, "distro": {}, "mise": {}, "uv": {}})
+}
+
+// A dependencies component with a go sync root (as agent-shell's focused-checks and browser-debug's browser-session).
+const goToolComponent = `
+[components.gotool]
+kind = "dependencies"
+label = "A Go command of a dependencies component (a test fixture)"
+installed_marker = "~/.local/state/loomatic/gotool.installed"
+description = "A fixture dependencies component whose only file is a Go command."
+consequences = ["Installs the pinned Go and builds ~/.local/bin/gotool."]
+packages = { brew = ["mise"], distro = ["mise"], mise = ["go"] }
+targets = ["~/.local/bin/gotool", "~/.local/state/loomatic/gotool.installed"]
+
+[[components.gotool.sync_roots]]
+type = "go"
+source = "tools/hello/cmd/hello"
+target = "~/.local/bin/gotool"
+`
+
+// #308: its packages install only on the explicit install, its Go command on every sync (code arrives with every
+// merge); a home without the component gets nothing of it from a configuration-only sync, not even a line about Go.
+func TestADependenciesComponentsGoCommandIsBuiltOnEverySyncWhereTheHomeHasIt(t *testing.T) {
+	m := newGoMachine(t)
+	m.addComponent(t, goToolComponent)
+	target, marker := filepath.Join(m.home, ".local/bin/gotool"), filepath.Join(m.home, ".local/state/loomatic/gotool.installed")
+	code, output := m.install(t, "gotool", []string{"--skip-dependency-install"})
+	if code != 0 || !strings.Contains(output, "gotool syncs no files; its packages are skipped on a configuration-only run") ||
+		strings.Contains(output, "gotool not synced") || len(m.calls(t, "go-")) > 0 {
+		t.Fatal(tail(output))
+	}
+	if exists(target) || exists(marker) || slices.Contains(m.recorded(t), "gotool") {
+		t.Fatal("a configuration-only sync gave a home without the component something of it")
+	}
+	if code, output := m.install(t, "gotool", nil); code != 0 || readText(t, target) != "fake binary\n" || !exists(marker) ||
+		!slices.Contains(m.recorded(t), "gotool") {
+		t.Fatal(tail(output))
+	}
+	code, output = m.install(t, "gotool", []string{"--skip-dependency-install"}, "FAKE_BUILD=rebuilt binary")
+	if code != 0 || !strings.Contains(output, "gotool builds only its Go commands; its packages are skipped on a configuration-only run") ||
+		readText(t, target) != "rebuilt binary\n" {
+		t.Fatal(tail(output))
+	}
+	// Without the pinned Go, the home keeps its last build and the component stays marked and recorded.
+	os.RemoveAll(filepath.Join(m.root, "mise/mise_data_dir/installs/go"))
+	os.Remove(marker)
+	code, output = m.install(t, "gotool", []string{"--skip-dependency-install"})
+	if code != 0 || !strings.Contains(output, "Configuration only: gotool: its Go commands gotool not built: they build with the pinned Go") ||
+		readText(t, target) != "rebuilt binary\n" || !slices.Contains(m.recorded(t), "gotool") {
+		t.Fatal(tail(output))
+	}
+}
+
+// A custom kind's go sync root (#308): the worktrunk component syncs its managed files, then builds wt-hydrate; the
+// former Python launcher there moves to the run's backup. Without the pinned Go, its files still sync and it is
+// recorded (owner decision): only wt-hydrate is skipped, the former launcher left in place.
+func TestWorktrunksWtHydrateIsItsGoSyncRootsBuildAndTheFormerLauncherMovesToTheBackup(t *testing.T) {
+	m := newGoMachine(t)
+	hydrate, config := filepath.Join(m.home, ".local/bin/wt-hydrate"), filepath.Join(m.home, ".config/worktrunk/config.toml")
+	// The fake mise links no wt: the component's own package (Worktrunk) is not under test here.
+	manifestPath := filepath.Join(m.repo, "installer/manifest.toml")
+	packages := `packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }`
+	if strings.Count(readText(t, manifestPath), packages) != 1 {
+		t.Fatal("worktrunk's packages are not in the fixture manifest once")
+	}
+	writeText(t, manifestPath, strings.Replace(readText(t, manifestPath), packages, `packages = { distro = ["mise"] }`, 1))
+	former := "#!/usr/bin/env python3\n# the former wt-hydrate launcher\n"
+	writeText(t, hydrate, former)
+	code, output := m.install(t, "worktrunk", []string{"--skip-dependency-install"})
+	if code != 0 {
+		t.Fatal(tail(output))
+	}
+	if lines := goLines(output, "worktrunk", "not built"); !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: " +
+		"worktrunk: its Go commands wt-hydrate not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), " +
+		"which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install " +
+		"puts it there: installer/sync.py install --yes --components worktrunk"}) {
+		t.Fatalf("%q\n%s", lines, tail(output))
+	}
+	if readText(t, hydrate) != former || !isRegularFile(config) || !slices.Contains(m.recorded(t), "worktrunk") {
+		t.Fatal(tail(output))
+	}
+	code, output = m.install(t, "worktrunk", nil)
+	if code != 0 || readText(t, hydrate) != "fake binary\n" || !isRegularFile(hydrate) || !isRegularFile(config) {
+		t.Fatal(tail(output))
+	}
+	if info, _ := os.Stat(hydrate); info.Mode().Perm() != 0o755 {
+		t.Fatalf("wt-hydrate mode %o", info.Mode().Perm())
+	}
+	var args []string
+	for _, line := range m.calls(t, "go-args ") {
+		if strings.Contains(line, "wt-hydrate") {
+			args = append(args, line)
+		}
+	}
+	if len(args) != 1 || !strings.HasSuffix(args[0], " ./tools/helpers/cmd/wt-hydrate") {
+		t.Fatalf("go-args %q", args)
+	}
+	var backups []string
+	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "wt-hydrate" && strings.Contains(path, "backups") {
+			backups = append(backups, readText(t, path))
+		}
+		return nil
+	})
+	if !reflect.DeepEqual(backups, []string{former}) || !slices.Contains(m.recorded(t), "worktrunk") {
+		t.Fatalf("backups %q", backups)
+	}
+}
+
+// addHelloSkill adds an optional skill, hello, bound to the gohello component (skills/selection.toml); its Claude
+// copy's path.
+func (m *goMachine) addHelloSkill(t *testing.T) string {
+	t.Helper()
+	selection := filepath.Join(m.repo, "skills/selection.toml")
+	writeText(t, selection, readText(t, selection)+"\n[optional.hello]\ncomponent = \"gohello\"\nfiles = [\"SKILL.md\"]\n")
+	writeText(t, filepath.Join(m.repo, "skills/hello/SKILL.md"),
+		"---\nname: hello\ndescription: A fixture skill bound to the gohello component.\n---\n\n# Hello\n")
+	return filepath.Join(m.home, ".claude/skills/hello/SKILL.md")
+}
+
+// putPinnedGo puts the pinned Go under mise's installs, as an explicit install's package step puts it (the fake mise),
+// without an explicit install of gohello: that one would also sync every installed harness its newly enabled skill
+// reaches (SkillDependents), and the fake mise cannot install Claude's toolbelt.
+func (m *goMachine) putPinnedGo(t *testing.T) {
+	t.Helper()
+	command := exec.Command(filepath.Join(m.bin, "mise"), "install", "--locked", "go")
+	command.Env = m.env()
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+}
+
+// goSkippedRecord is the components the home's install record lists as recorded without their Go commands.
+func (m *goMachine) goSkippedRecord(t *testing.T) []string {
+	data, err := os.ReadFile(filepath.Join(m.home, ".local/state/loomatic/installed.json"))
+	if err != nil {
+		return nil
+	}
+	value, _ := py.Loads(string(data))
+	names, _ := py.StringList(py.GetOr(py.Dict(value), "go_skipped", []any{}))
+	return names
+}
+
+// helloEnabled reports the hello skill is among the home's enabled optional skills.
+func (m *goMachine) helloEnabled(t *testing.T) bool {
+	enabled, err := skills.EnabledOptional(m.repo, m.home, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return enabled["hello"]
+}
+
+// Owner decision (#308): no optional skill without its command. A home that did not have the component gets its files
+// and record but not its skill while its Go commands cannot be built; once built, the skill comes, and a later run
+// that cannot build them keeps it (the home has the component, and its former command).
+func TestAComponentWhoseGoCommandsAreSkippedBringsItsSkillOnlyWhereTheHomeHadIt(t *testing.T) {
+	m := newGoMachine(t)
+	skill := m.addHelloSkill(t)
+	code, output := m.install(t, "claude,gohello", []string{"--skip-dependency-install"})
+	if code != 0 || !strings.Contains(output, "Configuration only: gohello: its Go commands hello not built") {
+		t.Fatal(tail(output))
+	}
+	if !isRegularFile(filepath.Join(m.home, ".local/share/hello/README")) || !slices.Contains(m.recorded(t), "gohello") ||
+		exists(skill) || !isRegularFile(filepath.Join(m.home, ".claude/skills/implementation/SKILL.md")) {
+		t.Fatal(tail(output))
+	}
+	m.putPinnedGo(t)
+	if code, output := m.install(t, "claude,gohello", []string{"--skip-dependency-install"}); code != 0 || !isRegularFile(skill) ||
+		readText(t, m.target()) != "fake binary\n" {
+		t.Fatal(tail(output))
+	}
+	os.RemoveAll(filepath.Join(m.root, "mise/mise_data_dir/installs/go"))
+	code, output = m.install(t, "claude,gohello", []string{"--skip-dependency-install"})
+	if code != 0 || !strings.Contains(output, "Configuration only: gohello: its Go commands hello not built") ||
+		!isRegularFile(skill) || readText(t, m.target()) != "fake binary\n" {
+		t.Fatal(tail(output))
+	}
+}
+
+// Review of #322 (M2): the skill of a component whose Go commands were skipped on a home that did not have it stays
+// off whatever the order of the components (its sync marks it before a later harness syncs) and on every later run
+// that still cannot build them (the record lists it under go_skipped), the harness synced alone included; the run that
+// builds its commands brings the skill and clears the entry.
+func TestASkippedComponentsSkillStaysOffInEitherOrderAndOnEveryRunUntilItsCommandIsBuilt(t *testing.T) {
+	for _, components := range []string{"claude,gohello", "gohello,claude"} {
+		t.Run(components, func(t *testing.T) {
+			m := newGoMachine(t)
+			skill := m.addHelloSkill(t)
+			for range 2 {
+				code, output := m.install(t, components, []string{"--skip-dependency-install"})
+				if code != 0 || !strings.Contains(output, "Configuration only: gohello: its Go commands hello not built") {
+					t.Fatal(tail(output))
+				}
+				if !exists(filepath.Join(m.home, ".local/state/loomatic/gohello.installed")) || !slices.Contains(m.recorded(t), "gohello") ||
+					exists(skill) || exists(m.target()) || !isRegularFile(filepath.Join(m.home, ".claude/skills/implementation/SKILL.md")) ||
+					m.helloEnabled(t) {
+					t.Fatal(tail(output))
+				}
+			}
+			if got := m.goSkippedRecord(t); !slices.Equal(got, []string{"gohello"}) {
+				t.Fatalf("go_skipped %q", got)
+			}
+			if code, output := m.install(t, "claude", []string{"--skip-dependency-install"}); code != 0 || exists(skill) ||
+				!slices.Equal(m.goSkippedRecord(t), []string{"gohello"}) {
+				t.Fatal(tail(output))
+			}
+			// An explicit install of gohello alone would bring the skill: it reaches the installed Claude harness.
+			platform := linuxPacman()
+			var out bytes.Buffer
+			a, err := app.New(m.repo, m.home, m.manifest(t), false, app.Deps{Environ: m.env(), Stdout: &out, Stderr: &out,
+				Platform: &platform})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dependents, err := a.SkillDependents([]string{"gohello"}, false); err != nil || !slices.Equal(dependents, []string{"claude"}) {
+				t.Fatalf("dependents %q %v", dependents, err)
+			}
+			m.putPinnedGo(t)
+			code, output := m.install(t, "gohello", []string{"--skip-dependency-install"}) // builds the command
+			if code != 0 || readText(t, m.target()) != "fake binary\n" || len(m.goSkippedRecord(t)) != 0 || !m.helloEnabled(t) {
+				t.Fatal(tail(output))
+			}
+			if code, output := m.install(t, "claude", []string{"--skip-dependency-install"}); code != 0 || !isRegularFile(skill) {
+				t.Fatal(tail(output))
+			}
+		})
+	}
+}
+
+// Review of #322 (M1): mise is there (nothing pending) but leaves no pinned Go; the explicit install fails before it
+// writes any configuration, also on a home that already has the component (whose readiness GoUnready skips). The
+// Python's two cases, and a third: the home has the component built (no go_skipped entry), so that only the explicit
+// install's own readiness check stands between it and its configuration (in the second case go_skipped lets GoUnready
+// decide the readiness first).
+func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testing.T) {
+	for _, item := range []struct {
+		name       string
+		had, built bool
+	}{{"fresh-home", false, false}, {"home-has-the-component", true, false}, {"home-has-the-component-built", true, true}} {
+		had := item.had
+		t.Run(item.name, func(t *testing.T) {
+			m := newGoMachine(t)
+			readme, marker := filepath.Join(m.home, ".local/share/hello/README"), filepath.Join(m.home, ".local/state/loomatic/gohello.installed")
+			hookPython := filepath.Join(m.home, ".local/lib/loomatic/python3")
+			if had {
+				// The hooks' Python link the first sync records (the Python suite's PATH has its interpreter).
+				python := hostPython(t)
+				saved := hconfig.BootstrapPython
+				t.Cleanup(func() { hconfig.BootstrapPython = saved })
+				hconfig.BootstrapPython = func(string) string { return python }
+				var argv []string
+				if !item.built {
+					argv = []string{"--skip-dependency-install"}
+				}
+				code, output := m.install(t, "", argv)
+				if code != 0 || !slices.Contains(m.recorded(t), "gohello") || !exists(marker) ||
+					slices.Contains(m.goSkippedRecord(t), "gohello") == item.built {
+					t.Fatal(tail(output))
+				}
+				if item.built { // the pinned Go gone again, its build left; the run's calls start afresh
+					os.RemoveAll(filepath.Join(m.root, "mise/mise_data_dir/installs/go"))
+					os.Remove(m.target())
+					writeText(t, m.log, "")
+				}
+				// What the explicit install would write again first (its configuration starts with the hooks' Python link).
+				os.Remove(readme)
+				if err := os.Remove(hookPython); err != nil {
+					t.Fatal(err)
+				}
+			}
+			record := filepath.Join(m.home, ".local/state/loomatic/installed.json")
+			before, _ := os.ReadFile(record)
+			writeText(t, filepath.Join(m.bin, "mise"), "#!/bin/sh\nprintf 'mise %s\\n' \"$*\" >> \"$FAKE_LOG\"\nexit 0\n")
+			code, output := m.install(t, "", nil)
+			goPath := filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go")
+			if code != 1 || !strings.Contains(output, "bootstrap error: gohello's Go commands need the pinned Go "+m.pin+" at "+goPath+
+				": installer/sync.py install --yes --components gohello installs it (mise install --locked)") ||
+				strings.Contains(output, "The install did not finish") {
+				t.Fatal(tail(output))
+			}
+			if !slices.ContainsFunc(m.calls(t, "mise "), func(line string) bool {
+				return strings.Contains(line, " install ") && slices.Contains(strings.Fields(line), "go")
+			}) {
+				t.Fatalf("mise %q", m.calls(t, "mise "))
+			}
+			if exists(readme) || isSymlink(hookPython) || len(m.calls(t, "go-")) > 0 || exists(m.target()) {
+				t.Fatal("configuration written or a go ran")
+			}
+			after, err := os.ReadFile(record)
+			if had && !bytes.Equal(after, before) || !had && err == nil {
+				t.Fatal("the install record changed")
+			}
+		})
+	}
+}
+
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// #311 (from #322's re-review): a repin (or a component-listing profile) can drop a go_skipped component from the
+// record while its installed marker stays, and the skill selection trusts the marker. The Go installer keeps the
+// go_skipped entry while the marker is there, so no skill comes back without its command until a run builds it. The
+// Python installer keeps only the recorded components' entries (its latent bug, reported; not in the differential).
+func TestAGoSkippedEntryStaysWhileTheMarkerDoesWhenTheRecordDropsTheComponent(t *testing.T) {
+	m := newGoMachine(t)
+	skill := m.addHelloSkill(t)
+	marker := filepath.Join(m.home, ".local/state/loomatic/gohello.installed")
+	if code, output := m.install(t, "claude,gohello", []string{"--skip-dependency-install"}); code != 0 ||
+		!slices.Equal(m.goSkippedRecord(t), []string{"gohello"}) {
+		t.Fatal(tail(output))
+	}
+	// The repin selects claude alone: the record drops gohello, its marker stays.
+	if code, output := m.install(t, "claude", []string{"--skip-dependency-install", "--pin-selection"}); code != 0 ||
+		slices.Contains(m.recorded(t), "gohello") || !exists(marker) {
+		t.Fatal(tail(output))
+	}
+	if got := m.goSkippedRecord(t); !slices.Equal(got, []string{"gohello"}) {
+		t.Fatalf("go_skipped %q", got)
+	}
+	if code, output := m.install(t, "claude", []string{"--skip-dependency-install"}); code != 0 || exists(skill) ||
+		m.helloEnabled(t) || !slices.Equal(m.goSkippedRecord(t), []string{"gohello"}) {
+		t.Fatal(tail(output))
+	}
+	// A run that builds its command clears the entry, and the skill comes.
+	m.putPinnedGo(t)
+	if code, output := m.install(t, "gohello", []string{"--skip-dependency-install"}); code != 0 ||
+		readText(t, m.target()) != "fake binary\n" || len(m.goSkippedRecord(t)) != 0 || !m.helloEnabled(t) {
+		t.Fatal(tail(output))
+	}
+	if code, output := m.install(t, "claude", []string{"--skip-dependency-install"}); code != 0 || !isRegularFile(skill) {
+		t.Fatal(tail(output))
+	}
+}
+
+// #308: the doctor (the install's preflight) checks every kind's go sync roots for a package directory with *.go, as
+// a sync component's: a dependencies or custom component whose Go command package is missing is not ok, and names it.
+func TestTheDoctorChecksTheGoSyncRootsOfEveryKind(t *testing.T) {
+	m := newGoMachine(t)
+	m.addComponent(t, goToolComponent)
+	doctor := func(name string) *py.Object {
+		t.Helper()
+		var out bytes.Buffer
+		platform := linuxPacman()
+		a, err := app.New(m.repo, m.home, m.manifest(t), false, app.Deps{Environ: m.env(), Stdout: &out, Stderr: &out,
+			Platform: &platform})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.SkipDependencyInstall = true
+		return py.Dict(py.Dict(a.Doctor([]string{name}, false).Value("components")).Value(name))
+	}
+	for _, name := range []string{"gotool", "worktrunk"} {
+		if entry := doctor(name); entry.Value("ok") != true {
+			t.Fatalf("%s: %s", name, py.Repr(entry))
+		}
+	}
+	hello := filepath.Join(m.repo, "tools/hello/cmd/hello/main.go")
+	if err := os.Rename(hello, hello+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if entry := doctor("gotool"); entry.Value("ok") != false ||
+		!py.Equal(entry.Value("missing"), []any{filepath.Join(m.repo, "tools/hello/cmd/hello")}) {
+		t.Fatalf("gotool: %s", py.Repr(entry))
+	}
+	hydrate := filepath.Join(m.repo, "tools/helpers/cmd/wt-hydrate")
+	if err := os.RemoveAll(hydrate); err != nil {
+		t.Fatal(err)
+	}
+	if entry := doctor("worktrunk"); entry.Value("ok") != false || !slices.Contains(py.Iter(entry.Value("missing")), any(hydrate)) {
+		t.Fatalf("worktrunk: %s", py.Repr(entry))
+	}
 }

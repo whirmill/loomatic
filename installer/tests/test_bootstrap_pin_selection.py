@@ -28,7 +28,7 @@ import skill_selection
 import bootstrap_app.install as bootstrap_install
 from bootstrap import BootstrapApp, BootstrapError, load_manifest
 from bootstrap_app.overlay import OVERLAY_MANIFEST
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
@@ -85,6 +85,9 @@ class PinSelectionTests(unittest.TestCase):
         # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
         for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
             self.write_repo(source, (REPO / source).read_text(encoding="utf-8"))
+        # The Go pin the default components' go sync roots build with (#308), and the pinned Go, stood in for.
+        self.write_repo("installer/mise.toml", (REPO / "installer/mise.toml").read_text(encoding="utf-8"))
+        provide_fake_go(self.home, self.repo)
         self.write_repo("README.md", "base\n")
         self.base = self.commit("base")
 

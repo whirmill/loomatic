@@ -26,7 +26,7 @@ import (
 
 const doc = "Run the generic checks that the changed files call for, and say which ran.\n" +
 	"\n" +
-	"  focused_checks.py [--base REF] [--shfmt | --no-shfmt] [PATH...]\n" +
+	"  focused-checks [--base REF] [--shfmt | --no-shfmt] [PATH...]\n" +
 	"\n" +
 	"Without PATH it takes the files changed since the merge base with REF (default:\n" +
 	"the remote's default branch), uncommitted and untracked ones included.\n" +
@@ -528,7 +528,7 @@ func Main(argv []string, deps Deps) int {
 		return outcomes, uncovered, len(files), err
 	}()
 	if err != nil {
-		fmt.Fprintln(deps.Stderr, "focused_checks: "+err.Error())
+		fmt.Fprintln(deps.Stderr, "focused-checks: "+err.Error())
 		return 2
 	}
 	return report(deps.Stdout, outcomes, uncovered, total)

@@ -137,11 +137,12 @@ RUNTIME = {
                 "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", *HARNESS_CONFIG),
                "claude-code"),  # aqua:anthropics/claude-code in installer/mise.toml
     "worktrunk": (("dotfiles/worktrunk/", f"{ENGINE}worktrunk_config.py", f"{CHECKS}check_worktrunk_runtime.py",
-                   "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", *HARNESS_CONFIG), "worktrunk"),
+                   "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/", "tools/helpers/internal/wthydrate/",
+                   *HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
     # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
     "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
-               "tools/helpers/bin/via-egress",
+               "tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/",
                f"{CHECKS}check_herdr_runtime.py", f"{CHECKS}check_provider_smoke.py", *HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
@@ -149,8 +150,8 @@ RUNTIME = {
                      f"{ENGINE}antigravity_config.py", f"{ENGINE}skill_selection.py", "tools/forge/lib/",
                      f"{CHECKS}check_antigravity_runtime.py", *HARNESS_CONFIG),
                     ("antigravity", "antigravity-cli")),  # http:antigravity-cli in installer/mise.toml
-    "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", f"{ENGINE}rex_", f"{CHECKS}check_rex_runtime.py",
-            *HARNESS_CONFIG),
+    "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", "tools/helpers/cmd/rex-app-settings/",
+            "tools/helpers/internal/rexappsettings/", f"{ENGINE}rex_", f"{CHECKS}check_rex_runtime.py", *HARNESS_CONFIG),
             "rex"),
 }
 # The components with a live probe only (verify --live), selected by --changed as RUNTIME's are.

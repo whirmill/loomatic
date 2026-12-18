@@ -248,7 +248,7 @@ host-agnostic and useful on a fresh machine; keep one tied to a single project,
 port, path or incident local.
 
 ```sh
-python3 tools/helpers/lib/audit_codex_processes.py
+GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0 go run ./tools/helpers/cmd/audit-codex-processes
 ```
 
 It is read-only: it reports a sanitized process census and never terminates

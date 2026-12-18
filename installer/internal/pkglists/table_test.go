@@ -208,8 +208,9 @@ func TestTheRexServerAndTheRexShimNeverShareAPlatform(t *testing.T) {
 		t.Errorf("http:rex os %v", got)
 	}
 	loaded := pkglists.Load(root)
+	// On macOS, rex-app-settings is a Go command (#308): the go key and mise come with it.
 	for platform, want := range map[string]map[string][]string{
-		"darwin": {"brew": {"rex-app"}, "distro": nil, "mise": nil, "uv": nil},
+		"darwin": {"brew": {"rex-app", "mise"}, "distro": nil, "mise": {"go"}, "uv": nil},
 		"linux":  {"brew": nil, "distro": {"mise"}, "mise": {"http:rex"}, "uv": nil},
 	} {
 		got := pkglists.Selection(loaded, data, []string{"rex"}, platform)

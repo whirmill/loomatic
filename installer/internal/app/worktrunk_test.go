@@ -5,6 +5,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/installer/internal/engramcfg"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/runner"
 	"github.com/whirmill/loomatic/installer/internal/worktrunkcfg"
@@ -50,6 +52,12 @@ func wtHooks(hooks *py.Object, event string) []*py.Object {
 
 func installWorktrunk(t *testing.T, home string, dryRun bool, components ...string) {
 	t.Helper()
+	// wt-hydrate is a Go command (#308): the pinned Go it builds with, stood in for (a dry run builds nothing).
+	if !dryRun {
+		if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	installComponents(t, newTestApp(t, fixtureRepo(t), home, dryRun, nil), components...)
 }
 
@@ -167,15 +175,16 @@ func TestInstallMergesHooksBesideEngramAndHerdrAndRepeatsCleanly(t *testing.T) {
 		readFile(t, filepath.Join(repo, worktrunkcfg.ConfigSource))) {
 		t.Fatal("the config is not the template")
 	}
-	source := string(readFile(t, filepath.Join(repo, worktrunkcfg.HydrateSource)))
-	if !strings.HasPrefix(source, "#!/usr/bin/env python3\n") {
-		t.Fatal("wt-hydrate's source has no python3 shebang")
+	// wt-hydrate: its go sync root's build (the stand-in go's output), a managed executable file.
+	hydrate := filepath.Join(home, ".local/bin/wt-hydrate")
+	if !strings.Contains(fixture.FakePinnedGo, "printf 'fixture go build") {
+		t.Fatal("the stand-in go writes no build")
 	}
-	hydrate := filepath.Join(home, worktrunkcfg.HydrateTarget)
-	shebang := "#!" + filepath.Join(home, ".local/lib/loomatic/python3") + "\n"
-	if string(readFile(t, hydrate)) != shebang+strings.TrimPrefix(source, "#!/usr/bin/env python3\n") || mode(t, hydrate) != 0o755 {
-		t.Fatal("wt-hydrate is not the installed launcher")
+	if info, err := os.Lstat(hydrate); err != nil || !info.Mode().IsRegular() ||
+		string(readFile(t, hydrate)) != "fixture go build\n" || mode(t, hydrate) != 0o755 {
+		t.Fatalf("wt-hydrate is not the go sync root's build: %v", err)
 	}
+	hydrated := statIdentity(t, hydrate)
 	if mode(t, claude) != 0o600 {
 		t.Fatalf("settings mode %o", mode(t, claude))
 	}
@@ -183,6 +192,9 @@ func TestInstallMergesHooksBesideEngramAndHerdrAndRepeatsCleanly(t *testing.T) {
 	installWorktrunk(t, home, false, "engram-memory", "worktrunk")
 	if !reflect.DeepEqual(before, snapshotPaths(t, worktrunkcfg.Paths(home))) {
 		t.Fatal("a repeat install rewrote a file")
+	}
+	if statIdentity(t, hydrate) != hydrated { // the same build: left
+		t.Fatal("a repeat install rewrote wt-hydrate")
 	}
 	if writes, err := worktrunkcfg.Plan(repo, home, false); err != nil || len(writes) > 0 {
 		t.Fatalf("a repeat plans writes: %v, %v", writes, err)
@@ -311,4 +323,14 @@ func TestWorktrunkDryRunWritesNothing(t *testing.T) {
 	if fileExists(home) {
 		t.Fatal("a dry run created the home")
 	}
+}
+
+// statIdentity is path's inode and modification time (the Python's (st_ino, st_mtime_ns)).
+func statIdentity(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%d|%d", inode(t, path), info.ModTime().UnixNano())
 }

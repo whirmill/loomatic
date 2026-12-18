@@ -118,6 +118,7 @@ class SkillSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             record(home, components=list(HARNESSES), dependencies=["playwright-cli", "semgrep"])
+            provide_fake_go(home, REPO)  # agent-shell's, worktrunk's and browser-debug's Go commands (#308)
             self.assertTrue({"browser-debug", "semgrep"} <= set(self.app(home).installed_opt_in_components()))
             # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed, and so
             # are the package-list steps (the harness CLIs' mise install).

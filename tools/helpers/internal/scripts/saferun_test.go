@@ -234,11 +234,17 @@ func TestSeatbeltRunWritesTmpdirAndCannotReadAMaskedFile(t *testing.T) {
 func TestASafeRunMasksTheSecretsAndHasNoNetwork(t *testing.T) {
 	s := setUpSafeRun(t)
 	// The probe is a copy of this test binary inside the run's directory: bubblewrap puts an empty tmpfs over /tmp,
-	// where go test builds it, and binds the working directory (s.root) back over that tmpfs. Checked on every
-	// system through the Linux arguments, so a probe bubblewrap would hide fails here too, not only on Linux.
+	// where go test builds it on Linux, and binds the working directory (s.root) back over that tmpfs. The copy is
+	// checked through the Linux arguments on every system. Only Linux puts the test binary itself under /tmp (macOS
+	// builds it under $TMPDIR, /var/folders): so that the check is known to catch a probe under /tmp on macOS too,
+	// it must also see a path there as hidden (the PR #315 re-review).
 	probe := copyProbe(t, filepath.Join(s.bin, "probe"))
-	if mounts := s.dryRun("Linux"); !bwrapShows(mounts, probe) {
+	mounts := s.dryRun("Linux")
+	if !bwrapShows(mounts, probe) {
 		t.Fatalf("the probe %s is hidden inside bubblewrap: %q", probe, mounts)
+	}
+	if hidden := "/tmp/go-build0/b001/scripts.test"; bwrapShows(mounts, hidden) {
+		t.Fatalf("the check misses bubblewrap's tmpfs over /tmp: %s shows in %q", hidden, mounts)
 	}
 	backend := "bwrap"
 	if runtime.GOOS == "darwin" {

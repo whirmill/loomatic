@@ -1,13 +1,24 @@
 package app
 
 // The go sync roots (the Go port, #303): a component's command built from the repository with the pinned Go (the
-// Python's bootstrap_app/gobuild.py). Every install builds it with installer/mise.toml's go by its resolved path,
-// never the go on PATH, then places the binary as a managed real file.
+// Python's bootstrap_app/gobuild.py). A go sync root may sit on a component of any kind: a sync one's beside its other
+// sync roots, a dependencies one's as its only files, a custom kind's after its own files. Every install builds it with
+// installer/mise.toml's go by its resolved path, never the go on PATH, then places the binary as a managed real file.
+//
+// On the configuration-only sync, a missing Go or a module missing from the cache skips that component's Go commands
+// with one line naming the explicit install (the run goes on and exits 0): each keeps its former file, and the
+// component's other files still sync, marked and recorded as otherwise (owner, #308). A component that is nothing but
+// its Go commands (GoOnly: discord) is stopped whole instead and, where the home did not have it, not recorded. Either
+// way, one the home did not have brings none of its optional skills (GoUnready), on every run until one builds its
+// commands (the install record's go_skipped). An explicit install decides every selected component's readiness
+// before any configuration is written, so a missing pinned Go that is not pending stops it there.
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/whirmill/loomatic/installer/internal/gobuild"
@@ -15,6 +26,7 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/runner"
+	"github.com/whirmill/loomatic/installer/internal/skills"
 )
 
 // GoSyncRoots is a component's go sync roots on this platform.
@@ -67,15 +79,50 @@ func (a *App) PrefetchGoModules() error {
 	return nil
 }
 
+// GoOnly reports component name is nothing but its Go commands on this platform: a sync component whose every sync
+// root is a go one (discord). Without its Go it has nothing to sync, so it is stopped whole (GoReady).
+func (a *App) GoOnly(name string) bool {
+	config, ok := a.Components().Value(name).(*py.Object)
+	if !ok {
+		config = py.NewObject()
+	}
+	roots := a.SyncRootsForPlatform(config)
+	if !py.Equal(config.Value("kind"), "sync") || len(roots) == 0 {
+		return false
+	}
+	for _, root := range roots {
+		if !py.Equal(root.Value("type"), manifest.GoSyncRoot) {
+			return false
+		}
+	}
+	return true
+}
+
+// goCommands is the names of component name's Go commands on this platform (its go sync roots' targets), for a line.
+func (a *App) goCommands(name string) string {
+	config, ok := a.Components().Value(name).(*py.Object)
+	if !ok {
+		config = py.NewObject()
+	}
+	var names []string
+	for _, root := range a.GoSyncRoots(config) {
+		names = append(names, filepath.Base(py.Str(root.Value("target"))))
+	}
+	return strings.Join(names, ", ")
+}
+
 // GoUnready is those of components with a go sync root that the home does not have and whose Go commands this run
-// cannot build (GoReady, decided now): they bring the home nothing, not even their optional skills (OptionalSkills,
-// SkillDependents). One the home has keeps its skill, as it keeps its former command. Ask once readiness is known: at
-// any point of a configuration-only run, after the package step of an explicit one.
+// cannot build (GoReady, decided now): they bring none of their optional skills (OptionalSkills, SkillDependents), no
+// skill without its command. A home has one only without its commands while the install record lists it under
+// go_skipped (a run recorded it so, WriteInstallRecord; none has built them since): it still counts as not having it.
+// One the home has keeps its skill, as it keeps its former command. Ask once readiness is known: at any point of a
+// configuration-only run, after the package step of an explicit one.
 func (a *App) GoUnready(components []string) (map[string]bool, error) {
 	unready := map[string]bool{}
+	skipped := skills.GoSkipped(a.Home)
 	for _, name := range components {
 		config, ok := a.Components().Value(name).(*py.Object)
-		if !ok || len(a.GoSyncRoots(config)) == 0 || a.HasComponent(name) {
+		if !ok || len(a.GoSyncRoots(config)) == 0 || (a.HasComponent(name) && !skipped[name]) {
 			continue
 		}
 		ready, err := a.GoReady(name)
@@ -100,7 +147,12 @@ func withoutUnready(components []string, unready map[string]bool) []string {
 	return kept
 }
 
-// GoReady reports component name's Go commands can be built now, decided once per run per component.
+// GoReady reports component name's Go commands can be built now, decided once per run per component. A dry run always
+// can (it only logs). Otherwise, without the pinned Go (or a module go.sum pins), the configuration-only sync skips the
+// component's Go commands with one line naming the explicit install, and an explicit install whose package step left
+// the component pending skips them too; any other explicit install fails before configuration. A skipped command keeps
+// its former file. The component's other files still sync, unless it is nothing but its Go commands (GoOnly): then it
+// is stopped whole (StoppedComponents: nothing synced, not recorded where the home did not have it).
 func (a *App) GoReady(name string) (bool, error) {
 	if ready, ok := a.GoReadyDecided[name]; ok {
 		return ready, nil
@@ -110,7 +162,7 @@ func (a *App) GoReady(name string) (bool, error) {
 		return false, err
 	}
 	a.GoReadyDecided[name] = ready
-	if !ready {
+	if !ready && a.GoOnly(name) {
 		a.StoppedComponents[name] = true
 	}
 	return ready, nil
@@ -129,16 +181,23 @@ func (a *App) goReadyNow(name string) (bool, error) {
 	}
 	version := filepath.Base(filepath.Dir(filepath.Dir(goPath)))
 	if a.SkipDependencyInstall {
-		a.Runner.Logf("%s %s not synced: its Go commands build with the pinned Go %s (installer/mise.toml), which is "+
-			"not at %s; an explicit install puts it there: %s --components %s", ConfigurationOnly, name, version, goPath,
-			ExplicitInstall, name)
+		builds := "they build"
+		if a.GoOnly(name) {
+			builds = "its Go commands build"
+		}
+		a.Runner.Log(a.goSkippedLine(name, fmt.Sprintf("%s with the pinned Go %s (installer/mise.toml), which is not "+
+			"at %s; an explicit install puts it there: %s --components %s", builds, version, goPath, ExplicitInstall,
+			name)))
 		return false, nil
 	}
-	for _, pending := range a.PendingComponents {
-		if pending == name {
+	if slices.Contains(a.PendingComponents, name) {
+		if a.GoOnly(name) {
 			a.Runner.Logf("Not syncing %s now: its Go commands wait on the pending packages above", name)
-			return false, nil
+		} else {
+			a.Runner.Logf("%s: its Go commands %s not built now: they wait on the pending packages above", name,
+				a.goCommands(name))
 		}
+		return false, nil
 	}
 	return false, runner.Errorf("%s's Go commands need the pinned Go %s at %s: %s --components %s installs it (mise "+
 		"install --locked)", name, version, goPath, ExplicitInstall, name)
@@ -155,14 +214,39 @@ func (a *App) GoModulesReady(name, goPath string) bool {
 		state.cached = &cached
 	}
 	if !*state.cached {
+		a.Runner.Log(a.goSkippedLine(name, fmt.Sprintf("the Go modules go.sum pins are not all in the module cache, "+
+			"and this sync downloads nothing; an explicit install downloads them: %s --components %s", ExplicitInstall,
+			name)))
+	}
+	return *state.cached
+}
+
+// goSkippedLine is the line of component name whose Go commands are not built for reason (GoOnly: the whole component).
+func (a *App) goSkippedLine(name, reason string) string {
+	if a.GoOnly(name) {
 		prefix := "Not syncing " + name
 		if a.SkipDependencyInstall {
 			prefix = ConfigurationOnly + " " + name + " not synced"
 		}
-		a.Runner.Logf("%s: the Go modules go.sum pins are not all in the module cache, and this sync downloads nothing; "+
-			"an explicit install downloads them: %s --components %s", prefix, ExplicitInstall, name)
+		return prefix + ": " + reason
 	}
-	return *state.cached
+	prefix := name
+	if a.SkipDependencyInstall {
+		prefix = ConfigurationOnly + " " + name
+	}
+	return prefix + ": its Go commands " + a.goCommands(name) + " not built: " + reason
+}
+
+// SyncGoRoots builds the go sync roots of a component whose kind syncs no other sync root (dependencies, a custom
+// kind): each command built and installed at its target (SyncGoRoot).
+func (a *App) SyncGoRoots(name string, config *py.Object) error {
+	for _, root := range a.GoSyncRoots(config) {
+		target := strings.ReplaceAll(py.Str(root.Value("target")), "~", a.Home)
+		if err := a.SyncGoRoot(name, py.Str(root.Value("source")), target); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SyncGoRoot builds and installs a go sync root of component name.

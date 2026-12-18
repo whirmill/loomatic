@@ -104,16 +104,22 @@ paths = [
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-helpers.yml"
-jobs = ["helpers / pytest"]
+jobs = ["helpers / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
+    ".github/workflows/nightly-rerun.yml",
     ".github/workflows/unit-helpers.yml",
-    ".python-version",
     "dotfiles/rex/**",
-    "installer/**",
+    "go.mod",
+    "go.sum",
+    "installer/checks/check_browser_runtime.py",
+    "installer/mise.toml",
+    "internal/**",
+    "package-lock.json",
+    "package.json",
     "pyproject.toml",
-    "tests/testkit/**",
-    "tools/gpu/**",
+    "skills/browser-debug/**",
+    "tests/gokit/**",
     "tools/helpers/**",
     "tools/mux/**",
     "uv.lock",

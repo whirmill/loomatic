@@ -17,7 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 ROOT = fixture_repo()  # never the checkout's trees (#228)
 SYNC = ROOT / "installer/sync.py"
@@ -229,6 +229,9 @@ class SyncEntryTests(unittest.TestCase):
                 home = self.base / f"home-{name.replace(' ', '-')}"
                 home.mkdir()
                 record = upgraded_home(home, self.base / f"overlay-{name.replace(' ', '-')}", head)
+                # An upgraded home has the pinned Go its components' Go commands build with (agent-shell's go key since
+                # the Go port's stage 0; herdr, rex, worktrunk and the toolbelt build theirs since #308), stood in for.
+                provide_fake_go(home, ROOT)
                 calls.unlink(missing_ok=True)
                 done = run(["zsh", "-f", "-c", shell_command], home, path, extra=NO_NETWORK)
                 output = done.stdout + done.stderr

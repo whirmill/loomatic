@@ -19,7 +19,8 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration   # wt with pi's package lists
 python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
 uv run pytest installer/tests/test_pi_bootstrap.py tests/repo/test_pi_package_manifests.py installer/tests/test_orchestration.py \
-  tools/engram/tests/test_pi_engram_memory.py tests/repo/test_pi_browser_helper.py
+  tools/engram/tests/test_pi_engram_memory.py
+go test ./tools/helpers/internal/browsersession  # the browser-debug session helper (Go env: AGENTS.md)
 python3 installer/checks/check_agent_shell_tools.py
 node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
 node installer/checks/check_pi_runtime.mjs

@@ -10,8 +10,8 @@ Covers:
 - Env policy: neutral `LANE_HEAVY_*` take effect and legacy `HERDR_HEAVY_*` alone have no effect (MAX,
   LANE_BUDGET, DIR, SLOT, the report's HEAVY_BIN constant, and the test kit's `hermetic_env`); the former
   WAIT_MIN, POLL_S and NICE settings are ignored too (module constants since #234).
-- `wt-hydrate`: outside a slot re-execs through `lane-heavy` only; with `lane-heavy` absent refuses (exit 69)
-  naming `lane-heavy` and the `mux` component; ignores `HERDR_HEAVY_SLOT`.
+- `wt-hydrate`'s use of `lane-heavy` only: a Go command since #308, tested in tools/helpers/internal/wthydrate
+  (TestLaneHeavyIsTheOnlyLimiterName and the limiter tests beside it).
 - Texts: `lane help all`, `lane-heavy --help`, `lane-heavy` error/timeout messages, `lane status`, and
   `lane start` load-check text contain none of `herdr-heavy`, `HERDR_HEAVY_`, `/tmp/herdr-heavy`.
 """
@@ -30,14 +30,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bootstrap import BootstrapApp, load_manifest
-from fake_mux_fixtures import write_fakes
 from gate_python import system_path
 from loomatic_testkit.constants import constants
 
 REPO = Path(__file__).resolve().parents[4]
 LANE = REPO / "tools/mux/bin/lane"
 LANE_HEAVY = REPO / "tools/mux/bin/lane-heavy"
-WT_HYDRATE = REPO / "tools/helpers/bin/wt-hydrate"
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
 FORBIDDEN_HEAVY_TOKENS = ("herdr-heavy", "HERDR_HEAVY_", "/tmp/herdr-heavy")
 
@@ -335,114 +333,6 @@ def test_heavy_report_and_hermetic_guard_use_lane_heavy_env_only() -> None:
         hermetic = json.loads(guard.stdout)
         assert [key for key in hermetic if key.startswith("LANE_HEAVY_")] == [], hermetic
         assert "HERDR_HEAVY_DIR_REQUIRED" not in hermetic, hermetic
-
-
-# ---------------------------------------------------------------------------
-# D. `wt-hydrate` (PR 2)
-# ---------------------------------------------------------------------------
-
-
-def test_wt_hydrate_reexecs_through_lane_heavy_only_and_refuses_without_it() -> None:
-    """`wt-hydrate` outside a slot re-execs through `lane-heavy` only; with `lane-heavy` absent (even if
-    `herdr-heavy` is on PATH) it refuses (exit 69) naming `lane-heavy` and the `mux` component; it ignores
-    `HERDR_HEAVY_SLOT` and honors `LANE_HEAVY_SLOT`."""
-    fake_lane_heavy = (
-        "#!/bin/sh\n"
-        'printf \'{"tool": "lane-heavy", "argv": "%s"}\\n\' "$*" >> "$FAKE_LOG"\n'
-        '[ "$1" = "--" ] && shift\n'
-        'LANE_HEAVY_SLOT=fake exec "$@"\n'
-    )
-    decoy_herdr_heavy = (
-        "#!/bin/sh\n"
-        'printf \'{"tool": "herdr-heavy", "argv": "%s"}\\n\' "$*" >> "$FAKE_LOG"\n'
-        "exit 99\n"
-    )
-    fake_uv = (
-        "#!/bin/sh\n"
-        'printf \'{"tool": "uv", "argv": "%s", "lane_slot": "%s", "herdr_slot": "%s"}\\n\' '
-        '"$*" "${LANE_HEAVY_SLOT:-}" "${HERDR_HEAVY_SLOT:-}" >> "$FAKE_LOG"\n'
-    )
-
-    with tempfile.TemporaryDirectory() as raw:
-        root = Path(raw).resolve()
-        home = root / "home"
-        home.mkdir()
-        tree = root / "tree"
-        tree.mkdir()
-        log = root / "calls.jsonl"
-        git_env = clean_env(home, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        subprocess.run(["git", "init", "-q", str(tree)], env=git_env, check=True)
-        (tree / "uv.lock").write_text("version = 1\n")
-
-        bin_dir = root / "bin"
-        write_fakes(bin_dir, {
-            "lane-heavy": fake_lane_heavy,
-            "herdr-heavy": decoy_herdr_heavy,
-            "uv": fake_uv,
-        })
-        # Restricted system dir with only git so no real lane-heavy/herdr-heavy/uv leaks from host PATH.
-        sys_dir = root / "sys"
-        sys_dir.mkdir()
-        git_path = shutil.which("git")
-        assert git_path
-        (sys_dir / "git").symlink_to(git_path)
-
-        def run_hydrate(*args: str, **extra: str) -> subprocess.CompletedProcess[str]:
-            env = {
-                "PATH": f"{bin_dir}:{sys_dir}",
-                "HOME": str(home),
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "FAKE_LOG": str(log),
-                **extra,
-            }
-            return subprocess.run(
-                [sys.executable, "-B", str(WT_HYDRATE), *args],
-                cwd=tree, env=env, capture_output=True, text=True, timeout=30,
-            )
-
-        def calls() -> list[dict]:
-            if not log.exists():
-                return []
-            return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
-
-        # 1. Outside a slot with lane-heavy (and decoy herdr-heavy) on PATH -> uses lane-heavy only.
-        ok = run_hydrate("--no-copy")
-        assert ok.returncode == 0, f"stdout={ok.stdout!r} stderr={ok.stderr!r}"
-        rows = calls()
-        assert [row["tool"] for row in rows] == ["lane-heavy", "uv"], rows
-        assert rows[1]["lane_slot"] == "fake" and rows[1]["herdr_slot"] == "", rows
-
-        # 2. Remove lane-heavy while keeping decoy herdr-heavy -> refuses exit 69, names mux component.
-        (bin_dir / "lane-heavy").unlink()
-        log.unlink()
-        refused = run_hydrate("--no-copy")
-        assert refused.returncode == 69, f"expected exit 69, got {refused.returncode}: {refused.stderr!r}"
-        assert calls() == [], f"wt-hydrate must not invoke herdr-heavy or uv when lane-heavy is absent: {calls()!r}"
-        assert "lane-heavy" in refused.stderr, refused.stderr
-        assert "mux component" in refused.stderr, refused.stderr
-        assert "herdr-heavy" not in refused.stderr, refused.stderr
-        assert "herdr component" not in refused.stderr, refused.stderr
-
-        # 3. HERDR_HEAVY_SLOT alone (without LANE_HEAVY_SLOT or lane-heavy) is ignored -> refuses exit 69.
-        legacy_slot = run_hydrate("--no-copy", HERDR_HEAVY_SLOT="held")
-        assert legacy_slot.returncode == 69, (
-            f"wt-hydrate must ignore HERDR_HEAVY_SLOT: rc={legacy_slot.returncode} stderr={legacy_slot.stderr!r}"
-        )
-        assert calls() == [], calls()
-
-        # 4. LANE_HEAVY_SLOT=held runs inside the slot without needing lane-heavy on PATH.
-        in_slot = run_hydrate("--no-copy", LANE_HEAVY_SLOT="held")
-        assert in_slot.returncode == 0, f"stdout={in_slot.stdout!r} stderr={in_slot.stderr!r}"
-        rows = calls()
-        assert len(rows) == 1 and rows[0]["tool"] == "uv" and rows[0]["lane_slot"] == "held", rows
-
-        # 5. `--help` contains no legacy heavy names.
-        helped = run_hydrate("--help")
-        assert helped.returncode == 0, helped.stderr
-        for token in FORBIDDEN_HEAVY_TOKENS:
-            assert token not in helped.stdout, f"{token!r} still in `wt-hydrate --help`"
 
 
 # ---------------------------------------------------------------------------

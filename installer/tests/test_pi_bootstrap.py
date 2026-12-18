@@ -19,7 +19,7 @@ import pi_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError, RunResult
 from pi_config import load_api_keys, load_settings, merge_settings, source_roots
-from fixture_tree import fixture_repo, provide_fake_go
+from fixture_tree import fixture_repo, provide_fake_go, runs_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -209,7 +209,9 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
             shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-            shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
+            (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
+            shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
@@ -249,7 +251,9 @@ class PiBootstrapTests(unittest.TestCase):
             provide_fake_go(home, REPO)  # the discord component builds its Go command (stood in for)
             self.install(self.app(home))
             self.assertFalse(skill.parent.exists())
-            self.assertTrue((home / ".pi/agent/skills/implementation/scripts/focused_checks.py").is_file())
+            # The implementation skill is its SKILL.md alone: focused-checks is agent-shell's Go command (#308).
+            self.assertTrue((home / ".pi/agent/skills/implementation/SKILL.md").is_file())
+            self.assertFalse((home / ".pi/agent/skills/implementation/scripts").exists())
             with contextlib.redirect_stdout(io.StringIO()):
                 self.app(home).apply_install(components=["pi", "discord"], dependencies=[],
                                              skip_dependency_install=True, deps_only=False)
@@ -336,11 +340,13 @@ class PiBootstrapTests(unittest.TestCase):
     def test_full_install_resolves_component_packages_and_pinned_extensions(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
+            provide_fake_go(home, REPO)  # the toolbelt and worktrunk build their Go commands (stood in for, #308)
             app = self.app(home); calls = []
             node = self.pi_on_mise_node(app)
             package_lists: list[set[str]] = []
             app.install_package_lists = lambda components: package_lists.append(set(components))
-            app.runner.run = lambda command, **kwargs: calls.append(command) or RunResult(command, 0)
+            app.runner.run = lambda command, **kwargs: (runs_go(command, **kwargs) or calls.append(command)
+                                                                or RunResult(command, 0))
             with contextlib.redirect_stdout(io.StringIO()):
                 app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
             # Pi itself and Worktrunk come from the package lists (installer/mise.toml, Pi on mise's node), and so does
@@ -358,6 +364,7 @@ class PiBootstrapTests(unittest.TestCase):
             home = Path(raw) / "home"
             lockfile = REPO / "pi-packages/pi-render/package-lock.json"
             cutoff = MANIFEST["components"]["pi"]["npm_before"]
+            provide_fake_go(home, REPO)  # the toolbelt and worktrunk build their Go commands (stood in for, #308)
 
             def run(manifest: dict[str, Any] = MANIFEST) -> tuple[list[tuple[list[str], Path | None]], list[str]]:
                 app = BootstrapApp(repo_root=REPO, home=home, manifest=manifest, dry_run=False)
@@ -366,7 +373,9 @@ class PiBootstrapTests(unittest.TestCase):
                 calls: list[tuple[list[str], Path | None]] = []
                 logs: list[str] = []
                 app.install_package_lists = lambda components: None  # the toolbelt's package lists: not under test
-                app.runner.run = lambda command, **kwargs: calls.append((command, kwargs.get("cwd"))) or RunResult(command, 0)
+                app.runner.run = lambda command, **kwargs: (runs_go(command, **kwargs)
+                                                                    or calls.append((command, kwargs.get("cwd")))
+                                                                    or RunResult(command, 0))
                 app.runner.log = logs.append
                 with contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=False, deps_only=False)
@@ -591,7 +600,9 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = Path(raw).resolve() / "repo", Path(raw).resolve() / "home"
             shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
             shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-            shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
+            (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
+            shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
@@ -634,7 +645,9 @@ class PiBootstrapTests(unittest.TestCase):
                 repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
                 shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
                 shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-                shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+                shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
+                (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
+                shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
                 shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                 shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                 shutil.copytree(REPO / "skills", repo / "skills")
@@ -672,7 +685,9 @@ class PiBootstrapTests(unittest.TestCase):
             repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
             shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
             shutil.copytree(REPO / "pi-packages", repo / "pi-packages")  # the Pi packages (#174)
-            shutil.copytree(REPO / "tools/helpers/bin", repo / "tools/helpers/bin")  # safe-run, the signer (#174)
+            shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
+            (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
+            shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
             shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")

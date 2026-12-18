@@ -7,6 +7,7 @@ package app
 
 import (
 	"fmt"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -165,6 +166,11 @@ func (f *rexFixture) app(t *testing.T, dryRun bool) *testApp {
 
 func (f *rexFixture) install(t *testing.T, dryRun bool, components ...string) string {
 	t.Helper()
+	if !dryRun { // rex-app-settings is a Go command (#308): the pinned Go, stood in for
+		if _, err := fixture.ProvideFakeGo(f.home, f.repo); err != nil {
+			t.Fatal(err)
+		}
+	}
 	a := f.app(t, dryRun)
 	installComponents(t, a, components...)
 	return a.out.String()
@@ -458,8 +464,9 @@ func TestALinuxRexHostRunsTheSetupAndSyncsNoMacOSFile(t *testing.T) {
 	if !slices.Contains(mac.DefaultComponents(nil), "rex") {
 		t.Fatal("rex is not a macOS default")
 	}
-	if got := mac.PackageSelection([]string{"rex"}); !sameSelection(got, map[string][]string{"brew": {"rex-app"},
-		"distro": {}, "mise": {}, "uv": {}}) {
+	// With the go key (and mise) for rex-app-settings, a Go command since #308.
+	if got := mac.PackageSelection([]string{"rex"}); !sameSelection(got, map[string][]string{"brew": {"rex-app", "mise"},
+		"distro": {}, "mise": {"go"}, "uv": {}}) {
 		t.Fatalf("selection %v", got)
 	}
 }

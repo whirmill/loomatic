@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import bytecode_snapshot
 from bootstrap import BootstrapApp, load_manifest
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go, runs_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
@@ -70,20 +70,26 @@ class HerdrBootstrapTests(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(body)
+            provide_fake_go(home, REPO)  # via-egress is a Go command (#308): the pinned Go, stood in for
             app = self.app(home)
-            with patch.object(app.runner, "run") as run:
+            ran: list[list[str]] = []
+            with patch.object(app.runner, "run", side_effect=lambda command, **kwargs: runs_go(command, **kwargs)
+                              or ran.append(command)):
                 self.install(app)
-                run.assert_not_called()  # No launch/reload/stop, notifications or sound.
+            self.assertEqual(ran, [])  # No launch/reload/stop, notifications or sound: only via-egress's go build.
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
             expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
-            for name in ("herdr-service", "herdr-job", "via-egress"):
+            for name in ("herdr-service", "herdr-job"):
                 tool = home / ".local/bin" / name
-                helper = name == "via-egress"
-                source = (REPO / ("tools/helpers/bin" if helper else "tools/mux/bin") / name).read_bytes()
+                source = (REPO / "tools/mux/bin" / name).read_bytes()
                 self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
                 self.assertEqual(tool.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
                 self.assertTrue(os.access(tool, os.X_OK))
+            # via-egress: its go sync root's build (the stand-in go's output), never a Python launcher.
+            egress = home / ".local/bin/via-egress"
+            self.assertEqual(egress.read_bytes(), b"fixture go build\n")
+            self.assertTrue(os.access(egress, os.X_OK))
             self.assertEqual((app.backup_dir / ".config/herdr/config.toml").read_text(), "onboarding = false\n")
             for name, body in protected.items():
                 self.assertEqual((root / name).read_bytes(), body)
@@ -116,10 +122,13 @@ class HerdrBootstrapTests(unittest.TestCase):
     def test_plugins_are_synced_and_linked_only_for_the_real_home(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
+            provide_fake_go(home, REPO)  # via-egress is a Go command (#308): the pinned Go, stood in for
             app = self.app(home)
-            with patch.object(app.runner, "run") as run:
+            ran: list[list[str]] = []
+            with patch.object(app.runner, "run", side_effect=lambda command, **kwargs: runs_go(command, **kwargs)
+                              or ran.append(command)):
                 self.install(app)
-                run.assert_not_called()  # a temporary home never touches the live Herdr server
+            self.assertEqual(ran, [])  # a temporary home never touches the live Herdr server
             with patch.dict(os.environ, {"HOME": str(home)}), patch.object(app.runner, "run") as run:
                 app.link_herdr_plugins()  # HOME pointing at it does not make it the real home
                 run.assert_not_called()
@@ -161,6 +170,7 @@ class HerdrBootstrapTests(unittest.TestCase):
     def test_component_selects_only_herdr_without_desktop_helper(self) -> None:
         for platform in ("darwin", "linux"):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as raw:
+                provide_fake_go(Path(raw), REPO)  # via-egress is a Go command (#308): the pinned Go, stood in for
                 app = self.app(Path(raw))
                 app.platform.key = platform
                 # The herdr TUI is the component's package step (installer/mise.toml), never a dependency or the app.
@@ -169,7 +179,8 @@ class HerdrBootstrapTests(unittest.TestCase):
                                      side_effect=lambda components: steps.append(app.package_selection(components))), \
                         contextlib.redirect_stdout(io.StringIO()):
                     app.apply_install(components=["herdr"], dependencies=[], skip_dependency_install=False, deps_only=False)
-                self.assertEqual([step["mise"] for step in steps], [["github:herdrdev/herdr"]])
+                # The go key comes with via-egress, a Go command since #308.
+                self.assertEqual([step["mise"] for step in steps], [["github:herdrdev/herdr", "go"]])
                 self.assertEqual([step["brew"] + step["distro"] for step in steps], [["mise"]])
 
     def test_dry_run_does_not_create_home(self) -> None:

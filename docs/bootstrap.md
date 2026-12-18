@@ -136,12 +136,17 @@ probes: it is not an isolation boundary.
 
 ### Go commands
 
-The Go port (epic #303) installs each unit's commands as it is ported: a `sync` component names a
+The Go port (epic #303) installs each unit's commands as it is ported: a component names a
 `[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
 and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it, and no other key
-applies (the manifest check refuses one). A custom component kind installs a Go command the same way
-(`install_go_binary` over `installer/lib/loomatic_installer/go_build.py`): once into `~/.local/bin`, run by name, never
-compiled into a harness's skill tree. The first such command is `discord-bot` (the `discord` component, #305).
+applies (the manifest check refuses one). A `sync` component's go sync roots sit beside its other sync roots; a
+`dependencies` or custom-kind component may have go sync roots and only them: a dependencies one builds them as its
+only files (on every sync where the home has the component; a configuration-only sync of a home without it builds
+nothing), a custom kind after its own files (`install_go_binary` over `installer/lib/loomatic_installer/go_build.py`).
+Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
+far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress`
+(`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
+`browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
@@ -162,14 +167,18 @@ compiled into a harness's skill tree. The first such command is `discord-bot` (t
   like a `file` sync root's managed real file: an unchanged (and executable) one is left as it is, anything else
   there goes to the run's backup and the new file replaces it in one rename.
 - **What is missing.** Without the pinned Go, or with a module missing from the cache (checked offline with `go mod
-  download` and `GOPROXY=off`, which leaves no empty module cache behind), the configuration-only sync syncs nothing
-  of that component and says so in one
-  `Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits
-  0, as for the other skipped package steps); a component it stops that the home did not have is neither recorded as
-  installed nor enabled: its optional skill does not reach the harnesses, nor pulls them into the sync (one the home
-  has keeps its skill, as it keeps its command). An explicit install whose mise is pending leaves the component
-  pending, and any other explicit install without the Go, or whose download fails, fails (in its package step for the
-  download). `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
+  download` and `GOPROXY=off`, which leaves no empty module cache behind), the configuration-only sync skips that
+  component's Go commands and says so in one `Configuration only: <name>: its Go commands <list> not built` line
+  naming `installer/sync.py install --yes --components <name>` (the run goes on and exits 0, as for the other skipped
+  package steps). Each skipped command keeps its former file; the component's other files (configuration, hooks,
+  launchers) still sync, and it is marked and recorded as otherwise (owner decision, #308). A component that is
+  nothing but its Go commands (`discord`) is stopped whole instead: nothing synced, and where the home did not have
+  it, not recorded. Either way, a component the home did not have brings no optional skill without its command: its
+  skill does not reach the harnesses, nor pulls them into the sync, whatever the components' order, and on every
+  later run until one builds its commands (the install record lists it under `go_skipped` until then; one the home
+  had before keeps its skill, as it keeps its command). An explicit install whose mise is pending leaves the
+  component pending, and any other explicit install without the Go, or whose download fails, fails before any
+  configuration is written (in its package step for the download), also for a component the home already has. `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
   builds nothing and says what it would build.
 
 ### Pinned selection
@@ -217,8 +226,8 @@ directory is removed; moving the pin is a repository change and a new install on
 Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on that link, never on
 the `python3` first on `PATH`, and fail closed with one line naming the fix when it is missing (Antigravity's Engram hook
 injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
-`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `via-egress`, `wt-hydrate`, `git-ff-default`,
-`rex-app-settings`; `discord-bot` is a Go binary) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
+`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`, `wt-hydrate`,
+`rex-app-settings`, `focused-checks` and `browser-session` are Go binaries) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
 link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
 cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. Shell wrappers (`agent-memory`,
 `pi-memory`, the `rex` shim) name the link themselves. A launcher or Herdr plugin started on a Python older than 3.11

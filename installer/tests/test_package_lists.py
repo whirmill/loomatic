@@ -38,7 +38,7 @@ from bootstrap_platforms.macos import MacOSPlatform
 from gate_python import python_dir
 from loomatic_paths import shim_header
 from runner import Runner
-from fixture_tree import fixture_repo
+from fixture_tree import FAKE_PINNED_GO, fixture_repo
 
 ROOT = fixture_repo()  # never the checkout's trees (#228)
 INSTALLER = ROOT / "installer"
@@ -488,7 +488,7 @@ tool() {
 """ + "".join(f"    {key}) echo {name} {version(MISE[key])} ;;\n" for key, name in EXECUTABLES.items()) + """    *) name="${1##*/}"; echo "${name#*:}" "$(printf %s "$1" | tr ':/@' '___')" ;;
   esac
 }
-""" + f'node_dir="$installs/node/{version(MISE[NODE])}/bin"\n' + f'antidote_dir="$installs/http-antidote/{version(MISE[ANTIDOTE_KEY])}"\n' + """where() {
+""" + f'node_dir="$installs/node/{version(MISE[NODE])}/bin"\n' + f'go_dir="$installs/go/{version(MISE["go"])}/bin"\n' + f'antidote_dir="$installs/http-antidote/{version(MISE[ANTIDOTE_KEY])}"\n' + """where() {
   case "$1" in
     http:antidote) echo "${FAKE_ANTIDOTE_WHERE-$antidote_dir}" ;;
 """ + "".join(f'    {key}) echo "$installs/{key[4:].lstrip("@").replace("/", "-")}/{version(MISE[key])}" ;;\n'
@@ -500,6 +500,12 @@ case "$1" in
       if [ "$key" = node ]; then
         mkdir -p "$node_dir"
         for name in node npm npx; do printf '#!/bin/sh\\necho %s\\n' "$name" > "$node_dir/$name"; chmod 755 "$node_dir/$name"; done
+        continue
+      fi
+      if [ "$key" = go ]; then  # the pinned Go the go sync roots build with (fixture_tree.FAKE_PINNED_GO)
+        mkdir -p "$go_dir" && cat > "$go_dir/go" <<'FAKE_GO_EOF'
+""" + FAKE_PINNED_GO + """FAKE_GO_EOF
+        chmod 755 "$go_dir/go"
         continue
       fi
       if [ "$key" = http:antidote ]; then
@@ -612,8 +618,9 @@ class PackageListTableTests(unittest.TestCase):
         self.assertEqual(read_toml("installer/mise.toml")["tools"].get("http:rex", {}).get("os"), ["linux"])
         lists = package_lists()
         loaded = lists.load(ROOT)
+        # On macOS, rex-app-settings is a Go command (#308): the go key and mise come with it.
         self.assertEqual(lists.selection(loaded, manifest, ["rex"], "darwin"),
-                         {"brew": ["rex-app"], "distro": [], "mise": [], "uv": []})
+                         {"brew": ["rex-app", "mise"], "distro": [], "mise": ["go"], "uv": []})
         self.assertEqual(lists.selection(loaded, manifest, ["rex"], "linux"),
                          {"brew": [], "distro": ["mise"], "mise": ["http:rex"], "uv": []})
 
@@ -981,6 +988,7 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(code, 0, output[-3000:])
                 self.assertEqual(self.calls("pacman"), [TOOLBELT_PACMAN])
                 self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
+                # herdr's go key (via-egress, a Go command since #308) is installed, never linked.
                 self.assertEqual(self.calls("mise "), [f"mise install --locked go {' '.join(keys)}",
                                                        *(f"mise bin-paths {key}" for key in keys)])
                 for key in keys:
@@ -1138,7 +1146,7 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(code, 0, output[-3000:])
                 self.assertEqual(self.calls("pacman") + self.calls("sudo") + self.calls("brew") +
                                  self.calls("systemctl"), [])
-                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                self.assertEqual(self.calls("mise "), [f"mise install --locked go {' '.join(keys)}",
                                                        *(f"mise bin-paths {key}" for key in keys)])
                 self.assertEqual(os.readlink(bin_dir / "herdr"),
                                  str(self.installs / "herdr/github_herdrdev_herdr/herdr"))
@@ -1166,7 +1174,8 @@ class PackageStepTests(unittest.TestCase):
         log = self.log.read_text().splitlines()
         start = log.index(bundle[0]) + 1
         self.assertEqual(log[start:start + 2], ['brew "mise"', 'cask "herdr-app"'])
-        self.assertEqual(self.calls("mise install"), ["mise install --locked github:herdrdev/herdr"])
+        # via-egress is a Go command (#308): the go key comes with the component.
+        self.assertEqual(self.calls("mise install"), ["mise install --locked go github:herdrdev/herdr"])
         self.assertTrue((self.home / ".local/state/loomatic/herdr-app.installed").is_file())
 
     def test_herdr_app_installs_nothing_on_linux_where_herdr_core_is_a_manual_step(self) -> None:
@@ -1229,23 +1238,29 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(len(bundle), 1, self.calls())
                 log = self.log.read_text().splitlines()
                 start = log.index(bundle[0]) + 1
-                lines = ['brew "git"', *(['cask "rex-app"'] if run == "stable" else []), 'brew "zsh"', 'brew "mise"']
+                # mise comes with rex now too (the go key of rex-app-settings, a Go command since #308).
+                lines = ['brew "git"', *(['cask "rex-app"'] if run == "stable" else []), 'brew "mise"', 'brew "zsh"']
                 self.assertEqual(log[start:start + len(lines)], lines)
                 self.assertEqual(log.count('cask "rex-app"'), int(run == "stable"))
                 self.assertEqual(self.calls("pacman") + self.calls("sudo"), [])
                 self.assertEqual(self.calls("mise "),
-                                 [f"mise install --locked {ANTIDOTE_KEY}", f"mise where {ANTIDOTE_KEY}"])
+                                 [f"mise install --locked go {ANTIDOTE_KEY}", f"mise where {ANTIDOTE_KEY}"])
                 self.assert_antidote_linked(output)
                 self.assertEqual("Homebrew has rex-app@snapshot" in output, run == "snapshot", output[-3000:])
                 self.assertTrue({"git", "rex", "zsh"} <= set(self.record()["components"]))
 
-    def test_macos_rex_alone_with_the_snapshot_cask_runs_no_brew_bundle(self) -> None:
-        # The rex component alone on a Mac whose Homebrew has rex-app@snapshot: rex-app is its only Brewfile line, the
-        # snapshot cask drops it, and no brew bundle runs with an empty Brewfile.
+    def test_macos_rex_alone_with_the_snapshot_cask_drops_rex_app_from_the_brew_bundle(self) -> None:
+        # The rex component alone on a Mac whose Homebrew has rex-app@snapshot: the snapshot cask drops rex-app, and
+        # the brew bundle installs only mise (the go key's, for rex-app-settings, a Go command since #308).
         (self.root / "Caskroom/rex-app@snapshot").mkdir(parents=True)  # under the fake brew's prefix
         code, output = self.install(self.macos(), "rex")
         self.assertEqual(code, 0, output[-3000:])
-        self.assertEqual(self.calls("brew"), [])
+        bundle = self.calls("brew bundle")
+        self.assertEqual(len(bundle), 1, self.calls())
+        log = self.log.read_text().splitlines()
+        start = log.index(bundle[0]) + 1
+        self.assertEqual(log[start], 'brew "mise"')
+        self.assertNotIn('cask "rex-app"', log)
         self.assertIn("Homebrew has rex-app@snapshot", output)
         self.assertIn("rex", self.record()["components"])
 
@@ -1255,7 +1270,7 @@ class PackageStepTests(unittest.TestCase):
         (self.bin / "brew").unlink()
         code, output = self.install(self.macos(), "rex")
         self.assertEqual(code, 1, output[-3000:])
-        self.assertIn("bootstrap error: Homebrew is missing and the selection needs rex-app from the installer's "
+        self.assertIn("bootstrap error: Homebrew is missing and the selection needs rex-app, mise from the installer's "
                       "Brewfile: install Homebrew (https://brew.sh", output)
         self.assertFalse((self.home / ".config/rex/init.lua").exists())
 
@@ -1858,11 +1873,11 @@ class PackageStepTests(unittest.TestCase):
         self.assertEqual(skipped, ["[bootstrap] Configuration only: package lists skipped (brew bundle, the "
                                    "distro-package check, mise install --locked, uv tool install: mise, "
                                    "base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, "
-                                   "github:herdrdev/herdr, "
+                                   "github:herdrdev/herdr, go, "
                                    "aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
                                    "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
                                    "aqua:jesseduffield/lazydocker, "
-                                   f"{', '.join([NODE, 'go', *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, "
+                                   f"{', '.join([NODE, *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, "
                                    "posting); "
                                    "an explicit "
                                    "install runs them: installer/sync.py install --yes"])
@@ -2086,7 +2101,8 @@ class PackageStepTests(unittest.TestCase):
         code, output = self.install(self.linux(), "browser-debug", extra=("--dry-run",))
         self.assertEqual(code, 0, output[-3000:])
         self.assertEqual(self.log.read_text(), "")
-        self.assertIn(f"/mise install --locked {NODE} {PLAYWRIGHT_KEY}\n", output)
+        # browser-session is a Go command (#308): the go key comes with the component.
+        self.assertIn(f"/mise install --locked {NODE} go {PLAYWRIGHT_KEY}\n", output)
         self.assertIn(f"Would write the managed browser shims of {PLAYWRIGHT_KEY}", output)
         self.assertFalse((self.home / ".local/bin/playwright-cli").exists())
 

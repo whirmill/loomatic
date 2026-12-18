@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -27,6 +28,10 @@ func TestTheConfigurationOnlySyncKeepsTheHerdrAHomeHas(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, path), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// herdr's and rex's Go commands (#308): the pinned Go, stood in for.
+	if _, err := fixture.ProvideFakeGo(home, repo); err != nil {
+		t.Fatal(err)
 	}
 	var env []string
 	for _, entry := range os.Environ() {

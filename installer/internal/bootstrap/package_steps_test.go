@@ -590,7 +590,7 @@ func TestTheHerdrTuiAndTheRexServerInstallFromMiseOnLinux(t *testing.T) {
 		if got := joined(m.calls("pacman"), m.calls("sudo"), m.calls("brew"), m.calls("systemctl")); len(got) != 0 {
 			t.Errorf("%s: %v", run, got)
 		}
-		if got := m.calls("mise "); !slices.Equal(got, append([]string{"mise install --locked " + strings.Join(keys, " ")}, binPaths(keys)...)) {
+		if got := m.calls("mise "); !slices.Equal(got, append([]string{"mise install --locked go " + strings.Join(keys, " ")}, binPaths(keys)...)) {
 			t.Errorf("%s: mise %v", run, got)
 		}
 		if readlink(t, filepath.Join(bin, "herdr")) != filepath.Join(m.inst, "herdr/github_herdrdev_herdr/herdr") ||
@@ -624,7 +624,8 @@ func TestMacosInstallsHerdrAndTheHerdrAppCask(t *testing.T) {
 	if got := m.bundled(); !slices.Equal(got[:2], []string{`brew "mise"`, `cask "herdr-app"`}) {
 		t.Errorf("bundle %v", got)
 	}
-	if got := m.calls("mise install"); !slices.Equal(got, []string{"mise install --locked github:herdrdev/herdr"}) ||
+	// via-egress is a Go command (#308): the go key comes with the component.
+	if got := m.calls("mise install"); !slices.Equal(got, []string{"mise install --locked go github:herdrdev/herdr"}) ||
 		!lexists(filepath.Join(m.home, ".local/state/loomatic/herdr-app.installed")) {
 		t.Errorf("mise %v", got)
 	}
@@ -1459,15 +1460,17 @@ func TestMacosBundlesGitZshAndTheRexAppCaskUnlessTheSnapshotCaskIsThere(t *testi
 			}
 		}
 		output := m.ok(m.install(macOS(), "git,rex,zsh"))
-		lines := []string{`brew "git"`, `brew "zsh"`, `brew "mise"`}
+		// mise comes with rex now too (the go key of rex-app-settings, a Go command since #308).
+		lines := []string{`brew "git"`, `brew "mise"`, `brew "zsh"`}
 		if run == "stable" {
-			lines = []string{`brew "git"`, `cask "rex-app"`, `brew "zsh"`, `brew "mise"`}
+			lines = []string{`brew "git"`, `cask "rex-app"`, `brew "mise"`, `brew "zsh"`}
 		}
 		if got := m.bundled(); !slices.Equal(got[:len(lines)], lines) {
 			t.Errorf("%s: bundle %v", run, got)
 		}
 		count := strings.Count(readText(t, m.log), "\ncask \"rex-app\"\n")
-		if (count == 1) != (run == "stable") || len(joined(m.calls("pacman"), m.calls("sudo"))) != 0 || !slices.Equal(m.calls("mise "), m.antidoteCalls()) {
+		if (count == 1) != (run == "stable") || len(joined(m.calls("pacman"), m.calls("sudo"))) != 0 ||
+			!slices.Equal(m.calls("mise "), []string{"mise install --locked go http:antidote", "mise where http:antidote"}) {
 			t.Errorf("%s: rex-app lines %d, mise %v", run, count, m.calls("mise "))
 		}
 		m.expectAntidoteLinked(output)
@@ -1477,15 +1480,22 @@ func TestMacosBundlesGitZshAndTheRexAppCaskUnlessTheSnapshotCaskIsThere(t *testi
 	}
 }
 
-// The rex component alone on a Mac whose Homebrew has rex-app@snapshot: no brew bundle runs with an empty Brewfile.
-func TestMacosRexAloneWithTheSnapshotCaskRunsNoBrewBundle(t *testing.T) {
+// The rex component alone on a Mac whose Homebrew has rex-app@snapshot: the snapshot cask drops rex-app, and the brew
+// bundle installs only mise (the go key's, for rex-app-settings, a Go command since #308).
+func TestMacosRexAloneWithTheSnapshotCaskDropsRexAppFromTheBrewBundle(t *testing.T) {
 	m := newStepMachine(t)
 	if err := os.MkdirAll(filepath.Join(m.root, "Caskroom/rex-app@snapshot"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	output := m.ok(m.install(macOS(), "rex"))
-	if len(m.calls("brew")) != 0 || !strings.Contains(output, "Homebrew has rex-app@snapshot") || !slices.Contains(m.recorded(), "rex") {
-		t.Errorf("brew %v: %s", m.calls("brew"), tail(output))
+	if len(m.calls("brew bundle")) != 1 {
+		t.Fatalf("brew %v: %s", m.calls("brew"), tail(output))
+	}
+	if got := m.bundled(); len(got) == 0 || got[0] != `brew "mise"` || strings.Contains(readText(t, m.log), `cask "rex-app"`) {
+		t.Errorf("bundle %v", got)
+	}
+	if !strings.Contains(output, "Homebrew has rex-app@snapshot") || !slices.Contains(m.recorded(), "rex") {
+		t.Errorf("%s", tail(output))
 	}
 }
 
@@ -1495,7 +1505,7 @@ func TestMacosWithoutHomebrewStopsBeforeTheRexAppCaskNamingBrewSh(t *testing.T) 
 	m := newStepMachine(t)
 	os.Remove(filepath.Join(m.bin, "brew"))
 	code, output := m.install(macOS(), "rex")
-	if code != 1 || !strings.Contains(output, "bootstrap error: Homebrew is missing and the selection needs rex-app from the installer's "+
+	if code != 1 || !strings.Contains(output, "bootstrap error: Homebrew is missing and the selection needs rex-app, mise from the installer's "+
 		"Brewfile: install Homebrew (https://brew.sh") || lexists(filepath.Join(m.home, ".config/rex/init.lua")) {
 		t.Errorf("exit %d: %s", code, tail(output))
 	}
@@ -1583,9 +1593,9 @@ func TestTheConfigurationOnlySyncRunsNoPackageStep(t *testing.T) {
 			skipped = append(skipped, line)
 		}
 	}
-	keys := strings.Join(joined([]string{"node", "go"}, m.list("LSP_EXTRA_MISE"), m.list("EDITOR_MISE"), m.list("NVIM_MISE")), ", ")
+	keys := strings.Join(joined([]string{"node"}, m.list("LSP_EXTRA_MISE"), m.list("EDITOR_MISE"), m.list("NVIM_MISE")), ", ")
 	want := "[bootstrap] Configuration only: package lists skipped (brew bundle, the distro-package check, mise install --locked, uv tool " +
-		"install: mise, base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, github:herdrdev/herdr, aqua:kubernetes/kubernetes/kubectl, " +
+		"install: mise, base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, github:herdrdev/herdr, go, aqua:kubernetes/kubernetes/kubectl, " +
 		"aqua:helm/helm, aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, aqua:jesseduffield/lazydocker, " +
 		keys + ", http:rex, harlequin, azure-cli, ruff, posting); an explicit install runs them: installer/sync.py install --yes"
 	if !slices.Equal(skipped, []string{want}) {
@@ -1885,7 +1895,8 @@ func TestADryRunWritesNoNodeShim(t *testing.T) {
 	m := newStepMachine(t)
 	playwright := m.text("PLAYWRIGHT_KEY")
 	output := m.ok(m.install(linuxPacman(), "browser-debug", "--dry-run"))
-	if readText(t, m.log) != "" || !strings.Contains(output, "/mise install --locked node "+playwright+"\n") ||
+	// browser-session is a Go command (#308): the go key comes with the component.
+	if readText(t, m.log) != "" || !strings.Contains(output, "/mise install --locked node go "+playwright+"\n") ||
 		!strings.Contains(output, "Would write the managed browser shims of "+playwright) || lexists(filepath.Join(m.home, ".local/bin/playwright-cli")) {
 		t.Errorf("%s", tail(output))
 	}

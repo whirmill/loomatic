@@ -112,7 +112,6 @@ jobs:
         tools/engram
         tools/forge
         tools/gpu
-        tools/helpers
         installer
         tests/dotfiles
         tests/repo tests/testkit tests/pi-testkit
@@ -121,7 +120,7 @@ jobs:
       # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them, and the
       # installer's Go build test uses a real toolchain where there is one.
       go: true
-      timeout-minutes: 315
+      timeout-minutes: 270
 
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
   # minutes each.
@@ -173,17 +172,6 @@ jobs:
       pytest-paths: "tools/gpu"
       os: ${{ matrix.os }}
       zsh: true
-
-  helpers:
-    name: helpers (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "tools/helpers"
-      os: ${{ matrix.os }}
 
   installer:
     name: installer (${{ matrix.os }})
@@ -311,14 +299,25 @@ jobs:
       packages: "./tools/discord/..."
       os: ${{ matrix.os }}
 
+  go-helpers:
+    name: go-helpers (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./tools/helpers/..."
+      os: ${{ matrix.os }}
+
   # macOS: every Go unit's packages in one job. Timeout: the units' 30 minutes each.
   go-units-macos:
     name: go-units (macos-latest)
     uses: ./.github/workflows/_go-unit.yml
     with:
-      packages: "./tools/discord/..."
+      packages: "./tools/discord/... ./tools/helpers/..."
       os: macos-latest
-      timeout-minutes: 30
+      timeout-minutes: 60
 
   # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
   # uv.lock pin), and macOS runners are scarce (stage 17, #240).

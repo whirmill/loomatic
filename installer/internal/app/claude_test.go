@@ -255,9 +255,10 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	if fileExists(filepath.Join(root, "skills/browser-debug/SKILL.md")) {
 		t.Fatal("browser-debug without its component")
 	}
-	if !bytes.Equal(readFile(t, filepath.Join(root, "skills/implementation/scripts/focused_checks.py")),
-		readFile(t, filepath.Join(repo, "skills/implementation/scripts/focused_checks.py"))) {
-		t.Fatal("focused_checks.py")
+	// The implementation skill is its SKILL.md alone: focused-checks is agent-shell's Go command (#308).
+	if entries, err := os.ReadDir(filepath.Join(root, "skills/implementation")); err != nil || len(entries) != 1 ||
+		entries[0].Name() != "SKILL.md" {
+		t.Fatalf("the implementation skill: %v, %v", entries, err)
 	}
 	forge := filepath.Join(root, "skills/forge-pr-workflow/scripts/forge_task.py")
 	if !bytes.Equal(readFile(t, forge), readFile(t, filepath.Join(repo, "tools/forge/lib/forge_task.py"))) || mode(t, forge) != 0o755 {
@@ -389,7 +390,12 @@ func TestFailedLaterPhaseKeepsRuntimeAndTheBackups(t *testing.T) {
 func TestClaudeComponentSelectsCLIWorktrunkAndToolbeltOnlyWithoutSkip(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	for _, skip := range []bool{true, false} {
-		a := newTestApp(t, fixtureRepo(t), tempHome(t), false, nil)
+		home := tempHome(t)
+		// The toolbelt's and worktrunk's Go commands (#308), stood in for.
+		if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+			t.Fatal(err)
+		}
+		a := newTestApp(t, fixtureRepo(t), home, false, nil)
 		var calls [][]string
 		a.stubs = &Stubs{PackageLists: func(_ *App, components []string) error {
 			calls = append(calls, slices.Sorted(slices.Values(components)))

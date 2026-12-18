@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -82,15 +83,21 @@ func TestSyncBackupRepeatAndRuntimePreservation(t *testing.T) {
 		writeFile(t, filepath.Join(root, name), []byte(body), 0o644)
 	}
 	source := readFile(t, filepath.Join(repo, "dotfiles/herdr/.config/herdr/config.toml"))
+	// via-egress is a Go command (#308): the pinned Go, stood in for.
+	if _, err := fixture.ProvideFakeGo(home, repo); err != nil {
+		t.Fatal(err)
+	}
 	a := newTestApp(t, repo, home, false, nil)
 	var ran [][]string
-	a.Runner.Fake = func(command []string, _ runner.Options) (runner.Result, error) {
-		ran = append(ran, command)
+	a.Runner.Fake = func(command []string, options runner.Options) (runner.Result, error) {
+		if !runsGo(t, command, options) {
+			ran = append(ran, command)
+		}
 		return runner.Result{}, nil
 	}
 	installComponents(t, a, "herdr")
 	if len(ran) > 0 {
-		t.Fatalf("no launch/reload/stop, notifications or sound: %v", ran)
+		t.Fatalf("no launch/reload/stop, notifications or sound, only via-egress's go build: %v", ran)
 	}
 	if !bytes.Equal(readFile(t, config), source) {
 		t.Fatal("config.toml is not the baseline")
@@ -99,12 +106,8 @@ func TestSyncBackupRepeatAndRuntimePreservation(t *testing.T) {
 		t.Fatal("config.toml is a link")
 	}
 	shebang := "#!" + filepath.Join(home, ".local/lib/loomatic/python3") + "\n"
-	for _, name := range []string{"herdr-service", "herdr-job", "via-egress"} {
-		directory := "tools/mux/bin"
-		if name == "via-egress" {
-			directory = "tools/helpers/bin"
-		}
-		original := string(readFile(t, filepath.Join(repo, directory, name)))
+	for _, name := range []string{"herdr-service", "herdr-job"} {
+		original := string(readFile(t, filepath.Join(repo, "tools/mux/bin", name)))
 		if !strings.HasPrefix(original, "#!/usr/bin/env python3\n") {
 			t.Fatalf("%s's source has no python3 shebang", name)
 		}
@@ -115,6 +118,14 @@ func TestSyncBackupRepeatAndRuntimePreservation(t *testing.T) {
 		if info, _ := os.Stat(tool); info.Mode()&0o111 == 0 {
 			t.Fatalf("%s is not executable", name)
 		}
+	}
+	// via-egress: its go sync root's build (the stand-in go's output), never a Python launcher.
+	egress := filepath.Join(home, ".local/bin/via-egress")
+	if got := string(readFile(t, egress)); got != "fixture go build\n" {
+		t.Fatalf("via-egress: %q", got)
+	}
+	if info, _ := os.Stat(egress); info.Mode()&0o111 == 0 {
+		t.Fatal("via-egress is not executable")
 	}
 	if got := string(readFile(t, filepath.Join(a.BackupDir, ".config/herdr/config.toml"))); got != "onboarding = false\n" {
 		t.Fatalf("backup %q", got)
@@ -178,11 +189,17 @@ func TestLaneRunsTheInstalledMuxEngine(t *testing.T) {
 func TestPluginsAreSyncedAndLinkedOnlyForTheRealHome(t *testing.T) {
 	repo := fixtureRepo(t)
 	home := tempHome(t)
+	// via-egress is a Go command (#308): the pinned Go, stood in for.
+	if _, err := fixture.ProvideFakeGo(home, repo); err != nil {
+		t.Fatal(err)
+	}
 	a := newTestApp(t, repo, home, false, nil)
 	var ran [][]string
 	var options []runner.Options
 	a.Runner.Fake = func(command []string, option runner.Options) (runner.Result, error) {
-		ran, options = append(ran, command), append(options, option)
+		if !runsGo(t, command, option) {
+			ran, options = append(ran, command), append(options, option)
+		}
 		return runner.Result{}, nil
 	}
 	installComponents(t, a, "herdr")
@@ -261,7 +278,12 @@ func TestPluginsAreSyncedAndLinkedOnlyForTheRealHome(t *testing.T) {
 func TestComponentSelectsOnlyHerdrWithoutDesktopHelper(t *testing.T) {
 	for _, platform := range []string{"darwin", "linux"} {
 		t.Run(platform, func(t *testing.T) {
-			a := newTestApp(t, fixtureRepo(t), tempHome(t), false, nil)
+			home := tempHome(t)
+			// via-egress is a Go command (#308): the pinned Go, stood in for.
+			if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+				t.Fatal(err)
+			}
+			a := newTestApp(t, fixtureRepo(t), home, false, nil)
 			a.Platform.Key = platform
 			var steps []map[string][]string
 			a.stubs = &Stubs{PackageLists: func(a *App, components []string) error {
@@ -271,7 +293,8 @@ func TestComponentSelectsOnlyHerdrWithoutDesktopHelper(t *testing.T) {
 			if err := a.ApplyInstall([]string{"herdr"}, false); err != nil {
 				t.Fatalf("%v\n%s", err, a.out)
 			}
-			if len(steps) != 1 || !reflect.DeepEqual(steps[0]["mise"], []string{"github:herdrdev/herdr"}) ||
+			// The go key comes with via-egress, a Go command since #308.
+			if len(steps) != 1 || !reflect.DeepEqual(steps[0]["mise"], []string{"github:herdrdev/herdr", "go"}) ||
 				!reflect.DeepEqual(append(slices.Clone(steps[0]["brew"]), steps[0]["distro"]...), []string{"mise"}) {
 				t.Fatalf("steps %v", steps)
 			}

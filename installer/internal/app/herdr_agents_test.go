@@ -5,6 +5,7 @@ package app
 // harness variables); `integration install` writes a marker file and exits $FAKE_HERDR_INSTALL_EXIT.
 
 import (
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -227,6 +228,10 @@ func TestSymlinkedTargetsAreRefusedBeforeHerdrInstalls(t *testing.T) {
 
 func TestTheHerdrComponentRunsTheStepAfterItsSync(t *testing.T) {
 	f := newHerdrFixture(t)
+	// via-egress is a Go command (#308): the pinned Go, stood in for.
+	if _, err := fixture.ProvideFakeGo(f.home, fixtureRepo(t)); err != nil {
+		t.Fatal(err)
+	}
 	a := newTestApp(t, fixtureRepo(t), f.home, false, nil)
 	installComponents(t, a, "herdr")
 	if !strings.Contains(a.out.String(), "[bootstrap] Herdr agent setup: installed codex, pi, antigravity-cli") {

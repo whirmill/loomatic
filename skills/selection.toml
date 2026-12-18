@@ -5,7 +5,7 @@
 # harness installs it at path inside the skill, Codex in the skill's assembled directory.
 # No provider integration belongs here (tests/repo/test_external_model_policy.py).
 [skills]
-implementation = ["SKILL.md", "scripts/focused_checks.py"]
+implementation = ["SKILL.md"]
 exploration = ["SKILL.md"]
 review = ["SKILL.md"]
 security-audit = ["SKILL.md"]
@@ -42,7 +42,7 @@ files = ["SKILL.md"]
 
 [optional.browser-debug]
 component = "browser-debug"
-files = ["SKILL.md", "scripts/browser_session.py", "scripts/owned-browser.json"]
+files = ["SKILL.md"]
 
 [optional.semgrep]
 component = "semgrep"

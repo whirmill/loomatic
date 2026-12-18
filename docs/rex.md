@@ -40,7 +40,7 @@ On macOS the component syncs:
 | `dotfiles/rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
 | `tools/helpers/bin/rex` | `~/.local/bin/rex` (CLI shim) |
 | `dotfiles/rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
-| `tools/helpers/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
+| `tools/helpers/cmd/rex-app-settings` | `~/.local/bin/rex-app-settings` (a Go command built with the pinned Go; applies them, only when you run it) |
 
 After the sync it runs `rex skill setup` ([below](#agent-skill-and-hooks)).
 Bootstrap does not reload the server after a sync. Reload it yourself:
