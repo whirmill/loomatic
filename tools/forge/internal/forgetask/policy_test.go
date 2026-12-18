@@ -302,7 +302,7 @@ func TestFinishPrintsNoPackageNoticeWhenNoListedPathChanged(t *testing.T) {
 	notContains(t, result.stdout, "Packages")
 }
 
-func TestFinishWithoutAPackagesTableprintsNoPackageNotice(t *testing.T) {
+func TestFinishWithoutAPackagesTablePrintsNoPackageNotice(t *testing.T) {
 	needPython(t)
 	f := newFixture(t)
 	f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)

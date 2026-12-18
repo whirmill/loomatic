@@ -36,13 +36,13 @@ var fakeNames = []string{"gh", "wt", "ssh", "mux", "mux-job", "git-ff-default"}
 var remotePython string
 
 func TestMain(m *testing.M) {
-	if os.Getenv(runMain) == "1" {
-		os.Exit(Main(os.Args[1:], Deps{}))
-	}
 	if os.Getenv(fakesVariable) == "1" {
 		if name := filepath.Base(os.Args[0]); slices.Contains(fakeNames, name) {
 			os.Exit(runFake(name, os.Args[1:]))
 		}
+	}
+	if os.Getenv(runMain) == "1" {
+		os.Exit(Main(os.Args[1:], Deps{}))
 	}
 	remotePython = findPython()
 	os.Exit(gokit.Main(m))

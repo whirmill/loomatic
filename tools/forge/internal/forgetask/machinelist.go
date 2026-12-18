@@ -142,9 +142,10 @@ func (a *app) boundedRun(argv []string, timeout time.Duration, environ []string,
 }
 
 // cappedBuffer keeps what is written up to limit bytes; past it, it calls overflow (which kills the command) and
-// fails the write.
+// fails the write. The buffer is a named field, never embedded: an embedded bytes.Buffer's ReadFrom would let
+// io.Copy bypass Write and its cap.
 type cappedBuffer struct {
-	bytes.Buffer
+	buffer   bytes.Buffer
 	limit    int
 	over     bool
 	overflow func()
@@ -154,26 +155,30 @@ func (b *cappedBuffer) Write(data []byte) (int, error) {
 	if b.over {
 		return 0, errOutputTooLarge
 	}
-	if b.Len()+len(data) > b.limit {
+	if b.buffer.Len()+len(data) > b.limit {
 		b.over = true
 		b.overflow()
 		return 0, errOutputTooLarge
 	}
-	return b.Buffer.Write(data)
+	return b.buffer.Write(data)
 }
 
-// limitedBuffer keeps the first limit bytes written to it and drops the rest.
+func (b *cappedBuffer) Bytes() []byte { return b.buffer.Bytes() }
+
+// limitedBuffer keeps the first limit bytes written to it and drops the rest (a named buffer field, as cappedBuffer's).
 type limitedBuffer struct {
-	bytes.Buffer
-	limit int
+	buffer bytes.Buffer
+	limit  int
 }
 
 func (b *limitedBuffer) Write(data []byte) (int, error) {
-	if room := b.limit - b.Len(); room > 0 {
-		b.Buffer.Write(data[:min(room, len(data))])
+	if room := b.limit - b.buffer.Len(); room > 0 {
+		b.buffer.Write(data[:min(room, len(data))])
 	}
 	return len(data), nil
 }
+
+func (b *limitedBuffer) Bytes() []byte { return b.buffer.Bytes() }
 
 // registry is (the `mux hosts --json` document, "") or (nil, why there is none); bounded in time and size.
 func (a *app) registry(environ []string) (object, string) {
