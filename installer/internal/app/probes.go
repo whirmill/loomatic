@@ -12,15 +12,6 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/py"
 )
 
-// HooksPython is the interpreter the hooks run on now: the link's target when it runs, else the fallback.
-func (a *App) HooksPython() string {
-	link := filepath.Join(a.Home, hconfig.HookPython)
-	if executable(link) {
-		return realpath(link)
-	}
-	return hconfig.BootstrapPython()
-}
-
 func stringsToAny(items []string) []any {
 	out := []any{}
 	for _, item := range items {
@@ -31,7 +22,9 @@ func stringsToAny(items []string) []any {
 
 // Doctor is the preflight report: the manifest and package lists, the hooks' interpreter link, and each selected
 // component's sources (and a custom kind's plan). components nil: every component. Its "python" is the version of
-// the Python the hooks run on (the Go installer runs on none: a deliberate difference), "" without one.
+// the fallback interpreter (hconfig.BootstrapPython, the first Python 3.11+ on PATH; the Python installer reported
+// its own: a deliberate difference), "" without one. It never runs ~/.local/lib/loomatic/python3's target: the
+// preflight comes before the pin's checks, and that target may lie through an unsafe pin path (#102).
 func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 	selected := map[string]bool{}
 	if components == nil {
@@ -46,7 +39,7 @@ func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 		installers = stringsToAny(availableInstallers(a.Platform))
 	}
 	checks := py.NewObject()
-	checks.Set("python", hconfig.PythonVersion(a.HooksPython()))
+	checks.Set("python", hconfig.PythonVersion(hconfig.BootstrapPython()))
 	checks.Set("platform", a.Platform.Key)
 	checks.Set("available_installers", installers)
 	componentChecks := py.NewObject()
