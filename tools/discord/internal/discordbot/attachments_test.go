@@ -219,3 +219,55 @@ func TestADownloadThatStallsTimesOut(t *testing.T) {
 		t.Errorf("the stalled download held the command %v", elapsed)
 	}
 }
+
+// fnmatchCase against Python 3.14's fnmatch.fnmatchcase: which of the names each pattern matches (recorded; "[^"
+// is no negation, "\\" and "/" are ordinary characters, hyphens and empty ranges as translate reads them).
+func TestContentTypePatternsMatchLikeFnmatch(t *testing.T) {
+	names := []string{"image/png", "text/plain", "b", "a", "^", "-", "c", "e", "d", "z", "]", "[", "\\", "a\\b", "ab", "a\\c", "a*", "/", "image/jpeg", "image/gif", "[a", "x[", "a/b", "0", "/x", "%", "+", ","}
+	recorded := []struct {
+		pattern string
+		matches []string
+	}{
+		{"image/*", []string{"image/png", "image/jpeg", "image/gif"}},
+		{"text/plain", []string{"text/plain"}},
+		{"[^a]", []string{"a", "^"}},
+		{"[^a]*", []string{"a", "^", "a\\b", "ab", "a\\c", "a*", "a/b"}},
+		{"[!a]", []string{"b", "^", "-", "c", "e", "d", "z", "]", "[", "\\", "/", "0", "%", "+", ","}},
+		{"[!a]*", []string{"image/png", "text/plain", "b", "^", "-", "c", "e", "d", "z", "]", "[", "\\", "/", "image/jpeg", "image/gif", "[a", "x[", "0", "/x", "%", "+", ","}},
+		{"[a-c]", []string{"b", "a", "c"}},
+		{"[!a-c]", []string{"^", "-", "e", "d", "z", "]", "[", "\\", "/", "0", "%", "+", ","}},
+		{"[z-a]", []string{}},
+		{"[!z-a]", []string{"b", "a", "^", "-", "c", "e", "d", "z", "]", "[", "\\", "/", "0", "%", "+", ","}},
+		{"[a-]", []string{"a", "-"}},
+		{"[-a]", []string{"a", "-"}},
+		{"[!-a]", []string{"b", "^", "c", "e", "d", "z", "]", "[", "\\", "/", "0", "%", "+", ","}},
+		{"[a-c-e]", []string{"b", "a", "-", "c", "e"}},
+		{"[a-bc-d]", []string{"b", "a", "c", "d"}},
+		{"[\\]", []string{"\\"}},
+		{"a\\b", []string{"a\\b"}},
+		{"a\\*", []string{"a\\b", "a\\c"}},
+		{"[a/]", []string{"a", "/"}},
+		{"image/[pj]*", []string{"image/png", "image/jpeg"}},
+		{"[]]", []string{"]"}},
+		{"[!]]", []string{"b", "a", "^", "-", "c", "e", "d", "z", "[", "\\", "/", "0", "%", "+", ","}},
+		{"[", []string{"["}},
+		{"[a", []string{"[a"}},
+		{"*[", []string{"[", "x["}},
+		{"[[]", []string{"["}},
+		{"[a[b]", []string{"b", "a", "["}},
+		{"[^^]", []string{"^"}},
+		{"?/*", []string{"a/b"}},
+		{"[--0]", []string{"-", "/", "0"}},
+		{"[a-c-]", []string{"b", "a", "-", "c"}},
+		{"[%--]", []string{"-", "%", "+", ","}},
+	}
+	for _, c := range recorded {
+		var matches []string
+		for _, name := range names {
+			if fnmatchCase(name, c.pattern) {
+				matches = append(matches, name)
+			}
+		}
+		equal(t, matches, append([]string(nil), c.matches...), c.pattern)
+	}
+}

@@ -228,6 +228,8 @@ func diffCases(home string) []diffCase {
 			"--out", out, "--max-bytes", "500"}, setup: attachments},
 		{name: "attachments", args: []string{"attachments", "#ops", messageOne, "--out", out, "--type", "image/*",
 			"--max-bytes", "1k"}, setup: attachments},
+		{name: "attachments caret class", args: []string{"--json", "--dry-run", "attachments", "#ops", messageOne,
+			"--out", out, "--type", "[^i]*", "--type", "[!i]*"}, setup: attachments},
 		{name: "attachments bad id", args: []string{"attachments", "#ops", "123", "--out", out}},
 		{name: "rate limited", args: []string{"guilds"}, setup: func(s *suite) {
 			s.fake.route("GET", "/users/@me/guilds", response{status: 429, body: m{"retry_after": 120}})

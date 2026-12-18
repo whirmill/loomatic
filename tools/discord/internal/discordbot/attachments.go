@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -52,26 +53,17 @@ func pathText(name string) string {
 	return text
 }
 
-// fnmatchCase is fnmatch.fnmatchcase: shell patterns (*, ?, [seq], [!seq]) on the whole name, case-sensitive.
-func fnmatchCase(name, pattern string) bool {
-	if strings.ContainsRune(pattern, '[') {
-		// path.Match's classes are fnmatch's, but "[!" is its "[^" and "/" is not special in fnmatch.
-		pattern = strings.ReplaceAll(pattern, "[!", "[^")
-	}
-	matched, err := path.Match(pattern, name)
-	if err == nil && !strings.Contains(name, "/") {
-		return matched
-	}
-	return fnmatchSlow([]rune(name), []rune(pattern))
-}
+// fnmatchCase is fnmatch.fnmatchcase (Python 3.14's translate): shell patterns (*, ?, [seq], [!seq]) on the whole
+// name, case-sensitive; "/" and "\\" are ordinary characters, "[^" is no negation and a "[" without a closing "]" is
+// literal.
+func fnmatchCase(name, pattern string) bool { return fnmatchRunes([]rune(name), []rune(pattern)) }
 
-// fnmatchSlow matches a pattern where "/" is an ordinary character (and a malformed class is literal text).
-func fnmatchSlow(name, pattern []rune) bool {
+func fnmatchRunes(name, pattern []rune) bool {
 	for len(pattern) > 0 {
 		switch pattern[0] {
 		case '*':
 			for index := 0; index <= len(name); index++ {
-				if fnmatchSlow(name[index:], pattern[1:]) {
+				if fnmatchRunes(name[index:], pattern[1:]) {
 					return true
 				}
 			}
@@ -83,7 +75,7 @@ func fnmatchSlow(name, pattern []rune) bool {
 			name, pattern = name[1:], pattern[1:]
 		case '[':
 			end := 1
-			if end < len(pattern) && (pattern[end] == '!' || pattern[end] == '^') {
+			if end < len(pattern) && pattern[end] == '!' {
 				end++
 			}
 			if end < len(pattern) && pattern[end] == ']' {
@@ -113,23 +105,72 @@ func fnmatchSlow(name, pattern []rune) bool {
 	return len(name) == 0
 }
 
+// classMatch is whether r is in a bracket's contents as translate reads them: a leading "!" negates; with a "-",
+// the contents split into chunks at the hyphens that make ranges (the one after a range's end is literal), a range
+// whose start is past its end is dropped with its ends, and a chunk's other characters are literal ("[!]" left
+// empty by that matches any character, an empty one none).
 func classMatch(r rune, class []rune) bool {
-	negate := len(class) > 0 && (class[0] == '!' || class[0] == '^')
+	chunks := [][]rune{class}
+	if slices.Contains(class, '-') {
+		chunks = nil
+		start, next := 0, 1
+		if class[0] == '!' {
+			next = 2
+		}
+		for next < len(class) {
+			hyphen := slices.Index(class[next:], '-')
+			if hyphen < 0 {
+				break
+			}
+			chunks = append(chunks, class[start:next+hyphen])
+			start, next = next+hyphen+1, next+hyphen+3
+		}
+		if start < len(class) {
+			chunks = append(chunks, class[start:])
+		} else {
+			chunks[len(chunks)-1] = append(slices.Clone(chunks[len(chunks)-1]), '-')
+		}
+		for index := len(chunks) - 1; index > 0; index-- {
+			before, after := chunks[index-1], chunks[index]
+			if len(before) > 0 && len(after) > 0 && before[len(before)-1] > after[0] {
+				chunks[index-1] = append(slices.Clone(before[:len(before)-1]), after[1:]...)
+				chunks = slices.Delete(chunks, index, index+1)
+			}
+		}
+	}
+	switch {
+	case len(chunks) == 1 && len(chunks[0]) == 0:
+		return false
+	case len(chunks) == 1 && string(chunks[0]) == "!":
+		return true
+	}
+	negate := chunks[0][0] == '!'
 	if negate {
-		class = class[1:]
+		chunks[0] = chunks[0][1:]
+	}
+	// The regular expression's class: each chunk's characters, a range across each hyphen between two chunks.
+	type item struct {
+		char  rune
+		joins bool // the hyphen between two chunks
+	}
+	var items []item
+	for index, chunk := range chunks {
+		if index > 0 {
+			items = append(items, item{'-', true})
+		}
+		for _, char := range chunk {
+			items = append(items, item{char, false})
+		}
 	}
 	found := false
-	for index := 0; index < len(class); index++ {
-		if index+2 < len(class) && class[index+1] == '-' {
-			if class[index] <= r && r <= class[index+2] {
-				found = true
-			}
+	for index := 0; index < len(items); index++ {
+		low := items[index].char
+		if index+2 < len(items) && items[index+1].joins && !items[index].joins {
+			found = found || (low <= r && r <= items[index+2].char)
 			index += 2
 			continue
 		}
-		if class[index] == r {
-			found = true
-		}
+		found = found || low == r
 	}
 	return found != negate
 }
