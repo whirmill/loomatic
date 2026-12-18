@@ -19,8 +19,9 @@ import (
 	"github.com/whirmill/loomatic/tools/mux/internal/shared"
 )
 
-// LockWaitS bounds the wait for the admission lock.
-const LockWaitS = 120.0
+// LockWaitS bounds the wait for the admission lock: 120 s (a module constant: no setting; the test kit's override
+// stands in for the Python tests' patched LOCK_WAIT_S).
+func LockWaitS() float64 { return shared.ConstantFloat("mux_lane.admission.LOCK_WAIT_S", 120.0) }
 
 // ProbeS bounds every multiplexer call of one count together.
 func ProbeS() float64 { return shared.ConstantFloat("mux_lane.admission.PROBE_S", 20.0) }
@@ -48,7 +49,8 @@ func AdmissionLocked(label string, body func() error) error {
 		return &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	defer syscall.Close(fd)
-	deadline := time.Now().Add(seconds(LockWaitS))
+	wait := LockWaitS()
+	deadline := time.Now().Add(seconds(wait))
 	for {
 		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -59,7 +61,7 @@ func AdmissionLocked(label string, body func() error) error {
 		}
 		if !time.Now().Before(deadline) {
 			return Fail("lane start admission is busy after %s s (another start holds %s): try again",
-				pyjson.FormatG(LockWaitS), path)
+				pyjson.FormatG(wait), path)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -308,4 +310,14 @@ func ReportFields() (fields *pyjson.Object) {
 	}()
 	count, _ := AdmissionCount("", NewListing(nil).LocalPanes)
 	return pyjson.NewObject("lanes", count)
+}
+
+// HeavyLive is lane-heavy's live count (heavy.Deps.Live) in its own process: the lane settings loaded first, as
+// importing mux_lane.admission loads them (CALL_S bounds every listing of the count), then ReportFields; nil when a
+// setting cannot be read (the count is advisory: lane-heavy status never fails on it).
+func HeavyLive() *pyjson.Object {
+	if loadConfig() != nil {
+		return nil
+	}
+	return ReportFields()
 }

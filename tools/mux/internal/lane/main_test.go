@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(8)
 	}
+	if fake, ok := admissionFakes[os.Getenv(laneFakeEnv)]; ok {
+		os.Exit(fake(os.Args[1:]))
+	}
 	if os.Getenv(laneFakeEnv) == "flock-holder" {
 		os.Exit(flockHolderMain())
 	}
@@ -150,7 +153,7 @@ func TestMain(m *testing.M) {
 		case "lane-runner":
 			os.Exit(RunnerMain(os.Args[1:]))
 		case "lane-heavy": // cmd/mux's lane-heavy entry: the in-process live count from this engine
-			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: ReportFields}))
+			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: HeavyLive}))
 		}
 	}
 	os.Exit(gokit.Main(m))

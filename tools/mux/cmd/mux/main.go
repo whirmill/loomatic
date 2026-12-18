@@ -38,7 +38,7 @@ func run(args []string) int {
 	deps := dispatch.Deps{
 		Here:       here,
 		Lane:       lane.Main,
-		Heavy:      func(argv []string) int { return heavy.Main(argv, heavy.Deps{Live: lane.ReportFields}) },
+		Heavy:      func(argv []string) int { return heavy.Main(argv, heavy.Deps{Live: lane.HeavyLive}) },
 		Notify:     func(argv []string) int { return notify.Command(argv, notify.Deps{}) },
 		RexJob:     func(argv []string) int { return entries.Job("rex").Main(argv) },
 		RexService: func(argv []string) int { return entries.Service("rex").Main(argv) },
