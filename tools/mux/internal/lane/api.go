@@ -162,6 +162,16 @@ func NotifyFailure(title, body string, sound bool, timeout *float64) string {
 	return failed
 }
 
+// noticeOrError is NotifyFailure with the notice's own failure to run apart: ("", nil) shown, (why, nil) not shown,
+// ("", err) when it could not run.
+func noticeOrError(title, body string, sound bool, timeout *float64) (string, error) {
+	backend, err := CurrentBackend()
+	if err != nil {
+		return errText(err), nil
+	}
+	return backend.Notice(title, body, sound, timeout)
+}
+
 // MuxLabel is "Herdr" or "Rex": the lane's multiplexer, in messages.
 func MuxLabel() string {
 	backend, err := CurrentBackend()

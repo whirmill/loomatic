@@ -42,7 +42,11 @@ func Wake(lane, thread, message, path, title string) string {
 		}
 	}
 	timeout := 30.0
-	failed := NotifyFailure("Lane "+lane+title, message, true, &timeout)
+	failed, err := noticeOrError("Lane "+lane+title, message, true, &timeout)
+	if err != nil { // the notice could not run (Python's OSError or SubprocessError out of notify_failure)
+		Log(path, MuxLabel()+" notification failed: "+errText(err))
+		return Missed
+	}
 	if failed == "" {
 		Log(path, "fell back to a "+MuxLabel()+" notification")
 		return Notified
