@@ -148,8 +148,9 @@ func installStop(handler func(os.Signal)) func() {
 		}
 		stopInstalled = len(stopHandlers) > 0
 		if !stopInstalled && stopChannel != nil {
-			signal.Stop(stopChannel)
+			signal.Stop(stopChannel) // no signal reaches it after this: closing it ends its stopLoop
 			signal.Reset(StopSignals...)
+			close(stopChannel)
 			stopChannel = nil
 		}
 	}
