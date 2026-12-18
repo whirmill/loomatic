@@ -5,7 +5,7 @@ package bootstrap
 // these tests need a Python 3.11+ on the host and skip without one, as the installer itself needs one to pin). The
 // install runs in process (the Python suite started installer/sync.py); sys.executable, the Python installer's own
 // interpreter, is the host Python here: hconfig.BootstrapPython, the Go installer's fallback, is pointed at it.
-// PinContractTests (the .python-version contract against pyproject.toml) stays a repository test (tests/repo).
+// PinContractTests reads the checkout's .python-version and pyproject.toml (TestPythonVersionFileMatchesPyprojectAndMinPython).
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1407,4 +1408,113 @@ func TestPinPathRefusedTreatsPosixDoubleSlashLikeSingleSlash(t *testing.T) {
 	safe := m.pinApp(home)
 	m.refused(safe, doubleSlash(realPython), false)
 	m.refused(safe, doubleSlash(external), false)
+}
+
+// satisfiesRequiresPython evaluates a comma-separated PEP 440 requires-python specifier (the comparison operators;
+// `.*` wildcards) against major.minor.
+func satisfiesRequiresPython(t *testing.T, version [2]int, specifier string) bool {
+	t.Helper()
+	clause := regexp.MustCompile(`^(==|!=|<=|>=|~=|===|<|>)\s*(\d+(?:\.\d+)*)(\.\*)?$`)
+	compare := func(a, b []int) int {
+		for index := range 3 {
+			if a[index] != b[index] {
+				return a[index] - b[index]
+			}
+		}
+		return 0
+	}
+	have := []int{version[0], version[1], 0}
+	any := false
+	for _, raw := range strings.Split(specifier, ",") {
+		text := strings.TrimSpace(raw)
+		if text == "" {
+			continue
+		}
+		any = true
+		match := clause.FindStringSubmatch(text)
+		if match == nil {
+			t.Fatalf("unsupported requires-python clause %q", text)
+		}
+		var target []int
+		for _, part := range strings.Split(match[2], ".") {
+			number, _ := strconv.Atoi(part)
+			target = append(target, number)
+		}
+		padded := append(slices.Clone(target), 0, 0)[:3]
+		prefix := slices.Equal(have[:min(len(target), 3)], target[:min(len(target), 3)])
+		if match[3] != "" {
+			if (match[1] == "==" && !prefix) || (match[1] == "!=" && prefix) {
+				return false
+			}
+			continue
+		}
+		order := compare(have, padded)
+		switch match[1] {
+		case ">=":
+			if order < 0 {
+				return false
+			}
+		case "<=":
+			if order > 0 {
+				return false
+			}
+		case ">":
+			if order <= 0 {
+				return false
+			}
+		case "<":
+			if order >= 0 {
+				return false
+			}
+		case "==", "===":
+			if !prefix {
+				return false
+			}
+		case "!=":
+			if prefix {
+				return false
+			}
+		case "~=":
+			upper := []int{target[0] + 1, 0, 0}
+			if len(target) >= 2 {
+				upper = append(append(slices.Clone(target[:len(target)-1]), target[len(target)-1]+1), 0)[:3]
+			}
+			if compare(have, padded) < 0 || compare(have, upper) >= 0 {
+				return false
+			}
+		}
+	}
+	return any
+}
+
+// PinContractTests: `.python-version` holds one `3.<minor>` line, at least hconfig.MinPython and within
+// pyproject.toml's requires-python.
+func TestPythonVersionFileMatchesPyprojectAndMinPython(t *testing.T) {
+	root := checkoutRoot(t)
+	path := filepath.Join(root, ".python-version")
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("missing regular pin file %s", path)
+	}
+	lines := strings.Split(strings.TrimRight(readText(t, path), "\n"), "\n")
+	if len(lines) != 1 || !regexp.MustCompile(`^3\.\d+$`).MatchString(strings.TrimSpace(lines[0])) {
+		t.Fatalf(".python-version must hold a single `3.<minor>` line, got %q", lines)
+	}
+	major, minor, _ := strings.Cut(strings.TrimSpace(lines[0]), ".")
+	pin := [2]int{pyAtoiPin(major), pyAtoiPin(minor)}
+	if pin[0] < hconfig.MinPython[0] || (pin[0] == hconfig.MinPython[0] && pin[1] < hconfig.MinPython[1]) {
+		t.Errorf(".python-version %v is older than MinPython %v", pin, hconfig.MinPython)
+	}
+	project, err := py.LoadsTOML(readText(t, filepath.Join(root, "pyproject.toml")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requires := py.Str(py.Get(project.Value("project"), "requires-python"))
+	if !satisfiesRequiresPython(t, pin, requires) {
+		t.Errorf(".python-version %d.%d does not satisfy requires-python=%q", pin[0], pin[1], requires)
+	}
+}
+
+func pyAtoiPin(text string) int {
+	number, _ := strconv.Atoi(text)
+	return number
 }
