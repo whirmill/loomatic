@@ -342,6 +342,9 @@ func childEnv() []string {
 	return out
 }
 
+// ReaderJoinS is how long a forwarded call still reads its output once its process ended (reader.join(timeout=5)).
+const ReaderJoinS = 5
+
 // CallOptions are Call's keyword arguments.
 type CallOptions struct {
 	Timeout float64
@@ -370,9 +373,26 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		process.Env = childEnv()
 	}
 	stdin, _ := process.StdinPipe()
-	stdoutPipe, _ := process.StdoutPipe()
-	stderrPipe, _ := process.StderrPipe()
-	if err := process.Start(); err != nil {
+	// Its own output pipes, not exec's: Wait reaps the process alone, and a child of it that still holds them (an SSH
+	// control master, a detached helper) never holds this call (forwarding.py: proc.wait(), then the readers
+	// joined for at most ReaderJoinS).
+	stdoutPipe, stdoutWrite, err := os.Pipe()
+	if err != nil {
+		return nil, Fail("cannot reach %s: %s", target.Label, osErrorText(err))
+	}
+	stderrPipe, stderrWrite, err := os.Pipe()
+	if err != nil {
+		stdoutPipe.Close()
+		stdoutWrite.Close()
+		return nil, Fail("cannot reach %s: %s", target.Label, osErrorText(err))
+	}
+	defer stdoutPipe.Close()
+	defer stderrPipe.Close()
+	process.Stdout, process.Stderr = stdoutWrite, stderrWrite
+	err = process.Start()
+	stdoutWrite.Close()
+	stderrWrite.Close()
+	if err != nil {
 		return nil, Fail("cannot reach %s: %s", target.Label, startErrorText(err, argv[0]))
 	}
 	Current.Add(process)
@@ -443,15 +463,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		stdin.Close()
 	}
 	done := make(chan error, 1)
-	go func() {
-		readersDone := make(chan struct{})
-		go func() { readers.Wait(); close(readersDone) }()
-		select {
-		case <-readersDone:
-		case <-time.After(time.Duration(options.Timeout * float64(time.Second))):
-		}
-		done <- process.Wait()
-	}()
+	go func() { done <- process.Wait() }()
 	var timedOut bool
 	select {
 	case <-done:
@@ -461,6 +473,15 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		timedOut = true
 	}
 	stdin.Close()
+	readersDone := make(chan struct{})
+	go func() { readers.Wait(); close(readersDone) }()
+	select { // the output it wrote before it ended; a child of it may hold the pipes longer
+	case <-readersDone:
+	case <-time.After(ReaderJoinS * time.Second):
+	}
+	stdoutPipe.Close() // ends the reads a child of it keeps open
+	stderrPipe.Close()
+	<-readersDone
 	Current.Remove(process)
 	if timedOut {
 		return nil, Fail("%s %s on %s did not finish within %s s (stopped here; it may have stopped there too)", Tool,
