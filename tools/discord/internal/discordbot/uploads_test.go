@@ -1,6 +1,6 @@
 package discordbot
 
-// Uploads (send --attach) (tools/discord/tests/test_discord_cli.py, one test each).
+// Uploads (send --attach) (the former Python suite test_discord_cli.py, one test each).
 
 import (
 	"bytes"

@@ -19,7 +19,7 @@ import pi_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError, RunResult
 from pi_config import load_api_keys, load_settings, merge_settings, source_roots
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -246,6 +246,7 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             skill = home / ".pi/agent/skills/discord/SKILL.md"
+            provide_fake_go(home, REPO)  # the discord component builds its Go command (stood in for)
             self.install(self.app(home))
             self.assertFalse(skill.parent.exists())
             self.assertTrue((home / ".pi/agent/skills/implementation/scripts/focused_checks.py").is_file())

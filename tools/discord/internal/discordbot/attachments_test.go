@@ -1,6 +1,6 @@
 package discordbot
 
-// Attachments (tools/discord/tests/test_discord_cli.py, one test each).
+// Attachments (the former Python suite test_discord_cli.py, one test each).
 
 import (
 	"encoding/json"

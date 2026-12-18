@@ -263,8 +263,15 @@ find "${XDG_STATE_HOME:-$HOME/.local/state}/lane" -maxdepth 1 -type f -name '*.r
 rm -- "$HOME/.codex/experimental.config.toml" "$HOME/.codex/mcp-census.json" "$HOME/.codex/mcp-census.md"
 rm -r -- "$HOME/.gemini/config/skills/orchestration"   # agy reads orchestration from ~/.agents/skills
 rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/discord-bot
+rm -r -- "$HOME/.local/lib/discord"                    # the former Python CLI's package; discord-bot is Go now
 rm -- "$HOME/.ssh/config.macos"                        # move what you still need into ~/.ssh/config.local first
 ```
+
+The discord component's CLI is a Go binary since the Go port's first switchover (#305): the first sync that builds it
+(the explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts it at
+`~/.local/bin/discord-bot` in place of the former Python launcher, which moves into that run's bootstrap backup. The
+launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
+`rm -r` line above takes it (the whole `~/.local/lib/discord`, which held nothing else).
 
 The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists (never a path outside it, nor the
 receipt itself), then the receipt, then the directory once empty:

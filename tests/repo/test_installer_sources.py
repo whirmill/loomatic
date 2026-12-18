@@ -354,6 +354,9 @@ class ManifestLauncherTests(BootstrapPinBase):
 
     def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
         components, launchers, go_commands = self.manifest_launchers()
+        # discord-bot is a Go command since the switchover (#305), never a Python launcher again.
+        self.assertIn("discord-bot", go_commands)
+        self.assertNotIn("discord-bot", launchers)
         result = self.run_bootstrap_install(checkout=True, components=",".join(components),
                                             extra_env=self.go_environment(go_commands))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])

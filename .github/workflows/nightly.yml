@@ -6,7 +6,8 @@
 # not run. Ubuntu runs one job per unit; macOS, whose hosted runners are scarce (stage 17, #240: jobs not acquired after
 # multiple attempts), runs the mux shards and verify as their own jobs, the small Python units in one job (one pytest
 # invocation per unit, each with its own configuration) and the Node packages in one job, each job's timeout the sum of
-# its parts'; the Go module's shared packages and test kit run on both (go-core). nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
+# its parts'; the Go module's shared packages and test kit run on both (go-core), and the Go units one job each on Ubuntu
+# (go-<unit>) and together on macOS (go-units-macos). nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
 # No secret, login or model call.
 name: nightly
 
@@ -111,7 +112,6 @@ jobs:
         tools/engram
         tools/forge
         tools/gpu
-        tools/discord
         tools/helpers
         installer
         tests/dotfiles
@@ -121,7 +121,7 @@ jobs:
       # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them, and the
       # installer's Go build test uses a real toolchain where there is one.
       go: true
-      timeout-minutes: 360
+      timeout-minutes: 315
 
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
   # minutes each.
@@ -173,17 +173,6 @@ jobs:
       pytest-paths: "tools/gpu"
       os: ${{ matrix.os }}
       zsh: true
-
-  discord:
-    name: discord (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "tools/discord"
-      os: ${{ matrix.os }}
 
   helpers:
     name: helpers (${{ matrix.os }})
@@ -309,6 +298,27 @@ jobs:
     with:
       packages: "./internal/... ./tests/gokit/..."
       os: ${{ matrix.os }}
+
+  # The Go units (the Go port, #303): on Ubuntu one job each, as its pull request workflow runs it.
+  go-discord:
+    name: go-discord (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./tools/discord/..."
+      os: ${{ matrix.os }}
+
+  # macOS: every Go unit's packages in one job. Timeout: the units' 30 minutes each.
+  go-units-macos:
+    name: go-units (macos-latest)
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./tools/discord/..."
+      os: macos-latest
+      timeout-minutes: 30
 
   # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
   # uv.lock pin), and macOS runners are scarce (stage 17, #240).

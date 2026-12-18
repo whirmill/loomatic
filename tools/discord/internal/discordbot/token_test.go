@@ -1,6 +1,6 @@
 package discordbot
 
-// Token handling, confirmation and dry run, send (tools/discord/tests/test_discord_cli.py, one test each).
+// Token handling, confirmation and dry run, send (the former Python suite test_discord_cli.py, one test each).
 
 import (
 	"bytes"
