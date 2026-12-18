@@ -37,6 +37,9 @@ func (p *parsed) dispatch(command string) (int, error) {
 		lane := p.lane
 		if command == "brief" {
 			lane = p.brief.Lane
+			if err := p.briefGroup(); err != nil { // argparse's: before the lane is looked up, here or there
+				return 0, err
+			}
 		}
 		record, err := CheckedLane(lane)
 		if err != nil {
@@ -103,11 +106,19 @@ func (p *parsed) dispatch(command string) (int, error) {
 	return 0, fmt.Errorf("unknown command %s", command)
 }
 
-// briefChecks are brief's own usage errors: its required group, an absolute --result.
-func (p *parsed) briefChecks() error {
+// briefGroup is brief's required group (--writes or --read-only), a usage error.
+func (p *parsed) briefGroup() error {
 	if !p.writesOpt.Given() && !p.readOnlyOpt.Given() {
 		p.commands["brief"].PrintError("one of the arguments --writes --read-only is required")
 		return &exitError{cliExitUsage}
+	}
+	return nil
+}
+
+// briefChecks are brief's own usage errors: its required group, an absolute --result.
+func (p *parsed) briefChecks() error {
+	if err := p.briefGroup(); err != nil {
+		return err
 	}
 	if p.briefResultOpt.Given() && !filepath.IsAbs(p.brief.Result) {
 		return argError("--result must be an absolute path on the lane's machine")

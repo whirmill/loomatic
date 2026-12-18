@@ -214,3 +214,17 @@ func TestASendRefusedThereForItsAssignmentRecordExits1AlsoWithForeground(t *test
 		t.Error("an assignment record there")
 	}
 }
+
+// A forwarded brief without --writes or --read-only is the same usage error as a local one (argparse's required
+// group), refused here before any SSH call (review B of PR #323).
+func TestAForwardedBriefWithoutItsRequiredGroupExits2HereWithoutSSH(t *testing.T) {
+	f := newForward(t)
+	f.start("fix-x", nil)
+	os.WriteFile(f.base+"/task.md", []byte("# Objective\nDo it.\n\n# Acceptance\nDone.\n"), 0o644)
+	before := len(f.sshArgvs())
+	briefed := f.lane([]string{"brief", "fix-x", "--task", f.base + "/task.md"})
+	if briefed.code != 2 || !strings.Contains(briefed.stderr, "one of the arguments --writes --read-only is required") ||
+		len(f.sshArgvs()) != before {
+		t.Fatal(briefed, f.sshArgvs()[before:])
+	}
+}
