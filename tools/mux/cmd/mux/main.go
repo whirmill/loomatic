@@ -1,7 +1,9 @@
 // Command mux is the mux unit's one binary (Go port, #310): installed once and linked under each launcher name, it
 // runs the command its name says (lane, lane-heavy, mux, mux-job, mux-service, herdr-job, herdr-service); an internal
-// runner entry comes as a first argument --as=<entry> (rex-job, herdr-job, rex-service, herdr-service, and mux-notify:
-// the notifier's harness hooks and its detached sender), which is how a runner re-runs this binary. One binary keeps the launchers and their runners one install, one version.
+// entry comes as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which
+// is how a runner re-runs this binary, and the hooks (mux-notify: the notifier's harness hooks and its detached
+// sender; lane-session: the lane session hook). One binary keeps the launchers, runners and hooks one install, one
+// version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
 package main
@@ -15,6 +17,7 @@ import (
 	"github.com/whirmill/loomatic/tools/mux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/mux/internal/entries"
 	"github.com/whirmill/loomatic/tools/mux/internal/heavy"
+	"github.com/whirmill/loomatic/tools/mux/internal/lanesession"
 	"github.com/whirmill/loomatic/tools/mux/internal/notify"
 )
 
@@ -50,6 +53,8 @@ func run(args []string) int {
 		return entries.Service("herdr").Main(argv)
 	case notify.Entry: // the harness hooks and the detached sender (mux_notify.py's own main)
 		return notify.Main(argv, notify.Deps{})
+	case lanesession.Entry: // the lane session hook (lane_session.py)
+		return lanesession.Main(argv, lanesession.Deps{})
 	}
 	fmt.Fprintf(os.Stderr, "mux: unknown command name %q (expected lane, lane-heavy, mux, mux-job, mux-service, "+
 		"herdr-job or herdr-service)\n", name)
