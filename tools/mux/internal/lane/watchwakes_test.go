@@ -19,7 +19,8 @@ import (
 )
 
 // herdrStatesMain is test_lane_watch_wakes.py's FAKE_HERDR: each lane's agent status in FAKE_STATE_DIR/state-<lane>
-// ("gone": no agent), its screen in screen-<lane>, its pane w1:p-<lane>.
+// ("gone": no agent), its screen in screen-<lane>, its pane w1:p-<lane>. FAKE_STATES_FLAVOR=watch is
+// test_lane_watch.py's FAKE_STATE_HERDR: no panes listed, a wait until working always timing out.
 func herdrStatesMain(argv []string) int {
 	var args []string
 	for _, arg := range argv {
@@ -59,10 +60,13 @@ func herdrStatesMain(argv []string) int {
 			for index, arg := range args {
 				if arg == "--until" && index+1 < len(args) {
 					untils++
-					until = args[index+1]
+					if untils == 1 { // args.index("--until"): the first
+						until = args[index+1]
+					}
 				}
 			}
-			if untils == 1 && (until == "blocked" || until == "working") {
+			watchFlavor := os.Getenv("FAKE_STATES_FLAVOR") == "watch"
+			if (untils == 1 && until == "blocked") || (until == "working" && (untils == 1 || watchFlavor)) {
 				return refuse("timeout", "timed out")
 			}
 		}
@@ -75,6 +79,10 @@ func herdrStatesMain(argv []string) int {
 			fmt.Println(string(data))
 		}
 	case "pane list":
+		if os.Getenv("FAKE_STATES_FLAVOR") == "watch" {
+			emit(map[string]any{"result": map[string]any{"panes": []any{}}})
+			break
+		}
 		panes := []any{map[string]any{"pane_id": "w1:p7", "tab_id": "w1:t1", "workspace_id": "w1", "label": "coordinator"}}
 		found, _ := filepath.Glob(states + "/state-*")
 		sort.Strings(found)
