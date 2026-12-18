@@ -640,7 +640,7 @@ class PiBootstrapTests(unittest.TestCase):
                 shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
                 packages = repo / "dotfiles/pi/.pi/agent/packages"
                 for name in ("pi-engram-memory",):
-                    for extra in ("node_modules/fixture/index.js", "cli/__pycache__/fixture.pyc", ".npmrc"):
+                    for extra in ("node_modules/fixture/index.js", "extensions/__pycache__/fixture.pyc", ".npmrc"):
                         path = packages / name / extra
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(b"unlisted checkout content")
@@ -658,7 +658,7 @@ class PiBootstrapTests(unittest.TestCase):
                     target = home / ".pi/agent/packages" / name
                     self.assertTrue((target / "package.json").is_file())
                     self.assertFalse((target / "node_modules").exists())
-                    self.assertFalse((target / "cli/__pycache__").exists())
+                    self.assertFalse((target / "extensions/__pycache__").exists())
                     self.assertFalse((target / ".npmrc").exists())
                 if relative in (".pi", ".pi/agent", ".pi/agent/packages"):
                     self.assertEqual((home / ".pi/agent/packages/unrelated/local-note").read_text(), "unrelated package")
@@ -709,9 +709,6 @@ class PiBootstrapTests(unittest.TestCase):
         sources.append(REPO / "tools/helpers/bin/safe-run")  # the Pi component's helper (#174)
         # The Pi packages (#174).
         sources.extend(path for path in (REPO / "pi-packages").rglob("*") if path.is_file() and "node_modules" not in path.parts)
-        # The engram-memory package's assembled cli/ and skill, and pi-memory (#174).
-        sources.extend(path for path in (REPO / "tools/engram/lib").rglob("*.py") if "__pycache__" not in path.parts)
-        sources.extend((REPO / "tools/engram/bin/pi-memory", REPO / "skills/engram-memory/SKILL.md"))
         self.assertTrue(sources)
         for path in sources:
             text = path.read_text(errors="ignore")
@@ -722,7 +719,7 @@ class PiBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
                 self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("dotfiles/pi", "pi-packages", "skills", "tools/helpers/bin/safe-run",
-                                                                         "tools/forge/lib", "tools/engram/lib", "tools/engram/bin/pi-memory")), source)
+                                                                         "tools/forge/lib")), source)
 
     def test_root_only_skill_selection(self) -> None:
         selection = skill_selection.load(REPO)

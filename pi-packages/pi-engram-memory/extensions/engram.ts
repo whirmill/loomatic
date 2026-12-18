@@ -6,7 +6,7 @@
  * repositories disabled with `agent-memory disable`.
  */
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -41,7 +41,11 @@ export default function engram(pi: ExtensionAPI): void {
 	/** The installed CLI, or undefined without the engram-memory component: memory is then off, silently. */
 	function installedCli(): string | undefined {
 		const cli = join(process.env.HOME || homedir(), CLI_REL);
-		return existsSync(cli) ? cli : undefined;
+		try {
+			return statSync(cli).isFile() ? cli : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 
 	// Summaries go through stdin, never argv. Bounded by a timeout; no retries.

@@ -113,13 +113,36 @@ test("the extension is silent when the installed agent-memory CLI is absent", as
 	const subject = instance();
 	loaded.default(subject.pi);
 
-	const event = await recall(subject);
+	const ctx = context();
+	const event = { systemPromptOptions: { sections: {} } };
+	await subject.handlers.get("before_agent_start")(event, ctx);
 	assert.deepEqual(event.systemPromptOptions.sections, {});
 	assert.equal(existsSync(calls), false, "a missing installed CLI must not be spawned");
+	assert.deepEqual(ctx.notices, [], "a missing installed CLI must not notify");
+});
+
+test("the extension ignores an installed agent-memory CLI directory", async () => {
+	rmSync(path.dirname(installedCli), { recursive: true, force: true });
+	rmSync(calls, { force: true });
+	process.env.HOME = home;
+	process.env.PI_ENGRAM_TEST_CALLS = calls;
+	writeFakePython();
+	mkdirSync(installedCli, { recursive: true });
+	const loaded = await loadExtension();
+	const subject = instance();
+	loaded.default(subject.pi);
+
+	const ctx = context();
+	const event = { systemPromptOptions: { sections: {} } };
+	await subject.handlers.get("before_agent_start")(event, ctx);
+	assert.deepEqual(event.systemPromptOptions.sections, {});
+	assert.equal(existsSync(calls), false, "a CLI directory must not be spawned");
+	assert.deepEqual(ctx.notices, [], "a CLI directory must not notify");
 });
 
 test("pi-memory forwards to the installed agent-memory CLI", () => {
 	rmSync(calls, { force: true });
+	rmSync(path.dirname(installedCli), { recursive: true, force: true });
 	process.env.HOME = home;
 	process.env.PI_ENGRAM_TEST_CALLS = calls;
 	writeFakePython();
