@@ -99,9 +99,6 @@ func New(repoRoot, home string, manifestData *py.Object, dryRun bool, deps Deps)
 	a := &App{RepoRoot: repoRoot, Home: home, Manifest: manifestData, environ: deps.Environ, stdout: deps.Stdout,
 		stderr: deps.Stderr, now: deps.Now, ctx: deps.Context, userHome: deps.UserHome,
 		materializedRoots: map[string]bool{}, StoppedComponents: map[string]bool{}, GoReadyDecided: map[string]bool{}}
-	if a.environ == nil {
-		a.environ = os.Environ()
-	}
 	if a.stdout == nil {
 		a.stdout = os.Stdout
 	}
@@ -133,10 +130,19 @@ func New(repoRoot, home string, manifestData *py.Object, dryRun bool, deps Deps)
 	return a, nil
 }
 
+// env is the run's environment: Deps.Environ, else the process's read at each call (as Python's os.environ).
+func (a *App) env() []string {
+	if a.environ == nil {
+		return os.Environ()
+	}
+	return a.environ
+}
+
 // Lookup reads a variable of the run's environment.
 func (a *App) Lookup(key string) (string, bool) {
-	for index := len(a.environ) - 1; index >= 0; index-- {
-		if name, value, ok := cut(a.environ[index]); ok && name == key {
+	environ := a.env()
+	for index := len(environ) - 1; index >= 0; index-- {
+		if name, value, ok := cut(environ[index]); ok && name == key {
 			return value, true
 		}
 	}
@@ -150,12 +156,12 @@ func (a *App) Getenv(key string) string {
 }
 
 // Environ is the run's environment (KEY=VALUE entries).
-func (a *App) Environ() []string { return append([]string(nil), a.environ...) }
+func (a *App) Environ() []string { return append([]string(nil), a.env()...) }
 
 // Environment is the run's environment as an ordered object (os.environ as a dict).
 func (a *App) Environment() *py.Object {
 	out := py.NewObject()
-	for _, entry := range a.environ {
+	for _, entry := range a.env() {
 		if name, value, ok := cut(entry); ok {
 			out.Set(name, value)
 		}

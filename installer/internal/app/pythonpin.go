@@ -204,7 +204,7 @@ func removePath(path string) {
 // UVEnvironment is this environment without any UV_* variable.
 func (a *App) UVEnvironment() []string {
 	var out []string
-	for _, entry := range a.environ {
+	for _, entry := range a.env() {
 		if !strings.HasPrefix(entry, "UV_") {
 			out = append(out, entry)
 		}
@@ -217,7 +217,7 @@ func (a *App) UVExecutable() string {
 	managed := filepath.Join(a.Home, ".local/bin/uv")
 	env := py.NewObject()
 	if a.IsOwnHome() {
-		for _, entry := range a.environ {
+		for _, entry := range a.env() {
 			if name, value, ok := cut(entry); ok {
 				env.Set(name, value)
 			}

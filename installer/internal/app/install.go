@@ -641,7 +641,7 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	}
 	switch {
 	case !skipDependencyInstall:
-		if err := a.InstallPackageLists(components); err != nil {
+		if err := packageListsStep(a, components); err != nil {
 			return err
 		}
 		var kept []string
@@ -713,3 +713,6 @@ func osErrorText(err error) string {
 	}
 	return err.Error()
 }
+
+// packageListsStep is the explicit install's package step (a variable: the suites record its calls).
+var packageListsStep = (*App).InstallPackageLists

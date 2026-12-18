@@ -469,7 +469,7 @@ func (a *App) PinCodexDaemon() error {
 		"work may be interrupted), a stopped one stays stopped", selected, pinned, source)
 	command := append([]string{"env", "CODEX_HOME=" + filepath.Join(a.Home, ".codex"),
 		filepath.Join(source, "bin/codex")}, update...)
-	result, err := a.Runner.Run(command, runner.Options{NoCheck: true, Capture: true, Env: a.environ})
+	result, err := a.Runner.Run(command, runner.Options{NoCheck: true, Capture: true, Env: a.env()})
 	if err != nil {
 		return err
 	}

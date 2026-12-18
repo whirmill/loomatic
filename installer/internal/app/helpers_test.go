@@ -26,10 +26,16 @@ func fixtureRepo(t testing.TB) string {
 	return root
 }
 
-// tempHome is a resolved temporary directory (macOS's sit behind the /var link).
+// tempHome is a resolved temporary directory (macOS's sit behind the /var link), short like Python's tempfile
+// names: a launcher's #! line past MAX_SHEBANG is not rewritten, and t.TempDir's names carry the test's.
 func tempHome(t testing.TB) string {
 	t.Helper()
-	home, err := filepath.EvalSymlinks(t.TempDir())
+	raw, err := os.MkdirTemp("", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(raw) })
+	home, err := filepath.EvalSymlinks(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

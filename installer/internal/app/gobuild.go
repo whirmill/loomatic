@@ -60,7 +60,7 @@ func (a *App) PrefetchGoModules() error {
 	if !executable(goPath) {
 		return nil
 	}
-	if err := gobuild.DownloadModules(goPath, a.RepoRoot, a.environ, a.Runner.Run); err != nil {
+	if err := gobuild.DownloadModules(goPath, a.RepoRoot, a.env(), a.Runner.Run); err != nil {
 		return err
 	}
 	a.goState().downloaded = true
@@ -118,7 +118,7 @@ func (a *App) GoModulesReady(name, goPath string) bool {
 		return true
 	}
 	if state.cached == nil {
-		cached := gobuild.ModulesCached(goPath, a.RepoRoot, a.environ)
+		cached := gobuild.ModulesCached(goPath, a.RepoRoot, a.env())
 		state.cached = &cached
 	}
 	if !*state.cached {
@@ -166,7 +166,7 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	}
 	defer os.RemoveAll(staging)
 	built, err := gobuild.BuildBinary(goPath, a.RepoRoot, pkg, filepath.Join(staging, filepath.Base(target)),
-		a.environ, a.Runner.Run)
+		a.env(), a.Runner.Run)
 	if err != nil {
 		var buildError *gobuild.Error
 		if as(err, &buildError) {

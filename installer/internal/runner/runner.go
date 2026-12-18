@@ -182,6 +182,8 @@ type Runner struct {
 	Err     io.Writer // the inherited error output of commands (default os.Stderr)
 	Context context.Context
 	Environ paths.Environ // the knobs (nil: the process environment)
+	// Fake replaces Run whole (logging included) when set: the suites' stand-in for patching runner.run.
+	Fake func(command []string, options Options) (Result, error)
 }
 
 func (r *Runner) out() io.Writer {
@@ -233,6 +235,9 @@ func UnattendedEnv(command []string, env []string) []string {
 // runs in its own session and is stopped after the probe timeout; it then fails with ProbeTimedOut and a log line.
 // A failure (check) is a BootstrapError naming the return code and the command.
 func (r *Runner) Run(command []string, options Options) (Result, error) {
+	if r.Fake != nil {
+		return r.Fake(command, options)
+	}
 	dryRun := r.DryRun
 	if options.DryRun != nil {
 		dryRun = *options.DryRun

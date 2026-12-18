@@ -248,7 +248,7 @@ func (a *App) InstallPiExtensions() error {
 		}
 		if strings.HasPrefix(source, "npm:") {
 			if _, err := a.Runner.Run(append(env, pi, "install", source), runner.Options{Cwd: cwd,
-				Env: a.environ}); err != nil {
+				Env: a.env()}); err != nil {
 				return err
 			}
 		}
@@ -321,7 +321,7 @@ func (a *App) InstallLocalPiDependencies() error {
 		}
 		if _, err := a.Runner.Run([]string{"env", "PATH=" + path, npm, "ci", "--omit=dev", "--omit=peer",
 			"--ignore-scripts", "--no-audit", "--no-fund", "--before", py.Str(cutoff)},
-			runner.Options{Cwd: cwd, Env: a.environ}); err != nil {
+			runner.Options{Cwd: cwd, Env: a.env()}); err != nil {
 			return err
 		}
 		if !a.Runner.DryRun {

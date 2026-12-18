@@ -229,7 +229,7 @@ func (a *App) BrewBundle(names []string) error {
 		return err
 	}
 	_, err = a.Runner.Run([]string{"brew", "bundle", "install", "--no-upgrade", "--file=" + brewfile},
-		runner.Options{Env: a.environ})
+		runner.Options{Env: a.env()})
 	return err
 }
 
@@ -270,7 +270,7 @@ func (a *App) CheckDistroPackages(names []string) error {
 		return nil
 	}
 	result, err := a.Runner.Run(append([]string{pacman, "-T"}, wanted...),
-		runner.Options{Capture: true, NoCheck: true, Probe: true, Env: a.environ})
+		runner.Options{Capture: true, NoCheck: true, Probe: true, Env: a.env()})
 	if err != nil {
 		return err
 	}
@@ -337,7 +337,7 @@ func subset(items, of []string) bool {
 // than this user's, mise's data, cache and state under that home.
 func (a *App) MiseDataEnv() *py.Object {
 	env := py.NewObject()
-	for _, entry := range a.environ {
+	for _, entry := range a.env() {
 		if name, value, ok := cut(entry); ok && !slices.Contains(MiseInherited, name) {
 			env.Set(name, value)
 		}
@@ -618,7 +618,7 @@ func (a *App) SystemCopyRemoval(name, copy string) (string, error) {
 		return "", nil
 	}
 	result, err := a.Runner.Run([]string{pacman, "-Qqo", copy}, runner.Options{Capture: true, NoCheck: true,
-		Probe: true, Env: a.environ})
+		Probe: true, Env: a.env()})
 	if err != nil {
 		return "", err
 	}
@@ -659,7 +659,7 @@ func (a *App) UVToolsInstall(names []string) error {
 			command = append(command, "--with", py.Str(extra))
 		}
 		command = append(command, py.Str(tool.Value("package")))
-		if _, err := a.Runner.Run(command, runner.Options{Env: a.environ}); err != nil {
+		if _, err := a.Runner.Run(command, runner.Options{Env: a.env()}); err != nil {
 			return err
 		}
 	}

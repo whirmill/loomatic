@@ -116,7 +116,7 @@ func (a *App) LinkHerdrPlugins() error {
 			a.Runner.Logf("Link the Herdr plugin from that home's Herdr: %s", later)
 			continue
 		}
-		result, err := a.Runner.Run(link, runner.Options{NoCheck: true, Capture: true, Probe: true, Env: a.environ})
+		result, err := a.Runner.Run(link, runner.Options{NoCheck: true, Capture: true, Probe: true, Env: a.env()})
 		if err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ func (a *App) SetupHerdrAgents() error {
 		a.Runner.Log("Herdr agent setup skipped: herdr is not on PATH")
 		return nil
 	}
-	env := herdragents.Environment(a.Home, a.environ)
+	env := herdragents.Environment(a.Home, a.env())
 	status, err := a.Runner.Run(herdragents.Command(herdr, "status"), runner.Options{NoCheck: true, Capture: true,
 		DryRun: &dryRunOff, Probe: true, Env: env})
 	if err != nil {
@@ -238,7 +238,7 @@ func (a *App) SetupRexAgents() error {
 		return nil
 	}
 	result, err := a.Runner.Run(rexagents.Command(rex, a.Runner.DryRun), runner.Options{NoCheck: true, Capture: true,
-		DryRun: &dryRunOff, Probe: true, Env: rexagents.Environment(a.Home, a.environ)})
+		DryRun: &dryRunOff, Probe: true, Env: rexagents.Environment(a.Home, a.env())})
 	if err != nil {
 		a.Runner.Logf("Warning: rex skill setup could not start (%s); run it by hand: %s", osErrorDetail(err), rerun)
 		return nil
@@ -368,7 +368,7 @@ func (a *App) SyncComponentFiles(name string) error {
 }
 
 // GPUModels renders a kit's Pi models (a variable for tests).
-var GPUModels = func(a *App) gpukit.ModelsFunc { return gpukit.DefaultModels(a.environ) }
+var GPUModels = func(a *App) gpukit.ModelsFunc { return gpukit.DefaultModels(a.env()) }
 
 func (a *App) gpuSpec() (*gpukit.Spec, error) { return gpukit.LoadSpec(a.RepoRoot) }
 
