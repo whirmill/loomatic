@@ -23,7 +23,13 @@ type backupConn interface {
 }
 
 // sqliteBackup copies the database source (opened read-only) into target, as sqlite3's Connection.backup does.
+// The target goes to the driver as a percent-encoded file: URI: a plain path would be cut at its first "?" (the
+// rest read as parameters) and the copy written to that truncated path instead.
 func sqliteBackup(source, target string) error {
+	targetURI, err := fileURI(target)
+	if err != nil {
+		return err
+	}
 	db, conn, err := openSQLite(source, true, 5*time.Second)
 	if err != nil {
 		return err
@@ -35,7 +41,7 @@ func sqliteBackup(source, target string) error {
 		if !ok {
 			return errors.New("the SQLite driver has no online backup")
 		}
-		backup, err := raw.NewBackup(target)
+		backup, err := raw.NewBackup(targetURI)
 		if err != nil {
 			return err
 		}

@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,7 +216,8 @@ func Run(variant string, args []string, stdout, stderr io.Writer) (code int) {
 		panic("no command")
 	}
 	data := os.Getenv("ENGRAM_DATA_DIR")
-	db, err := sql.Open("sqlite", filepath.Join(data, "engram.db"))
+	// A file: URI, percent-encoded: the driver would cut a plain path at "?" (Python's sqlite3.connect takes it literally).
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(data, "engram.db")}).String())
 	if err != nil {
 		panic(err)
 	}
