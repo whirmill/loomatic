@@ -681,7 +681,7 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	if slices.Contains(components, "pi") {
 		var err error
 		if !skipDependencyInstall {
-			err = a.InstallPiExtensions()
+			err = piExtensionsStep(a)
 		} else {
 			err = a.ReportSkippedLocalPiDependencies()
 		}
@@ -735,3 +735,6 @@ func valueToBootstrap(err error) error {
 
 // doctorStep is the install's preflight report (a variable: the suites inject a refusal).
 var doctorStep = (*App).Doctor
+
+// piExtensionsStep is the pi component's pinned-extension step (a variable: the suites stub it without a Pi binary).
+var piExtensionsStep = (*App).InstallPiExtensions

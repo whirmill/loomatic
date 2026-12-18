@@ -102,3 +102,14 @@ func asError(err error, target any) bool { return err != nil && errorsAs(err, ta
 
 // bootstrapError is the installer's error type, for asError.
 type bootstrapError = runner.BootstrapError
+
+// manifestApp is newTestApp with another manifest.
+func manifestApp(t testing.TB, repo, home string, manifestData *py.Object) *testApp {
+	t.Helper()
+	var out, errs bytes.Buffer
+	a, err := New(repo, home, manifestData, false, Deps{Stdout: &out, Stderr: &errs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testApp{a, &out, &errs}
+}
