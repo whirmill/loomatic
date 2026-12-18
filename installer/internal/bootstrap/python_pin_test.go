@@ -1183,3 +1183,94 @@ func TestFallbackRefusesAndDoesNotExecuteHookPythonThroughUnsafePinPath(t *testi
 	linkAt(t, escapeBinary, filepath.Join(home, hconfig.HookPython))
 	m.unsafeFallback("escaping candidate binary symlink", home, marker, pyDir, pythonRun{extra: []string{"UV_PYTHON_DOWNLOADS=never"}}, false, true)
 }
+
+// pinApp is an installer of the checkout for home (Python's BootstrapApp(repo_root=REPO, home=..., manifest={})).
+func (m *pinMachine) pinApp(home string) *app.App {
+	m.t.Helper()
+	a, err := app.New(checkoutRoot(m.t), home, py.NewObject(), false, app.Deps{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
+		Environ: []string{"HOME=" + home, "PATH=" + gokit.SystemPath()}})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return a
+}
+
+func (m *pinMachine) refused(a *app.App, target string, want bool) {
+	m.t.Helper()
+	if got := a.PinPathRefused(target); got != want {
+		m.t.Errorf("PinPathRefused(%s) = %v, want %v", target, got, want)
+	}
+}
+
+func (m *pinMachine) mkdirs(paths ...string) {
+	m.t.Helper()
+	for _, path := range paths {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			m.t.Fatal(err)
+		}
+	}
+}
+
+// Issue #119: PinPathRefused normalizes the target and also checks it against the resolved home's spelling, so a `..`
+// segment or another spelling of the home cannot bypass the containment check.
+func TestPinPathRefusedNormalizesDotdotAndChecksResolvedHomeSpelling(t *testing.T) {
+	m := newPinMachine(t)
+	pinDir, binary := py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")), "python"+m.pin
+	// Case A: a `..` segment reaching a symlinked install_dir.
+	home := filepath.Join(m.base, "home-pin-refused-dotdot-dir")
+	m.mkdirs(filepath.Join(home, ".local/share/other"))
+	outside, marker := filepath.Join(m.base, "outside-pin-refused-dotdot-dir"), filepath.Join(m.base, "pin-refused-dotdot-dir.marker")
+	m.fakePython(filepath.Join(outside, "cpython-"+m.pin+"-moved/bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(home, pinDir))
+	target := home + "/.local/share/other/../loomatic/python/cpython-" + m.pin + "-moved/bin/" + binary
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("dotdot HOOK_PYTHON through symlinked install dir", home, marker, filepath.Join(home, pinDir), pythonRun{}, true, true)
+	// Case B: a `..` segment reaching an escaping candidate link inside a real install_dir.
+	home = filepath.Join(m.base, "home-pin-refused-dotdot-cand")
+	m.mkdirs(filepath.Join(home, pinDir), filepath.Join(home, "other"))
+	outside, marker = filepath.Join(m.base, "outside-pin-refused-dotdot-cand"), filepath.Join(m.base, "pin-refused-dotdot-cand.marker")
+	m.fakePython(filepath.Join(outside, "bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(home, pinDir, "cpython-"+m.pin+"-escape"))
+	target = home + "/other/../" + pinDir + "/cpython-" + m.pin + "-escape/bin/" + binary
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("dotdot HOOK_PYTHON through escaping candidate", home, marker, filepath.Join(home, pinDir),
+		pythonRun{extra: []string{"UV_PYTHON_DOWNLOADS=never"}}, false, true)
+	// Case C: another spelling of the home (a linked alias; the target spelled through the real home) reaching a
+	// symlinked install_dir.
+	realC := filepath.Join(m.base, "home-pin-refused-real-dir")
+	m.mkdirs(filepath.Join(realC, ".local/share/loomatic"))
+	aliasC := filepath.Join(m.base, "home-pin-refused-alias-dir")
+	linkAt(t, realC, aliasC)
+	outside, marker = filepath.Join(m.base, "outside-pin-refused-alias-dir"), filepath.Join(m.base, "pin-refused-alias-dir.marker")
+	m.fakePython(filepath.Join(outside, "cpython-"+m.pin+"-moved/bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(realC, pinDir))
+	target = filepath.Join(realC, pinDir, "cpython-"+m.pin+"-moved/bin", binary)
+	appC := m.pinApp(aliasC)
+	m.refused(appC, target, true)
+	linkAt(t, target, filepath.Join(aliasC, hconfig.HookPython))
+	m.unsafeFallback("resolved home spelling through symlinked install dir", aliasC, marker, filepath.Join(realC, pinDir), pythonRun{}, true, true)
+	// Case D: the resolved home spelling with `..` reaching an escaping candidate link.
+	realD := filepath.Join(m.base, "home-pin-refused-real-cand")
+	m.mkdirs(filepath.Join(realD, pinDir), filepath.Join(realD, "other"))
+	aliasD := filepath.Join(m.base, "home-pin-refused-alias-cand")
+	linkAt(t, realD, aliasD)
+	outside, marker = filepath.Join(m.base, "outside-pin-refused-alias-cand"), filepath.Join(m.base, "pin-refused-alias-cand.marker")
+	m.fakePython(filepath.Join(outside, "bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(realD, pinDir, "cpython-"+m.pin+"-escape"))
+	target = realD + "/other/../" + pinDir + "/cpython-" + m.pin + "-escape/bin/" + binary
+	appD := m.pinApp(aliasD)
+	m.refused(appD, target, true)
+	linkAt(t, target, filepath.Join(aliasD, hconfig.HookPython))
+	m.unsafeFallback("resolved home spelling with dotdot through escaping candidate", aliasD, marker, filepath.Join(realD, pinDir),
+		pythonRun{extra: []string{"UV_PYTHON_DOWNLOADS=never"}}, false, true)
+	// Case E: safe controls: a valid target inside the real install_dir (any spelling) and one outside the pin dir.
+	realPython := m.fakePython(filepath.Join(realD, pinDir, "cpython-"+m.pin+"-ok/bin", binary), "", "")
+	external := m.fakePython(filepath.Join(m.base, "external-system-python"), "", "")
+	m.refused(appD, filepath.Join(aliasD, pinDir, "cpython-"+m.pin+"-ok/bin", binary), false)
+	m.refused(appD, realPython, false)
+	m.refused(appD, realD+"/other/../"+pinDir+"/cpython-"+m.pin+"-ok/bin/"+binary, false)
+	m.refused(appD, external, false)
+	m.refused(appC, external, false)
+}
