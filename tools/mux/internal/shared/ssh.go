@@ -140,8 +140,7 @@ func SSHRun(target string, command []string, call SSHCall) (SSHResult, error) {
 		name = target
 	}
 	argv := SSHArgv(target, command, call.Login, call.Held)
-	process := exec.Command(argv[0], argv[1:]...)
-	process.Env = call.Env
+	process := Command(argv, call.Env)
 	var stdout, stderr bytes.Buffer
 	if call.Capture {
 		process.Stdout, process.Stderr = &stdout, &stderr

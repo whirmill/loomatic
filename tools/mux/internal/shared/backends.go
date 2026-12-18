@@ -251,8 +251,7 @@ func (w *limitWriter) Write(data []byte) (int, error) {
 // ErrOutputTooLarge past limit bytes of stdout, the command killed either way; the start's error when it cannot
 // start.
 func BoundedRun(argv []string, timeout float64, env []string, limit int) (int, []byte, []byte, error) {
-	command := exec.Command(argv[0], argv[1:]...)
-	command.Env = env
+	command := Command(argv, env)
 	out := &limitWriter{limit: limit, tooMuch: make(chan struct{})}
 	errs := &limitWriter{limit: StderrKeepBytes, keep: true}
 	command.Stdout, command.Stderr = out, errs

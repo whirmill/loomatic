@@ -12,7 +12,12 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+func TestMain(m *testing.M) {
+	if report := os.Getenv(detachChild); report != "" { // state_test.go's detached child, not a test run
+		os.Exit(detachedChild(report))
+	}
+	os.Exit(gokit.Main(m))
+}
 
 // fakePS puts a ps running script first on PATH.
 func fakePS(t *testing.T, script string) {

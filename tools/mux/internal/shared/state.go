@@ -163,8 +163,7 @@ func psEnv(tz bool) []string {
 // runBounded runs argv with stdin closed, its stdout and stderr captured, killed past timeout: (stdout, stderr, exit
 // status, error: the start's, or a timeout's).
 func runBounded(argv []string, env []string, timeout time.Duration) (string, string, int, error) {
-	command := exec.Command(argv[0], argv[1:]...)
-	command.Env = env
+	command := Command(argv, env)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Start(); err != nil {

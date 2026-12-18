@@ -244,8 +244,7 @@ type Running interface {
 // BoundedCall runs argv (stdin closed, env nil: inherited) bounded by timeout seconds: the finished call whatever its
 // exit; *ErrCallTimeout past the bound (killed and reaped); the start's error when it cannot start.
 func BoundedCall(argv, env []string, timeout float64, running Running) (Finished, error) {
-	command := exec.Command(argv[0], argv[1:]...)
-	command.Env = env
+	command := shared.Command(argv, env)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Start(); err != nil {
