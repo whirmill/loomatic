@@ -489,8 +489,11 @@ func (h *HerdrBackend) WaitState(target string, until []string, timeoutMS int) (
 }
 
 // Submit prompts the lane's agent and waits for it to show work.
+// submitState is the submission's herdr call (herdrState; a seam: the Python tests replace backend_herdr.herdr).
+var submitState = herdrState
+
 func (h *HerdrBackend) Submit(lane, text string) (*string, string, string) {
-	state, failure := herdrState("agent", "prompt", lane, text, "--wait", "--until", "working", "--until", "blocked",
+	state, failure := submitState("agent", "prompt", lane, text, "--wait", "--until", "working", "--until", "blocked",
 		"--timeout", fmt.Sprint(SubmitMS))
 	if state != "" {
 		if state == "blocked" {
