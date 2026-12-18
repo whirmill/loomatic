@@ -3,20 +3,23 @@
 //
 // Options may come before, between or after the positionals; "--" ends the options. A long option takes its value as
 // --name=value or --name value and may be abbreviated to a unique prefix; a short one as -xvalue or -x value, and
-// short flags cluster (-yq). A value-taking option followed by another option (or nothing) is an error, a negative
-// number is a value. -h and --help (a -h inside a cluster too: -yh) print the help on stdout and exit 0. A usage
-// error prints the usage and "<prog>: error: <message>" on stderr and exits 2 (ExitUsage), with argparse's messages:
-// the arguments that are required, "unrecognized arguments: ...", "argument --x: expected one argument", "invalid
-// choice: ...", "invalid int value: ...", "ambiguous option: ...". A subcommand (Command) receives every argument after its name;
-// arguments it does not recognize are reported by the top parser, as argparse's subparsers do; the positionals before
-// it are filled first and the top parser's required arguments are checked after it (its -h wins).
+// short flags cluster (-yq). A value-taking option followed by another option (or nothing) is an error; a negative
+// number (-5, -.5) and an unknown option-like argument with a space are values. Positionals are consumed as argparse
+// consumes them: each run of arguments between options fills as many positionals as it can, so a "*" positional
+// filled before an option takes no more values after it (they are unrecognized). -h and --help (a -h inside a
+// cluster too: -yh) print the help on stdout and exit 0, as --version prints its text (Version); --help=value is a
+// usage error. A usage error prints the usage and "<prog>: error: <message>" on stderr and exits 2 (ExitUsage), with
+// argparse's messages: the arguments that are required, "unrecognized arguments: ...", "argument --x: expected one
+// argument", "invalid choice: ...", "invalid int value: ..." (an int is converted before its choices are checked),
+// "ambiguous option: ...", "not allowed with argument ..." (Exclusive). A subcommand (Command) is a positional like
+// argparse's subparsers (after "--" too): the positionals before it are filled first, it receives every argument after
+// its name, the arguments it does not recognize are reported by the top parser, and the top parser's required
+// arguments are checked after it (its -h wins).
 //
 // The usage and help are laid out as argparse lays them out (Python 3.14): the usage wrapped at the terminal width
 // less 2 (COLUMNS, else the terminal of stdout, else 80), the help column at most 24, help text wrapped. Not
-// supported: argparse's %(default)s expansion, mutually exclusive groups, argument groups, prefix_chars other than
-// "-", its colored output, and an Optional or Any positional before a subcommand (argparse's greedy matching gives it
-// a value only when one is left for the subcommand; here the subcommand takes the first slot after the required
-// ones). A port whose usage differs sets Usage.
+// supported: argparse's %(default)s expansion, required mutually exclusive groups, argument groups, prefix_chars
+// other than "-", and its colored output. A port whose usage differs sets Usage.
 package cli
 
 import (
@@ -94,6 +97,8 @@ const (
 	Optional = "?" // zero or one
 	Any      = "*" // zero or more
 	Some     = "+" // one or more
+
+	commandNargs = "A..." // argparse's PARSER: the subcommand and everything after it
 )
 
 // Positional is a positional argument.
@@ -124,18 +129,18 @@ type Parser struct {
 	Epilog         string // printed after the options in the help
 	Usage          string // replaces the generated usage line (after "usage: ") when set
 	CommandDest    string // the subcommands' name in messages (argparse's dest), default "command"
-	CommandMetavar string // the subcommands' name in the usage, help and messages (argparse's metavar)
+	CommandMetavar string // the subcommands' name in the usage and help (argparse's metavar), default "{a,b,...}"
 	Stdout         io.Writer
 	Stderr         io.Writer
 
 	actions     []any // *Option and *Positional, in the order added (the help and the required list follow it)
 	groups      [][]*Option
-	seen        map[*Option]bool
 	commands    []*Parser
 	commandHelp map[string]string
 	name        string
 	parent      *Parser
 	chosen      *Parser
+	seen        map[*Option]bool
 }
 
 // New returns a parser for prog (the name in its usage and messages).
@@ -286,11 +291,70 @@ func usageError(p *Parser, format string, args ...any) error {
 	return &UsageError{Parser: p, Message: fmt.Sprintf(format, args...)}
 }
 
-var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
+// negativeNumber is argparse's _negative_number_matcher (a prefix match).
+var negativeNumber = regexp.MustCompile(`^-\.?\d`)
 
-// looksLikeOption: an argument argparse reads as an option string (a negative number is a value).
-func looksLikeOption(arg string) bool {
-	return strings.HasPrefix(arg, "-") && arg != "-" && !negativeNumber.MatchString(arg)
+// isOptionString is argparse's _parse_optional: whether arg is read as an option string ('O') or a value ('A').
+func (p *Parser) isOptionString(arg string) bool {
+	if arg == "" || arg[0] != '-' {
+		return false
+	}
+	if p.exact(arg) {
+		return true
+	}
+	if len(arg) == 1 {
+		return false
+	}
+	if name, _, found := strings.Cut(arg, "="); found && p.exact(name) {
+		return true
+	}
+	if p.prefixed(arg) {
+		return true
+	}
+	if negativeNumber.MatchString(arg) && !p.negativeNumberOptions() {
+		return false
+	}
+	return !strings.Contains(arg, " ")
+}
+
+// optionStrings are every option string of the parser, -h and --help first.
+func (p *Parser) optionStrings() []string {
+	names := []string{"-h", "--help"}
+	for _, o := range p.options() {
+		names = append(names, o.names...)
+	}
+	return names
+}
+
+func (p *Parser) exact(arg string) bool { return slices.Contains(p.optionStrings(), arg) }
+
+// prefixed is argparse's _get_option_tuples: an abbreviation of a long option (before any "="), or a short option
+// with its value attached.
+func (p *Parser) prefixed(arg string) bool {
+	if strings.HasPrefix(arg, "--") {
+		prefix, _, _ := strings.Cut(arg, "=")
+		for _, name := range p.optionStrings() {
+			if strings.HasPrefix(name, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, name := range p.optionStrings() {
+		if name == arg[:2] || strings.HasPrefix(name, arg) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Parser) negativeNumberOptions() bool {
+	for _, name := range p.optionStrings() {
+		if negativeNumber.MatchString(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Parse fills the targets from args (without the program name); see the package comment for the rules.
@@ -305,77 +369,165 @@ func (p *Parser) Parse(args []string) error {
 	return nil
 }
 
-// parse returns the arguments it did not recognize (the top parser reports them).
+// parse is argparse's _parse_known_args: it returns the arguments it did not recognize (the top parser reports
+// them).
 func (p *Parser) parse(args []string) ([]string, error) {
 	p.seen = map[*Option]bool{}
-	var positionals, extras []string
-	endOfOptions := false
-	for index := 0; index < len(args); index++ {
-		arg := args[index]
-		if endOfOptions || !looksLikeOption(arg) {
-			// The subcommand's slot, after "--" too (argparse's subparsers take the next positional either way).
-			if len(p.commands) > 0 && p.commandSlot(positionals) {
-				return p.runCommand(arg, positionals, args[index+1:], extras)
-			}
-			positionals = append(positionals, arg)
-			continue
-		}
+	pattern := make([]byte, len(args))
+	for index, arg := range args {
 		if arg == "--" {
-			endOfOptions = true
-			continue
-		}
-		if arg == "-h" || arg == "--help" {
-			p.PrintHelp()
-			return nil, ErrHelp
-		}
-		next, err := p.consumeOption(args, index, &extras)
-		if errors.Is(err, ErrHelp) {
-			p.PrintHelp()
-			return nil, ErrHelp
-		}
-		if err != nil {
-			return nil, err
-		}
-		index = next
-	}
-	if err := p.assign(positionals, &extras); err != nil {
-		return nil, err
-	}
-	if missing := p.missing(); len(missing) > 0 {
-		return nil, usageError(p, "the following arguments are required: %s", strings.Join(missing, ", "))
-	}
-	return extras, nil
-}
-
-// commandSlot reports whether the next positional is the subcommand: the positionals before it are filled.
-func (p *Parser) commandSlot(positionals []string) bool {
-	needed := 0
-	for _, action := range p.actions {
-		if a, ok := action.(*Positional); ok && (a.nargs == One || a.nargs == Some) {
-			needed++
-		}
-	}
-	return len(positionals) >= needed
-}
-
-// runCommand gives the positionals before the subcommand their values, then parses the subcommand's arguments, and
-// only then reports what the top parser is missing, as argparse does (`tool start -h` prints start's help even when
-// the top parser has a required option).
-func (p *Parser) runCommand(name string, positionals, rest, extras []string) ([]string, error) {
-	for _, sub := range p.commands {
-		if sub.name == name {
-			p.chosen = sub
-			if err := p.assign(positionals, &extras); err != nil {
-				return nil, err
+			pattern[index] = '-'
+			for rest := index + 1; rest < len(args); rest++ {
+				pattern[rest] = 'A'
 			}
-			more, err := sub.parse(rest)
+			break
+		}
+		pattern[index] = 'A'
+		if p.isOptionString(arg) {
+			pattern[index] = 'O'
+		}
+	}
+	state := &parseState{args: args, pattern: pattern, positionals: p.positionals()}
+	maxOption := strings.LastIndexByte(string(pattern), 'O')
+	start := 0
+	for start <= maxOption {
+		next := start
+		for next <= maxOption && pattern[next] != 'O' {
+			next++
+		}
+		if start != next {
+			end, err := p.consumePositionals(state, start)
 			if err != nil {
 				return nil, err
 			}
-			if missing := p.missing(); len(missing) > 0 {
-				return nil, usageError(p, "the following arguments are required: %s", strings.Join(missing, ", "))
+			if end > start {
+				start = end
+				continue
 			}
-			return append(extras, more...), nil
+			start = end
+		}
+		if pattern[start] != 'O' {
+			state.extras = append(state.extras, args[start:next]...)
+			start = next
+		}
+		end, err := p.consumeOption(state, start)
+		if err != nil {
+			return nil, err
+		}
+		start = end
+	}
+	stop, err := p.consumePositionals(state, start)
+	if err != nil {
+		return nil, err
+	}
+	state.extras = append(state.extras, args[stop:]...)
+	if missing := p.missing(); len(missing) > 0 {
+		return nil, usageError(p, "the following arguments are required: %s", strings.Join(missing, ", "))
+	}
+	return append(state.extras, state.unrecognized...), nil
+}
+
+type parseState struct {
+	args         []string
+	pattern      []byte
+	positionals  []*Positional // those not consumed yet
+	extras       []string
+	unrecognized []string // a subcommand's (after the parser's own extras, as argparse adds them)
+}
+
+// positionals are the parser's positionals in order, then its subcommands' slot.
+func (p *Parser) positionals() []*Positional {
+	var found []*Positional
+	for _, action := range p.actions {
+		if a, ok := action.(*Positional); ok {
+			found = append(found, a)
+		}
+	}
+	if len(p.commands) > 0 {
+		found = append(found, &Positional{name: p.CommandDest, nargs: commandNargs})
+	}
+	return found
+}
+
+func nargsPattern(nargs string) string {
+	switch nargs {
+	case Optional:
+		return "(-*A?-*)"
+	case Any:
+		return "(-*[A-]*)"
+	case Some:
+		return "(-*A[A-]*)"
+	case commandNargs:
+		return "(-*A[-AO]*)"
+	}
+	return "(-*A-*)"
+}
+
+// matchPartial is argparse's _match_arguments_partial: how many arguments each of the longest run of positionals
+// that matches takes; zero counts at the end are dropped when an option follows.
+func matchPartial(positionals []*Positional, pattern string) []int {
+	for count := len(positionals); count > 0; count-- {
+		var expression strings.Builder
+		expression.WriteString("^")
+		for _, a := range positionals[:count] {
+			expression.WriteString(nargsPattern(a.nargs))
+		}
+		match := regexp.MustCompile(expression.String()).FindStringSubmatchIndex(pattern)
+		if match == nil {
+			continue
+		}
+		result := make([]int, count)
+		for index := range count {
+			result[index] = match[2*index+3] - match[2*index+2]
+		}
+		if end := match[1]; end < len(pattern) && pattern[end] == 'O' {
+			for len(result) > 0 && result[len(result)-1] == 0 {
+				result = result[:len(result)-1]
+			}
+		}
+		return result
+	}
+	return nil
+}
+
+// consumePositionals is argparse's consume_positionals: it fills positionals from args[start:] and returns where
+// they stopped.
+func (p *Parser) consumePositionals(state *parseState, start int) (int, error) {
+	counts := matchPartial(state.positionals, string(state.pattern[start:]))
+	for index, count := range counts {
+		a := state.positionals[index]
+		values := slices.Clone(state.args[start : start+count])
+		if a.nargs == commandNargs {
+			if state.pattern[start] == '-' {
+				values = values[1:]
+			}
+		} else if strings.IndexByte(string(state.pattern[start:start+count]), '-') >= 0 {
+			if at := slices.Index(values, "--"); at >= 0 {
+				values = slices.Delete(values, at, at+1)
+			}
+		}
+		start += count
+		if a.nargs == commandNargs {
+			more, err := p.runCommand(values[0], values[1:])
+			if err != nil {
+				return start, err
+			}
+			state.unrecognized = append(state.unrecognized, more...)
+			continue
+		}
+		if err := a.store(values, p); err != nil {
+			return start, err
+		}
+	}
+	state.positionals = state.positionals[len(counts):]
+	return start, nil
+}
+
+func (p *Parser) runCommand(name string, rest []string) ([]string, error) {
+	for _, sub := range p.commands {
+		if sub.name == name {
+			p.chosen = sub
+			return sub.parse(rest)
 		}
 	}
 	names := make([]string, len(p.commands))
@@ -409,6 +561,9 @@ func (p *Parser) options() []*Option {
 func (p *Parser) resolveLong(name string) (*Option, string, error) {
 	var matches []string
 	var found []*Option
+	if name == "--help" {
+		return nil, "", ErrHelp
+	}
 	if strings.HasPrefix("--help", name) && len(name) > 2 {
 		matches, found = append(matches, "--help"), append(found, nil)
 	}
@@ -443,49 +598,71 @@ func (p *Parser) findShort(name string) *Option {
 	return nil
 }
 
-// consumeOption handles args[index] (an option string) and returns the index of the last argument it used.
-func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int, error) {
-	arg := args[index]
+// value returns the argument after index that an option takes as its value (argparse's '-*A' for one argument:
+// a "--" before it is skipped) and the index of the last argument used; ok is false when there is none.
+func (state *parseState) value(index int) (string, int, bool) {
+	next := index + 1
+	if next < len(state.pattern) && state.pattern[next] == '-' {
+		next++
+	}
+	if next < len(state.pattern) && state.pattern[next] == 'A' {
+		return state.args[next], next, true
+	}
+	return "", index, false
+}
+
+// consumeOption handles args[index] (an option string) and returns the index after the arguments it used.
+func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
+	arg := state.args[index]
+	if arg == "-h" {
+		p.PrintHelp()
+		return index, ErrHelp
+	}
 	if strings.HasPrefix(arg, "--") {
 		name, value, hasValue := strings.Cut(arg, "=")
 		o, matched, err := p.resolveLong(name)
 		if errors.Is(err, ErrHelp) && hasValue {
 			return index, usageError(p, "argument -h/--help: ignored explicit argument '%s'", value)
 		}
+		if errors.Is(err, ErrHelp) {
+			p.PrintHelp()
+			return index, ErrHelp
+		}
 		if err != nil {
 			return index, err
 		}
 		if o == nil {
-			*extras = append(*extras, arg)
-			return index, nil
+			state.extras = append(state.extras, arg)
+			return index + 1, nil
 		}
 		if !o.takesValue() {
 			if hasValue {
 				return index, usageError(p, "argument %s: ignored explicit argument '%s'", o.invocation(), value)
 			}
-			return index, p.take(o, matched, "")
+			return index + 1, p.take(o, matched, "")
 		}
+		last := index
 		if !hasValue {
-			if index+1 >= len(args) || looksLikeOption(args[index+1]) {
+			var ok bool
+			if value, last, ok = state.value(index); !ok {
 				return index, usageError(p, "argument %s: expected one argument", o.invocation())
 			}
-			index++
-			value = args[index]
 		}
-		return index, p.take(o, matched, value)
+		return last + 1, p.take(o, matched, value)
 	}
 	// A short option, or a cluster of short flags ending, perhaps, in one that takes the rest as its value.
 	cluster := arg[1:]
 	for position := 0; position < len(cluster); position++ {
 		if cluster[position] == 'h' { // -h in a cluster (-yh, -hfoo): the help, as argparse's help action
+			p.PrintHelp()
 			return index, ErrHelp
 		}
 		name := "-" + cluster[position:position+1]
 		o := p.findShort(name)
 		if o == nil {
 			if position == 0 {
-				*extras = append(*extras, arg)
-				return index, nil
+				state.extras = append(state.extras, arg)
+				return index + 1, nil
 			}
 			return index, usageError(p, "argument %s: ignored explicit argument '%s'",
 				p.findShort("-"+cluster[position-1:position]).invocation(), cluster[position:])
@@ -497,16 +674,16 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			continue
 		}
 		value := cluster[position+1:]
+		last := index
 		if value == "" {
-			if index+1 >= len(args) || looksLikeOption(args[index+1]) {
+			var ok bool
+			if value, last, ok = state.value(index); !ok {
 				return index, usageError(p, "argument %s: expected one argument", o.invocation())
 			}
-			index++
-			value = args[index]
 		}
-		return index, p.take(o, name, value)
+		return last + 1, p.take(o, name, value)
 	}
-	return index, nil
+	return index + 1, nil
 }
 
 // take stores an option's value (name: the option string given), refusing one of a mutually exclusive group whose
@@ -544,7 +721,6 @@ func (o *Option) set(name, value string, p *Parser) error {
 		return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", o.invocation(), choice,
 			quoted(o.choices))
 	}
-	o.given = true
 	switch o.kind {
 	case flagKind:
 		*o.flag = true
@@ -564,6 +740,7 @@ func (o *Option) set(name, value string, p *Parser) error {
 			return usageError(p, "argument %s: %s", o.invocation(), err.Error())
 		}
 	}
+	o.given = true
 	return nil
 }
 
@@ -578,59 +755,10 @@ func quoted(values []string) string {
 // invocation is the option's names as argparse's messages give them (--repo/-r).
 func (o *Option) invocation() string { return strings.Join(o.names, "/") }
 
-// assign gives the positionals their values, in order; what is left over joins extras.
-func (p *Parser) assign(values []string, extras *[]string) error {
-	var positionals []*Positional
-	for _, action := range p.actions {
-		if a, ok := action.(*Positional); ok {
-			positionals = append(positionals, a)
-		}
-	}
-	minimum := func(from int) int {
-		count := 0
-		for _, a := range positionals[from:] {
-			if a.nargs == One || a.nargs == Some {
-				count++
-			}
-		}
-		return count
-	}
-	rest := values
-	for index, a := range positionals {
-		after := minimum(index + 1)
-		available := len(rest) - after
-		switch a.nargs {
-		case One:
-			if available < 1 {
-				continue
-			}
-			if err := a.store(rest[:1], p); err != nil {
-				return err
-			}
-			rest = rest[1:]
-		case Optional:
-			if available >= 1 {
-				if err := a.store(rest[:1], p); err != nil {
-					return err
-				}
-				rest = rest[1:]
-			}
-		case Any, Some:
-			take := max(available, 0)
-			if a.nargs == Some && take < 1 {
-				continue
-			}
-			if err := a.store(rest[:take], p); err != nil {
-				return err
-			}
-			rest = rest[take:]
-		}
-	}
-	*extras = append(*extras, rest...)
-	return nil
-}
-
 func (a *Positional) store(values []string, p *Parser) error {
+	if len(values) == 0 { // "?" or "*" with nothing: the default stays
+		return nil
+	}
 	for _, value := range values {
 		if len(a.choices) > 0 && !slices.Contains(a.choices, value) {
 			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.valueName(), value,
