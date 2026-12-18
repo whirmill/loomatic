@@ -128,7 +128,8 @@ func (e *errNotFound) Error() string {
 }
 
 // RecordsLocked holds this machine's lock on the lane state directory around body (records_locked): timeout nil
-// blocks, else a StateLockBusy past it; create false never creates a missing state directory (errNotFound).
+// blocks, else a StateLockBusy past it; create false never creates a missing state directory (errNotFound). With the
+// test constant LOCK_TRACE=<path>, each hold and each timed-out wait writes a trace row (traceLock).
 func RecordsLocked(timeout *float64, create bool, body func() error) error {
 	if reenter() {
 		defer leave()
@@ -151,7 +152,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 	}
 	if !gate(deadline, false) {
 		if trace != "" {
-			traceLock(trace, time.Since(asked).Seconds(), 0, where, true)
+			traceLocked(trace, time.Since(asked).Seconds(), 0, where, true)
 		}
 		return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", pyjson.FormatG(*timeout)))
 	}
@@ -163,7 +164,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 	defer syscall.Close(fd)
 	if timeout == nil {
 		for {
-			err = syscall.Flock(fd, syscall.LOCK_EX)
+			err = flock(fd, syscall.LOCK_EX)
 			if err != syscall.EINTR {
 				break
 			}
@@ -175,7 +176,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 	} else {
 		step := 0.005
 		for {
-			if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			if err := flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 				break
 			}
 			if !create && !isDir(directory) {
@@ -186,7 +187,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 			if left <= 0 {
 				<-lockGate
 				if trace != "" {
-					traceLock(trace, time.Since(asked).Seconds(), 0, where, true)
+					traceLocked(trace, time.Since(asked).Seconds(), 0, where, true)
 				}
 				return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", pyjson.FormatG(*timeout)))
 			}
@@ -202,14 +203,15 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 	held()
 	defer func() {
 		if trace != "" { // still held: the rows of acquired holds follow the lock's order
-			traceLock(trace, start.Sub(asked).Seconds(), time.Since(start).Seconds(), where, false)
+			traceLocked(trace, start.Sub(asked).Seconds(), time.Since(start).Seconds(), where, false)
 		}
 		release()
 	}()
 	return body()
 }
 
-// TryLocked is try_locked: body(true) with the lock held, body(false) when it is busy (never waiting).
+// TryLocked is try_locked: body(true) with the lock held, body(false) when it is busy (never waiting). With the test
+// constant LOCK_TRACE=<path>, each hold writes a trace row (traceLock).
 func TryLocked(create bool, body func(locked bool) error) error {
 	if reenter() {
 		defer leave()
@@ -234,7 +236,7 @@ func TryLocked(create bool, body func(locked bool) error) error {
 		return body(false)
 	}
 	defer syscall.Close(fd)
-	if syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) != nil || (!create && !sameDirectory(directory, fd)) {
+	if flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) != nil || (!create && !sameDirectory(directory, fd)) {
 		<-lockGate
 		return body(false)
 	}
@@ -242,7 +244,7 @@ func TryLocked(create bool, body func(locked bool) error) error {
 	held()
 	defer func() {
 		if trace != "" {
-			traceLock(trace, 0, time.Since(start).Seconds(), where, false)
+			traceLocked(trace, 0, time.Since(start).Seconds(), where, false)
 		}
 		release()
 	}()
@@ -292,17 +294,23 @@ func callerFrame() string {
 	return "?"
 }
 
-// traceLock writes one LOCK_TRACE row (only the program's name and subcommand, never its arguments).
+// flock and traceLocked are syscall.Flock and traceLock on the state lock's path (seams: the Python tests patch
+// fcntl.flock and state._trace_lock).
+var flock, traceLocked = syscall.Flock, traceLock
+
+// traceLock writes one LOCK_TRACE=<path> row (only the program's name and subcommand, never its arguments): the
+// command line `lane` was given (commandWords), else this process's (sys.argv).
 func traceLock(path string, waited, heldS float64, where string, timedOut bool) {
+	args := commandWords
+	if len(args) == 0 && len(os.Args) > 0 && os.Args[0] != "" {
+		args = append([]string{filepath.Base(os.Args[0])}, os.Args[1:]...)
+	}
 	words := []string{"lane"}
-	if len(os.Args) > 0 && os.Args[0] != "" {
-		words[0] = filepath.Base(os.Args[0])
+	if len(args) > 0 && args[0] != "" {
+		words[0] = args[0]
 	}
-	if len(commandWords) > 0 {
-		words[0] = commandWords[0]
-	}
-	if len(commandWords) > 1 && regexp.MustCompile(`^[a-z][a-z-]{0,31}$`).MatchString(commandWords[1]) {
-		words = append(words, commandWords[1])
+	if len(args) > 1 && regexp.MustCompile(`^[a-z][a-z-]{0,31}$`).MatchString(args[1]) {
+		words = append(words, args[1])
 	}
 	row := pyjson.NewObject("at", pyjson.Round(float64(time.Now().UnixNano())/1e9, 3), "pid", os.Getpid(),
 		"who", strings.Join(words, " "), "where", where, "thread", "MainThread",
@@ -318,7 +326,8 @@ func traceLock(path string, waited, heldS float64, where string, timedOut bool) 
 	fd.WriteString(pyjson.Dump(row) + "\n")
 }
 
-// commandWords is how this process was asked to run (the tool's name, then its arguments), for the lock trace.
+// commandWords is how this process was asked to run (the tool's name, then its arguments), for the lock trace: set by
+// Main (the Python launcher's sys.argv).
 var commandWords []string
 
 // claim is a nonblocking flock of path (kept for the process's life of the returned close).

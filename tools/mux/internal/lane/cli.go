@@ -336,6 +336,7 @@ func ShowHelp(topic string) int {
 func Main(argv []string, backend string) int {
 	resetCtx()
 	LauncherBackend, Tool = backend, "lane"
+	commandWords = append([]string{Tool}, argv...)
 	if len(argv) > 0 && argv[0] == "guard" {
 		fmt.Fprintln(stderr, GuardRetired)
 		return 2

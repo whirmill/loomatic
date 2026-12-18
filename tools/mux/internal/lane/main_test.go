@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(8)
 	}
+	if os.Getenv(laneFakeEnv) == "lock-holder" {
+		os.Exit(lockHolderMain())
+	}
 	if os.Getenv(laneFakeEnv) == "record-writer" {
 		os.Exit(recordWriterMain())
 	}
