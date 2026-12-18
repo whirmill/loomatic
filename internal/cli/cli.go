@@ -36,6 +36,9 @@ const ExitUsage = 2
 // ErrHelp is returned by Parse when -h or --help was given (Run prints the help and exits 0).
 var ErrHelp = errors.New("cli: help requested")
 
+// ErrVersion is returned by Parse when --version was given (its text is printed on stdout; Run exits 0).
+var ErrVersion = errors.New("cli: version requested")
+
 // UsageError is a command line argparse would refuse; Parser is the one whose usage goes with it.
 type UsageError struct {
 	Parser  *Parser
@@ -51,6 +54,9 @@ const (
 	stringKind
 	intKind
 	appendKind
+	funcKind
+	booleanOptionalKind
+	versionKind
 )
 
 // Option is an optional argument (one or more names starting with -).
@@ -66,6 +72,8 @@ type Option struct {
 	text     *string
 	number   *int
 	list     *[]string
+	convert  func(string) error
+	version  string
 }
 
 // Choices limits the option's values to these.
@@ -157,6 +165,28 @@ func (p *Parser) Append(target *[]string, help string, names ...string) *Option 
 	return p.option(&Option{names: names, help: help, kind: appendKind, list: target})
 }
 
+// Func adds an option taking one value that convert checks and stores (argparse's type=): an error's text becomes
+// the usage error "argument --x: <text>", as an ArgumentTypeError's does.
+func (p *Parser) Func(convert func(string) error, help string, names ...string) *Option {
+	return p.option(&Option{names: names, help: help, kind: funcKind, convert: convert})
+}
+
+// BooleanOptional adds --name and --no-name (argparse.BooleanOptionalAction): target becomes true or false; Given
+// tells either from neither (Python's default None).
+func (p *Parser) BooleanOptional(target *bool, help, name string) *Option {
+	if !strings.HasPrefix(name, "--") || strings.HasPrefix(name, "--no-") {
+		panic(fmt.Sprintf("cli: invalid option name %q for BooleanOptional", name))
+	}
+	return p.option(&Option{names: []string{name, "--no-" + name[2:]}, help: help, kind: booleanOptionalKind,
+		flag: target})
+}
+
+// Version adds --version: it prints text on stdout and exits 0 (action="version").
+func (p *Parser) Version(text string) *Option {
+	return p.option(&Option{names: []string{"--version"}, help: "show program's version number and exit",
+		kind: versionKind, version: text})
+}
+
 // Arg adds a positional taking one value (nargs One or Optional).
 func (p *Parser) Arg(target *string, name, nargs, help string) *Positional {
 	if nargs != One && nargs != Optional {
@@ -205,7 +235,7 @@ func (p *Parser) Run(args []string) (int, bool) {
 	}
 	var usage *UsageError
 	switch {
-	case errors.Is(err, ErrHelp):
+	case errors.Is(err, ErrHelp), errors.Is(err, ErrVersion):
 		return 0, false
 	case errors.As(err, &usage):
 		usage.Parser.PrintError(usage.Message)
@@ -351,8 +381,9 @@ func (p *Parser) options() []*Option {
 	return found
 }
 
-// resolveLong finds a long option by its name or a unique prefix of one (ErrHelp: --help or a prefix of it).
-func (p *Parser) resolveLong(name string) (*Option, error) {
+// resolveLong finds a long option by its name or a unique prefix of one (ErrHelp: --help or a prefix of it) and the
+// name it matched.
+func (p *Parser) resolveLong(name string) (*Option, string, error) {
 	var matches []string
 	var found []*Option
 	if strings.HasPrefix("--help", name) && len(name) > 2 {
@@ -361,7 +392,7 @@ func (p *Parser) resolveLong(name string) (*Option, error) {
 	for _, o := range p.options() {
 		for _, candidate := range o.names {
 			if candidate == name {
-				return o, nil
+				return o, candidate, nil
 			}
 			if strings.HasPrefix(candidate, "--") && strings.HasPrefix(candidate, name) {
 				matches = append(matches, candidate)
@@ -371,13 +402,13 @@ func (p *Parser) resolveLong(name string) (*Option, error) {
 	}
 	switch {
 	case len(matches) == 0:
-		return nil, nil
+		return nil, "", nil
 	case len(matches) > 1:
-		return nil, usageError(p, "ambiguous option: %s could match %s", name, strings.Join(matches, ", "))
+		return nil, "", usageError(p, "ambiguous option: %s could match %s", name, strings.Join(matches, ", "))
 	case found[0] == nil:
-		return nil, ErrHelp
+		return nil, "", ErrHelp
 	}
-	return found[0], nil
+	return found[0], matches[0], nil
 }
 
 func (p *Parser) findShort(name string) *Option {
@@ -394,7 +425,7 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 	arg := args[index]
 	if strings.HasPrefix(arg, "--") {
 		name, value, hasValue := strings.Cut(arg, "=")
-		o, err := p.resolveLong(name)
+		o, matched, err := p.resolveLong(name)
 		if errors.Is(err, ErrHelp) && hasValue {
 			return index, usageError(p, "argument -h/--help: ignored explicit argument '%s'", value)
 		}
@@ -405,11 +436,11 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			*extras = append(*extras, arg)
 			return index, nil
 		}
-		if o.kind == flagKind {
+		if !o.takesValue() {
 			if hasValue {
 				return index, usageError(p, "argument %s: ignored explicit argument '%s'", o.invocation(), value)
 			}
-			return index, o.set("", p)
+			return index, o.set(matched, "", p)
 		}
 		if !hasValue {
 			if index+1 >= len(args) || looksLikeOption(args[index+1]) {
@@ -418,7 +449,7 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			index++
 			value = args[index]
 		}
-		return index, o.set(value, p)
+		return index, o.set(matched, value, p)
 	}
 	// A short option, or a cluster of short flags ending, perhaps, in one that takes the rest as its value.
 	cluster := arg[1:]
@@ -426,7 +457,8 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 		if cluster[position] == 'h' { // -h in a cluster (-yh, -hfoo): the help, as argparse's help action
 			return index, ErrHelp
 		}
-		o := p.findShort("-" + cluster[position:position+1])
+		name := "-" + cluster[position:position+1]
+		o := p.findShort(name)
 		if o == nil {
 			if position == 0 {
 				*extras = append(*extras, arg)
@@ -435,8 +467,8 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			return index, usageError(p, "argument %s: ignored explicit argument '%s'",
 				p.findShort("-"+cluster[position-1:position]).invocation(), cluster[position:])
 		}
-		if o.kind == flagKind {
-			if err := o.set("", p); err != nil {
+		if !o.takesValue() {
+			if err := o.set(name, "", p); err != nil {
 				return index, err
 			}
 			continue
@@ -449,14 +481,14 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			index++
 			value = args[index]
 		}
-		return index, o.set(value, p)
+		return index, o.set(name, value, p)
 	}
 	return index, nil
 }
 
-// set stores value; as argparse, an int is converted before its choices are checked (they hold the converted value:
-// "01" is choice "1"), and nothing is stored or marked given when either fails.
-func (o *Option) set(value string, p *Parser) error {
+// set stores value (name: the option string given); as argparse, an int is converted before its choices are checked
+// (they hold the converted value: "01" is choice "1"), and nothing is stored or marked given when either fails.
+func (o *Option) set(name, value string, p *Parser) error {
 	number, choice := 0, value
 	if o.kind == intKind {
 		var err error
@@ -473,12 +505,21 @@ func (o *Option) set(value string, p *Parser) error {
 	switch o.kind {
 	case flagKind:
 		*o.flag = true
+	case booleanOptionalKind:
+		*o.flag = !strings.HasPrefix(name, "--no-")
+	case versionKind:
+		fmt.Fprint(p.stdout(), strings.Join(wrap(o.version, Columns()-2), "\n")+"\n")
+		return ErrVersion
 	case stringKind:
 		*o.text = value
 	case intKind:
 		*o.number = number
 	case appendKind:
 		*o.list = append(*o.list, value)
+	case funcKind:
+		if err := o.convert(value); err != nil {
+			return usageError(p, "argument %s: %s", o.invocation(), err.Error())
+		}
 	}
 	return nil
 }

@@ -26,7 +26,9 @@ func Columns() int {
 	return 80
 }
 
-func (o *Option) takesValue() bool { return o.kind != flagKind }
+func (o *Option) takesValue() bool {
+	return o.kind != flagKind && o.kind != booleanOptionalKind && o.kind != versionKind
+}
 
 func (o *Option) valueName() string {
 	if o.metavar != "" {
@@ -60,15 +62,23 @@ func (p *Parser) commandsName() string {
 	return "{" + strings.Join(names, ",") + "}"
 }
 
+// usagePart is an option's part of the usage, without the brackets of an optional one.
+func (o *Option) usagePart() string {
+	switch {
+	case o.kind == booleanOptionalKind:
+		return strings.Join(o.names, " | ")
+	case o.takesValue():
+		return o.names[0] + " " + o.valueName()
+	}
+	return o.names[0]
+}
+
 // usageParts are argparse's: the optionals ([-h] first), then the positionals and the subcommands.
 func (p *Parser) usageParts() (optionals, positionals []string) {
 	optionals = append(optionals, "[-h]")
 	for _, action := range p.actions {
 		if a, ok := action.(*Option); ok {
-			part := a.names[0]
-			if a.takesValue() {
-				part += " " + a.valueName()
-			}
+			part := a.usagePart()
 			if !a.required {
 				part = "[" + part + "]"
 			}
@@ -172,7 +182,7 @@ func (p *Parser) FormatHelp() string {
 		switch a := action.(type) {
 		case *Option:
 			header := strings.Join(a.names, ", ")
-			if a.takesValue() {
+			if a.takesValue() && a.kind != versionKind {
 				header += " " + a.valueName()
 			}
 			optionals = append(optionals, helpItem{header, a.help, 2})
