@@ -87,7 +87,7 @@ func RuneLen(text string) int { return utf8.RuneCountInString(text) }
 
 var unsafeShell = regexp.MustCompile(`[^\w@%+=:,./-]`)
 
-// Quote is shlex.quote: '' for an empty string, the text itself when it is safe (ASCII letters, digits and
+// Quote is shlex.quote: ” for an empty string, the text itself when it is safe (ASCII letters, digits and
 // @%+=:,./-_), else single-quoted with ' as '"'"'.
 func Quote(text string) string {
 	if text == "" {

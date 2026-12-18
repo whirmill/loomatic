@@ -335,7 +335,9 @@ func (e Env) Shell() string {
 	return strings.Join(lines, "\n")
 }
 
-func strOr(object py.Object, key, fallback string) string { return py.Str(py.GetOr(object, key, fallback)) }
+func strOr(object py.Object, key, fallback string) string {
+	return py.Str(py.GetOr(object, key, fallback))
+}
 
 // ProfileEnv is the launcher environment of profile name.
 func ProfileEnv(doc py.Object, name string, environ map[string]string) Env {

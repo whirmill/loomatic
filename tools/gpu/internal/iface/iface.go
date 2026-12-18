@@ -238,9 +238,9 @@ func escape(text string) string {
 // explicit opt-in).
 type JobSpec struct {
 	Log, Record, Mux, Prefix, RunPattern, BusyStop string
-	EnvNames                                      []string
-	Notice, Model                                 py.Object
-	EnvExtra                                      py.Object
+	EnvNames                                       []string
+	Notice, Model                                  py.Object
+	EnvExtra                                       py.Object
 }
 
 // Spec renders a JobSpec as the Python's job_spec did.
