@@ -60,6 +60,7 @@ const (
 	stringKind
 	intKind
 	appendKind
+	extendKind
 	funcKind
 	booleanOptionalKind
 	versionKind
@@ -182,6 +183,13 @@ func (p *Parser) Int(target *int, help string, names ...string) *Option {
 // Append adds an option that may repeat, each value appended (action="append").
 func (p *Parser) Append(target *[]string, help string, names ...string) *Option {
 	return p.option(&Option{names: names, help: help, kind: appendKind, list: target})
+}
+
+// Extend adds an option taking one or more values, each occurrence's appended (nargs="+", action="extend"): it
+// takes the arguments up to the next option or "--" ("expected at least one argument" without any), one with
+// --name=value.
+func (p *Parser) Extend(target *[]string, help string, names ...string) *Option {
+	return p.option(&Option{names: names, help: help, kind: extendKind, list: target})
 }
 
 // Func adds to p an option taking one value that convert converts (argparse's type=): an error's text becomes the
@@ -663,6 +671,9 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 			}
 			return index + 1, p.take(o, matched, "")
 		}
+		if o.kind == extendKind && !hasValue {
+			return p.takeSeveral(state, o, matched, index)
+		}
 		last := index
 		if !hasValue {
 			var ok bool
@@ -696,6 +707,9 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 			continue
 		}
 		value := cluster[position+1:]
+		if o.kind == extendKind && value == "" {
+			return p.takeSeveral(state, o, name, index)
+		}
 		last := index
 		if value == "" {
 			var ok bool
@@ -706,6 +720,24 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 		return last + 1, p.take(o, name, value)
 	}
 	return index + 1, nil
+}
+
+// takeSeveral stores the values of an Extend option given without an attached value: the arguments after index up
+// to the next option or "--".
+func (p *Parser) takeSeveral(state *parseState, o *Option, name string, index int) (int, error) {
+	next := index + 1
+	for next < len(state.pattern) && state.pattern[next] == 'A' {
+		next++
+	}
+	if next == index+1 {
+		return index, usageError(p, "argument %s: expected at least one argument", o.invocation())
+	}
+	for _, value := range state.args[index+1 : next] {
+		if err := p.take(o, name, value); err != nil {
+			return index, err
+		}
+	}
+	return next, nil
 }
 
 // take stores an option's value (name: the option string given) as argparse's take_action: the value is converted
@@ -759,7 +791,7 @@ func (o *Option) prepare(name, value string, p *Parser) (func() error, error) {
 		}
 		choice = strconv.Itoa(number)
 		store = func() { *o.number = number }
-	case appendKind:
+	case appendKind, extendKind:
 		store = func() { *o.list = append(*o.list, value) }
 	case funcKind:
 		text, keep, err := o.convert(value)
