@@ -4,12 +4,16 @@ package forgetask
 // develop and the promotion PR).
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -385,6 +389,54 @@ func TestAPostMergeThatHonoursSIGTERMIsStopped(t *testing.T) {
 	line := a.postMergeHere(&Repo{Slug: "o/r", Remote: "origin", Top: f.main, PostMerge: &PostMerge{"sleep 30", 0.5}},
 		f.main, strings.Repeat("a", 40))
 	truth(t, strings.HasPrefix(line, "PostMerge here: timed out after 0.5 s and was stopped (SIGTERM); log "), line)
+}
+
+// Ctrl-C while the local [post_merge] runs (in its own session, so it never sees the terminal's SIGINT) stops its
+// process group at once and finish exits 130, instead of waiting out the command's timeout.
+func TestAnInterruptStopsTheLocalPostMergeGroupAndFinishExits130(t *testing.T) {
+	f := newFixture(t)
+	group := filepath.Join(t.TempDir(), "group")
+	// The shell leads the group (Setsid); a background child shares it.
+	f.postMerge(`sleep 30 & echo "$$" > "$FORGE_TEST_GROUP.tmp"; mv "$FORGE_TEST_GROUP.tmp" "$FORGE_TEST_GROUP"; wait`, 20)
+	f.setenv("FORGE_TEST_GROUP", group)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan run, 1)
+	go func() {
+		var stdout, stderr bytes.Buffer
+		code := Main([]string{"finish", "9", "--head", f.head},
+			Deps{Context: ctx, Environ: f.env, Dir: f.feat, Stdout: &stdout, Stderr: &stderr, Sleep: func(time.Duration) {}})
+		done <- run{code, stdout.String(), stderr.String()}
+	}()
+	pgid := 0
+	for deadline := time.Now().Add(60 * time.Second); pgid == 0; time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(group); err == nil {
+			pgid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		}
+		select {
+		case result := <-done:
+			t.Fatalf("finish ended before the post-merge started: %+v", result)
+		default:
+		}
+		truth(t, time.Now().Before(deadline), "the post-merge never started")
+	}
+	cancelled := time.Now()
+	cancel()
+	select {
+	case result := <-done:
+		truth(t, time.Since(cancelled) < 10*time.Second, "finish waited for the post-merge after the interrupt")
+		code(t, result, 130)
+	case <-time.After(40 * time.Second):
+		t.Fatal("finish did not return after the interrupt")
+	}
+	gone := false
+	for deadline := time.Now().Add(5 * time.Second); !gone && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		gone = errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+	}
+	if !gone {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}
+	truth(t, gone, "the post-merge's process group outlived the interrupt")
 }
 
 func TestThePostMergeGraceDefaultsTo60SAndCanBeOverridden(t *testing.T) {

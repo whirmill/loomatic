@@ -15,9 +15,20 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := interruptContext()
 	defer stop()
 	code := forgetask.Main(os.Args[1:], forgetask.Deps{Context: ctx})
 	stop()
 	os.Exit(code)
+}
+
+// interruptContext is cancelled by the first Ctrl-C (the commands stop and forge-task exits 130), which also
+// releases the handler: a second Ctrl-C terminates the process the default way, even during the cleanup.
+func interruptContext() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
 }

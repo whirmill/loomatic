@@ -158,6 +158,12 @@ func (a *app) postMergeHere(repo *Repo, path, merged string) string {
 		what := a.stopGroup(shell.Process.Pid, exited)
 		out.Close()
 		return fmt.Sprintf("PostMerge here: timed out after %s s and %s; log %s", fmtG(timeout), what, log)
+	case <-a.ctx.Done():
+		// Interrupted (Ctrl-C): its own session never sees the terminal's SIGINT, so stop its group here; Main
+		// then exits 130.
+		what := a.stopGroup(shell.Process.Pid, exited)
+		out.Close()
+		return fmt.Sprintf("PostMerge here: interrupted and %s; log %s", what, log)
 	}
 	out.Close()
 	data, err := os.ReadFile(log)
