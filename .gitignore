@@ -3,6 +3,8 @@
 __pycache__/
 *.py[cod]
 backups/
+# The Go installer's backups package is source, not a runtime backup directory.
+!installer/internal/backups/
 .omo/
 dotfiles/zsh/.zshrc.local
 dotfiles/zsh/.zcompdump*

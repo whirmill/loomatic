@@ -214,6 +214,8 @@ class SyncEntrySourcesTests(unittest.TestCase):
     STUB_HISTORY = {
         "docs/bootstrap.md": "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
         "installer/tests/hook_fixtures.py": "",
+        "installer/internal/hconfig/hookfixtures_test.go": "",  # the Go port of hook_fixtures.py
+        "installer/internal/hconfig/python_hygiene_upgrade_test.go": "",  # the Go port of test_python_hygiene.py
         "installer/tests/test_python_hygiene.py": "",
         "installer/tests/test_sync_entry.py": "",
         "tests/repo/compare_staged_homes.py": "",
