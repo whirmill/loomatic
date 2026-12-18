@@ -123,6 +123,8 @@ type Parser struct {
 	Stderr      io.Writer
 
 	actions     []any // *Option and *Positional, in the order added (the help and the required list follow it)
+	groups      [][]*Option
+	seen        map[*Option]bool
 	commands    []*Parser
 	commandHelp map[string]string
 	name        string
@@ -185,6 +187,12 @@ func (p *Parser) BooleanOptional(target *bool, help, name string) *Option {
 func (p *Parser) Version(text string) *Option {
 	return p.option(&Option{names: []string{"--version"}, help: "show program's version number and exit",
 		kind: versionKind, version: text})
+}
+
+// Exclusive makes the options a mutually exclusive group: giving two of them is a usage error, and the usage shows
+// them as [--a A | --b B].
+func (p *Parser) Exclusive(options ...*Option) {
+	p.groups = append(p.groups, options)
 }
 
 // Arg adds a positional taking one value (nargs One or Optional).
@@ -293,6 +301,7 @@ func (p *Parser) Parse(args []string) error {
 
 // parse returns the arguments it did not recognize (the top parser reports them).
 func (p *Parser) parse(args []string) ([]string, error) {
+	p.seen = map[*Option]bool{}
 	var positionals, extras []string
 	endOfOptions := false
 	for index := 0; index < len(args); index++ {
@@ -440,7 +449,7 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			if hasValue {
 				return index, usageError(p, "argument %s: ignored explicit argument '%s'", o.invocation(), value)
 			}
-			return index, o.set(matched, "", p)
+			return index, p.take(o, matched, "")
 		}
 		if !hasValue {
 			if index+1 >= len(args) || looksLikeOption(args[index+1]) {
@@ -449,7 +458,7 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			index++
 			value = args[index]
 		}
-		return index, o.set(matched, value, p)
+		return index, p.take(o, matched, value)
 	}
 	// A short option, or a cluster of short flags ending, perhaps, in one that takes the rest as its value.
 	cluster := arg[1:]
@@ -468,7 +477,7 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 				p.findShort("-"+cluster[position-1:position]).invocation(), cluster[position:])
 		}
 		if !o.takesValue() {
-			if err := o.set(name, "", p); err != nil {
+			if err := p.take(o, name, ""); err != nil {
 				return index, err
 			}
 			continue
@@ -481,9 +490,29 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 			index++
 			value = args[index]
 		}
-		return index, o.set(name, value, p)
+		return index, p.take(o, name, value)
 	}
 	return index, nil
+}
+
+// take stores an option's value (name: the option string given), refusing one of a mutually exclusive group whose
+// other member was given, as argparse's take_action.
+func (p *Parser) take(o *Option, name, value string) error {
+	for _, group := range p.groups {
+		if !slices.Contains(group, o) {
+			continue
+		}
+		for _, other := range group {
+			if other != o && p.seen[other] {
+				return usageError(p, "argument %s: not allowed with argument %s", o.invocation(), other.invocation())
+			}
+		}
+	}
+	if err := o.set(name, value, p); err != nil {
+		return err
+	}
+	p.seen[o] = true
+	return nil
 }
 
 // set stores value (name: the option string given); as argparse, an int is converted before its choices are checked
