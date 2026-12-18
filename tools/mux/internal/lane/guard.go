@@ -220,6 +220,9 @@ func freshResult(found *guardAssigned, told ...string) (string, string, string, 
 	return line, digest, path, true
 }
 
+// judgeFresh is freshResult as the guard calls it (a seam: the Python test patches guard.fresh_result).
+var judgeFresh = freshResult
+
 // deliveredHere is whether a wait or watch delivered the current result of a lane on another machine to this
 // coordinator pane (its cursor kept here holds a result and the send time of the delivery).
 func deliveredHere(lane, pane string) (delivered bool) {
@@ -332,7 +335,7 @@ func (g *Guard) commands(lane string, record *pyjson.Object, mirror bool) (strin
 // unreadResult tells the user once about a settled lane whose result nobody waits for (recorded as announced).
 func (g *Guard) unreadResult(lane string, record *pyjson.Object, mirror bool) {
 	held := assignedOf(g.Provider, lane, record)
-	line, digest, file, ok := freshResult(held, toldDelivered, toldAnnounced)
+	line, digest, file, ok := judgeFresh(held, toldDelivered, toldAnnounced)
 	if !ok {
 		return
 	}
@@ -400,7 +403,7 @@ func (g *Guard) unwaitedLanes(pane string) []unwaited {
 		if now == "working" || now == "blocked" {
 			found = append(found, unwaited{row.Lane, now})
 		} else if contains(GuardSettled, now) {
-			if _, _, _, ok := freshResult(assignedOf(g.Provider, row.Lane, record), toldDelivered); ok {
+			if _, _, _, ok := judgeFresh(assignedOf(g.Provider, row.Lane, record), toldDelivered); ok {
 				found = append(found, unwaited{row.Lane, now + ", result unread"})
 			}
 		}
