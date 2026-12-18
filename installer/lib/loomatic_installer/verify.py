@@ -127,8 +127,9 @@ ENGINE = "installer/lib/loomatic_installer/"
 CHECKS = "installer/checks/"
 HARNESS_CONFIG = (f"{ENGINE}harness_config.py", f"{ENGINE}harness/")
 RUNTIME = {
-    "pi": (("dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/",
-            "tools/engram/lib/", "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
+    # The memory CLI and its hook, Go commands (#306): their commands and packages, not the fake core of the tests.
+    "pi": (("dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/", "tools/engram/internal/memory/",
+            "tools/engram/internal/hook/", "tools/engram/internal/pyjson/", "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py",
             "tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run",
             *HARNESS_CONFIG),
