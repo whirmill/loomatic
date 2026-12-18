@@ -52,6 +52,14 @@ func (o *Option) valueName() string {
 	return strings.ToUpper(strings.ReplaceAll(strings.TrimLeft(dest, "-"), "-", "_"))
 }
 
+// valuePart is the option's value in the usage and help: its name, or "NAME [NAME ...]" for an Extend option.
+func (o *Option) valuePart() string {
+	if o.kind == extendKind {
+		return o.valueName() + " [" + o.valueName() + " ...]"
+	}
+	return o.valueName()
+}
+
 func (a *Positional) valueName() string {
 	if a.metavar != "" {
 		return a.metavar
@@ -79,7 +87,7 @@ func (o *Option) usagePart() string {
 	case o.kind == booleanOptionalKind:
 		return strings.Join(o.names, " | ")
 	case o.takesValue():
-		return o.names[0] + " " + o.valueName()
+		return o.names[0] + " " + o.valuePart()
 	}
 	return o.names[0]
 }
@@ -224,7 +232,7 @@ func (p *Parser) FormatHelp() string {
 		case *Option:
 			header := strings.Join(a.names, ", ")
 			if a.takesValue() && a.kind != versionKind {
-				header += " " + a.valueName()
+				header += " " + a.valuePart()
 			}
 			optionals = append(optionals, helpItem{header, a.help, 2})
 		case *Positional:
