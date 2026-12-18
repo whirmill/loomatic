@@ -15,27 +15,19 @@ from pathlib import Path
 from typing import Any
 
 import billing_config
-from render_contracts import INSTALLED, installed_contract
-import skill_selection
-from harness_config import (NOTIFIER, Write, drop_hook_matching, json_write, managed_commands, merge_hooks,
-                            notify_hooks, pending, read_settings, safe_target)
+from harness.merge import deep_merge, string_array, union_strings
+from harness.registry import CLAUDE
+from harness_config import (NOTIFIER, Write, harness_file_writes, harness_files, json_write, notify_hooks, pending,
+                            read_settings, safe_target, with_hooks)
 
 
 def source_files(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[Path, Path]]:
     """The managed files; optional: the enabled optional skills (None: the ones this home has installed)."""
-    source = repo / "dotfiles/claude/.claude"
-    target = home / ".claude"
-    pairs = [(source / name, target / name) for name in ("CLAUDE.md",)]
-    for name, relative, origin in skill_selection.whitelist(repo, home, optional):
-        pairs.append((origin, target / "skills" / name / relative))
-    targets = [target for _, target in pairs]
-    if len(targets) != len(set(targets)):
-        raise ValueError("Duplicate Claude source whitelist target")
-    return pairs
+    return harness_files(repo, home, CLAUDE, optional)
 
 
 def paths(repo: Path, home: Path) -> list[Path]:
-    return [target for _, target in source_files(repo, home)] + [home / ".claude/settings.json"]
+    return [target for _, target in source_files(repo, home)] + [home / CLAUDE.settings]
 
 
 # Root-only orchestration and Engram: the baseline's values reasserted after a billing override (merge_settings).
@@ -51,31 +43,17 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
     if current.get("apiKeyHelper"):
         raise ValueError("Preserving local Claude apiKeyHelper; remove it manually before subscription setup")
     result = copy.deepcopy(current)
-
-    def merge(target: dict[str, Any], owned: dict[str, Any]) -> None:
-        for key, value in owned.items():
-            if isinstance(value, dict):
-                previous = target.setdefault(key, {})
-                if not isinstance(previous, dict):
-                    raise ValueError(f"Claude managed setting {key} must be an object")
-                merge(previous, value)
-            else:
-                target[key] = copy.deepcopy(value)
-
     current_permissions = current.get("permissions", {})
     baseline_permissions = baseline.get("permissions", {})
     unions: dict[str, list[str]] = {}
     for field in ("allow", "deny"):
-        previous_rules = current_permissions.get(field, []) if isinstance(current_permissions, dict) else []
+        previous_rules = string_array(current_permissions.get(field, []) if isinstance(current_permissions, dict)
+                                      else [], f"Claude permissions.{field}")
         managed_rules = baseline_permissions.get(field) if isinstance(baseline_permissions, dict) else None
-        if not isinstance(previous_rules, list) or any(not isinstance(rule, str) for rule in previous_rules):
-            raise ValueError(f"Claude permissions.{field} must be a string array")
         if managed_rules is None:
             continue
-        if not isinstance(managed_rules, list) or any(not isinstance(rule, str) for rule in managed_rules):
-            raise ValueError(f"Managed Claude permissions.{field} must be a string array")
-        unions[field] = list(dict.fromkeys(previous_rules + managed_rules))
-    merge(result, baseline)
+        unions[field] = union_strings(previous_rules, string_array(managed_rules, f"Managed Claude permissions.{field}"))
+    deep_merge(result, baseline, strict="Claude")
     for field, rules in unions.items():
         result["permissions"][field] = rules
     if billing:
@@ -92,7 +70,7 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any],
 
 def billing_notes(repo: Path, home: Path) -> list[str]:
     """The Claude billing defaults this home's billing override changes (install log, doctor)."""
-    return billing_config.harness_notes(home, "claude", read_settings(repo / "dotfiles/claude/.claude/settings.json"))
+    return billing_config.harness_notes(home, "claude", read_settings(repo / CLAUDE.settings_source))
 
 
 def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[Write]:
@@ -100,25 +78,17 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     if configured and Path(configured).expanduser().resolve() != (home / ".claude").resolve():
         raise ValueError("CLAUDE_CONFIG_DIR differs from --home/.claude; select the intended home or unset it before sync")
     pairs = source_files(repo, home, optional)
-    settings = home / ".claude/settings.json"
+    settings = home / CLAUDE.settings
     # Validate every destination and all settings before the first write.
     for target in [*(target for _, target in pairs), settings]:
         safe_target(target, home)
     current = read_settings(settings)
-    merged = merge_settings(current, read_settings(repo / "dotfiles/claude/.claude/settings.json"),
+    merged = merge_settings(current, read_settings(repo / CLAUDE.settings_source),
                             billing=billing_config.load_overrides(home).get("claude"))
-    notify = notify_hooks(home)
     # Every earlier sync's form of the notifier goes (replaced, never doubled).
-    kept = drop_hook_matching(merged.get("hooks"), home / NOTIFIER, home=home,
-                              keep=managed_commands(notify), label="~/.claude/settings.json hooks")
-    merged["hooks"] = merge_hooks(kept, notify, "Claude")
-    desired = []
-    for source, target in pairs:
-        if source.is_symlink() or not source.is_file():
-            raise ValueError(f"Missing or symlinked Claude source file: {source}")
-        # The root contract is rendered with this home's profile (installer/sync.py render-contracts).
-        content = installed_contract(repo, home, "claude") if target == home / INSTALLED["claude"] else source.read_bytes()
-        desired.append(Write(target, content, 0o755 if source.suffix == ".py" else 0o644))
+    merged = with_hooks(merged, notify_hooks(home), "Claude", home=home, scripts=(home / NOTIFIER,),
+                        label=f"~/{CLAUDE.hooks} hooks")
+    desired: list[Write] = harness_file_writes(repo, home, CLAUDE, pairs)
     # Preserves byte representation and mtime when the semantic value already matches.
     desired.append(json_write(settings, current, merged, 0o600))
     return pending(desired)

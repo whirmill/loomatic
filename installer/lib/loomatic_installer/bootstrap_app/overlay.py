@@ -45,6 +45,7 @@ from typing import Any
 
 import billing_config
 from bootstrap_manifest import retired_dependencies, retired_dependency_notice, warn_deprecated
+from harness.registry import CODEX, HARNESSES
 from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from render_contracts import INSTALLED as CONTRACTS, PROFILE, parse_profile
@@ -87,10 +88,10 @@ ALLOWED_TARGETS: dict[str, AllowedTarget] = {
     "~/.config/mux/routing.toml": AllowedTarget(0o644, "toml", xdg_config="mux/routing.toml"),
     # This machine's multiplexer backend outside a Rex or Herdr session (`mux backend set`, docs/mux.md).
     "~/.config/mux/config.toml": AllowedTarget(0o644, "mux-config", xdg_config="mux/config.toml"),
-    "~/.codex/config.local.toml": AllowedTarget(0o600, "toml", dependents=(("codex", ".codex/config.toml"),)),
+    "~/.codex/config.local.toml": AllowedTarget(0o600, "toml", dependents=((CODEX.key, CODEX.settings),)),
     # The Claude Code and Antigravity billing overrides (billing_config, issue #160), read only by their mergers.
-    "~/" + billing_config.BILLING_LOCAL: AllowedTarget(0o644, "billing", dependents=(
-        ("claude", ".claude/settings.json"), ("antigravity", ".gemini/antigravity-cli/settings.json"))),
+    "~/" + billing_config.BILLING_LOCAL: AllowedTarget(0o644, "billing", dependents=tuple(
+        (harness.key, harness.settings) for harness in HARNESSES if harness.billing)),
     "~/.ssh/config.local": AllowedTarget(0o600, "text"),
     "~/.gitconfig.local": AllowedTarget(0o644, "text"),
     # direnv's user config: helper functions an .envrc calls (paths only, never secrets) and its [global] options.

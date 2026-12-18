@@ -179,7 +179,7 @@ directory is removed; moving the pin is a repository change and a new install on
 Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on that link, never on
 the `python3` first on `PATH`, and fail closed with one line naming the fix when it is missing (Antigravity's Engram hook
 injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
-`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `via-mac-egress`, `wt-hydrate`, `git-ff-default`,
+`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `via-egress`, `wt-hydrate`, `git-ff-default`,
 `discord-bot`, `rex-app-settings`) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
 link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
 cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. Shell wrappers (`agent-memory`,
@@ -351,7 +351,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
 | `mux` | `lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux` and `~/.local/lib/mux` ([neutral commands](mux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
-| `herdr` | the Herdr config, `herdr-service`, `herdr-job`, `via-mac-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
+| `herdr` | the Herdr config, `herdr-service`, `herdr-job`, `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf
@@ -505,7 +505,9 @@ Pi, Claude Code, Codex and Antigravity run as root sessions only, native subagen
 separate root CLI session through Rex or Herdr ([root-only orchestration](orchestration.md)). They share the method
 skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram-memory.md)), native memories are off.
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
-lifecycle](browser-tools-and-process-lifecycle.md).
+lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
+`installer/lib/loomatic_installer/harness/registry.py`; mux keeps its own lane-kind tables, which
+`tests/repo/test_harness_parity.py` keeps agreeing with it.
 
 | Harness | Default model set in | Runbook |
 |---|---|---|

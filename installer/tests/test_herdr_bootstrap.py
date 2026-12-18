@@ -77,9 +77,10 @@ class HerdrBootstrapTests(unittest.TestCase):
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
             expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
-            for name in ("herdr-service", "herdr-job", "via-mac-egress"):
+            for name in ("herdr-service", "herdr-job", "via-egress", "via-mac-egress"):
                 tool = home / ".local/bin" / name
-                source = (REPO / ("tools/helpers/bin" if name == "via-mac-egress" else "tools/mux/bin") / name).read_bytes()
+                helper = name in ("via-egress", "via-mac-egress")
+                source = (REPO / ("tools/helpers/bin" if helper else "tools/mux/bin") / name).read_bytes()
                 self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
                 self.assertEqual(tool.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
                 self.assertTrue(os.access(tool, os.X_OK))

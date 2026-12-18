@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""A fixture Python launcher of the herdr component (installer/tests/fixture_tree.py)."""
+import sys
+
+if __name__ == "__main__":
+    sys.exit(0)
