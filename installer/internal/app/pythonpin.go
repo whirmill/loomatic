@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -282,8 +283,11 @@ func (a *App) PinPathRefused(target string) bool {
 	}
 	homes := []string{a.Home}
 	resolvedHome, err := filepath.EvalSymlinks(a.Home)
-	if err != nil {
-		resolvedHome = skills.Resolve(a.Home)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		resolvedHome = skills.Resolve(a.Home) // resolved as far as it exists, as Path.resolve()
+	case err != nil:
+		return true // a loop, a permission error: Path.resolve() raising refuses (fail closed)
 	}
 	if resolvedHome != a.Home {
 		homes = append(homes, resolvedHome)
