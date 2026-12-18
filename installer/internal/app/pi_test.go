@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/installer/internal/checks"
-	"github.com/whirmill/loomatic/installer/internal/paths"
 	"github.com/whirmill/loomatic/installer/internal/picfg"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/runner"
@@ -753,7 +752,7 @@ func TestALocalProviderTheBaselineDoesNotShipSurvivesSyncWithItsOwnKey(t *testin
 	writeJSONFile(t, filepath.Join(agent, "models.json"), py.NewObject("providers", py.NewObject("openrouter-alt", provider)))
 	writeJSONFile(t, filepath.Join(agent, "settings.json"), py.NewObject("enabledModels", []any{ref}, "modelThinkingLevels", py.NewObject(ref, "medium")))
 	writeFile(t, filepath.Join(agent, "auth.json"), []byte(py.MustDumps(py.NewObject("openrouter-alt", credential), py.DumpOptions{})), 0o600)
-	keys, err := picfg.LoadAPIKeys(home, paths.MapEnviron(map[string]string{"OPENROUTER_ALT_API_KEY": "fixture-alt"}))
+	keys, err := picfg.LoadAPIKeys(home, []string{"OPENROUTER_ALT_API_KEY=fixture-alt"})
 	if err != nil || slices.ContainsFunc(keys, func(key picfg.Secret) bool { return key.Name == "openrouter-alt" }) {
 		t.Errorf("keys %v %v", keys, err)
 	}
@@ -865,8 +864,8 @@ func TestApiKeysReloadGuardedTargetSecretsWithoutLeakingOutput(t *testing.T) {
 	writeFile(t, secrets, []byte("[[ -n \"${ZSH_SECRETS_CONFIG_LOADED:-}\" ]] && return\nexport ZSH_SECRETS_CONFIG_LOADED=1\n"+
 		"export OPENROUTER_API_KEY=\"fixture-file-router\"\nexport OPENROUTER_ALT_API_KEY=\"fixture-file-router-alt\"\n"+
 		"export ANTHROPIC_API_KEY=\"fixture-file-anthropic\"\nexport ZAI_API_KEY=\"fixture-file-zai\"\necho \"fixture-private-output\"\n"), 0o600)
-	environ := paths.MapEnviron(map[string]string{"ZSH_SECRETS_CONFIG_LOADED": "1", "ANTHROPIC_API_KEY": "fixture-stale",
-		"HOME": home, "PATH": gokit.SystemPath()})
+	environ := []string{"ZSH_SECRETS_CONFIG_LOADED=1", "ANTHROPIC_API_KEY=fixture-stale", "HOME=" + home,
+		"PATH=" + gokit.SystemPath()}
 	keys, err := picfg.LoadAPIKeys(home, environ)
 	if err != nil {
 		t.Fatal(err)
@@ -1299,3 +1298,23 @@ func TestPiWaitsForItsPendingPackageStepAndNeedsMisesNode(t *testing.T) {
 }
 
 func pyAtoi(text string) int { n, _ := strconv.Atoi(text); return n }
+
+// The secrets file is sourced with the run's environment, never this process's: a key the run's environment holds
+// and the file does not set stays, and one only this process has never reaches auth.json.
+func TestApiKeysFromTheSecretsFileUseTheRunsEnvironment(t *testing.T) {
+	if _, err := exec.LookPath("zsh"); err != nil {
+		t.Skip("zsh required for secrets file loading")
+	}
+	f := newPiFixture(t)
+	home := tempHome(t)
+	writeFile(t, filepath.Join(home, ".config/zsh/secrets.zsh"), []byte("export ANTHROPIC_API_KEY=\"fixture-file-anthropic\"\n"), 0o600)
+	t.Setenv("ZAI_API_KEY", "fixture-process-zai")                             // gitleaks:allow (synthetic test value)
+	f.install(f.app(home, "", false, "OPENROUTER_API_KEY=fixture-run-router")) // gitleaks:allow (synthetic test value)
+	auth := settingsOf(t, filepath.Join(home, ".pi/agent/auth.json"))
+	if py.Get(auth.Value("openrouter"), "key") != "fixture-run-router" || py.Get(auth.Value("anthropic"), "key") != "fixture-file-anthropic" {
+		t.Errorf("auth.json lost a key of the run's environment or the file's: %s", py.MustDumps(auth, py.DumpOptions{}))
+	}
+	if auth.Has("zai") {
+		t.Errorf("a key only this process has reached auth.json: %s", py.MustDumps(auth, py.DumpOptions{}))
+	}
+}

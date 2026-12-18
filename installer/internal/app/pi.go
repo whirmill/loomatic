@@ -39,7 +39,7 @@ var piMerges = []piMerge{
 // PiAPIKeys is the Pi API keys of this home, loaded once.
 func (a *App) PiAPIKeys() ([]picfg.Secret, error) {
 	if a.piAPIKeys == nil {
-		keys, err := picfg.LoadAPIKeys(a.Home, a.Lookup)
+		keys, err := picfg.LoadAPIKeys(a.Home, a.env())
 		if err != nil {
 			return nil, err
 		}

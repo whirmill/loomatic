@@ -80,10 +80,12 @@ func secretName(name string) bool {
 // Secret is a loaded secret.
 type Secret struct{ Name, Value string }
 
-// LoadSecrets reads only names from the environment and ~/.config/zsh/secrets.zsh; never logs shell output or
-// values. The secrets file, when present, is sourced in an isolated zsh (it may override the environment); empty
-// values and the template's "replace-me" placeholders are dropped.
-func LoadSecrets(home string, names []string, label string, environ paths.Environ) ([]Secret, error) {
+// LoadSecrets reads only names from env (KEY=VALUE, the run's environment; nil: this process's) and
+// ~/.config/zsh/secrets.zsh; never logs shell output or values. The secrets file, when present, is sourced in an
+// isolated zsh run with env (it may override the environment); empty values and the template's "replace-me"
+// placeholders are dropped.
+func LoadSecrets(home string, names []string, label string, env []string) ([]Secret, error) {
+	environ := paths.ListEnviron(env)
 	if label == "" {
 		label = "Pi API keys"
 	}
@@ -113,6 +115,7 @@ func LoadSecrets(home string, names []string, label string, environ paths.Enviro
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, shell, "-fc", script, "pi-bootstrap", secrets)
+		cmd.Env = env // the run's environment (nil: this process's), as the values read above
 		var stdout bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &bytes.Buffer{}
 		if err := cmd.Run(); err != nil {
@@ -138,10 +141,10 @@ func LoadSecrets(home string, names []string, label string, environ paths.Enviro
 }
 
 // LoadAPIKeys reads only the supported Pi API keys, by Pi provider, in order.
-func LoadAPIKeys(home string, environ paths.Environ) ([]Secret, error) {
+func LoadAPIKeys(home string, env []string) ([]Secret, error) {
 	providers := map[string]string{"OPENROUTER_API_KEY": "openrouter", "ANTHROPIC_API_KEY": "anthropic",
 		"ZAI_API_KEY": "zai"}
-	found, err := LoadSecrets(home, []string{"OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ZAI_API_KEY"}, "", environ)
+	found, err := LoadSecrets(home, []string{"OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ZAI_API_KEY"}, "", env)
 	if err != nil {
 		return nil, err
 	}

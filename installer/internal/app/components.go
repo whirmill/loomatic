@@ -413,7 +413,7 @@ func (a *App) SyncCustomComponent(custom *CustomKind, name string) error {
 	if err != nil {
 		return err
 	}
-	writes, err := spec.Plan(a.RepoRoot, a.Home, name, a.Lookup, GPUModels(a))
+	writes, err := spec.Plan(a.RepoRoot, a.Home, name, a.env(), GPUModels(a))
 	if err != nil {
 		return asBootstrap(err)
 	}
@@ -481,7 +481,7 @@ func (a *App) CustomComponentProblems(custom *CustomKind, name string) []string 
 		if custom.Style == "kit" {
 			var spec *gpukit.Spec
 			if spec, err = a.gpuSpec(); err == nil {
-				_, err = spec.Plan(a.RepoRoot, a.Home, name, a.Lookup, GPUModels(a))
+				_, err = spec.Plan(a.RepoRoot, a.Home, name, a.env(), GPUModels(a))
 			}
 		} else {
 			_, err = custom.plan(a, custom.Preflight)

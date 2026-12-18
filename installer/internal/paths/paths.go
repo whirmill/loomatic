@@ -80,6 +80,22 @@ func OSEnviron(key string) (string, bool) { return os.LookupEnv(key) }
 // Lookup looks key up in environ (nil: the process environment).
 func Lookup(environ Environ, key string) (string, bool) { return environ.lookup(key) }
 
+// ListEnviron is the lookup of env, a KEY=VALUE list whose last entry of a key wins (as a child's environment); nil is
+// this process's.
+func ListEnviron(env []string) Environ {
+	if env == nil {
+		return nil
+	}
+	return func(key string) (string, bool) {
+		for index := len(env) - 1; index >= 0; index-- {
+			if name, value, ok := strings.Cut(env[index], "="); ok && name == key {
+				return value, true
+			}
+		}
+		return "", false
+	}
+}
+
 // ExpandUser is Path.expanduser for ~ and ~/... (the process's HOME; another user's ~name is left as it is).
 func ExpandUser(path string) string {
 	if path != "~" && !strings.HasPrefix(path, "~/") {

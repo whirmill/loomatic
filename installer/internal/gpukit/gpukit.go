@@ -622,7 +622,8 @@ type desiredFile struct {
 }
 
 // Plan lists the kit's writes (and removals) without touching anything.
-func (s *Spec) Plan(repo, home, kit string, environ paths.Environ, models ModelsFunc) ([]Write, error) {
+func (s *Spec) Plan(repo, home, kit string, env []string, models ModelsFunc) ([]Write, error) {
+	environ := paths.ListEnviron(env)
 	entry, err := s.Kit(kit)
 	if err != nil {
 		return nil, err
@@ -784,7 +785,7 @@ func (s *Spec) Plan(repo, home, kit string, environ paths.Environ, models Models
 		// The environment or secrets.zsh is the source of truth; never in the receipt or any log line.
 		secret := py.Dict(entry.Value("secret"))
 		secretName := py.Str(secret.Value("name"))
-		loaded, err := picfg.LoadSecrets(home, []string{secretName}, py.Str(secret.Value("label")), environ)
+		loaded, err := picfg.LoadSecrets(home, []string{secretName}, py.Str(secret.Value("label")), env)
 		if err != nil {
 			return nil, &Error{err.Error()}
 		}
