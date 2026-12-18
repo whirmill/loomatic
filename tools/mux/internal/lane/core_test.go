@@ -15,7 +15,6 @@ import (
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
 )
 
-
 func settledCall(lane string, ms int) string {
 	return "herdr agent wait " + lane + " --until idle --until done --until blocked --until unknown --timeout " +
 		strconv.Itoa(ms)

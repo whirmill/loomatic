@@ -39,6 +39,12 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(probeEnv); mode != "" {
 		os.Exit(noticeProbeMain(mode))
 	}
+	if lane := os.Getenv("LANE_TEST_CLAIM_EXIT"); lane != "" { // takes lane's claim, then exits without releasing it
+		if claimed, _, _ := LaneClaim(lane); claimed {
+			os.Exit(9)
+		}
+		os.Exit(8)
+	}
 	if os.Getenv(laneFakeEnv) == "herdr-server" {
 		os.Exit(herdrServerMain(os.Args[1:]))
 	}
