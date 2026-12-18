@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const syncOrigin = "git@github.com:acme/app.git"
+const syncOrigin = "git@github.com:Acme/App.git"
 
 type machine struct{ root, repo string }
 
