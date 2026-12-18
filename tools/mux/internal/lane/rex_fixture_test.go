@@ -106,6 +106,7 @@ func (f *rexFixture) env(extra ...string) []string {
 		"FAKE_REX_STATE="+f.state, "REX_BLOCK="+rexCaller, "LANE_REX="+filepath.Join(f.bin, "rex"),
 		"SHELL="+filepath.Join(f.bin, "ksh"), "CLAUDE_CODE_SESSION_ID=coordinator-session", "LANG=C.UTF-8",
 		"LC_ALL=C.UTF-8", fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1")
+	environ = withoutKeys(environ, "CODEX_THREAD_ID")
 	environ, err := gokit.Constants(environ, f.constants)
 	if err != nil {
 		f.t.Fatal(err)

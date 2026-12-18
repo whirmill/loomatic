@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,7 +40,20 @@ func (f *herdrCLIFixture) env(extra ...string) []string {
 		"FAKE_WAIT=done", "CODEX_HOME=" + f.base + "/codex-home", "HERDR_SOCKET_PATH=" + f.base + "/no-herdr.sock",
 		"HERDR_PANE_ID=w9:p9", fmt.Sprintf("FAKE_SHELL_PID=%d", shellStandIn()), fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()),
 		testChildEnv + "=1"}
-	return gokit.Env(f.t, append(append(base, f.extra...), extra...)...)
+	return gokit.With(withoutKeys(gokit.Env(f.t), "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE"),
+		append(append(base, f.extra...), extra...)...)
+}
+
+// withoutKeys is environ without the variables named (the Python fixtures' env.pop of the caller's harness ones).
+func withoutKeys(environ []string, keys ...string) []string {
+	var kept []string
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		if !contains(keys, key) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // lane runs `lane <args>` on Herdr (bounded by 30 s, as the Python's).
@@ -119,3 +134,48 @@ func identityCalls(agent string) []string {
 }
 
 func waitFor15(condition func() bool) { waitUntil(15*time.Second, condition) }
+
+// spawn starts `lane <args>` in the background (killed with the test).
+func (f *herdrCLIFixture) spawn(args []string, extra ...string) *spawned {
+	f.t.Helper()
+	return spawnProgram(f.t, f.laneBin, args, f.env(extra...), false)
+}
+
+// spawnProgram starts program in the background (in a session of its own with setsid), killed with the test.
+func spawnProgram(t *testing.T, program string, args, environ []string, setsid bool) *spawned {
+	t.Helper()
+	s := &spawned{done: make(chan error, 1)}
+	s.command = exec.Command(program, args...)
+	s.command.Env = environ
+	s.command.Stdout, s.command.Stderr = &s.out, &s.errOut
+	if setsid {
+		s.command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
+	if err := s.command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { s.done <- s.command.Wait() }()
+	t.Cleanup(func() {
+		if setsid {
+			syscall.Kill(-s.command.Process.Pid, syscall.SIGKILL)
+		}
+		s.command.Process.Kill()
+	})
+	return s
+}
+
+// laneInput runs `lane <args>` with input on its stdin.
+func (f *herdrCLIFixture) laneInput(input string, args []string, extra ...string) laneRun {
+	f.t.Helper()
+	command := exec.Command(f.laneBin, args...)
+	command.Env = f.env(extra...)
+	command.Stdin = strings.NewReader(input)
+	var out, errOut strings.Builder
+	command.Stdout, command.Stderr = &out, &errOut
+	err := command.Run()
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	}
+	return laneRun{code, out.String(), errOut.String()}
+}
