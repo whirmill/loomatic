@@ -260,7 +260,9 @@ func SendOrWait(args *SendArgs) (int, error) {
 	if replaced != nil {
 		Log(path, fmt.Sprintf("replaced the earlier wait pid=%d", *replaced))
 	}
-	state := pyjson.NewObject("note", note, "result", resultPath, "snapshot", snapshot)
+	// thread: the copy re-runs this argv, which may name none (CODEX_THREAD_ID resolved it here; the Python's forked
+	// child kept it in memory).
+	state := pyjson.NewObject("note", note, "result", resultPath, "snapshot", snapshot, "thread", args.Thread)
 	if args.Foreground {
 		ownGroup()
 	} else if !args.NoDetach {
@@ -384,6 +386,9 @@ func backendName() any {
 
 // armAndWait is the detached copy's part: the wait the original armed, never a second submission.
 func armAndWait(args *SendArgs, who string, remote, state *pyjson.Object) (int, error) {
+	if args.Thread == "" {
+		args.Thread = state.Str("thread")
+	}
 	snapshot, _ := state.Value("snapshot").(*pyjson.Object)
 	if snapshot == nil {
 		snapshot = pyjson.NewObject()
