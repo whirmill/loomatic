@@ -54,6 +54,8 @@ func runFake() (int, bool) {
 		return envDump(), true
 	case "rex-env-dump":
 		return rexEnvDump(args), true
+	case "legacy-herdr":
+		return fakeLegacyHerdr(args), true
 	}
 	return 2, true
 }
