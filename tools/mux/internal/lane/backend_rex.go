@@ -67,6 +67,21 @@ func RexBin() (string, error) {
 // RexRun is one bounded rex call to this machine's server: its stdout, or a RexError (status 3: not found;
 // rex_unresponsive past the bound).
 func RexRun(args []string, timeout float64, keepScope bool, binary string, extra []string) (string, error) {
+	return rexRunCall(args, timeout, keepScope, binary, extra)
+}
+
+// rexRunCall, rexJSONCall, rexLaneRecords and rexStreamOf are RexRun's and RexJSON's calls, BlockOf's record listing and
+// the lane's event stream (seams: the Python tests patch backend_rex.rex_run, rex_json, lane_records and RexStream).
+var (
+	rexRunCall     = rexRun
+	rexJSONCall    = rexJSON
+	rexLaneRecords = LaneRecords
+	rexStreamOf    = newRexStream
+	rexNow         = time.Now   // WaitState's and awaitSubmitted's clock (the Python tests patch backend_rex.time)
+	rexSleep       = time.Sleep // and their sleep
+)
+
+func rexRun(args []string, timeout float64, keepScope bool, binary string, extra []string) (string, error) {
 	if binary == "" {
 		var err error
 		if binary, err = RexBin(); err != nil {
@@ -98,6 +113,10 @@ func RexRun(args []string, timeout float64, keepScope bool, binary string, extra
 
 // RexJSON is one rex call's JSON object.
 func RexJSON(timeout float64, keepScope bool, args ...string) (*pyjson.Object, error) {
+	return rexJSONCall(timeout, keepScope, args...)
+}
+
+func rexJSON(timeout float64, keepScope bool, args ...string) (*pyjson.Object, error) {
 	text, err := RexRun(args, timeout, keepScope, "", nil)
 	if err != nil {
 		return nil, err
@@ -339,7 +358,7 @@ func (r *RexBackend) BlockOf(target string, record *pyjson.Object) (string, *pyj
 		if record != nil {
 			return target, record
 		}
-		for _, row := range LaneRecords(".lane") {
+		for _, row := range rexLaneRecords(".lane") {
 			if pyjson.Eq(row.Record.Value("pane_id"), target) {
 				return target, row.Record
 			}
@@ -467,8 +486,8 @@ func (r *RexBackend) WaitState(target string, until []string, timeoutMS int) (st
 	if block == "" {
 		return "", "pane_gone"
 	}
-	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
-	stream, err := newRexStream([]string{block}, "")
+	deadline := rexNow().Add(time.Duration(timeoutMS) * time.Millisecond)
+	stream, err := rexStreamOf([]string{block}, "")
 	if err != nil {
 		stream = nil
 	}
@@ -489,7 +508,7 @@ func (r *RexBackend) WaitState(target string, until []string, timeoutMS int) (st
 				return "", seen.Error
 			}
 			state, note = seen.State, seen.Note
-			look, backstop = false, time.Now().Add(seconds(FileBackstopS))
+			look, backstop = false, rexNow().Add(seconds(FileBackstopS))
 		}
 		if contains(until, state) || (state == "blocked" && contains(until, "working")) {
 			if state == "blocked" {
@@ -500,13 +519,13 @@ func (r *RexBackend) WaitState(target string, until []string, timeoutMS int) (st
 			}
 			return state, ""
 		}
-		now := time.Now()
+		now := rexNow()
 		left := deadline.Sub(now).Seconds()
 		if left <= 0 {
 			return "", "timeout"
 		}
 		if stream == nil {
-			time.Sleep(seconds(min(NoEventsPollS, left)))
+			rexSleep(seconds(min(NoEventsPollS, left)))
 			look = true
 			continue
 		}
@@ -518,7 +537,7 @@ func (r *RexBackend) WaitState(target string, until []string, timeoutMS int) (st
 		}
 		switch {
 		case event == nil:
-			look = !time.Now().Before(backstop)
+			look = !rexNow().Before(backstop)
 		case event.Kind == "state" && event.State != "":
 			state, note = event.State, event.Note
 		default:
@@ -597,7 +616,7 @@ func (r *RexBackend) Submit(lane, text string) (*string, string, string) {
 		}
 		session = info.Value("session_id")
 	}
-	stream, err := newRexStream([]string{block}, "")
+	stream, err := rexStreamOf([]string{block}, "")
 	if err != nil {
 		stream = nil
 	}
@@ -631,7 +650,7 @@ func (r *RexBackend) Submit(lane, text string) (*string, string, string) {
 // awaitSubmitted is what the submission showed within SubmitS: working, blocked or exited; "" when nothing showed.
 func (r *RexBackend) awaitSubmitted(block string, before *pyjson.Object, stream *provider.EventStream) (string,
 	error) {
-	deadline := time.Now().Add(seconds(SubmitS))
+	deadline := rexNow().Add(seconds(SubmitS))
 	stamp := before.Value("updated_at")
 	parsed := provider.ParseStamp(stamp)
 	look := *stream == nil
@@ -666,12 +685,12 @@ func (r *RexBackend) awaitSubmitted(block string, before *pyjson.Object, stream 
 				}
 			}
 		}
-		left := time.Until(deadline).Seconds()
+		left := deadline.Sub(rexNow()).Seconds()
 		if left <= 0 {
 			return "", nil
 		}
 		if *stream == nil {
-			time.Sleep(seconds(min(0.5, left)))
+			rexSleep(seconds(min(0.5, left)))
 			look = true
 			continue
 		}

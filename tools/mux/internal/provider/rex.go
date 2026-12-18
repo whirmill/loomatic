@@ -205,6 +205,13 @@ func Looked(block string, record *pyjson.Object) {
 	}
 }
 
+// ForgetLooked drops every block's remembered look (a test's fresh start: backend_rex.LOOKED.clear()).
+func ForgetLooked() {
+	lookedMu.Lock()
+	defer lookedMu.Unlock()
+	looked = map[string]time.Time{}
+}
+
 // LookedAt is the time the last look of block read; false for none.
 func LookedAt(block string) (time.Time, bool) {
 	lookedMu.Lock()
@@ -269,6 +276,23 @@ type RexStream struct {
 	running Running
 	closed  bool
 	pending []string
+}
+
+// ScriptedRexStream is a stream about blocks with lines already queued and no `rex events` process behind it (a
+// test's stand-in, as the Python tests build a RexStream with its queue filled); Push queues another line.
+func ScriptedRexStream(blocks []string, lines ...string) *RexStream {
+	stream := &RexStream{notify: make(chan struct{}, 1)}
+	stream.Follow(blocks)
+	stream.lines = append(stream.lines, lines...)
+	return stream
+}
+
+// Push queues line on the stream, as its reader does.
+func (s *RexStream) Push(line string) {
+	s.mu.Lock()
+	s.lines = append(s.lines, line)
+	s.mu.Unlock()
+	s.signal()
 }
 
 // NewRexStream opens the stream with binary (route before the command); probe is a rex call that shows on the
