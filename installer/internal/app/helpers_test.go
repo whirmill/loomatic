@@ -15,7 +15,12 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv(childVariable) != "" {
+		os.Exit(runChild(os.Getenv(childVariable), os.Args[1:]))
+	}
+	os.Exit(gokit.Main(m))
+}
 
 // fixtureRepo is the shared fixture repository (read-only).
 func fixtureRepo(t testing.TB) string {

@@ -630,7 +630,7 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			return err
 		}
 	}
-	report := a.Doctor(components, false)
+	report := doctorStep(a, components, false)
 	if issues := DoctorIssues(report); len(issues) > 0 {
 		return runner.Errorf("Bootstrap preflight failed: %s", strings.Join(issues, "; "))
 	}
@@ -732,3 +732,6 @@ func valueToBootstrap(err error) error {
 	}
 	return &runner.BootstrapError{Message: err.Error()}
 }
+
+// doctorStep is the install's preflight report (a variable: the suites inject a refusal).
+var doctorStep = (*App).Doctor

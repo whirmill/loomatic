@@ -432,7 +432,20 @@ func (a *App) SyncDirectory(source, target string, deleteStale bool, exclude []s
 		return err
 	}
 	if !a.Runner.DryRun {
-		return bsync.ApplyPlan(plan, nil)
+		// A stop by SIGTERM or SIGHUP ends the sync between two files: ApplyPlan then removes its staging and leaves
+		// the live directory as it was (Python's signal handler raises inside the copy).
+		return bsync.ApplyPlan(plan, func(source, destination string) error {
+			if err := a.checkTerminated(); err != nil {
+				return err
+			}
+			if err := directoryCopy(a, source, destination); err != nil {
+				return err
+			}
+			return a.checkTerminated()
+		})
 	}
 	return nil
 }
+
+// directoryCopy copies one file of a directory sync (a variable: the suites pause a run inside it).
+var directoryCopy = func(_ *App, source, destination string) error { return bsync.Copy2(source, destination) }
