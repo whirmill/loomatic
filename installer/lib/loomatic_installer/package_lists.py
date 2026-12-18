@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from bootstrap_manifest import builds_go
+
 BREWFILES = ("installer/Brewfile", "installer/Brewfile.optional")
 LINUX_PACKAGES = "installer/linux-packages.txt"
 MISE_CONFIG = "installer/mise.toml"
@@ -37,8 +39,13 @@ SOURCE_BACKENDS = ("go:",)
 # mise core tools (core:<name>, written bare): mise implements them itself, so a bare key is no registry short name. Node
 # runs every npm: key: a component naming one names node too, and mise installs node before them (it refuses an npm:
 # tool whose configured node is not installed yet).
-CORE_TOOLS = ("node",)
+CORE_TOOLS = ("node", "go")
 NODE = "node"
+# Go (core:go): the installer's build toolchain for the repository's Go commands (bootstrap_app/gobuild.py). No
+# component's `packages` names it: a selected component with a go sync root implies it (selection), and it is not
+# linked into ~/.local/bin.
+GO = "go"
+IMPLIED_KEYS = (GO,)
 SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
@@ -145,6 +152,9 @@ def selection(lists: PackageLists, manifest: dict[str, Any], components: list[st
                     continue
                 if entry not in selected[source]:
                     selected[source].append(entry)
+        if (builds_go(manifest.get("components", {}).get(name, {}), platform) and GO not in selected["mise"]
+                and platform in mise_platforms(lists.mise.get(GO, {}))):
+            selected["mise"].append(GO)
     return selected
 
 
@@ -152,10 +162,16 @@ def uses_package_lists(manifest: dict[str, Any]) -> bool:
     return any(config.get("packages") for config in manifest.get("components", {}).values())
 
 
+def needs_go(config: dict[str, Any]) -> bool:
+    """Whether a component's config builds a Go command on some platform (it implies the go key there)."""
+    return any(builds_go(config, platform) for platform in MISE_OS)
+
+
 def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
     """What is wrong between the manifest's `packages`, the lists and mise.lock (empty: consistent)."""
     issues = list(lists.problems)
     claimed: dict[str, set[str]] = {source: set() for source in ORDER}
+    claimed["mise"].update(IMPLIED_KEYS)  # the installer's own (a go sync root implies go)
     for name in manifest.get("components", {}):
         for source, entries in component_packages(manifest, name).items():
             for entry in entries:

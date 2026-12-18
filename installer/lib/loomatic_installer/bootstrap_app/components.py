@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from runner import PROBE_TIMED_OUT, BootstrapError
+from bootstrap_manifest import GO_SYNC_ROOT
 from bootstrap_sync import atomic_write_bytes
 from pi_config import (
     ASK_USER_CONFIG, ASK_USER_SOURCE, merge_ask_user_question as merge_pi_ask_user,
@@ -151,6 +152,8 @@ class ComponentsMixin:
     def sync_component(self, name: str) -> None:
         self.sync_component_files(name)
         config = self.components[name]
+        if name in self.stopped_components:  # its Go commands could not be built (go_ready): nothing synced
+            return
         if config["kind"] != "dependencies":  # that kind writes its marker itself, only with its dependencies
             self.write_installed_marker(name, config)
 
@@ -188,11 +191,18 @@ class ComponentsMixin:
             # it aside when this sync changes the list.
             plugins_changed = name == "zsh" and not self.files_match(self.repo_root / "dotfiles/zsh/.zsh_plugins.txt",
                                                                      self.home / ".zsh_plugins.txt")
+            # A component with Go commands syncs nothing of its own without the pinned Go to build them: its files
+            # and commands stay as the last sync left them, consistent with each other.
+            if self.go_sync_roots(config) and not self.go_ready(name):
+                self.stopped_components.add(name)
+                return
             for sync_root in self.sync_roots_for_platform(config):
                 source = self.repo_root / sync_root["source"]
                 target = Path(sync_root["target"].replace("~", str(self.home)))
                 if sync_root["type"] == "file":
                     self.sync_file(source, target, backup=bool(sync_root.get("backup")))
+                elif sync_root["type"] == GO_SYNC_ROOT:
+                    self.sync_go_root(sync_root["source"], target)
                 else:
                     self.sync_directory(
                         source,

@@ -159,6 +159,7 @@ def npm(version: str, cutoff: str) -> dict[str, str]:
 
 MISE = {
     "node": "24.24.0",  # core:node, nodejs.org's archives
+    "go": "1.27.5",  # core:go, go.dev's archives: the installer's build toolchain (go sync roots), no component's packages
     PI_KEY: npm("1.9.1", "2026-12-11T00:00:00Z"),
     PLAYWRIGHT_KEY: npm("0.1.25", "2026-11-19T00:00:00Z"),
     "aqua:gitleaks/gitleaks": "8.30.1",
@@ -267,6 +268,7 @@ EXECUTABLES = {"aqua:jesseduffield/lazydocker": "lazydocker", "aqua:kubernetes/k
 # Each release-backed mise key's locked downloads are its upstream's own release assets: Azure/kubelogin's, never
 # int128's (F11).
 MISE_URLS = {
+    "go": "https://dl.google.com/go/go1.27.5.",
     "aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/",
     "aqua:gitleaks/gitleaks": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/",
     "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/",

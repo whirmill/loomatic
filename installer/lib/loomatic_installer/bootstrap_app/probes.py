@@ -54,7 +54,8 @@ class ProbesMixin:
             if config.get("kind") == "sync":
                 for sync_root in self.sync_roots_for_platform(config):
                     source = self.repo_root / sync_root["source"]
-                    if not source.exists():
+                    # A go sync root's source is a command package: a directory with its Go files.
+                    if not source.exists() or (sync_root.get("type") == "go" and not any(source.glob("*.go"))):
                         component_checks["ok"] = False
                         component_checks["missing"].append(str(source))
             elif config.get("kind") in CUSTOM_KINDS:
