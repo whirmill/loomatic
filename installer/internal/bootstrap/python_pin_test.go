@@ -676,3 +676,133 @@ func TestDryRunChangesNothingInFreshOrSeededHome(t *testing.T) {
 		t.Errorf("the dry run changed the seeded home: %s", tail(seeded.output))
 	}
 }
+
+// fakePython writes the fake CPython wrapper reporting version (the pin when "") at path, with preamble at the top of
+// its main.
+func (m *pinMachine) fakePython(path, version, preamble string) string {
+	m.t.Helper()
+	if version == "" {
+		version = m.pin
+	}
+	major, minor, _ := strings.Cut(version, ".")
+	body := py.Str(m.lit.Value("FAKE_PYTHON_WRAPPER_TEMPLATE"))
+	body = strings.NewReplacer("{real_python}", m.python, "{major}", major, "{minor}", minor, "{{", "{", "}}", "}").Replace(body)
+	if preamble != "" {
+		body = strings.Replace(body, "def main() -> None:\n", "def main() -> None:\n"+preamble, 1)
+	}
+	writeText(m.t, path, body)
+	if err := os.Chmod(path, 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	return path
+}
+
+func (m *pinMachine) executable(path, text string) string {
+	m.t.Helper()
+	writeText(m.t, path, text)
+	if err := os.Chmod(path, 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	return path
+}
+
+func (m *pinMachine) newHome(name string) string {
+	m.t.Helper()
+	home := filepath.Join(m.base, name)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	return home
+}
+
+func linkAt(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUvSubprocessStripsUvEnvAndHonorsDownloadsNever(t *testing.T) {
+	m := newPinMachine(t)
+	poisoned := []string{"UV_CONFIG_FILE=" + filepath.Join(m.base, "poison-uv.toml"), "UV_PYTHON_DOWNLOADS_JSON_URL=file:///nonexistent/downloads.json",
+		"UV_INSECURE_HOST=example.invalid", "UV_PYTHON_INSTALL_MIRROR=https://mirror.invalid/python",
+		"UV_PYTHON_INSTALL_DIR=" + filepath.Join(m.base, "wrong-install-dir"), "UV_OFFLINE=1"}
+	m.ok(m.install(pythonRun{extra: poisoned}))
+	installs := m.pythonInstalls()
+	if len(installs) == 0 {
+		t.Fatalf("no `uv python install`: %v", m.uvCalls())
+	}
+	install := installs[0]
+	hasInstallDir := slices.ContainsFunc(install.Argv, func(arg string) bool { return arg == "--install-dir" || strings.HasPrefix(arg, "--install-dir=") })
+	if len(install.Env) != 0 || !slices.Contains(install.Argv, "--no-config") || !slices.Contains(install.Argv, "--no-bin") || !hasInstallDir ||
+		installDirOf(install) != m.loomaticPython {
+		t.Errorf("uv ran with %v: %v", install.Env, install.Argv)
+	}
+	// UV_PYTHON_DOWNLOADS=never must still skip calling uv altogether.
+	never := m.newHome("home-downloads-never")
+	m.clearUVLog()
+	m.ok(m.install(pythonRun{home: never, extra: append(slices.Clone(poisoned), "UV_PYTHON_DOWNLOADS=never")}))
+	if len(m.uvCalls()) != 0 || !samefile(m.notDangling(never), m.python) {
+		t.Errorf("UV_PYTHON_DOWNLOADS=never ran uv: %v", m.uvCalls())
+	}
+}
+
+func TestFallbackVerifiesExistingHookPythonTarget(t *testing.T) {
+	m := newPinMachine(t)
+	broken := func(home string) string {
+		return m.executable(filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")), "cpython-"+m.pin+"-test/bin/python"+m.pin),
+			"#!/bin/sh\necho 'broken pin' >&2\nexit 1\n")
+	}
+	for _, item := range []struct {
+		name   string
+		target func(home string) string
+	}{
+		// Case A: a /usr/bin/true-like non-Python executable.
+		{"home-fallback-nonpy", func(string) string { return m.executable(filepath.Join(m.base, "fake-true"), "#!/bin/sh\nexit 0\n") }},
+		// Case B: a Python < 3.11 wrapper.
+		{"home-fallback-oldpy", func(string) string { return m.fakePython(filepath.Join(m.base, "python3.9"), "3.9", "") }},
+		// Case C: the just-rejected broken pinned interpreter.
+		{"home-fallback-broken-pin", broken},
+	} {
+		home := m.newHome(item.name)
+		target := item.target(home)
+		linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+		result := m.ok(m.install(pythonRun{home: home, withoutUV: true}))
+		m.warned(result, item.name)
+		fixed := m.notDangling(home)
+		if readlink(t, fixed) == target || !samefile(fixed, m.python) {
+			t.Errorf("%s: the fallback kept or chose %s", item.name, readlink(t, fixed))
+		}
+	}
+}
+
+func TestSymlinkedInstallDirOrAncestorSkipsUvWarnsAndFallsBack(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: a symlinked ~/.local/share/loomatic/python.
+	outside := m.newHome("outside-python")
+	linkAt(t, outside, m.loomaticPython)
+	result := m.ok(m.install(pythonRun{}))
+	if entries, _ := os.ReadDir(outside); len(m.uvCalls()) != 0 || len(entries) != 0 {
+		t.Errorf("uv ran (%v) or wrote through the symlinked install dir", m.uvCalls())
+	}
+	m.warned(result, "symlinked install dir")
+	if !samefile(m.notDangling(""), m.python) {
+		t.Error("no bootstrap Python fallback")
+	}
+	// Case B: a symlinked ancestor ~/.local/share/loomatic.
+	home := m.newHome("home-symlinked-ancestor")
+	outsideAncestor := m.newHome("outside-loomatic")
+	linkAt(t, outsideAncestor, filepath.Join(home, ".local/share/loomatic"))
+	m.clearUVLog()
+	result = m.ok(m.install(pythonRun{home: home}))
+	if entries, _ := os.ReadDir(outsideAncestor); len(m.uvCalls()) != 0 || len(entries) != 0 {
+		t.Errorf("uv ran (%v) or wrote through the symlinked ancestor", m.uvCalls())
+	}
+	m.warned(result, "symlinked ~/.local/share/loomatic ancestor")
+	if !samefile(m.notDangling(home), m.python) {
+		t.Error("no bootstrap Python fallback")
+	}
+}
