@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,7 +95,6 @@ func (f *fixture) changeOnHead(update bool, files ...string) {
 func TestFinishPrintsThePackageCommandForEachSyncedMachineOnly(t *testing.T) {
 	// m2 has no git-ff-default, m-down is unreachable and m-off disabled: the loop skips them, so they get no command,
 	// with the reason.
-	needPython(t)
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}, {"m2", "Sources/o/r", false}, {"m-down", "", true},
 		{"m-off", "Sources/o/r", true}}, nil)
@@ -142,7 +143,6 @@ func (f *fixture) record(base, label, profile string) {
 
 func TestFinishSkipsAMachineWhoseRecordNamesASkippedProfile(t *testing.T) {
 	// m1 is an access-only home, m2 a full one, m3 has no record: only m1 is skipped, before any zsh call reaches it.
-	needPython(t)
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}, {"m2", "Sources/o/r", true}, {"m3", "Sources/o/r", true}}, nil)
 	f.record(base, "m1", "access-only")
@@ -170,7 +170,6 @@ func TestFinishSkipsAMachineWhoseRecordNamesASkippedProfile(t *testing.T) {
 }
 
 func TestASkippedProfileMachineGetsNoPackageCommandWithItsReason(t *testing.T) {
-	needPython(t)
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}, {"m2", "Sources/o/r", true}}, nil)
 	f.record(base, "m2", "access-only")
@@ -187,7 +186,6 @@ func TestASkippedProfileMachineGetsNoPackageCommandWithItsReason(t *testing.T) {
 func TestAHostileMalformedOversizedOrMissingRecordNeverSkipsAndRunsNothing(t *testing.T) {
 	// Each record says access-only only in a form the skip must not trust (or not at all): none is skipped, every one
 	// is fast-forwarded and gets its post-merge, and nothing in a record ever runs. The read is bounded.
-	needPython(t)
 	records := []struct {
 		label string
 		data  []byte // nil: a symlink to /dev/zero; empty: no record
@@ -236,7 +234,6 @@ func TestAHostileMalformedOversizedOrMissingRecordNeverSkipsAndRunsNothing(t *te
 func TestTheRecordPathIsReadLiterallyNeverExpandedByTheShell(t *testing.T) {
 	// A configured path with shell syntax names that literal file under the home: the skip still reads it, and the
 	// syntax never runs.
-	needPython(t)
 	name := `$(touch "$HOME/pwned")` + "`touch \"$HOME/pwned\"`" + `;touch "$HOME/pwned" *`
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
@@ -290,7 +287,6 @@ func TestAnUnreadableMergedDiffWarnsInsteadOfFailingTheFinish(t *testing.T) {
 func TestFinishPrintsNoPackageNoticeWhenNoListedPathChanged(t *testing.T) {
 	// The policy commit on main changed .agents/forge.toml after the branch point, and the up-to-date head contains
 	// it: the diff runs from the default tip before the merge, so only the PR's own change.txt counts.
-	needPython(t)
 	f := newFixture(t)
 	f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
 	f.packagePolicy([]string{".agents/forge.toml", "deps/**"})
@@ -303,7 +299,6 @@ func TestFinishPrintsNoPackageNoticeWhenNoListedPathChanged(t *testing.T) {
 }
 
 func TestFinishWithoutAPackagesTablePrintsNoPackageNotice(t *testing.T) {
-	needPython(t)
 	f := newFixture(t)
 	f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
 	f.packagePolicy(nil)
@@ -323,7 +318,6 @@ func repoRoot(t *testing.T) string {
 }
 
 func TestLoomaticsPackagesTableAndTheManifestsCoarseTrigger(t *testing.T) {
-	needPython(t)
 	text, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents/forge.toml"))
 	must(t, err)
 	data := parsePolicy(t, string(text))
@@ -687,5 +681,56 @@ func TestExpectedJobsGlobMatcherFollowsGitHubPathsSyntax(t *testing.T) {
 	for _, pattern := range []string{"?a", "*?", "**+", "***", "[a", "[]", "[a.b]", "{a,b}", "a\\"} {
 		_, err := compilePattern(pattern)
 		truth(t, err != nil, pattern)
+	}
+}
+
+// The repository's own [[expected_jobs]] table (tests/repo/test_ci_paths.py's forge check, ported with the Python
+// forge-task's removal, #307): finish's parser accepts it, one entry per unit workflow, and its GitHub `paths` matcher
+// selects, for every tracked file, exactly what the closure semantics select (tests/repo/test_ci_paths.py's `matches`:
+// a "dir/**" pattern is the prefix "dir/", any other the path itself); test_ci_paths.py keeps each entry's paths equal to its
+// unit's closure, so finish requires a unit workflow exactly when a change reaches that unit.
+func TestTheRepositorysExpectedJobsMatchEachTrackedFileAsTheClosuresDo(t *testing.T) {
+	root := repoRoot(t)
+	text, err := os.ReadFile(filepath.Join(root, ".agents/forge.toml"))
+	must(t, err)
+	entries, err := parseExpectedJobs(parsePolicy(t, string(text)))
+	must(t, err)
+	listed, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
+	if err != nil || len(listed) == 0 {
+		t.Skip("not a Git checkout")
+	}
+	files := strings.Split(strings.TrimRight(string(listed), "\x00"), "\x00")
+	workflows, err := filepath.Glob(filepath.Join(root, ".github/workflows/unit-*.yml"))
+	must(t, err)
+	var want []string
+	for _, workflow := range workflows {
+		want = append(want, ".github/workflows/"+filepath.Base(workflow))
+	}
+	var got []string
+	closure := func(path string, patterns []string) bool {
+		for _, pattern := range patterns {
+			if strings.HasSuffix(pattern, "/**") && strings.HasPrefix(path, strings.TrimSuffix(pattern, "**")) ||
+				path == pattern {
+				return true
+			}
+		}
+		return false
+	}
+	for _, entry := range entries {
+		got = append(got, entry.Workflow)
+		rules := matcher(entry.Paths)
+		for _, file := range files {
+			equal(t, matches(rules, file), closure(file, entry.Paths), entry.Workflow, file)
+		}
+	}
+	slices.Sort(got)
+	equal(t, got, want)
+	// The closures reach real files: forge's own entry selects its sources, not a docs-only change.
+	for _, entry := range entries {
+		if entry.Workflow == ".github/workflows/unit-forge.yml" {
+			rules := matcher(entry.Paths)
+			truth(t, matches(rules, "tools/forge/internal/forgetask/watchdog.go") && matches(rules, ".agents/forge.toml"))
+			truth(t, !matches(rules, "docs/bootstrap.md") && !matches(rules, "tools/forgery/x"))
+		}
 	}
 }

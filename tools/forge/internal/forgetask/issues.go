@@ -1,6 +1,6 @@
 package forgetask
 
-// Issues and the draft PR that links them (the Python's forge/issues.py).
+// Issues and the draft PR that links them (the former Python's forge/issues.py, removed by #307).
 
 import (
 	"fmt"

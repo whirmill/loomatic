@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ubuntu-latest
+      zsh:
+        description: "Install zsh (Linux): a unit whose tests run zsh (forge's remote-command fakes)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,10 +58,18 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # zsh (Linux; the macOS image has it), for a unit whose tests run it.
+      - name: Install zsh (Linux)
+        if: ${{ inputs.zsh && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zsh
+
       - name: Tool versions
         run: |
           go version
           go env GOTOOLCHAIN GOFLAGS GOWORK CGO_ENABLED
+          if command -v zsh >/dev/null; then zsh --version; fi
 
       - name: go mod download
         run: go mod download
