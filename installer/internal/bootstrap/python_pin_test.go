@@ -911,3 +911,101 @@ func TestRelativeHomeAndControlWhitespaceInHomeShebangs(t *testing.T) {
 		}
 	}
 }
+
+// The agent-shell component installs uv with mise on Linux and links it from ~/.local/bin, often before ~/.local/bin
+// is on PATH: that uv installs the pinned CPython, not the PATH one.
+func TestThePackageListsUvIsPreferredOverPathUv(t *testing.T) {
+	m := newPinMachine(t)
+	marker := filepath.Join(m.base, "mise-uv.marker")
+	data := filepath.Join(m.home, ".local/share/mise")
+	miseUV := m.executable(filepath.Join(data, "installs/uv/0.13.9/uv"), "#!/bin/sh\nprintf called > '"+marker+"'\nexec '"+
+		filepath.Join(m.fakeBin, "uv")+"' \"$@\"\n")
+	linkAt(t, miseUV, filepath.Join(m.home, ".local/bin/uv"))
+	m.ok(m.install(pythonRun{extra: []string{"MISE_DATA_DIR=" + data}}))
+	if !lexists(marker) || len(m.pythonInstalls()) == 0 || !inside(readlink(t, m.notDangling("")), m.loomaticPython) {
+		t.Errorf("the uv mise linked into ~/.local/bin was not used: %v", m.uvCalls())
+	}
+}
+
+func TestUnmanagedLocalBinUvIsNotPreferredOverPathUv(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: an unmanaged regular executable at ~/.local/bin/uv.
+	markerFile := filepath.Join(m.base, "unmanaged-uv-file.marker")
+	m.executable(filepath.Join(m.home, ".local/bin/uv"), "#!/bin/sh\nprintf called > '"+markerFile+"'\nexit 1\n")
+	m.ok(m.install(pythonRun{}))
+	if lexists(markerFile) || len(m.pythonInstalls()) == 0 || !inside(readlink(t, m.notDangling("")), m.loomaticPython) {
+		t.Error("an unmanaged ~/.local/bin/uv file was preferred over PATH's uv")
+	}
+	// Case B: an unmanaged link at ~/.local/bin/uv pointing outside mise's installs.
+	home := m.newHome("home-unmanaged-uv-link")
+	markerLink := filepath.Join(m.base, "unmanaged-uv-link.marker")
+	outside := m.executable(filepath.Join(m.base, "outside-uv"), "#!/bin/sh\nprintf called > '"+markerLink+"'\nexit 1\n")
+	linkAt(t, outside, filepath.Join(home, ".local/bin/uv"))
+	m.clearUVLog()
+	m.ok(m.install(pythonRun{home: home}))
+	if lexists(markerLink) || len(m.pythonInstalls()) == 0 ||
+		!inside(readlink(t, m.notDangling(home)), filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")))) {
+		t.Error("an unmanaged ~/.local/bin/uv link was preferred over PATH's uv")
+	}
+}
+
+// pythonFlagsBeforeC is whether argv runs -c, and the single-letter flags before it.
+func pythonFlagsBeforeC(argv []string) (bool, map[rune]bool) {
+	flags := map[rune]bool{}
+	for index := 0; index < len(argv); index++ {
+		arg := argv[index]
+		if arg == "-c" || (strings.HasPrefix(arg, "-c") && len(arg) > 2) {
+			return true, flags
+		}
+		if (arg == "-X" || arg == "-W") && index+1 < len(argv) {
+			index++
+			continue
+		}
+		if arg == "--" || !strings.HasPrefix(arg, "-") {
+			break
+		}
+		if !strings.HasPrefix(arg, "--") {
+			for _, char := range arg[1:] {
+				if char == 'c' {
+					return true, flags
+				}
+				flags[char] = true
+			}
+		}
+	}
+	return false, flags
+}
+
+func TestVerificationRejectsSpoofedOrNoisyOutputAndPassesIsolatedNoBytecode(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: a shell script merely echoing `<pin>` is rejected; Case B: an interpreter printing extra stdout lines.
+	for _, item := range []struct{ home, mode string }{{"", "echo-only"}, {"home-noisy-python", "noisy"}} {
+		home := m.home
+		if item.home != "" {
+			home = m.newHome(item.home)
+		}
+		result := m.ok(m.install(pythonRun{home: home, uvMode: item.mode}))
+		m.warned(result, item.mode)
+		fallback := m.notDangling(home)
+		if inside(readlink(t, fallback), filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")))) || !samefile(fallback, m.python) {
+			t.Errorf("%s: verification accepted %s", item.mode, readlink(t, fallback))
+		}
+	}
+	// Case C: verification invokes the candidate with `-I` and `-B`.
+	home := m.newHome("home-verify-flags")
+	argvLog := filepath.Join(m.base, "verify-argv.jsonl")
+	m.fakePython(filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")), "cpython-"+m.pin+"-test/bin/python"+m.pin), "",
+		"    import json\n    with open("+py.ReprString(argvLog)+", 'a', encoding='utf-8') as _h:\n        _h.write(json.dumps(sys.argv[1:]) + '\\n')\n")
+	m.ok(m.install(pythonRun{home: home, uvInstallFail: true}))
+	text, err := os.ReadFile(argvLog)
+	if err != nil {
+		t.Fatal("verification did not run the candidate")
+	}
+	var first []string
+	if err := json.Unmarshal([]byte(strings.SplitN(string(text), "\n", 2)[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if sawC, flags := pythonFlagsBeforeC(first); !sawC || !flags['I'] || !flags['B'] {
+		t.Errorf("verification ran %q, want -I and -B before -c", first)
+	}
+}
