@@ -1,0 +1,244 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"golang.org/x/term"
+)
+
+// maxHelpPosition is argparse's HelpFormatter max_help_position.
+const maxHelpPosition = 24
+
+// Columns is the terminal width argparse lays the help out for: COLUMNS when it is a positive number, else the width
+// of the terminal on stdout, else 80 (shutil.get_terminal_size).
+func Columns() int {
+	if columns, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && columns > 0 {
+		return columns
+	}
+	if fd := int(os.Stdout.Fd()); term.IsTerminal(fd) {
+		if columns, _, err := term.GetSize(fd); err == nil && columns > 0 {
+			return columns
+		}
+	}
+	return 80
+}
+
+func (o *Option) takesValue() bool { return o.kind != flagKind }
+
+func (o *Option) valueName() string {
+	if o.metavar != "" {
+		return o.metavar
+	}
+	if len(o.choices) > 0 {
+		return "{" + strings.Join(o.choices, ",") + "}"
+	}
+	dest := o.names[0]
+	for _, name := range o.names {
+		if strings.HasPrefix(name, "--") {
+			dest = name
+			break
+		}
+	}
+	return strings.ToUpper(strings.ReplaceAll(strings.TrimLeft(dest, "-"), "-", "_"))
+}
+
+func (a *Positional) valueName() string {
+	if len(a.choices) > 0 {
+		return "{" + strings.Join(a.choices, ",") + "}"
+	}
+	return a.name
+}
+
+func (p *Parser) commandsName() string {
+	names := make([]string, len(p.commands))
+	for index, sub := range p.commands {
+		names[index] = sub.name
+	}
+	return "{" + strings.Join(names, ",") + "}"
+}
+
+// usageParts are argparse's: the optionals ([-h] first), then the positionals and the subcommands.
+func (p *Parser) usageParts() (optionals, positionals []string) {
+	optionals = append(optionals, "[-h]")
+	for _, action := range p.actions {
+		switch a := action.(type) {
+		case *Option:
+			part := a.names[0]
+			if a.takesValue() {
+				part += " " + a.valueName()
+			}
+			if !a.required {
+				part = "[" + part + "]"
+			}
+			optionals = append(optionals, part)
+		case *Positional:
+			name := a.valueName()
+			switch a.nargs {
+			case One:
+				positionals = append(positionals, name)
+			case Optional:
+				positionals = append(positionals, "["+name+"]")
+			case Any:
+				positionals = append(positionals, "["+name+" ...]")
+			case Some:
+				positionals = append(positionals, name+" ["+name+" ...]")
+			}
+		}
+	}
+	if len(p.commands) > 0 {
+		positionals = append(positionals, p.commandsName()+" ...")
+	}
+	return optionals, positionals
+}
+
+// FormatUsage is argparse's format_usage: "usage: ...\n", wrapped as argparse wraps it.
+func (p *Parser) FormatUsage() string {
+	const prefix = "usage: "
+	if p.Usage != "" {
+		return prefix + p.Usage + "\n"
+	}
+	textWidth := Columns() - 2
+	optionals, positionals := p.usageParts()
+	usage := strings.Join(append(append([]string{p.Prog}, optionals...), positionals...), " ")
+	if len(prefix)+len(usage) <= textWidth {
+		return prefix + usage + "\n"
+	}
+	lines := func(parts []string, indent string, first bool) []string {
+		var out, line []string
+		length := len(indent) - 1
+		if first {
+			length = len(prefix) - 1
+		}
+		for _, part := range parts {
+			if length+1+len(part) > textWidth && len(line) > 0 {
+				out = append(out, indent+strings.Join(line, " "))
+				line, length = nil, len(indent)-1
+			}
+			line = append(line, part)
+			length += len(part) + 1
+		}
+		if len(line) > 0 {
+			out = append(out, indent+strings.Join(line, " "))
+		}
+		if first && len(out) > 0 {
+			out[0] = out[0][len(indent):]
+		}
+		return out
+	}
+	var wrapped []string
+	if float64(len(prefix)+len(p.Prog)) <= 0.75*float64(textWidth) {
+		indent := strings.Repeat(" ", len(prefix)+len(p.Prog)+1)
+		if len(optionals) > 0 {
+			wrapped = lines(append([]string{p.Prog}, optionals...), indent, true)
+			wrapped = append(wrapped, lines(positionals, indent, false)...)
+		} else {
+			wrapped = lines(append([]string{p.Prog}, positionals...), indent, true)
+		}
+	} else {
+		indent := strings.Repeat(" ", len(prefix))
+		parts := lines(append(append([]string{}, optionals...), positionals...), indent, false)
+		if len(parts) > 1 {
+			parts = append(lines(optionals, indent, false), lines(positionals, indent, false)...)
+		}
+		wrapped = append([]string{p.Prog}, parts...)
+	}
+	return prefix + strings.Join(wrapped, "\n") + "\n"
+}
+
+type helpItem struct {
+	header string
+	help   string
+	indent int
+}
+
+// FormatHelp is argparse's format_help.
+func (p *Parser) FormatHelp() string {
+	width := Columns() - 2
+	var positionals, optionals []helpItem
+	optionals = append(optionals, helpItem{"-h, --help", "show this help message and exit", 2})
+	for _, action := range p.actions {
+		switch a := action.(type) {
+		case *Option:
+			header := strings.Join(a.names, ", ")
+			if a.takesValue() {
+				header += " " + a.valueName()
+			}
+			optionals = append(optionals, helpItem{header, a.help, 2})
+		case *Positional:
+			positionals = append(positionals, helpItem{a.valueName(), a.help, 2})
+		}
+	}
+	if len(p.commands) > 0 {
+		positionals = append(positionals, helpItem{p.commandsName(), "", 2})
+		for _, sub := range p.commands {
+			positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+		}
+	}
+	longest := 0
+	for _, item := range append(append([]helpItem{}, positionals...), optionals...) {
+		longest = max(longest, len(item.header)+item.indent)
+	}
+	helpPosition := min(longest+2, min(maxHelpPosition, max(width-20, 4)))
+	helpWidth := max(width-helpPosition, 11)
+
+	var out strings.Builder
+	out.WriteString(p.FormatUsage())
+	if p.Description != "" {
+		out.WriteString("\n" + strings.Join(wrap(p.Description, width), "\n") + "\n")
+	}
+	section := func(title string, items []helpItem) {
+		if len(items) == 0 {
+			return
+		}
+		out.WriteString("\n" + title + ":\n")
+		for _, item := range items {
+			pad := strings.Repeat(" ", item.indent)
+			lines := wrap(item.help, helpWidth)
+			actionWidth := helpPosition - item.indent - 2
+			switch {
+			case len(lines) == 0:
+				out.WriteString(pad + item.header + "\n")
+				continue
+			case len(item.header) <= actionWidth:
+				fmt.Fprintf(&out, "%s%-*s  %s\n", pad, actionWidth, item.header, lines[0])
+			default:
+				out.WriteString(pad + item.header + "\n")
+				out.WriteString(strings.Repeat(" ", helpPosition) + lines[0] + "\n")
+			}
+			for _, line := range lines[1:] {
+				out.WriteString(strings.Repeat(" ", helpPosition) + line + "\n")
+			}
+		}
+	}
+	section("positional arguments", positionals)
+	section("options", optionals)
+	return out.String()
+}
+
+// PrintHelp writes FormatHelp to stdout.
+func (p *Parser) PrintHelp() { fmt.Fprint(p.stdout(), p.FormatHelp()) }
+
+// wrap is textwrap.wrap of the text with its whitespace collapsed: greedy lines of at most width (a longer word on a
+// line of its own).
+func wrap(text string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case len(line)+1+len(word) <= width:
+			line += " " + word
+		default:
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return lines
+}

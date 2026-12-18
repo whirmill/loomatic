@@ -110,3 +110,6 @@ dotfiles/antigravity/.gemini/history/
 dotfiles/antigravity/.gemini/tmp/
 dotfiles/antigravity/.gemini/antigravity-cli/*
 !dotfiles/antigravity/.gemini/antigravity-cli/settings.json
+# Go modules are pinned in go.sum and downloaded into the module cache, never vendored (#304: modernc.org/sqlite and its
+# libc alone would add ~141 MB to the repository).
+/vendor/

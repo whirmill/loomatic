@@ -2,18 +2,22 @@
 // suites' kit) while both exist: a hermetic environment, a temporary home and a PATH with only the system
 // directories.
 //
-// A package's tests opt in with a TestMain:
+// Every Go test package opts in (tests/repo/test_go_module.py checks it) with a TestMain:
 //
 //	func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
 //
 // Main scrubs the process environment (Scrub: no lane markers, no XDG base directories, no lane-heavy variable, no
 // multiplexer session or harness home of the caller, no test constants; the source settings set) and points HOME at
-// a temporary directory for the package's run, removed at its end. A test that needs a home of its own takes Home(t);
-// a process it starts gets Env(t), its PATH built with SystemPath. ReadTOML reads a TOML file with the one
-// third-party dependency the repository allows (github.com/BurntSushi/toml).
+// a temporary directory for the package's run, removed at its end (LOOMATIC_TEST_HOME names it, LANE_HEAVY_DIR is
+// inside it). A test that needs a home of its own takes Home(t); a process it starts gets Env(t) (immutable, safe
+// with t.Parallel()), its PATH built with SystemPath, and Constants for the test constants seam. ReadTOML reads a
+// TOML file with github.com/BurntSushi/toml.
 package gokit
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,8 +29,13 @@ import (
 )
 
 // TestHome names the run's temporary HOME, as tests/testkit's plugin does (LOOMATIC_TEST_HOME): the test constants
-// seam reads it.
+// seam reads TestConstants only while it is set.
 const TestHome = "LOOMATIC_TEST_HOME"
+
+// TestConstants is the test constants seam (tests/testkit's constants.TEST_CONSTANTS): a JSON object of
+// "<module>.<CONSTANT>" overrides, never a setting. A caller's never reaches a test (Scrub drops it); Constants sets
+// a test's own.
+const TestConstants = "LOOMATIC_TEST_CONSTANTS"
 
 // HeavyPrefix starts every lane-heavy variable (mux_heavy.ENV_PREFIX): a caller's never reaches a test.
 const HeavyPrefix = "LANE_HEAVY_"
@@ -252,11 +261,39 @@ func Home(t testing.TB) string {
 }
 
 // Env returns the hermetic environment (Scrub of this process's) for a process a test starts, with HOME and its
-// LANE_HEAVY_DIR in a new temporary home (Home) and the extra KEY=VALUE entries last (they win).
+// LANE_HEAVY_DIR in a new temporary home (Home), LOOMATIC_TEST_HOME the run's (Main's, else that home), and the extra
+// KEY=VALUE entries last (they win). It returns a new slice and changes no process state: safe with t.Parallel().
 func Env(t testing.TB, extra ...string) []string {
 	t.Helper()
 	home := Home(t)
-	return With(Scrub(os.Environ()), append([]string{"HOME=" + home, "LANE_HEAVY_DIR=" + filepath.Join(home, "lane-heavy")}, extra...)...)
+	marker := os.Getenv(TestHome)
+	if marker == "" {
+		marker = home
+	}
+	base := []string{"HOME=" + home, "LANE_HEAVY_DIR=" + filepath.Join(home, "lane-heavy"), TestHome + "=" + marker}
+	return With(Scrub(os.Environ()), append(base, extra...)...)
+}
+
+// Constants returns environ with overrides ("<module>.<CONSTANT>": value) set through the test constants seam: on
+// top of those environ's TestConstants already sets, and with the test marker (environ's, else this process's), as
+// tests/testkit's constants.constants does. Its JSON has sorted keys.
+func Constants(environ []string, overrides map[string]any) ([]string, error) {
+	merged := map[string]any{}
+	if current, ok := Lookup(environ, TestConstants); ok && current != "" {
+		if err := json.Unmarshal([]byte(current), &merged); err != nil {
+			return nil, fmt.Errorf("gokit: %s is no JSON object: %w", TestConstants, err)
+		}
+	}
+	maps.Copy(merged, overrides)
+	data, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	marker, ok := Lookup(environ, TestHome)
+	if !ok || marker == "" {
+		marker = os.Getenv(TestHome)
+	}
+	return With(environ, TestConstants+"="+string(data), TestHome+"="+marker), nil
 }
 
 // With returns environ with each KEY=VALUE entry of extra set (replacing that key's earlier entries).

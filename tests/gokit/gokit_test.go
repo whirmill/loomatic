@@ -153,6 +153,47 @@ func TestEnvGivesAStartedProcessItsOwnHome(t *testing.T) {
 	}
 }
 
+func TestEnvIsParallelSafeAndCarriesTheRunsMarker(t *testing.T) {
+	t.Parallel()
+	first, second := Env(t), Env(t)
+	firstHome, _ := Lookup(first, "HOME")
+	secondHome, _ := Lookup(second, "HOME")
+	if firstHome == secondHome {
+		t.Fatal("two calls share a home")
+	}
+	if marker, _ := Lookup(first, TestHome); marker != os.Getenv(TestHome) || marker == "" {
+		t.Fatalf("%s = %q, want the run's %q", TestHome, marker, os.Getenv(TestHome))
+	}
+	if heavy, _ := Lookup(first, "LANE_HEAVY_DIR"); heavy != filepath.Join(firstHome, "lane-heavy") {
+		t.Fatalf("LANE_HEAVY_DIR = %q", heavy)
+	}
+}
+
+func TestConstantsMergeOverTheEnvironmentsOwn(t *testing.T) {
+	env, err := Constants([]string{TestConstants + `={"mux.A": 1, "mux.B": 2}`, TestHome + "=/run"},
+		map[string]any{"mux.B": 3, "lane.C": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Lookup(env, TestConstants); got != `{"lane.C":"x","mux.A":1,"mux.B":3}` {
+		t.Fatalf("%s = %s", TestConstants, got)
+	}
+	if got, _ := Lookup(env, TestHome); got != "/run" {
+		t.Fatalf("%s = %s", TestHome, got)
+	}
+	// Without a marker of its own the environment gets the run's (Main's).
+	env, err = Constants(nil, map[string]any{"a.B": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Lookup(env, TestHome); got != os.Getenv(TestHome) {
+		t.Fatalf("%s = %s", TestHome, got)
+	}
+	if _, err := Constants([]string{TestConstants + "=[1]"}, nil); err == nil {
+		t.Fatal("a constants value that is no object was accepted")
+	}
+}
+
 func TestWithReplacesEarlierEntries(t *testing.T) {
 	got := With([]string{"A=1", "B=2", "A=3"}, "A=4", "C=5")
 	if want := []string{"B=2", "A=4", "C=5"}; !slices.Equal(got, want) {
