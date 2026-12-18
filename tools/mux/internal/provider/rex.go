@@ -276,6 +276,8 @@ type RexStream struct {
 	running Running
 	closed  bool
 	pending []string
+	pipe    *os.File      // the read end of its stdout
+	reading chan struct{} // closed when its reader ends
 }
 
 // ScriptedRexStream is a stream about blocks with lines already queued and no `rex events` process behind it (a
@@ -304,18 +306,24 @@ func NewRexStream(blocks []string, binary string, route []string, running Runnin
 	command := exec.Command(binary, RexCommand(binary, []string{"events", "--all", "--json"}, route)[1:]...)
 	command.Env = ScopeEnv([]string{"events", "--all", "--json"}, false)
 	command.Stdin = nil
-	pipe, err := command.StdoutPipe()
+	// Its own pipe, not StdoutPipe: Close reaps the process alone, then closes the pipe and waits for the reader
+	// (Wait closing a StdoutPipe under a reader is os/exec's documented misuse).
+	pipe, write, err := os.Pipe()
 	if err != nil {
 		return nil, Coded("rex events: "+shared.OSErrorText(err), EventsUnavailable)
 	}
-	if err := command.Start(); err != nil {
+	command.Stdout = write
+	err = command.Start()
+	write.Close()
+	if err != nil {
+		pipe.Close()
 		return nil, Coded("rex events: "+shared.OSErrorText(err), EventsUnavailable)
 	}
-	stream.command = command
+	stream.command, stream.pipe, stream.reading = command, pipe, make(chan struct{})
 	if running != nil {
 		running.Add(command)
 	}
-	go stream.read(bufio.NewReader(pipe))
+	go func() { defer close(stream.reading); stream.read(bufio.NewReader(pipe)) }()
 	ready := StreamReadyS()
 	deadline := time.Now().Add(seconds(ready))
 	for _, wait := range []float64{StreamReprobeS, ready} {
@@ -418,13 +426,20 @@ func (s *RexStream) Follow(blocks []string) bool {
 // WakeOn lets waker end a Next at once (with no event).
 func (s *RexStream) WakeOn(waker *Waker) { s.waker = waker }
 
-// Close ends the stream: SIGTERM, then SIGKILL after 5 s.
+// Close ends the stream: SIGTERM, then SIGKILL after 5 s; once reaped, its pipe closed and its reader ended. Only
+// the first of concurrent Closes stops it; the others return at once.
 func (s *RexStream) Close() {
-	if s.closed || s.command == nil {
-		s.closed = true
+	s.mu.Lock()
+	closed := s.closed
+	s.closed = true
+	s.mu.Unlock()
+	if closed || s.command == nil {
 		return
 	}
-	s.closed = true
+	defer func() {
+		s.pipe.Close() // ends the read a child of it would keep open
+		<-s.reading
+	}()
 	process := s.command.Process
 	process.Signal(unix.SIGTERM)
 	done := make(chan struct{})
