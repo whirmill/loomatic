@@ -176,6 +176,16 @@ func (a *App) PathHome() string {
 func (a *App) SkillDependents(components []string, skipDependencyInstall bool) ([]string, error) {
 	selected := a.ImpliedComponents(components)
 	run := a.EffectiveComponents(selected, skipDependencyInstall)
+	if skipDependencyInstall {
+		// Configuration only, Go readiness is known before the run (no package step installs Go): a component it
+		// stops brings no skill that would pull harnesses in (GoUnready; ApplyInstall sets the mode again).
+		a.SkipDependencyInstall = true
+		unready, err := a.GoUnready(run)
+		if err != nil {
+			return nil, err
+		}
+		run = withoutUnready(run, unready)
+	}
 	withRun, err := skills.EnabledOptional(a.RepoRoot, a.Home, run)
 	if err != nil {
 		return nil, err

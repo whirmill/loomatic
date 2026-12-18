@@ -67,6 +67,39 @@ func (a *App) PrefetchGoModules() error {
 	return nil
 }
 
+// GoUnready is those of components with a go sync root that the home does not have and whose Go commands this run
+// cannot build (GoReady, decided now): they bring the home nothing, not even their optional skills (OptionalSkills,
+// SkillDependents). One the home has keeps its skill, as it keeps its former command. Ask once readiness is known: at
+// any point of a configuration-only run, after the package step of an explicit one.
+func (a *App) GoUnready(components []string) (map[string]bool, error) {
+	unready := map[string]bool{}
+	for _, name := range components {
+		config, ok := a.Components().Value(name).(*py.Object)
+		if !ok || len(a.GoSyncRoots(config)) == 0 || a.HasComponent(name) {
+			continue
+		}
+		ready, err := a.GoReady(name)
+		if err != nil {
+			return nil, err
+		}
+		if !ready {
+			unready[name] = true
+		}
+	}
+	return unready, nil
+}
+
+// withoutUnready is components without those GoUnready names.
+func withoutUnready(components []string, unready map[string]bool) []string {
+	var kept []string
+	for _, name := range components {
+		if !unready[name] {
+			kept = append(kept, name)
+		}
+	}
+	return kept
+}
+
 // GoReady reports component name's Go commands can be built now, decided once per run per component.
 func (a *App) GoReady(name string) (bool, error) {
 	if ready, ok := a.GoReadyDecided[name]; ok {

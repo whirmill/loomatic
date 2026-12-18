@@ -667,6 +667,13 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			ExplicitInstall)
 		a.ReportSkippedPackageLists(components)
 	}
+	// Known now (after the package step), before the harnesses compute their skills: a component whose Go commands
+	// cannot be built and that the home did not have brings none of its optional skills either (GoUnready).
+	unready, err := a.GoUnready(a.runComponents)
+	if err != nil {
+		return err
+	}
+	a.runComponents = withoutUnready(a.runComponents, unready)
 	if err := a.checkTerminated(); err != nil {
 		return err
 	}

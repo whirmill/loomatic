@@ -11,10 +11,13 @@ package gobuild
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -87,13 +90,93 @@ func DownloadModules(goPath, repoRoot string, environ []string, run Run) error {
 }
 
 // ModulesCached reports whether every module go.mod requires is in the module cache, matching go.sum: `go mod
-// download` with GOPROXY=off, which fetches nothing (bounded by 300 s).
+// download` with GOPROXY=off, which fetches nothing (bounded by 300 s). A module cache that was not there before it
+// (go creates it before finding a module missing) is removed again while it holds nothing, with the parents it
+// created: the check leaves no empty ~/go/pkg/mod behind.
 func ModulesCached(goPath, repoRoot string, environ []string) bool {
+	cache, existing := ModuleCache(environ), ""
+	if cache != "" && !lexists(cache) {
+		for parent := filepath.Dir(cache); ; parent = filepath.Dir(parent) {
+			if lexists(parent) {
+				existing = parent
+				break
+			}
+			if parent == filepath.Dir(parent) {
+				break
+			}
+		}
+	}
+	if existing != "" {
+		defer RemoveCreatedDirectories(cache, existing)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, goPath, "mod", "download")
 	cmd.Dir, cmd.Env = repoRoot, Env(environ, true)
 	return cmd.Run() == nil
+}
+
+// ModuleCache is the module cache Go uses in environ (GOENV=off: no go env file): GOMODCACHE, else pkg/mod under
+// GOPATH's first entry, else under ~/go (HOME); "" when the first of them set is not an absolute path.
+func ModuleCache(environ []string) string {
+	values := map[string]string{}
+	for _, entry := range environ {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			values[name] = value
+		}
+	}
+	gopath := strings.Split(values["GOPATH"], string(os.PathListSeparator))[0]
+	for _, candidate := range []string{values["GOMODCACHE"], joinIf(gopath, "pkg/mod"), joinIf(values["HOME"], "go/pkg/mod")} {
+		if candidate != "" {
+			if filepath.IsAbs(candidate) {
+				return candidate
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func joinIf(base, rest string) string {
+	if base == "" {
+		return ""
+	}
+	return base + "/" + rest
+}
+
+func lexists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// RemoveCreatedDirectories removes path and its parents up to existing (excluded), each only while it is an empty
+// directory: what a run created that held nothing (an empty tree under it goes first, bottom up). Never a file or a
+// non-empty directory.
+func RemoveCreatedDirectories(path, existing string) {
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return
+	}
+	var directories []string
+	_ = filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			directories = append(directories, current)
+		}
+		return nil
+	})
+	sort.SliceStable(directories, func(i, j int) bool {
+		return strings.Count(directories[i], string(os.PathSeparator)) > strings.Count(directories[j], string(os.PathSeparator))
+	})
+	for _, directory := range directories {
+		_ = os.Remove(directory) // only an empty one goes
+	}
+	for path != existing && strings.HasPrefix(path, existing+string(os.PathSeparator)) {
+		if lexists(path) {
+			if info, err := os.Lstat(path); err != nil || !info.IsDir() || os.Remove(path) != nil {
+				return
+			}
+		}
+		path = filepath.Dir(path)
+	}
 }
 
 // BuildCommand is the build command of package (repository-relative, tools/<unit>/cmd/<binary>) into output.
