@@ -160,6 +160,41 @@ func TestMuxJobHelpOnRex(t *testing.T) {
 	}
 }
 
+// A launcher run by a bare name (argv[0] "mux-job", as execvp and exec.Command pass it) finds its Herdr tools
+// beside the file PATH ran, never in the working directory: a decoy herdr-job there must not run, and a sibling
+// herdr-job beside the launcher wins over one earlier on PATH (review A1 of PR #323).
+func TestBareLauncherNameNeverRunsTheWorkingDirectorysTool(t *testing.T) {
+	l := newLaunchers(t)
+	decoy := filepath.Join(l.tmp, "checkout")
+	os.MkdirAll(decoy, 0o755)
+	os.WriteFile(filepath.Join(decoy, "herdr-job"), []byte("#!/bin/sh\necho decoy\n"), 0o755)
+	bare := func(path string) (int, string) {
+		command := exec.Command(filepath.Join(l.bin, "mux-job"), "status", "--json")
+		command.Args[0] = "mux-job"
+		command.Dir = decoy
+		command.Env = gokit.Env(t, "PATH="+path, "HOME="+l.home, childMarker+"=1", "MUX_BACKEND=herdr")
+		var stdout, stderr strings.Builder
+		command.Stdout, command.Stderr = &stdout, &stderr
+		err := command.Run()
+		code := 0
+		if exit, ok := err.(*exec.ExitError); ok {
+			code = exit.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return code, stdout.String() + stderr.String()
+	}
+	code, output := bare(gokit.SystemPath(l.bin, l.herdr))
+	if code != 0 || !strings.HasPrefix(output, "tool=herdr-job\narg=status\n") || strings.Contains(output, "decoy") {
+		t.Fatalf("decoy in the working directory: %d %q", code, output)
+	}
+	os.WriteFile(filepath.Join(l.bin, "herdr-job"), []byte("#!/bin/sh\necho sibling\n"), 0o755)
+	code, output = bare(gokit.SystemPath(l.herdr, l.bin))
+	if code != 0 || output != "sibling\n" {
+		t.Fatalf("sibling beside the launcher: %d %q", code, output)
+	}
+}
+
 // test_no_choice_stops_what_needs_a_backend: its lane-heavy line (lane-heavy needs no backend); its lane lines are
 // TestNoChoiceLaneStartStopsAndHelpNeedsNone.
 func TestNoChoiceLaneHeavyNeedsNoBackend(t *testing.T) {

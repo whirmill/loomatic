@@ -221,11 +221,14 @@ func (d Deps) helpWithoutChoice(tool string, env shared.Env) int {
 	return 0
 }
 
-// herdrTool is the Herdr command next to this launcher, else on PATH.
+// herdrTool is the Herdr command next to this launcher, else on PATH. Only an absolute launcher directory has
+// siblings: an empty or relative one would look in the working directory.
 func (d Deps) herdrTool(name string, env shared.Env) (string, error) {
-	sibling := filepath.Join(d.Here, name)
-	if info, err := os.Stat(sibling); err == nil && info.Mode().IsRegular() && unixExecutable(sibling) {
-		return sibling, nil
+	if filepath.IsAbs(d.Here) {
+		sibling := filepath.Join(d.Here, name)
+		if info, err := os.Stat(sibling); err == nil && info.Mode().IsRegular() && unixExecutable(sibling) {
+			return sibling, nil
+		}
 	}
 	path := env.Get("PATH")
 	if _, ok := env.Lookup("PATH"); !ok {

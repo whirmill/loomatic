@@ -22,6 +22,7 @@ import (
 	"github.com/whirmill/loomatic/tools/mux/internal/lane"
 	"github.com/whirmill/loomatic/tools/mux/internal/lanesession"
 	"github.com/whirmill/loomatic/tools/mux/internal/notify"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
 )
 
 func main() { os.Exit(run(os.Args)) }
@@ -31,12 +32,8 @@ func run(args []string) int {
 	if len(argv) > 0 && strings.HasPrefix(argv[0], "--as=") {
 		name, argv = strings.TrimPrefix(argv[0], "--as="), argv[1:]
 	}
-	here := filepath.Dir(args[0])
-	if abs, err := filepath.Abs(here); err == nil {
-		here = abs
-	}
 	deps := dispatch.Deps{
-		Here:       here,
+		Here:       launcherDir(args[0]),
 		Lane:       lane.Main,
 		Heavy:      func(argv []string) int { return heavy.Main(argv, heavy.Deps{Live: lane.HeavyLive}) },
 		Notify:     func(argv []string) int { return notify.Command(argv, notify.Deps{}) },
@@ -68,4 +65,40 @@ func run(args []string) int {
 	fmt.Fprintf(os.Stderr, "mux: unknown command name %q (expected lane, lane-heavy, mux, mux-job, mux-service, "+
 		"herdr-job or herdr-service)\n", name)
 	return 2
+}
+
+// launcherDir is the directory this launcher was installed under (the Python's Path(__file__).absolute().parent,
+// not resolved): from argv[0] when it names a path; for a bare name (run through PATH, as execvp does), the PATH entry
+// holding this same executable, else the executable's resolved directory. Never the working directory: a bare
+// argv[0]'s filepath.Dir is ".", which would make a herdr-job or herdr-service there run as the Herdr tool.
+func launcherDir(arg0 string) string {
+	if strings.ContainsRune(arg0, os.PathSeparator) {
+		if abs, err := filepath.Abs(filepath.Dir(arg0)); err == nil {
+			return abs
+		}
+		return ""
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if found := shared.LookPath(arg0); found != "" && filepath.IsAbs(found) && sameFile(found, self) {
+		return filepath.Dir(found)
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	if !filepath.IsAbs(self) {
+		return ""
+	}
+	return filepath.Dir(self)
+}
+
+func sameFile(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
