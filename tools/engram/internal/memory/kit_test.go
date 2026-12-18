@@ -6,6 +6,7 @@ package memory
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -337,3 +338,6 @@ func TestSmokeSaveReadRecall(t *testing.T) {
 		t.Fatalf("recall: %v", recall)
 	}
 }
+
+// sqlConn is the connection metadataSupported checks.
+type sqlConn = sql.Conn
