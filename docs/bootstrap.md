@@ -139,21 +139,32 @@ probes: it is not an isolation boundary.
 The Go port (epic #303) installs each unit's commands as it is ported: a `sync` component names a
 `[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
 and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it, and no other key
-applies (the manifest check refuses one). Every install builds it, the explicit one and the configuration-only sync
-alike (code arrives with every merge), with the Go `installer/mise.toml` pins, run by its path under mise's installs
-(`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`: `go build -trimpath -buildvcs=false -o
-<staging file> ./<source>` from the checkout, offline (`GOTOOLCHAIN=local`, `GOFLAGS=-mod=vendor`, `GOWORK=off`,
-`CGO_ENABLED=0`, `GOENV=off`, `GOPROXY=off`; every other inherited `GO*` and `CGO_*` variable but `GOCACHE` dropped). A
-custom component kind installs a Go command the same way (`install_go_binary`, `installer/lib/loomatic_installer/go_build.py`):
-once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The binary is then placed like a
-`file` sync root's managed real file: an unchanged one is left as it is, anything else there goes to the run's backup
-and the new file replaces it in one rename. The agent toolbelt (`agent-shell`, which every harness implies) installs the pinned Go on an explicit install,
-and a selected component with a go sync root implies the `go` key too (`mise install --locked go`); the pinned Go is
-not linked into `~/.local/bin`, so the `go` on `PATH` stays yours. The build cache stays warm across runs (`GOCACHE`,
-yours or Go's default under your cache directory), and `GOPROXY=off` keeps the build from downloading anything. Without the pinned Go the configuration-only sync syncs nothing of that component and says so in one
-`Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits 0,
-as for the other skipped package steps); an explicit install whose mise is pending leaves it pending, and any other
-explicit install without it fails. `--dry-run` builds nothing and says what it would build.
+applies (the manifest check refuses one). A custom component kind installs a Go command the same way
+(`install_go_binary` over `installer/lib/loomatic_installer/go_build.py`): once into `~/.local/bin`, run by name, never
+compiled into a harness's skill tree.
+
+- **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
+  (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
+  every harness implies) installs it on an explicit install, and a selected component with a go sync root implies the
+  `go` key too (`mise install --locked go`). It is not linked into `~/.local/bin`, so the `go` on `PATH` stays yours.
+- **The modules.** `go.mod` and `go.sum` pin them; they are not in the repository (no `vendor/`: `modernc.org/sqlite`
+  and its libc alone would add about 141 MB). An explicit install runs `go mod download` once before its first build:
+  online, into your normal module cache, each module checked against `go.sum` and the Go checksum database. A merge
+  that changes `go.mod` or `go.sum` prints that explicit install for each machine (`.agents/forge.toml`
+  `[post_merge.packages]`).
+- **The build.** Every install builds the command, the explicit one and the configuration-only sync alike (code
+  arrives with every merge): `go build -trimpath -buildvcs=false -o <staging file> ./<source>` from the checkout,
+  offline (`GOPROXY=off`, every module from the cache), with `GOTOOLCHAIN=local`, `GOFLAGS=-mod=readonly`,
+  `GOWORK=off`, `CGO_ENABLED=0` and `GOENV=off`; every other inherited `GO*` and `CGO_*` variable is dropped except
+  the caches (`GOCACHE`, `GOMODCACHE`, `GOPATH`), which stay yours and warm across runs. The binary is then placed
+  like a `file` sync root's managed real file: an unchanged one is left as it is, anything else there goes to the
+  run's backup and the new file replaces it in one rename.
+- **What is missing.** Without the pinned Go, or with a module missing from the cache (checked offline with `go mod
+  download` and `GOPROXY=off`), the configuration-only sync syncs nothing of that component and says so in one
+  `Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits
+  0, as for the other skipped package steps). An explicit install whose mise is pending leaves the component pending,
+  and any other explicit install without the Go, or whose download fails, fails. `--dry-run` builds nothing and says
+  what it would build.
 
 ### Pinned selection
 
@@ -630,8 +641,9 @@ the area you changed; the runbooks list them. How pull requests are gated (featu
 workstation, a `develop -> main` promotion with CI green and `verify --changed`): [the develop
 flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live beside the code:
 
-- Go: `go build ./... && go vet ./... && go test ./...` and `gofmt -l` with `GOTOOLCHAIN=local GOFLAGS=-mod=vendor
-  GOWORK=off CGO_ENABLED=0` (AGENTS.md, "Commands"); the Go test kit `tests/gokit` (its package comment), the Go pin
+- Go: `go mod download`, then `go build ./... && go vet ./... && go test ./...` and `gofmt -l` with
+  `GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0` (AGENTS.md,
+  "Commands"); the Go test kit `tests/gokit` (its package comment), the Go pin
   and module checks `tests/repo/test_go_module.py`.
 - Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the test kit's pytest plugin (the hermetic
   environment and temporary `HOME`), `tests/testkit/src/loomatic_testkit/plugin.py`; `system_path()` and

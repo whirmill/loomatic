@@ -95,11 +95,16 @@ database client, a cloud CLI) stays in the project that needs it.
 *One implementation language, standard library first.* Loomatic's own code is Go (owner decision 2026-12-18,
 epic #303): one module at the repository root (`go.mod`), each unit's commands under `tools/<unit>/cmd/` and its
 packages under `tools/<unit>/internal/`, built locally by the installer with the Go pinned in `installer/mise.toml`
-(no release pipeline, no committed binaries). The standard library comes first; the one third-party dependency is
-`github.com/BurntSushi/toml`, pinned in `go.sum` and vendored in `vendor/`, so no build or test downloads a module or
-a toolchain (`GOTOOLCHAIN=local`, `GOFLAGS=-mod=vendor`). Another dependency is a new owner decision. **Goal** (epic
-#303): until its last stage, the units are still Python (typed, standard-library-first, uv-locked), each retiring
-when its Go port reaches parity, one unit per stage.
+(no release pipeline, no committed binaries). The standard library comes first; the third-party modules are the ones
+the owner approved (2026-12-18): `github.com/BurntSushi/toml`, `modernc.org/sqlite` (pure Go, so `CGO_ENABLED=0`
+holds), `golang.org/x/sys` and `golang.org/x/term`, with their transitive modules. They are pinned in `go.mod` and
+`go.sum`, verified by the Go checksum database, and downloaded once into the module cache, never vendored (sqlite and
+its libc alone would add about 141 MB to the repository): an explicit install and CI download them, the
+configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
+`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): until its last stage,
+the units are still Python (typed, standard-library-first, uv-locked), each retiring when its Go port reaches parity,
+one unit per stage. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
+rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
 non-interactive output (`gh`, `glab`, `kubectl`, `docker exec`) rather than an MCP server or a plugin. Example:
@@ -127,7 +132,8 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
 - **For the Go port (#303):** a release pipeline or committed binaries (the installer builds each command from the
   checkout it syncs); a hand-written TOML parser (Go's standard library has none, and the manifests and configs are
   TOML); any other third-party Go module; a `toolchain` line or automatic toolchain download (the mise pin is the one
-  Go).
+  Go); vendoring the modules (`vendor/`, about 141 MB with sqlite's libc; the module cache and go.sum give the same
+  pinning).
 - **MCP servers in the baseline:** the Codex MCP servers once configured per agent (ClickUp, Context7, Figma,
   Medusa, Notion, 1Password, Railway, Sentry, shadcn), retired with the agent catalog ([Codex MCP](codex.md#mcp)),
   and the Chrome DevTools MCP server.
@@ -138,10 +144,11 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   analyzer rule and "explicit authorization"; the other tool names are contract text only. The nothing-extra
   rule itself is a contract rule: no script detects a newly added tool. The MCP and plugin baselines below are
   checked.
-- `tests/repo/test_go_module.py`: `go.mod` requires only BurntSushi/toml, which `vendor/` holds; its `go` directive is
-  the mise pin's language version; CI's `actions/setup-go` (in `_go-unit.yml` and `pr-gate.yml`) sets up the mise
-  pin's Go, and every Go command there runs offline. pr-gate's Go step runs `gofmt`, `go vet`, the Go test kit and
-  `go mod verify`/`go mod vendor` with no diff.
+- `tests/repo/test_go_module.py`: `go.mod` requires directly only the approved modules and `go.sum` pins each, no Go
+  file imports another module, `vendor/` is ignored and untracked, the `go` directive is the mise pin's language
+  version, and every `actions/setup-go` of CI sets up the mise pin's Go with its module cache keyed on `go.sum`.
+  pr-gate's Go step runs `go mod download`, `go mod verify`, `gofmt`, `go build`, `go vet` and the shared packages'
+  and Go test kit's tests; every Go test package runs under `tests/gokit`.
 - `tests/repo/test_focused_checks.py`: hadolint on Dockerfiles (not on look-alikes such as `Dockerfile.md`) and one
   scan with the project's `.semgrep/` rules, each not run where the tool is missing. Loomatic's own rules
   (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
@@ -565,9 +572,11 @@ user's decision ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent
 
 *Derogation for the Go port (owner, 2026-12-18; epic #303, until it completes).* Each unit's Python tests are
 rewritten one-to-one as Go tests, with an old -> new test mapping in its pull request. Those replaced tests need a
-recorded mutation only on a sample, at least one per ported test file, instead of one per behavior. Everything else
-above stands: a test for each behavioral change, the cross-vendor review, and no test weakened, skipped or deleted
-to make a change pass.
+recorded mutation only on a sample instead of one per behavior: at least one per ported test file, plus one per
+security, billing, fail-closed or irreversible-action guard (the Discord `--yes`, the forge merge, lease, worktree and
+expected-jobs guards, the GPU billing, deadline and stop guards, the lane billing caps and metered denial, the
+installer's backups and refusals). Everything else above stands: a test for each behavioral change, the cross-vendor
+review, and no test weakened, skipped or deleted to make a change pass.
 
 **Why.** A test that fails without the change proves the change does something and keeps it from silently
 regressing. A reviewer of another vendor reads the change and its test without the implementer's blind spots,
@@ -586,7 +595,8 @@ test can still fail where the change itself does not show it.
 - A review of every change by another vendor: a pure deletion or a mechanical move has no new behavior to
   read, and the coordinator checks it against the plan.
 - A mutation per behavior for the Go port's one-to-one test rewrite (the derogation above): about 83k lines of
-  Python tests move; a sampled mutation per ported file, with the mapping, checks that the rewrite can still fail.
+  Python tests move; a sampled mutation per ported file and one per guard, with the mapping, check that the rewrite can
+  still fail.
 
 **Enforced.**
 - `contracts/common/work.md` ("a test that fails without them", "cross-vendor read-only review" and "Never

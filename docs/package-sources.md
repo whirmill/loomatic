@@ -121,7 +121,9 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
 - **go** (core:go, go.dev's archives with their sha256, locked like node) is the installer's build toolchain for
   Loomatic's own Go commands ([Go commands](bootstrap.md#go-commands)): the agent toolbelt (`agent-shell`, which every
   harness implies) and `lsp-extra` name it, a selected component with a go sync root implies it on an explicit install,
-  and it is not linked into `~/.local/bin` (the `go` on `PATH` stays yours). Its pin
+  and it is not linked into `~/.local/bin` (the `go` on `PATH` stays yours). The Go modules `go.mod` and `go.sum`
+  pin are no package list: an explicit install downloads them into the module cache (`go mod download`), never the
+  configuration-only sync. Its pin
   is the Go of CI too: `actions/setup-go` in `.github/workflows/_go-unit.yml` and `pr-gate.yml` names the same version
   (`tests/repo/test_go_module.py`), and `go.mod`'s `go` directive is its language version. To move it, change the
   key, run `mise lock go` (format 4, never `--upgrade`) and update both workflows and, for a new minor, `go.mod`.
