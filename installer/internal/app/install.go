@@ -566,6 +566,7 @@ func (a *App) resetRunState() {
 	a.GoReadyDecided, a.StoppedComponents, a.goModules = map[string]bool{}, map[string]bool{}, goState{}
 	a.PendingPackages, a.PendingComponents, a.WithheldComponents = nil, nil, nil
 	a.DeferredMiseKeys, a.DeferredUVTools, a.RetiredNodeMoved, a.runComponents = nil, nil, nil, nil
+	a.goUnready = nil
 }
 
 func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, withSkillDependents bool) error {
@@ -720,12 +721,27 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			ExplicitInstall)
 		a.ReportSkippedPackageLists(components)
 	}
+	if !skipDependencyInstall {
+		// Every selected component's Go readiness, before any configuration is written: a pinned Go missing and not
+		// pending fails here (GoReady), also for a component the home already has.
+		ordered := slices.Clone(components)
+		sort.Strings(ordered)
+		for _, name := range ordered {
+			if config, ok := a.Components().Value(name).(*py.Object); ok && len(a.GoSyncRoots(config)) > 0 {
+				if _, err := a.GoReady(name); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	// Known now (after the package step), before the harnesses compute their skills: a component whose Go commands
-	// cannot be built and that the home did not have brings none of its optional skills either (GoUnready).
+	// cannot be built and that the home did not have brings none of its optional skills either (GoUnready), even once
+	// its sync has marked it (OptionalSkills).
 	unready, err := a.GoUnready(a.runComponents)
 	if err != nil {
 		return err
 	}
+	a.goUnready = unready
 	a.runComponents = withoutUnready(a.runComponents, unready)
 	if err := a.checkTerminated(); err != nil {
 		return err

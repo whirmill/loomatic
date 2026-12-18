@@ -21,7 +21,6 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/picfg"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/skills"
-	"github.com/whirmill/loomatic/installer/internal/worktrunkcfg"
 )
 
 const (
@@ -92,8 +91,7 @@ func Sources(repo string) ([]Source, error) {
 	for _, file := range engramcfg.Files {
 		found = append(found, Source{filepath.Join(repo, file.Source), "file", file.Mode&0o111 != 0})
 	}
-	return append(found, Source{filepath.Join(repo, worktrunkcfg.HydrateSource), "file", true},
-		Source{filepath.Join(repo, orchestrationcfg.Skill), "file", false},
+	return append(found, Source{filepath.Join(repo, orchestrationcfg.Skill), "file", false},
 		Source{filepath.Join(repo, engramcfg.SkillSource), "file", false}), nil
 }
 

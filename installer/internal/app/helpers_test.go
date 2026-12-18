@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -112,4 +113,20 @@ func manifestApp(t testing.TB, repo, home string, manifestData *py.Object) *test
 		t.Fatal(err)
 	}
 	return &testApp{a, &out, &errs}
+}
+
+// runsGo is the Python's fixture_tree.runs_go, for a test that replaces the runner with a recorder (Runner.Fake): run
+// command for real when it is a go one (the stand-in of fixture.ProvideFakeGo, building a go sync root's command: its
+// file must exist) and say so; any other is left to the recorder.
+func runsGo(t testing.TB, command []string, options runner.Options) bool {
+	t.Helper()
+	if len(command) == 0 || filepath.Base(command[0]) != "go" {
+		return false
+	}
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Dir, cmd.Env = options.Cwd, options.Env
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %v\n%s", command, err, output)
+	}
+	return true
 }

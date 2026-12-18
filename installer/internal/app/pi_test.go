@@ -342,10 +342,12 @@ func TestInvalidJsonErrorsNeverEchoContents(t *testing.T) {
 	}
 }
 
-// piRepo is a repository of the trees the Pi component reads, copied from the fixture.
+// piRepo is a repository of the trees the Pi component reads, copied from the fixture: tools/helpers whole (safe-run,
+// the signer and the Go stubs, #174 and #308) and installer/mise.toml (the Go pin the go sync roots build with, #308).
 func (f *piFixture) piRepo(t *testing.T, repo string) string {
 	t.Helper()
-	for _, tree := range []string{"dotfiles/pi", "pi-packages", "tools/helpers/bin", "tools/forge/lib", "tools/engram", "skills", "contracts"} {
+	for _, tree := range []string{"dotfiles/pi", "pi-packages", "tools/helpers", "installer/mise.toml", "tools/forge/lib",
+		"tools/engram", "skills", "contracts"} {
 		if err := copyTreeForTest(filepath.Join(f.repo, tree), filepath.Join(repo, tree)); err != nil {
 			t.Fatal(err)
 		}
@@ -419,7 +421,9 @@ func TestDiscordSkillOnlyWithTheDiscordComponent(t *testing.T) {
 	home := tempHome(t)
 	skill := filepath.Join(home, ".pi/agent/skills/discord/SKILL.md")
 	f.install(f.app(home, "", false))
-	if fileExists(filepath.Dir(skill)) || !isFile(filepath.Join(home, ".pi/agent/skills/implementation/scripts/focused_checks.py")) {
+	// The implementation skill is its SKILL.md alone: focused-checks is agent-shell's Go command (#308).
+	if fileExists(filepath.Dir(skill)) || !isFile(filepath.Join(home, ".pi/agent/skills/implementation/SKILL.md")) ||
+		fileExists(filepath.Join(home, ".pi/agent/skills/implementation/scripts")) {
 		t.Error("discord's skill without discord, or the selected skills missing")
 	}
 	if _, err := fixture.ProvideFakeGo(home, f.repo); err != nil { // the discord component builds its Go command (stood in for)
@@ -537,10 +541,15 @@ func TestWebAccessActivationIsManagedOnFreshInstall(t *testing.T) {
 type fakeRuns struct {
 	commands [][]string
 	cwds     []string
+	// goBuilds, when set, runs the go commands for real (runsGo: the stand-in go of a go sync root's build).
+	goBuilds testing.TB
 }
 
 func (r *fakeRuns) install(a *testApp) {
 	a.Runner.Fake = func(command []string, options runner.Options) (runner.Result, error) {
+		if r.goBuilds != nil && runsGo(r.goBuilds, command, options) {
+			return runner.Result{Command: command}, nil
+		}
 		r.commands = append(r.commands, command)
 		r.cwds = append(r.cwds, options.Cwd)
 		return runner.Result{Command: command}, nil
@@ -560,13 +569,17 @@ func runnerLogs(text string) []string {
 func TestFullInstallResolvesComponentPackagesAndPinnedExtensions(t *testing.T) {
 	f := newPiFixture(t)
 	home := filepath.Join(tempHome(t), "home")
+	// The toolbelt and worktrunk build their Go commands (stood in for, #308).
+	if _, err := fixture.ProvideFakeGo(home, f.repo); err != nil {
+		t.Fatal(err)
+	}
 	var lists [][]string
 	a := f.app(home, "", false)
 	a.stubs = &Stubs{PackageLists: func(_ *App, components []string) error {
 		lists = append(lists, slices.Sorted(slices.Values(components)))
 		return nil
 	}}
-	runs := &fakeRuns{}
+	runs := &fakeRuns{goBuilds: t}
 	runs.install(a)
 	node := piOnMiseNode(t, a)
 	if err := a.ApplyInstall([]string{"pi"}, false); err != nil {
@@ -607,6 +620,10 @@ func TestLocalPackageLockfilesInstallWithNpmCiOncePerLockfileAndCutoff(t *testin
 	home := filepath.Join(tempHome(t), "home")
 	lockfile := filepath.Join(f.repo, "pi-packages/pi-render/package-lock.json")
 	cutoff := py.Str(py.Get(py.Get(f.manifest.Value("components"), "pi"), "npm_before"))
+	// The toolbelt and worktrunk build their Go commands (stood in for, #308).
+	if _, err := fixture.ProvideFakeGo(home, f.repo); err != nil {
+		t.Fatal(err)
+	}
 	run := func(manifestData *py.Object) ([][]string, []string, []string, error) {
 		saved := f.manifest
 		f.manifest = manifestData
@@ -616,7 +633,7 @@ func TestLocalPackageLockfilesInstallWithNpmCiOncePerLockfileAndCutoff(t *testin
 			piOnMiseNode(t, a)
 		}
 		a.stubs = &Stubs{PackageLists: func(*App, []string) error { return nil }} // the toolbelt's: not under test
-		runs := &fakeRuns{}
+		runs := &fakeRuns{goBuilds: t}
 		runs.install(a)
 		err := a.ApplyInstall([]string{"pi"}, false)
 		var ci [][]string

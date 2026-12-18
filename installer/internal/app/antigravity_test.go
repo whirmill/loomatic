@@ -5,6 +5,7 @@ package app
 
 import (
 	"bytes"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -265,7 +266,12 @@ func TestRefusesSymlinkedAntigravityTargetsWithoutWrites(t *testing.T) {
 
 func TestComponentSelectsCLIWorktrunkAndToolbeltOnlyWithoutSkip(t *testing.T) {
 	for _, skip := range []bool{true, false} {
-		a := newTestApp(t, fixtureRepo(t), tempHome(t), false, nil)
+		home := tempHome(t)
+		// The toolbelt's and worktrunk's Go commands (#308), stood in for.
+		if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+			t.Fatal(err)
+		}
+		a := newTestApp(t, fixtureRepo(t), home, false, nil)
 		// Hermetic: no package manager runs here; the package-list step is stubbed.
 		var calls [][]string
 		a.stubs = &Stubs{PackageLists: func(_ *App, components []string) error {

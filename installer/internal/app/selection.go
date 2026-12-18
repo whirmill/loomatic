@@ -220,11 +220,11 @@ func (a *App) skillDependents(components []string, skipDependencyInstall bool, p
 // newlyEnabledBinders is the components of run that bind an optional skill run newly enables (the home has not got
 // it enabled), in run's order.
 func (a *App) newlyEnabledBinders(run []string) ([]string, error) {
-	withRun, err := skills.EnabledOptional(a.RepoRoot, a.Home, run)
+	withRun, err := skills.EnabledOptional(a.RepoRoot, a.Home, run, nil)
 	if err != nil {
 		return nil, err
 	}
-	without, err := skills.EnabledOptional(a.RepoRoot, a.Home, nil)
+	without, err := skills.EnabledOptional(a.RepoRoot, a.Home, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -244,9 +244,14 @@ func (a *App) newlyEnabledBinders(run []string) ([]string, error) {
 }
 
 // OptionalSkills is the optional shared skills this run installs: their component is selected or already
-// installed.
+// installed, never one whose Go commands this run cannot build on a home that did not have it (goUnready: the marker
+// its sync writes before a later harness syncs does not count).
 func (a *App) OptionalSkills() (*skills.Optional, error) {
-	enabled, err := skills.EnabledOptional(a.RepoRoot, a.Home, a.runComponents)
+	var without []string
+	for name := range a.goUnready {
+		without = append(without, name)
+	}
+	enabled, err := skills.EnabledOptional(a.RepoRoot, a.Home, a.runComponents, without)
 	if err != nil {
 		return nil, err
 	}
@@ -439,6 +444,9 @@ func (a *App) WriteInstallRecord(components []string) error {
 	if py.Truthy(pinned) {
 		record.Set(manifest.PinnedKey, pinned)
 	}
+	if skipped := a.goSkippedRecord(names); len(skipped) > 0 {
+		record.Set(skills.GoSkippedKey, py.Strings(skipped))
+	}
 	target := a.InstallRecordPath()
 	if exists(target) && py.Equal(onDisk.Copy().Set("time", nil), record.Copy().Set("time", nil)) {
 		return nil // unchanged: a repeat install leaves the home byte-identical
@@ -452,6 +460,30 @@ func (a *App) WriteInstallRecord(components []string) error {
 	}
 	a.Runner.Log("Install record: " + target)
 	return nil
+}
+
+// goSkippedRecord is the record's go_skipped list: the components recorded without their Go commands on a home that
+// did not have them (the record's former list and this run's goUnready), until a run builds them (GoReadyDecided):
+// their optional skills stay off on every run until then (skills.EnabledOptional). An entry stays while the component
+// is recorded (recorded) or its installed marker is still in the home: a repin or a component-listing profile can drop
+// it from the record, and the skill selection trusts a marker (#311), so the entry keeps an unbuilt skill off. The
+// Python installer keeps only the recorded ones.
+func (a *App) goSkippedRecord(recorded map[string]bool) []string {
+	candidates := skills.GoSkipped(a.Home)
+	for name := range a.goUnready {
+		candidates[name] = true
+	}
+	var skipped []string
+	for name := range candidates {
+		if a.GoReadyDecided[name] {
+			continue
+		}
+		if recorded[name] || skills.HasMarker(a.Home, name, a.Manifest) {
+			skipped = append(skipped, name)
+		}
+	}
+	sort.Strings(skipped)
+	return skipped
 }
 
 // ImpliedComponents is components followed by those they imply (transitively), each once.

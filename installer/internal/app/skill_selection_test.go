@@ -165,7 +165,7 @@ func TestARecordWithTheDependencyHasTheComponentEverywhere(t *testing.T) {
 	if !reflect.DeepEqual(got, set("browser-debug", "semgrep")) {
 		t.Fatalf("recorded %v", got)
 	}
-	if enabled, err := skills.EnabledOptional(repo, home, nil); err != nil || !reflect.DeepEqual(enabled, set("browser-debug", "semgrep")) {
+	if enabled, err := skills.EnabledOptional(repo, home, nil, nil); err != nil || !reflect.DeepEqual(enabled, set("browser-debug", "semgrep")) {
 		t.Fatalf("enabled %v %v", enabled, err)
 	}
 	optIn, _ := newTestApp(t, repo, home, false, nil).InstalledOptInComponents(nil)
@@ -173,7 +173,7 @@ func TestARecordWithTheDependencyHasTheComponentEverywhere(t *testing.T) {
 		t.Fatalf("opt-in %v", optIn)
 	}
 	writeRecord(t, home, nil, []string{"nvm"})
-	if enabled, _ := skills.EnabledOptional(repo, home, nil); len(enabled) > 0 {
+	if enabled, _ := skills.EnabledOptional(repo, home, nil, nil); len(enabled) > 0 {
 		t.Fatalf("enabled %v", enabled)
 	}
 	optIn, _ = newTestApp(t, repo, home, false, nil).InstalledOptInComponents(nil)
@@ -210,6 +210,10 @@ func TestARecordedAdoptedDependencyKeepsItsSkillOnTheNextInstall(t *testing.T) {
 	repo := fixtureRepo(t)
 	home := filepath.Join(tempHome(t), "home")
 	writeRecord(t, home, skillHarnesses, []string{"playwright-cli", "semgrep"})
+	// agent-shell's, worktrunk's and browser-debug's Go commands (#308).
+	if _, err := fixture.ProvideFakeGo(home, repo); err != nil {
+		t.Fatal(err)
+	}
 	optIn, _ := newTestApp(t, repo, home, false, nil).InstalledOptInComponents(nil)
 	if !slices.Contains(optIn, "browser-debug") || !slices.Contains(optIn, "semgrep") {
 		t.Fatalf("opt-in %v", optIn)

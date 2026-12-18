@@ -1,7 +1,7 @@
-// Package worktrunkcfg is Worktrunk for Pi, Codex and Claude Code: shared user config, hook registration and
-// wt-hydrate (the Python's worktrunk_config.py). Claude Code and Codex get the hooks of the official Worktrunk
-// plugins, wired straight to the pinned wt binary. Hook entries are merged idempotently and never replace unrelated
-// hooks. wt-hydrate is installed into ~/.local/bin beside wt.
+// Package worktrunkcfg is Worktrunk for Pi, Codex and Claude Code: shared user config and hook registration (the
+// Python's worktrunk_config.py). Claude Code and Codex get the hooks of the official Worktrunk plugins, wired straight
+// to the pinned wt binary. Hook entries are merged idempotently and never replace unrelated hooks. wt-hydrate is a Go
+// command: the worktrunk component's go sync root (installer/manifest.toml) builds it into ~/.local/bin beside wt.
 package worktrunkcfg
 
 import (
@@ -16,15 +16,13 @@ import (
 )
 
 const (
-	ConfigSource  = "dotfiles/worktrunk/.config/worktrunk/config.toml"
-	ConfigTarget  = ".config/worktrunk/config.toml"
-	HydrateSource = "tools/helpers/bin/wt-hydrate"
-	HydrateTarget = ".local/bin/wt-hydrate"
-	ClaudeHook    = "wt config plugins claude hook"
-	ClaudeMarker  = ClaudeHook + " || true"
-	CodexWorking  = "wt config state marker set 🤖 || true"
-	CodexWaiting  = "wt config state marker set 💬 || true"
-	CodexClear    = "wt config state marker clear || true"
+	ConfigSource = "dotfiles/worktrunk/.config/worktrunk/config.toml"
+	ConfigTarget = ".config/worktrunk/config.toml"
+	ClaudeHook   = "wt config plugins claude hook"
+	ClaudeMarker = ClaudeHook + " || true"
+	CodexWorking = "wt config state marker set 🤖 || true"
+	CodexWaiting = "wt config state marker set 💬 || true"
+	CodexClear   = "wt config state marker clear || true"
 )
 
 var (
@@ -79,8 +77,8 @@ func ManagedHooks(kind string) hconfig.Hooks {
 
 // Paths is every target.
 func Paths(home string) []string {
-	return []string{filepath.Join(home, ConfigTarget), filepath.Join(home, HydrateTarget),
-		filepath.Join(home, ClaudeSettings), filepath.Join(home, CodexHooks)}
+	return []string{filepath.Join(home, ConfigTarget), filepath.Join(home, ClaudeSettings),
+		filepath.Join(home, CodexHooks)}
 }
 
 // Plan is the pending writes; preflight checks the targets only.
@@ -97,26 +95,16 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 	if preflight {
 		return nil, nil
 	}
-	var desired []hconfig.Write
-	for _, file := range []struct {
-		source, target string
-		mode           os.FileMode
-	}{{ConfigSource, ConfigTarget, 0o644}, {HydrateSource, HydrateTarget, 0o755}} {
-		source := filepath.Join(repo, file.source)
-		info, err := os.Lstat(source)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("Missing or symlinked Worktrunk source file: %s", source)
-		}
-		content, err := os.ReadFile(source)
-		if err != nil {
-			return nil, err
-		}
-		if file.target == HydrateTarget {
-			// wt-hydrate starts on the hooks' interpreter link, as the other launchers in ~/.local/bin.
-			content = hconfig.InstalledLauncher(content, home)
-		}
-		desired = append(desired, hconfig.Write{Path: filepath.Join(home, file.target), Content: content, Mode: file.mode})
+	source := filepath.Join(repo, ConfigSource)
+	info, err := os.Lstat(source)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("Missing or symlinked Worktrunk source file: %s", source)
 	}
+	content, err := os.ReadFile(source)
+	if err != nil {
+		return nil, err
+	}
+	desired := []hconfig.Write{{Path: filepath.Join(home, ConfigTarget), Content: content, Mode: 0o644}}
 	// The commands never changed form: no former one to drop.
 	for _, entry := range []struct{ relative, kind, label string }{{ClaudeSettings, "claude", "Claude"},
 		{CodexHooks, "codex", "Codex"}} {

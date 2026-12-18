@@ -76,10 +76,20 @@ func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 					missing = append(missing, source)
 				}
 			}
-		case CustomKinds[kindText] != nil:
-			if problems := a.CustomComponentProblems(CustomKinds[kindText], name); len(problems) > 0 {
-				ok = false
-				missing = append(missing, stringsToAny(problems)...)
+		default:
+			if CustomKinds[kindText] != nil {
+				if problems := a.CustomComponentProblems(CustomKinds[kindText], name); len(problems) > 0 {
+					ok = false
+					missing = append(missing, stringsToAny(problems)...)
+				}
+			}
+			// The go sync roots another kind declares (a dependencies or custom component's Go commands).
+			for _, root := range a.GoSyncRoots(config) {
+				source := filepath.Join(a.RepoRoot, py.Str(root.Value("source")))
+				if goFiles, _ := filepath.Glob(filepath.Join(source, "*.go")); len(goFiles) == 0 {
+					ok = false
+					missing = append(missing, source)
+				}
 			}
 		}
 		entry.Set("ok", ok)

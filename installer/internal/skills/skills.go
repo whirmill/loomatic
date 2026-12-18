@@ -281,10 +281,9 @@ func lexists(path string) bool {
 	return err == nil
 }
 
-// ComponentInstalled reports the component's installed marker (or a former name's, renamed_from) exists, or the
-// last install's record shows it (named, by a former name too, or adopted from the dependencies it lists). known:
-// the manifest (nil: none, so only the name and its own marker count).
-func ComponentInstalled(home, component string, known *py.Object) bool {
+// HasMarker reports the component's installed marker (or a former name's, renamed_from) exists in home. known: the
+// manifest (nil: none, so only the name's own marker counts).
+func HasMarker(home, component string, known *py.Object) bool {
 	if known == nil {
 		known = py.NewObject()
 	}
@@ -297,6 +296,19 @@ func ComponentInstalled(home, component string, known *py.Object) bool {
 		if lexists(filepath.Join(home, paths.State, name+".installed")) {
 			return true
 		}
+	}
+	return false
+}
+
+// ComponentInstalled reports the component's installed marker (or a former name's, renamed_from) exists, or the
+// last install's record shows it (named, by a former name too, or adopted from the dependencies it lists). known:
+// the manifest (nil: none, so only the name and its own marker count).
+func ComponentInstalled(home, component string, known *py.Object) bool {
+	if known == nil {
+		known = py.NewObject()
+	}
+	if HasMarker(home, component, known) {
+		return true
 	}
 	data, err := os.ReadFile(filepath.Join(home, paths.InstallRecord))
 	if err != nil {
@@ -350,8 +362,10 @@ func GoSkipped(home string) map[string]bool {
 	return out
 }
 
-// EnabledOptional is the optional skills whose component this run selects or this home has installed.
-func EnabledOptional(repo, home string, components []string) (map[string]bool, error) {
+// EnabledOptional is the optional skills whose component this run selects or this home has installed. A component
+// the home has only without its Go commands (GoSkipped), or one in without (this run cannot build its Go commands and
+// the home did not have it: its marker may be written mid-run), counts only when this run selects it.
+func EnabledOptional(repo, home string, components, without []string) (map[string]bool, error) {
 	known, err := Manifest(repo)
 	if err != nil {
 		return nil, err
@@ -360,9 +374,14 @@ func EnabledOptional(repo, home string, components []string) (map[string]bool, e
 	if err != nil {
 		return nil, err
 	}
+	off := GoSkipped(home)
+	for _, name := range without {
+		off[name] = true
+	}
 	enabled := map[string]bool{}
 	for _, skill := range selection.Optional {
-		if slices.Contains(components, skill.Component) || ComponentInstalled(home, skill.Component, known) {
+		if slices.Contains(components, skill.Component) ||
+			(!off[skill.Component] && ComponentInstalled(home, skill.Component, known)) {
 			enabled[skill.Name] = true
 		}
 	}
@@ -375,7 +394,7 @@ type Optional []string
 // enabled resolves optional (nil: the home's).
 func enabled(repo, home string, optional *Optional) (map[string]bool, error) {
 	if optional == nil {
-		return EnabledOptional(repo, home, nil)
+		return EnabledOptional(repo, home, nil, nil)
 	}
 	out := map[string]bool{}
 	for _, name := range *optional {
