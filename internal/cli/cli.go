@@ -222,7 +222,7 @@ func (p *Parser) Exclusive(options ...*Option) {
 // Arg adds a positional taking one value (nargs One or Optional).
 func (p *Parser) Arg(target *string, name, nargs, help string) *Positional {
 	if nargs != One && nargs != Optional {
-		panic("cli: Arg takes One or Optional; Args takes Any or Some")
+		panic("cli: Arg takes One or Optional; Args takes Any, Some or Remainder")
 	}
 	a := &Positional{name: name, help: help, nargs: nargs, text: target}
 	p.actions = append(p.actions, a)

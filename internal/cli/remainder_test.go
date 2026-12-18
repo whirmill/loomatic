@@ -59,3 +59,14 @@ var rawRecorded = []recorded{
 	{[]string{"--from", "main", "a", "b"}, 0, "=main|['a', 'b']", ""},
 	{[]string{"--bad"}, 2, "", "usage: tool [-h] [--from BRANCH] [PATH ...]\ntool: error: unrecognized arguments: --bad\n"},
 }
+
+// A positional of the wrong kind is a programming error: Arg's panic names every nargs Args takes, Remainder too.
+func TestArgRefusesAListNargsNamingRemainder(t *testing.T) {
+	defer func() {
+		if got := recover(); got != "cli: Arg takes One or Optional; Args takes Any, Some or Remainder" {
+			t.Errorf("panic %v", got)
+		}
+	}()
+	var target string
+	New("tool", "").Arg(&target, "args", Remainder, "")
+}
