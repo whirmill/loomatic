@@ -52,11 +52,14 @@ func TestReadKeyDecodesTheTerminalsSequencesAsCursesKeys(t *testing.T) {
 
 // The curses loop's keys: moves clamped to the list, Enter applies, q/Q/Esc leave without applying.
 func TestKeysMoveApplyAndLeaveAsTheCursesLoop(t *testing.T) {
-	items := []Item{{Name: "a", Section: "component"}, {Name: "b", Section: "component"}, {Name: "c", Section: "component"}}
+	var items []Item
+	for _, name := range strings.Split("abcdefghijkl", "") {
+		items = append(items, Item{Name: name, Section: "component"})
+	}
 	model := New(items, nil, map[string]string{}, false)
 	for _, step := range []struct {
 		key, index int
-	}{{KeyUp, 0}, {'j', 1}, {KeyDown, 2}, {'j', 2}, {'k', 1}, {KeyPageDown, 2}, {KeyPageUp, 0}} {
+	}{{KeyUp, 0}, {'j', 1}, {KeyDown, 2}, {'k', 1}, {KeyPageDown, 9}, {KeyPageDown, 11}, {'j', 11}, {KeyPageUp, 3}, {KeyPageUp, 0}} {
 		if model.Key(step.key) || model.Index != step.index {
 			t.Errorf("key %d: index %d, want %d", step.key, model.Index, step.index)
 		}
@@ -75,11 +78,19 @@ func TestKeysMoveApplyAndLeaveAsTheCursesLoop(t *testing.T) {
 	}
 }
 
-// The selector never launches with --yes or a list given; the tests run with no terminal on either end.
+// The selector launches only with a terminal on both ends, never with --yes or a list given.
 func TestTheSelectorLaunchesOnlyOnATerminalWithoutYesOrAList(t *testing.T) {
 	for _, item := range [][2]bool{{true, false}, {false, true}, {true, true}, {false, false}} {
 		if ShouldLaunch(item[0], item[1]) {
 			t.Errorf("ShouldLaunch(yes=%v, list=%v) without a terminal", item[0], item[1])
+		}
+	}
+	saved := isTerminal
+	t.Cleanup(func() { isTerminal = saved })
+	isTerminal = func(int) bool { return true }
+	for _, item := range [][3]bool{{true, false, false}, {false, true, false}, {true, true, false}, {false, false, true}} {
+		if got := ShouldLaunch(item[0], item[1]); got != item[2] {
+			t.Errorf("ShouldLaunch(yes=%v, list=%v) on a terminal = %v", item[0], item[1], got)
 		}
 	}
 }

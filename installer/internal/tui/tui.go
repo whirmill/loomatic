@@ -625,8 +625,11 @@ func ShouldLaunch(yes, listGiven bool) bool {
 	if yes || listGiven {
 		return false
 	}
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	return isTerminal(int(os.Stdin.Fd())) && isTerminal(int(os.Stdout.Fd()))
 }
+
+// isTerminal is term.IsTerminal (a variable: the tests stand a terminal in).
+var isTerminal = term.IsTerminal
 
 // Run shows the selector on the terminal until Enter (the selection) or q/Esc (ErrAborted).
 func (m *Model) Run() ([]string, error) {
