@@ -703,10 +703,15 @@ func Save(report py.Object, out string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer handle.Close()
 	_, err = handle.WriteString(common.DumpsWith(report, jsonout.Options{Indent: 2}) + "\n")
+	if closeErr := closeFile(handle); err == nil { // the with block's close raises too
+		err = closeErr
+	}
 	return path, err
 }
+
+// closeFile closes a saved report (a variable for tests).
+var closeFile = (*os.File).Close
 
 func format(value any, spec, unit string) string {
 	if value == nil {
