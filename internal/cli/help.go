@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -307,18 +309,52 @@ func wrap(text string, width int) []string {
 	var lines []string
 	line := ""
 	for _, word := range strings.Fields(text) {
-		switch {
-		case line == "":
-			line = word
-		case len(line)+1+len(word) <= width:
-			line += " " + word
-		default:
-			lines = append(lines, line)
-			line = word
+		for index, chunk := range hyphenChunks(word) {
+			separator := " "
+			if index > 0 {
+				separator = "" // the rest of a hyphenated word follows its hyphen
+			}
+			switch {
+			case line == "":
+				line = chunk
+			case utf8.RuneCountInString(line)+len(separator)+utf8.RuneCountInString(chunk) <= width:
+				line += separator + chunk
+			default:
+				lines = append(lines, line)
+				line = chunk
+			}
 		}
 	}
 	if line != "" {
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// hyphenChunks splits a word after the hyphens textwrap breaks at (break_on_hyphens): one preceded by two letters
+// (or by letter-hyphen-letter) and followed by a letter, an optional hyphen and a letter ("OpenAI-compatible" is
+// "OpenAI-" and "compatible"; "13k-token" stays whole). A letter is textwrap's [^\d\W].
+func hyphenChunks(word string) []string {
+	runes := []rune(word)
+	letter := func(at int) bool {
+		if at < 0 || at >= len(runes) {
+			return false
+		}
+		r := runes[at]
+		return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) && !unicode.IsDigit(r)
+	}
+	var chunks []string
+	start := 0
+	for at := 1; at < len(runes); at++ {
+		if runes[at] != '-' {
+			continue
+		}
+		before := letter(at-2) && letter(at-1) || letter(at-3) && at >= 2 && runes[at-2] == '-' && letter(at-1)
+		after := letter(at+1) && (letter(at+2) || at+3 < len(runes) && runes[at+2] == '-' && letter(at+3))
+		if before && after {
+			chunks = append(chunks, string(runes[start:at+1]))
+			start = at + 1
+		}
+	}
+	return append(chunks, string(runes[start:]))
 }
