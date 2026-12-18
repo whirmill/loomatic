@@ -1274,3 +1274,88 @@ func TestPinPathRefusedNormalizesDotdotAndChecksResolvedHomeSpelling(t *testing.
 	m.refused(appD, external, false)
 	m.refused(appC, external, false)
 }
+
+func (m *pinMachine) isExecutableFile(path string) {
+	m.t.Helper()
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+		m.t.Fatalf("%s is no executable file", path)
+	}
+}
+
+// A trailing `..` after a link (or a leading and a trailing one) must not slip past PinPathRefused and run an outside
+// wrapper during the fallback.
+func TestPinPathRefusedBlocksDotdotEscapingThroughLinks(t *testing.T) {
+	m := newPinMachine(t)
+	pinDir, binary := py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")), "python"+m.pin
+	// Case A: a trailing `..` after a symlinked PINNED_PYTHON_DIR.
+	home := filepath.Join(m.base, "home-dotdot-after-link-dir")
+	outside, marker := filepath.Join(m.base, "outside-dotdot-after-link-dir"), filepath.Join(m.base, "dotdot-after-link-dir.marker")
+	m.mkdirs(filepath.Join(outside, "a"))
+	m.fakePython(filepath.Join(outside, "wrapper"), "", m.markerPreamble(marker))
+	linkAt(t, filepath.Join(outside, "a"), filepath.Join(home, pinDir))
+	target := home + "/" + pinDir + "/../wrapper"
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("trailing-dotdot HOOK_PYTHON through symlinked install dir", home, marker, filepath.Join(home, pinDir), pythonRun{}, true, true)
+	// Case B: a trailing `..` after an escaping candidate link inside a real PINNED_PYTHON_DIR.
+	home = filepath.Join(m.base, "home-dotdot-after-link-cand")
+	m.mkdirs(filepath.Join(home, pinDir))
+	outside, marker = filepath.Join(m.base, "outside-dotdot-after-link-cand"), filepath.Join(m.base, "dotdot-after-link-cand.marker")
+	m.mkdirs(filepath.Join(outside, "a/b"))
+	m.fakePython(filepath.Join(outside, "wrapper"), "", m.markerPreamble(marker))
+	linkAt(t, filepath.Join(outside, "a/b"), filepath.Join(home, pinDir, "cpython-"+m.pin+"-esc"))
+	target = home + "/" + pinDir + "/cpython-" + m.pin + "-esc/../../wrapper"
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("trailing-dotdot HOOK_PYTHON through escaping candidate", home, marker, filepath.Join(home, pinDir),
+		pythonRun{extra: []string{"UV_PYTHON_DOWNLOADS=never"}}, false, true)
+	// Case C: a trailing `..` through a symlinked ancestor of PINNED_PYTHON_DIR.
+	home = filepath.Join(m.base, "home-dotdot-after-link-anc")
+	outside, marker = filepath.Join(m.base, "outside-dotdot-after-link-anc"), filepath.Join(m.base, "dotdot-after-link-anc.marker")
+	m.mkdirs(filepath.Join(outside, "a/python"))
+	m.fakePython(filepath.Join(outside, "a/wrapper"), "", m.markerPreamble(marker))
+	linkAt(t, filepath.Join(outside, "a"), filepath.Join(home, ".local/share/loomatic"))
+	target = home + "/" + pinDir + "/../wrapper"
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("trailing-dotdot HOOK_PYTHON through symlinked ancestor dir", home, marker, filepath.Join(home, ".local/share/loomatic"),
+		pythonRun{}, true, true)
+	// Case D: a leading and a trailing `..` (the direct home, its linked alias, and an escaping candidate link).
+	realHome := filepath.Join(m.base, "home-dotdot-both-real")
+	m.mkdirs(filepath.Join(realHome, "other"), filepath.Join(realHome, ".local/share/loomatic"))
+	alias := filepath.Join(m.base, "home-dotdot-both-alias")
+	linkAt(t, realHome, alias)
+	outside, marker = filepath.Join(m.base, "outside-dotdot-both"), filepath.Join(m.base, "dotdot-both.marker")
+	m.mkdirs(filepath.Join(outside, "a"))
+	m.fakePython(filepath.Join(outside, "wrapper"), "", m.markerPreamble(marker))
+	linkAt(t, filepath.Join(outside, "a"), filepath.Join(realHome, pinDir))
+	target = realHome + "/other/../" + pinDir + "/../wrapper"
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(realHome), target, true)
+	m.refused(m.pinApp(alias), target, true)
+	candidateHome := filepath.Join(m.base, "home-dotdot-both-cand")
+	m.mkdirs(filepath.Join(candidateHome, "other"), filepath.Join(candidateHome, pinDir), filepath.Join(outside, "a/b"))
+	linkAt(t, filepath.Join(outside, "a/b"), filepath.Join(candidateHome, pinDir, "cpython-"+m.pin+"-esc"))
+	candidateTarget := candidateHome + "/other/../" + pinDir + "/cpython-" + m.pin + "-esc/../../wrapper"
+	m.isExecutableFile(candidateTarget)
+	m.refused(m.pinApp(candidateHome), candidateTarget, true)
+	linkAt(t, target, filepath.Join(alias, hconfig.HookPython))
+	m.unsafeFallback("leading+trailing-dotdot HOOK_PYTHON through symlinked install dir", alias, marker, filepath.Join(realHome, pinDir),
+		pythonRun{}, true, true)
+	// Case E: safe controls: uv's internal minor->patch candidate link, an internal `..` staying inside a real
+	// install_dir, and an external interpreter with `..` outside install_dir.
+	home = filepath.Join(m.base, "home-dotdot-safe")
+	realCandidate := filepath.Join(home, pinDir, "cpython-"+m.pin+".10-real")
+	m.mkdirs(filepath.Join(realCandidate, "lib"), filepath.Join(m.base, "safe-other"))
+	m.fakePython(filepath.Join(realCandidate, "bin", binary), "", "")
+	uvAlias := filepath.Join(home, pinDir, "cpython-"+m.pin+"-alias")
+	linkAt(t, realCandidate, uvAlias)
+	m.fakePython(filepath.Join(m.base, "safe-external-python"), "", "")
+	safe := m.pinApp(home)
+	m.refused(safe, filepath.Join(uvAlias, "bin", binary), false)
+	m.refused(safe, realCandidate+"/lib/../bin/"+binary, false)
+	m.refused(safe, m.base+"/safe-other/../safe-external-python", false)
+}
