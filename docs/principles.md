@@ -552,8 +552,8 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
 - Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
   `installer/tests/test_claude_bootstrap.py`). Codex: `memories = false` and `[memories]` generation and use off
   (`dotfiles/codex/.codex/config.toml`, checked in `installer/tests/test_codex_config_render.py`).
-- `installer/lib/loomatic_installer/engram_config.py` installs the Claude Code (`SessionStart`, `PostCompact`) and Codex (`SessionStart`)
-  hooks on the recorded hook Python; `installer/lib/loomatic_installer/antigravity_config.py` registers Antigravity's `SessionStart` hook
+- `installer/lib/loomatic_installer/engram_config.py` (and the Go installer's `engramcfg`) installs the Claude Code (`SessionStart`,
+  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `agent-memory-hook`; `installer/lib/loomatic_installer/antigravity_config.py` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
 ## 8. Tested changes and cross-vendor review
