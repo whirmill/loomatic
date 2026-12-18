@@ -152,7 +152,7 @@ class ComponentsMixin:
     def sync_component(self, name: str) -> None:
         self.sync_component_files(name)
         config = self.components[name]
-        if name in self.stopped_components:  # its Go commands could not be built (go_ready): nothing synced
+        if name in self.stopped_components:  # nothing but Go commands, which could not be built (go_ready)
             return
         if config["kind"] != "dependencies":  # that kind writes its marker itself, only with its dependencies
             self.write_installed_marker(name, config)
@@ -186,15 +186,21 @@ class ComponentsMixin:
             self.retire_unselected_skills(name)
         if name == "git":
             self.seed_gitconfig_local_from_existing()
+        if config["kind"] == "dependencies" and self.skip_dependency_install and not self.has_component(name):
+            # Configuration only, a dependencies component the home does not have installs nothing, its Go commands
+            # included (effective_components): no readiness to decide.
+            self.runner.log(f"{name} syncs no files; its packages are skipped on a configuration-only run")
+            return
+        # A component that is nothing but its Go commands (go_only: discord) syncs nothing without the pinned Go to
+        # build them. Any other component with go sync roots syncs its other files as usual and skips only its Go
+        # commands, each keeping its former file (install_go_binary checks go_ready).
+        if self.go_only(name) and not self.go_ready(name):
+            return
         if config["kind"] == "sync":
             # antidote rebuilds its static bundle only when the plugin list is newer; refresh_antidote_static moves
             # it aside when this sync changes the list.
             plugins_changed = name == "zsh" and not self.files_match(self.repo_root / "dotfiles/zsh/.zsh_plugins.txt",
                                                                      self.home / ".zsh_plugins.txt")
-            # A component with Go commands syncs nothing of its own without the pinned Go to build them: its files
-            # and commands stay as the last sync left them, consistent with each other.
-            if self.go_sync_roots(config) and not self.go_ready(name):
-                return
             for sync_root in self.sync_roots_for_platform(config):
                 source = self.repo_root / sync_root["source"]
                 target = Path(sync_root["target"].replace("~", str(self.home)))
@@ -218,14 +224,19 @@ class ComponentsMixin:
                 self.setup_rex_agents()
             return
         if config["kind"] == "dependencies":
+            # Its only files are its Go commands, built on every sync (code arrives with every merge).
+            self.sync_go_roots(name, config)
             if self.skip_dependency_install:
-                self.runner.log(f"{name} syncs no files; its packages are skipped on a configuration-only run")
+                files = "builds only its Go commands" if self.go_sync_roots(config) else "syncs no files"
+                self.runner.log(f"{name} {files}; its packages are skipped on a configuration-only run")
                 return
-            # It syncs no files: its marker is written once its packages are (skipped above without them).
+            # Its marker is written once its packages are (skipped above without them).
             self.write_installed_marker(name, config)
             return
         if config["kind"] in CUSTOM_KINDS:
             self.sync_custom_component(CUSTOM_KINDS[config["kind"]], name)
+            # Then the Go commands it declares (go sync roots): its own files are synced before them.
+            self.sync_go_roots(name, config)
             return
         raise BootstrapError(f"Unsupported component kind for {name}: {config['kind']}")
 

@@ -216,15 +216,20 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             issues.append(f"components.{name}.packages is required: a dependencies-kind component installs only "
                           "its packages")
     for name, component in manifest.get("components", {}).items():
-        # A go sync root: a sync component's command package, built into a file under the home.
+        # A go sync root: a component's command package, built into a file under the home. A sync component may have
+        # any sync root; one of another kind (dependencies, a custom kind) only go sync roots, the one kind its own
+        # sync does not handle (bootstrap_app/components.py builds them for it).
         for root in component.get("sync_roots", []):
             if root.get("type") != GO_SYNC_ROOT:
+                if component.get("kind") != "sync":
+                    issues.append(f"components.{name}.sync_roots: a {component.get('kind')} component has only go "
+                                  f"sync roots, not {root.get('type')!r} {root.get('source')!r}")
                 continue
             source, target = str(root.get("source", "")), str(root.get("target", ""))
-            if (component.get("kind") != "sync" or not GO_PACKAGE.fullmatch(source) or not target.startswith("~/")
+            if (not GO_PACKAGE.fullmatch(source) or not target.startswith("~/")
                     or ".." in target.split("/") or target.endswith("/")
                     or set(root) - {"type", "source", "target", "platform", "platforms"}):
-                issues.append(f"components.{name}.sync_roots: a go sync root of a sync component builds source "
+                issues.append(f"components.{name}.sync_roots: a go sync root builds source "
                               "tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than "
                               f"platform or platforms, not {source!r} -> {target!r}")
     # [retired.dependencies]: each former dependency name or alias, mapped to the components carrying it now.

@@ -56,8 +56,11 @@ func (o *Option) valueName() string {
 
 // valuePart is the option's value in the usage and help: its name, or "NAME [NAME ...]" for an Extend option.
 func (o *Option) valuePart() string {
-	if o.kind == extendKind {
+	switch o.kind {
+	case extendKind:
 		return o.valueName() + " [" + o.valueName() + " ...]"
+	case optionalKind:
+		return "[" + o.valueName() + "]"
 	}
 	return o.valueName()
 }

@@ -64,6 +64,7 @@ const (
 	funcKind
 	booleanOptionalKind
 	versionKind
+	optionalKind
 )
 
 // Option is an optional argument (one or more names starting with -).
@@ -81,6 +82,7 @@ type Option struct {
 	list     *[]string
 	convert  func(string) (string, func(), error) // Func's: the converted value's text and what stores it
 	version  string
+	constant string
 	hidden   bool
 }
 
@@ -209,6 +211,13 @@ func Func[T any](p *Parser, target *T, convert func(string) (T, error), help str
 			}
 			return fmt.Sprint(value), func() { *target = value }, nil
 		}})
+}
+
+// OptionalValue adds an option whose value may be left out (nargs="?" with const): --name VALUE or --name=VALUE
+// stores the value, a bare --name stores constant (an argument after it that is an option, or "--", is not its
+// value). Its usage and help show it as --name [VALUE].
+func (p *Parser) OptionalValue(target *string, constant, help string, names ...string) *Option {
+	return p.option(&Option{names: names, help: help, kind: optionalKind, text: target, constant: constant})
 }
 
 // BooleanOptional adds --name and --no-name (argparse.BooleanOptionalAction): target becomes true or false; Given
@@ -694,7 +703,12 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 			return p.takeSeveral(state, o, matched, index)
 		}
 		last := index
-		if !hasValue {
+		if !hasValue && o.kind == optionalKind {
+			value = o.constant
+			if next := index + 1; next < len(state.pattern) && state.pattern[next] == 'A' {
+				value, last = state.args[next], next
+			}
+		} else if !hasValue {
 			var ok bool
 			if value, last, ok = state.value(index); !ok {
 				return index, usageError(p, "argument %s: expected one argument", o.invocation())
@@ -730,7 +744,12 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 			return p.takeSeveral(state, o, name, index)
 		}
 		last := index
-		if value == "" {
+		if value == "" && o.kind == optionalKind {
+			value = o.constant
+			if next := index + 1; next < len(state.pattern) && state.pattern[next] == 'A' {
+				value, last = state.args[next], next
+			}
+		} else if value == "" {
 			var ok bool
 			if value, last, ok = state.value(index); !ok {
 				return index, usageError(p, "argument %s: expected one argument", o.invocation())
@@ -801,7 +820,7 @@ func (o *Option) prepare(name, value string, p *Parser) (func() error, error) {
 			fmt.Fprint(p.stdout(), strings.Join(wrap(o.version, Columns()-2), "\n")+"\n")
 			return ErrVersion
 		}, nil
-	case stringKind:
+	case stringKind, optionalKind:
 		store = func() { *o.text = value }
 	case intKind:
 		number, ok := parseInt(value)

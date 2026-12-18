@@ -21,19 +21,18 @@ setting; Playwright's browser engines are separate distributions.
 
 ## Owned session helper
 
-Resolve the helper relative to this skill. Use a unique session name containing
-the task and lane:
+The helper is the `browser-session` command on PATH (installed with this
+skill). Use a unique session name containing the task and lane:
 
 ```sh
-H='<skill-dir>/scripts/browser_session.py'
-python3 "$H" --session <task>-<lane>-smoke open <url>        # Chrome, ephemeral profile
-python3 "$H" --session <task>-<lane>-smoke snapshot
-python3 "$H" --session <task>-<lane>-smoke click <ref>
-python3 "$H" --session <task>-<lane>-smoke fill <ref> <text>
-python3 "$H" --session <task>-<lane>-smoke console
-python3 "$H" --session <task>-<lane>-smoke requests
-python3 "$H" --session <task>-<lane>-smoke screenshot
-python3 "$H" --session <task>-<lane>-smoke close
+browser-session --session <task>-<lane>-smoke open <url>        # Chrome, ephemeral profile
+browser-session --session <task>-<lane>-smoke snapshot
+browser-session --session <task>-<lane>-smoke click <ref>
+browser-session --session <task>-<lane>-smoke fill <ref> <text>
+browser-session --session <task>-<lane>-smoke console
+browser-session --session <task>-<lane>-smoke requests
+browser-session --session <task>-<lane>-smoke screenshot
+browser-session --session <task>-<lane>-smoke close
 ```
 
 The helper allows only owned-session commands, refuses attachment to existing

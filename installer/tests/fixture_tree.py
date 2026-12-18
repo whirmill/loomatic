@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
+from typing import Any
 
 TESTS = Path(__file__).resolve().parent
 INSTALLER = TESTS.parent
@@ -53,12 +54,11 @@ _shared: Path | None = None
 def sources(repo: Path) -> list[tuple[Path, str, bool]]:
     """Every source the installer reads from repo, as (path, "file" or "dir", executable): the manifest's sync roots
     and the files the engine's own tables name (the Pi whitelist and packages, the memory CLI and its skill, the
-    Worktrunk helper, the orchestration skill: generated, so the checkout keeps one copy of each skill)."""
+    orchestration skill: generated, so the checkout keeps one copy of each skill)."""
     import engram_config
     import orchestration_config
     import pi_config
     import skill_selection
-    import worktrunk_config
 
     manifest = tomllib.loads((repo / "installer/manifest.toml").read_text(encoding="utf-8"))
     found = [(repo / root["source"], root.get("type", "file"), root["target"].startswith("~/.local/bin/"))
@@ -67,8 +67,7 @@ def sources(repo: Path) -> list[tuple[Path, str, bool]]:
     found += [(source, "file", target.parent.name == "bin")
               for source, target, _ in pi_config.source_roots(repo, repo / "home", optional)]
     found += [(repo / source, "file", bool(mode & 0o111)) for source, _, mode in engram_config.FILES]
-    found += [(repo / worktrunk_config.HYDRATE_SOURCE, "file", True), (repo / orchestration_config.SKILL, "file", False),
-              (repo / engram_config.SKILL_SOURCE, "file", False)]
+    found += [(repo / orchestration_config.SKILL, "file", False), (repo / engram_config.SKILL_SOURCE, "file", False)]
     return found
 
 
@@ -138,3 +137,40 @@ def fixture_repo() -> Path:
         atexit.register(shutil.rmtree, holder, True)
         _shared = copy_fixture_repo(holder / "repo")
     return _shared
+
+
+# A stand-in for the pinned Go of a test home (provide_fake_go): `go mod download` succeeds (every module "cached")
+# and `go build ... -o OUT PACKAGE` writes OUT; nothing is compiled. For the suites that install a component with a go
+# sync root (discord) for something else than its build (its skill, its marker); test_go_sync_root.py tests the build.
+FAKE_PINNED_GO = """#!/bin/sh
+[ "$1" = mod ] && exit 0
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift; fi
+  shift
+done
+[ -n "$out" ] || exit 2
+printf 'fixture go build\\n' > "$out"
+"""
+
+
+def provide_fake_go(home: Path, repo: Path) -> Path:
+    """FAKE_PINNED_GO where the installer resolves repo's pinned Go (installer/mise.toml) for home, a --home other than
+    the user's (<home>/.local/share/mise/installs/go/<pin>/bin/go), and return it."""
+    pin = tomllib.loads((repo / "installer/mise.toml").read_text(encoding="utf-8"))["tools"]["go"]
+    go = home / ".local/share/mise/installs/go" / str(pin) / "bin/go"
+    go.parent.mkdir(parents=True, exist_ok=True)
+    go.write_text(FAKE_PINNED_GO, encoding="utf-8")
+    go.chmod(0o755)
+    return go
+
+
+def runs_go(command: list[str], **kwargs: Any) -> bool:
+    """For a test that replaces the runner's run with a recorder: run command for real when it is a go one (the stand-in
+    of provide_fake_go, building a go sync root's command: its file must exist) and say so; any other is left to the
+    recorder. kwargs: Runner.run's (cwd, env)."""
+    if Path(str(command[0])).name != "go":
+        return False
+    subprocess.run(command, cwd=kwargs.get("cwd"), env=kwargs.get("env"), check=True, stdin=subprocess.DEVNULL,
+                   capture_output=True)
+    return True

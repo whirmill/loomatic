@@ -405,38 +405,73 @@ func Newlines(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// Resolve is Path(name).resolve() (not strict) relative to cwd: absolute, symbolic links resolved as far as the
-// path exists, ".." applied after them, the rest kept as written.
+// Resolve is Path(name).resolve() (not strict) relative to cwd: os.path.realpath's walk, with cwd's own links
+// resolved too (Python's getcwd() is the physical directory). Symbolic links are resolved as far as the path exists
+// and ".." applied after them; a link met again while it is being resolved is a loop, kept as written, and a link met
+// again once resolved takes its recorded value (realpath's seen map), the rest kept as written.
 func Resolve(name, cwd string) string {
 	if !strings.HasPrefix(name, "/") {
 		name = cwd + "/" + name
 	}
-	pending := Parts(name)[1:]
-	resolved, hops := "/", 0
-	for len(pending) > 0 {
-		part := pending[0]
-		pending = pending[1:]
-		if part == ".." {
-			resolved = parentOf(resolved)
-			continue
-		}
-		next := strings.TrimSuffix(resolved, "/") + "/" + part
-		target, err := os.Readlink(next)
-		if err != nil { // not a link: kept as it is
-			resolved = next
-			continue
-		}
-		if hops++; hops > 255 { // a loop: the link kept as it is
-			resolved = next
-			continue
-		}
-		parts := Parts(target)
-		if strings.HasPrefix(target, "/") {
-			resolved, parts = "/", parts[1:]
-		}
-		pending = append(parts, pending...)
+	// The parts still to walk, last first; a resolved marker is followed by the link whose target it ends.
+	type part struct {
+		name     string
+		resolved bool
 	}
-	return resolved
+	var rest []part
+	push := func(text string) {
+		split := strings.Split(text, "/")
+		for index := len(split) - 1; index >= 0; index-- {
+			rest = append(rest, part{name: split[index]})
+		}
+	}
+	push(name)
+	path := "/"
+	seen := map[string]*string{}
+	for len(rest) > 0 {
+		next := rest[len(rest)-1]
+		rest = rest[:len(rest)-1]
+		if next.resolved {
+			link := rest[len(rest)-1].name
+			rest = rest[:len(rest)-1]
+			value := path
+			seen[link] = &value
+			continue
+		}
+		if next.name == "" || next.name == "." {
+			continue
+		}
+		if next.name == ".." {
+			path = parentOf(path)
+			continue
+		}
+		newpath := strings.TrimSuffix(path, "/") + "/" + next.name
+		info, err := os.Lstat(newpath)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 { // missing or not a link: kept as it is
+			path = newpath
+			continue
+		}
+		if value, ok := seen[newpath]; ok {
+			if value == nil { // being resolved: a loop, the link kept as it is
+				path = newpath
+			} else {
+				path = *value
+			}
+			continue
+		}
+		target, err := os.Readlink(newpath)
+		if err != nil {
+			path = newpath
+			continue
+		}
+		if strings.HasPrefix(target, "/") {
+			path = "/"
+		}
+		seen[newpath] = nil
+		rest = append(rest, part{name: newpath}, part{resolved: true})
+		push(target)
+	}
+	return path
 }
 
 func parentOf(name string) string {

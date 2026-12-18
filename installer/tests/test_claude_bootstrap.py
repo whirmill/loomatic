@@ -23,7 +23,7 @@ import claude_config
 import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
 from harness_config import HOOK_PYTHON
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -134,6 +134,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
             with self.subTest(edited=edited), tempfile.TemporaryDirectory() as raw:
                 home = Path(raw).resolve()
                 skill = home / ".claude/skills/discord/SKILL.md"
+                provide_fake_go(home, REPO)  # the discord component builds its Go command (stood in for)
                 self.install(self.app(home))
                 self.assertFalse(skill.parent.exists(), "discord skill without the discord component")
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -204,8 +205,9 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 self.assertEqual((home / name).read_bytes(), body)
             # browser-debug is optional (its component is not installed here): only the local file stays.
             self.assertFalse((root / "skills/browser-debug/SKILL.md").exists())
-            checks = root / "skills/implementation/scripts/focused_checks.py"
-            self.assertEqual(checks.read_bytes(), (REPO / "skills/implementation/scripts/focused_checks.py").read_bytes())
+            # The implementation skill is its SKILL.md alone: focused-checks is agent-shell's Go command (#308).
+            implementation = root / "skills/implementation"
+            self.assertEqual(sorted(path.name for path in implementation.iterdir()), ["SKILL.md"])
             forge = root / "skills/forge-pr-workflow/scripts/forge_task.py"
             self.assertEqual(forge.read_bytes(), (REPO / "tools/forge/lib/forge_task.py").read_bytes())
             self.assertEqual(forge.stat().st_mode & 0o777, 0o755)
@@ -298,6 +300,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
     def test_component_selects_cli_worktrunk_and_toolbelt_only_without_skip(self) -> None:
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
+                provide_fake_go(Path(raw), REPO)  # the toolbelt's and worktrunk's Go commands (#308), stood in for
                 app = self.app(Path(raw))
                 # Hermetic: no package manager runs here; the package-list steps are stubbed.
                 with patch.object(app, "install_package_lists") as package_lists:

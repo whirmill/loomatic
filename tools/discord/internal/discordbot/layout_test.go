@@ -1,6 +1,6 @@
 package discordbot
 
-// Layout: channels tree, channel-move, layout, layout-apply (tools/discord/tests/test_discord_cli.py, one test each).
+// Layout: channels tree, channel-move, layout, layout-apply (the former Python suite test_discord_cli.py, one test each).
 
 import (
 	"encoding/json"

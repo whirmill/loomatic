@@ -19,7 +19,7 @@ import skill_selection
 from bootstrap import BootstrapApp, BootstrapError
 from harness_config import HOOK_PYTHON, hook_python_missing
 from render_contracts import render
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -152,6 +152,7 @@ class AntigravityBootstrapTests(unittest.TestCase):
     def test_component_selects_cli_worktrunk_and_toolbelt_only_without_skip(self) -> None:
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
+                provide_fake_go(Path(raw), REPO)  # the toolbelt's and worktrunk's Go commands (#308), stood in for
                 app = self.app(Path(raw))
                 # Hermetic: no package manager runs here; the package-list steps are stubbed.
                 with patch.object(app, "install_package_lists") as package_lists:

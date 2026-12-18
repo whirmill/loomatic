@@ -1,6 +1,8 @@
 """The go sync roots (the Go port, #303/#304): a component's command built from the repository with the pinned Go.
 
-A `type = "go"` sync root names a command package (`source = "tools/<unit>/cmd/<binary>"`) and the file it installs
+A `type = "go"` sync root, on a component of any kind (a sync one's beside its other sync roots, a dependencies one's
+as its only files, a custom kind's after its own files: wt-hydrate, focused-checks, browser-session), names a command
+package (`source = "tools/<unit>/cmd/<binary>"`) and the file it installs
 (`target`, ~/.local/bin/<binary>). Every install, the explicit one and the configuration-only sync (code arrives with
 every merge), builds it with installer/mise.toml's go by its resolved path under mise's installs, never the go on
 PATH (go_build.build_go_binary: offline from the module cache, reproducible, the warm build cache), then places the
@@ -10,9 +12,13 @@ installs: it checks go_ready itself, so no caller can skip it). A selected compo
 go key (and mise) on the explicit install (package_lists.selection); an explicit install whose selection has the go
 key downloads the modules go.sum pins into the user's module cache in its package step, before any configuration is
 written (go mod download, online: a failure stops the run there, prefetch_go_modules). On the configuration-only sync
-a missing Go, or a module missing from the cache, stops that component with one line naming the explicit install, as
-the other skipped package steps do (the run goes on and exits 0); a stopped component the home did not have is not
-recorded as installed.
+a missing Go, or a module missing from the cache, skips that component's Go commands with one line naming the explicit
+install, as the other skipped package steps do (the run goes on and exits 0): each keeps its former file, and the
+component's other files still sync, marked and recorded as otherwise (owner, #308). A component that is nothing but
+its Go commands (go_only: discord) is stopped whole instead and, where the home did not have it, not recorded. Either
+way, one the home did not have brings none of its optional skills (go_unready, decided before the harnesses sync), on
+every run until one builds its commands (the install record's go_skipped). An explicit install decides every selected
+component's readiness before any configuration is written, so a missing pinned Go that is not pending stops it there.
 """
 from __future__ import annotations
 
@@ -20,10 +26,12 @@ import filecmp
 import os
 import shutil
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import package_lists
+import skill_selection
 from bootstrap_manifest import GO_SYNC_ROOT
 from go_build import GO_BUILD_FLAGS, GoBuildError, build_go_binary, download_go_modules, go_modules_cached
 from runner import BootstrapError
@@ -59,17 +67,51 @@ class GoBuildMixin:
         download_go_modules(go, self.repo_root, os.environ, run=self.runner.run)
         self._go_modules_downloaded = True
 
+    def go_only(self, name: str) -> bool:
+        """Whether component name is nothing but its Go commands on this platform: a sync component whose every sync
+        root is a go one (discord). Without its Go it has nothing to sync, so it is stopped whole (go_ready)."""
+        config = self.components.get(name, {})
+        roots = self.sync_roots_for_platform(config)
+        return config.get("kind") == "sync" and bool(roots) and all(root.get("type") == GO_SYNC_ROOT for root in roots)
+
+    def go_commands(self, name: str) -> str:
+        """The names of component name's Go commands on this platform (its go sync roots' targets), for a line."""
+        return ", ".join(Path(root["target"]).name for root in self.go_sync_roots(self.components.get(name, {})))
+
     def go_ready(self, name: str) -> bool:
-        """Whether component name's Go commands can be built now, decided once per run per component (a component
-        it stops joins stopped_components). A dry run always can (it only logs). Otherwise, without the pinned Go:
-        the configuration-only sync stops the component with one line naming the explicit install; an explicit install
-        whose package step left the component pending (mise missing) stops it too (the PENDING line names the rerun);
-        any other explicit install fails (mise install --locked should have put it there)."""
+        """Whether component name's Go commands can be built now, decided once per run per component. A dry run
+        always can (it only logs). Otherwise, without the pinned Go (or a module go.sum pins), the configuration-only
+        sync skips the component's Go commands with one line naming the explicit install, and an explicit install
+        whose package step left the component pending (mise missing) skips them too (the PENDING line names the
+        rerun); any other explicit install fails before configuration (mise install --locked should have put it
+        there). A skipped command keeps its former file. The component's other files still sync and it is marked and
+        recorded as otherwise, unless it is nothing but its Go commands (go_only: discord): then it is stopped whole
+        (stopped_components: nothing synced, not recorded where the home did not have it)."""
         if name not in self.go_ready_decided:
             self.go_ready_decided[name] = self._go_ready_now(name)
-            if not self.go_ready_decided[name]:
+            if not self.go_ready_decided[name] and self.go_only(name):
                 self.stopped_components.add(name)
         return self.go_ready_decided[name]
+
+    def go_unready(self, components: Iterable[str]) -> set[str]:
+        """Those of components with a go sync root that the home does not have and whose Go commands this run cannot
+        build (go_ready, decided now): they bring none of their optional skills (optional_skills, skill_dependents),
+        no skill without its command. A home has one only without its commands while the install record lists it
+        under go_skipped (a run recorded it so, write_install_record; none has built them since): it still counts as
+        not having it. One the home has keeps its skill, as it keeps its former command. Ask once readiness is known:
+        at any point of a configuration-only run, after the package step of an explicit one."""
+        skipped = skill_selection.go_skipped(self.home)
+        return {name for name in components
+                if name in self.components and self.go_sync_roots(self.components[name])
+                and (not self.has_component(name) or name in skipped) and not self.go_ready(name)}
+
+    def _go_skipped(self, name: str, reason: str) -> str:
+        """The line of component name whose Go commands are not built for reason (go_only: the whole component)."""
+        if self.go_only(name):
+            prefix = f"{CONFIGURATION_ONLY} {name} not synced" if self.skip_dependency_install else f"Not syncing {name}"
+            return f"{prefix}: {reason}"
+        prefix = f"{CONFIGURATION_ONLY} {name}" if self.skip_dependency_install else name
+        return f"{prefix}: its Go commands {self.go_commands(name)} not built: {reason}"
 
     def _go_ready_now(self, name: str) -> bool:
         if self.runner.dry_run:
@@ -79,12 +121,17 @@ class GoBuildMixin:
             return self.go_modules_ready(name, go)
         version = go.parent.parent.name
         if getattr(self, "skip_dependency_install", False):
-            self.runner.log(f"{CONFIGURATION_ONLY} {name} not synced: its Go commands build with the pinned Go "
-                            f"{version} (installer/mise.toml), which is not at {go}; an explicit install puts it "
-                            f"there: {EXPLICIT_INSTALL} --components {name}")
+            builds = "its Go commands build" if self.go_only(name) else "they build"
+            self.runner.log(self._go_skipped(name, f"{builds} with the pinned Go {version} (installer/mise.toml), which "
+                                                   f"is not at {go}; an explicit install puts it there: "
+                                                   f"{EXPLICIT_INSTALL} --components {name}"))
             return False
         if name in self.pending_components:
-            self.runner.log(f"Not syncing {name} now: its Go commands wait on the pending packages above")
+            if self.go_only(name):
+                self.runner.log(f"Not syncing {name} now: its Go commands wait on the pending packages above")
+            else:
+                self.runner.log(f"{name}: its Go commands {self.go_commands(name)} not built now: they wait on the "
+                                "pending packages above")
             return False
         raise BootstrapError(f"{name}'s Go commands need the pinned Go {version} at {go}: {EXPLICIT_INSTALL} "
                              f"--components {name} installs it (mise install --locked)")
@@ -92,19 +139,23 @@ class GoBuildMixin:
     def go_modules_ready(self, name: str, go: Path) -> bool:
         """The modules go.sum pins, in the user's module cache: an explicit install that downloaded them in its
         package step (prefetch_go_modules) has them; otherwise (the configuration-only sync, or an explicit install
-        whose selection has no go key) this checks offline, once per run, that they are there, else stops component
-        name with one line naming the explicit install. Nothing is downloaded here, mid-sync."""
+        whose selection has no go key) this checks offline, once per run, that they are there, else skips component
+        name's Go commands with one line naming the explicit install (go_ready). Nothing is downloaded here, mid-sync."""
         if getattr(self, "_go_modules_downloaded", False):
             return True
         if getattr(self, "_go_modules_cached", None) is None:
             self._go_modules_cached = go_modules_cached(go, self.repo_root, os.environ)
         if not self._go_modules_cached:
-            prefix = (f"{CONFIGURATION_ONLY} {name} not synced" if getattr(self, "skip_dependency_install", False)
-                      else f"Not syncing {name}")
-            self.runner.log(f"{prefix}: the Go modules go.sum pins are not all in the module cache, and this sync "
-                            f"downloads nothing; an explicit install downloads them: {EXPLICIT_INSTALL} "
-                            f"--components {name}")
+            self.runner.log(self._go_skipped(name, "the Go modules go.sum pins are not all in the module cache, and "
+                                                   "this sync downloads nothing; an explicit install downloads them: "
+                                                   f"{EXPLICIT_INSTALL} --components {name}"))
         return self._go_modules_cached
+
+    def sync_go_roots(self, name: str, config: dict[str, Any]) -> None:
+        """The go sync roots of a component whose kind syncs no other sync root (dependencies, a custom kind): each
+        command built and installed at its target (sync_go_root)."""
+        for root in self.go_sync_roots(config):
+            self.sync_go_root(name, root["source"], Path(root["target"].replace("~", str(self.home))))
 
     def sync_go_root(self, name: str, source: str, target: Path) -> None:
         """A go sync root of component name: its command package built and installed at target (install_go_binary)."""

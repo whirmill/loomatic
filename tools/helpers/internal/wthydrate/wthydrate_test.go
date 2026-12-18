@@ -334,3 +334,62 @@ func TestLaneStartNeverHydrates(t *testing.T) {
 		}
 	}
 }
+
+// The former limiter's names, built here so that the legacy-name repository guard of tools/mux
+// (tools/mux/tests/lane/test_lane_state_dir_and_wakes.py) finds none in a tracked file: its heavy command, its slot
+// variable's prefix and its slot directory.
+var (
+	formerHeavy     = "herdr" + "-heavy"
+	formerSlotVar   = "HERDR" + "_HEAVY_"
+	formerSlotDir   = "/tmp/" + formerHeavy
+	formerComponent = "herdr" + " component"
+)
+
+// lane-heavy is the only heavy-slot limiter name (#74), the assertions of tools/mux/tests/lane/test_lane_heavy_only.py's
+// test_wt_hydrate_reexecs_through_lane_heavy_only_and_refuses_without_it the other tests here do not make, moved here
+// when wt-hydrate became Go (#308): the former limiter on PATH never runs, the former slot variable neither holds a
+// slot nor reaches the install, the refusal names lane-heavy and the mux component only, and the help names no former
+// limiter.
+func TestLaneHeavyIsTheOnlyLimiterName(t *testing.T) {
+	f := setUp(t)
+	f.write("uv.lock", "x\n", "")
+	decoy := "#!/bin/sh\nprintf '{\"tool\": \"" + formerHeavy + "\", \"argv\": \"%s\"}\\n' \"$*\" >> \"$FAKE_LOG\"\nexit 99\n"
+	uv := "#!/bin/sh\nprintf '{\"tool\": \"uv\", \"argv\": \"%s\", \"slot\": \"%s\", \"former_slot\": \"%s\"}\\n' " +
+		"\"$*\" \"${LANE_HEAVY_SLOT:-}\" \"${" + formerSlotVar + "SLOT:-}\" >> \"$FAKE_LOG\"\n"
+	for name, text := range map[string]string{formerHeavy: decoy, "uv": uv} {
+		if err := os.WriteFile(filepath.Join(f.bin, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heavyCalls := func() []string {
+		var tools []string
+		for _, row := range f.calls("") {
+			if tool := row["tool"].(string); tool != "wt" {
+				tools = append(tools, tool)
+			}
+		}
+		return tools
+	}
+	done := f.hydrate(options{}, "--no-copy")
+	uvCalls := f.calls("uv")
+	if done.code != 0 || !slices.Equal(heavyCalls(), []string{"lane-heavy", "uv"}) || uvCalls[0]["slot"] != "fake" ||
+		uvCalls[0]["former_slot"] != "" {
+		t.Fatalf("with lane-heavy and the former limiter: %+v, calls %v", done, f.calls(""))
+	}
+	os.Remove(filepath.Join(f.bin, "lane-heavy"))
+	for _, extra := range [][]string{nil, {formerSlotVar + "SLOT=held"}} {
+		os.Remove(f.log)
+		refused := f.hydrate(options{extra: extra}, "--no-copy")
+		if refused.code != 69 || heavyCalls() != nil || !strings.Contains(refused.stderr, "lane-heavy") ||
+			!strings.Contains(refused.stderr, "mux component") || strings.Contains(refused.stderr, formerHeavy) ||
+			strings.Contains(refused.stderr, formerComponent) {
+			t.Errorf("without lane-heavy (%q): %+v, calls %v", extra, refused, f.calls(""))
+		}
+	}
+	helped := f.hydrate(options{}, "--help")
+	for _, token := range []string{formerHeavy, formerSlotVar, formerSlotDir} {
+		if helped.code != 0 || strings.Contains(helped.stdout, token) {
+			t.Errorf("--help: exit %d, names %q: %s", helped.code, token, helped.stdout)
+		}
+	}
+}

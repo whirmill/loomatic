@@ -11,11 +11,9 @@ ruff = "2026-12-11T00:00:00Z"
 [manifest]
 members = [
     "loomatic",
-    "loomatic-discord",
     "loomatic-engram",
     "loomatic-forge",
     "loomatic-gpu",
-    "loomatic-helpers",
     "loomatic-installer",
     "loomatic-mux",
     "loomatic-testkit",
@@ -74,21 +72,6 @@ dev = [
 ]
 
 [[package]]
-name = "loomatic-discord"
-version = "0"
-source = { virtual = "tools/discord" }
-
-[package.dev-dependencies]
-dev = [
-    { name = "loomatic-testkit" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
-
-[[package]]
 name = "loomatic-engram"
 version = "0"
 source = { virtual = "tools/engram" }
@@ -126,25 +109,6 @@ dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
 name = "loomatic-gpu"
 version = "0"
 source = { virtual = "tools/gpu" }
-
-[package.dev-dependencies]
-dev = [
-    { name = "loomatic-installer" },
-    { name = "loomatic-testkit" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "loomatic-installer", editable = "installer" },
-    { name = "loomatic-testkit", editable = "tests/testkit" },
-]
-
-[[package]]
-name = "loomatic-helpers"
-version = "0"
-source = { virtual = "tools/helpers" }
 
 [package.dev-dependencies]
 dev = [

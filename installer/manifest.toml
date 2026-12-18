@@ -206,7 +206,7 @@ description = "Rex (superlogical) terminal and multiplexer, the backend of a mac
 # installer/mise.toml (os = ["linux"], locked in mise.lock), with mise from the distro. There the sync roots below
 # install nothing and the component only runs rex skill setup, as on a Mac.
 packages = { brew = ["rex-app"], mise = ["http:rex"], distro = ["mise"] }
-consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings with ~/.config/rex/app-settings.toml, applied only when run by hand.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "On an explicit install on macOS, Rex.app from the cask rex-app of installer/Brewfile with brew bundle --no-upgrade, which adopts an existing /Applications/Rex.app instead of reinstalling it; the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. Skipped while Homebrew has rex-app@snapshot (the casks conflict). No version pin and no upgrade: Rex.app updates itself (Sparkle). Homebrew missing stops the install, naming https://brew.sh; the configuration-only sync installs nothing.", "On Linux it syncs no file but its marker (the files above are macOS only): an explicit install installs rex 1.0.1 (stable build fd6318a2) with mise install --locked, the official tarball checked against the sha256 in installer/mise.toml and mise.lock, linked from ~/.local/bin/rex (a different ~/.local/bin/rex, such as the copy rex server install wrote, moves to the bootstrap backup), then runs the same rex skill setup with that ~/.local/bin/rex. A missing distro mise is reported with its sudo command (exit 75); the configuration-only sync installs nothing.", "Never writes, enables, starts or restarts the systemd units rex server install owns: a running server keeps its version until the user restarts it.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged.", "One backend per machine: the default selection brings it only on a machine told rex, and keeps it where the home has it (its marker ~/.local/state/loomatic/rex.installed or the install record); nothing uninstalls it."]
+consequences = ["Backs up and replaces only ~/.config/rex/init.lua (managed real file); sessions, hosts, pairing, Tailscale state and Rex.app settings stay local. Installs the ~/.local/bin/rex shim (the Rex terminal's binary, else Rex.app's server copy or bundled CLI; exit 127 without Rex.app) and ~/.local/bin/rex-app-settings (a Go command built from tools/helpers/cmd/rex-app-settings with the Go pinned in installer/mise.toml, offline from the module cache an explicit install fills; a conflicting copy, the former Python launcher included, is backed up) with ~/.config/rex/app-settings.toml, applied only when run by hand. On macOS, without the pinned Go or its modules, the configuration-only sync still syncs the component's files and skips only rex-app-settings (its former file stays) with one line naming the explicit install.", "After the sync runs rex skill setup --agent claude --agent codex --agent pi --session-naming=false --json --autostart=false against the bootstrap home (--dry-run on a dry run): Rex writes its rex skill stub and a SessionStart hook for Claude Code and Codex, keeping other hooks; these are Rex's own writes, which the install's backups do not hold. A missing CLI or a Rex error is a skip or a warning, never a failed install.", "On an explicit install on macOS, Rex.app from the cask rex-app of installer/Brewfile with brew bundle --no-upgrade, which adopts an existing /Applications/Rex.app instead of reinstalling it; the cask links $HOMEBREW_PREFIX/bin/rex to the app's server binary. Skipped while Homebrew has rex-app@snapshot (the casks conflict). No version pin and no upgrade: Rex.app updates itself (Sparkle). Homebrew missing stops the install, naming https://brew.sh; the configuration-only sync installs nothing.", "On Linux it syncs no file but its marker (the files above are macOS only): an explicit install installs rex 1.0.1 (stable build fd6318a2) with mise install --locked, the official tarball checked against the sha256 in installer/mise.toml and mise.lock, linked from ~/.local/bin/rex (a different ~/.local/bin/rex, such as the copy rex server install wrote, moves to the bootstrap backup), then runs the same rex skill setup with that ~/.local/bin/rex. A missing distro mise is reported with its sudo command (exit 75); the configuration-only sync installs nothing.", "Never writes, enables, starts or restarts the systemd units rex server install owns: a running server keeps its version until the user restarts it.", "Never starts, stops or reloads Rex or its server (run rex config check and rex config reload explicitly); Herdr is unchanged.", "One backend per machine: the default selection brings it only on a machine told rex, and keeps it where the home has it (its marker ~/.local/state/loomatic/rex.installed or the install record); nothing uninstalls it."]
 targets = ["/Applications/Rex.app", "~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings", "~/.local/state/loomatic/rex.installed"]
 backup_targets = ["~/.config/rex/init.lua", "~/.config/rex/app-settings.toml", "~/.local/bin/rex", "~/.local/bin/rex-app-settings"]
 
@@ -224,12 +224,12 @@ platform = "darwin"
 type = "file"
 backup = true
 
+# The Go command (the Go port, #308): built with the pinned Go (docs/bootstrap.md, go sync roots).
 [[components.rex.sync_roots]]
-source = "tools/helpers/bin/rex-app-settings"
+type = "go"
+source = "tools/helpers/cmd/rex-app-settings"
 target = "~/.local/bin/rex-app-settings"
 platform = "darwin"
-type = "file"
-backup = true
 
 [[components.rex.sync_roots]]
 source = "tools/helpers/bin/rex"
@@ -278,18 +278,26 @@ backup_targets = []
 kind = "dependencies"
 group = "shell"
 label = "Agent toolbelt"
-description = "The agent toolbelt every harness component (pi, claude, codex, antigravity) implies: uv, yq, shellcheck, shfmt, actionlint, ast-grep and glab (version-checked by check_agent_shell_tools), the search tools the root contracts name (ripgrep, fd, fzf, jq, gh), the focused checks of the implementation skill (timeout, yamllint 1.38.0) and the pinned Go 1.27.5 the installer builds Loomatic's Go commands with."
+description = "The agent toolbelt every harness component (pi, claude, codex, antigravity) implies: uv, yq, shellcheck, shfmt, actionlint, ast-grep and glab (version-checked by check_agent_shell_tools), the search tools the root contracts name (ripgrep, fd, fzf, jq, gh), the focused checks of the implementation skill (the focused-checks command, timeout, yamllint 1.38.0) and the pinned Go 1.27.5 the installer builds Loomatic's Go commands with."
 # Every tool from installer/mise.toml on macOS and Linux alike (#249; ast-grep without its sg alias, F10), mise itself
 # from the Brewfile or the distro; coreutils (timeout) from the Brewfile or the distro; yamllint from
 # installer/uv-tools.toml.
 packages = { brew = ["mise", "coreutils"], distro = ["mise", "coreutils"], mise = ["go", "aqua:astral-sh/uv", "aqua:mikefarah/yq", "github:ast-grep/ast-grep", "aqua:gitlab.com/gitlab-org/cli", "aqua:koalaman/shellcheck", "aqua:mvdan/sh", "aqua:rhysd/actionlint", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd", "aqua:junegunn/fzf", "aqua:jqlang/jq", "aqua:cli/cli"], uv = ["yamllint"] }
 # A home whose install record lists the former toolbelt dependencies has this component.
 adopts_dependencies = ["uv", "yq", "shellcheck", "shfmt", "actionlint", "ast-grep", "glab", "ripgrep", "fd", "fzf", "jq", "gh", "timeout", "yamllint"]
-# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
+# Its one file is the focused-checks command (the go sync root below); an explicit install writes this marker, so later
+# installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/agent-shell.installed"
-consequences = ["On an explicit install, on macOS and Linux alike: uv 0.13.9, yq 4.54.3, ast-grep 0.51.3 (ast-grep only, not its sg alias), glab 1.131.0, shellcheck 0.11.0, shfmt 3.14.1, actionlint 1.7.12, ripgrep, fd, fzf, jq and gh with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin, which comes first on PATH; the pinned Go 1.27.5 the same way, but not linked (the installer runs it by its path to build Loomatic's Go commands; the go on PATH stays yours); coreutils (timeout) and mise itself with brew bundle --no-upgrade from installer/Brewfile on macOS, or on Linux the distro-package check, a missing one reported with its sudo command (exit 75), never running sudo. A copy of one of these tools that Homebrew or the distro installed earlier is never removed: the install log names it with the command that removes it.", "Installs yamllint 1.38.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/yamllint. The configuration-only sync installs nothing.", "Writes only the component install marker under ~/.local/state/loomatic: no tool config, and never logs in to gh or glab."]
-targets = ["~/.local/state/loomatic/agent-shell.installed"]
-backup_targets = []
+consequences = ["On an explicit install, on macOS and Linux alike: uv 0.13.9, yq 4.54.3, ast-grep 0.51.3 (ast-grep only, not its sg alias), glab 1.131.0, shellcheck 0.11.0, shfmt 3.14.1, actionlint 1.7.12, ripgrep, fd, fzf, jq and gh with mise install --locked (checked against the sha256 in installer/mise.lock), linked from ~/.local/bin, which comes first on PATH; the pinned Go 1.27.5 the same way, but not linked (the installer runs it by its path to build Loomatic's Go commands; the go on PATH stays yours); coreutils (timeout) and mise itself with brew bundle --no-upgrade from installer/Brewfile on macOS, or on Linux the distro-package check, a missing one reported with its sudo command (exit 75), never running sudo. A copy of one of these tools that Homebrew or the distro installed earlier is never removed: the install log names it with the command that removes it.", "Installs yamllint 1.38.0 from installer/uv-tools.toml (uv tool install, exact pin and resolution cutoff), linked from ~/.local/bin/yamllint. The configuration-only sync installs nothing.", "Builds ~/.local/bin/focused-checks (the implementation skill's focused checks) from tools/helpers/cmd/focused-checks with that pinned Go, on every sync (offline, from the module cache an explicit install fills), as a managed real file (a conflicting copy is backed up); without the pinned Go or its modules the configuration-only sync skips it (its former file stays) with one line naming the explicit install.", "Writes otherwise only the component install marker under ~/.local/state/loomatic: no tool config, and never logs in to gh or glab."]
+targets = ["~/.local/bin/focused-checks", "~/.local/state/loomatic/agent-shell.installed"]
+backup_targets = ["~/.local/bin/focused-checks"]
+
+# The implementation skill's focused checks, a Go command (the Go port, #308): built with the pinned Go on every sync
+# (docs/bootstrap.md, go sync roots), installed once and called by name.
+[[components.agent-shell.sync_roots]]
+type = "go"
+source = "tools/helpers/cmd/focused-checks"
+target = "~/.local/bin/focused-checks"
 
 [components.codex]
 kind = "sync_codex"
@@ -480,12 +488,20 @@ kind = "sync_worktrunk"
 group = "ai"
 label = "Worktrunk for all harnesses"
 description = "Shared Worktrunk config and hooks so Pi, Claude Code and Codex create, name and track worktrees the same way, and wt-hydrate for explicit worktree dependency hydration."
-consequences = ["On an explicit install, Worktrunk 0.84.0 with mise install --locked (the official release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/wt; a different ~/.local/bin/wt (the former ~/.local/share/worktrunk/0.84.0 link included) moves to the run's backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Installs ~/.local/bin/wt-hydrate, run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy); --dry-run only prints the plan."]
+consequences = ["On an explicit install, Worktrunk 0.84.0 with mise install --locked (the official release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/wt; a different ~/.local/bin/wt (the former ~/.local/share/worktrunk/0.84.0 link included) moves to the run's backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Builds ~/.local/bin/wt-hydrate from tools/helpers/cmd/wt-hydrate with the Go pinned in installer/mise.toml (offline, from the module cache an explicit install fills; the former Python launcher moves to the run's backup; without that Go or its modules the configuration-only sync still syncs the component's config and hooks and skips only wt-hydrate, its former file staying, with one line naming the explicit install), run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy); --dry-run only prints the plan."]
 targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
 backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
 # wt itself from installer/mise.toml (aqua:max-sixty/worktrunk, locked in mise.lock), as with every harness component;
 # mise from the Brewfile on macOS and the distro on Linux.
 packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
+
+# wt-hydrate, a Go command (the Go port, #308): the custom kind syncs its managed files, then the go sync root builds
+# it with the pinned Go (docs/bootstrap.md, go sync roots); without that Go only wt-hydrate is skipped (its former
+# file stays), and the config and hooks still sync.
+[[components.worktrunk.sync_roots]]
+type = "go"
+source = "tools/helpers/cmd/wt-hydrate"
+target = "~/.local/bin/wt-hydrate"
 
 [components.herdr]
 kind = "sync"
@@ -498,7 +514,7 @@ description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a ma
 # The herdr TUI comes from installer/mise.toml (github:herdrdev/herdr, locked in mise.lock); mise from the Brewfile on
 # macOS and the distro on Linux.
 packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
-consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-service, herdr-job and via-egress into ~/.local/bin (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
+consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-service, herdr-job and via-egress into ~/.local/bin (via-egress a Go command built from tools/helpers/cmd/via-egress with the Go pinned in installer/mise.toml, offline from the module cache an explicit install fills, the former Python launcher backed up; without that Go or its modules the configuration-only sync still syncs the component's other files and skips only via-egress, its former file staying, with one line naming the explicit install) (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
 targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
 backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
@@ -520,11 +536,11 @@ target = "~/.local/bin/herdr-job"
 type = "file"
 backup = true
 
+# The Go command (the Go port, #308): built with the pinned Go (docs/bootstrap.md, go sync roots).
 [[components.herdr.sync_roots]]
-source = "tools/helpers/bin/via-egress"
+type = "go"
+source = "tools/helpers/cmd/via-egress"
 target = "~/.local/bin/via-egress"
-type = "file"
-backup = true
 
 [[components.herdr.sync_roots]]
 source = "tools/mux/herdr-plugins/autoname"
@@ -623,22 +639,16 @@ group = "ai"
 label = "Discord bot CLI"
 # Opt-in: its install writes this state file, so the configuration-only sync keeps it current where installed.
 installed_marker = "~/.local/state/loomatic/discord.installed"
-description = "Opt-in discord-bot CLI that agent sessions use to drive the user's Discord bot over the REST API v10 (standard library Python, no gateway or daemon); pairs with the shared discord skill."
-consequences = ["Installs ~/.local/bin/discord-bot as a managed real file (a conflicting copy is backed up); it reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
-targets = ["~/.local/bin/discord-bot", "~/.local/lib/discord/discord_cli"]
-backup_targets = ["~/.local/bin/discord-bot", "~/.local/lib/discord/discord_cli"]
+description = "Opt-in discord-bot CLI that agent sessions use to drive the user's Discord bot over the REST API v10 (a Go command built with the pinned Go, no gateway or daemon); pairs with the shared discord skill."
+consequences = ["Builds ~/.local/bin/discord-bot from tools/discord/cmd/discord-bot with the Go pinned in installer/mise.toml (offline, from the module cache an explicit install fills) and installs it as a managed real file (a conflicting copy, the former Python launcher included, is backed up); the former ~/.local/lib/discord stays until removed by hand (docs/cleanup.md). It reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
+targets = ["~/.local/bin/discord-bot"]
+backup_targets = ["~/.local/bin/discord-bot"]
 
+# The Go command (the Go port, #305): its install builds it with the pinned Go (docs/bootstrap.md, go sync roots).
 [[components.discord.sync_roots]]
-source = "tools/discord/bin/discord-bot"
+type = "go"
+source = "tools/discord/cmd/discord-bot"
 target = "~/.local/bin/discord-bot"
-type = "file"
-backup = true
-
-[[components.discord.sync_roots]]
-source = "tools/discord/lib/discord_cli"
-target = "~/.local/lib/discord/discord_cli"
-type = "dir"
-delete = true
 
 [components.browser-debug]
 kind = "dependencies"
@@ -650,11 +660,19 @@ description = "Opt-in pinned Microsoft Playwright CLI for task-owned browser ses
 packages = { brew = ["mise"], distro = ["mise"], mise = ["node", "npm:@playwright/cli"] }
 # A home that installed playwright-cli as a plain dependency (a former default) has this component.
 adopts_dependencies = ["playwright-cli"]
-# It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
+# Its one file is the browser-session command (the go sync root below); an explicit install writes this marker, so later
+# installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/browser-debug.installed"
-consequences = ["On an explicit install, Node 24.24.0 and the Playwright CLI 0.1.25 with mise install --locked (its npm graph checked against its aube sidecar in installer/mise.lock), run by the managed ~/.local/bin/playwright-cli shim on that Node's resolved path (a different ~/.local/bin/playwright-cli moves to the run's backup); the configuration-only sync installs nothing, and on a home without the component marks and enables nothing.", "Enables the shared browser-debug skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one.", "Starts no browser during bootstrap and never touches the user's own browsers or profiles."]
-targets = ["~/.local/state/loomatic/browser-debug.installed"]
-backup_targets = []
+consequences = ["On an explicit install, Node 24.24.0 and the Playwright CLI 0.1.25 with mise install --locked (its npm graph checked against its aube sidecar in installer/mise.lock), run by the managed ~/.local/bin/playwright-cli shim on that Node's resolved path (a different ~/.local/bin/playwright-cli moves to the run's backup); the configuration-only sync installs nothing, and on a home without the component marks and enables nothing.", "Enables the shared browser-debug skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy and keeps an edited one.", "Builds ~/.local/bin/browser-session (the skill's owned-session helper; it writes its pinned browser config under ~/.local/state/loomatic/browser-session when a session opens) from tools/helpers/cmd/browser-session with the pinned Go 1.27.5 from installer/mise.toml, on every sync where the component is installed, as a managed real file (a conflicting copy is backed up); without the pinned Go or its modules the configuration-only sync skips browser-session (its former file stays) with one line naming the explicit install, and a home that did not have the component gets no skill without its command.", "Starts no browser during bootstrap and never touches the user's own browsers or profiles."]
+targets = ["~/.local/bin/browser-session", "~/.local/state/loomatic/browser-debug.installed"]
+backup_targets = ["~/.local/bin/browser-session"]
+
+# The skill's session helper, a Go command (the Go port, #308): built with the pinned Go on every sync where the
+# component is installed (docs/bootstrap.md, go sync roots), called by name.
+[[components.browser-debug.sync_roots]]
+type = "go"
+source = "tools/helpers/cmd/browser-session"
+target = "~/.local/bin/browser-session"
 
 [components.semgrep]
 kind = "dependencies"

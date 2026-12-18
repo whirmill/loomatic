@@ -66,6 +66,9 @@ class SelectionMixin:
         self.stopped_components: set[str] = set()
         # go_ready's answer per component, decided once per run (its stop line printed once).
         self.go_ready_decided: dict[str, bool] = {}
+        # The run's components whose Go commands it cannot build and that the home did not have (gobuild.go_unready,
+        # set by apply_install before any harness syncs): no optional skill of theirs, whatever marker they get mid-run.
+        self._go_unready: set[str] = set()
         # The --dependencies selector (retired names) the run was given, if any: a rerun that names components keeps it.
         self.explicit_dependencies: str | None = None
         # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).
@@ -165,6 +168,12 @@ class SelectionMixin:
         harness is installed where its root contract is."""
         selected = self.implied_components(components)
         run = self.effective_components(selected, skip_dependency_install)
+        if skip_dependency_install:
+            # Configuration only, Go readiness is known before the run (no package step installs Go): a component it
+            # stops brings no skill that would pull harnesses in (go_unready; apply_install sets the mode again).
+            self.skip_dependency_install = True
+            unready = self.go_unready(run)
+            run = [name for name in run if name not in unready]
         newly = (skill_selection.enabled_optional(self.repo_root, self.home, run)
                  - skill_selection.enabled_optional(self.repo_root, self.home))
         if not newly:
@@ -173,8 +182,10 @@ class SelectionMixin:
                 if name in self.components and name not in selected and (self.home / contract).is_file()]
 
     def optional_skills(self) -> set[str]:
-        """The optional shared skills this run installs: their component is selected or already installed."""
-        return skill_selection.enabled_optional(self.repo_root, self.home, self._run_components)
+        """The optional shared skills this run installs: their component is selected or already installed, never one
+        whose Go commands this run cannot build on a home that did not have it (go_unready: the marker its sync writes
+        before a later harness syncs does not count)."""
+        return skill_selection.enabled_optional(self.repo_root, self.home, self._run_components, self._go_unready)
 
     @staticmethod
     def renamed_components(manifest: dict[str, Any]) -> dict[str, str]:
@@ -268,6 +279,12 @@ class SelectionMixin:
         pinned = previous.get(PINNED_COMPONENTS) if self.pinned_record is None else self.pinned_record
         if pinned:
             record[PINNED_COMPONENTS] = pinned  # what later installs without --components select
+        # Recorded without their Go commands on a home that did not have them (go_unready), until a run builds them:
+        # their optional skills stay off on every run until then (skill_selection.enabled_optional, go_unready).
+        built = {name for name, ready in self.go_ready_decided.items() if ready}
+        skipped = ((skill_selection.go_skipped(self.home) | self._go_unready) - built) & set(record["components"])
+        if skipped:
+            record[skill_selection.GO_SKIPPED] = sorted(skipped)
         target = self.install_record_path()
         if target.exists() and {**on_disk, "time": None} == {**record, "time": None}:
             return  # unchanged: a repeat install leaves the home byte-identical

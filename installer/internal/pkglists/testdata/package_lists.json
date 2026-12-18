@@ -1,0 +1,1443 @@
+{
+ "CUTOFF": "2026-12-01T00:00:00Z",
+ "PACKAGES": {
+  "posting": {
+   "uv": [
+    "posting"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "mise": [
+    "aqua:astral-sh/uv"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "lazydocker": {
+   "mise": [
+    "aqua:jesseduffield/lazydocker"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "harlequin": {
+   "uv": [
+    "harlequin"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "mise": [
+    "aqua:astral-sh/uv"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "kubernetes-azure": {
+   "mise": [
+    "aqua:kubernetes/kubernetes/kubectl",
+    "aqua:helm/helm",
+    "aqua:Azure/kubelogin",
+    "aqua:derailed/k9s",
+    "aqua:stern/stern",
+    "aqua:argoproj/argo-cd",
+    "aqua:astral-sh/uv"
+   ],
+   "uv": [
+    "azure-cli"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "nvim": {
+   "brew": [
+    "make",
+    "unzip",
+    "gnu-tar",
+    "curl",
+    "mise"
+   ],
+   "distro": [
+    "base-devel",
+    "make",
+    "unzip",
+    "tar",
+    "curl",
+    "mise"
+   ],
+   "mise": [
+    "node",
+    "aqua:neovim/neovim",
+    "aqua:tree-sitter/tree-sitter",
+    "aqua:jesseduffield/lazygit",
+    "aqua:LuaLS/lua-language-server",
+    "aqua:artempyanykh/marksman",
+    "aqua:BurntSushi/ripgrep",
+    "aqua:sharkdp/fd",
+    "npm:vscode-langservers-extracted",
+    "npm:typescript",
+    "npm:typescript-language-server",
+    "npm:basedpyright",
+    "npm:bash-language-server",
+    "npm:dockerfile-language-server-nodejs",
+    "npm:@microsoft/compose-language-service",
+    "npm:yaml-language-server",
+    "github:tamasfe/taplo",
+    "github:JohnnyMorganz/StyLua",
+    "aqua:astral-sh/uv"
+   ],
+   "uv": [
+    "ruff"
+   ]
+  },
+  "lsp-extra": {
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ],
+   "mise": [
+    "node",
+    "go",
+    "go:golang.org/x/tools/gopls",
+    "aqua:hashicorp/terraform-ls",
+    "github:supabase-community/postgres-language-server",
+    "npm:@tailwindcss/language-server"
+   ]
+  },
+  "toolkit": {
+   "brew": [
+    "mise",
+    "watch",
+    "tree",
+    "pv"
+   ],
+   "distro": [
+    "mise",
+    "procps-ng",
+    "tree",
+    "pv"
+   ],
+   "mise": [
+    "aqua:gitleaks/gitleaks",
+    "aqua:sharkdp/bat",
+    "aqua:direnv/direnv",
+    "aqua:jesseduffield/lazygit",
+    "aqua:astral-sh/uv"
+   ],
+   "uv": [
+    "glances"
+   ]
+  },
+  "dive": {
+   "mise": [
+    "aqua:wagoodman/dive"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "pandoc": {
+   "mise": [
+    "github:jgm/pandoc"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "act": {
+   "mise": [
+    "aqua:nektos/act"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "psql": {
+   "brew": [
+    "libpq"
+   ],
+   "distro": [
+    "postgresql-libs"
+   ]
+  },
+  "redis-cli": {
+   "brew": [
+    "redis"
+   ],
+   "distro": [
+    "valkey"
+   ]
+  },
+  "hadolint": {
+   "mise": [
+    "aqua:hadolint/hadolint"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "ty": {
+   "uv": [
+    "ty"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "mise": [
+    "aqua:astral-sh/uv"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "bash": {
+   "brew": [
+    "bash"
+   ]
+  },
+  "1password-cli": {
+   "mise": [
+    "http:1password-cli"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "codex": {
+   "mise": [
+    "aqua:openai/codex",
+    "aqua:max-sixty/worktrunk"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "pi": {
+   "mise": [
+    "node",
+    "npm:@earendil-works/pi-coding-agent",
+    "aqua:max-sixty/worktrunk"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "browser-debug": {
+   "mise": [
+    "node",
+    "npm:@playwright/cli"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "claude": {
+   "mise": [
+    "aqua:anthropics/claude-code",
+    "aqua:max-sixty/worktrunk"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "antigravity": {
+   "mise": [
+    "http:antigravity-cli",
+    "aqua:max-sixty/worktrunk"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "worktrunk": {
+   "mise": [
+    "aqua:max-sixty/worktrunk"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "git": {
+   "brew": [
+    "git"
+   ],
+   "distro": [
+    "git"
+   ]
+  },
+  "zsh": {
+   "brew": [
+    "zsh",
+    "mise"
+   ],
+   "distro": [
+    "zsh",
+    "mise"
+   ],
+   "mise": [
+    "http:antidote"
+   ]
+  },
+  "herdr": {
+   "mise": [
+    "github:herdrdev/herdr"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "rex": {
+   "brew": [
+    "rex-app"
+   ],
+   "mise": [
+    "http:rex"
+   ],
+   "distro": [
+    "mise"
+   ]
+  },
+  "herdr-app": {
+   "brew": [
+    "herdr-app"
+   ]
+  },
+  "agent-shell": {
+   "brew": [
+    "mise",
+    "coreutils"
+   ],
+   "distro": [
+    "mise",
+    "coreutils"
+   ],
+   "mise": [
+    "go",
+    "aqua:astral-sh/uv",
+    "aqua:mikefarah/yq",
+    "github:ast-grep/ast-grep",
+    "aqua:gitlab.com/gitlab-org/cli",
+    "aqua:koalaman/shellcheck",
+    "aqua:mvdan/sh",
+    "aqua:rhysd/actionlint",
+    "aqua:BurntSushi/ripgrep",
+    "aqua:sharkdp/fd",
+    "aqua:junegunn/fzf",
+    "aqua:jqlang/jq",
+    "aqua:cli/cli"
+   ],
+   "uv": [
+    "yamllint"
+   ]
+  },
+  "semgrep": {
+   "uv": [
+    "semgrep"
+   ],
+   "brew": [
+    "mise"
+   ],
+   "mise": [
+    "aqua:astral-sh/uv"
+   ],
+   "distro": [
+    "mise"
+   ]
+  }
+ },
+ "TOOLBELT_PACMAN": "pacman -T coreutils",
+ "YAMLLINT": "uv tool install --no-progress --python 3.13 --exclude-newer 2026-01-14T00:00:00Z yamllint==1.38.0",
+ "IMPLIES": {
+  "pi": [
+   "agent-shell"
+  ],
+  "claude": [
+   "agent-shell"
+  ],
+  "codex": [
+   "agent-shell"
+  ],
+  "antigravity": [
+   "agent-shell"
+  ]
+ },
+ "BREW": {
+  "installer/Brewfile": [
+   "brew \"mise\"",
+   "brew \"coreutils\"",
+   "brew \"git\"",
+   "brew \"zsh\"",
+   "cask \"rex-app\""
+  ],
+  "installer/Brewfile.optional": [
+   "brew \"bash\"",
+   "brew \"curl\"",
+   "brew \"gnu-tar\"",
+   "brew \"libpq\"",
+   "brew \"make\"",
+   "brew \"pv\"",
+   "brew \"redis\"",
+   "brew \"tree\"",
+   "brew \"unzip\"",
+   "brew \"watch\"",
+   "cask \"herdr-app\""
+  ]
+ },
+ "DISTRO": [
+  "mise",
+  "base-devel",
+  "coreutils",
+  "curl",
+  "git",
+  "make",
+  "postgresql-libs",
+  "procps-ng",
+  "pv",
+  "tar",
+  "tree",
+  "unzip",
+  "valkey",
+  "zsh"
+ ],
+ "OP_URL": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/",
+ "REX_URL": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/{asset}",
+ "MISE": {
+  "node": "24.24.0",
+  "go": "1.27.5",
+  "npm:@earendil-works/pi-coding-agent": {
+   "version": "1.9.1",
+   "minimum_release_age": "2026-12-11T00:00:00Z"
+  },
+  "npm:@playwright/cli": {
+   "version": "0.1.25",
+   "minimum_release_age": "2026-11-19T00:00:00Z"
+  },
+  "aqua:gitleaks/gitleaks": "8.30.1",
+  "aqua:hadolint/hadolint": "2.16.1",
+  "aqua:jesseduffield/lazydocker": "0.25.2",
+  "aqua:nektos/act": "0.2.99",
+  "aqua:wagoodman/dive": "0.13.1",
+  "aqua:kubernetes/kubernetes/kubectl": "1.37.4",
+  "aqua:helm/helm": "4.3.3",
+  "aqua:Azure/kubelogin": "0.2.22",
+  "aqua:derailed/k9s": "0.60.0",
+  "aqua:stern/stern": "1.35.0",
+  "aqua:argoproj/argo-cd": "3.6.6",
+  "aqua:anthropics/claude-code": "2.1.341",
+  "aqua:openai/codex": "0.177.1",
+  "aqua:max-sixty/worktrunk": "0.84.0",
+  "github:herdrdev/herdr": "0.9.5",
+  "aqua:astral-sh/uv": "0.13.9",
+  "aqua:mikefarah/yq": "4.54.3",
+  "github:ast-grep/ast-grep": {
+   "version": "0.51.3",
+   "filter_bins": [
+    "ast-grep"
+   ]
+  },
+  "aqua:gitlab.com/gitlab-org/cli": "1.131.0",
+  "aqua:koalaman/shellcheck": "0.11.0",
+  "aqua:mvdan/sh": "3.14.1",
+  "aqua:rhysd/actionlint": "1.7.12",
+  "aqua:BurntSushi/ripgrep": "16.0.0",
+  "aqua:sharkdp/fd": "10.5.2",
+  "aqua:junegunn/fzf": "0.76.0",
+  "aqua:jqlang/jq": "1.8.2",
+  "aqua:cli/cli": "2.107.0",
+  "aqua:neovim/neovim": "0.12.7",
+  "aqua:tree-sitter/tree-sitter": "0.26.13",
+  "aqua:jesseduffield/lazygit": "0.68.0",
+  "aqua:LuaLS/lua-language-server": "3.19.4",
+  "aqua:artempyanykh/marksman": "2026-02-08",
+  "aqua:sharkdp/bat": "0.27.0",
+  "aqua:direnv/direnv": "2.38.2",
+  "github:jgm/pandoc": "3.14",
+  "npm:vscode-langservers-extracted": {
+   "version": "4.10.0",
+   "minimum_release_age": "2024-05-09T00:00:00Z"
+  },
+  "npm:typescript": {
+   "version": "7.0.2",
+   "minimum_release_age": "2026-07-09T00:00:00Z"
+  },
+  "npm:typescript-language-server": {
+   "version": "5.3.0",
+   "minimum_release_age": "2026-07-09T00:00:00Z"
+  },
+  "npm:basedpyright": {
+   "version": "1.39.9",
+   "minimum_release_age": "2026-06-28T00:00:00Z"
+  },
+  "npm:bash-language-server": {
+   "version": "5.8.1",
+   "minimum_release_age": "2026-09-20T00:00:00Z"
+  },
+  "npm:dockerfile-language-server-nodejs": {
+   "version": "0.15.0",
+   "minimum_release_age": "2025-10-16T00:00:00Z"
+  },
+  "npm:@microsoft/compose-language-service": {
+   "version": "1.0.0",
+   "minimum_release_age": "2026-07-30T00:00:00Z"
+  },
+  "npm:yaml-language-server": {
+   "version": "2.0.0",
+   "minimum_release_age": "2026-10-17T00:00:00Z"
+  },
+  "npm:@tailwindcss/language-server": {
+   "version": "0.16.0",
+   "minimum_release_age": "2026-07-18T00:00:00Z"
+  },
+  "github:JohnnyMorganz/StyLua": "2.6.0",
+  "aqua:hashicorp/terraform-ls": "0.39.1",
+  "github:supabase-community/postgres-language-server": "0.28.2",
+  "go:golang.org/x/tools/gopls": "0.25.0",
+  "github:tamasfe/taplo": {
+   "version": "0.10.0",
+   "platforms": {
+    "linux-arm64": {
+     "checksum": "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3"
+    },
+    "linux-x64": {
+     "checksum": "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"
+    },
+    "macos-arm64": {
+     "checksum": "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d"
+    },
+    "macos-x64": {
+     "checksum": "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"
+    }
+   }
+  },
+  "http:antigravity-cli": {
+   "version": "1.5.28",
+   "rename_exe": "agy",
+   "platforms": {
+    "linux-arm64": {
+     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz",
+     "checksum": "sha256:5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
+    },
+    "linux-x64": {
+     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz",
+     "checksum": "sha256:b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
+    },
+    "macos-arm64": {
+     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz",
+     "checksum": "sha256:ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"
+    },
+    "macos-x64": {
+     "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz",
+     "checksum": "sha256:ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"
+    }
+   }
+  },
+  "http:rex": {
+   "version": "1.0.1",
+   "os": [
+    "linux"
+   ],
+   "platforms": {
+    "linux-arm64": {
+     "url": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz",
+     "checksum": "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"
+    },
+    "linux-x64": {
+     "url": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz",
+     "checksum": "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
+    }
+   }
+  },
+  "http:1password-cli": {
+   "version": "2.43.0",
+   "platforms": {
+    "linux-arm64": {
+     "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_arm64_v2.43.0.zip",
+     "checksum": "sha256:1c346b87679da8e9457a0a2895501c5a3b9289f00f3bfdfdfdffd485eddf9857"
+    },
+    "linux-x64": {
+     "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_linux_amd64_v2.43.0.zip",
+     "checksum": "sha256:bf8618bc435d44f024459f31c7e6c55f7497dcc4f05caf0168c59edd1facc751"
+    },
+    "macos-arm64": {
+     "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_arm64_v2.43.0.zip",
+     "checksum": "sha256:daa3d58fd20852a40607c1f0f7b4e1cc982c266e0894568d7ac3fdc8e70b9a3e"
+    },
+    "macos-x64": {
+     "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/op_darwin_amd64_v2.43.0.zip",
+     "checksum": "sha256:6ca833956fc1a7f87e957f94285557205f97e0cd741bc0bd8e3cc9e60f24ea7e"
+    }
+   }
+  },
+  "http:antidote": {
+   "version": "2.4.0",
+   "platforms": {
+    "linux-arm64": {
+     "url": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
+     "checksum": "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+    },
+    "linux-x64": {
+     "url": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
+     "checksum": "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+    },
+    "macos-arm64": {
+     "url": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
+     "checksum": "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+    },
+    "macos-x64": {
+     "url": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
+     "checksum": "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+    }
+   }
+  }
+ },
+ "EXECUTABLES": {
+  "aqua:jesseduffield/lazydocker": "lazydocker",
+  "aqua:kubernetes/kubernetes/kubectl": "kubectl",
+  "aqua:helm/helm": "helm",
+  "aqua:Azure/kubelogin": "kubelogin",
+  "aqua:derailed/k9s": "k9s",
+  "aqua:stern/stern": "stern",
+  "aqua:argoproj/argo-cd": "argocd",
+  "aqua:anthropics/claude-code": "claude",
+  "aqua:openai/codex": "codex",
+  "http:antigravity-cli": "agy",
+  "aqua:gitlab.com/gitlab-org/cli": "glab",
+  "aqua:astral-sh/uv": "uv",
+  "aqua:mikefarah/yq": "yq",
+  "github:ast-grep/ast-grep": "ast-grep",
+  "aqua:max-sixty/worktrunk": "wt",
+  "aqua:BurntSushi/ripgrep": "rg",
+  "aqua:cli/cli": "gh",
+  "aqua:mvdan/sh": "shfmt",
+  "aqua:neovim/neovim": "nvim",
+  "http:1password-cli": "op",
+  "aqua:koalaman/shellcheck": "shellcheck",
+  "aqua:rhysd/actionlint": "actionlint",
+  "aqua:sharkdp/fd": "fd",
+  "aqua:junegunn/fzf": "fzf",
+  "aqua:jqlang/jq": "jq"
+ },
+ "MISE_URLS": {
+  "go": "https://dl.google.com/go/go1.27.5.",
+  "aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/",
+  "aqua:gitleaks/gitleaks": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/",
+  "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/",
+  "aqua:nektos/act": "https://github.com/nektos/act/releases/download/v0.2.99/",
+  "aqua:wagoodman/dive": "https://github.com/wagoodman/dive/releases/download/v0.13.1/",
+  "aqua:kubernetes/kubernetes/kubectl": "https://dl.k8s.io/v1.37.4/bin/",
+  "aqua:helm/helm": "https://get.helm.sh/helm-v4.3.3-",
+  "aqua:Azure/kubelogin": "https://github.com/Azure/kubelogin/releases/download/v0.2.22/",
+  "aqua:derailed/k9s": "https://github.com/derailed/k9s/releases/download/v0.60.0/",
+  "aqua:stern/stern": "https://github.com/stern/stern/releases/download/v1.35.0/",
+  "aqua:argoproj/argo-cd": "https://github.com/argoproj/argo-cd/releases/download/v3.6.6/",
+  "github:tamasfe/taplo": "https://github.com/tamasfe/taplo/releases/download/0.10.0/",
+  "github:JohnnyMorganz/StyLua": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/",
+  "aqua:hashicorp/terraform-ls": "https://releases.hashicorp.com/terraform-ls/0.39.1/",
+  "github:supabase-community/postgres-language-server": "https://github.com/supabase-community/postgres-language-server/releases/download/0.28.2/",
+  "aqua:anthropics/claude-code": "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-",
+  "aqua:openai/codex": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-",
+  "http:antigravity-cli": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/",
+  "github:herdrdev/herdr": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/",
+  "aqua:max-sixty/worktrunk": "https://github.com/max-sixty/worktrunk/releases/download/v0.84.0/worktrunk-",
+  "http:rex": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/",
+  "aqua:astral-sh/uv": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-",
+  "aqua:mikefarah/yq": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_",
+  "github:ast-grep/ast-grep": "https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-",
+  "aqua:gitlab.com/gitlab-org/cli": "https://gitlab.com/gitlab-org/cli/-/releases/v1.131.0/downloads/glab_1.131.0_",
+  "aqua:koalaman/shellcheck": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.",
+  "aqua:mvdan/sh": "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_",
+  "aqua:rhysd/actionlint": "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_",
+  "aqua:BurntSushi/ripgrep": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-",
+  "aqua:sharkdp/fd": "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-",
+  "aqua:junegunn/fzf": "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-",
+  "aqua:jqlang/jq": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-",
+  "aqua:cli/cli": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_",
+  "aqua:neovim/neovim": "https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-",
+  "aqua:tree-sitter/tree-sitter": "https://github.com/tree-sitter/tree-sitter/releases/download/v0.26.13/tree-sitter-",
+  "aqua:jesseduffield/lazygit": "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_",
+  "aqua:LuaLS/lua-language-server": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-",
+  "aqua:artempyanykh/marksman": "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-",
+  "aqua:sharkdp/bat": "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-",
+  "aqua:direnv/direnv": "https://github.com/direnv/direnv/releases/download/v2.38.2/direnv.",
+  "github:jgm/pandoc": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-",
+  "http:1password-cli": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.43.0/",
+  "http:antidote": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
+  "node": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-"
+ },
+ "FORMER_SHA256": {
+  "github:tamasfe/taplo": {
+   "linux-arm64": {
+    "checksum": "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3"
+   },
+   "linux-x64": {
+    "checksum": "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156"
+   },
+   "macos-arm64": {
+    "checksum": "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d"
+   },
+   "macos-x64": {
+    "checksum": "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2"
+   }
+  },
+  "github:JohnnyMorganz/StyLua": {
+   "macos-arm64": "dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42",
+   "macos-x64": "90779aa873837b2dff8eb3361bd27950303914c24265a59cae0a0d0629d71585",
+   "linux-x64": "a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895",
+   "linux-arm64": "8e67539e5fdf7a81cd03cf592b0df18d3bb96ee17a5ea5d9bf67b86387b903b0"
+  },
+  "aqua:hashicorp/terraform-ls": {
+   "macos-arm64": "07748aa989fc3b9f6e4538ff83bc2e607ebc20c7587ce6556ae555d631e70b1b",
+   "macos-x64": "25814afdbec9163de4ad8db58960195b9fc65ddc5405a5df7163bbdbd08b5325",
+   "linux-x64": "fe2a158e4a1a8ec8047dae9e06c439b468412aa579929ba28b2e1258cedef9c0",
+   "linux-arm64": "a72a6d9f72580cfc30cc06d3c973fd5f55790f62e3ddb195998435070d9af36d"
+  },
+  "github:supabase-community/postgres-language-server": {
+   "macos-arm64": "e6d113284280977265e9d9000a47d9600d0fb58fe6d5d076726328678f5a66ec",
+   "macos-x64": "8c709d766ea9c6715a150dbca7c9c0e07dc0b6e585ba329449b0a22839921eca",
+   "linux-x64": "82ff82e39be65824378afa5d02626a1b42e8d8e48f97cb4938e4d477c8a9be52",
+   "linux-arm64": "7be7de3660df047fd712f8fca4d6c42ecf1515daad952715eb02e29053ce256c"
+  },
+  "github:herdrdev/herdr": {
+   "macos-arm64": "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2",
+   "macos-x64": "5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369",
+   "linux-x64": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
+   "linux-arm64": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c"
+  },
+  "http:rex": {
+   "linux-arm64": {
+    "url": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-arm64.tar.gz",
+    "checksum": "sha256:8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea"
+   },
+   "linux-x64": {
+    "url": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz",
+    "checksum": "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac"
+   }
+  },
+  "aqua:max-sixty/worktrunk": {
+   "macos-arm64": "ab996216f12c57803a791cdd94b19b46bc3110c9ae09149512be82bac9f8bed6",
+   "macos-x64": "bf025e6f29efed1186825829f78c02fb7745d88dca6368886fb503ded7b9110d",
+   "linux-x64": "6a6b2fe1fc630f94402b931b7120c8feecd6d10761c6f36b3aa913c041c61fd5",
+   "linux-arm64": "a6435cc395fe5ac246dbf99285c7dae954f0c267cb2d8b9b3407ca882388498a"
+  },
+  "aqua:openai/codex": {
+   "macos-arm64": "1a293515c27c7208504829f27ccdbdff2d67061c4d9af88f848455e9d3648d02",
+   "macos-x64": "4a0fde4cb6eba874cf718fccb4900c7648001ad51a618ba9c5e9282ea349591e",
+   "linux-x64": "adddda54e486a41e38b700771d4bb0da1a1d51cc77a2b57dbd0ebfb08f06abf3",
+   "linux-arm64": "0524f51c4a8a70af7d34b233fe637fb766283b6aa9803f73d4d9bbf0d8cde305"
+  },
+  "http:antigravity-cli": {
+   "linux-arm64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz",
+    "checksum": "sha256:5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479"
+   },
+   "linux-x64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz",
+    "checksum": "sha256:b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613"
+   },
+   "macos-arm64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz",
+    "checksum": "sha256:ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca"
+   },
+   "macos-x64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz",
+    "checksum": "sha256:ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"
+   }
+  },
+  "aqua:astral-sh/uv": {
+   "linux-x64": "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5",
+   "linux-arm64": "0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
+  },
+  "github:ast-grep/ast-grep": {
+   "linux-x64": "22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47",
+   "linux-arm64": "5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08"
+  },
+  "aqua:gitlab.com/gitlab-org/cli": {
+   "linux-x64": "580dbca43835b47267e512476a442f6b2e8785a82b26ccacee22bd7010662b2d",
+   "linux-arm64": "7c4befd271203745b674caae2a69590ea5f9c6e5dee78bd3b40ba0e2a7c74749"
+  }
+ },
+ "CLAUDE_BINARY_SHA256": {
+  "macos-arm64": "d8764aa714ef64a5b11dfc56015586a1c93f9d013444c721a86d9bc8b1fbebcd",
+  "macos-x64": "d2977486f82fc6ae92767a0858195e8cac62b68f21d83824f79ede195cd22f33",
+  "linux-x64": "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa",
+  "linux-arm64": "b406fb810df10643416b6699bcab0c64a4bb6c7a766b5c09a591ae0f7d3f6b91"
+ },
+ "NPM_SIDECARS": {
+  "npm:@earendil-works/pi-coding-agent": ".mise/locks/npm-earendil-works-pi-coding-agent/1.9.1",
+  "npm:@playwright/cli": ".mise/locks/npm-playwright-cli/0.1.25",
+  "npm:vscode-langservers-extracted": ".mise/locks/npm-vscode-langservers-extracted/4.10.0",
+  "npm:typescript": ".mise/locks/npm-typescript/7.0.2",
+  "npm:typescript-language-server": ".mise/locks/npm-typescript-language-server/5.3.0",
+  "npm:basedpyright": ".mise/locks/npm-basedpyright/1.39.9",
+  "npm:bash-language-server": ".mise/locks/npm-bash-language-server/5.8.1",
+  "npm:dockerfile-language-server-nodejs": ".mise/locks/npm-dockerfile-language-server-nodejs/0.15.0",
+  "npm:@microsoft/compose-language-service": ".mise/locks/npm-microsoft-compose-language-service/1.0.0",
+  "npm:yaml-language-server": ".mise/locks/npm-yaml-language-server/2.0.0",
+  "npm:@tailwindcss/language-server": ".mise/locks/npm-tailwindcss-language-server/0.16.0"
+ },
+ "GO_KEYS": [
+  "go:golang.org/x/tools/gopls"
+ ],
+ "COMPONENT_DEPENDENCIES": {
+  "posting": null,
+  "harlequin": null,
+  "lazydocker": null,
+  "kubernetes-azure": null,
+  "lsp-extra": null,
+  "nvim": null,
+  "pi": null,
+  "browser-debug": null,
+  "toolkit": null,
+  "dive": null,
+  "pandoc": null,
+  "act": null,
+  "psql": null,
+  "redis-cli": null,
+  "hadolint": null,
+  "ty": null,
+  "bash": null,
+  "1password-cli": null,
+  "codex": null,
+  "claude": null,
+  "antigravity": null,
+  "herdr": null,
+  "rex": null,
+  "herdr-app": null,
+  "agent-shell": null,
+  "semgrep": null
+ },
+ "RETIRED": {
+  "toolkit": [
+   "toolkit"
+  ],
+  "bat": [
+   "toolkit"
+  ],
+  "btop": [
+   "toolkit"
+  ],
+  "watch": [
+   "toolkit"
+  ],
+  "direnv": [
+   "toolkit"
+  ],
+  "tree": [
+   "toolkit"
+  ],
+  "pv": [
+   "toolkit"
+  ],
+  "gitleaks": [
+   "toolkit"
+  ],
+  "lazygit": [
+   "toolkit"
+  ],
+  "nvim": [
+   "nvim"
+  ],
+  "neovim": [
+   "nvim"
+  ],
+  "tree-sitter": [
+   "nvim"
+  ],
+  "c-compiler": [
+   "nvim"
+  ],
+  "make": [
+   "nvim"
+  ],
+  "unzip": [
+   "nvim"
+  ],
+  "tar": [
+   "nvim"
+  ],
+  "ruff": [
+   "nvim"
+  ],
+  "curl": [
+   "nvim"
+  ],
+  "base": [
+   "agent-shell",
+   "git",
+   "herdr",
+   "nvim",
+   "toolkit",
+   "zsh"
+  ],
+  "full": [
+   "agent-shell",
+   "browser-debug",
+   "git",
+   "herdr",
+   "nvim",
+   "toolkit",
+   "zsh"
+  ],
+  "git": [
+   "git"
+  ],
+  "zsh": [
+   "zsh"
+  ],
+  "worktrunk": [
+   "worktrunk"
+  ],
+  "rex-app": [
+   "rex"
+  ],
+  "nvm": [
+   "pi"
+  ],
+  "pi-coding-agent": [
+   "pi"
+  ],
+  "playwright-cli": [
+   "browser-debug"
+  ],
+  "herdr": [
+   "herdr"
+  ],
+  "rex": [
+   "rex"
+  ],
+  "herdr-app": [
+   "herdr-app"
+  ],
+  "herdr-core": [],
+  "antigen": [],
+  "dive": [
+   "dive"
+  ],
+  "pandoc": [
+   "pandoc"
+  ],
+  "act": [
+   "act"
+  ],
+  "psql": [
+   "psql"
+  ],
+  "redis-cli": [
+   "redis-cli"
+  ],
+  "hadolint": [
+   "hadolint"
+  ],
+  "ty": [
+   "ty"
+  ],
+  "bash": [
+   "bash"
+  ],
+  "1password-cli": [
+   "1password-cli"
+  ],
+  "tfswitch": [],
+  "argocd": [
+   "kubernetes-azure"
+  ],
+  "az-log-analytics": [],
+  "azure-cli": [
+   "kubernetes-azure"
+  ],
+  "helm": [
+   "kubernetes-azure"
+  ],
+  "k9s": [
+   "kubernetes-azure"
+  ],
+  "kubectl": [
+   "kubernetes-azure"
+  ],
+  "kubelogin": [
+   "kubernetes-azure"
+  ],
+  "kubernetes-azure": [
+   "kubernetes-azure"
+  ],
+  "lsp": [
+   "nvim"
+  ],
+  "lsp-bash": [
+   "nvim"
+  ],
+  "lsp-compose": [
+   "nvim"
+  ],
+  "lsp-docker": [
+   "nvim"
+  ],
+  "lsp-extra": [
+   "lsp-extra"
+  ],
+  "lsp-go": [
+   "lsp-extra"
+  ],
+  "lsp-js-ts": [
+   "nvim"
+  ],
+  "lsp-lua": [
+   "nvim"
+  ],
+  "lsp-markdown": [
+   "nvim"
+  ],
+  "lsp-python": [
+   "nvim"
+  ],
+  "lsp-rust": [],
+  "lsp-sql": [
+   "lsp-extra"
+  ],
+  "lsp-tailwind": [
+   "lsp-extra"
+  ],
+  "lsp-terraform": [
+   "lsp-extra"
+  ],
+  "lsp-toml": [
+   "nvim"
+  ],
+  "lsp-web": [
+   "nvim"
+  ],
+  "lsp-yaml": [
+   "nvim"
+  ],
+  "stern": [
+   "kubernetes-azure"
+  ],
+  "stylua": [
+   "nvim"
+  ],
+  "antigravity-cli": [
+   "antigravity"
+  ],
+  "claude-code": [
+   "claude"
+  ],
+  "codex-cli": [
+   "codex"
+  ],
+  "agent-shell": [
+   "agent-shell"
+  ],
+  "agent-search": [
+   "agent-shell"
+  ],
+  "agent-checks": [
+   "agent-shell"
+  ],
+  "uv": [
+   "agent-shell"
+  ],
+  "yq": [
+   "agent-shell"
+  ],
+  "shellcheck": [
+   "agent-shell"
+  ],
+  "shfmt": [
+   "agent-shell"
+  ],
+  "actionlint": [
+   "agent-shell"
+  ],
+  "ast-grep": [
+   "agent-shell"
+  ],
+  "glab": [
+   "agent-shell"
+  ],
+  "ripgrep": [
+   "agent-shell"
+  ],
+  "fd": [
+   "agent-shell"
+  ],
+  "fzf": [
+   "agent-shell"
+  ],
+  "jq": [
+   "agent-shell"
+  ],
+  "gh": [
+   "agent-shell"
+  ],
+  "timeout": [
+   "agent-shell"
+  ],
+  "yamllint": [
+   "agent-shell"
+  ],
+  "semgrep": [
+   "semgrep"
+  ]
+ },
+ "RETIRED_ALIASES": [
+  "kubernetes-azure",
+  "lsp",
+  "lsp-extra",
+  "toolkit",
+  "nvim",
+  "base",
+  "full",
+  "agent-shell",
+  "agent-search",
+  "agent-checks"
+ ],
+ "UV": {
+  "posting": {
+   "package": "posting==2.11.1",
+   "python": "3.13",
+   "exclude-newer": "2026-12-01T00:00:00Z"
+  },
+  "harlequin": {
+   "package": "harlequin==2.18.0",
+   "python": "3.13",
+   "exclude-newer": "2026-12-01T00:00:00Z",
+   "with": [
+    "harlequin-postgres==1.6.0"
+   ]
+  },
+  "azure-cli": {
+   "package": "azure-cli==2.94.1",
+   "python": "3.13",
+   "exclude-newer": "2026-12-09T00:00:00Z",
+   "with": [
+    "pip==26.3"
+   ]
+  },
+  "ty": {
+   "package": "ty==1.4.0",
+   "python": "3.13",
+   "exclude-newer": "2026-12-11T00:00:00Z"
+  },
+  "ruff": {
+   "package": "ruff==0.17.7",
+   "python": "3.13",
+   "exclude-newer": "2026-12-11T00:00:00Z"
+  },
+  "yamllint": {
+   "package": "yamllint==1.38.0",
+   "python": "3.13",
+   "exclude-newer": "2026-01-14T00:00:00Z"
+  },
+  "semgrep": {
+   "package": "semgrep==1.186.0",
+   "python": "3.13",
+   "exclude-newer": "2026-11-19T00:00:00Z"
+  },
+  "glances": {
+   "package": "glances==5.0.0",
+   "python": "3.13",
+   "exclude-newer": "2026-12-06T00:00:00Z"
+  }
+ },
+ "OPT_IN": [
+  "posting",
+  "lazydocker",
+  "harlequin",
+  "kubernetes-azure",
+  "nvim",
+  "lsp-extra",
+  "toolkit",
+  "dive",
+  "pandoc",
+  "act",
+  "psql",
+  "redis-cli",
+  "hadolint",
+  "ty",
+  "bash",
+  "1password-cli",
+  "herdr-app",
+  "semgrep",
+  "agent-shell",
+  "herdr",
+  "rex"
+ ],
+ "DEFAULT_PACKAGE_COMPONENTS": {
+  "git": [
+   "darwin",
+   "linux",
+   "default"
+  ],
+  "zsh": [
+   "darwin",
+   "linux",
+   "default"
+  ],
+  "worktrunk": [
+   "darwin",
+   "linux",
+   "default"
+  ],
+  "codex": [
+   "darwin",
+   "linux",
+   "default"
+  ],
+  "pi": [
+   "darwin",
+   "linux",
+   "default"
+  ],
+  "claude": [
+   "darwin",
+   "linux",
+   "default"
+  ],
+  "antigravity": [
+   "darwin",
+   "linux",
+   "default"
+  ]
+ },
+ "MOVED": [
+  "posting",
+  "lazydocker",
+  "harlequin",
+  "bat",
+  "btop",
+  "watch",
+  "direnv",
+  "tree",
+  "pv",
+  "gitleaks",
+  "lazygit",
+  "neovim",
+  "tree-sitter",
+  "c-compiler",
+  "make",
+  "unzip",
+  "tar",
+  "ruff",
+  "curl",
+  "git",
+  "zsh",
+  "worktrunk",
+  "rex-app",
+  "nvm",
+  "pi-coding-agent",
+  "playwright-cli",
+  "herdr",
+  "rex",
+  "herdr-app",
+  "herdr-core",
+  "antigen",
+  "dive",
+  "pandoc",
+  "act",
+  "psql",
+  "redis-cli",
+  "hadolint",
+  "ty",
+  "bash",
+  "1password-cli",
+  "tfswitch",
+  "argocd",
+  "az-log-analytics",
+  "azure-cli",
+  "helm",
+  "k9s",
+  "kubectl",
+  "kubelogin",
+  "lsp-bash",
+  "lsp-compose",
+  "lsp-docker",
+  "lsp-go",
+  "lsp-js-ts",
+  "lsp-lua",
+  "lsp-markdown",
+  "lsp-python",
+  "lsp-rust",
+  "lsp-sql",
+  "lsp-tailwind",
+  "lsp-terraform",
+  "lsp-toml",
+  "lsp-web",
+  "lsp-yaml",
+  "stern",
+  "stylua",
+  "antigravity-cli",
+  "claude-code",
+  "codex-cli",
+  "uv",
+  "yq",
+  "shellcheck",
+  "shfmt",
+  "actionlint",
+  "ast-grep",
+  "glab",
+  "ripgrep",
+  "fd",
+  "fzf",
+  "jq",
+  "gh",
+  "timeout",
+  "yamllint",
+  "semgrep",
+  "lsp-extra"
+ ],
+ "LOCK_PLATFORMS": [
+  "linux-arm64",
+  "linux-x64",
+  "macos-arm64",
+  "macos-x64"
+ ],
+ "MISE_DIRS": [
+  "MISE_DATA_DIR",
+  "MISE_CACHE_DIR",
+  "MISE_STATE_DIR",
+  "MISE_CONFIG_DIR"
+ ],
+ "SYSTEM_TOOLS": [
+  "sh",
+  "bash",
+  "env",
+  "cat",
+  "mkdir",
+  "chmod",
+  "basename",
+  "git",
+  "ls",
+  "tr"
+ ],
+ "NPM_BINS": {
+  "npm:@earendil-works/pi-coding-agent": [
+   "pi",
+   "dist/bundle/cli.js"
+  ],
+  "npm:@playwright/cli": [
+   "playwright-cli",
+   "playwright-cli.js"
+  ]
+ },
+ "FAKE": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\n",
+ "FAKE_MISE": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nprintf 'mise-env %s %s %s %s\\n' \"$MISE_GLOBAL_CONFIG_FILE\" \"$MISE_LOCKED\" \"$MISE_DATA_DIR\" \"$PWD\" >> \"$FAKE_LOG\"\ninstalls=\"$MISE_DATA_DIR/installs\"\ntool() {\n  case \"$1\" in\n    aqua:jesseduffield/lazydocker) echo lazydocker 0.25.2 ;;\n    aqua:kubernetes/kubernetes/kubectl) echo kubectl 1.37.4 ;;\n    aqua:helm/helm) echo helm 4.3.3 ;;\n    aqua:Azure/kubelogin) echo kubelogin 0.2.22 ;;\n    aqua:derailed/k9s) echo k9s 0.60.0 ;;\n    aqua:stern/stern) echo stern 1.35.0 ;;\n    aqua:argoproj/argo-cd) echo argocd 3.6.6 ;;\n    aqua:anthropics/claude-code) echo claude 2.1.341 ;;\n    aqua:openai/codex) echo codex 0.177.1 ;;\n    http:antigravity-cli) echo agy 1.5.28 ;;\n    aqua:gitlab.com/gitlab-org/cli) echo glab 1.131.0 ;;\n    aqua:astral-sh/uv) echo uv 0.13.9 ;;\n    aqua:mikefarah/yq) echo yq 4.54.3 ;;\n    github:ast-grep/ast-grep) echo ast-grep 0.51.3 ;;\n    aqua:max-sixty/worktrunk) echo wt 0.84.0 ;;\n    aqua:BurntSushi/ripgrep) echo rg 16.0.0 ;;\n    aqua:cli/cli) echo gh 2.107.0 ;;\n    aqua:mvdan/sh) echo shfmt 3.14.1 ;;\n    aqua:neovim/neovim) echo nvim 0.12.7 ;;\n    http:1password-cli) echo op 2.43.0 ;;\n    aqua:koalaman/shellcheck) echo shellcheck 0.11.0 ;;\n    aqua:rhysd/actionlint) echo actionlint 1.7.12 ;;\n    aqua:sharkdp/fd) echo fd 10.5.2 ;;\n    aqua:junegunn/fzf) echo fzf 0.76.0 ;;\n    aqua:jqlang/jq) echo jq 1.8.2 ;;\n    *) name=\"${1##*/}\"; echo \"${name#*:}\" \"$(printf %s \"$1\" | tr ':/@' '___')\" ;;\n  esac\n}\nnode_dir=\"$installs/node/24.24.0/bin\"\ngo_dir=\"$installs/go/1.27.5/bin\"\nantidote_dir=\"$installs/http-antidote/2.4.0\"\nwhere() {\n  case \"$1\" in\n    http:antidote) echo \"${FAKE_ANTIDOTE_WHERE-$antidote_dir}\" ;;\n    npm:@earendil-works/pi-coding-agent) echo \"$installs/earendil-works-pi-coding-agent/1.9.1\" ;;\n    npm:@playwright/cli) echo \"$installs/playwright-cli/0.1.25\" ;;\n  esac\n}\ncase \"$1\" in\n  install) env > \"$FAKE_LOG.env\"; ls -A \"$MISE_CONFIG_DIR\" > \"$FAKE_LOG.config-dir\"; shift 2\n    for key in \"$@\"; do\n      if [ \"$key\" = node ]; then\n        mkdir -p \"$node_dir\"\n        for name in node npm npx; do printf '#!/bin/sh\\necho %s\\n' \"$name\" > \"$node_dir/$name\"; chmod 755 \"$node_dir/$name\"; done\n        continue\n      fi\n      if [ \"$key\" = go ]; then  # the pinned Go the go sync roots build with (fixture_tree.FAKE_PINNED_GO)\n        mkdir -p \"$go_dir\" && cat > \"$go_dir/go\" <<'FAKE_GO_EOF'\n#!/bin/sh\n[ \"$1\" = mod ] && exit 0\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift; fi\n  shift\ndone\n[ -n \"$out\" ] || exit 2\nprintf 'fixture go build\\n' > \"$out\"\nFAKE_GO_EOF\n        chmod 755 \"$go_dir/go\"\n        continue\n      fi\n      if [ \"$key\" = http:antidote ]; then\n        mkdir -p \"$antidote_dir/functions\" && printf '# antidote\\n' > \"$antidote_dir/antidote.zsh\"\n        continue\n      fi\n      root=$(where \"$key\")\n      if [ -n \"$root\" ]; then\n        package=\"$root/node_modules/${key#npm:}\"; mkdir -p \"$package\"\n        case \"$key\" in\n          npm:@earendil-works/pi-coding-agent) printf '{\"bin\": {\"pi\": \"dist/bundle/cli.js\"}}\\n' > \"$package/package.json\"\n            file=\"$package/dist/bundle/cli.js\"; mkdir -p \"${file%/*}\"; printf '// pi\\n' > \"$file\" ;;\n          npm:@playwright/cli) printf '{\"bin\": {\"playwright-cli\": \"playwright-cli.js\"}}\\n' > \"$package/package.json\"\n            file=\"$package/playwright-cli.js\"; mkdir -p \"${file%/*}\"; printf '// playwright-cli\\n' > \"$file\" ;;\n        esac\n        continue\n      fi\n      set -- $(tool \"$key\"); dir=\"$installs/$1/$2\"\n      mkdir -p \"$dir\" && printf '#!/bin/sh\\necho %s\\n' \"$1\" > \"$dir/$1\" && chmod 755 \"$dir/$1\" && printf 'license\\n' > \"$dir/LICENSE\"\n      if [ \"$1\" = uv ]; then cat \"${0%/*}/../fake-uv/uv\" > \"$dir/uv\"; fi\n    done ;;\n  bin-paths) if [ \"$2\" = node ]; then echo \"$node_dir\"; else set -- $(tool \"$2\"); echo \"$installs/$1/$2\"; fi ;;\n  where) where \"$2\" ;;\nesac\n",
+ "FAKE_UV": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\n[ \"$1\" = \"--version\" ] && echo \"uv 0.13.9\"\n[ \"$1\" = \"tool\" ] && printf 'uv-env %s %s\\n' \"$UV_TOOL_DIR\" \"$UV_TOOL_BIN_DIR\" >> \"$FAKE_LOG\"\nexit 0\n",
+ "FAKE_PACMAN": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nif [ \"$1\" = \"-T\" ] && [ -n \"$FAKE_MISSING\" ]; then echo \"$FAKE_MISSING\"; exit 127; fi\nif [ \"$1\" = \"-Qqo\" ]; then echo \"pkg-$(basename \"$2\")\"; fi\nexit 0\n",
+ "FAKE_BREW": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nfor arg in \"$@\"; do case \"$arg\" in --file=*) cat \"${arg#--file=}\" >> \"$FAKE_LOG\" ;; esac; done\n",
+ "NVIM_MISE": [
+  "npm:vscode-langservers-extracted",
+  "npm:typescript",
+  "npm:typescript-language-server",
+  "npm:basedpyright",
+  "npm:bash-language-server",
+  "npm:dockerfile-language-server-nodejs",
+  "npm:@microsoft/compose-language-service",
+  "npm:yaml-language-server",
+  "github:tamasfe/taplo",
+  "github:JohnnyMorganz/StyLua"
+ ],
+ "LSP_EXTRA_MISE": [
+  "go:golang.org/x/tools/gopls",
+  "aqua:hashicorp/terraform-ls",
+  "github:supabase-community/postgres-language-server",
+  "npm:@tailwindcss/language-server"
+ ],
+ "MISE_ENTRY": {
+  "brew": [
+   "mise"
+  ],
+  "distro": [
+   "mise"
+  ]
+ },
+ "NODE": "node",
+ "PI_KEY": "npm:@earendil-works/pi-coding-agent",
+ "PLAYWRIGHT_KEY": "npm:@playwright/cli",
+ "UV_ENTRY": {
+  "brew": [
+   "mise"
+  ],
+  "mise": [
+   "aqua:astral-sh/uv"
+  ],
+  "distro": [
+   "mise"
+  ]
+ },
+ "TOOLBELT_MISE": [
+  "aqua:astral-sh/uv",
+  "aqua:mikefarah/yq",
+  "github:ast-grep/ast-grep",
+  "aqua:gitlab.com/gitlab-org/cli",
+  "aqua:koalaman/shellcheck",
+  "aqua:mvdan/sh",
+  "aqua:rhysd/actionlint",
+  "aqua:BurntSushi/ripgrep",
+  "aqua:sharkdp/fd",
+  "aqua:junegunn/fzf",
+  "aqua:jqlang/jq",
+  "aqua:cli/cli"
+ ],
+ "EDITOR_MISE": [
+  "aqua:neovim/neovim",
+  "aqua:tree-sitter/tree-sitter",
+  "aqua:jesseduffield/lazygit",
+  "aqua:LuaLS/lua-language-server",
+  "aqua:artempyanykh/marksman",
+  "aqua:BurntSushi/ripgrep",
+  "aqua:sharkdp/fd"
+ ],
+ "WORKTRUNK": "aqua:max-sixty/worktrunk",
+ "ANTIDOTE_KEY": "http:antidote",
+ "ANTIDOTE_URL": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
+ "ANTIDOTE_SHA256": "sha256:c35f87c063211ffb4b39de4f152b7846e3df6335aa8f4fe6edd19ea0dae3046b"
+}

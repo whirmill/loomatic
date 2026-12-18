@@ -153,7 +153,7 @@ connecting machine can open a shell on the target without a prompt.
 ssh -T git@github.com                                  # Hi <user>! You've successfully authenticated…
 git log -1 --format='%G? %GF %cn <%ce>'                # G, expected fingerprint, your identity
 gh api repos/<owner>/<repo>/commits/<sha> --jq '.commit.verification | "\(.verified) \(.reason)"'
-uv run pytest tools/helpers/tests/test_agent_signing.py  # hermetic process-tree tests
+go test ./tools/helpers/internal/scripts -run Sign  # hermetic process-tree tests (Go env: AGENTS.md)
 ```
 
 Expected fingerprints: `ssh-keygen -lf ~/.ssh/id_ed25519_<harness>_github.pub`.

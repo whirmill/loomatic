@@ -27,7 +27,7 @@ import worktrunk_config
 from bootstrap import BootstrapApp
 from bootstrap_platforms.linux import LinuxPlatform
 from bootstrap_platforms.macos import MacOSPlatform
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -121,6 +121,8 @@ class RexAgentSetupTests(unittest.TestCase):
         return BootstrapApp(repo_root=REPO, home=self.home, manifest=MANIFEST, dry_run=dry_run)
 
     def install(self, components: list[str], *, dry_run: bool = False) -> str:
+        if not dry_run:  # rex-app-settings is a Go command (#308): the pinned Go, stood in for
+            provide_fake_go(self.home, REPO)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.app(dry_run=dry_run).apply_install(components=components, dependencies=[],
@@ -285,7 +287,9 @@ class RexAgentSetupTests(unittest.TestCase):
         mac.platform = MacOSPlatform(key="darwin")
         mac.told_mux_backend = "rex"
         self.assertIn("rex", mac.default_components())
-        self.assertEqual(mac.package_selection(["rex"]), {"brew": ["rex-app"], "distro": [], "mise": [], "uv": []})
+        # With the go key (and mise) for rex-app-settings, a Go command since #308.
+        self.assertEqual(mac.package_selection(["rex"]), {"brew": ["rex-app", "mise"], "distro": [], "mise": ["go"],
+                                                          "uv": []})
 
     def test_summary_rejects_reports_without_steps(self) -> None:
         for output in ("", "[]", '{"steps": "x"}', '{"steps": [1]}'):

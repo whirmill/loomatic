@@ -268,5 +268,5 @@ func TestPathsBaseAndGitErrors(t *testing.T) {
 		}
 	}
 	f.git(f.repo, "update-ref", "-d", "refs/remotes/origin/main")
-	expect(t, f.run().stderr, "pass --base REF or the paths")
+	expect(t, f.run().stderr, "focused-checks: ", "pass --base REF or the paths")
 }

@@ -1,5 +1,5 @@
 // Package discordbot is the discord-bot CLI: one Discord bot driven through the REST API v10 (no gateway, no
-// daemon), a port of tools/discord/lib/discord_cli with the same commands, flags, output, exit codes and messages.
+// daemon), the port of the former Python discord_cli (removed by #305) with the same commands, flags, output, exit codes and messages.
 //
 // Auth comes from DISCORD_BOT_TOKEN, or else from a literal export line of ~/.config/zsh/secrets.zsh (read, never
 // run); the token is never printed. Exit codes: 0 ok, 1 Discord or network error, 2 usage or missing token, 3 wait

@@ -597,7 +597,7 @@ def go_jobs_follow_the_design(go_units: dict[str, Unit], on: dict[str, list[Job]
 
 
 def test_the_nightly_go_design_on_a_synthetic_unit(tmp_path: Path) -> None:
-    # No unit is Go yet (#304): the rule stage 1 follows when it adds its unit, checked on the synthetic one.
+    # The rule every Go unit follows (discord the first, #305), checked on the synthetic two.
     root = synthetic_repo(tmp_path)
     found = units(root)
     go_units = {name: unit for name, unit in found.items() if unit.kind == "go"}
@@ -624,14 +624,14 @@ def test_the_nightly_go_design_on_a_synthetic_unit(tmp_path: Path) -> None:
 
 def test_nightly_runs_the_shared_go_packages_and_the_test_kit_on_ubuntu_and_macos(tmp_path: Path) -> None:
     # pr-gate runs internal/ and tests/gokit on Ubuntu only: nightly's go-core runs them on both, with or without Go
-    # units (none yet, and the synthetic two).
+    # units (the repository's, and the synthetic two).
     text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
     on: dict[str, list[Job]] = {"ubuntu-latest": [], "macos-latest": []}
     for job in jobs(text, "nightly.yml"):
         for runner in job_oses(job):
             on[runner].append(job)
     assert [job.inputs["packages"].split() for job in on["macos-latest"] if job.id == GO_CORE_JOB] == [GO_CORE_PACKAGES]
-    assert go_jobs_follow_the_design({}, on) == []
+    assert go_jobs_follow_the_design({name: unit for name, unit in UNITS.items() if unit.kind == "go"}, on) == []
     root = synthetic_repo(tmp_path)
     go_units = {name: unit for name, unit in units(root).items() if unit.kind == "go"}
     called = f"./.github/workflows/{GO_UNIT}"

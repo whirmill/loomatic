@@ -1,5 +1,5 @@
 // Package browsersession runs one explicitly named Playwright CLI session with finite idle expiry, the port of
-// skills/browser-debug/scripts/browser_session.py: only the owned-session commands, never a session, expiry,
+// the browser-debug skill's former scripts/browser_session.py: only the owned-session commands, never a session, expiry,
 // profile or attachment override, an isolated configuration and the pinned playwright-cli.
 package browsersession
 
@@ -34,7 +34,8 @@ const Pin = "0.1.25"
 // DefaultIdleTimeoutMS is the session's idle expiry unless --idle-timeout-ms says otherwise.
 const DefaultIdleTimeoutMS = 600000
 
-// OwnedBrowserConfig is the session's configuration (the skill's scripts/owned-browser.json).
+// OwnedBrowserConfig is the session's configuration (owned-browser.json beside this file; the runtime probe,
+// installer/checks/check_browser_runtime.py, checks the same file).
 //
 //go:embed owned-browser.json
 var OwnedBrowserConfig []byte
@@ -279,6 +280,11 @@ func run(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stder
 	command.Env = env
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	err := command.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It exited 0, and a background process it started (playwright-cli's daemon) kept the pipes of a non-file
+		// stdio open: WaitDelay closed them. Its status stands; nothing failed to start.
+		err = nil
+	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return 0, errors.New(py.Strerror(err))

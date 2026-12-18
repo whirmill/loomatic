@@ -17,7 +17,7 @@ import skill_selection
 from bootstrap import BootstrapApp
 from bootstrap_manifest import recorded_components, validate_manifest
 from loomatic_paths import INSTALL_RECORD
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -118,6 +118,7 @@ class SkillSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw) / "home"
             record(home, components=list(HARNESSES), dependencies=["playwright-cli", "semgrep"])
+            provide_fake_go(home, REPO)  # agent-shell's, worktrunk's and browser-debug's Go commands (#308)
             self.assertTrue({"browser-debug", "semgrep"} <= set(self.app(home).installed_opt_in_components()))
             # The run syncs them. Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed, and so
             # are the package-list steps (the harness CLIs' mise install).
@@ -164,9 +165,34 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertFalse((home / ".claude/skills/browser-debug").exists())
             self.assertFalse((home / ".local/state/loomatic/browser-debug.installed").exists())
             self.assertNotIn("browser-debug", json.loads((home / INSTALL_RECORD).read_text())["components"])
-            # A sync component (discord) syncs its files without dependencies: its skill comes with it.
-            self.install(home, ["claude", "discord"], skip=True)
+            # A plain sync component (posting) syncs without dependencies: its optional skill comes with it.
+            self.install(home, ["claude", "posting"], skip=True)
+            self.assertTrue((home / ".claude/skills/api-probes/SKILL.md").is_file())
+
+    def test_a_component_its_go_cannot_build_neither_enables_nor_records_itself(self) -> None:
+        # A component with a go sync root (discord) the configuration-only sync stops (no pinned Go, gobuild.go_ready)
+        # and that the home did not have brings nothing: no command, no marker, no record entry, no optional skill,
+        # and no installed harness is pulled into the sync for it (skill_dependents).
+        marker, binary = ".local/state/loomatic/discord.installed", ".local/bin/discord-bot"
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            self.install(home, ["claude"], skip=True)
+            self.assertEqual(self.app(home).skill_dependents(["discord"], True), [])
+            app = self.install(home, ["claude", "discord"], skip=True)
+            self.assertEqual(app.stopped_components, {"discord"})
+            self.assertFalse((home / ".claude/skills/discord").exists())
+            self.assertFalse((home / binary).exists())
+            self.assertFalse((home / marker).exists())
+            self.assertNotIn("discord", json.loads((home / INSTALL_RECORD).read_text())["components"])
+            # With the pinned Go there, the same sync builds its command and brings its skill.
+            provide_fake_go(home, REPO)
+            self.assertEqual(self.app(home).skill_dependents(["discord"], True), ["claude"])
+            app = self.install(home, ["claude", "discord"], skip=True)
+            self.assertEqual(app.stopped_components, set())
             self.assertTrue((home / ".claude/skills/discord/SKILL.md").is_file())
+            self.assertTrue((home / binary).is_file())
+            self.assertTrue((home / marker).is_file())
+            self.assertIn("discord", json.loads((home / INSTALL_RECORD).read_text())["components"])
 
     def test_selecting_a_skill_component_alone_syncs_the_installed_harnesses(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

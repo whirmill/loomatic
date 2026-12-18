@@ -184,7 +184,7 @@ func runMainWith(gh *fakeGh, environ []string, args ...string) (int, string, str
 		environ = []string{}
 	}
 	var stdout, stderr bytes.Buffer
-	code := Main(args, Deps{Prog: "nightly_rerun.py", Environ: environ, Stdout: &stdout, Stderr: &stderr, Gh: gh.call})
+	code := Main(args, Deps{Prog: "nightly-rerun", Environ: environ, Stdout: &stdout, Stderr: &stderr, Gh: gh.call})
 	return code, stdout.String(), stderr.String()
 }
 
@@ -304,7 +304,8 @@ func TestTheCommandRunsGhFromPathAndFailsWhenGhFails(t *testing.T) {
 	if !slices.Contains(strings.Split(string(logged), "\n"), fmt.Sprintf("run rerun %d --failed --repo %s", run, repo)) {
 		t.Errorf("gh calls %q", logged)
 	}
-	if code, stderr := start("GH_FAIL=1"); code != 1 || !strings.Contains(stderr, "HTTP 403") {
+	if code, stderr := start("GH_FAIL=1"); code != 1 || !strings.Contains(stderr, "HTTP 403") ||
+		!strings.HasPrefix(stderr, "nightly-rerun: gh run rerun ") {
 		t.Errorf("failing gh: exit %d, %q", code, stderr)
 	}
 }

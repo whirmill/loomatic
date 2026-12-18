@@ -287,7 +287,8 @@ where this applies, and how to opt out:
 ```sh
 python3 installer/checks/check_antigravity_runtime.py
 uv run --locked pytest installer/tests/test_antigravity_bootstrap.py tools/engram/tests/test_engram_bootstrap.py \
-  tools/helpers/tests/test_agent_signing.py tools/mux/tests/lane/test_lane_core.py tools/mux/tests/lane/test_lane_*.py
+  tools/mux/tests/lane/test_lane_core.py tools/mux/tests/lane/test_lane_*.py
+go test ./tools/helpers/internal/scripts -run Sign  # the signer (Go env: AGENTS.md)
 python3 installer/sync.py render-contracts
 ```
 
