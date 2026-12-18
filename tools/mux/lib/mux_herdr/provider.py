@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import mux_shared
-from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, code_of, coded_error, Event, EventStream, Host, HostListing, Ids, Pane, ProviderError, host_listing_json,
-                          Wakeup, pick_workspace)
+from mux_provider import (EVENTS_UNAVAILABLE, ErrorFactory, code_of, coded_error, Event, EventStream, Host, HostListing, Ids, own_workspace_terminal, Pane, ProviderError,
+                          host_listing_json, Wakeup, pick_workspace)
 
 try:
     import herdr_events
@@ -216,11 +216,11 @@ class HerdrProvider:
     def own_ids(self) -> Ids:
         """This process's pane, and its PID as the pane's shell's: true only for a process the pane's shell exec'd
         (open_pane's program, mux-job's runner); a child of it must not record pane_pid."""
-        pane = os.environ.get("HERDR_PANE_ID")
+        pane = own_workspace_terminal("herdr")
         return {"pane_id": pane, "pane_pid": os.getpid()} if pane else {}
 
     def own_workspace(self) -> str:
-        pane = os.environ.get("HERDR_PANE_ID")
+        pane = own_workspace_terminal("herdr")
         if not pane:
             raise self.error("not in a Herdr pane (HERDR_PANE_ID is unset): pass --workspace (an ID or a label)",
                              None)
