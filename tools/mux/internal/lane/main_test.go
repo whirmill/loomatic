@@ -5,6 +5,7 @@ package lane
 // an installed one does (WaitsOn); the lane runner as `lane-runner`.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,10 +17,16 @@ import (
 const (
 	testChildEnv = "LANE_TEST_CHILD"
 	backendEnv   = "LANE_TEST_BACKEND"
+	// asyncProbeEnv makes the test binary print whether lane would refuse to run as `... &` (AsyncList).
+	asyncProbeEnv = "LANE_TEST_ASYNC_PROBE"
 )
 
 func TestMain(m *testing.M) {
 	fakecli.Dispatch()
+	if os.Getenv(asyncProbeEnv) == "1" {
+		fmt.Println(AsyncList())
+		os.Exit(0)
+	}
 	if os.Getenv(testChildEnv) == "1" {
 		switch filepath.Base(os.Args[0]) {
 		case "lane":

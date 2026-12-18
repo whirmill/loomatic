@@ -359,7 +359,7 @@ func (t *Tracker) OwesJudging(now time.Time) bool {
 func (t *Tracker) Screen() []string {
 	if !t.screenRead {
 		t.screenRead = true
-		t.OnBackend(func() { t.screen = lastN(orEmpty(LaneScreen(t.Lane)), ScreenTail) })
+		t.OnBackend(func() { t.screen = lastN(orEmpty(trackerScreen(t.Lane)), ScreenTail) })
 	}
 	return t.screen
 }
@@ -375,12 +375,7 @@ func orEmpty(lines []string) []string {
 func (t *Tracker) Job() *Job {
 	if !t.jobRead {
 		t.jobRead = true
-		t.OnBackend(func() {
-			t.job = OwnJob(t.Pane, t.Since, nil)
-			if t.job == nil {
-				t.job = OwnMuxJob(t.Lane, t.Pane, t.Since)
-			}
-		})
+		t.OnBackend(func() { t.job = trackerJob(t.Lane, t.Pane, t.Since) })
 		if t.job != nil {
 			now := time.Now()
 			t.quietFrom = &now
@@ -449,6 +444,18 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 	}
 	return verdict
 }
+
+// trackerScreen and trackerJob are what a Tracker reads of its lane (engine.lane_screen and engine.own_job, which the
+// Python tests replace): its screen, its own background job.
+var (
+	trackerScreen = LaneScreen
+	trackerJob    = func(lane, pane string, since float64) *Job {
+		if job := OwnJob(pane, since, nil); job != nil {
+			return job
+		}
+		return OwnMuxJob(lane, pane, since)
+	}
+)
 
 func copySet(set map[string]bool) map[string]bool {
 	out := map[string]bool{}

@@ -37,10 +37,14 @@ func runnerStateDir() string {
 	return filepath.Join(base, "lane")
 }
 
-func runnerFile(name, file string) string { return filepath.Join(runnerStateDir(), name, ".meta", file) }
+func runnerFile(name, file string) string {
+	return filepath.Join(runnerStateDir(), name, ".meta", file)
+}
 
 // startReadyS is StartReadyS, or the test kit's override.
-func startReadyS() float64 { return shared.ConstantFloat("mux_rex.lane_runner.START_READY_S", RunnerReadyS) }
+func startReadyS() float64 {
+	return shared.ConstantFloat("mux_rex.lane_runner.START_READY_S", RunnerReadyS)
+}
 
 // ownRecord is whether the lane's start record names this generation and this block.
 func ownRecord(name, generation, block string) bool {
