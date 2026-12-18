@@ -24,6 +24,7 @@ def table(relative: str, name: str) -> ast.Dict:
             else []
         if any(isinstance(target, ast.Name) and target.id == name for target in targets):
             assert isinstance(node.value, ast.Dict), f"{relative} {name} is no dict literal"
+            assert all(key is not None for key in node.value.keys), f"{relative} {name} unpacks another dict"
             return node.value
     raise AssertionError(f"{relative} has no module-level {name}")
 
