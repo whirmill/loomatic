@@ -167,12 +167,15 @@ far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-setti
   like a `file` sync root's managed real file: an unchanged (and executable) one is left as it is, anything else
   there goes to the run's backup and the new file replaces it in one rename.
 - **What is missing.** Without the pinned Go, or with a module missing from the cache (checked offline with `go mod
-  download` and `GOPROXY=off`, which leaves no empty module cache behind), the configuration-only sync syncs nothing
-  of that component and says so in one
-  `Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits
-  0, as for the other skipped package steps); a component it stops that the home did not have is neither recorded as
-  installed nor enabled: its optional skill does not reach the harnesses, nor pulls them into the sync (one the home
-  has keeps its skill, as it keeps its command). An explicit install whose mise is pending leaves the component
+  download` and `GOPROXY=off`, which leaves no empty module cache behind), the configuration-only sync skips that
+  component's Go commands and says so in one `Configuration only: <name>: its Go commands <list> not built` line
+  naming `installer/sync.py install --yes --components <name>` (the run goes on and exits 0, as for the other skipped
+  package steps). Each skipped command keeps its former file; the component's other files (configuration, hooks,
+  launchers) still sync, and it is marked and recorded as otherwise (owner decision, #308). A component that is
+  nothing but its Go commands (`discord`) is stopped whole instead: nothing synced, and where the home did not have
+  it, not recorded. Either way, a component the home did not have brings no optional skill without its command: its
+  skill does not reach the harnesses, nor pulls them into the sync (one the home has keeps its skill, as it keeps its
+  command). An explicit install whose mise is pending leaves the component
   pending, and any other explicit install without the Go, or whose download fails, fails (in its package step for the
   download). `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
   builds nothing and says what it would build.
