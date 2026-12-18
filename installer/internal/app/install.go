@@ -630,18 +630,26 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			return err
 		}
 	}
-	report := doctorStep(a, components, false)
+	doctor := (*App).Doctor
+	if a.stubs != nil && a.stubs.Doctor != nil {
+		doctor = a.stubs.Doctor
+	}
+	report := doctor(a, components, false)
 	if issues := DoctorIssues(report); len(issues) > 0 {
 		return runner.Errorf("Bootstrap preflight failed: %s", strings.Join(issues, "; "))
 	}
-	if slices.Contains(components, "codex") {
+	if slices.Contains(components, "codex") && !a.skipped("render_codex_config") {
 		if _, err := codexcfg.Render(a.RepoRoot, a.Home, true, true); err != nil {
 			return err
 		}
 	}
 	switch {
 	case !skipDependencyInstall:
-		if err := packageListsStep(a, components); err != nil {
+		packageLists := (*App).InstallPackageLists
+		if a.stubs != nil && a.stubs.PackageLists != nil {
+			packageLists = a.stubs.PackageLists
+		}
+		if err := packageLists(a, components); err != nil {
 			return err
 		}
 		var kept []string
@@ -664,10 +672,10 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	}
 	a.hooksPython = a.HooksPythonTarget()
 	a.configurationStarted = true
-	if err := a.RecordHookPython(); err != nil {
+	if err := a.unlessSkipped("record_hook_python", a.RecordHookPython); err != nil {
 		return runner.Errorf("Bootstrap could not record the hooks' Python: %s", osErrorText(err))
 	}
-	if err := a.ApplyOverlay(); err != nil {
+	if err := a.unlessSkipped("apply_overlay", a.ApplyOverlay); err != nil {
 		return err
 	}
 	for _, component := range SyncOrder(components, a.KitComponents(components)) {
@@ -675,8 +683,8 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			return err
 		}
 		sync := (*App).SyncComponent
-		if a.sync != nil {
-			sync = a.sync
+		if a.stubs != nil && a.stubs.Sync != nil {
+			sync = a.stubs.Sync
 		}
 		if err := sync(a, component); err != nil {
 			return err
@@ -685,27 +693,56 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	if slices.Contains(components, "pi") {
 		var err error
 		if !skipDependencyInstall {
-			err = piExtensionsStep(a)
+			piExtensions := (*App).InstallPiExtensions
+			if a.stubs != nil && a.stubs.PiExtensions != nil {
+				piExtensions = a.stubs.PiExtensions
+			}
+			err = piExtensions(a)
 		} else {
-			err = a.ReportSkippedLocalPiDependencies()
+			err = a.unlessSkipped("report_skipped_local_pi_dependencies", a.ReportSkippedLocalPiDependencies)
 		}
 		if err != nil {
 			return err
 		}
 	}
 	if slices.Contains(components, "zsh") {
-		if err := a.CheckAntidote(); err != nil {
+		if err := a.unlessSkipped("check_antidote", a.CheckAntidote); err != nil {
 			return err
 		}
-		if err := a.ClearZshRuntimeArtifacts(); err != nil {
+		if err := a.unlessSkipped("clear_zsh_runtime_artifacts", a.ClearZshRuntimeArtifacts); err != nil {
 			return err
 		}
 	}
-	if err := a.EnsureLocalTemplates(components); err != nil {
+	if err := a.unlessSkipped("ensure_local_templates", func() error { return a.EnsureLocalTemplates(components) }); err != nil {
 		return err
 	}
-	a.PrintNextSteps(components)
+	if !a.skipped("print_next_steps") {
+		a.PrintNextSteps(components)
+	}
 	return nil
+}
+
+// Stubs replace install steps for the suites (Python's patches of BootstrapApp methods); a nil field runs the real
+// step.
+type Stubs struct {
+	Sync         func(a *App, name string) error
+	Doctor       func(a *App, components []string, probeInstallers bool) *py.Object
+	PackageLists func(a *App, components []string) error
+	PiExtensions func(a *App) error
+	// Skip names the steps that do nothing (the Python's method names): render_codex_config, record_hook_python,
+	// apply_overlay, report_skipped_local_pi_dependencies, check_antidote, clear_zsh_runtime_artifacts,
+	// ensure_local_templates, print_next_steps.
+	Skip map[string]bool
+}
+
+func (a *App) skipped(step string) bool { return a.stubs != nil && a.stubs.Skip[step] }
+
+// unlessSkipped runs step unless the stubs skip it.
+func (a *App) unlessSkipped(name string, step func() error) error {
+	if a.skipped(name) {
+		return nil
+	}
+	return step()
 }
 
 // osErrorText is an error's text as Python's str(OSError) shows it.
@@ -717,9 +754,6 @@ func osErrorText(err error) string {
 	}
 	return err.Error()
 }
-
-// packageListsStep is the explicit install's package step (a variable: the suites record its calls).
-var packageListsStep = (*App).InstallPackageLists
 
 // valueToBootstrap is _locked_apply_install's `except ValueError as error: raise BootstrapError(str(error))`: a
 // refusal a planner raised becomes the installer's error; an OSError (and a stop by signal) stays what it is.
@@ -736,9 +770,3 @@ func valueToBootstrap(err error) error {
 	}
 	return &runner.BootstrapError{Message: err.Error()}
 }
-
-// doctorStep is the install's preflight report (a variable: the suites inject a refusal).
-var doctorStep = (*App).Doctor
-
-// piExtensionsStep is the pi component's pinned-extension step (a variable: the suites stub it without a Pi binary).
-var piExtensionsStep = (*App).InstallPiExtensions

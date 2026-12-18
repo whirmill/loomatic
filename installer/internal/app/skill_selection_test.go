@@ -201,12 +201,9 @@ func TestARenamedComponentKeepsItsSkill(t *testing.T) {
 	}
 }
 
-func stubPackageSteps(t *testing.T) {
-	savedPi, savedLists := piExtensionsStep, packageListsStep
-	piExtensionsStep = func(*App) error { return nil }
-	packageListsStep = func(*App, []string) error { return nil }
-	t.Cleanup(func() { piExtensionsStep, packageListsStep = savedPi, savedLists })
-}
+// packageStubs stub the Pi pinned-extension and package-list steps.
+var packageStubs = &Stubs{PiExtensions: func(*App) error { return nil },
+	PackageLists: func(*App, []string) error { return nil }}
 
 func TestARecordedAdoptedDependencyKeepsItsSkillOnTheNextInstall(t *testing.T) {
 	repo := fixtureRepo(t)
@@ -217,8 +214,11 @@ func TestARecordedAdoptedDependencyKeepsItsSkillOnTheNextInstall(t *testing.T) {
 		t.Fatalf("opt-in %v", optIn)
 	}
 	// Hermetic: no Pi binary here or on CI, so its pinned-extension step is stubbed, and so are the package lists.
-	stubPackageSteps(t)
-	installSkills(t, home, false, append(slices.Clone(skillHarnesses), "browser-debug", "semgrep")...)
+	a := newTestApp(t, fixtureRepo(t), home, false, nil)
+	a.stubs = packageStubs
+	if err := a.ApplyInstall(append(slices.Clone(skillHarnesses), "browser-debug", "semgrep"), false); err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
 	for harness, directory := range skillDirs {
 		for _, name := range []string{"browser-debug", "semgrep"} {
 			if !bytes.Equal(readFile(t, filepath.Join(home, directory, name, "SKILL.md")),

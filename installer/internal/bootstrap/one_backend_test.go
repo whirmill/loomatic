@@ -89,7 +89,7 @@ func (h *backendHome) selectComponents(t *testing.T, platform platforms.Platform
 	}
 	argv = append(append(argv, "--dry-run", "--home", h.home), extra...)
 	deps := Deps{Root: h.repo, App: app.Deps{Environ: cleanEnv(h.home), Stdout: &out, Stderr: &out, Platform: &platform,
-		Sync: func(_ *app.App, name string) error { synced = append(synced, name); return nil }}}
+		Stubs: &app.Stubs{Sync: func(_ *app.App, name string) error { synced = append(synced, name); return nil }}}}
 	if selector != nil {
 		deps.Selector = selector
 		deps.Interactive = func() bool { return true }

@@ -268,13 +268,11 @@ func TestComponentSelectsCLIWorktrunkAndToolbeltOnlyWithoutSkip(t *testing.T) {
 		a := newTestApp(t, fixtureRepo(t), tempHome(t), false, nil)
 		// Hermetic: no package manager runs here; the package-list step is stubbed.
 		var calls [][]string
-		saved := packageListsStep
-		packageListsStep = func(_ *App, components []string) error {
+		a.stubs = &Stubs{PackageLists: func(_ *App, components []string) error {
 			calls = append(calls, slices.Sorted(slices.Values(components)))
 			return nil
-		}
+		}}
 		installAntigravity(t, a, skip)
-		packageListsStep = saved
 		var want [][]string
 		if !skip {
 			want = [][]string{{"agent-shell", "antigravity"}}

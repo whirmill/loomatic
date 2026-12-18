@@ -261,10 +261,8 @@ func TestAFailureBeforeAnyConfigurationWriteLogsNoRecoveryLine(t *testing.T) {
 	repo, home := filepath.Join(root, "repo"), filepath.Join(root, "home")
 	writeFile(t, filepath.Join(repo, "source"), []byte("managed"), 0o644)
 	os.Mkdir(home, 0o777)
-	saved := doctorStep
-	doctorStep = func(*App, []string, bool) *py.Object { return py.NewObject("issues", []any{"injected refusal"}) }
-	t.Cleanup(func() { doctorStep = saved })
 	a := singleApp(t, repo, home, false)
+	a.stubs = &Stubs{Doctor: func(*App, []string, bool) *py.Object { return py.NewObject("issues", []any{"injected refusal"}) }}
 	if err := a.ApplyInstall([]string{"single"}, true); !asError(err, new(*bootstrapError)) ||
 		!strings.Contains(err.Error(), "injected refusal") {
 		t.Fatalf("got %v", err)

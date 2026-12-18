@@ -264,12 +264,10 @@ func TestComponentSelectsOnlyHerdrWithoutDesktopHelper(t *testing.T) {
 			a := newTestApp(t, fixtureRepo(t), tempHome(t), false, nil)
 			a.Platform.Key = platform
 			var steps []map[string][]string
-			saved := packageListsStep
-			packageListsStep = func(a *App, components []string) error {
+			a.stubs = &Stubs{PackageLists: func(a *App, components []string) error {
 				steps = append(steps, a.PackageSelection(components))
 				return nil
-			}
-			t.Cleanup(func() { packageListsStep = saved })
+			}}
 			if err := a.ApplyInstall([]string{"herdr"}, false); err != nil {
 				t.Fatalf("%v\n%s", err, a.out)
 			}
