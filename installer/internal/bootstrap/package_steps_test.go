@@ -187,7 +187,9 @@ func (m *stepMachine) pin(key string) string {
 	return py.Str(value)
 }
 
-func (m *stepMachine) executableName(key string) string { return py.Str(py.Dict(m.lit.Value("EXECUTABLES")).Value(key)) }
+func (m *stepMachine) executableName(key string) string {
+	return py.Str(py.Dict(m.lit.Value("EXECUTABLES")).Value(key))
+}
 
 // installed is where the fake mise installs key's executable.
 func (m *stepMachine) installed(key string) string {
@@ -239,7 +241,9 @@ func joined(lists ...[]string) []string {
 	return out
 }
 
-func macOS() platforms.Platform { return platforms.Platform{Key: "darwin", InstallerPriority: []string{"brew"}} }
+func macOS() platforms.Platform {
+	return platforms.Platform{Key: "darwin", InstallerPriority: []string{"brew"}}
+}
 
 // bundled is the Brewfile lines the (one) brew bundle got.
 func (m *stepMachine) bundled() []string {
@@ -259,7 +263,6 @@ func (m *stepMachine) bundled() []string {
 	}
 	return lines
 }
-
 
 func TestAnExplicitInstallRunsMiseLockedAndUvToolsForTheSelectionOnly(t *testing.T) {
 	m := newStepMachine(t)
@@ -630,5 +633,579 @@ func TestHerdrAppInstallsNothingOnLinuxWhereHerdrCoreIsAManualStep(t *testing.T)
 	}
 	if !lexists(filepath.Join(m.home, ".local/state/loomatic/herdr-app.installed")) {
 		t.Error("no marker")
+	}
+}
+
+// expectAntidoteLinked: the zsh component's antidote (#262): mise installed it and ~/.local/share/antidote points to
+// that install, so the antidote check names nothing.
+func (m *stepMachine) expectAntidoteLinked(output string) {
+	m.t.Helper()
+	link := filepath.Join(m.home, ".local/share/antidote")
+	if target, err := os.Readlink(link); err != nil || target != filepath.Join(m.inst, "http-antidote/2.4.0") {
+		m.t.Errorf("antidote link %q %v: %s", target, err, tail(output))
+	}
+	if strings.Contains(output, "antidote (~/") {
+		m.t.Error("the antidote check named something")
+	}
+}
+
+func (m *stepMachine) antidoteCalls() []string {
+	return []string{"mise install --locked http:antidote", "mise where http:antidote"}
+}
+
+// antidote (#262) has no executable: the zsh component's explicit install links ~/.local/share/antidote to mise's
+// install of it, never ~/.local/bin. A link to another mise version is replaced without a backup; anything else there
+// moves into the run's backup.
+func TestAntidoteFromMiseIsLinkedAtLocalShareReplacingAFormerMiseLinkAndBackingUpTheRest(t *testing.T) {
+	m := newStepMachine(t)
+	link := filepath.Join(m.home, ".local/share/antidote")
+	mine := filepath.Join(m.root, "my-antidote")
+	for _, dir := range []string{filepath.Dir(link), mine} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []struct {
+		name, place string
+		backedUp    bool
+	}{{"none", "", false}, {"current", "current", false}, {"another mise version", filepath.Join(m.inst, "http-antidote/2.3.0"), false},
+		{"a link of the user's", mine, true}, {"a directory", "directory", true}} {
+		m.clearLog()
+		if isLink(link) {
+			os.Remove(link)
+		}
+		switch item.place {
+		case "":
+		case "directory":
+			writeText(t, filepath.Join(link, "antidote.zsh"), "# mine\n")
+		case "current":
+			if err := os.Symlink(filepath.Join(m.inst, "http-antidote/2.4.0"), link); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			if err := os.Symlink(item.place, link); err != nil {
+				t.Fatal(err)
+			}
+		}
+		output := m.ok(m.install(linuxPacman(), "zsh"))
+		if got := m.calls("mise "); !slices.Equal(got, m.antidoteCalls()) {
+			t.Errorf("%s: mise %v", item.name, got)
+		}
+		m.expectAntidoteLinked(output)
+		if strings.Contains(output, "Backing up "+link+" to ") != item.backedUp ||
+			strings.Contains(output, "http:antidote: linked "+link) != (item.name != "current") {
+			t.Errorf("%s: %s", item.name, tail(output))
+		}
+	}
+	var saved []string
+	for _, path := range m.backups("antidote") {
+		if isLink(path) {
+			saved = append(saved, readlink(t, path))
+		} else {
+			saved = append(saved, readText(t, filepath.Join(path, "antidote.zsh")))
+		}
+	}
+	sort.Strings(saved)
+	if !slices.Equal(saved, []string{"# mine\n", mine}) || lexists(filepath.Join(m.home, ".local/bin/antidote")) || len(m.calls("mise bin-paths")) != 0 {
+		t.Errorf("backups %v", saved)
+	}
+}
+
+func isLink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// #262 review: `mise where http:antidote` is trusted only when it shows an absolute path without `..` that resolves
+// to exactly <installs>/<tool>/2.4.0 holding antidote.zsh as a regular file; anything else leaves the link as it is.
+func TestAntidoteIsLinkedOnlyToMisesPinnedInstall(t *testing.T) {
+	m := newStepMachine(t)
+	link := filepath.Join(m.home, ".local/share/antidote")
+	mine := filepath.Join(m.root, "my-antidote")
+	for _, dir := range []string{filepath.Dir(link), mine} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pinned, outside := filepath.Join(m.inst, "http-antidote/2.4.0"), filepath.Join(m.root, "outside")
+	antidote := func(directory string) string {
+		writeText(t, filepath.Join(directory, "antidote.zsh"), "# antidote\n")
+		return directory
+	}
+	cases := map[string]func() string{
+		"another version":         func() string { return antidote(filepath.Join(m.inst, "http-antidote/2.3.0")) },
+		"outside mise's installs": func() string { return antidote(filepath.Join(outside, "2.4.0")) },
+		"a path with ..": func() string {
+			antidote(filepath.Join(m.inst, "http-antidote/2.3.0"))
+			return m.inst + "/http-antidote/2.3.0/../2.4.0"
+		},
+		"a link escaping the installs": func() string {
+			antidote(filepath.Join(outside, "2.4.0"))
+			if err := os.MkdirAll(m.inst, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(m.inst, "escape")); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(m.inst, "escape/2.4.0")
+		},
+		"the installs themselves": func() string { return antidote(m.inst) },
+		"a tool's directory":      func() string { return antidote(filepath.Join(m.inst, "2.4.0")) },
+		"deeper than a version":   func() string { return antidote(filepath.Join(pinned, "2.4.0")) },
+		"a relative path":         func() string { return "http-antidote/2.4.0" },
+		"nothing":                 func() string { return "" },
+		"antidote.zsh a link": func() string {
+			antidote(outside)
+			if err := os.MkdirAll(pinned, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(outside, "antidote.zsh"), filepath.Join(pinned, "antidote.zsh")); err != nil {
+				t.Fatal(err)
+			}
+			return pinned
+		},
+	}
+	for name, prepare := range cases {
+		m.clearLog()
+		os.Remove(link)
+		if err := os.Symlink(mine, link); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{m.inst, outside} {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		where := prepare()
+		output := m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--components", "zsh", "--dependencies", "none"},
+			"", "FAKE_ANTIDOTE_WHERE="+where))
+		if got := m.calls("mise "); !slices.Equal(got, m.antidoteCalls()) {
+			t.Errorf("%s: mise %v", name, got)
+		}
+		if readlink(t, link) != mine || !strings.Contains(output, link+" is left as it is: `mise where http:antidote` shows ") ||
+			strings.Contains(output, "http:antidote: linked") || strings.Contains(output, "Backing up "+link) ||
+			!strings.Contains(output, "antidote (~/.local/share/antidote) does not point to mise's antidote 2.4.0") {
+			t.Errorf("%s: %s", name, tail(output))
+		}
+	}
+	if got := m.backups("antidote"); len(got) != 0 {
+		t.Errorf("backups %v", got)
+	}
+}
+
+// #262 review: the new link is staged beside ~/.local/share/antidote and renamed over it. Adapted: Python's spy on
+// Path.symlink_to (the link present when the staged one is made) is the outcome here: the link replaced, its user's
+// target backed up as a copy, no staged link left.
+func TestReplacingTheAntidoteLinkNeverLeavesItAbsent(t *testing.T) {
+	m := newStepMachine(t)
+	link := filepath.Join(m.home, ".local/share/antidote")
+	mine := filepath.Join(m.root, "my-antidote")
+	for _, dir := range []string{filepath.Dir(link), mine} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, place := range []string{filepath.Join(m.inst, "http-antidote/2.3.0"), mine} {
+		os.Remove(link)
+		if err := os.Symlink(place, link); err != nil {
+			t.Fatal(err)
+		}
+		output := m.ok(m.install(linuxPacman(), "zsh"))
+		m.expectAntidoteLinked(output)
+	}
+	var saved []string
+	for _, path := range m.backups("antidote") {
+		saved = append(saved, readlink(t, path))
+	}
+	entries, _ := os.ReadDir(filepath.Dir(link))
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".antidote") {
+			t.Errorf("a staged link was left: %s", entry.Name())
+		}
+	}
+	if !slices.Equal(saved, []string{mine}) {
+		t.Errorf("backups %v", saved)
+	}
+}
+
+func TestADryRunLinksNoAntidote(t *testing.T) {
+	m := newStepMachine(t)
+	output := m.ok(m.install(linuxPacman(), "zsh", "--dry-run"))
+	if readText(t, m.log) != "" || !strings.Contains(output, "Would link "+filepath.Join(m.home, ".local/share/antidote")+" to mise's install of http:antidote") ||
+		lexists(filepath.Join(m.home, ".local/share/antidote")) {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+func (m *stepMachine) lazydockerLink() string { return filepath.Join(m.home, ".local/bin/lazydocker") }
+
+func (m *stepMachine) expectLazydocker(output string, backedUp bool) {
+	m.t.Helper()
+	if got := readlink(m.t, m.lazydockerLink()); got != filepath.Join(m.inst, "lazydocker/0.25.2/lazydocker") {
+		m.t.Errorf("lazydocker %s", got)
+	}
+	if strings.Contains(output, "Backing up "+m.lazydockerLink()+" to ") != backedUp {
+		m.t.Errorf("backup %v: %s", backedUp, tail(output))
+	}
+}
+
+func TestAFormerArchiveLinkMovesToTheBackup(t *testing.T) {
+	m := newStepMachine(t)
+	former := m.executable(filepath.Join(m.home, ".local/share/lazydocker/0.25.2/lazydocker"), "#!/bin/sh\n")
+	if err := os.MkdirAll(filepath.Dir(m.lazydockerLink()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(former, m.lazydockerLink()); err != nil {
+		t.Fatal(err)
+	}
+	m.expectLazydocker(m.ok(m.install(linuxPacman(), "lazydocker")), true)
+}
+
+func TestAUsersOwnFileMovesToTheBackup(t *testing.T) {
+	m := newStepMachine(t)
+	writeText(t, m.lazydockerLink(), "#!/bin/sh\necho mine\n")
+	m.expectLazydocker(m.ok(m.install(linuxPacman(), "lazydocker")), true)
+	var saved []string
+	for _, path := range m.backups("lazydocker") {
+		saved = append(saved, readText(t, path))
+	}
+	if !slices.Equal(saved, []string{"#!/bin/sh\necho mine\n"}) {
+		t.Errorf("backups %v", saved)
+	}
+}
+
+func TestADanglingFormerArchiveLinkMovesToTheBackup(t *testing.T) {
+	m := newStepMachine(t)
+	target := filepath.Join(m.home, ".local/share/lazydocker/0.25.2/lazydocker") // its directory already deleted
+	if err := os.MkdirAll(filepath.Dir(m.lazydockerLink()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, m.lazydockerLink()); err != nil {
+		t.Fatal(err)
+	}
+	m.expectLazydocker(m.ok(m.install(linuxPacman(), "lazydocker")), true)
+	var saved []string
+	for _, path := range m.backups("lazydocker") {
+		saved = append(saved, readlink(t, path))
+	}
+	if !slices.Equal(saved, []string{target}) {
+		t.Errorf("backups %v", saved)
+	}
+}
+
+// MISE_DATA_DIR reached through a symlinked parent too (macOS's /var and /private/var): still mise's.
+func TestALinkToAnotherMiseVersionIsReplacedWithoutABackup(t *testing.T) {
+	m := newStepMachine(t)
+	alias := filepath.Join(m.root, "alias")
+	if err := os.MkdirAll(m.inst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(m.inst), alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(m.lazydockerLink()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		installs string
+		live     bool
+	}{{m.inst, true}, {m.inst, false}, {filepath.Join(alias, "installs"), false}} {
+		older := filepath.Join(item.installs, "lazydocker/0.25.1/lazydocker")
+		if item.live {
+			writeText(t, older, "#!/bin/sh\n")
+		}
+		os.Remove(m.lazydockerLink())
+		if err := os.Symlink(older, m.lazydockerLink()); err != nil {
+			t.Fatal(err)
+		}
+		m.expectLazydocker(m.ok(m.install(linuxPacman(), "lazydocker")), false)
+		if item.live {
+			os.RemoveAll(filepath.Dir(older))
+		}
+	}
+	if got := m.backups("lazydocker"); len(got) != 0 {
+		t.Errorf("backups %v", got)
+	}
+}
+
+func TestDanglingLinksIntoMiseInstallsArePrunedAndNoOtherLink(t *testing.T) {
+	m := newStepMachine(t)
+	bin := filepath.Join(m.home, ".local/bin")
+	alias := filepath.Join(m.root, "alias")
+	live := m.executable(filepath.Join(m.inst, "other/1.0/other"), "#!/bin/sh\n")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(m.inst), alias); err != nil {
+		t.Fatal(err)
+	}
+	relative, _ := filepath.Rel(bin, filepath.Join(m.inst, "gone/1.0/x"))
+	links := []struct {
+		name, target string
+		kept         bool
+	}{
+		{"gone", filepath.Join(m.inst, "gone/1.0/gone"), false}, // a mise uninstall left it: pruned
+		{"gone-relative", relative, false},
+		{"gone-aliased", filepath.Join(alias, "installs/gone/1.0/y"), false},
+		{"other", live, true},                                           // live: kept
+		{"elsewhere", filepath.Join(m.root, "elsewhere/missing"), true}, // dangling, not mise's: kept
+		{"near-miss", m.inst + "-old/gone/1.0/gone", true},              // beside installs, not under: kept
+	}
+	for _, item := range links {
+		if err := os.Symlink(item.target, filepath.Join(bin, item.name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := m.ok(m.install(linuxPacman(), "lazydocker"))
+	for _, item := range links {
+		path := filepath.Join(bin, item.name)
+		if isLink(path) != item.kept {
+			t.Errorf("%s kept %v", item.name, isLink(path))
+		}
+		if item.kept && readlink(t, path) != item.target {
+			t.Errorf("%s retargeted", item.name)
+		}
+		if !item.kept && !strings.Contains(output, "Removing "+path) {
+			t.Errorf("%s removal not logged", item.name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(bin, "lazydocker")); err != nil {
+		t.Error("lazydocker is missing")
+	}
+	for _, name := range []string{"gone", "gone-relative", "gone-aliased", "other", "elsewhere"} {
+		if got := m.backups(name); len(got) != 0 {
+			t.Errorf("backups of %s: %v", name, got)
+		}
+	}
+}
+
+// miseEnv is the environment the fake mise saw (FAKE_LOG.env).
+func (m *stepMachine) miseEnv() map[string]string {
+	env := map[string]string{}
+	for _, line := range strings.Split(readText(m.t, m.log+".env"), "\n") {
+		if name, value, ok := strings.Cut(line, "="); ok {
+			env[name] = value
+		}
+	}
+	return env
+}
+
+func TestAnotherHomeKeepsMiseStateUnderIt(t *testing.T) {
+	m := newStepMachine(t)
+	other := filepath.Join(m.root, "user")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--components", "lazydocker", "--dependencies", "none"}, other))
+	seen := m.calls("mise-env ")
+	if len(seen) == 0 {
+		t.Fatal("mise did not run")
+	}
+	env := m.miseEnv()
+	if strings.Fields(seen[0])[3] != filepath.Join(m.home, ".local/share/mise") || env["MISE_CACHE_DIR"] != filepath.Join(m.home, ".cache/mise") ||
+		env["MISE_STATE_DIR"] != filepath.Join(m.home, ".local/state/mise") {
+		t.Errorf("mise data %s, env %v", seen[0], env)
+	}
+}
+
+func TestTheSameHomeThroughASymlinkIsThisUsers(t *testing.T) {
+	m := newStepMachine(t)
+	alias := filepath.Join(m.root, "home-alias")
+	if err := os.Symlink(m.home, alias); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(m.bin, "mise"))
+	m.missing = "mise"
+	argv := []string{"install", "--yes", "--home", alias, "--components", "lazydocker", "--dependencies", "none"}
+	code, output := m.run(linuxPacman(), argv, "")
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if code != app.PendingExit || strings.Contains(lines[len(lines)-1], "--home") {
+		t.Fatalf("exit %d: %s", code, tail(output))
+	}
+	m.executable(filepath.Join(m.bin, "mise"), m.text("FAKE_MISE"))
+	m.ok(m.run(linuxPacman(), argv, ""))
+	if got := strings.Fields(m.calls("mise-env ")[0])[3]; got != filepath.Join(m.root, "mise/mise_data_dir") {
+		t.Errorf("mise data %s", got)
+	}
+}
+
+func under(path, root string) bool {
+	return path == root || strings.HasPrefix(path, root+string(os.PathSeparator))
+}
+
+func TestMiseReadsNoConfigurationButInstallerMiseToml(t *testing.T) {
+	m := newStepMachine(t)
+	inherited := []string{"MISE_CONFIG_FILE=" + filepath.Join(m.root, "user-mise.toml"), "MISE_ENV=work",
+		"MISE_OVERRIDE_CONFIG_FILENAMES=custom.toml", "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES=.custom-versions", "MISE_SETTINGS={}",
+		"MISE_SYSTEM_CONFIG_FILE=" + filepath.Join(m.root, "etc-mise.toml"), "MISE_CEILING_PATHS=" + filepath.Join(m.root, "nowhere")}
+	writeText(t, filepath.Join(m.root, "mise/mise_config_dir/conf.d/user.toml"), "[tools]\nnode = \"latest\"\n")
+	writeText(t, filepath.Join(m.root, "etc-mise.toml"), "[tools]\nnode = \"latest\"\n")
+	m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--components", "lazydocker", "--dependencies", "none"}, "", inherited...))
+	env := m.miseEnv()
+	for _, name := range []string{"MISE_CONFIG_FILE", "MISE_ENV", "MISE_OVERRIDE_CONFIG_FILENAMES", "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES", "MISE_SETTINGS"} {
+		if _, ok := env[name]; ok {
+			t.Errorf("mise got %s", name)
+		}
+	}
+	if env["MISE_GLOBAL_CONFIG_FILE"] != filepath.Join(m.repo, "installer/mise.toml") {
+		t.Errorf("global config %s", env["MISE_GLOBAL_CONFIG_FILE"])
+	}
+	// An empty configuration directory, no system file, and no config search above the run's scratch directory.
+	scratch := env["MISE_CEILING_PATHS"]
+	if scratch == filepath.Join(m.root, "nowhere") || !under(env["PWD"], scratch) || !under(env["MISE_CONFIG_DIR"], scratch) ||
+		!under(env["MISE_SYSTEM_CONFIG_FILE"], scratch) {
+		t.Errorf("scratch %s: %v", scratch, env)
+	}
+	if readText(t, m.log+".config-dir") != "" || lexists(scratch) {
+		t.Error("mise saw a configuration, or the scratch directory outlived the run")
+	}
+}
+
+// mise's own installer (https://mise.run) puts it in ~/.local/bin, not on PATH before ~/.zshenv is synced.
+func TestMiseInLocalBinOffPathSatisfiesTheDistroEntry(t *testing.T) {
+	m := newStepMachine(t)
+	local := filepath.Join(m.home, ".local/bin/mise")
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(m.bin, "mise"), local); err != nil {
+		t.Fatal(err)
+	}
+	m.missing = "mise"
+	m.ok(m.install(linuxPacman(), "lazydocker"))
+	if got := m.calls("mise "); len(m.calls("pacman")) != 0 || !slices.Equal(got, []string{"mise install --locked aqua:jesseduffield/lazydocker",
+		"mise bin-paths aqua:jesseduffield/lazydocker"}) {
+		t.Errorf("mise %v", got)
+	}
+	if !isLink(filepath.Join(m.home, ".local/bin/lazydocker")) || isLink(local) || !lexists(local) {
+		t.Error("lazydocker not linked, or mise replaced")
+	}
+}
+
+// rerun runs the command the PENDING line prints (`cd <repo> && python3 installer/sync.py ...`) as printed.
+func (m *stepMachine) rerun(platform platforms.Platform, output string) (int, string) {
+	m.t.Helper()
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	line := lines[len(lines)-1]
+	_, command, _ := strings.Cut(line, "Then rerun: ")
+	directory, sync, _ := strings.Cut(command, " && ")
+	argv := strings.Fields(sync)
+	if directory != "cd "+m.repo || len(argv) < 2 || argv[0] != "python3" || argv[1] != "installer/sync.py" {
+		m.t.Fatalf("pending line %q", line)
+	}
+	return m.run(platform, argv[2:], "")
+}
+
+func (m *stepMachine) lastLine(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	return lines[len(lines)-1]
+}
+
+func (m *stepMachine) pending(code int, output string) string {
+	m.t.Helper()
+	if code != app.PendingExit {
+		m.t.Fatalf("exit %d, not pending: %s", code, tail(output))
+	}
+	return output
+}
+
+func TestAMissingDistroPackageIsNamedWithItsCommandAndTheRunIsPending(t *testing.T) {
+	m := newStepMachine(t)
+	m.systemUV()
+	os.Remove(filepath.Join(m.bin, "mise"))
+	m.missing = "mise"
+	output := m.pending(m.install(linuxPacman(), "lazydocker,posting"))
+	if got := m.calls("pacman"); !slices.Equal(got, []string{"pacman -T mise"}) || len(m.calls("sudo")) != 0 {
+		t.Errorf("pacman %v, or the installer ran sudo", got)
+	}
+	// lazydocker and posting are no defaults: the rerun names them (and the run's own --dependencies). posting waits
+	// too: its uv comes from mise on Linux (F12).
+	if got := m.lastLine(output); got != "[bootstrap] PENDING (distro packages the installer never installs, it runs no sudo): "+
+		"sudo pacman -S --needed mise; everything else is synced. Then rerun: cd "+m.repo+" && python3 installer/sync.py install "+
+		"--yes --components lazydocker,posting --dependencies none" {
+		t.Errorf("pending line %q", got)
+	}
+	if !strings.Contains(output, "Not installing aqua:jesseduffield/lazydocker, aqua:astral-sh/uv now: mise is missing") {
+		t.Errorf("%s", tail(output))
+	}
+	// The rest ran: posting's configuration (and its uv tool, through the uv already on PATH).
+	marker := filepath.Join(m.home, ".local/state/loomatic/lazydocker.installed")
+	if len(m.uvInstalls()) != 1 || !lexists(filepath.Join(m.home, ".config/posting/config.yaml")) {
+		t.Error("posting's configuration or uv tool is missing")
+	}
+	// Their package step is pending: neither marked nor recorded as installed.
+	if lexists(marker) || slices.Contains(m.recorded(), "lazydocker") || slices.Contains(m.recorded(), "posting") ||
+		lexists(m.lazydockerLink()) {
+		t.Error("a pending component is marked, recorded or linked")
+	}
+	// Once mise is there, the printed command installs, links, marks and records it.
+	m.executable(filepath.Join(m.bin, "mise"), m.text("FAKE_MISE"))
+	m.missing = ""
+	m.ok(m.rerun(linuxPacman(), output))
+	if !slices.Contains(m.calls("mise "), "mise install --locked aqua:jesseduffield/lazydocker aqua:astral-sh/uv") ||
+		readlink(t, m.lazydockerLink()) != filepath.Join(m.inst, "lazydocker/0.25.2/lazydocker") || !lexists(marker) ||
+		!superset(m.recorded(), "lazydocker", "posting") {
+		t.Errorf("the rerun did not complete it: %v", m.calls("mise "))
+	}
+}
+
+// A fresh Linux host: neither mise nor uv. uv comes from mise there (F12), so the uv tools wait on mise too.
+func TestAFreshLinuxHomeWithoutMiseAndUvIsPendingNotFailed(t *testing.T) {
+	m := newStepMachine(t)
+	os.Remove(filepath.Join(m.bin, "mise"))
+	m.missing = "mise"
+	output := m.pending(m.install(linuxPacman(), "agent-shell,posting"))
+	if strings.Contains(output, "bootstrap error") || len(joined(m.calls("sudo"), m.calls("uv"), m.calls("mise"))) != 0 {
+		t.Errorf("%s", tail(output))
+	}
+	if got := m.lastLine(output); got != "[bootstrap] PENDING (distro packages the installer never installs, it runs no sudo): "+
+		"sudo pacman -S --needed mise; everything else is synced. Then rerun: cd "+m.repo+" && python3 installer/sync.py install "+
+		"--yes --components agent-shell,posting --dependencies none" {
+		t.Errorf("pending line %q", got)
+	}
+	if !strings.Contains(output, "Not installing yamllint, posting now: uv is missing (pending above with mise)") ||
+		!lexists(filepath.Join(m.home, ".config/posting/config.yaml")) {
+		t.Errorf("%s", tail(output))
+	}
+	for _, name := range []string{"agent-shell", "posting"} {
+		if slices.Contains(m.recorded(), name) || lexists(filepath.Join(m.home, ".local/state/loomatic", name+".installed")) {
+			t.Errorf("%s is marked or recorded", name)
+		}
+	}
+}
+
+func TestAPendingComponentTheHomeAlreadyHasStaysMarkedAndRecorded(t *testing.T) {
+	m := newStepMachine(t)
+	marker := filepath.Join(m.home, ".local/state/loomatic/lazydocker.installed")
+	writeText(t, marker, "lazydocker installed by loomatic bootstrap\n")
+	os.Remove(filepath.Join(m.bin, "mise"))
+	m.missing = "mise"
+	output := m.pending(m.install(linuxPacman(), "lazydocker"))
+	// An explicit install without --components would still not run its package step: the rerun names it.
+	if !lexists(marker) || !slices.Contains(m.recorded(), "lazydocker") ||
+		!strings.HasSuffix(strings.TrimSpace(output), "install --yes --components lazydocker --dependencies none") {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+func TestWithoutPacmanThePackagesAreNamedForTheUsersPackageManager(t *testing.T) {
+	m := newStepMachine(t)
+	os.Remove(filepath.Join(m.bin, "mise"))
+	os.Remove(filepath.Join(m.bin, "pacman"))
+	output := m.pending(m.install(linuxPacman(), "lazydocker"))
+	if !strings.Contains(m.lastLine(output), "PENDING (distro packages the installer never installs, it runs no sudo): install mise "+
+		"with your distribution's package manager") || len(m.calls("sudo")) != 0 {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+func TestAFailingPacmanQueryStopsTheRun(t *testing.T) {
+	m := newStepMachine(t)
+	os.Remove(filepath.Join(m.bin, "mise"))
+	m.executable(filepath.Join(m.bin, "pacman"), m.text("FAKE")+"echo 'error: database is locked' >&2\nexit 1\n")
+	code, output := m.install(linuxPacman(), "lazydocker")
+	if code != 1 || !strings.Contains(output, "pacman -T mise failed (1): error: database is locked") ||
+		lexists(filepath.Join(m.home, ".local/state/loomatic/lazydocker.installed")) {
+		t.Errorf("exit %d: %s", code, tail(output))
 	}
 }
