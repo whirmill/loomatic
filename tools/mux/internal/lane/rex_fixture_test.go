@@ -30,6 +30,7 @@ type rexFixture struct {
 	tmp, bin, heavy, stateHome, lanes, home, cwd string
 	state, log, laneBin                          string
 	constants                                    map[string]any
+	fixed, dropped                               []string // a suite's own settings; variable prefixes it drops
 }
 
 func newRexFixture(t *testing.T) *rexFixture {
@@ -106,12 +107,23 @@ func (f *rexFixture) env(extra ...string) []string {
 		"FAKE_REX_STATE="+f.state, "REX_BLOCK="+rexCaller, "LANE_REX="+filepath.Join(f.bin, "rex"),
 		"SHELL="+filepath.Join(f.bin, "ksh"), "CLAUDE_CODE_SESSION_ID=coordinator-session", "LANG=C.UTF-8",
 		"LC_ALL=C.UTF-8", fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1")
-	environ = withoutKeys(environ, "CODEX_THREAD_ID")
+	environ = gokit.With(withoutKeys(environ, "CODEX_THREAD_ID"), f.fixed...)
 	environ, err := gokit.Constants(environ, f.constants)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return gokit.With(environ, extra...)
+	var kept []string
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		drop := false
+		for _, prefix := range f.dropped {
+			drop = drop || strings.HasPrefix(key, prefix)
+		}
+		if !drop {
+			kept = append(kept, entry)
+		}
+	}
+	return gokit.With(kept, extra...)
 }
 
 // laneRun is one `lane` run: its exit code and output.
