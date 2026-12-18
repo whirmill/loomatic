@@ -45,7 +45,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from check_provider_smoke import provider_write_terminal_reason
 from loomatic_paths import INSTALL_RECORD
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -272,6 +271,17 @@ def missing_rex_cli() -> str | None:
     from check_rex_runtime import missing_rex_cli as probe  # installer/checks, on sys.path through sync.py
 
     return probe()
+
+
+def provider_write_terminal_reason(name: str, environ: Mapping[str, str]) -> str | None:
+    """The provider smoke's terminal guard, loaded only when a live backend probe needs it.
+
+    installer/checks is deliberately absent from the loomatic-installer wheel; sync.py adds it to sys.path before a
+    live check, as it does for pinned_claude() and missing_rex_cli().
+    """
+    from check_provider_smoke import provider_write_terminal_reason as smoke_terminal_reason
+
+    return smoke_terminal_reason(name, environ)
 
 
 def runtime_checks(root: Path, ref: str | None, env: dict[str, str], retries: Retries | None = None,

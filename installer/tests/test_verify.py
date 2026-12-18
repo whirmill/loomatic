@@ -53,6 +53,19 @@ def test_the_probes_run_in_the_test_kits_source_environment() -> None:
     assert verify.probe_environment(caller) == source_environment(caller)
 
 
+def test_verify_imports_without_installer_checks_on_sys_path(tmp_path: Path) -> None:
+    """The wheel contains the engine, not installer/checks; live-only probe imports must stay lazy."""
+    source = Path(verify.__file__).parent
+    code = ("import sys; source = sys.argv[1]; "
+            "sys.path[:] = [source, *[path for path in sys.path if 'installer/checks' not in path]]; "
+            "import verify")
+
+    result = subprocess.run([sys.executable, "-c", code, str(source)], cwd=tmp_path, capture_output=True, text=True,
+                            timeout=30)
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_without_changed_every_probe_runs(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     # `sync.py verify` alone: every probe, no change listing.
     monkeypatch.setattr(verify, "changed_paths", lambda root, ref: pytest.fail("no change listing without --changed"))
@@ -319,9 +332,9 @@ def test_live_runs_only_the_rex_write_smoke_when_both_are_installed_in_a_rex_ter
     assert "Skipped herdr live check: not in a Herdr pane" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("terminal", ({"HERDR_ENV": "1", "REX_BLOCK": "block:01"},
+@pytest.mark.parametrize("terminal", ({"HERDR_PANE_ID": "w1:p1"},
                                         {"HERDR_PANE_ID": "w1:p1", "REX_BLOCK": "block:01"}),
-                         ids=("herdr-env", "herdr-pane-id"))
+                         ids=("herdr-pane", "herdr-pane-with-inherited-rex"))
 def test_live_runs_only_the_herdr_write_smoke_when_both_are_installed_in_a_herdr_pane(
         terminal: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     args = parse_live()
@@ -338,6 +351,25 @@ def test_live_runs_only_the_herdr_write_smoke_when_both_are_installed_in_a_herdr
     assert "herdr live" in passed
     assert "rex live" in skipped
     assert "Skipped rex live check: not in a Rex terminal" in capsys.readouterr().out
+
+
+def test_live_treats_herdr_env_without_a_pane_id_as_not_in_a_herdr_pane(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    args = parse_live()
+    write_record({"components": ["herdr", "mux", "rex"]})
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("rex", "herdr") else None)
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+
+    passed, skipped = verify.runtime_checks(Path("/repo"), args.changed,
+                                            {"HERDR_ENV": "1", "REX_BLOCK": "block:01"}, live=args.live)
+
+    provider = [command[1:] for command in ran if Path(command[1]).name == "check_provider_smoke.py"]
+    assert provider == [["/repo/installer/checks/check_provider_smoke.py", "--provider", "rex", "--write"]]
+    assert "rex live" in passed
+    assert "herdr live" in skipped
+    assert "Skipped herdr live check: not in a Herdr pane (HERDR_PANE_ID is unset)" in capsys.readouterr().out
 
 
 def test_live_skips_both_provider_write_smokes_without_a_backend_terminal(
