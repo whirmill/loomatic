@@ -22,8 +22,7 @@ from unittest.mock import patch
 from engram_fixture import Memory
 
 REPO = Path(__file__).resolve().parents[3]
-PACKAGE = REPO / "pi-packages/pi-engram-memory"
-# The package's cli/ is assembled from tools/engram/lib, its skill from skills/engram-memory (#174).
+# The memory CLI (#174), installed once under ~/.local/share/agent-memory.
 LIB = REPO / "tools/engram/lib"
 CLI = LIB / "engram_memory.py"
 memory = Memory()
@@ -360,23 +359,16 @@ class MemoryPackageTests(unittest.TestCase):
         self.assertEqual(self.invoke("read", "project:1")["observation"]["title"], "project fact")
 
     def test_portable_copy_and_no_credentials_forwarded(self):
+        """The CLI runs from a copy outside the checkout (as installed under ~/.local/share/agent-memory) and forwards
+        no foreign Engram endpoint or credential. The Pi extension's CLI path: pi-packages/pi-engram-memory/test."""
         self.fake_install()
-        package = self.base / "outside-checkout/package"
-        shutil.copytree(PACKAGE, package)
-        shutil.copytree(LIB, package / "cli", ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copytree(REPO / "skills/engram-memory", package / "skills/engram-memory")
-        script = package / "cli/engram_memory.py"
+        installed = self.base / "outside-checkout/agent-memory"
+        shutil.copytree(LIB, installed, ignore=shutil.ignore_patterns("__pycache__"))
+        script = installed / "engram_memory.py"
         subprocess.run([sys.executable, str(script), "enable", "--confirm"], cwd=self.a, env=os.environ.copy(), check=True, capture_output=True)
         with patch.dict(os.environ, {"ENGRAM_URL": "https://foreign.invalid", "OPENAI_API_KEY": "never-forward-987", "ENGRAM_CLOUD_AUTOSYNC": "1"}):
             self.save()
             self.invoke("context")
-        settings = json.loads((PACKAGE / "package.json").read_text())
-        self.assertEqual(settings["pi"]["extensions"], ["./extensions/engram.ts"])
-        self.assertEqual(settings["pi"]["skills"], ["./skills"])
-        # The extension resolves the CLI relative to itself, so a portable copy works.
-        self.assertIn('"../cli/engram_memory.py"', (package / "extensions/engram.ts").read_text())
-        self.assertTrue(settings["private"])
-        self.assertNotIn("publishConfig", settings)
         self.assertFalse((self.root / "personal").exists())
 
     def test_git_identity_is_not_overridden_and_worktrees_share(self):

@@ -98,7 +98,8 @@ class EngramBootstrapTests(unittest.TestCase):
             self.assertEqual(skill.read_bytes(), (REPO / engram_config.SKILL_SOURCE).read_bytes())
             self.assertEqual(launcher.read_bytes(), (REPO / "tools/engram/bin/pi-memory").read_bytes())
             python = home / ".local/lib/loomatic/python3"
-            python.parent.mkdir(parents=True)
+            # The install recorded this link to a real interpreter: replace the link, never write through it.
+            python.unlink()
             log = home / "pi-memory-call.json"
             python.write_text("#!/usr/bin/env python3\n"
                               "import json, os, sys\n"

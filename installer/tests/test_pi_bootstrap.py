@@ -166,12 +166,13 @@ class PiBootstrapTests(unittest.TestCase):
             self.assertEqual((root / "settings.json").stat().st_mtime_ns, before)
             for name, body in protected.items():
                 self.assertEqual((root / name).read_bytes(), body)
-            for name in ("safe-run", "pi-memory"):
-                self.assertTrue((home / ".local/bin" / name).stat().st_mode & 0o111)
-            for package, filename in (("pi-engram-memory", "cli/engram_memory.py"),):
+            self.assertTrue((home / ".local/bin/safe-run").stat().st_mode & 0o111)
+            # pi-memory and the memory CLI belong to the engram-memory component (test_engram_bootstrap.py).
+            self.assertFalse((home / ".local/bin/pi-memory").exists())
+            for package, filename in (("pi-engram-memory", "extensions/engram.ts"),):
                 self.assertIn(f"./packages/{package}", settings["packages"])
                 self.assertEqual((root / "packages" / package / filename).read_bytes(),
-                                 (REPO / "tools/engram/lib/engram_memory.py").read_bytes())
+                                 (REPO / "pi-packages" / package / filename).read_bytes())
             self.assertFalse((home / ".local/share/pi-engram-memory").exists())
             self.assertEqual((root / "settings.json").stat().st_mode & 0o777, 0o600)
 
@@ -627,7 +628,7 @@ class PiBootstrapTests(unittest.TestCase):
 
     def test_repo_backed_package_symlinks_obey_allowlist(self) -> None:
         for relative in (".pi", ".pi/agent", ".pi/agent/packages", ".pi/agent/packages/pi-engram-memory",
-                         ".pi/agent/packages/pi-engram-memory/cli"):
+                         ".pi/agent/packages/pi-engram-memory/extensions"):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as raw:
                 repo, home = (Path(raw) / "repo").resolve(), Path(raw) / "home"
                 shutil.copytree(REPO / "dotfiles/pi", repo / "dotfiles/pi")
