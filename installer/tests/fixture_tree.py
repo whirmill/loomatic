@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
+from typing import Any
 
 TESTS = Path(__file__).resolve().parent
 INSTALLER = TESTS.parent
@@ -53,12 +54,11 @@ _shared: Path | None = None
 def sources(repo: Path) -> list[tuple[Path, str, bool]]:
     """Every source the installer reads from repo, as (path, "file" or "dir", executable): the manifest's sync roots
     and the files the engine's own tables name (the Pi whitelist and packages, the memory CLI and its skill, the
-    Worktrunk helper, the orchestration skill: generated, so the checkout keeps one copy of each skill)."""
+    orchestration skill: generated, so the checkout keeps one copy of each skill)."""
     import engram_config
     import orchestration_config
     import pi_config
     import skill_selection
-    import worktrunk_config
 
     manifest = tomllib.loads((repo / "installer/manifest.toml").read_text(encoding="utf-8"))
     found = [(repo / root["source"], root.get("type", "file"), root["target"].startswith("~/.local/bin/"))
@@ -67,8 +67,7 @@ def sources(repo: Path) -> list[tuple[Path, str, bool]]:
     found += [(source, "file", target.parent.name == "bin")
               for source, target, _ in pi_config.source_roots(repo, repo / "home", optional)]
     found += [(repo / source, "file", bool(mode & 0o111)) for source, _, mode in engram_config.FILES]
-    found += [(repo / worktrunk_config.HYDRATE_SOURCE, "file", True), (repo / orchestration_config.SKILL, "file", False),
-              (repo / engram_config.SKILL_SOURCE, "file", False)]
+    found += [(repo / orchestration_config.SKILL, "file", False), (repo / engram_config.SKILL_SOURCE, "file", False)]
     return found
 
 
@@ -164,3 +163,14 @@ def provide_fake_go(home: Path, repo: Path) -> Path:
     go.write_text(FAKE_PINNED_GO, encoding="utf-8")
     go.chmod(0o755)
     return go
+
+
+def runs_go(command: list[str], **kwargs: Any) -> bool:
+    """For a test that replaces the runner's run with a recorder: run command for real when it is a go one (the stand-in
+    of provide_fake_go, building a go sync root's command: its file must exist) and say so; any other is left to the
+    recorder. kwargs: Runner.run's (cwd, env)."""
+    if Path(str(command[0])).name != "go":
+        return False
+    subprocess.run(command, cwd=kwargs.get("cwd"), env=kwargs.get("env"), check=True, stdin=subprocess.DEVNULL,
+                   capture_output=True)
+    return True

@@ -205,8 +205,9 @@ class ClaudeBootstrapTests(unittest.TestCase):
                 self.assertEqual((home / name).read_bytes(), body)
             # browser-debug is optional (its component is not installed here): only the local file stays.
             self.assertFalse((root / "skills/browser-debug/SKILL.md").exists())
-            checks = root / "skills/implementation/scripts/focused_checks.py"
-            self.assertEqual(checks.read_bytes(), (REPO / "skills/implementation/scripts/focused_checks.py").read_bytes())
+            # The implementation skill is its SKILL.md alone: focused-checks is agent-shell's Go command (#308).
+            implementation = root / "skills/implementation"
+            self.assertEqual(sorted(path.name for path in implementation.iterdir()), ["SKILL.md"])
             forge = root / "skills/forge-pr-workflow/scripts/forge_task.py"
             self.assertEqual(forge.read_bytes(), (REPO / "tools/forge/lib/forge_task.py").read_bytes())
             self.assertEqual(forge.stat().st_mode & 0o777, 0o755)
@@ -299,6 +300,7 @@ class ClaudeBootstrapTests(unittest.TestCase):
     def test_component_selects_cli_worktrunk_and_toolbelt_only_without_skip(self) -> None:
         for skip in (True, False):
             with self.subTest(skip=skip), tempfile.TemporaryDirectory() as raw:
+                provide_fake_go(Path(raw), REPO)  # the toolbelt's and worktrunk's Go commands (#308), stood in for
                 app = self.app(Path(raw))
                 # Hermetic: no package manager runs here; the package-list steps are stubbed.
                 with patch.object(app, "install_package_lists") as package_lists:

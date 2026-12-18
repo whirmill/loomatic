@@ -31,7 +31,7 @@ frontend-design); skills do not load each other automatically.
 
 ## Focused checks
 
-`python3 <skill-dir>/scripts/focused_checks.py` runs the generic checks of the
+`focused-checks` (a command on PATH) runs the generic checks of the
 changed files (shell, YAML, TOML, workflows, Dockerfiles, and the project's own
 local analyzer rules where it ships them; `--help`) and lists passed, failed and
 not run. Add the project's own: Python's uv workflow (`uv run --locked ...`

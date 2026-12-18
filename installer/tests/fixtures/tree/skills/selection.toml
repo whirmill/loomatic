@@ -1,8 +1,8 @@
 # A fixture skill selection (installer/tests/fixture_tree.py), in the shape of the real skills/selection.toml: shared
-# method skills, one with a script, one assembled from tools/ sources, one with Codex agents/ metadata, and the
-# optional skills of opt-in components.
+# method skills, one assembled from tools/ sources, one with Codex agents/ metadata, and the optional skills of opt-in
+# components. The commands a skill calls by name (focused-checks, browser-session) are its components' go sync roots.
 [skills]
-implementation = ["SKILL.md", "scripts/focused_checks.py"]
+implementation = ["SKILL.md"]
 exploration = ["SKILL.md"]
 review = ["SKILL.md"]
 git-publish-workflow = ["SKILL.md"]
@@ -17,7 +17,7 @@ files = ["SKILL.md"]
 
 [optional.browser-debug]
 component = "browser-debug"
-files = ["SKILL.md", "scripts/browser_session.py", "scripts/owned-browser.json"]
+files = ["SKILL.md"]
 
 [optional.semgrep]
 component = "semgrep"

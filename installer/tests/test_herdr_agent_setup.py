@@ -22,7 +22,7 @@ from unittest.mock import patch
 import herdr_agents
 from bootstrap import BootstrapApp
 from gate_python import system_path
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -141,6 +141,7 @@ class HerdrAgentSetupTests(unittest.TestCase):
         self.assertEqual([call["argv"] for call in self.calls()], [["integration", "status"]])
 
     def test_the_component_runs_the_step_after_its_sync(self) -> None:
+        provide_fake_go(self.home, REPO)  # via-egress is a Go command (#308): the pinned Go, stood in for
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.app().apply_install(components=["herdr"], dependencies=[], skip_dependency_install=True,

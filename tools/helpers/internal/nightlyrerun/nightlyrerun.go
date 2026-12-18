@@ -286,7 +286,7 @@ func Main(argv []string, deps Deps) (code int) {
 			if !ok {
 				panic(recovered)
 			}
-			fmt.Fprintf(deps.Stderr, "nightly_rerun: unexpected %s\n", unexpected)
+			fmt.Fprintf(deps.Stderr, "nightly-rerun: unexpected %s\n", unexpected)
 			code = 1
 		}
 	}()
@@ -349,7 +349,7 @@ func Main(argv []string, deps Deps) (code int) {
 	}()
 	var ghError *GhError
 	if errors.As(err, &ghError) {
-		fmt.Fprintf(deps.Stderr, "nightly_rerun: gh %s failed: %s\n", strings.Join(ghError.Args, " "),
+		fmt.Fprintf(deps.Stderr, "nightly-rerun: gh %s failed: %s\n", strings.Join(ghError.Args, " "),
 			py.Strip(ghError.Stderr))
 		return 1
 	}

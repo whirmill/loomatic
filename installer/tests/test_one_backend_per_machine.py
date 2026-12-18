@@ -26,7 +26,7 @@ from bootstrap_platforms import BasePlatform, LinuxPlatform, MacOSPlatform
 from bootstrap_tui import BootstrapTUI
 from gate_python import system_path
 from loomatic_paths import INSTALL_RECORD
-from fixture_tree import fixture_repo
+from fixture_tree import fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = load_manifest(REPO / "installer/manifest.toml")
@@ -315,6 +315,7 @@ class ExistingMachineTests(Home):
         antidote = self.home / ".antidote/antidote.zsh"
         antidote.parent.mkdir(parents=True)
         antidote.write_text("# fixture\n")
+        provide_fake_go(self.home, REPO)  # herdr's and rex's Go commands (#308): the pinned Go, stood in for
         done = subprocess.run([sys.executable, str(REPO / "installer/sync.py"), "install", "--yes",
                                "--skip-dependency-install", "--home", str(self.home)],
                               capture_output=True, text=True, env=clean_env(self.home), timeout=300)

@@ -282,9 +282,12 @@ class LauncherTests(Base):
         # Every launcher the checked components install into ~/.local/bin, and every Herdr plugin's script.
         launchers = checked_launchers()
         components = manifest_components()
+        # Every target in ~/.local/bin but a Go command (a go sync root's: via-egress since #308).
+        go_targets = {root["target"] for name in CHECKED_COMPONENTS for root in components[name].get("sync_roots", [])
+                      if root.get("type") == "go"}
         self.assertEqual(sorted(launchers), sorted(target[len(LOCAL_BIN):] for name in CHECKED_COMPONENTS
                                                    for target in components[name]["targets"]
-                                                   if target.startswith(LOCAL_BIN)))
+                                                   if target.startswith(LOCAL_BIN) and target not in go_targets))
         plugins = {directory: sorted(directory.glob("*.py")) for directory in plugin_dirs()}
         self.assertTrue(plugins, "no Herdr plugin found in the checked components")
         for directory, scripts in plugins.items():

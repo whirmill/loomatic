@@ -306,21 +306,23 @@ class ManifestLauncherTests(BootstrapPinBase):
         launchers: dict[str, Path | None] = {}
         go_commands: list[str] = []
         for name, config in manifest["components"].items():
+            # A go sync root, of any kind (a dependencies or custom component's too, #308): a Go command.
+            go_roots = [root["target"] for root in app.sync_roots_for_platform(config)
+                        if root.get("type") == "go" and root["target"].startswith(LOCAL_BIN)]
+            go_commands.extend(target[len(LOCAL_BIN):] for target in go_roots)
             if config.get("kind") == "sync":
                 roots = [root for root in app.sync_roots_for_platform(config)
-                         if root["target"].startswith(LOCAL_BIN)]
+                         if root["target"].startswith(LOCAL_BIN) and root.get("type") != "go"]
                 for root in roots:
-                    if root.get("type") == "go":
-                        go_commands.append(root["target"][len(LOCAL_BIN):])
-                        continue
                     self.assertEqual(root.get("type"), "file", f"{name}: a launcher root that is no file: {root}")
                     launchers[root["target"][len(LOCAL_BIN):]] = REPO / root["source"]
             elif config.get("kind") in CUSTOM_KINDS:
-                roots = [target for target in config.get("targets", []) if target.startswith(LOCAL_BIN)]
+                roots = [target for target in config.get("targets", [])
+                         if target.startswith(LOCAL_BIN) and target not in go_roots]
                 launchers.update((target[len(LOCAL_BIN):], None) for target in roots)
             else:
-                continue  # dependencies: downloaded releases, not repository launchers
-            if roots:
+                roots = []  # dependencies: downloaded releases, not repository launchers
+            if roots or go_roots:
                 components.append(name)
         return components, launchers, go_commands
 
@@ -354,9 +356,22 @@ class ManifestLauncherTests(BootstrapPinBase):
 
     def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
         components, launchers, go_commands = self.manifest_launchers()
-        # discord-bot is a Go command since the switchover (#305), never a Python launcher again.
-        self.assertIn("discord-bot", go_commands)
-        self.assertNotIn("discord-bot", launchers)
+        # discord-bot is a Go command since the switchover (#305), and the helpers' since theirs (#308; rex-app-settings
+        # on macOS only), never a Python launcher again.
+        helpers = ["via-egress", "wt-hydrate", "focused-checks", "browser-session"]
+        if sys.platform == "darwin":
+            helpers.append("rex-app-settings")
+        for command in ("discord-bot", *helpers):
+            self.assertIn(command, go_commands)
+            self.assertNotIn(command, launchers)
+        # The install is configuration only: a dependencies component builds its Go commands where the home has it
+        # (agent-shell's focused-checks, browser-debug's browser-session): its marker says so.
+        manifest = load_manifest(REPO / skill_selection.MANIFEST)
+        for name in components:
+            if manifest["components"][name]["kind"] == "dependencies":
+                marker = self.home / f".local/state/loomatic/{name}.installed"
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(f"{name} installed by loomatic bootstrap\n", encoding="utf-8")
         result = self.run_bootstrap_install(checkout=True, components=",".join(components),
                                             extra_env=self.go_environment(go_commands))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])

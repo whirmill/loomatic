@@ -1,0 +1,23 @@
+# helpers: the standalone helper commands, a Go unit of the port (#303, #308): the Go commands in cmd/ (via-egress,
+# wt-hydrate, rex-app-settings, focused-checks, browser-session, nightly-rerun and the uninstalled process census
+# audit-codex-processes, docs/codex.md), their packages in internal/, and the shell commands in bin/ (safe-run,
+# agent-aware-ssh-sign, the rex CLI shim) with their Go tests in internal/scripts. The installer builds the Go commands
+# its components name with the pinned Go (installer/manifest.toml go sync roots) and copies the shell ones;
+# nightly-rerun.yml builds nightly-rerun. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths) is this
+# directory, the Go module's files and these declarations.
+# Runtime couplings to other Loomatic CLIs: wt-hydrate re-runs itself through lane-heavy (tools/mux).
+uses = ["mux"]
+# The repository trees and files its suites read in place outside the unit: the managed Rex app settings
+# (rex-app-settings), the Playwright CLI pin, its runtime probe and the browser-debug skill (browser-session), the
+# repository root's workspaces (wt-hydrate's own-repository plan) and the nightly-rerun workflow.
+reads = [
+    ".github/workflows/nightly-rerun.yml",
+    "dotfiles/rex",
+    "installer/checks/check_browser_runtime.py",
+    "installer/mise.toml",
+    "package-lock.json",
+    "package.json",
+    "pyproject.toml",
+    "skills/browser-debug",
+    "uv.lock",
+]

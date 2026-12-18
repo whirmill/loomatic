@@ -528,7 +528,7 @@ func Main(argv []string, deps Deps) int {
 		return outcomes, uncovered, len(files), err
 	}()
 	if err != nil {
-		fmt.Fprintln(deps.Stderr, "focused_checks: "+err.Error())
+		fmt.Fprintln(deps.Stderr, "focused-checks: "+err.Error())
 		return 2
 	}
 	return report(deps.Stdout, outcomes, uncovered, total)

@@ -88,18 +88,23 @@ func TestOwnedEnvironmentAndIsolatedConfig(t *testing.T) {
 	if !reflect.DeepEqual(env, []string{"KEEP=1", "PWTEST_CLI_GLOBAL_CONFIG=/isolated"}) {
 		t.Errorf("owned environment %q", env)
 	}
-	var shipped, embedded any
-	data, err := os.ReadFile(filepath.Join(root, "skills/browser-debug/scripts/owned-browser.json"))
-	if err != nil || json.Unmarshal(data, &shipped) != nil || json.Unmarshal(OwnedBrowserConfig, &embedded) != nil {
-		t.Fatalf("read the configurations: %v", err)
+	// The embedded configuration is the one the runtime probe checks (installer/checks/check_browser_runtime.py reads
+	// this package's owned-browser.json), the skill's former scripts/owned-browser.json.
+	var embedded any
+	if err := json.Unmarshal(OwnedBrowserConfig, &embedded); err != nil {
+		t.Fatalf("read the configuration: %v", err)
 	}
 	want := map[string]any{"browser": map[string]any{"isolated": true}}
-	if !reflect.DeepEqual(shipped, want) || !reflect.DeepEqual(embedded, want) {
-		t.Errorf("configurations %v and %v, want %v", shipped, embedded, want)
+	if !reflect.DeepEqual(embedded, want) {
+		t.Errorf("configuration %v, want %v", embedded, want)
+	}
+	probe, _ := os.ReadFile(filepath.Join(root, "installer/checks/check_browser_runtime.py"))
+	if !strings.Contains(string(probe), "'tools/helpers/internal/browsersession/owned-browser.json'") {
+		t.Error("the runtime probe does not check the embedded configuration")
 	}
 	skill, _ := os.ReadFile(filepath.Join(root, "skills/browser-debug/SKILL.md"))
-	if !strings.Contains(string(skill), "browser_session.py") && !strings.Contains(string(skill), "browser-session") {
-		t.Error("the browser-debug skill does not name its session helper")
+	if !strings.Contains(string(skill), "browser-session --session") {
+		t.Error("the browser-debug skill does not call its session helper by name")
 	}
 }
 

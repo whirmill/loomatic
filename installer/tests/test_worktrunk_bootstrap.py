@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import tempfile
 import tomllib
 import unittest
@@ -14,7 +13,7 @@ from pathlib import Path
 import engram_config
 import worktrunk_config
 from bootstrap import BootstrapApp, BootstrapError
-from fixture_tree import fixture_repo
+from fixture_tree import FAKE_PINNED_GO, fixture_repo, provide_fake_go
 
 REPO = fixture_repo()  # never the checkout's trees (#228)
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
@@ -36,6 +35,9 @@ def wt_hooks(hooks: dict, event: str) -> list[dict]:
 
 class WorktrunkBootstrapTests(unittest.TestCase):
     def install(self, home: Path, components: list[str], *, dry_run: bool = False) -> None:
+        # wt-hydrate is a Go command (#308): the pinned Go it builds with, stood in for (a dry run builds nothing).
+        if not dry_run:
+            provide_fake_go(home, REPO)
         app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=dry_run)
         with contextlib.redirect_stdout(io.StringIO()):
             app.apply_install(components=components, dependencies=[], skip_dependency_install=True, deps_only=False)
@@ -94,16 +96,18 @@ class WorktrunkBootstrapTests(unittest.TestCase):
             self.assertEqual(commands(codex_hooks, "SessionEnd"), [worktrunk_config.CODEX_CLEAR])
             config = home / worktrunk_config.CONFIG_TARGET
             self.assertEqual(config.read_bytes(), (REPO / worktrunk_config.CONFIG_SOURCE).read_bytes())
-            hydrate = home / worktrunk_config.HYDRATE_TARGET
-            source = (REPO / worktrunk_config.HYDRATE_SOURCE).read_bytes()
-            self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"))
-            expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
-            self.assertEqual(hydrate.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
+            # wt-hydrate: its go sync root's build (the stand-in go's output), a managed executable file.
+            hydrate = home / ".local/bin/wt-hydrate"
+            self.assertIn("printf 'fixture go build", FAKE_PINNED_GO)
+            self.assertEqual(hydrate.read_bytes(), b"fixture go build\n")
+            self.assertFalse(hydrate.is_symlink())
             self.assertEqual(hydrate.stat().st_mode & 0o777, 0o755)
+            hydrated = (hydrate.stat().st_ino, hydrate.stat().st_mtime_ns)
             self.assertEqual(claude.stat().st_mode & 0o777, 0o600)
             before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in worktrunk_config.paths(home)}
             self.install(home, ["engram-memory", "worktrunk"])
             self.assertEqual(before, {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in before})
+            self.assertEqual((hydrate.stat().st_ino, hydrate.stat().st_mtime_ns), hydrated)  # the same build: left
             self.assertEqual(worktrunk_config.plan(REPO, home), [])
 
     def test_local_config_edit_is_backed_up_and_replaced(self) -> None:

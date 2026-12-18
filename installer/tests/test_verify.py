@@ -148,11 +148,14 @@ def test_runtime_selection() -> None:
 
 
 def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
-    # The helper commands left their components' directories for tools/helpers/bin (#174); each still calls for the
-    # check its former directory did.
-    for path, check in (("tools/helpers/bin/rex", "rex"), ("tools/helpers/bin/rex-app-settings", "rex"),
-                        ("tools/helpers/bin/wt-hydrate", "worktrunk"), ("tools/helpers/bin/safe-run", "pi"),
-                        ("tools/helpers/bin/via-egress", "herdr")):
+    # The helper commands left their components' directories for tools/helpers (#174); each still calls for the
+    # check its former directory did: the shell ones in bin/, the Go ones (#308) by their command and logic packages.
+    for path, check in (("tools/helpers/bin/rex", "rex"), ("tools/helpers/cmd/rex-app-settings/main.go", "rex"),
+                        ("tools/helpers/internal/rexappsettings/rexappsettings.go", "rex"),
+                        ("tools/helpers/cmd/wt-hydrate/main.go", "worktrunk"),
+                        ("tools/helpers/internal/wthydrate/wthydrate.go", "worktrunk"),
+                        ("tools/helpers/bin/safe-run", "pi"), ("tools/helpers/cmd/via-egress/main.go", "herdr"),
+                        ("tools/helpers/internal/viaegress/viaegress.go", "herdr")):
         assert verify.selected({path}, "") == [check], path
     assert verify.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
 
