@@ -1259,6 +1259,71 @@ func TestProcessGroupKillReapsGrandchildrenOnTimeoutAndNormalExit(t *testing.T) 
 	}
 }
 
+// The stray-process scan runs ps and lsof as the run's command sees them: found on the runner's PATH (not the
+// host's), with its environment.
+func TestStrayToolsRunFromTheRunnersPathAndEnvironment(t *testing.T) {
+	root := gputest.Root(t)
+	bin := filepath.Join(root, "bin")
+	gputest.Executable(t, filepath.Join(bin, "ps"), "#!/bin/sh\necho \"fake ps $1 $STRAY_TOOL_MARK\"\n")
+	environ := gokit.Env(t, "PATH="+bin+":"+gokit.SystemPath(), "STRAY_TOOL_MARK=from-environ")
+	// A mismatch reports only the length: a host ps -Eww would print other processes' environments.
+	if got := runStrayTool(environ, "ps", "-Eww"); got != "fake ps -Eww from-environ\n" {
+		t.Errorf("runStrayTool(ps) gave %d bytes, want the fake on the runner's PATH with its environment", len(got))
+	}
+	if got := runStrayTool(gokit.Env(t, "PATH="+filepath.Join(root, "empty")), "ps", "-Eww"); got != "" {
+		t.Errorf("runStrayTool(ps) without ps on the runner's PATH gave %d bytes, want none", len(got))
+	}
+}
+
+// A ps or lsof that outlives its timeout is killed and yields "", without waiting for a descendant that still holds
+// its output open.
+func TestStrayToolTimeoutStopsWaitingForADescendantHoldingItsOutput(t *testing.T) {
+	root := gputest.Root(t)
+	bin, pidFile := filepath.Join(root, "bin"), filepath.Join(root, "descendant.pid")
+	gputest.Executable(t, filepath.Join(bin, "ps"), "#!/bin/sh\necho partial\n/bin/sh -c 'echo $$ > \""+pidFile+
+		"\"; exec sleep 10'\n")
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	timeout := strayToolTimeout
+	strayToolTimeout = 300 * time.Millisecond
+	defer func() { strayToolTimeout = timeout }()
+	start := time.Now()
+	got := runStrayTool(gokit.Env(t, "PATH="+bin+":"+gokit.SystemPath()), "ps", "-Eww")
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("runStrayTool took %s past a %s timeout: it waited for the descendant", elapsed, strayToolTimeout)
+	}
+	if got != "" {
+		t.Errorf("runStrayTool after a timeout gave %d bytes, want none", len(got))
+	}
+}
+
+// RunSingle finds a bare pi only on the runner's PATH (Popen with env=): one on the host's PATH alone is not run,
+// the run records the launch error.
+func TestRunSingleFindsPiOnlyOnTheRunnersPath(t *testing.T) {
+	root := gputest.Root(t)
+	hostBin, ran := filepath.Join(root, "host-bin"), filepath.Join(root, "host-pi-ran")
+	gputest.Executable(t, filepath.Join(hostBin, "pi"), "#!/bin/sh\n: > \""+ran+"\"\n")
+	t.Setenv("PATH", hostBin+":"+gokit.SystemPath())
+	tasks, err := SelectTasks([]string{"da_duplicates"})
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("SelectTasks = %v, %v", tasks, err)
+	}
+	runner := &Runner{Environ: gokit.Env(t, "PATH="+filepath.Join(root, "empty")), Stderr: io.Discard, Now: time.Now}
+	record := runner.RunSingle(tasks[0], 1, "pi", "vast/test", "high", 5, filepath.Join(root, "scratch"))
+	if _, err := os.Stat(ran); err == nil {
+		t.Errorf("RunSingle ran the pi on the host's PATH")
+	}
+	want := "failed to launch 'pi': [Errno 2] No such file or directory: 'pi'"
+	if message := py.Str(py.Get(record, "error")); !strings.Contains(message, want) {
+		t.Errorf("RunSingle error = %q, want %q", message, want)
+	}
+}
+
 func TestRealPiBackgroundToolProcessIsReapedOnNormalExit(t *testing.T) {
 	e := newE2E(t)
 	realPi, err := exec.LookPath("pi")

@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -409,9 +410,37 @@ func terminateProcessGroup(pgid int, exited func() bool, grace time.Duration) {
 	_ = signalGroup(pgid, syscall.SIGKILL)
 }
 
+// strayToolTimeout bounds each ps and lsof run (the Python's timeout=5.0; a variable for tests).
+var strayToolTimeout = 5 * time.Second
+
+// runStrayTool is subprocess.run([name, *args], timeout=5.0, check=False).stdout with the environment the run's
+// command sees: the tool found on environ's PATH, its output, or "" when it cannot start or times out. A timeout kills
+// it through its context, and WaitDelay stops waiting for a descendant that still holds its output open.
+func runStrayTool(environ []string, name string, args ...string) string {
+	path, err := lookPath(name, envValue(environ, "PATH"))
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), strayToolTimeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, path, args...)
+	command.Args[0] = name
+	command.Env = environ
+	command.WaitDelay = time.Second
+	output, err := command.Output()
+	if ctx.Err() != nil {
+		return ""
+	}
+	var exitError *exec.ExitError
+	if err != nil && !errors.As(err, &exitError) {
+		return ""
+	}
+	return py.DecodeReplace(output)
+}
+
 // findRunStrayPIDs finds this user's processes a run left behind: its environment marker or a working directory in
-// its scratch directory (/proc on Linux; ps -Eww and lsof -d cwd elsewhere).
-func findRunStrayPIDs(marker, workdir string) map[int]bool {
+// its scratch directory (/proc on Linux; ps -Eww and lsof -d cwd, found on environ's PATH, elsewhere).
+func findRunStrayPIDs(environ []string, marker, workdir string) map[int]bool {
 	self, uid := os.Getpid(), os.Getuid()
 	token := RunMarker + "=" + marker
 	resolved := ""
@@ -452,26 +481,7 @@ func findRunStrayPIDs(marker, workdir string) map[int]bool {
 		return pids
 	}
 	// macOS / BSD: ps -Eww (non-SIP processes, even after a chdir) and lsof -d cwd (SIP binaries hide their env).
-	run := func(name string, args ...string) string {
-		command := exec.Command(name, args...)
-		command.Stdin = nil
-		done := make(chan struct{})
-		var output []byte
-		go func() {
-			output, _ = command.Output()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			if command.Process != nil {
-				_ = command.Process.Kill()
-			}
-			<-done
-			return ""
-		}
-		return py.DecodeReplace(output)
-	}
+	run := func(name string, args ...string) string { return runStrayTool(environ, name, args...) }
 	for _, line := range py.SplitLines(run("ps", "-Eww", "-u", strconv.Itoa(uid), "-o", "pid=,command=")) {
 		if !strings.Contains(line, token) {
 			continue
@@ -502,11 +512,11 @@ func findRunStrayPIDs(marker, workdir string) map[int]bool {
 }
 
 // terminateRunProcesses ends the detached processes a run left behind: SIGTERM, a grace period, then SIGKILL.
-func terminateRunProcesses(marker, workdir string, grace time.Duration) {
+func terminateRunProcesses(environ []string, marker, workdir string, grace time.Duration) {
 	self, ownGroup := os.Getpid(), syscall.Getpgrp()
 	collect := func() map[int]int {
 		targets := map[int]int{}
-		for pid := range findRunStrayPIDs(marker, workdir) {
+		for pid := range findRunStrayPIDs(environ, marker, workdir) {
 			if pid <= 1 || pid == self {
 				continue
 			}
@@ -599,10 +609,8 @@ func (r *Runner) RunSingle(task Task, repeat int, piBin, model, thinking string,
 	var stdout, stderr strings.Builder
 	launchError := ""
 	cmd := exec.Command(command[0], command[1:]...)
-	if !strings.Contains(command[0], "/") {
-		if path, err := lookPath(command[0], envValue(r.Environ, "PATH")); err == nil {
-			cmd.Path, cmd.Err = path, nil
-		}
+	if !strings.Contains(command[0], "/") { // Popen(env=...) finds a bare name on that environment's PATH only
+		cmd.Path, cmd.Err = lookPath(command[0], envValue(r.Environ, "PATH"))
 	}
 	cmd.Dir = workdir
 	cmd.Env = append(append([]string{}, r.Environ...), RunMarker+"="+marker)
@@ -650,7 +658,7 @@ func (r *Runner) RunSingle(task Task, repeat int, piBin, model, thinking string,
 		case <-time.After(time.Duration(timeout * float64(time.Second))):
 			timedOut = true
 			terminateProcessGroup(pgid, hasExited, 500*time.Millisecond)
-			terminateRunProcesses(marker, workdir, 500*time.Millisecond)
+			terminateRunProcesses(r.Environ, marker, workdir, 500*time.Millisecond)
 			select {
 			case <-done:
 				waitErr, finished = <-exited, true
@@ -675,7 +683,7 @@ func (r *Runner) RunSingle(task Task, repeat int, piBin, model, thinking string,
 		mutex.Lock()
 		defer mutex.Unlock()
 	}
-	terminateRunProcesses(marker, workdir, 500*time.Millisecond)
+	terminateRunProcesses(r.Environ, marker, workdir, 500*time.Millisecond)
 	wall := py.Round(time.Since(start).Seconds(), 3)
 	rawStdout := py.UniversalNewlines(py.DecodeReplace([]byte(stdout.String())))
 	rawStderr := py.UniversalNewlines(py.DecodeReplace([]byte(stderr.String())))
