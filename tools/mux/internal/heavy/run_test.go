@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,7 +27,11 @@ func TestOutputExitCodeAndNiceAreTheCommands(t *testing.T) {
 	own, _ := exec.Command("ps", "-o", "nice=", "-p", strconv.Itoa(os.Getpid())).Output()
 	current, _ := strconv.Atoi(strings.TrimSpace(string(own)))
 	nice := h.run([]string{"sh", "-c", `echo $(ps -o nice= -p $$) $LANE_HEAVY_SLOT`})
-	want(t, strings.Fields(nice.stdout), []string{strconv.Itoa(min(19, current+10)), "1"})
+	highest := 19 // Linux's nice ceiling; macOS clamps at PRIO_MAX, 20 (a run under lane-heavy starts at 10)
+	if runtime.GOOS == "darwin" {
+		highest = 20
+	}
+	want(t, strings.Fields(nice.stdout), []string{strconv.Itoa(min(highest, current+10)), "1"})
 	missing := h.run([]string{"no-such-command-lane-heavy"})
 	want(t, missing.code, 127)
 	has(t, missing.stderr, "command not found")
