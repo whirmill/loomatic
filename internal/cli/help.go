@@ -241,7 +241,7 @@ func (p *Parser) FormatHelp() string {
 	var out strings.Builder
 	out.WriteString(p.FormatUsage())
 	if p.Description != "" {
-		out.WriteString("\n" + strings.Join(wrap(p.Description, width), "\n") + "\n")
+		out.WriteString("\n" + p.fill(p.Description, width) + "\n")
 	}
 	section := func(title string, items []helpItem) {
 		if len(items) == 0 {
@@ -270,9 +270,17 @@ func (p *Parser) FormatHelp() string {
 	section("positional arguments", positionals)
 	section("options", optionals)
 	if p.Epilog != "" {
-		out.WriteString("\n" + strings.Join(wrap(p.Epilog, width), "\n") + "\n")
+		out.WriteString("\n" + p.fill(p.Epilog, width) + "\n")
 	}
 	return out.String()
+}
+
+// fill is the formatter's _fill_text: the text wrapped at width, or as written with RawDescription.
+func (p *Parser) fill(text string, width int) string {
+	if p.RawDescription {
+		return text
+	}
+	return strings.Join(wrap(text, width), "\n")
 }
 
 // PrintHelp writes FormatHelp to stdout.
