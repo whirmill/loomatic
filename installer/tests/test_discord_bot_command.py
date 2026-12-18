@@ -11,6 +11,8 @@ The real CLI's name: tools/discord/cmd/discord-bot/main_test.go.
 """
 from __future__ import annotations
 
+import json
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -21,7 +23,7 @@ import pytest
 
 from bootstrap import load_manifest
 from fixture_tree import fixture_repo
-from test_go_sync_root import Machine, go_toolchain
+from test_go_sync_root import GO_PIN, Machine, go_toolchain
 
 MANIFEST = load_manifest(fixture_repo() / "installer/manifest.toml")
 PACKAGE = "tools/discord/cmd/discord-bot"
@@ -97,3 +99,36 @@ def test_a_real_go_builds_a_binary_where_the_python_launcher_was(machine: Machin
     # The fixture's command package is a stub that says so (the real one: tools/discord/cmd/discord-bot/main_test.go).
     run = subprocess.run([str(target)], capture_output=True, text=True, timeout=60, check=False)
     assert (run.returncode, run.stderr) == (1, "fixture stub: nothing runs it\n")
+
+
+@pytest.mark.parametrize("missing", ["go", "modules"])
+def test_the_configuration_only_sync_keeps_the_former_install_where_go_cannot_build(machine: Machine,
+                                                                                    missing: str) -> None:
+    # The post-merge sync on a home with the former Python install (launcher, library, marker, record) but without
+    # the pinned Go, or without the modules go.sum pins in the cache: discord stops with one line naming the explicit
+    # install, its former files stay as they are, and it stays recorded (the home has it).
+    target = machine.home / ".local/bin/discord-bot"
+    library = former_install(machine.home)
+    marker = machine.home / ".local/state/loomatic/discord.installed"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    (marker.parent / "installed.json").write_text(json.dumps({"format": 1, "commit": "0" * 40,
+                                                               "components": ["discord"], "dependencies": []}))
+    extra = {}
+    if missing == "modules":
+        go = machine.root / f"mise/mise_data_dir/installs/go/{GO_PIN}/bin/go"
+        go.parent.mkdir(parents=True)
+        shutil.copyfile(machine.fake_go, go)
+        go.chmod(0o755)
+        extra["FAKE_MODULES_MISSING"] = "1"
+    code, output = machine.install("--skip-dependency-install", components="discord", **extra)
+    assert code == 0, output[-3000:]
+    lines = [line for line in output.splitlines() if "discord not synced" in line]
+    assert len(lines) == 1, output[-3000:]
+    assert lines[0].startswith("[bootstrap] Configuration only: discord not synced: ")
+    assert lines[0].endswith("installer/sync.py install --yes --components discord")
+    assert machine.calls("go-args ") == [], "a build ran"
+    assert machine.calls("go-mod ") == ([] if missing == "go" else ["go-mod mod download proxy=off flags=-mod=readonly"])
+    assert target.read_text(encoding="utf-8") == PYTHON_LAUNCHER
+    assert {path: path.read_text(encoding="utf-8") for path in library} == library
+    assert marker.is_file() and machine.recorded() == ["discord"]
