@@ -46,6 +46,7 @@ import socket
 import subprocess
 import sys
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +134,22 @@ OTHER_BACKEND = ("mux_rex",)
 def fail(message: str) -> None:
     print(f"[check_provider_smoke] {message}", file=sys.stderr)
     raise SystemExit(1)
+
+
+def provider_write_terminal_reason(name: str, environ: Mapping[str, str] | None = None) -> str | None:
+    """Why NAME's --write smoke cannot use this terminal (None when it can).
+
+    Herdr marks its terminals with HERDR_ENV and their pane ID; a Herdr pane nested in a Rex terminal inherits
+    REX_BLOCK, so its Herdr identity wins. The verifier imports this predicate before dispatching --write, and this
+    direct check applies the same boundary before it opens its scratch job and service.
+    """
+    env = os.environ if environ is None else environ
+    herdr = env.get("HERDR_ENV") == "1" or bool(env.get("HERDR_PANE_ID"))
+    if name == "herdr":
+        return None if herdr else "not in a Herdr pane (HERDR_ENV is not 1 and HERDR_PANE_ID is unset)"
+    if herdr:
+        return "not in a Rex terminal (the current Herdr pane owns it)"
+    return None if env.get("REX_BLOCK") else "not in a Rex terminal (REX_BLOCK is unset)"
 
 
 def run(*args: str) -> str:
@@ -466,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     checked, warnings = herdr_smoke() if args.provider == "herdr" else rex_smoke()
     if args.write:
+        if reason := provider_write_terminal_reason(args.provider):
+            fail(f"--write runs in a {args.provider.title()} terminal: {reason}")
         checked.append(write_smoke(args.provider))
     for warning in warnings:
         print(f"[check_provider_smoke] warning: {warning}", file=sys.stderr)

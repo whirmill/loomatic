@@ -293,15 +293,16 @@ def test_live_runs_the_provider_write_smoke_for_the_recorded_backend_only(
     ran: list[list[str]] = []
     monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
 
-    verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
+    verify.runtime_checks(Path("/repo"), args.changed, {"REX_BLOCK": "block:01"}, live=args.live)
 
     provider = [command[1:] for command in ran if Path(command[1]).name == "check_provider_smoke.py"]
     assert provider == [["/repo/installer/checks/check_provider_smoke.py", "--provider", "rex", "--write"]]
 
 
-def test_live_runs_each_recorded_provider_write_smoke_when_both_are_installed(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    # A development home may deliberately keep both providers.  Backend filtering is still per-record, never PATH.
+def test_live_runs_only_the_rex_write_smoke_when_both_are_installed_in_a_rex_terminal(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # VL-1: a development home can record both providers, but --write must not dispatch to the other terminal.  If
+    # the terminal guard is removed, this sees the Herdr smoke dispatched from a Rex terminal.
     args = parse_live()
     write_record({"components": ["herdr", "mux", "rex"]})
     monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("rex", "herdr") else None)
@@ -309,13 +310,55 @@ def test_live_runs_each_recorded_provider_write_smoke_when_both_are_installed(
     ran: list[list[str]] = []
     monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
 
-    verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
+    passed, skipped = verify.runtime_checks(Path("/repo"), args.changed, {"REX_BLOCK": "block:01"}, live=args.live)
 
     provider = [command[1:] for command in ran if Path(command[1]).name == "check_provider_smoke.py"]
-    assert provider == [
-        ["/repo/installer/checks/check_provider_smoke.py", "--provider", "herdr", "--write"],
-        ["/repo/installer/checks/check_provider_smoke.py", "--provider", "rex", "--write"],
-    ]
+    assert provider == [["/repo/installer/checks/check_provider_smoke.py", "--provider", "rex", "--write"]]
+    assert "rex live" in passed
+    assert "herdr live" in skipped
+    assert "Skipped herdr live check: not in a Herdr pane" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("terminal", ({"HERDR_ENV": "1", "REX_BLOCK": "block:01"},
+                                        {"HERDR_PANE_ID": "w1:p1", "REX_BLOCK": "block:01"}),
+                         ids=("herdr-env", "herdr-pane-id"))
+def test_live_runs_only_the_herdr_write_smoke_when_both_are_installed_in_a_herdr_pane(
+        terminal: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    args = parse_live()
+    write_record({"components": ["herdr", "mux", "rex"]})
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("rex", "herdr") else None)
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+
+    passed, skipped = verify.runtime_checks(Path("/repo"), args.changed, terminal, live=args.live)
+
+    provider = [command[1:] for command in ran if Path(command[1]).name == "check_provider_smoke.py"]
+    assert provider == [["/repo/installer/checks/check_provider_smoke.py", "--provider", "herdr", "--write"]]
+    assert "herdr live" in passed
+    assert "rex live" in skipped
+    assert "Skipped rex live check: not in a Rex terminal" in capsys.readouterr().out
+
+
+def test_live_skips_both_provider_write_smokes_without_a_backend_terminal(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    args = parse_live()
+    write_record({"components": ["herdr", "mux", "rex"]})
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("rex", "herdr") else None)
+    monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+
+    passed, skipped = verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
+
+    assert not [command for command in ran if Path(command[1]).name == "check_provider_smoke.py"]
+    assert "herdr live" in skipped
+    assert "rex live" in skipped
+    assert "herdr live" not in passed
+    assert "rex live" not in passed
+    output = capsys.readouterr().out
+    assert "Skipped herdr live check: not in a Herdr pane" in output
+    assert "Skipped rex live check: not in a Rex terminal" in output
 
 
 def test_live_skips_an_installed_component_when_its_live_prerequisite_is_missing(
@@ -347,7 +390,7 @@ def test_live_changed_filters_the_codex_and_provider_probes(monkeypatch: pytest.
     ran: list[list[str]] = []
     monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
 
-    verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
+    verify.runtime_checks(Path("/repo"), args.changed, {"REX_BLOCK": "block:01"}, live=args.live)
 
     scripts = [Path(command[1]).name for command in ran]
     assert scripts == ["check_rex_runtime.py", "check_codex_agents.py", "check_codex_plugins.py",

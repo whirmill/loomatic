@@ -635,8 +635,10 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   ones, each only where this home has it:
   `check_provider_smoke.py --provider rex|herdr --write` for each backend the home has (the read-only calls on the
   server already running, then a `mux-job` and a `mux-service` in a scratch state directory, closed on a failure too;
-  it never starts, stops or restarts a server, and `--write` needs a terminal of that backend: run it from a Rex
-  terminal or a Herdr pane), and, for a component the install record lists, `check_claude_auth.py` (`claude auth
+  it never starts, stops or restarts a server). A backend whose terminal is not the current one is reported as
+  skipped, not passing (`REX_BLOCK` for Rex; `HERDR_ENV=1` or `HERDR_PANE_ID` for Herdr), so a home recording both
+  runs only its current backend's write smoke and a non-multiplexer terminal skips both. For a component the install
+  record lists it also runs `check_claude_auth.py` (`claude auth
   status --json` only), `check_pi_credentials.py` (Pi's local `auth.json`, offline, nothing printed but a count) and
   the three Codex diagnostics (`check_codex_agents.py --runtime-models`, `check_codex_plugins.py`,
   `check_codex_skills.py`, adapters that run `tests/repo`'s CLIs). No login, token refresh, model prompt, install or

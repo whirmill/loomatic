@@ -19,9 +19,10 @@ GitHub Actions.
 
 --live (explicit, on a workstation; refused when CI or GITHUB_ACTIONS is present, empty included) runs the same probes,
 then the live ones (LIVE), each only
-where this home has it: check_provider_smoke.py --provider rex|herdr --write for each backend the home has (its
-read-only calls and a scratch mux-job and mux-service it opens and closes, on the server already running: none is
-ever started), and, for a component its install record lists, check_claude_auth.py (`claude auth status --json`
+where this home has it: check_provider_smoke.py --provider rex|herdr --write for each backend the home has and whose
+terminal is current (a recorded other backend is skipped, never passing; a Herdr pane wins over inherited Rex state),
+with its read-only calls and a scratch mux-job and mux-service it opens and closes on the server already running (none
+is ever started), and, for a component its install record lists, check_claude_auth.py (`claude auth status --json`
 only), check_pi_credentials.py (Pi's local auth.json, offline) and the three Codex diagnostics (check_codex_agents.py
 --runtime-models, check_codex_plugins.py, check_codex_skills.py: adapters for tests/repo's CLIs). No login, token
 refresh, model prompt or install. A live probe whose command is missing, or whose component the record does not list,
@@ -44,6 +45,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from check_provider_smoke import provider_write_terminal_reason
 from loomatic_paths import INSTALL_RECORD
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -318,7 +320,8 @@ def runtime_checks(root: Path, ref: str | None, env: dict[str, str], retries: Re
     return passed, skipped
 
 
-def live_reason(name: str, components: set[str] | None, backends: set[str] | None) -> str | None:
+def live_reason(name: str, components: set[str] | None, backends: set[str] | None,
+                environ: Mapping[str, str]) -> str | None:
     """Why component NAME's live probes do not run on this home (None: they run): a backend this home does not have,
     a harness its install record does not list, or a missing command."""
     if name in BACKENDS:
@@ -327,6 +330,8 @@ def live_reason(name: str, components: set[str] | None, backends: set[str] | Non
         if name not in backends:
             return f"this home's install record has no {name} backend"
         if name == "rex" and shutil.which("rex") and (why := missing_rex_cli()):
+            return why
+        if why := provider_write_terminal_reason(name, environ):
             return why
     elif components is None:
         return "this home has no install record naming its components"
@@ -348,7 +353,7 @@ def live_checks(root: Path, changes: tuple[set[str], str] | None, env: dict[str,
         if name not in names:
             continue
         label = name if name in LIVE_ONLY else f"{name} live"
-        if why := live_reason(name, components, backends):
+        if why := live_reason(name, components, backends, env):
             print(f"{PREFIX}Skipped {name} live check: {why}")
             skipped.append(label)
             continue
