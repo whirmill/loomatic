@@ -303,14 +303,13 @@ func TestRootOrphanIsNotAdopted(t *testing.T) {
 	info := storeInfo(p.root, p.repository(p.a, false), "project", false)
 	orphan := filepath.Join(p.base, "orphan/engram.db")
 	write(t, orphan, "")
-	ran := false
 	a := p.app()
 	a.seams.orphan = orphan
 	lock, _ := a.locked(p.root, LockWait)
 	defer lock.Close()
 	// The core is never started: the orphan check comes first.
 	if _, _, err := a.runCore(p.root, info, []string{"save"}, lock, "", false); err == nil || !strings.Contains(err.Error(), "orphan") {
-		t.Fatalf("orphan: %v (ran %v)", err, ran)
+		t.Fatalf("orphan: %v", err)
 	}
 	if exists(filepath.Join(info.Dir, "data/engram.db")) {
 		t.Fatal("the core ran")
