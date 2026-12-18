@@ -105,7 +105,7 @@ func (f *rexFixture) env(extra ...string) []string {
 	environ := gokit.Env(f.t, "PATH="+gokit.SystemPath(f.bin), "HOME="+f.home, "XDG_STATE_HOME="+f.stateHome,
 		"FAKE_REX_STATE="+f.state, "REX_BLOCK="+rexCaller, "LANE_REX="+filepath.Join(f.bin, "rex"),
 		"SHELL="+filepath.Join(f.bin, "ksh"), "CLAUDE_CODE_SESSION_ID=coordinator-session", "LANG=C.UTF-8",
-		"LC_ALL=C.UTF-8", fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1", backendEnv+"=rex")
+		"LC_ALL=C.UTF-8", fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1")
 	environ, err := gokit.Constants(environ, f.constants)
 	if err != nil {
 		f.t.Fatal(err)
@@ -329,12 +329,73 @@ func fileText(path string) string {
 	return string(data)
 }
 
+// editState changes the fake rex state file under the fake's lock and replaces it atomically, as the fake does.
+func (f *rexFixture) editState(change func(state map[string]any)) {
+	lock, err := os.OpenFile(strings.TrimSuffix(f.state, ".json")+".lock", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer lock.Close()
+	syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	state := f.rexState()
+	change(state)
+	f.writeJSON(f.state+".tmp", state)
+	os.Rename(f.state+".tmp", f.state)
+}
+
 // addBlock adds another live block of the session (another coordinator's).
 func (f *rexFixture) addBlock(block, label string) {
-	state := f.rexState()
-	state["blocks"].(map[string]any)[block] = map[string]any{"window_id": "window:77", "session": rexSession,
-		"label": label}
-	f.writeJSON(f.state, state)
+	f.editState(func(state map[string]any) {
+		state["blocks"].(map[string]any)[block] = map[string]any{"window_id": "window:77", "session": rexSession,
+			"label": label}
+	})
+}
+
+const herdrCoordinator = "w1:p1"
+
+// withHerdr is a running Herdr beside Rex (FAKE_HERDR_JSON): its coordinator pane (when alive) and an idle agent per
+// lane name; the environment that puts it on PATH.
+func (f *rexFixture) withHerdr(coordinatorAlive bool, lanes ...string) []string {
+	herdrBin := f.tmp + "/herdr-bin"
+	self, _ := os.Executable()
+	os.MkdirAll(herdrBin, 0o755)
+	writeScript(f.t, herdrBin+"/herdr", "#!/bin/sh\n"+laneFakeEnv+"=herdr-json exec '"+self+"' \"$@\"\n")
+	panes, agents := []any{}, []any{}
+	if coordinatorAlive {
+		panes = append(panes, map[string]any{"pane_id": herdrCoordinator, "label": "coordinator", "workspace_id": "w1",
+			"tab_id": "w1:t1", "agent_session": map[string]any{"value": "herdr-coordinator-session"}})
+	}
+	for number, name := range lanes {
+		pane := fmt.Sprintf("w1:p%d", number+2)
+		panes = append(panes, map[string]any{"pane_id": pane, "label": name, "workspace_id": "w1",
+			"tab_id": fmt.Sprintf("w1:t%d", number+2)})
+		agents = append(agents, map[string]any{"pane_id": pane, "name": name, "agent_status": "idle"})
+	}
+	f.writeJSON(f.tmp+"/herdr-state.json", map[string]any{"panes": panes, "agents": agents,
+		"log": f.tmp + "/herdr-calls.jsonl"})
+	return []string{"PATH=" + gokit.SystemPath(herdrBin, f.bin), "FAKE_HERDR_STATE=" + f.tmp + "/herdr-state.json"}
+}
+
+// herdrCalls are the fake herdr's calls.
+func (f *rexFixture) herdrCalls() [][]string {
+	var rows [][]string
+	for _, line := range strings.Split(strings.TrimSpace(fileText(f.tmp+"/herdr-calls.jsonl")), "\n") {
+		var words []string
+		if json.Unmarshal([]byte(line), &words) == nil {
+			rows = append(rows, words)
+		}
+	}
+	return rows
+}
+
+// herdrLaneRecord writes a Herdr lane's start record (no backend: every record before Rex), as `lane start` does.
+func (f *rexFixture) herdrLaneRecord(name, pane, coordinator string) map[string]any {
+	record := map[string]any{"pane_id": pane, "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": f.cwd,
+		"coordinator": coordinator, "coordinator_workspace": "w1", "allow": []any{},
+		"started": float64(time.Now().UnixNano()) / 1e9, "generation": "gen-" + name}
+	os.MkdirAll(filepath.Join(f.lanes, name, ".meta"), 0o755)
+	f.writeJSON(filepath.Join(f.lanes, name, ".meta", "lane.json"), record)
+	return record
 }
 
 func (f *rexFixture) hasBlock(block string) bool {

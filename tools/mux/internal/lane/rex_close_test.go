@@ -167,7 +167,7 @@ func TestRexPathsNameLaneAndRexNeverHerdr(t *testing.T) {
 			t.Errorf("Herdr wording: %s", output)
 		}
 	}
-	herdr := f.lane([]string{"--help"}, backendEnv+"=herdr", "MUX_BACKEND=herdr")
+	herdr := f.lane([]string{"--help"}, "MUX_BACKEND=herdr")
 	if !strings.HasPrefix(herdr.stdout, "usage: lane ") || !strings.Contains(herdr.stdout, "delegated Herdr lanes") {
 		t.Error(herdr)
 	}

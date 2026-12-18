@@ -319,7 +319,7 @@ func TestOptionHelpNamesEachLaunchersOwnMultiplexer(t *testing.T) {
 	if !strings.Contains(rex, "--machine MACHINE a Rex host (rex hosts)") || strings.Contains(rex, "Herdr machine") {
 		t.Error(rex)
 	}
-	herdr := flat(f.lane([]string{"start", "--help"}, backendEnv+"=herdr").stdout)
+	herdr := flat(f.lane([]string{"start", "--help"}, "MUX_BACKEND=herdr").stdout)
 	if !strings.Contains(herdr, "--machine MACHINE a saved Herdr machine (herdr machine list)") {
 		t.Error(herdr)
 	}

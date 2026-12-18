@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/mux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/mux/internal/fakecli"
 )
 
@@ -33,6 +34,9 @@ const (
 
 func TestMain(m *testing.M) {
 	fakecli.Dispatch()
+	if os.Getenv(laneFakeEnv) == "herdr-json" {
+		os.Exit(herdrJSONMain(os.Args[1:]))
+	}
 	if os.Getenv(laneFakeEnv) == "rex-recorder" {
 		os.Exit(rexRecorderMain(os.Args[1:]))
 	}
@@ -84,7 +88,11 @@ func TestMain(m *testing.M) {
 		}
 		switch filepath.Base(os.Args[0]) {
 		case "lane":
-			os.Exit(Main(os.Args[1:], os.Getenv(backendEnv)))
+			if backend, chosen := os.LookupEnv(backendEnv); chosen {
+				os.Exit(Main(os.Args[1:], backend))
+			}
+			// The launcher's choice, as cmd/mux makes it (MUX_BACKEND, a Herdr pane, a Rex terminal, the config).
+			os.Exit(dispatch.Main("lane", os.Args[1:], dispatch.Deps{Lane: Main}))
 		case "lane-runner":
 			os.Exit(RunnerMain(os.Args[1:]))
 		}
