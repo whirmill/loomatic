@@ -240,7 +240,7 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 	if tick != nil && *tick != 0 {
 		ask = min(ask, *tick)
 	}
-	read, judged := time.Now(), time.Now()
+	read, judged := laneNow(), laneNow()
 	moved := false
 	for _, tracker := range trackers {
 		if tracker.Pane != "" && !contains(panes, tracker.Pane) {
@@ -248,7 +248,7 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 		}
 	}
 	for !moved {
-		now := time.Now()
+		now := laneNow()
 		if now.Sub(judged).Seconds() >= files {
 			judged = now
 			for _, tracker := range trackers {
@@ -348,7 +348,7 @@ func reconcile(trackers []*Tracker, found []Found, when *time.Time) []Found {
 	for _, item := range found {
 		ended[item.Tracker] = true
 	}
-	now := time.Now()
+	now := laneNow()
 	if when != nil {
 		now = *when
 	}

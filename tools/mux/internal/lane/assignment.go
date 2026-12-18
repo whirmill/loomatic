@@ -251,7 +251,7 @@ var sectionCache = map[string]*regexp.Regexp{}
 
 // readText is Path.read_text(encoding="utf-8-sig"): the BOM dropped; an error for undecodable bytes.
 func readText(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return "", err
 	}

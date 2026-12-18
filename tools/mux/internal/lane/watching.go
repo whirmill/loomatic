@@ -149,7 +149,7 @@ func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool
 		pause = *step
 	}
 	for {
-		now := time.Now()
+		now := laneNow()
 		for _, tracker := range trackers {
 			tracker.Refresh()
 		}
@@ -162,28 +162,23 @@ func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool
 		if len(found) > 0 {
 			return reconcile(trackers, found, &now), "", unavailable, nil
 		}
-		left := time.Until(deadline)
+		left := deadline.Sub(laneNow())
 		if left <= 0 {
 			return nil, "timeout", unavailable, nil
 		}
 		if alive != nil && !alive() {
 			return nil, "coordinator_gone", unavailable, nil
 		}
-		end := time.Now().Add(min(left, seconds(WatchPollS)))
-		for time.Now().Before(end) {
+		end := laneNow().Add(min(left, seconds(WatchPollS)))
+		for laneNow().Before(end) {
 			if stop != nil && stop() {
 				return nil, "stopped", unavailable, nil
 			}
-			wait := max(0, min(time.Until(end), seconds(pause)))
+			wait := max(0, min(end.Sub(laneNow()), seconds(pause)))
 			if waker != nil {
-				timer := time.NewTimer(wait)
-				select {
-				case <-waker.C():
-				case <-timer.C:
-				}
-				timer.Stop()
+				wakerWait(waker, wait)
 			} else {
-				time.Sleep(wait)
+				laneSleep(wait)
 			}
 		}
 	}
@@ -219,7 +214,7 @@ func NewWatch(lanes []string, minutes float64, who string) *Watch {
 	waker := provider.NewWaker()
 	unwoken := 2.0
 	return &Watch{Lanes: unique(lanes), Who: who, views: map[string]*View{}, Minutes: minutes,
-		deadline: time.Now().Add(seconds(minutes * 60)), dropped: map[string]bool{}, trackers: map[string]*Tracker{},
+		deadline: laneNow().Add(seconds(minutes * 60)), dropped: map[string]bool{}, trackers: map[string]*Tracker{},
 		waker: waker, held: &Held{Waker: waker, UnwokenTick: &unwoken}, Lines: map[string]string{}}
 }
 
@@ -300,7 +295,7 @@ func (w *Watch) localEvents(found []Found) []watchEvent {
 		}
 		var job *watchJob
 		if verdict.Job != nil {
-			job = &watchJob{verdict.Job.String(), verdict.Job.AgeS, tracker.IdleS(time.Now())}
+			job = &watchJob{verdict.Job.String(), verdict.Job.AgeS, tracker.IdleS(laneNow())}
 		}
 		texts, _ := pyjson.List(news.Value("texts"))
 		events = append(events, w.event(tracker.Lane, "", tracker.Path, tracker.Marker, verdict, tracker.State,
@@ -498,7 +493,7 @@ func (w *Watch) rounds() (string, int, error) {
 		if len(local) == 0 {
 			return WatchName() + ": no recorded lane left to watch. " + strings.Join(w.notes, "; "), 0, nil
 		}
-		if !time.Now().Before(w.deadline) {
+		if !laneNow().Before(w.deadline) {
 			message, code := w.timedOut()
 			return message, code, nil
 		}

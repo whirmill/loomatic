@@ -43,11 +43,25 @@ func reportLine(block, state, stamp string, fields map[string]string) string {
 }
 
 // fakeClock is time.monotonic and time.sleep: sleeping moves the clock.
-type fakeClock struct{ now time.Time }
+type fakeClock struct {
+	now     time.Time
+	onSleep func(span time.Duration) // a test's sleep in place of moving the clock (nil: move it)
+}
 
-func newFakeClock() *fakeClock                { return &fakeClock{time.Unix(1000, 0)} }
-func (c *fakeClock) Now() time.Time           { return c.now }
-func (c *fakeClock) Sleep(span time.Duration) { c.now = c.now.Add(max(0, span)) }
+func newFakeClock() *fakeClock      { return &fakeClock{now: time.Unix(1000, 0)} }
+func (c *fakeClock) Now() time.Time { return c.now }
+
+// Sleep is the patched time.sleep: onSleep when a test set one, else advance.
+func (c *fakeClock) Sleep(span time.Duration) {
+	if c.onSleep != nil {
+		c.onSleep(span)
+		return
+	}
+	c.advance(span)
+}
+
+// advance is FakeClock.sleep itself: the clock moves by span.
+func (c *fakeClock) advance(span time.Duration) { c.now = c.now.Add(max(0, span)) }
 
 // silentStream carries nothing: Next(timeout) moves the fake clock by the timeout.
 type silentStream struct{ clock *fakeClock }

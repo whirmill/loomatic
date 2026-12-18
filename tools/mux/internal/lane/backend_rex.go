@@ -77,7 +77,7 @@ var (
 	rexJSONCall    = rexJSON
 	rexLaneRecords = LaneRecords
 	rexStreamOf    = newRexStream
-	rexNow         = time.Now   // WaitState's and awaitSubmitted's clock (the Python tests patch backend_rex.time)
+	rexNow         = time.Now   // WaitState's, awaitSubmitted's and StartAgent's clock (the Python tests patch backend_rex.time)
 	rexSleep       = time.Sleep // and their sleep
 )
 
@@ -875,7 +875,7 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Objec
 
 // StartAgent waits until the runner's harness reports (or its screen is still): see backend_rex.py.
 func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv []string) error {
-	deadline := time.Now().Add(seconds(StartReadyS + readyS))
+	deadline := rexNow().Add(seconds(StartReadyS + readyS))
 	stream, err := newRexStream([]string{pane}, "")
 	if err != nil {
 		stream = nil
@@ -956,14 +956,14 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 		} else if seenHarness {
 			sum := sha256.Sum256([]byte(strings.Join(screen, "\n")))
 			digest := hex.EncodeToString(sum[:])
-			now := time.Now()
+			now := rexNow()
 			if len(screen) == 0 || !still || stillDigest != digest {
 				still, stillDigest, stillAt = true, digest, now
 			} else if now.Sub(stillAt).Seconds() >= QuietReadyS {
 				return true, startupScreen(name, screen)
 			}
 		}
-		if !time.Now().Before(deadline) {
+		if !rexNow().Before(deadline) {
 			if goneIn(process) {
 				return false, Fail("%s", exitedText())
 			}
@@ -986,7 +986,7 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 		if done {
 			return nil
 		}
-		left := time.Until(deadline).Seconds()
+		left := deadline.Sub(rexNow()).Seconds()
 		if stream != nil {
 			if _, err := stream.Next(min(left, 0.5)); err == nil {
 				continue
@@ -994,7 +994,7 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 			stream.Close()
 			stream = nil
 		}
-		time.Sleep(seconds(min(0.5, max(0, left))))
+		rexSleep(seconds(min(0.5, max(0, left))))
 	}
 }
 
@@ -1054,5 +1054,5 @@ func (r *RexBackend) CheckEvents() error {
 
 // Events is the lane's `rex events` stream.
 func (r *RexBackend) Events(panes []string) (provider.EventStream, error) {
-	return newRexStream(panes, "")
+	return rexStreamOf(panes, "")
 }

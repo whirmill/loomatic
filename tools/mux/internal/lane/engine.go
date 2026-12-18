@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/whirmill/loomatic/tools/mux/internal/provider"
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
 )
 
@@ -144,6 +145,23 @@ func ReportedOf(marker *pyjson.Object) map[string]bool {
 // fileStat is one judged file's (inode, mtime, size); nil when it cannot be read.
 type fileStat *[3]int64
 
+// laneNow, laneSleep and wakerWait are the watch's clock, its sleep and its pause on a waker (true: woken) (seams:
+// the Python tests patch the time module of following, watching and engine, and events.Waker.wait).
+var (
+	laneNow   = time.Now
+	laneSleep = time.Sleep
+	wakerWait = func(waker *provider.Waker, wait time.Duration) bool {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-waker.C():
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+)
+
 // Tracker is one lane followed by a wait or a watch, on the machine where the lane runs.
 type Tracker struct {
 	Lane            string
@@ -231,7 +249,7 @@ func (t *Tracker) See(state, failure, pane string, when *time.Time, note string,
 		t.Sighted = true
 		return
 	}
-	now := time.Now()
+	now := laneNow()
 	if when != nil {
 		now = *when
 	}
@@ -377,7 +395,7 @@ func (t *Tracker) Job() *Job {
 		t.jobRead = true
 		t.OnBackend(func() { t.job = trackerJob(t.Lane, t.Pane, t.Since) })
 		if t.job != nil {
-			now := time.Now()
+			now := laneNow()
 			t.quietFrom = &now
 			if t.job.String() != t.noted {
 				Log(StatePath(t.Lane, ".log"), fmt.Sprintf("idle on its own background job %s: still waiting", t.job))
@@ -397,7 +415,7 @@ func (t *Tracker) Baseline() {
 
 // Judge decides with the result file and checkpoints read now.
 func (t *Tracker) Judge(when *time.Time) Verdict {
-	now := time.Now()
+	now := laneNow()
 	if when != nil {
 		now = *when
 	}

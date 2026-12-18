@@ -76,7 +76,7 @@ func LoggedCheckpoints(lane string) []logged {
 	if lane == "" {
 		return out
 	}
-	data, err := os.ReadFile(StatePath(lane, ".checkpoints"))
+	data, err := readFile(StatePath(lane, ".checkpoints"))
 	if err != nil {
 		return out
 	}

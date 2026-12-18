@@ -381,7 +381,7 @@ func realpath(path string) string {
 
 // StartRecord is start_record: nil means absent; an empty or unreadable start record still reserves the name ({}).
 func StartRecord(lane string) *pyjson.Object {
-	data, err := os.ReadFile(StatePath(lane, ".lane"))
+	data, err := readFile(StatePath(lane, ".lane"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -461,7 +461,26 @@ func UpdateRecord(path string, change func(*pyjson.Object) bool, bestEffort bool
 func writeJSON(path string, data any) error { return shared.WriteJSON(path, data, true) }
 
 // readJSON is mux_shared.read_json.
-func readJSON(path string) *pyjson.Object { return shared.ReadJSON(path) }
+func readJSON(path string) *pyjson.Object {
+	noteRead(path)
+	return shared.ReadJSON(path)
+}
+
+// readSeen sees every read of a lane file the watch judges by (nil: none; a test counts them, as the Python tests
+// count Path.read_text, read_bytes and open).
+var readSeen func(path string)
+
+func noteRead(path string) {
+	if readSeen != nil {
+		readSeen(path)
+	}
+}
+
+// readFile is os.ReadFile, seen by readSeen.
+func readFile(path string) ([]byte, error) {
+	noteRead(path)
+	return os.ReadFile(path)
+}
 
 // Notify is state.notify: a notification on this machine's multiplexer; one that cannot be shown is no error.
 func Notify(title, body string) {
@@ -574,7 +593,7 @@ func relativeTo(path, directory string) (string, bool) {
 
 // Digest is the sha256 of a file's bytes; "" when it cannot be read.
 func Digest(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return ""
 	}
@@ -614,7 +633,7 @@ func RearmCommand(lane string) string { return Tool + " wait " + lane }
 
 // LastLine is the file's last non-blank line, stripped.
 func LastLine(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return ""
 	}

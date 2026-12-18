@@ -25,7 +25,7 @@ func ResultLineOf(path string) string {
 
 // ReadResult is the file's final RESULT: line ("" for none) and the digest of the same bytes ("" for no file).
 func ReadResult(path string) (string, string) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return "", ""
 	}
@@ -72,6 +72,7 @@ func ResultText(path string) *string {
 	if !isFile(path) {
 		return nil
 	}
+	noteRead(path)
 	file, err := os.Open(path)
 	if err != nil {
 		return nil
