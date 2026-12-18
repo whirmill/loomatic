@@ -207,3 +207,25 @@ func TestResolveLikePathlib(t *testing.T) {
 		}
 	}
 }
+
+// Loops resolve as os.path.realpath's seen map does, not by counting links (the PR #315 re-review): a multi-hop loop
+// keeps the link it was entered by, a self-expanding link expands once, and a link met again after its loop takes the
+// value recorded then. Recorded from Python 3.14: str(Path(dir, name).resolve()) with the same links.
+func TestResolveLoopsLikeRealpathsSeenMap(t *testing.T) {
+	dir := gokit.Home(t)
+	os.Mkdir(filepath.Join(dir, "real"), 0o755)
+	for link, target := range map[string]string{"a": "b", "b": "a", "s": "s/s", "c": "c2", "c2": "c", "r": "real",
+		"via": "r/../a"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{
+		"a/x": "/a/x", "b/x": "/b/x", "s/x": "/s/s/x", "a/x/../../a/y": "/a/y", "c/x": "/c/x", "via/z": "/a/z",
+		"r/../a/q": "/a/q", "a/../r/t": "/real/t", "r/x/../../r/u": "/real/u",
+	} {
+		if got := Resolve(name, dir); got != dir+want {
+			t.Errorf("Resolve(%q) = %q, want %q", name, got, dir+want)
+		}
+	}
+}

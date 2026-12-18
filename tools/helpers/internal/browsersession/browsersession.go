@@ -279,6 +279,11 @@ func run(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stder
 	command.Env = env
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	err := command.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It exited 0, and a background process it started (playwright-cli's daemon) kept the pipes of a non-file
+		// stdio open: WaitDelay closed them. Its status stands; nothing failed to start.
+		err = nil
+	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return 0, errors.New(py.Strerror(err))
