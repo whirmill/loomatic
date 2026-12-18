@@ -90,3 +90,18 @@ func TestAMissingParentDirectoryReleasesWhatTheKqueueWatchOpened(t *testing.T) {
 		t.Fatalf("mode %s, kq %v, descriptors %d (before %d)", watch.Mode(), watch.kq, openDescriptors(t), before)
 	}
 }
+
+// The kqueue descriptor is close-on-exec, as every descriptor the watch opens: Darwin's kqueue() already sets it
+// (review A9 of PR #323, no CloseOnExec needed; this pins it).
+func TestTheKqueueIsCloseOnExec(t *testing.T) {
+	directory := t.TempDir()
+	watch := NewFileWatcher([]string{filepath.Join(directory, "job.json")}, false)
+	defer watch.Close()
+	if watch.Mode() != "kqueue" || watch.kq == nil {
+		t.Fatalf("mode %s", watch.Mode())
+	}
+	flags, err := unix.FcntlInt(uintptr(watch.kq.kq), unix.F_GETFD, 0)
+	if err != nil || flags&unix.FD_CLOEXEC == 0 {
+		t.Fatalf("kqueue flags %#x: %v", flags, err)
+	}
+}
