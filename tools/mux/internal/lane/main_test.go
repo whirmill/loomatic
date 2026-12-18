@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,12 +26,33 @@ const (
 	spyEnv = "LANE_TEST_SPY"
 	// pausedWatchEnv names the flag a `lane watch` child writes once its outcome is staged, then sleeps 30 s.
 	pausedWatchEnv = "LANE_TEST_PAUSED_WATCH"
+	// groupRaceEnv: run that many harnesses through runHarness and print the failures; groupProbeEnv: be one.
+	groupRaceEnv  = "LANE_TEST_GROUP_RACE"
+	groupProbeEnv = "LANE_TEST_GROUP_PROBE"
 )
 
 func TestMain(m *testing.M) {
 	fakecli.Dispatch()
 	if os.Getenv(laneFakeEnv) == "agent" {
 		os.Exit(fakeAgentMain(os.Args[1:]))
+	}
+	if os.Getenv(groupProbeEnv) != "" { // a harness of the group race: it leads its own process group
+		if syscall.Getpgrp() == syscall.Getpid() {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
+	if runs := os.Getenv(groupRaceEnv); runs != "" { // runs harnesses through runHarness, as the runner does
+		var limit, failed int
+		fmt.Sscan(runs, &limit)
+		os.Setenv(groupProbeEnv, "1")
+		for range limit {
+			if runHarness([]string{os.Args[0]}) != 0 {
+				failed++
+			}
+		}
+		fmt.Printf("{\"fixed\": [%d, %d]}\n", limit, failed)
+		os.Exit(0)
 	}
 	if os.Getenv(asyncProbeEnv) == "1" {
 		fmt.Println(AsyncList())
