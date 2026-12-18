@@ -164,6 +164,9 @@ class SkillSelectionTests(unittest.TestCase):
             self.assertFalse((home / ".claude/skills/browser-debug").exists())
             self.assertFalse((home / ".local/state/loomatic/browser-debug.installed").exists())
             self.assertNotIn("browser-debug", json.loads((home / INSTALL_RECORD).read_text())["components"])
+            # A plain sync component (posting) syncs without dependencies: its optional skill comes with it.
+            self.install(home, ["claude", "posting"], skip=True)
+            self.assertTrue((home / ".claude/skills/api-probes/SKILL.md").is_file())
 
     def test_a_component_its_go_cannot_build_neither_enables_nor_records_itself(self) -> None:
         # A component with a go sync root (discord) the configuration-only sync stops (no pinned Go, gobuild.go_ready)
