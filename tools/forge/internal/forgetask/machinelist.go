@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -228,10 +229,11 @@ func (a *app) registry(environ []string) (object, string) {
 	return document, ""
 }
 
-// isNotFound is the FileNotFoundError of a command that is not installed.
+// isNotFound is the FileNotFoundError (ENOENT) a command raises when it cannot start: not on the PATH, or found but
+// its exec fails so (an interpreter its #! names is missing).
 func isNotFound(err error) bool {
 	var pathErr *fs.PathError
-	return errors.As(err, &pathErr) && pathErr.Op == "exec"
+	return errors.As(err, &pathErr) && errors.Is(pathErr.Err, syscall.ENOENT)
 }
 
 var unusableCharacter = regexp.MustCompile(`[\s\x00-\x1f\x7f]`)

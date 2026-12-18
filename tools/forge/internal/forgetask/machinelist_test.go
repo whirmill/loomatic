@@ -406,6 +406,14 @@ func TestNoUsableRegistryIsOneErrorAndNoMachine(t *testing.T) {
 		[]any{0, map[string]string{"mux": "cannot list the saved machines: mux hosts timed out after 0.4 s"}})
 }
 
+// A mux that is found but cannot be executed (its #! interpreter is missing) is the Python's FileNotFoundError too.
+func TestAMuxWhoseInterpreterIsMissingIsNotFound(t *testing.T) {
+	l := newListFixture(t)
+	l.writeFake("mux", "#!/nonexistent/interpreter\n")
+	equal(t, errorsOf(l.list(nil)), map[string]string{"mux": "cannot list the saved machines: mux not found " +
+		"(forge-task reads them from `mux hosts --json`: sync the mux component)"})
+}
+
 func TestAnExitStatusMuxHostsNeverDocumentsIsNoRegistry(t *testing.T) {
 	// 0, 1 and 69 come with its document; any other (a crash, a signal) is a failure, whatever it printed.
 	l := newListFixture(t)
