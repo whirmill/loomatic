@@ -436,4 +436,3 @@ func (a *App) SyncDirectory(source, target string, deleteStale bool, exclude []s
 	}
 	return nil
 }
-

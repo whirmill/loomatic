@@ -188,3 +188,6 @@ func IsRelativeTo(path, base string) bool {
 	path, base = filepath.Clean(path), filepath.Clean(base)
 	return path == base || strings.HasPrefix(path, strings.TrimSuffix(base, "/")+"/")
 }
+
+// as is errors.As.
+func as(err error, target any) bool { return errorsAs(err, target) }

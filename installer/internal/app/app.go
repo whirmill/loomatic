@@ -48,6 +48,7 @@ type App struct {
 	codexSources      *codexinv.Inventory
 	runComponents     []string
 	packageLists      *pkglists.Lists
+	goModules         goState
 
 	SkipDependencyInstall bool
 	piAPIKeys             *[]piKey
