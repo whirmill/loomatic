@@ -475,12 +475,17 @@ func (a *App) RecordHookPython() error {
 	if target == "" {
 		target = hconfig.BootstrapPython()
 	}
+	if target == "" {
+		// The Go installer runs on no Python (the Python one recorded itself): without the pinned CPython and without
+		// a python3 3.11+ on PATH there is nothing to record, and the link stays as it is.
+		a.Runner.Logf("WARNING: no Python %d.%d+ for the hooks and launchers (the pinned CPython is not installed and no "+
+			"python3 %d.%d+ is on PATH): ~/%s is left as it is; an explicit install puts the pinned CPython there: %s",
+			hconfig.MinPython[0], hconfig.MinPython[1], hconfig.MinPython[0], hconfig.MinPython[1], hconfig.HookPython,
+			ExplicitInstall)
+		return nil
+	}
 	if a.Runner.DryRun {
-		shown := target
-		if shown == "" {
-			shown = "(unknown)"
-		}
-		a.Runner.Logf("[dry-run] Would record the hooks' Python: ~/%s -> %s", hconfig.HookPython, shown)
+		a.Runner.Logf("[dry-run] Would record the hooks' Python: ~/%s -> %s", hconfig.HookPython, target)
 		return nil
 	}
 	changed, err := hconfig.RecordHookPython(a.Home, target)
