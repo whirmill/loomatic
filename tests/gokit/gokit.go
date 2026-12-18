@@ -1,0 +1,332 @@
+// Package gokit is what every Go test suite of the repository shares, the Go twin of tests/testkit (the Python
+// suites' kit) while both exist: a hermetic environment, a temporary home and a PATH with only the system
+// directories.
+//
+// A package's tests opt in with a TestMain:
+//
+//	func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+//
+// Main scrubs the process environment (Scrub: no lane markers, no XDG base directories, no lane-heavy variable, no
+// multiplexer session or harness home of the caller, no test constants; the source settings set) and points HOME at
+// a temporary directory for the package's run, removed at its end. A test that needs a home of its own takes Home(t);
+// a process it starts gets Env(t), its PATH built with SystemPath. ReadTOML reads a TOML file with the one
+// third-party dependency the repository allows (github.com/BurntSushi/toml).
+package gokit
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/BurntSushi/toml"
+)
+
+// TestHome names the run's temporary HOME, as tests/testkit's plugin does (LOOMATIC_TEST_HOME): the test constants
+// seam reads it.
+const TestHome = "LOOMATIC_TEST_HOME"
+
+// HeavyPrefix starts every lane-heavy variable (mux_heavy.ENV_PREFIX): a caller's never reaches a test.
+const HeavyPrefix = "LANE_HEAVY_"
+
+// SystemDirs and SbinDirs are the system directories SystemPath appends.
+var (
+	SystemDirs = []string{"/usr/bin", "/bin"}
+	SbinDirs   = []string{"/usr/sbin", "/sbin"}
+)
+
+// CallerVariables are the caller's multiplexer session and harness homes and the test constants: never inherited
+// (tests/testkit's environment.CALLER_VARIABLES and LOOMATIC_TEST_CONSTANTS).
+var CallerVariables = []string{
+	"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
+	"REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
+	"LOOMATIC_TEST_CONSTANTS",
+}
+
+// XDGVariables are the XDG base directories a caller (a CI runner) may set: they would point readers back at the
+// real home.
+var XDGVariables = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}
+
+// SourceSettings are set for every test (tests/testkit's environment.source_environment): no bytecode, no global
+// Git config, no Rex or Herdr agent setup, no terminal notice.
+var SourceSettings = map[string]string{
+	"PYTHONDONTWRITEBYTECODE":    "1",
+	"GIT_CONFIG_GLOBAL":          "/dev/null",
+	"LOOMATIC_REX_AGENT_SETUP":   "0",
+	"LOOMATIC_HERDR_AGENT_SETUP": "0",
+	"MUX_NOTICE_TTY":             "none",
+}
+
+// laneShimMarker marks a former lane's shim directory on PATH (lane_markers.SHIM_MARKER).
+const laneShimMarker = "lane-shim.sh"
+
+var (
+	lanePrefixes = []string{"LOOMATIC_LANE", "DOTFILES_LANE"}
+	guardHooks   = []string{"hook.loomatic-lane-guard.", "hook.dotfiles-lane-guard."}
+)
+
+// isLaneVariable reports LOOMATIC_LANE, every LOOMATIC_LANE_* variable and the former DOTFILES_LANE ones.
+func isLaneVariable(key string) bool {
+	for _, prefix := range lanePrefixes {
+		if key == prefix || strings.HasPrefix(key, prefix+"_") {
+			return true
+		}
+	}
+	return false
+}
+
+func split(entry string) (string, string) {
+	key, value, _ := strings.Cut(entry, "=")
+	return key, value
+}
+
+// WithoutLaneMarkers returns environ (KEY=VALUE entries) without the lane variables, the PATH entries of a lane's
+// shim directory and the lane guard's Git config pairs (GIT_CONFIG_KEY_n/VALUE_n, the others renumbered):
+// tests/testkit's lane_markers.without_lane_markers.
+func WithoutLaneMarkers(environ []string) []string {
+	env := map[string]string{}
+	var order []string
+	for _, entry := range environ {
+		key, value := split(entry)
+		if isLaneVariable(key) {
+			continue
+		}
+		if _, seen := env[key]; !seen {
+			order = append(order, key)
+		}
+		env[key] = value
+	}
+	if path, ok := env["PATH"]; ok {
+		var kept []string
+		for _, entry := range filepath.SplitList(path) {
+			if entry != "" {
+				if info, err := os.Stat(filepath.Join(entry, laneShimMarker)); err == nil && info.Mode().IsRegular() {
+					continue
+				}
+			}
+			kept = append(kept, entry)
+		}
+		env["PATH"] = strings.Join(kept, string(os.PathListSeparator))
+	}
+	if count, err := strconv.Atoi(env["GIT_CONFIG_COUNT"]); err == nil && count >= 0 && count <= 1000 {
+		type pair struct {
+			key, value       string
+			hasKey, hasValue bool
+		}
+		var pairs []pair
+		for index := range count {
+			key, hasKey := env["GIT_CONFIG_KEY_"+strconv.Itoa(index)]
+			value, hasValue := env["GIT_CONFIG_VALUE_"+strconv.Itoa(index)]
+			if hasKey && hasGuardPrefix(key) {
+				continue
+			}
+			pairs = append(pairs, pair{key, value, hasKey, hasValue})
+		}
+		for key := range env {
+			if isGitConfigPair(key) {
+				delete(env, key)
+			}
+		}
+		if len(pairs) > 0 {
+			env["GIT_CONFIG_COUNT"] = strconv.Itoa(len(pairs))
+			for index, item := range pairs {
+				if item.hasKey {
+					env["GIT_CONFIG_KEY_"+strconv.Itoa(index)] = item.key
+				}
+				if item.hasValue {
+					env["GIT_CONFIG_VALUE_"+strconv.Itoa(index)] = item.value
+				}
+			}
+		} else {
+			delete(env, "GIT_CONFIG_COUNT")
+		}
+	}
+	return entries(env, order)
+}
+
+func hasGuardPrefix(key string) bool {
+	for _, prefix := range guardHooks {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGitConfigPair(key string) bool {
+	for _, prefix := range []string{"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"} {
+		if rest, ok := strings.CutPrefix(key, prefix); ok && rest != "" && strings.Trim(rest, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// entries returns env as KEY=VALUE entries: the keys of order first, in that order, then the others sorted.
+func entries(env map[string]string, order []string) []string {
+	result := make([]string, 0, len(env))
+	done := map[string]bool{}
+	for _, key := range order {
+		if value, ok := env[key]; ok && !done[key] {
+			result = append(result, key+"="+value)
+			done[key] = true
+		}
+	}
+	var rest []string
+	for key := range env {
+		if !done[key] {
+			rest = append(rest, key)
+		}
+	}
+	slices.Sort(rest)
+	for _, key := range rest {
+		result = append(result, key+"="+env[key])
+	}
+	return result
+}
+
+// Scrub returns the hermetic environment of environ: the source settings set, then the lane markers
+// (WithoutLaneMarkers), the XDG base directories, every lane-heavy variable and the caller variables dropped.
+// HOME is left as it is: Main and Env point it at a temporary home.
+func Scrub(environ []string) []string {
+	var env []string
+	for _, entry := range environ {
+		if _, set := SourceSettings[keyOf(entry)]; !set {
+			env = append(env, entry)
+		}
+	}
+	for _, key := range sortedKeys(SourceSettings) {
+		env = append(env, key+"="+SourceSettings[key])
+	}
+	dropped := map[string]bool{}
+	for _, key := range append(append([]string{}, XDGVariables...), CallerVariables...) {
+		dropped[key] = true
+	}
+	var result []string
+	for _, entry := range WithoutLaneMarkers(env) {
+		key := keyOf(entry)
+		if dropped[key] || strings.HasPrefix(key, HeavyPrefix) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return result
+}
+
+func keyOf(entry string) string {
+	key, _ := split(entry)
+	return key
+}
+
+func sortedKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// SystemPath returns a PATH of the given directories, then only the system ones (/usr/bin, /bin): what a test that
+// starts fakes passes, never the caller's PATH (tests/testkit's gate_python.system_path, without its Python links:
+// a Go suite starts no Python of its own).
+func SystemPath(front ...string) string {
+	return strings.Join(append(append([]string{}, front...), SystemDirs...), string(os.PathListSeparator))
+}
+
+// SystemPathSbin is SystemPath with the sbin directories after the system ones.
+func SystemPathSbin(front ...string) string {
+	return SystemPath(front...) + string(os.PathListSeparator) + strings.Join(SbinDirs, string(os.PathListSeparator))
+}
+
+// Home returns a new temporary home for one test, removed when it ends.
+func Home(t testing.TB) string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("gokit: resolve the temporary home: %v", err)
+	}
+	return home
+}
+
+// Env returns the hermetic environment (Scrub of this process's) for a process a test starts, with HOME and its
+// LANE_HEAVY_DIR in a new temporary home (Home) and the extra KEY=VALUE entries last (they win).
+func Env(t testing.TB, extra ...string) []string {
+	t.Helper()
+	home := Home(t)
+	return With(Scrub(os.Environ()), append([]string{"HOME=" + home, "LANE_HEAVY_DIR=" + filepath.Join(home, "lane-heavy")}, extra...)...)
+}
+
+// With returns environ with each KEY=VALUE entry of extra set (replacing that key's earlier entries).
+func With(environ []string, extra ...string) []string {
+	replaced := map[string]bool{}
+	for _, entry := range extra {
+		replaced[keyOf(entry)] = true
+	}
+	var result []string
+	for _, entry := range environ {
+		if !replaced[keyOf(entry)] {
+			result = append(result, entry)
+		}
+	}
+	return append(result, extra...)
+}
+
+// Lookup returns the value of key in environ and whether it is set (its last entry wins, as for exec.Cmd).
+func Lookup(environ []string, key string) (string, bool) {
+	value, found := "", false
+	for _, entry := range environ {
+		if k, v := split(entry); k == key {
+			value, found = v, true
+		}
+	}
+	return value, found
+}
+
+// Main runs a package's tests in the hermetic environment: the process environment scrubbed (Scrub), HOME,
+// LOOMATIC_TEST_HOME and LANE_HEAVY_DIR in a temporary home made for the run and removed after it. It returns the
+// exit code for os.Exit.
+func Main(m *testing.M) int {
+	home, err := os.MkdirTemp("", "loomatic-test-home-")
+	if err == nil {
+		home, err = filepath.EvalSymlinks(home)
+	}
+	if err != nil {
+		os.Stderr.WriteString("gokit: cannot make the temporary home: " + err.Error() + "\n")
+		return 1
+	}
+	defer os.RemoveAll(home)
+	if err := apply(With(Scrub(os.Environ()), "HOME="+home, TestHome+"="+home,
+		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"))); err != nil {
+		os.Stderr.WriteString("gokit: cannot set the hermetic environment: " + err.Error() + "\n")
+		return 1
+	}
+	return m.Run()
+}
+
+// apply makes environ this process's whole environment.
+func apply(environ []string) error {
+	os.Clearenv()
+	for _, entry := range environ {
+		key, value := split(entry)
+		if err := os.Setenv(key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadTOML decodes the TOML file at path into v, failing the test on an error or an undecoded key (a misspelled
+// field would otherwise be ignored).
+func ReadTOML(t testing.TB, path string, v any) {
+	t.Helper()
+	meta, err := toml.DecodeFile(path, v)
+	if err != nil {
+		t.Fatalf("gokit: read %s: %v", path, err)
+	}
+	if undecoded := meta.Undecoded(); len(undecoded) > 0 {
+		t.Fatalf("gokit: %s has keys the value does not decode: %v", path, undecoded)
+	}
+}
