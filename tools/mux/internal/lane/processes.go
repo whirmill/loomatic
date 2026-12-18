@@ -239,6 +239,10 @@ func ReplacedMarker(marker string) string {
 	return marker + ".replaced"
 }
 
+// sysKill and sysGetpgid are the replacements' kill and getpgid (seams: the Python tests patch os.kill, os.killpg
+// and os.getpgid; a negative pid is killpg).
+var sysKill, sysGetpgid = syscall.Kill, syscall.Getpgid
+
 // ReplaceWatch stops an earlier watch by the same coordinator, marking it replaced.
 func ReplaceWatch(oldPID int, oldLanes []string, by string, waitS float64, markers []string) *int {
 	if markers == nil {
@@ -251,9 +255,9 @@ func ReplaceWatch(oldPID int, oldLanes []string, by string, waitS float64, marke
 			writeJSON(marker, pyjson.NewObject("pid", oldPID, "by", by))
 		}
 	}
-	pgid, err := syscall.Getpgid(oldPID)
+	pgid, err := sysGetpgid(oldPID)
 	if err == nil {
-		err = syscall.Kill(oldPID, syscall.SIGTERM)
+		err = sysKill(oldPID, syscall.SIGTERM)
 	}
 	if err != nil {
 		for _, marker := range markers {
@@ -261,8 +265,8 @@ func ReplaceWatch(oldPID int, oldLanes []string, by string, waitS float64, marke
 		}
 		return nil
 	}
-	if own, _ := syscall.Getpgid(0); pgid != own {
-		syscall.Kill(-pgid, syscall.SIGTERM)
+	if own, _ := sysGetpgid(0); pgid != own {
+		sysKill(-pgid, syscall.SIGTERM)
 	}
 	deadline := time.Now().Add(seconds(max(0, waitS)))
 	for time.Now().Before(deadline) && !pidExited(oldPID) {
@@ -307,15 +311,15 @@ func ReplaceRunning(pidPath string, running *Running, by string) (*int64, error)
 	if err := writeJSON(replaced, pyjson.NewObject("pid", pid, "by", by)); err != nil {
 		return nil, err
 	}
-	pgid, err := syscall.Getpgid(int(pid))
+	pgid, err := sysGetpgid(int(pid))
 	if err == nil {
-		err = syscall.Kill(int(pid), syscall.SIGTERM)
+		err = sysKill(int(pid), syscall.SIGTERM)
 	}
 	if err != nil {
 		os.Remove(replaced)
 		return nil, nil
 	}
-	syscall.Kill(-pgid, syscall.SIGTERM)
+	sysKill(-pgid, syscall.SIGTERM)
 	return &pid, nil
 }
 

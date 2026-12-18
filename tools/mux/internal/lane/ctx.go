@@ -210,10 +210,15 @@ func stoppedWith(code int) {
 	}
 	for _, marker := range ReplacedMarkers {
 		if namesThisProcess(marker) {
-			syscall.Kill(os.Getpid(), sig)
-			select {} // the stop handler ends the process
+			raiseStop(sig)
 		}
 	}
+}
+
+// raiseStop raises sig in this process; the stop handler ends it (a seam: the Python test catches the signal).
+var raiseStop = func(sig syscall.Signal) {
+	syscall.Kill(os.Getpid(), sig)
+	select {}
 }
 
 func namesThisProcess(marker string) bool {

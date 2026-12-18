@@ -262,7 +262,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 	}
 	state := pyjson.NewObject("note", note, "result", resultPath, "snapshot", snapshot)
 	if args.Foreground {
-		OwnGroup()
+		ownGroup()
 	} else if !args.NoDetach {
 		detached, _, err := Detach(state)
 		if err != nil {
@@ -404,6 +404,13 @@ func armAndWait(args *SendArgs, who string, remote, state *pyjson.Object) (int, 
 		StatePath(args.Lane, ".log"), !args.NoCheckpoints)
 }
 
+// waitMessage and stopExit are WaitMessage and a stopped wait's exit (seams: the Python tests patch
+// sending.wait_message and os._exit).
+var (
+	waitMessage = WaitMessage
+	stopExit    = os.Exit
+)
+
 // waitArmed arms the wait (its pid marker, its stop handler), waits and delivers the outcome.
 func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, snapshot *pyjson.Object, note,
 	resultPath, pidPath, path string, checkpoints bool) (int, error) {
@@ -426,9 +433,9 @@ func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, sn
 		}
 		runAtStop()
 		if strings.Contains(message, fmt.Sprintf("(exit %d:", ReplacedExit)) {
-			os.Exit(ReplacedExit)
+			stopExit(ReplacedExit)
 		}
-		os.Exit(0)
+		stopExit(0)
 	}
 	ReplacedMarkers = []string{ReplacedMarker(pidPath)}
 	restore := installStop(stopped)
@@ -457,7 +464,7 @@ func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, sn
 	if remote != nil {
 		message, forwardedCode, pending = ForwardWait(args.Lane, args.TimeoutMin, args.CloseOnDone, args.AsName, remote)
 	} else {
-		message = WaitMessage(args.Lane, args.TimeoutMin, note, args.CloseOnDone, checkpoints, snapshot, view)
+		message = waitMessage(args.Lane, args.TimeoutMin, note, args.CloseOnDone, checkpoints, snapshot, view)
 		path, pidPath = Moved(path), Moved(pidPath)
 		for index, marker := range ReplacedMarkers {
 			ReplacedMarkers[index] = Moved(marker)
@@ -492,7 +499,7 @@ func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, sn
 		woken := Wake(args.Lane, args.Thread, message, path, title)
 		delivered, announced = woken == Queued, woken == Notified
 	}
-	Commit(delivered, announced)
+	commitDelivery(delivered, announced)
 	if delivered && pending != nil {
 		pending.Take()
 	}

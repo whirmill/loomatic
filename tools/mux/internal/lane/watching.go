@@ -814,7 +814,7 @@ func WatchMain(args *WatchArgs) (int, error) {
 			return 1, nil
 		}
 		if args.Foreground {
-			OwnGroup()
+			ownGroup()
 		}
 		replacement := fmt.Sprintf("%s watch %s", Tool, strings.Join(lanes, " "))
 		for _, pid := range order {
@@ -925,7 +925,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 			return nil
 		}
 		var failure error
-		message, code, failure = WatchLanes(lanes, args.TimeoutMin)
+		message, code, failure = watchLanes(lanes, args.TimeoutMin)
 		if afterWatch != nil {
 			afterWatch()
 		}
@@ -966,7 +966,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		woken := Wake(cut(strings.Join(lanes, ","), 60), args.Thread, message, logPath, ": watch event")
 		delivered, announced = woken == Queued, woken == Notified
 	}
-	Commit(delivered, announced)
+	commitDelivery(delivered, announced)
 	if delivered {
 		for _, taken := range pending {
 			taken.Take()
@@ -981,6 +981,14 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 
 // anyForwarded and fanOutWatch are AnyForwarded and FanOutWatch (seams: the Python tests patch watching's).
 var anyForwarded, fanOutWatch = AnyForwarded, FanOutWatch
+
+// watchLanes, ownGroup and commitDelivery are WatchLanes, OwnGroup and Commit as the watch and wait sites call them
+// (seams: the Python tests patch watching.watch, own_group and delivery.commit).
+var (
+	watchLanes     = WatchLanes
+	ownGroup       = OwnGroup
+	commitDelivery = Commit
+)
 
 // afterWatch, when set, runs once a local watch found its outcome, before it delivers (the Python tests' paused watch).
 var afterWatch func()
