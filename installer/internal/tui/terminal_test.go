@@ -1,0 +1,85 @@
+package tui
+
+// The selector's terminal side, which Python's curses gave it and no Python test exercised: textwrap.wrap's filling
+// (expected lines frozen from Python's textwrap.wrap), curses' key codes from the raw terminal's escape sequences,
+// the curses loop's keys, and when the selector launches.
+
+import (
+	"bufio"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestWrapIsTextwrapWrap(t *testing.T) {
+	for _, item := range []struct {
+		text  string
+		width int
+		want  []string
+	}{
+		{"ab cdefghijkl", 5, []string{"ab cd", "efghi", "jkl"}},
+		{"hello world foo", 7, []string{"hello", "world", "foo"}},
+		{"abcdefghij", 4, []string{"abcd", "efgh", "ij"}},
+		{"a  b   c", 5, []string{"a  b", "c"}},
+		{"", 5, nil},
+		{"  ab", 5, []string{"  ab"}},
+		{"ab\tc", 8, []string{"ab", "c"}},
+		{"ab  ", 3, []string{"ab"}},
+		{" x", 1, []string{"x"}},
+		{"c\nbxé\nqycbxxy", 4, []string{"c", "bxé", "qycb", "xxy"}},
+		{"- Installs ~/.local/bin/hello with the pinned Go.", 20, []string{"- Installs", "~/.local/bin/hello", "with the pinned Go."}},
+		{"~/.config/very/long/path/to/target/file.toml", 10, []string{"~/.config/", "very/long/", "path/to/ta", "rget/file.", "toml"}},
+	} {
+		if got := Wrap(item.text, item.width); !slices.Equal(got, item.want) {
+			t.Errorf("Wrap(%q, %d) = %q, want %q", item.text, item.width, got, item.want)
+		}
+	}
+}
+
+func TestReadKeyDecodesTheTerminalsSequencesAsCursesKeys(t *testing.T) {
+	for input, want := range map[string]int{"\x1b[A": KeyUp, "\x1bOA": KeyUp, "\x1b[B": KeyDown, "\x1bOB": KeyDown, "\x1b[5~": KeyPageUp,
+		"\x1b[6~": KeyPageDown, "\x1bOM": KeyEnter, "\x1b": KeyEscape, "\x1bx": KeyEscape, "q": 'q', " ": ' ', "\r": 13, "é": 'é',
+		"\x1b[C": 0} {
+		got, err := ReadKey(bufio.NewReader(strings.NewReader(input)))
+		if err != nil || got != want {
+			t.Errorf("ReadKey(%q) = %d %v, want %d", input, got, err, want)
+		}
+	}
+	if _, err := ReadKey(bufio.NewReader(strings.NewReader(""))); err == nil {
+		t.Error("no error at the end of the input")
+	}
+}
+
+// The curses loop's keys: moves clamped to the list, Enter applies, q/Q/Esc leave without applying.
+func TestKeysMoveApplyAndLeaveAsTheCursesLoop(t *testing.T) {
+	items := []Item{{Name: "a", Section: "component"}, {Name: "b", Section: "component"}, {Name: "c", Section: "component"}}
+	model := New(items, nil, map[string]string{}, false)
+	for _, step := range []struct {
+		key, index int
+	}{{KeyUp, 0}, {'j', 1}, {KeyDown, 2}, {'j', 2}, {'k', 1}, {KeyPageDown, 2}, {KeyPageUp, 0}} {
+		if model.Key(step.key) || model.Index != step.index {
+			t.Errorf("key %d: index %d, want %d", step.key, model.Index, step.index)
+		}
+	}
+	for _, key := range []int{10, 13, KeyEnter} {
+		model := New(items, nil, map[string]string{}, false)
+		if !model.Key(key) || !model.Applied {
+			t.Errorf("key %d did not apply", key)
+		}
+	}
+	for _, key := range []int{'q', 'Q', KeyEscape} {
+		model := New(items, nil, map[string]string{}, false)
+		if !model.Key(key) || model.Applied {
+			t.Errorf("key %d did not leave unapplied", key)
+		}
+	}
+}
+
+// The selector never launches with --yes or a list given; the tests run with no terminal on either end.
+func TestTheSelectorLaunchesOnlyOnATerminalWithoutYesOrAList(t *testing.T) {
+	for _, item := range [][2]bool{{true, false}, {false, true}, {true, true}, {false, false}} {
+		if ShouldLaunch(item[0], item[1]) {
+			t.Errorf("ShouldLaunch(yes=%v, list=%v) without a terminal", item[0], item[1])
+		}
+	}
+}
