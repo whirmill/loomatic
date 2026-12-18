@@ -468,3 +468,96 @@ func ApplyPlan(plan Plan, copyFile func(source, destination string) error) (err 
 	}
 	return err
 }
+
+// CopyTreeFollow is shutil.copytree(source, destination, dirs_exist_ok=True, ignore=ignore) with symlinks=False:
+// links are followed (their content copied), ignore names the entries of a directory to leave out.
+func CopyTreeFollow(source, destination string, ignore func(directory string, names []string) map[string]bool) error {
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(destination, 0o777); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(source)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	skip := map[string]bool{}
+	if ignore != nil {
+		skip = ignore(source, names)
+	}
+	var failures []error
+	for _, name := range names {
+		if skip[name] {
+			continue
+		}
+		from, to := filepath.Join(source, name), filepath.Join(destination, name)
+		if isDir(from) {
+			if err := CopyTreeFollow(from, to, ignore); err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
+		if err := Copy2(from, to); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := copyStat(info, destination); err != nil {
+		failures = append(failures, err)
+	}
+	if len(failures) > 0 {
+		return failures[0]
+	}
+	return nil
+}
+
+// CopyLink is shutil.copy2(source, destination, follow_symlinks=False): a link is copied as a link.
+func CopyLink(source, destination string) error {
+	info, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		link, err := os.Readlink(source)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(link, destination)
+	}
+	return Copy2(source, destination)
+}
+
+// Move is shutil.move: a rename, else (another file system) a copy that keeps links, then the source removed.
+func Move(source, destination string) error {
+	if err := os.Rename(source, destination); err == nil {
+		return nil
+	}
+	info, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		if err := CopyTree(source, destination); err != nil {
+			return err
+		}
+		return os.RemoveAll(source)
+	}
+	if err := CopyLink(source, destination); err != nil {
+		return err
+	}
+	return os.Remove(source)
+}
+
+// CopyStat is shutil.copystat (permission bits and times).
+func CopyStat(source, destination string) error {
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	return copyStat(info, destination)
+}

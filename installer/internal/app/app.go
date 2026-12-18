@@ -1,0 +1,177 @@
+package app
+
+import (
+	"context"
+	"io"
+	"os"
+	"time"
+
+	"github.com/whirmill/loomatic/installer/internal/backups"
+	"github.com/whirmill/loomatic/installer/internal/codexinv"
+	"github.com/whirmill/loomatic/installer/internal/paths"
+	"github.com/whirmill/loomatic/installer/internal/pkglists"
+	"github.com/whirmill/loomatic/installer/internal/platforms"
+	"github.com/whirmill/loomatic/installer/internal/py"
+	"github.com/whirmill/loomatic/installer/internal/runner"
+)
+
+// Deps are a run's seams: the environment, the output, the clock, the platform. The zero value is the process's.
+type Deps struct {
+	Environ  []string // KEY=VALUE entries (nil: os.Environ())
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Now      func() time.Time
+	Platform *platforms.Platform
+	Context  context.Context
+	// UserHome is the account's own home (Path.home() and the password database's; "": os.UserHomeDir()).
+	UserHome string
+}
+
+// App is one install, doctor or listing run for a home.
+type App struct {
+	RepoRoot string
+	Home     string
+	Manifest *py.Object
+	Runner   *runner.Runner
+	Platform platforms.Platform
+	// BackupDir is this run's backups (~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>), created on first use.
+	BackupDir string
+
+	environ  []string
+	stdout   io.Writer
+	stderr   io.Writer
+	now      func() time.Time
+	ctx      context.Context
+	userHome string
+
+	materializedRoots map[string]bool
+	codexSources      *codexinv.Inventory
+	runComponents     []string
+	packageLists      *pkglists.Lists
+
+	SkipDependencyInstall bool
+	piAPIKeys             *[]piKey
+	// OverlayRecord is the overlay the install record remembers after this run: unchanged (nil), a new
+	// {path, machine}, or forgotten (empty, --overlay none).
+	OverlayRecord *py.Object
+	// PinnedRecord is the pinned selection the record holds after this run: unchanged (nil), a new list, or
+	// forgotten (empty).
+	PinnedRecord *[]string
+	// PendingPackages are the linux-packages.txt entries an explicit install found missing (exit 75).
+	PendingPackages    []string
+	DeferredMiseKeys   []string
+	DeferredUVTools    []string
+	PendingComponents  []string
+	WithheldComponents []string
+	StoppedComponents  map[string]bool
+	GoReadyDecided     map[string]bool
+	// ExplicitDependencies is the --dependencies selector the run was given (nil: none).
+	ExplicitDependencies        *string
+	RetiredDependencyComponents []string
+	Profile                     *Profile
+	RetiredNodeMoved            []string
+	ToldMuxBackend              string
+
+	Overlay        *OverlayPlan
+	MuxBackendFile *OverlayFile
+}
+
+type piKey struct{ Provider, Key string }
+
+// New returns a run for home.
+func New(repoRoot, home string, manifestData *py.Object, dryRun bool, deps Deps) (*App, error) {
+	a := &App{RepoRoot: repoRoot, Home: home, Manifest: manifestData, environ: deps.Environ, stdout: deps.Stdout,
+		stderr: deps.Stderr, now: deps.Now, ctx: deps.Context, userHome: deps.UserHome,
+		materializedRoots: map[string]bool{}, StoppedComponents: map[string]bool{}, GoReadyDecided: map[string]bool{}}
+	if a.environ == nil {
+		a.environ = os.Environ()
+	}
+	if a.stdout == nil {
+		a.stdout = os.Stdout
+	}
+	if a.stderr == nil {
+		a.stderr = os.Stderr
+	}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	if a.ctx == nil {
+		a.ctx = context.Background()
+	}
+	if a.userHome == "" {
+		a.userHome, _ = os.UserHomeDir()
+	}
+	a.Runner = &runner.Runner{DryRun: dryRun, Out: a.stdout, Err: a.stderr, Context: a.ctx, Environ: a.Lookup}
+	if deps.Platform != nil {
+		a.Platform = *deps.Platform
+	} else {
+		a.Platform = platforms.Detect("")
+	}
+	dir, err := backups.RunBackupDir(home, a.now(), "")
+	if err != nil {
+		return nil, err
+	}
+	a.BackupDir = dir
+	a.codexSources = &codexinv.Inventory{RepoRoot: repoRoot}
+	return a, nil
+}
+
+// Lookup reads a variable of the run's environment.
+func (a *App) Lookup(key string) (string, bool) {
+	for index := len(a.environ) - 1; index >= 0; index-- {
+		if name, value, ok := cut(a.environ[index]); ok && name == key {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// Getenv is os.environ.get(key, "").
+func (a *App) Getenv(key string) string {
+	value, _ := a.Lookup(key)
+	return value
+}
+
+// Environ is the run's environment (KEY=VALUE entries).
+func (a *App) Environ() []string { return append([]string(nil), a.environ...) }
+
+// Environment is the run's environment as an ordered object (os.environ as a dict).
+func (a *App) Environment() *py.Object {
+	out := py.NewObject()
+	for _, entry := range a.environ {
+		if name, value, ok := cut(entry); ok {
+			out.Set(name, value)
+		}
+	}
+	return out
+}
+
+func cut(entry string) (string, string, bool) {
+	for index := 0; index < len(entry); index++ {
+		if entry[index] == '=' {
+			return entry[:index], entry[index+1:], true
+		}
+	}
+	return "", "", false
+}
+
+// entries turns an environment object into KEY=VALUE entries.
+func entries(env *py.Object) []string {
+	var out []string
+	for _, key := range env.Keys() {
+		out = append(out, key+"="+py.Str(env.Value(key)))
+	}
+	return out
+}
+
+// Stderr is the run's error output.
+func (a *App) Stderr() io.Writer { return a.stderr }
+
+// Stdout is the run's output.
+func (a *App) Stdout() io.Writer { return a.stdout }
+
+// knobs is the run's environment as the knobs' lookup.
+func (a *App) knobs() paths.Environ { return a.Lookup }
+
+// UserHome is the account's own home.
+func (a *App) UserHome() string { return a.userHome }
