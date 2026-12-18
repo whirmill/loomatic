@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1049,9 +1050,14 @@ func equal(t *testing.T, got, want any, what ...any) {
 	}
 }
 
+// jsonEqual compares a and b by their JSON (a struct must export the fields compared: an unexported one would read as
+// equal, so a struct without exported fields is refused).
 func jsonEqual(a, b any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	if errA != nil || errB != nil || (string(x) == "{}" && fmt.Sprint(a) != "map[]") {
+		return reflect.DeepEqual(a, b)
+	}
 	var left, right any
 	_ = json.Unmarshal(x, &left)
 	_ = json.Unmarshal(y, &right)

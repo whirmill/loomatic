@@ -928,3 +928,19 @@ func TestFinishPromotionPRStopsBeforeMergeWhenTheRepositoryDeletesHeadBranches(t
 	truth(t, f.exists(dev))
 	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), f.head)
 }
+
+// Not in the Python suite (its gap, found by the guard mutations): a configured merge method the repository does not
+// allow stops before the merge, and without one the first allowed method merges.
+func TestFinishRefusesAMergeMethodTheRepositoryDoesNotAllow(t *testing.T) {
+	f := newFixture(t)
+	f.edit(func(state jsonMap) { state["repo"].(jsonMap)["mergeCommitAllowed"] = false })
+	refused := f.finish()
+	code(t, refused, 1)
+	contains(t, refused.stderr, "merge method 'merge' is not allowed by o/r (allowed: squash, rebase)")
+	truth(t, !f.called("pr", "merge"))
+	f.config("", false, "repo = \"o/r\"\n")
+	result := f.finish()
+	code(t, result, 0)
+	truth(t, f.called("pr", "merge", "9", "-R", "o/r", "--squash", "--match-head-commit", f.head), f.calls())
+	contains(t, result.stdout, " (squash)\n")
+}

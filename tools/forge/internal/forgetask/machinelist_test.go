@@ -97,10 +97,11 @@ func (l *listFixture) listWith(change func(a *app)) *MachineList {
 	return a.savedMachines(nil)
 }
 
+// row is one machine as the Python's summary() gave it (exported fields: equal compares their JSON).
 type row struct {
-	name, source, target string
-	enabled              bool
-	herdrID, skipped     string
+	Name, Source, Target string
+	Enabled              bool
+	HerdrID, Skipped     string
 }
 
 func summary(listing *MachineList) []row {

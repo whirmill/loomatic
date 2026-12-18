@@ -200,6 +200,13 @@ func differentialCases() []differentialCase {
 			f.config("required_checks = [\"gate\", \"lint\"]\n", false, "")
 			f.update(jsonMap{"checks": []any{check("gate", "pass"), check("other", "skipping")}})
 		}},
+		{name: "merge method not allowed", args: []string{"finish", "9", "--head", "HEAD"}, setup: func(f *fixture) {
+			f.edit(func(s jsonMap) { s["repo"].(jsonMap)["mergeCommitAllowed"] = false })
+		}},
+		{name: "first allowed method", args: []string{"finish", "9", "--head", "HEAD"}, setup: func(f *fixture) {
+			f.config("", false, "repo = \"o/r\"\n")
+			f.edit(func(s jsonMap) { s["repo"].(jsonMap)["mergeCommitAllowed"] = false })
+		}},
 		{name: "unchecked boxes", args: []string{"finish", "9", "--head", "HEAD"}, setup: func(f *fixture) {
 			f.edit(func(s jsonMap) { s["autoclose"] = false; issue(s, "7")["body"] = "- [ ] two\n" })
 		}},
