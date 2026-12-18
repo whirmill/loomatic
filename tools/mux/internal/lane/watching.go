@@ -920,8 +920,8 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	var code int
 	err := func() error {
 		defer release()
-		if AnyForwarded(lanes) { // lanes on other machines: one watch per machine, the first outcome ends them all
-			message, code, pending = FanOutWatch(lanes, args.TimeoutMin)
+		if anyForwarded(lanes) { // lanes on other machines: one watch per machine, the first outcome ends them all
+			message, code, pending = fanOutWatch(lanes, args.TimeoutMin)
 			return nil
 		}
 		var failure error
@@ -978,6 +978,9 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	return exitCode, nil
 }
+
+// anyForwarded and fanOutWatch are AnyForwarded and FanOutWatch (seams: the Python tests patch watching's).
+var anyForwarded, fanOutWatch = AnyForwarded, FanOutWatch
 
 // afterWatch, when set, runs once a local watch found its outcome, before it delivers (the Python tests' paused watch).
 var afterWatch func()

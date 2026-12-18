@@ -30,7 +30,8 @@ type fakeLane struct {
 	onSubmit       func(lane, text string) (*string, string, string)
 	onServerID     func() (string, error)
 	onPaneInstance func(pane string) (string, error)
-	opened         func(*fakes.Pane) // fields every pane OpenLane adds gets
+	onNotice       func(title, body string) string // why a notice was not shown ("" when it was)
+	opened         func(*fakes.Pane)               // fields every pane OpenLane adds gets
 }
 
 func (f *fakeLane) ServerID() (string, error) {
@@ -313,6 +314,9 @@ func (f *fakeLane) CloseLane(pane string) error {
 }
 
 func (f *fakeLane) Notice(title, body string, sound bool, timeout *float64) (string, error) {
+	if f.onNotice != nil {
+		return f.onNotice(title, body), nil
+	}
 	f.record("notice", title)
 	tone := ""
 	if sound {
@@ -523,4 +527,17 @@ func callText(items ...any) string {
 		}
 	}
 	return strings.Join(words, " ")
+}
+
+// constants sets module constants (the test kit's override) for the rest of the test.
+func (e *engine) constants(overrides map[string]any) {
+	environ, err := gokit.Constants(os.Environ(), overrides)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, key := range []string{gokit.TestConstants, gokit.TestHome} {
+		if value, ok := gokit.Lookup(environ, key); ok {
+			e.t.Setenv(key, value)
+		}
+	}
 }
