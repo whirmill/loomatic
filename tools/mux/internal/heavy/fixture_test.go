@@ -21,7 +21,24 @@ import (
 
 const heavyTool = "MUX_HEAVY_TEST_TOOL"
 
+// realDefault is the machine's real slot directory, which no test may use (tests/heavy_guard.py's GUARD).
+func realDefault() string { return filepath.Join("/tmp", fmt.Sprintf("lane-heavy-%d", os.Getuid())) }
+
+// refuseRealDefault is the guard every test and every lane-heavy a test runs has: the real slot directory (by its
+// path or its resolved path) fails before it is read, created or locked.
+func refuseRealDefault(directory string) error {
+	real, _ := filepath.EvalSymlinks("/tmp")
+	for _, path := range []string{realDefault(), filepath.Join(real, filepath.Base(realDefault()))} {
+		if filepath.Clean(directory) == path || filepath.Clean(realpath(directory)) == path {
+			return fail("the test touched the machine's real lane-heavy slot directory %s; set LANE_HEAVY_DIR or "+
+				"the mux_heavy.DEFAULT_ROOT constant", directory)
+		}
+	}
+	return nil
+}
+
 func TestMain(m *testing.M) {
+	guard = refuseRealDefault
 	if os.Getenv(heavyTool) != "" { // kept for a nested lane-heavy (this binary again) a command runs
 		os.Exit(Main(os.Args[1:], Deps{}))
 	}

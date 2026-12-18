@@ -85,6 +85,11 @@ func slotDir(create bool) (string, error) {
 
 // slotDirAt checks directory, which comes from source.
 func slotDirAt(directory, source string, create bool) (string, error) {
+	if guard != nil {
+		if err := guard(directory); err != nil {
+			return "", err
+		}
+	}
 	if create {
 		os.MkdirAll(directory, 0o700) // a non-directory is reported below
 	}
@@ -451,3 +456,6 @@ func holderLine(row *pyjson.Object) string {
 
 // writeJSON writes a slot record or a waiting marker (a test records its calls).
 var writeJSON = shared.WriteJSON
+
+// guard, set only by this package's tests, refuses a slot directory before any access to it (nil: none).
+var guard func(directory string) error
