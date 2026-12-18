@@ -93,6 +93,11 @@ class ViaEgressTests(unittest.TestCase):
         self.assertIn(f"127.0.0.1:{forward.port}", preferred.stdout)
         self.assertIn("egress-new", preferred.stdout)
         self.assertNotIn("egress-old", preferred.stdout)
+        # With only the former variables set, both are still read for one release.
+        former = self.run_tool("--check", VIA_MAC_EGRESS_PORT=str(forward.port), VIA_MAC_EGRESS_SERVICE="egress-old")
+        self.assertEqual(former.returncode, 0, former.stderr)
+        self.assertIn(f"127.0.0.1:{forward.port}", former.stdout)
+        self.assertIn("egress-old", former.stdout)
         # The retired command remains a forwarding entry point and accepts its former variables for one release.
         legacy = self.run_tool("sh", "-c", 'read -r value; printf "%s|%s|%s" "$value" "$1" "$HTTPS_PROXY"; exit 7',
                                "_", "arg1", tool=LEGACY_TOOL, input="payload\n",
@@ -102,7 +107,7 @@ class ViaEgressTests(unittest.TestCase):
 
     def test_legacy_shim_reports_a_missing_or_unreadable_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            stub = Path(tmp) / "via-mac-egress"
+            stub = Path(tmp).resolve() / "via-mac-egress"  # the stub resolves its own path (/private/var on macOS)
             shutil.copyfile(LEGACY_TOOL, stub)
             missing = self.run_tool("--check", tool=stub)
             self.assertEqual(missing.returncode, 127, missing.stderr)
