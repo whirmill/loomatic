@@ -1,6 +1,6 @@
 package forgetask
 
-// finish: the verified merge and what follows it here (the Python's forge/finishing.py).
+// finish: the verified merge and what follows it here (the former Python's forge/finishing.py, removed by #307).
 
 import (
 	"bytes"

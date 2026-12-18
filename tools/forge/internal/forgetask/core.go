@@ -1,6 +1,6 @@
 package forgetask
 
-// Errors, the repository record and bounded git and gh calls (the Python's forge/core.py).
+// Errors, the repository record and bounded git and gh calls (the former Python's forge/core.py, removed by #307).
 
 import (
 	"bytes"

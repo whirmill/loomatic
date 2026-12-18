@@ -19,18 +19,19 @@ Reads and reviews authorize no posting. "PR" includes a GitLab MR.
 
 ## Lifecycle (GitHub)
 
-`FT=<skill-dir>/scripts/forge_task.py`; `python3 $FT <command> --help` has the
-mechanics, stop conditions and config. The policy is `.agents/forge.toml` on
-the owning remote's default branch, from any worktree (its `Config` line).
+`forge-task` is a command on PATH (the git component's); `forge-task <command>
+--help` has the mechanics, stop conditions and config. The policy is
+`.agents/forge.toml` on the owning remote's default branch, from any worktree
+(its `Config` line).
 
 1. Issue first: outcome, acceptance criteria as checkboxes, known blockers.
-   When work begins, `python3 $FT start --title T --body-file F` (or
+   When work begins, `forge-task start --title T --body-file F` (or
    `--issue N`) sets the `start` status. An issue for later (a finding for a
    future milestone) uses `track` instead: `planned` status, optional
-   `--milestone`, never in progress. `python3 $FT status <issue> <step>` moves
+   `--milestone`, never in progress. `forge-task status <issue> <step>` moves
    an issue between configured steps (never `done`, the release's).
 2. Work on a dedicated branch; push with `git-publish-workflow`.
-3. At the first coherent commit, `python3 $FT open --issue N --title T
+3. At the first coherent commit, `forge-task open --issue N --title T
    --body-file F`; `--closes` only when the merge completes the issue (a
    stacked PR's issue closes by hand after checking the integration). Its
    base is the `develop` branch when the policy sets one (`--base` overrides).
@@ -41,7 +42,7 @@ the owning remote's default branch, from any worktree (its `Config` line).
    or merged tests of a kept behavior add one recorded mutation per behavior
    (the mutation, the command, the failing assertion).
 5. When complete and locally green, report readiness and stop. Only on
-   explicit user request run `python3 $FT ready <pr>`: it marks the PR ready
+   explicit user request run `forge-task ready <pr>`: it marks the PR ready
    and moves its issues to the review status (costly CI may start).
 6. Then read checks and reviews on the head: pending, failed, skipped, canceled
    and not-run are not passing. Exception: when `.agents/forge.toml` lists
@@ -54,9 +55,9 @@ the owning remote's default branch, from any worktree (its `Config` line).
 
 Merge, mirror pushes, approvals, review requests or dismissal and thread
 resolution need separate authority; `finish-pr` grants it for one PR, using
-`python3 $FT finish` (it also fast-forwards the default branch's checkouts on
-the saved machines, Rex hosts and Herdr machines (this machine's backend first), and runs the repository's
-`[post_merge]` command there and here, never fatal; with `[post_merge.packages]` it prints, when the merge
+`forge-task finish` (it also fast-forwards the default branch's checkouts on the saved machines, Rex hosts and
+Herdr machines (this machine's backend first), and runs the repository's `[post_merge]` command there (through
+that machine's own forge-task) and here, never fatal; with `[post_merge.packages]` it prints, when the merge
 changes a listed package path, the install command to run on each machine it synced; with `[post_merge.skip]` it
 skips a machine whose own record names a listed value, with that reason; `--help` lists every step).
 A repository may set `develop` in its policy: feature PRs then merge into that
@@ -65,7 +66,7 @@ no issue, syncs no machine) and each batch or stage reaches the default branch
 with one promotion PR, opened by hand (`gh pr create --base <default> --head
 develop`) and finished as any PR into the default branch, keeping develop's
 worktree and branch (`--delete-branches` or `deleteBranchOnMerge` stops it).
-`$FT` drops gh's agent hint (`gh event listen`) from the gh output it passes through. In a delegated lane
+`forge-task` drops gh's agent hint (`gh event listen`) from the gh output it passes through. In a delegated lane
 (`LOOMATIC_LANE`), `ready` and `finish` refuse unless the lane was granted
 `forge-ready`/`forge-finish`; ask the coordinator instead of working around it.
 

@@ -1,7 +1,7 @@
 package forgetask
 
-// Code generated from tools/forge/lib (forge_task.py, forge/texts.py, forge/machines.py); the differential test
-// keeps it equal to the Python while both exist.
+// The help texts (first generated from the retired Python forge-task's) and the legacy Python watchdog, which finish
+// still sends to a machine whose forge-task lacks the Go one (watchdog.go) until stages 7+8 of the Go port (#307).
 
 // usageDoc is forge_task.py's module docstring, the top of the help.
 const usageDoc = `Mechanical GitHub task steps: issue and Project status, draft PR, verified finish.
@@ -102,10 +102,12 @@ var helpTexts = []struct{ name, text string }{
              and on each machine (appended to its ` + "`" + `Machine` + "`" + ` line) in the
              first checkout at the merge. At timeout, the machine running the
              command sends SIGTERM to its process group, then SIGKILL if needed
-             after 60 s of cleanup grace. The remote watchdog requires ` + "`" + `ps` + "`" + `
-             and survives SSH disconnects, but not necessarily session-manager
-             teardown. Explicitly detached descendants are outside its process
-             group. Remote summaries show only status and the log path:
+             after 60 s of cleanup grace. The remote watchdog (that machine's
+             own forge-task) requires ` + "`" + `ps` + "`" + ` and survives SSH disconnects, but
+             not necessarily session-manager teardown. Explicitly detached
+             descendants are outside its process group. A machine without
+             forge-task gets the legacy Python watchdog, its line saying so.
+             Remote summaries show only status and the log path:
              ~/.cache/forge-task/post-merge-<sha12>.log; exit 75 reads as
              pending (steps left for an interactive run), a warning; never fatal.
              With ` + "`" + `[post_merge.packages]` + "`" + `, when the merge (its first parent to
@@ -196,7 +198,7 @@ finish --config-from-head.
   values = ["access-only"] # with that reason; unset: none skipped`},
 }
 
-// remotePostMergeLauncher is machines.REMOTE_POST_MERGE_LAUNCHER: it starts the watchdog in a session of its own.
+// remotePostMergeLauncher is the legacy Python watchdog's launcher: it starts the watchdog in a session of its own.
 const remotePostMergeLauncher = `
 import subprocess, sys
 result = subprocess.run([sys.executable, "-I", "-c", *sys.argv[1:]], start_new_session=True,
@@ -205,7 +207,7 @@ sys.stdout.buffer.write(b"\n" + result.stdout)  # separate from any login shell 
 sys.exit(result.returncode)
 `
 
-// remotePostMerge is machines.REMOTE_POST_MERGE: the watchdog shipped to each machine and run by its Python 3.11+.
+// remotePostMerge is the legacy Python watchdog, shipped to a machine without the Go one and run by its Python 3.11+.
 const remotePostMerge = `
 import json, os, re, signal, subprocess, sys, time
 from pathlib import Path

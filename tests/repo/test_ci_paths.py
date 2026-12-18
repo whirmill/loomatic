@@ -26,10 +26,7 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import re
-import subprocess
-import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -674,33 +671,6 @@ def spawns_python(package: str) -> bool:
     """Whether a Node package's tests run python3 themselves (test_lane_markers.mjs's parity check)."""
     return any(SPAWNS_PYTHON.search(path.read_text(encoding="utf-8")) for path in (ROOT / package).rglob("test_*.mjs")
                if "node_modules" not in path.parts)
-
-
-FORGE_CHECK = """
-import json, sys, tomllib
-from forge.jobs import matcher, matches, parse_expected_jobs
-entries = parse_expected_jobs(tomllib.loads(open(".agents/forge.toml", encoding="utf-8").read()))
-files = json.loads(sys.stdin.read())
-print(json.dumps({e.workflow: [f for f in files if matches(matcher(e.paths), f)] for e in entries}))
-"""
-
-
-def test_forge_task_reads_the_table_and_matches_each_tracked_file_as_the_closures_do() -> None:
-    # finish's own parser (tools/forge/lib/forge/jobs.py) accepts the table, and its GitHub `paths` matcher selects,
-    # for every tracked file, exactly the units whose closure reaches it (a child interpreter: forge's lib is its own).
-    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
-    files = [name for name in listed.decode().split("\0") if name]
-    if not files:
-        pytest.skip("not a Git checkout")
-    env = os.environ | {"PYTHONPATH": str(ROOT / "tools/forge/lib"), "PYTHONDONTWRITEBYTECODE": "1"}
-    result = subprocess.run([sys.executable, "-B", "-c", FORGE_CHECK], cwd=ROOT, env=env, input=json.dumps(files),
-                            capture_output=True, text=True, timeout=120, check=False)
-    assert result.returncode == 0, result.stdout + result.stderr
-    selected = json.loads(result.stdout)
-    assert sorted(selected) == sorted(f".github/workflows/unit-{name}.yml" for name in UNITS)
-    for name, unit in UNITS.items():
-        patterns = closure(unit)
-        assert selected[f".github/workflows/unit-{name}.yml"] == [f for f in files if matches(f, patterns)], name
 
 
 def test_a_docs_only_change_runs_no_unit_workflow_unless_a_unit_reads_the_doc() -> None:

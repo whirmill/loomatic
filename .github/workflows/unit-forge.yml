@@ -1,8 +1,9 @@
-# unit-forge: forge-task (tools/forge); zsh for its remote-command fakes.
+# unit-forge: forge-task (tools/forge), a Go unit (the Go port, #303/#307); zsh for its remote-command fakes.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
-# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
-# members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
-# .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts run nothing.
+# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
+# tools/forge/unit.toml, the members it `uses`, the Go module's files, its shared packages and the Go test kit) and to
+# the unit's [[expected_jobs]] entry of .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts
+# run nothing.
 name: unit-forge
 
 on:
@@ -11,16 +12,16 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".agents/forge.toml"
-      - ".github/workflows/_python-unit.yml"
+      - ".github/workflows/_go-unit.yml"
       - ".github/workflows/unit-forge.yml"
-      - ".python-version"
-      - "pyproject.toml"
+      - "go.mod"
+      - "go.sum"
+      - "internal/**"
       - "skills/finish-pr/**"
       - "skills/forge-pr-workflow/**"
-      - "tests/testkit/**"
+      - "tests/gokit/**"
       - "tools/forge/**"
       - "tools/mux/**"
-      - "uv.lock"
 
 permissions:
   contents: read
@@ -33,7 +34,7 @@ jobs:
   forge:
     name: forge
     if: ${{ github.event.pull_request.draft == false }}
-    uses: ./.github/workflows/_python-unit.yml
+    uses: ./.github/workflows/_go-unit.yml
     with:
-      pytest-paths: "tools/forge"
+      packages: "./tools/forge/..."
       zsh: true

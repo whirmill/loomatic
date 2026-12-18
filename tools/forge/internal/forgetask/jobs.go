@@ -1,7 +1,7 @@
 package forgetask
 
 // finish's opt-in expected-jobs check: the path-filtered jobs a PR's changes call for passed on its head (the
-// Python's forge/jobs.py).
+// former Python's forge/jobs.py, removed by #307).
 
 import (
 	"bytes"

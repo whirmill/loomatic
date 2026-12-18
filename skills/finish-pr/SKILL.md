@@ -38,10 +38,10 @@ shell. Ask about anything else or an ambiguous target.
 
 ## Run
 
-GitHub: `python3 <forge-pr-workflow skill-dir>/scripts/forge_task.py finish
-<pr> --head <sha> [--delete-branches]` (`--help`: steps, stop conditions).
+GitHub: `forge-task finish <pr> --head <sha> [--delete-branches]` (a command
+on PATH; `--help`: steps, stop conditions).
 Inside Rex or Herdr, launch it via `mux-job run` (e.g.
-`mux-job run finish-pr-<pr> -- python3 <forge-pr-workflow skill-dir>/scripts/forge_task.py finish <pr> --head <sha>`)
+`mux-job run finish-pr-<pr> -- forge-task finish <pr> --head <sha>`)
 and wait on it as your root contract's Processes paragraph says, so
 post-merge syncs stay inspectable.
 Pass `--allow-no-checks` only after the user accepted a PR with no checks, and

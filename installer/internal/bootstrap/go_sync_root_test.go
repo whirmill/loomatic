@@ -807,6 +807,75 @@ func TestWorktrunksWtHydrateIsItsGoSyncRootsBuildAndTheFormerLauncherMovesToTheB
 	}
 }
 
+// #307: the git component builds ~/.local/bin/forge-task (the forge-pr-workflow skill's command and the remote
+// post-merge watchdog) beside git-ff-default. Without the pinned Go, its configuration and scripts still sync and it is
+// recorded (owner decision, #308): only forge-task is skipped, a former file left in place.
+func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWithoutGo(t *testing.T) {
+	m := newGoMachine(t)
+	forge, gitconfig := filepath.Join(m.home, ".local/bin/forge-task"), filepath.Join(m.home, ".gitconfig")
+	// The component's own package (git, a distro one) is not under test here: a pacman that has every package.
+	writeText(t, filepath.Join(m.bin, "pacman"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(m.bin, "pacman"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	former := "#!/bin/sh\n# a former forge-task\n"
+	writeText(t, forge, former)
+	code, output := m.install(t, "git", []string{"--skip-dependency-install"})
+	if code != 0 {
+		t.Fatal(tail(output))
+	}
+	if lines := goLines(output, "git:", "not built"); !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: " +
+		"git: its Go commands forge-task not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), " +
+		"which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install " +
+		"puts it there: installer/sync.py install --yes --components git"}) {
+		t.Fatalf("%q\n%s", lines, tail(output))
+	}
+	if readText(t, forge) != former || !slices.Contains(m.recorded(t), "git") ||
+		readText(t, gitconfig) != readText(t, filepath.Join(m.repo, "dotfiles/git/.gitconfig")) {
+		t.Fatal(tail(output))
+	}
+	for _, script := range []string{"agent-aware-ssh-sign", "git-ff-default"} {
+		if !isRegularFile(filepath.Join(m.home, ".local/bin", script)) {
+			t.Fatalf("%s\n%s", script, tail(output))
+		}
+	}
+	// The explicit install brings the pinned Go (the git component's implied go key) and builds forge-task.
+	code, output = m.install(t, "git", nil)
+	if code != 0 || readText(t, forge) != "fake binary\n" || !isRegularFile(forge) {
+		t.Fatal(tail(output))
+	}
+	if calls := m.calls(t, "mise install --locked"); !reflect.DeepEqual(calls, []string{"mise install --locked go"}) {
+		t.Fatalf("mise %q", calls)
+	}
+	if info, _ := os.Stat(forge); info.Mode().Perm() != 0o755 {
+		t.Fatalf("forge-task mode %o", info.Mode().Perm())
+	}
+	var args []string
+	for _, line := range m.calls(t, "go-args ") {
+		if strings.Contains(line, "forge-task") {
+			args = append(args, line)
+		}
+	}
+	if len(args) != 1 || !strings.HasSuffix(args[0], " ./tools/forge/cmd/forge-task") {
+		t.Fatalf("go-args %q", args)
+	}
+	var backups []string
+	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "forge-task" && strings.Contains(path, "backups") {
+			backups = append(backups, readText(t, path))
+		}
+		return nil
+	})
+	if !reflect.DeepEqual(backups, []string{former}) {
+		t.Fatalf("backups %q", backups)
+	}
+	// Every later sync rebuilds it (code arrives with every merge).
+	code, output = m.install(t, "git", []string{"--skip-dependency-install"}, "FAKE_BUILD=rebuilt binary")
+	if code != 0 || readText(t, forge) != "rebuilt binary\n" || !slices.Contains(m.recorded(t), "git") {
+		t.Fatal(tail(output))
+	}
+}
+
 // addHelloSkill adds an optional skill, hello, bound to the gohello component (skills/selection.toml); its Claude
 // copy's path.
 func (m *goMachine) addHelloSkill(t *testing.T) string {

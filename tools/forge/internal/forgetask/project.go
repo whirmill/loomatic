@@ -1,6 +1,6 @@
 package forgetask
 
-// GitHub Project items and their Status (the Python's forge/project.py).
+// GitHub Project items and their Status (the former Python's forge/project.py, removed by #307).
 
 import (
 	"strings"

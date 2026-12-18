@@ -386,8 +386,9 @@ class SyncEntryTests(unittest.TestCase):
         self.assertIn(f"uv python install {pin} --install-dir {home / PINNED_PYTHON_DIR}",
                       calls.read_text() if calls.exists() else "", output)
         # antidote comes from mise (#262): the explicit install runs mise install --locked with its key (the fake mise
-        # installs nothing, so the link is named missing), never a fetch of its own.
-        self.assertIn("mise install --locked http:antidote", calls.read_text() if calls.exists() else "", output)
+        # installs nothing, so the link is named missing), never a fetch of its own; go with it, for git's forge-task
+        # (#307).
+        self.assertIn("mise install --locked go http:antidote", calls.read_text() if calls.exists() else "", output)
         self.assert_antidote_from_mise(explicit.stdout)
         self.assertNotIn("mattmc3/antidote", calls.read_text() if calls.exists() else "", output)
         self.assertFalse((home / ".antidote").exists())

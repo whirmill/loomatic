@@ -1,4 +1,5 @@
-# Forge policy read by forge-task (tools/forge/lib/forge_task.py, installed as forge-pr-workflow's scripts/forge_task.py).
+# Forge policy read by forge-task (tools/forge/cmd/forge-task, installed as ~/.local/bin/forge-task by the git
+# component).
 # origin owns issues, PRs and the Project; history uses merge commits.
 repo = "whirmill/loomatic"
 remote = "origin"
@@ -15,11 +16,11 @@ develop = "develop"
 required_checks = ["pr-gate"]
 
 # The unit workflows forge-task finish requires on a pull request into main, beside required_checks (stage 7f, #174;
-# tools/forge/lib/forge/jobs.py): for each entry (`workflow`, its file) whose `paths` (GitHub `paths` patterns) a
-# changed file of the pull request matches, every one of its `jobs` (as the runs' jobs API names them: the calling
-# job's name / the reusable workflow's job) must have succeeded on the head commit. Each entry equals its unit
-# workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/test_ci_paths.py); the mux shards
-# are separate jobs. A docs-only pull request matches none.
+# tools/forge/internal/forgetask/jobs.go): for each entry (`workflow`, its file) whose `paths` (GitHub `paths`
+# patterns) a changed file of the pull request matches, every one of its `jobs` (as the runs' jobs API names them:
+# the calling job's name / the reusable workflow's job) must have succeeded on the head commit. Each entry equals its
+# unit workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/test_ci_paths.py); the mux
+# shards are separate jobs. A docs-only pull request matches none.
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-discord.yml"
@@ -70,19 +71,19 @@ paths = [
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-forge.yml"
-jobs = ["forge / pytest"]
+jobs = ["forge / go"]
 paths = [
     ".agents/forge.toml",
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
     ".github/workflows/unit-forge.yml",
-    ".python-version",
-    "pyproject.toml",
+    "go.mod",
+    "go.sum",
+    "internal/**",
     "skills/finish-pr/**",
     "skills/forge-pr-workflow/**",
-    "tests/testkit/**",
+    "tests/gokit/**",
     "tools/forge/**",
     "tools/mux/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]
@@ -228,18 +229,21 @@ merged = "Done"
 # each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
 # no package effect: no package list, pinned CPython or npm ci, each named with the explicit install command
 # that runs it; #171, 8.1; antidote is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
-# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9).
+# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). On each saved machine it runs under
+# that machine's own forge-task (its hidden post-merge watchdog, #307; the git component installs it, and this sync
+# rebuilds it), or the legacy Python watchdog where forge-task is not installed yet (docs/mux.md, forge-task and the
+# saved machines).
 [post_merge]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'
 timeout = 900
 
-# After the post-merge loop (stage 8.2, #171; tools/forge/lib/forge/packages.py): the [post_merge] sync installs no
-# packages, so when the merged diff touches a package list, finish prints this explicit install command for each machine
-# it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
-# packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
-# installer/manifest.toml stays: each component's `packages` names the list entries it installs (a change there changes
-# what an explicit install installs). go.mod and go.sum pin the Go modules, which only an explicit install downloads
-# into the module cache (the configuration-only sync builds the Go commands offline from it, #304).
+# After the post-merge loop (stage 8.2, #171; tools/forge/internal/forgetask/packages.go): the [post_merge] sync
+# installs no packages, so when the merged diff touches a package list, finish prints this explicit install command
+# for each machine it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason).
+# The installed Pi packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
+# installer/manifest.toml stays: each component's `packages` names the list entries it installs (a change there
+# changes what an explicit install installs). go.mod and go.sum pin the Go modules, which only an explicit install
+# downloads into the module cache (the configuration-only sync builds the Go commands offline from it, #304).
 [post_merge.packages]
 paths = [
     "installer/Brewfile",

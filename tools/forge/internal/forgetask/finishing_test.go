@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/whirmill/loomatic/tests/gokit"
 )
 
 func TestFinishSuccess(t *testing.T) {
@@ -123,7 +125,6 @@ func TestFinishUnreachableDisabledAndToollessMachinesAreOneLineEach(t *testing.T
 }
 
 func TestFinishRunsThePostMergeCommandHereAndOnEachMachine(t *testing.T) {
-	needPython(t)
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}, {"m2", "Sources/x/other", true}}, nil)
 	f.git(filepath.Join(base, "home-m2/Sources/x/other"), "remote", "set-url", "origin", "git@github.com:x/other.git")
@@ -145,7 +146,6 @@ func TestFinishRunsThePostMergeCommandHereAndOnEachMachine(t *testing.T) {
 }
 
 func TestAFailingPostMergeIsReportedNeverFatal(t *testing.T) {
-	needPython(t)
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
 	f.postMerge("echo broke; exit 3", 60)
@@ -159,7 +159,6 @@ func TestAFailingPostMergeIsReportedNeverFatal(t *testing.T) {
 }
 
 func TestAPendingPostMergeIsAWarning(t *testing.T) {
-	needPython(t)
 	f := newFixture(t)
 	f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
 	f.postMerge("echo 'PENDING (needs sudo in an interactive run): yay -S --noconfirm btop'; exit 75", 60)
@@ -179,47 +178,86 @@ func (f *fixture) app() *app {
 	return a
 }
 
+// eachWatchdog runs body against the target's Go watchdog (its installed forge-task), then against the legacy Python
+// watchdog a target without forge-task falls back to, where a python3 of at least 3.11 can run it; prefix is what the
+// legacy machine's line starts with.
+func eachWatchdog(t *testing.T, body func(t *testing.T, f *fixture, home, prefix string)) {
+	for _, legacy := range []bool{false, true} {
+		name := "go"
+		if legacy {
+			name = "legacy"
+		}
+		t.Run(name, func(t *testing.T) {
+			if legacy {
+				needPython(t)
+			}
+			f := newFixture(t)
+			home := filepath.Join(f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil), "home-m1")
+			prefix := ""
+			if legacy {
+				f.withoutForgeTask()
+				prefix = legacyWatchdog + "forge-task not installed there); "
+			}
+			body(t, f, home, prefix)
+		})
+	}
+}
+
+// withoutForgeTask makes the fixture's machines Loomatic machines from before forge-task was installed: git-ff-default
+// but no forge-task.
+func (f *fixture) withoutForgeTask() {
+	f.t.Helper()
+	must(f.t, os.Remove(filepath.Join(f.base, "remote-bin/forge-task")))
+}
+
 func TestRemotePostMergeSelectsFirstPinnedCheckoutAndKeepsOutputInLog(t *testing.T) {
-	needPython(t)
-	f := newFixture(t)
-	folder := "Sources/o/checkout's name $(false)"
-	home := filepath.Join(f.machines([]machineSpec{{"m1", folder, true}}, nil), "home-m1")
-	first, later := filepath.Join(home, folder), filepath.Join(home, "later")
-	f.git(f.base, "clone", "-q", f.origin, later)
-	log := fmt.Sprintf(postMergeLog, f.initial[:12])
-	command := "pwd > \"$HOME/remote-cwd\"\nprintf '%s\\n' 'private command output'; printf '%s\\n' 'private stderr' >&2"
-	a := f.app()
-	ran := a.machinePostMerge("user@m1", []string{f.feat, first, later}, f.initial, PostMerge{command, 10})
-	equal(t, ran, "post-merge ok; log "+log)
-	equal(t, strings.TrimSpace(f.read(filepath.Join(home, "remote-cwd"))), first)
-	contains(t, f.read(filepath.Join(home, log[2:])), "private command output\nprivate stderr\n")
-	equal(t, a.machinePostMerge("user@m1", []string{f.feat}, f.initial, PostMerge{"false", 10}),
-		"post-merge skipped (no checkout there is at the merge)")
-	equal(t, a.machinePostMerge("user@m1", []string{first}, f.initial, PostMerge{"bad\x00cmd", 10}),
-		"post-merge skipped (invalid supervisor input)")
+	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+		folder := "Sources/o/checkout's name $(false)"
+		first, later := filepath.Join(home, folder), filepath.Join(home, "later")
+		f.git(f.base, "clone", "-q", f.origin, first)
+		f.git(f.base, "clone", "-q", f.origin, later)
+		log := fmt.Sprintf(postMergeLog, f.initial[:12])
+		command := "pwd > \"$HOME/remote-cwd\"\nprintf '%s\\n' 'private command output'; printf '%s\\n' 'private stderr' >&2"
+		a := f.app()
+		ran := a.machinePostMerge("user@m1", []string{f.feat, first, later}, f.initial, PostMerge{command, 10})
+		equal(t, ran, prefix+"post-merge ok; log "+log)
+		equal(t, strings.TrimSpace(f.read(filepath.Join(home, "remote-cwd"))), first)
+		// The log holds this run's output only, then the status footer, and only its owner reads it.
+		equal(t, f.read(filepath.Join(home, log[2:])), "private command output\nprivate stderr\n\n[forge-task] exit 0\n")
+		info, err := os.Stat(filepath.Join(home, log[2:]))
+		must(t, err)
+		equal(t, info.Mode().Perm(), os.FileMode(0o600))
+		// A later run at the same merge starts the log afresh.
+		equal(t, a.machinePostMerge("user@m1", []string{first}, f.initial, PostMerge{"echo again", 10}),
+			prefix+"post-merge ok; log "+log)
+		equal(t, f.read(filepath.Join(home, log[2:])), "again\n\n[forge-task] exit 0\n")
+		equal(t, a.machinePostMerge("user@m1", []string{f.feat}, f.initial, PostMerge{"false", 10}),
+			prefix+"post-merge skipped (no checkout there is at the merge)")
+		equal(t, a.machinePostMerge("user@m1", []string{first}, f.initial, PostMerge{"bad\x00cmd", 10}),
+			prefix+"post-merge skipped (invalid supervisor input)")
+	})
 }
 
 func TestRemotePostMergeSkipsWithoutAUsablePSSnapshot(t *testing.T) {
-	needPython(t)
-	f := newFixture(t)
-	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
-	home := filepath.Join(base, "home-m1")
-	ps := filepath.Join(base, "remote-bin/ps")
-	f.write(ps, "#!/bin/sh\n: > \"$HOME/ps-probed\"\nprintf 'private unusable snapshot\\n'\n")
-	must(t, os.Chmod(ps, 0o755))
-	line := f.app().machinePostMerge("user@m1", []string{filepath.Join(home, "Sources/o/r")}, f.initial,
-		PostMerge{`touch "$HOME/post-merge-ran"`, 900})
-	truth(t, f.exists(filepath.Join(home, "ps-probed")), "the remote supervisor did not invoke the fixture ps")
-	equal(t, line, "post-merge skipped (process observation via ps unavailable)")
-	truth(t, !f.exists(filepath.Join(home, "post-merge-ran")))
+	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+		ps := filepath.Join(f.base, "remote-bin/ps")
+		f.write(ps, "#!/bin/sh\n: > \"$HOME/ps-probed\"\nprintf 'private unusable snapshot\\n'\n")
+		must(t, os.Chmod(ps, 0o755))
+		line := f.app().machinePostMerge("user@m1", []string{filepath.Join(home, "Sources/o/r")}, f.initial,
+			PostMerge{`touch "$HOME/post-merge-ran"`, 900})
+		truth(t, f.exists(filepath.Join(home, "ps-probed")), "the remote supervisor did not invoke the fixture ps")
+		equal(t, line, prefix+"post-merge skipped (process observation via ps unavailable)")
+		truth(t, !f.exists(filepath.Join(home, "post-merge-ran")))
+	})
 }
 
 func TestRemotePostMergeUsesRecordedPythonWhenPathPython3IsOld(t *testing.T) {
-	// Regression (fable-b #12): when a target's login-shell python3 is older than 3.11, the remote launcher tries
-	// ~/.local/lib/loomatic/python3 first.
+	// Regression (fable-b #12), the legacy Python watchdog only: when a target's login-shell python3 is older than
+	// 3.11, the remote launcher tries ~/.local/lib/loomatic/python3 first.
 	needPython(t)
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
+	f.withoutForgeTask()
 	home := filepath.Join(base, "home-m1")
 	recorded := filepath.Join(home, ".local/lib/loomatic/python3")
 	must(t, os.MkdirAll(filepath.Dir(recorded), 0o755))
@@ -245,120 +283,94 @@ sys.exit(1)
 	log := fmt.Sprintf(postMergeLog, f.initial[:12])
 	line := f.app().machinePostMerge("user@m1", []string{filepath.Join(home, "Sources/o/r")}, f.initial,
 		PostMerge{`touch "$HOME/post-merge-ran"`, 30})
-	equal(t, line, "post-merge ok; log "+log)
+	equal(t, line, legacyWatchdog+"forge-task not installed there); post-merge ok; log "+log)
 	truth(t, f.exists(filepath.Join(home, "post-merge-ran")), "remote post-merge command did not run")
 }
 
 func TestRemotePostMergeGivesTermHandlerTimeToRollBack(t *testing.T) {
-	needPython(t)
-	f := newFixture(t)
-	home := filepath.Join(f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil), "home-m1")
-	command := shellJoin([]string{"exec", remotePython, "-c", `
-from pathlib import Path
-import signal, time
-
-def rollback(*args):
-    time.sleep(0.15)
-    Path("rolled-back").write_text("restored")
-    raise SystemExit(0)
-
-signal.signal(signal.SIGTERM, rollback)
-while True:
-    signal.pause()
-`})
-	checkout := filepath.Join(home, "Sources/o/r")
-	a := f.app()
-	a.postMergeGrace = 1.5
-	line := a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, 1})
-	contains(t, line, "timed out after 1 s and was stopped (SIGTERM)")
-	equal(t, f.read(filepath.Join(checkout, "rolled-back")), "restored")
+	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+		// The handler runs once the background sleep's wait is interrupted; the sleep itself dies of the SIGTERM.
+		command := `trap 'sleep 0.15; print -r -- restored > rolled-back; exit 0' TERM; sleep 10 & wait`
+		checkout := filepath.Join(home, "Sources/o/r")
+		a := f.app()
+		a.postMergeGrace = 1.5
+		// 2 s: time for the shell to set its trap even on a loaded machine.
+		line := a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, 2})
+		equal(t, line, prefix+"post-merge timed out after 2 s and was stopped (SIGTERM); log "+
+			fmt.Sprintf(postMergeLog, f.initial[:12]))
+		equal(t, strings.TrimSpace(f.read(filepath.Join(checkout, "rolled-back"))), "restored")
+	})
 }
 
 func TestRemotePostMergeKillsDescendantEvenAfterCommandLeaderExits(t *testing.T) {
-	needPython(t)
-	f := newFixture(t)
-	home := filepath.Join(f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil), "home-m1")
-	checkout := filepath.Join(home, "Sources/o/r")
-	descendant := `
-from pathlib import Path
-import os, signal, time
-signal.signal(signal.SIGTERM, signal.SIG_IGN)
-Path("descendant").write_text(str(os.getpid()))
-time.sleep(5)
-`
-	leader := `
-from pathlib import Path
-import subprocess, sys, time
-subprocess.Popen([sys.executable, "-c", sys.argv[1]])
-while not Path("descendant").exists():
-    time.sleep(0.01)
-Path("leader-exited").touch()
-`
-	command := shellJoin([]string{"exec", remotePython, "-c", leader, descendant})
-	a := f.app()
-	a.postMergeGrace = 1
-	line := a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, 1})
-	truth(t, f.exists(filepath.Join(checkout, "leader-exited")))
-	contains(t, line, "timed out after 1 s and was killed (SIGKILL after 1 s of SIGTERM grace)")
-	pid := f.read(filepath.Join(checkout, "descendant"))
-	state, _ := exec.Command("ps", "-p", pid, "-o", "state=").Output()
-	text := strings.TrimSpace(string(state))
-	truth(t, text == "" || strings.HasPrefix(text, "Z"), "descendant is still alive: "+text)
+	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+		checkout := filepath.Join(home, "Sources/o/r")
+		// The descendant ignores SIGTERM and outlives the command's leader, which exits at once.
+		command := `sh -c 'trap "" TERM; echo $$ > descendant; exec sleep 5' & ` +
+			`while [ ! -s descendant ]; do sleep 0.01; done; touch leader-exited`
+		a := f.app()
+		a.postMergeGrace = 1
+		// 2 s: time for the descendant to start even on a loaded machine.
+		line := a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, 2})
+		truth(t, f.exists(filepath.Join(checkout, "leader-exited")))
+		contains(t, line, prefix+"post-merge timed out after 2 s and was killed (SIGKILL after 1 s of SIGTERM grace)")
+		pid := strings.TrimSpace(f.read(filepath.Join(checkout, "descendant")))
+		state, _ := exec.Command("ps", "-p", pid, "-o", "state=").Output()
+		text := strings.TrimSpace(string(state))
+		truth(t, text == "" || strings.HasPrefix(text, "Z"), "descendant is still alive: "+text)
+	})
 }
 
 func TestRemotePostMergeSSHBudgetAndWatchdogSurvivesLauncherHUP(t *testing.T) {
-	needPython(t)
-	f := newFixture(t)
-	command := shellJoin([]string{"exec", remotePython, "-c", `
-from pathlib import Path
-import signal, time
-
-def rollback(*args):
-    Path("after-disconnect").touch()
-    raise SystemExit(0)
-
-signal.signal(signal.SIGTERM, rollback)
-Path("ready-to-disconnect").touch()
-time.sleep(10)
-`})
-	a := f.app()
-	a.postMergeGrace = 1
-	var gotTarget, script string
-	var budget float64
-	a.sshHook = func(target, s string, timeout float64) (*result, error) {
-		gotTarget, script, budget = target, s, timeout
-		return nil, stopf("private transport diagnostics")
-	}
-	line := a.machinePostMerge("user@m1", []string{f.main}, f.initial, PostMerge{command, 2})
-	equal(t, gotTarget, "user@m1")
-	truth(t, budget >= 2+1+1+30, budget)
-	contains(t, line, "unconfirmed")
-	notContains(t, line, "private transport diagnostics")
-	// Simulate loss of the channel-side shell and launcher, without SSH or host login rc files.
-	launcher := exec.Command("zsh", "-flc", script)
-	launcher.Env = gokitWith(f.env, "PATH="+pathOf(f.env))
-	launcher.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	must(t, launcher.Start())
-	defer func() { _ = launcher.Process.Kill() }()
-	limit := time.Now().Add(5 * time.Second)
-	for !f.exists(filepath.Join(f.main, "ready-to-disconnect")) && time.Now().Before(limit) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	truth(t, f.exists(filepath.Join(f.main, "ready-to-disconnect")))
-	must(t, syscall.Kill(-launcher.Process.Pid, syscall.SIGHUP))
-	err := launcher.Wait()
-	exit, ok := err.(*exec.ExitError)
-	truth(t, ok && exitCode(exit.ProcessState) == -int(syscall.SIGHUP), err)
-	log := filepath.Join(f.base, fmt.Sprintf(postMergeLog, f.initial[:12])[2:])
-	limit = time.Now().Add(5 * time.Second)
-	for time.Now().Before(limit) {
-		if data, _ := os.ReadFile(log); strings.Contains(string(data), "[forge-task] timeout-term") {
-			break
+	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+		command := `trap 'touch after-disconnect; exit 0' TERM; touch ready-to-disconnect; sleep 10 & wait`
+		a := f.app()
+		a.postMergeGrace = 1
+		var targets, scripts []string
+		var budgets []float64
+		a.sshHook = func(target, s string, timeout float64) (*result, error) {
+			targets, scripts, budgets = append(targets, target), append(scripts, s), append(budgets, timeout)
+			if prefix != "" && len(scripts) == 1 { // a target without forge-task
+				return &result{127, "", ""}, nil
+			}
+			return nil, stopf("private transport diagnostics")
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	truth(t, f.exists(filepath.Join(f.main, "after-disconnect")))
-	contains(t, f.read(log), "[forge-task] timeout-term")
+		line := a.machinePostMerge("user@m1", []string{f.main}, f.initial, PostMerge{command, 2})
+		for index, target := range targets {
+			equal(t, target, "user@m1")
+			truth(t, budgets[index] >= 2+1+1+30, budgets[index])
+		}
+		equal(t, line, prefix+"post-merge unconfirmed (SSH failed or timed out; log "+
+			fmt.Sprintf(postMergeLog, f.initial[:12])+")")
+		notContains(t, line, "private transport diagnostics")
+		// Simulate loss of the channel-side shell and launcher, without SSH or host login rc files: the machine's
+		// PATH (its forge-task, or for the legacy watchdog its python3).
+		launcher := exec.Command("zsh", "-flc", scripts[len(scripts)-1])
+		launcher.Env = gokitWith(f.env, "PATH="+gokit.SystemPath(append([]string{filepath.Join(f.base, "remote-bin")},
+			filepath.SplitList(pathOf(f.env))...)...))
+		launcher.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		must(t, launcher.Start())
+		defer func() { _ = launcher.Process.Kill() }()
+		limit := time.Now().Add(5 * time.Second)
+		for !f.exists(filepath.Join(f.main, "ready-to-disconnect")) && time.Now().Before(limit) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		truth(t, f.exists(filepath.Join(f.main, "ready-to-disconnect")))
+		must(t, syscall.Kill(-launcher.Process.Pid, syscall.SIGHUP))
+		err := launcher.Wait()
+		exit, ok := err.(*exec.ExitError)
+		truth(t, ok && exitCode(exit.ProcessState) == -int(syscall.SIGHUP), err)
+		log := filepath.Join(f.base, fmt.Sprintf(postMergeLog, f.initial[:12])[2:])
+		limit = time.Now().Add(8 * time.Second)
+		for time.Now().Before(limit) {
+			if data, _ := os.ReadFile(log); strings.Contains(string(data), "[forge-task] timeout-term") {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		truth(t, f.exists(filepath.Join(f.main, "after-disconnect")))
+		contains(t, f.read(log), "[forge-task] timeout-term")
+	})
 }
 
 func pathOf(env []string) string { value, _ := lookupEnv(env, "PATH"); return value }

@@ -394,43 +394,25 @@ func relativeFiles(t *testing.T, root string) []string {
 	return out
 }
 
-func TestEveryHarnessInstallsTheForgeScriptsFromToolsForgeLib(t *testing.T) {
+// forge-task left the skill's scripts (tools/forge/lib, #174) for the git component's Go command (#307), called by
+// name: the skill assembles nothing from tools/ any more, in every harness, sync after sync. (The skill assembly
+// itself: assemblyRepo's tests.)
+func TestEveryHarnessInstallsForgePrWorkflowAsItsSkillMdAlone(t *testing.T) {
 	repo := fixtureRepo(t)
-	lib := filepath.Join(repo, "tools/forge/lib")
-	var tool []string
-	for _, item := range relativeFiles(t, lib) {
-		if !strings.Contains(item, "__pycache__") && !strings.HasSuffix(item, ".pyc") {
-			tool = append(tool, item)
-		}
-	}
-	if !slices.Contains(tool, "forge_task.py") || !slices.Contains(tool, "forge/__init__.py") {
-		t.Fatalf("tool %v", tool)
-	}
 	selection, _ := skills.Load(repo)
-	want := map[string]string{}
-	for _, item := range tool {
-		want["scripts/"+item] = "tools/forge/lib/" + item
-	}
-	if !reflect.DeepEqual(selection.Sources["forge-pr-workflow"], want) {
+	if _, ok := selection.Sources["forge-pr-workflow"]; ok {
 		t.Fatalf("sources %v", selection.Sources["forge-pr-workflow"])
 	}
-	home := tempHome(t)
-	expected := []string{"SKILL.md"}
-	for _, item := range tool {
-		expected = append(expected, "scripts/"+item)
+	if files := selection.Files("forge-pr-workflow"); !reflect.DeepEqual(files, []string{"SKILL.md"}) {
+		t.Fatalf("files %v", files)
 	}
-	sort.Strings(expected)
+	home := tempHome(t)
 	for range 2 {
 		installSkills(t, home, true, skillHarnesses...)
 		for harness, directory := range skillDirs {
 			installed := filepath.Join(home, directory, "forge-pr-workflow")
-			if got := relativeFiles(t, installed); !reflect.DeepEqual(got, expected) {
+			if got := relativeFiles(t, installed); !reflect.DeepEqual(got, []string{"SKILL.md"}) {
 				t.Fatalf("%s: %v", harness, got)
-			}
-			for _, item := range tool {
-				if !bytes.Equal(readFile(t, filepath.Join(installed, "scripts", item)), readFile(t, filepath.Join(lib, item))) {
-					t.Fatalf("%s: %s", harness, item)
-				}
 			}
 			if !bytes.Equal(readFile(t, filepath.Join(installed, "SKILL.md")),
 				readFile(t, filepath.Join(repo, "skills/forge-pr-workflow/SKILL.md"))) {

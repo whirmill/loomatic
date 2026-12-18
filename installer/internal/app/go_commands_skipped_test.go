@@ -2,11 +2,11 @@ package app
 
 // test_go_commands_skipped.py: a component whose Go commands this run cannot build (no pinned Go) still syncs its other
 // files (owner decision, #308). For each component that builds a helper command (the helpers' switchover): rex (macOS),
-// herdr, worktrunk, agent-shell and browser-debug. A configuration-only sync into a temporary home without the pinned
-// Go syncs the component's configuration, skips its Go commands with one line naming the explicit install, keeps the
-// former command in place, and marks and records the component as it would otherwise; an optional skill bound to it
-// stays where the home had the component. (A component that is nothing but its Go commands, discord, is stopped whole:
-// bootstrap/discord_test.go.)
+// herdr, worktrunk, agent-shell and browser-debug; and git, which builds forge-task (the forge switchover, #307). A
+// configuration-only sync into a temporary home without the pinned Go syncs the component's configuration, skips its Go
+// commands with one line naming the explicit install, keeps the former command in place, and marks and records the
+// component as it would otherwise; an optional skill bound to it stays where the home had the component. (A component
+// that is nothing but its Go commands, discord, is stopped whole: bootstrap/discord_test.go.)
 
 import (
 	"bytes"
@@ -130,6 +130,24 @@ func TestWorktrunkSyncsItsConfigurationAndHooksAndSkipsWtHydrate(t *testing.T) {
 	if !py.Dict(py.Dict(readJSON(t, filepath.Join(home, ".claude/settings.json"))).Value("hooks")).Has("WorktreeCreate") ||
 		!isFile(filepath.Join(home, ".codex/hooks.json")) {
 		t.Fatal("the hooks")
+	}
+}
+
+func TestGitSyncsItsConfigurationAndScriptsAndSkipsForgeTask(t *testing.T) {
+	home := tempHome(t)
+	command := formerCommandAt(t, home, "forge-task")
+	a := syncSkipped(t, home, []string{"git"}, false)
+	expectGoCommandsSkipped(t, a, home, "git", command)
+	repo := fixtureRepo(t)
+	for _, file := range [][2]string{{"dotfiles/git/.gitconfig", ".gitconfig"},
+		{"tools/helpers/bin/agent-aware-ssh-sign", ".local/bin/agent-aware-ssh-sign"}} {
+		if !bytes.Equal(readFile(t, filepath.Join(home, file[1])), readFile(t, filepath.Join(repo, file[0]))) {
+			t.Fatalf("%s", file[1])
+		}
+	}
+	// git-ff-default (the post-merge loop's other command there), on the hook Python's interpreter line.
+	if !isFile(filepath.Join(home, ".local/bin/git-ff-default")) {
+		t.Fatal("git-ff-default")
 	}
 }
 

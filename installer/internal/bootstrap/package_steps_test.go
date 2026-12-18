@@ -1420,8 +1420,9 @@ func TestGitAndZshComeFromTheDistroCheckOnLinuxAndWaitPending(t *testing.T) {
 	m := newStepMachine(t)
 	m.missing = "zsh"
 	output := m.pending(m.install(linuxPacman(), "git,zsh"))
+	// With the pinned Go that git's forge-task builds with (#307).
 	if got := m.calls("pacman"); !slices.Equal(got, []string{"pacman -T git zsh"}) || len(joined(m.calls("sudo"), m.calls("brew"))) != 0 ||
-		!slices.Equal(m.calls("mise "), m.antidoteCalls()) {
+		!slices.Equal(m.calls("mise "), []string{"mise install --locked go http:antidote", "mise where http:antidote"}) {
 		t.Errorf("pacman %v mise %v", got, m.calls("mise "))
 	}
 	m.expectAntidoteLinked(output)
@@ -1460,10 +1461,11 @@ func TestMacosBundlesGitZshAndTheRexAppCaskUnlessTheSnapshotCaskIsThere(t *testi
 			}
 		}
 		output := m.ok(m.install(macOS(), "git,rex,zsh"))
-		// mise comes with rex now too (the go key of rex-app-settings, a Go command since #308).
+		// mise comes with git and rex now too (the go key of forge-task and rex-app-settings, Go commands since #307
+		// and #308), right after git's own line.
 		lines := []string{`brew "git"`, `brew "mise"`, `brew "zsh"`}
 		if run == "stable" {
-			lines = []string{`brew "git"`, `cask "rex-app"`, `brew "mise"`, `brew "zsh"`}
+			lines = []string{`brew "git"`, `brew "mise"`, `cask "rex-app"`, `brew "zsh"`}
 		}
 		if got := m.bundled(); !slices.Equal(got[:len(lines)], lines) {
 			t.Errorf("%s: bundle %v", run, got)
@@ -1515,7 +1517,8 @@ func TestARetiredDependencyNameOnTheCommandLineSelectsItsComponent(t *testing.T)
 	m := newStepMachine(t)
 	m.errs = &bytes.Buffer{}
 	m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--components", "git", "--dependencies", "dive,ty"}, ""))
-	if !slices.Contains(m.calls("mise "), "mise install --locked aqua:wagoodman/dive aqua:astral-sh/uv") ||
+	// go: git's forge-task (#307).
+	if !slices.Contains(m.calls("mise "), "mise install --locked go aqua:wagoodman/dive aqua:astral-sh/uv") ||
 		!slices.Equal(m.uvInstalls(), []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ty==1.4.0"}) {
 		t.Errorf("mise %v uv %v", m.calls("mise "), m.uvInstalls())
 	}

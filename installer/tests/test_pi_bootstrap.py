@@ -212,7 +212,6 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
             (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
             shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
-            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -603,7 +602,6 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
             (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
             shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
-            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -648,7 +646,6 @@ class PiBootstrapTests(unittest.TestCase):
                 shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
                 (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
                 shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
-                shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
                 shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
                 shutil.copytree(REPO / "skills", repo / "skills")
                 shutil.copytree(REPO / "contracts", repo / "contracts")  # the root contract's templates
@@ -688,7 +685,6 @@ class PiBootstrapTests(unittest.TestCase):
             shutil.copytree(REPO / "tools/helpers", repo / "tools/helpers")  # safe-run, the signer, Go stubs (#174, #308)
             (repo / "installer").mkdir(exist_ok=True)  # the Go pin the go sync roots build with (#308)
             shutil.copy(REPO / "installer/mise.toml", repo / "installer/mise.toml")
-            shutil.copytree(REPO / "tools/forge/lib", repo / "tools/forge/lib")  # forge-pr-workflow's scripts (#174)
             shutil.copytree(REPO / "tools/engram", repo / "tools/engram")  # the memory CLI, pi-memory (#174)
             shutil.copytree(REPO / "skills", repo / "skills")
             shutil.copytree(REPO / "contracts", repo / "contracts")
@@ -734,8 +730,7 @@ class PiBootstrapTests(unittest.TestCase):
                                                            for root in ("dotfiles/pi", "pi-packages")), path)
         with tempfile.TemporaryDirectory() as raw:
             for source, _, _ in source_roots(REPO, Path(raw)):
-                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("dotfiles/pi", "pi-packages", "skills", "tools/helpers/bin/safe-run",
-                                                                         "tools/forge/lib")), source)
+                self.assertTrue(any(source.resolve().is_relative_to((REPO / root).resolve()) for root in ("dotfiles/pi", "pi-packages", "skills", "tools/helpers/bin/safe-run")), source)
 
     def test_root_only_skill_selection(self) -> None:
         selection = skill_selection.load(REPO)

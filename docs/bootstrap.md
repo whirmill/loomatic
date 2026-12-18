@@ -146,7 +146,9 @@ nothing), a custom kind after its own files (`install_go_binary` over `installer
 Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
 far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress`
 (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
-`browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308).
+`browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
+on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
+#307).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
@@ -227,7 +229,7 @@ Every managed hook (Engram, the root notifier, the lane session hook) and the Pi
 the `python3` first on `PATH`, and fail closed with one line naming the fix when it is missing (Antigravity's Engram hook
 injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
 `~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`, `wt-hydrate`,
-`rex-app-settings`, `focused-checks` and `browser-session` are Go binaries) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
+`rex-app-settings`, `focused-checks`, `browser-session` and `forge-task` are Go binaries) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
 link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
 cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. Shell wrappers (`agent-memory`,
 `pi-memory`, the `rex` shim) name the link themselves. A launcher or Herdr plugin started on a Python older than 3.11
@@ -391,7 +393,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | Component | What it brings |
 |---|---|
 | `zsh` | the zsh configuration ([shell notes](shell-and-editor.md)); zsh and antidote from the package lists ([antidote](package-sources.md#antidote); manual steps on access-only); on macOS an empty `~/.hushlogin`, so new terminals print no "Last login" line |
-| `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`; git from the package lists ([Git and SSH](#git-and-ssh)) |
+| `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`, `forge-task` (a Go command, [Go commands](#go-commands)); git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
 | `engram-memory` | the `agent-memory` CLI, hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |

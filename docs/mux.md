@@ -224,12 +224,12 @@ Exit status: 0; 1 when a listing failed; 69 when neither CLI is installed, or th
 missing or failed listing is one line on stderr, and `--json` prints the document whatever the status. Without
 `--json`, one line per host (backend, name, SSH target or `-`, and why it is disabled or unusable).
 
-Tests: `tools/mux/tests/tools/test_mux_hosts.py`; its consumer, `tools/forge/tests/test_machine_list.py`.
+Tests: `tools/mux/tests/tools/test_mux_hosts.py`; its consumer, `tools/forge/internal/forgetask/machinelist_test.go`.
 
 ### forge-task and the saved machines
 
 `forge-task finish` reads the saved machines afresh on every run through one list,
-`tools/forge/lib/forge/machine_list.py` (installed with the skill, since forge-task is installed on its own), built from
+`tools/forge/internal/forgetask/machinelist.go` (in the installed forge-task, which mux does not install), built from
 `mux hosts --json --timeout` with this machine's backend first (with none chosen, neither comes first):
 
 - Rex hosts, driven over SSH through their first `ssh://` endpoint (`rex hosts add LABEL ssh://user@host`); a host with
@@ -248,6 +248,19 @@ Tests: `tools/mux/tests/tools/test_mux_hosts.py`; its consumer, `tools/forge/tes
   runs `git-ff-default` on them (a checkout in use there is skipped) and prints one `Machine  <label>: …` line each,
   skipped with the reason when the machine is disabled, unreachable, or has no checkout or `git-ff-default`. It never
   fails the finish; no saved machine prints nothing. The `[post_merge]` command runs on the same machines.
+- The remote post-merge watchdog (#307) is that machine's own forge-task (the git component installs
+  `~/.local/bin/forge-task` beside `git-ff-default` on every full machine): finish sends only the command line
+  `forge-task __post-merge-watchdog --protocol 1 '<payload>'` (a hidden subcommand, not in the help) with a JSON payload
+  of at most 64 KiB (the merge commit, the checkouts, the command, its timeout and the SIGTERM grace), never a program.
+  The launcher starts the watchdog in a session of its own (it survives an SSH drop) and prints its one status line;
+  the watchdog runs the command under `zsh -f -c` in the first checkout at the merge, in the process group of an
+  anchor it never reaps before the last signal, its output only in `~/.cache/forge-task/post-merge-<sha12>.log` (mode
+  0600), and at the monotonic deadline sends the group SIGTERM, then SIGKILL after the grace, confirming the stop
+  with `ps`. A machine without forge-task (exit 127) or with one lacking the subcommand (exit 2) gets the legacy
+  Python watchdog on a second connection, its line starting `post-merge via the legacy Python watchdog (...)`, until
+  stages 7+8 of the Go port retire it and skip such a machine instead; a target that does not speak the protocol is
+  `post-merge skipped (target forge-task does not speak watchdog protocol 1; ...)`. Code and protocol:
+  `tools/forge/internal/forgetask/watchdog.go`.
 - `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine` and
   `mux-service --machine` on Herdr, a Rex host on Rex.
 
@@ -371,7 +384,7 @@ mux-job prune [--dry-run]
 - **Jobs and lanes.** A lane's jobs are not tied to it: `lane close` lists its running jobs (by owner lane and
   generation), each with `MUX_BACKEND=<backend> mux-job stop <name>`, and leaves them. A running job whose cwd is or lies
   in a worktree keeps it from another writer (`lane start --wt-branch` refuses, without it warns; forwarded starts alike)
-  and from `forge_task.py finish`'s removal, whoever owns the job. Both fail closed: a `mux-job status` that fails or
+  and from `forge-task finish`'s removal, whoever owns the job. Both fail closed: a `mux-job status` that fails or
   answers garbage refuses a `--wt-branch` start and stops finish with the worktree kept (finish goes on when mux-job or a
   backend's tool is not installed, exit 127).
 - **The runner** gives the command its own process group, `/dev/null` as stdin (unattended: a prompt gets end of input)

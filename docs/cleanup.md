@@ -291,6 +291,20 @@ for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skil
 done
 ```
 
+`forge-task` is a Go binary since the forge switchover (#307): the git component builds `~/.local/bin/forge-task` on
+the first sync that has the pinned Go and its modules (the explicit install, or the configuration-only sync once they
+are there), and every saved machine's post-merge runs through it. The forge-pr-workflow skill no longer ships the
+former Python command: a harness skill directory a sync wrote before may keep `scripts/forge_task.py`, its package
+`scripts/forge/` and a `scripts/__pycache__`, which nothing runs. Remove them where they are left:
+
+```sh
+for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skills" "$HOME/.gemini/config/skills"; do
+  rm -f -- "$skills/forge-pr-workflow/scripts/forge_task.py"
+  rm -rf -- "$skills/forge-pr-workflow/scripts/forge" "$skills/forge-pr-workflow/scripts/__pycache__"
+  rmdir -- "$skills/forge-pr-workflow/scripts" 2>/dev/null || true
+done
+```
+
 The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists (never a path outside it, nor the
 receipt itself), then the receipt, then the directory once empty:
 
