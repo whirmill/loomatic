@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -237,4 +238,21 @@ func TestTooLargeUploadsGetAReadableError(t *testing.T) {
 		code(t, status, 1)
 		contains(t, stderr, fmt.Sprintf("HTTP %d: an attachment is over Discord's upload limit for this server", answer.status))
 	}
+}
+
+// A --max-bytes past int64 limits nothing, as the Python's unbounded int: it neither wraps to a small or negative
+// limit (17179869184g is 2**64 bytes, 0 once wrapped) nor is a bad size.
+func TestAHugeMaxBytesLimitsNothing(t *testing.T) {
+	for _, text := range []string{"17179869184g", "9223372036854775807k", "99999999999999999999", "8796093022209m"} {
+		size, err := parseSize(text)
+		equal(t, []any{size, err}, []any{int64(math.MaxInt64), error(nil)}, text)
+	}
+	equal(t, func() int64 { size, _ := parseSize("8589934591g"); return size }(), int64(8589934591<<30))
+	s := newSuite(t)
+	pdf := s.files([]string{"report.pdf"}, []byte("%PDF"))[0]
+	for _, text := range []string{"17179869184g", "99999999999999999999"} {
+		status, _, stderr := s.run("send", "#ops", "--attach", pdf, "--max-bytes", text, "--dry-run")
+		code(t, status, 0, stderr)
+	}
+	equal(t, s.fake.mutations(), []string(nil))
 }

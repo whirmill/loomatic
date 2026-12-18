@@ -157,9 +157,11 @@ func diffCases(home string) []diffCase {
 		{name: "int choice not a number (minutes)", args: []string{"thread-create", "#ops", "n", "--auto-archive", "x"}},
 		{name: "help with a value", args: []string{"--help=foo"}},
 		{name: "help in a cluster", args: []string{"guilds", "-hx"}},
-		// The PR #314 review's fixes: "--" is no option value.
+		// The PR #314 review's fixes: "--" is no option value, a size past int64.
 		{name: "double dash after an option", args: []string{"read", "--guild", "--", "#ops"}},
 		{name: "double dash after an option, nothing after", args: []string{"send", "#ops", "hi", "--reply-to", "--"}},
+		{name: "size past int64", args: []string{"send", "#ops", "hi", "--max-bytes", "99999999999999999999", "--dry-run"}},
+		{name: "size wrapping int64", args: []string{"send", "#ops", "hi", "--max-bytes", "17179869184g", "--dry-run"}},
 		{name: "missing token", args: []string{"guilds"}, noToken: true},
 		{name: "guilds", args: []string{"guilds"}},
 		{name: "guilds json flag last", args: []string{"guilds", "--json"}},

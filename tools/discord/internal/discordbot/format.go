@@ -3,7 +3,9 @@ package discordbot
 // Text for people: labels, messages, names, sizes (the Python's format module).
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"slices"
@@ -240,7 +242,8 @@ func uniqueFilename(name string, taken map[string]bool) string {
 
 var sizePattern = regexp.MustCompile(`^\s*(\d+)\s*([kmg]?)i?b?\s*$`)
 
-// parseSize reads --max-bytes: bytes or e.g. 500k, 25m (argparse's type=; the error is its message).
+// parseSize reads --max-bytes: bytes or e.g. 500k, 25m (argparse's type=; the error is its message). A size past
+// int64 is math.MaxInt64: no file is that large, so it limits nothing, as the Python's unbounded int.
 func parseSize(text string) (int64, error) {
 	match := sizePattern.FindStringSubmatch(strings.ToLower(text))
 	bad := fmt.Errorf("bad size %s; use bytes or e.g. 500k, 25m", repr(text))
@@ -248,10 +251,17 @@ func parseSize(text string) (int64, error) {
 		return 0, bad
 	}
 	number, err := strconv.ParseInt(match[1], 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		number, err = math.MaxInt64, nil
+	}
 	if err != nil || number <= 0 {
 		return 0, bad
 	}
-	return number * map[string]int64{"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[match[2]], nil
+	unit := map[string]int64{"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[match[2]]
+	if number > math.MaxInt64/unit {
+		return math.MaxInt64, nil
+	}
+	return number * unit, nil
 }
 
 var durationPattern = regexp.MustCompile(`^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$`)
