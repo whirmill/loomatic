@@ -7,7 +7,7 @@
 //	func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
 //
 // Main scrubs the process environment (Scrub: no lane markers, no XDG base directories, no lane-heavy variable, no
-// multiplexer session or harness home of the caller, no test constants; the source settings set) and points HOME at
+// multiplexer session or harness home of the caller, no test constants, no credential; the source settings set) and points HOME at
 // a temporary directory for the package's run, removed at its end (LOOMATIC_TEST_HOME names it, LANE_HEAVY_DIR is
 // inside it); Go's build and module caches stay the caller's (GOCACHE, GOMODCACHE: a go build a test starts finds the
 // modules offline), as tests/testkit keeps uv's cache. A test that needs a home of its own takes Home(t); a process it starts gets Env(t) (immutable, safe
@@ -54,6 +54,27 @@ var CallerVariables = []string{
 	"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
 	"REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
 	"LOOMATIC_TEST_CONSTANTS",
+}
+
+// SecretVariables are the credentials the repository's code reads from the environment: a caller's (a lane's shell
+// often exports them from ~/.config/zsh/secrets.zsh) never reaches a test, which could otherwise send a real one to a
+// fake or print it. Scrub also drops any other *_TOKEN or *_API_KEY variable (isSecretVariable).
+var SecretVariables = []string{
+	"DISCORD_BOT_TOKEN",                         // tools/discord (discord-bot)
+	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", // installer billing_config.py, pi_config.py
+	"OPENROUTER_API_KEY", "OPENROUTER_ALT_API_KEY", "ZAI_API_KEY", // installer pi_config.py (Pi providers)
+	"OPENAI_API_KEY",                    // tools/engram (never forwarded)
+	"HF_TOKEN",                          // tools/gpu (gated Hugging Face repositories)
+	"VAST_API_KEY", "CONTAINER_API_KEY", // tools/gpu Vast.ai launcher and its remote guard
+	"NTFY_TOKEN",                  // tools/mux mux_notify.py
+	"RAILWAY_API_TOKEN",           // dotfiles/codex config.local env_vars
+	"CLAUDE_CODE_MESSAGING_TOKEN", // installer/checks/check_claude_runtime.py
+	"GH_TOKEN", "GITHUB_TOKEN",    // the gh CLI the forge tooling runs
+}
+
+// isSecretVariable reports a credential: one of SecretVariables, or any name ending in _TOKEN or _API_KEY.
+func isSecretVariable(key string) bool {
+	return slices.Contains(SecretVariables, key) || strings.HasSuffix(key, "_TOKEN") || strings.HasSuffix(key, "_API_KEY")
 }
 
 // XDGVariables are the XDG base directories a caller (a CI runner) may set: they would point readers back at the
@@ -199,7 +220,8 @@ func entries(env map[string]string, order []string) []string {
 }
 
 // Scrub returns the hermetic environment of environ: the source settings set, then the lane markers
-// (WithoutLaneMarkers), the XDG base directories, every lane-heavy variable and the caller variables dropped.
+// (WithoutLaneMarkers), the XDG base directories, every lane-heavy variable, the caller variables and the credentials
+// (SecretVariables, any *_TOKEN or *_API_KEY) dropped.
 // HOME is left as it is: Main and Env point it at a temporary home.
 func Scrub(environ []string) []string {
 	var env []string
@@ -218,7 +240,7 @@ func Scrub(environ []string) []string {
 	var result []string
 	for _, entry := range WithoutLaneMarkers(env) {
 		key := keyOf(entry)
-		if dropped[key] || strings.HasPrefix(key, HeavyPrefix) {
+		if dropped[key] || strings.HasPrefix(key, HeavyPrefix) || isSecretVariable(key) {
 			continue
 		}
 		result = append(result, entry)
