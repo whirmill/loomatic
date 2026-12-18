@@ -7,7 +7,7 @@ root dev group's) and the `uses` CLIs, each with its own `uses` in turn; plus th
 (.python-version, pyproject.toml, uv.lock; package.json, package-lock.json) and the workflow files themselves, without
 a pattern another one covers. A Go unit (the Go port, #303: its kind switches from python to go in one pull request)
 declares its `uses` and `reads` in tools/<unit>/unit.toml; its closure has the Go module's files (go.mod, go.sum,
-vendor/, the shared packages internal/, the Go test kit tests/gokit) and _go-unit.yml in place of the Python ones.
+the shared packages internal/, the Go test kit tests/gokit) and _go-unit.yml in place of the Python ones.
 nightly.yml runs each Go unit on Ubuntu in a job of its own and every Go unit on macOS in one go-units-macos job,
 whose timeout is the sum of its units' (_go-unit.yml's default each).
 Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one canonical block form the workflows
@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
 PYTHON_FILES = (".python-version", "pyproject.toml", "uv.lock")
 NODE_FILES = ("package.json", "package-lock.json")
-GO_FILES = ("go.mod", "go.sum", "vendor", "internal", "tests/gokit")  # the module, its shared packages, the kit
+GO_FILES = ("go.mod", "go.sum", "internal", "tests/gokit")  # the module, its shared packages, the kit
 PYTHON_UNIT, NODE_UNIT, GO_UNIT = "_python-unit.yml", "_node-unit.yml", "_go-unit.yml"
 REUSABLE = {"python": PYTHON_UNIT, "node": NODE_UNIT, "go": GO_UNIT}
 GO_UNIT_FILE = "unit.toml"  # tools/<unit>/unit.toml: a Go unit's `uses` and `reads`
@@ -403,13 +403,14 @@ def test_pr_gate_always_runs_on_ready_pull_requests_into_main() -> None:
     assert toml(ROOT / ".agents/forge.toml")["required_checks"] == ["pr-gate"]
     for step in ("uv run --locked ruff check", "uv lock --check", "npm ci --dry-run",
                  "uv run --locked pytest tests/repo tests/testkit tests/pi-testkit", "node --test",
-                 # The Go step: the whole module offline, the Go test kit and the vendor consistency check.
-                 "GOTOOLCHAIN: local", "GOFLAGS: -mod=vendor", 'GOWORK: "off"', 'CGO_ENABLED: "0"', 'GOPROXY: "off"',
+                 # The Go step: the modules go.sum pins downloaded and verified, then the whole module.
+                 "GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", 'GOWORK: "off"', 'CGO_ENABLED: "0"',
+                 "go mod download", "go mod verify",
                  "gofmt -l", "go build ./...", "go vet ./...", "go test -count=1 ./internal/... ./tests/gokit/..."):
         assert step in text, step
-    # The vendor check is offline: nothing in CI fetches a module (addendum 1, #304).
+    # The modules are not vendored (#304): nothing writes vendor/.
     steps = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    assert "go mod vendor" not in steps and "go mod verify" not in steps and "go mod download" not in steps
+    assert "go mod vendor" not in steps and "-mod=vendor" not in steps
 
 
 LANE_SHARDS = ("mux-lane-a", "mux-lane-b")
@@ -664,7 +665,7 @@ def test_the_closures_follow_the_declarations() -> None:
         if unit.kind == "python" or has_python_tests(unit):
             assert "tests/testkit/**" in closure(unit), name
         if unit.kind == "go":
-            assert {"go.mod", "go.sum", "vendor/**", "tests/gokit/**"} <= set(closure(unit)), name
+            assert {"go.mod", "go.sum", "internal/**", "tests/gokit/**"} <= set(closure(unit)), name
     assert "tests/testkit/**" in closure(UNITS["pi-gpu"])
     assert "tools/mux/**" in closure(UNITS["forge"]) and "tools/mux/**" in closure(UNITS["pi-gpu"])
     assert "installer/**" in closure(UNITS["mux"]) and "installer/**" not in closure(UNITS["discord"])
@@ -708,7 +709,6 @@ def synthetic_repo(root: Path) -> Path:
         "docs/demo.md": "demo\n",
         "go.mod": "module example.com/x\n\ngo 1.27\n",
         "go.sum": "",
-        "vendor/modules.txt": "",
         "tests/gokit/gokit.go": "package gokit\n",
         "internal/cli/cli.go": "package cli\n",
     }
@@ -724,7 +724,7 @@ def test_a_go_unit_declares_its_closure_in_unit_toml(tmp_path: Path) -> None:
     assert found["demo"] == Unit("demo", "go", "tools/demo", ("tools/demo",), ["other"], ["docs/demo.md"])
     assert closure(found["demo"], root) == [
         ".github/workflows/_go-unit.yml", ".github/workflows/unit-demo.yml", "docs/demo.md", "go.mod", "go.sum",
-        "internal/**", "tests/gokit/**", "tools/demo/**", "tools/mux/**", "tools/other/**", "vendor/**"]
+        "internal/**", "tests/gokit/**", "tools/demo/**", "tools/mux/**", "tools/other/**"]
     # A Python unit using a member keeps the Python closure, without the Go module's files.
     assert found["forge"].kind == "python"
     assert closure(found["forge"], root) == [

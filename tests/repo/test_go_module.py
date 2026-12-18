@@ -1,15 +1,21 @@
-"""The Go module of the port (#303, stage 0 #304): one pinned Go everywhere, one third-party dependency, offline builds.
+"""The Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the approved dependencies, offline builds.
 
-The Go of installer/mise.toml (the installer's build toolchain) is the one CI sets up: actions/setup-go in _go-unit.yml,
-pr-gate.yml, nightly.yml's verify job (linked where the installer resolves the pinned Go in its fixture home) and,
-behind their `go` input, _python-unit.yml and _node-unit.yml names the same version, pinned by commit SHA. go.mod's module path is the repository's, its `go`
-directive the pin's language version (major.minor), and it requires only github.com/BurntSushi/toml (the owner's one
-allowed dependency), which vendor/ holds. Every Go command of the workflows runs offline: GOTOOLCHAIN=local,
-GOFLAGS=-mod=vendor, GOPROXY=off, GOWORK=off, CGO_ENABLED=0.
+The Go of installer/mise.toml (the installer's build toolchain) is the one CI sets up: actions/setup-go in
+_go-unit.yml, pr-gate.yml, nightly.yml's verify job (linked where the installer resolves the pinned Go in its fixture
+home) and, behind their `go` input, _python-unit.yml and _node-unit.yml names the same version, pinned by commit SHA.
+go.mod's module path is the repository's, its `go` directive the pin's language version (major.minor); it requires
+directly only the dependencies the owner approved (2026-12-18: BurntSushi/toml, modernc.org/sqlite, golang.org/x/sys,
+golang.org/x/term), the rest marked indirect, go.sum pins every one of them, and no Loomatic Go file imports another
+module. The modules are not in the repository (no vendor/, ignored: modernc.org/sqlite and its libc alone would add
+~141 MB): CI downloads them into setup-go's cache keyed on go.sum (pr-gate also runs go mod verify), and every Go
+command of the workflows runs with GOTOOLCHAIN=local, GOFLAGS=-mod=readonly, GOWORK=off, CGO_ENABLED=0. A merge that
+changes go.mod or go.sum prints the explicit install for each machine (.agents/forge.toml [post_merge.packages]).
+Every Go test package runs under the Go test kit (gokit.Main in a TestMain, or gokit.Env).
 """
 from __future__ import annotations
 
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -19,9 +25,11 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
 SETUP_GO = re.compile(r"^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$", re.MULTILINE)
 GO_VERSION = re.compile(r'^\s+go-version: "([^"]+)" # installer/mise\.toml go$', re.MULTILINE)
-GO_ENV = ("GOTOOLCHAIN: local", "GOFLAGS: -mod=vendor", 'GOWORK: "off"', 'CGO_ENABLED: "0"', 'GOPROXY: "off"')
+GO_ENV = ("GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", 'GOWORK: "off"', 'CGO_ENABLED: "0"')
 SETUP_FILES = ("_go-unit.yml", "pr-gate.yml", "nightly.yml", "_python-unit.yml", "_node-unit.yml")
-DEPENDENCIES = {"github.com/BurntSushi/toml"}
+# The owner's approved dependencies (principle 2): a new one is a new owner decision.
+DEPENDENCIES = {"github.com/BurntSushi/toml", "modernc.org/sqlite", "golang.org/x/sys", "golang.org/x/term"}
+MODULE = "github.com/whirmill/loomatic"
 
 
 def pinned_go() -> str:
@@ -32,12 +40,16 @@ def go_mod() -> str:
     return (ROOT / "go.mod").read_text(encoding="utf-8")
 
 
-def requirements(text: str) -> dict[str, str]:
-    """go.mod's requirements (a `require` line or block): module -> version."""
+def requirements(text: str, *, indirect: bool | None = None) -> dict[str, str]:
+    """go.mod's requirements (a `require` line or block): module -> version; indirect: only those marked `// indirect`
+    (True) or not (False)."""
     found: dict[str, str] = {}
     block = False
-    for line in text.splitlines():
-        line = line.split("//", 1)[0].strip()
+    for raw in text.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if indirect is not None and line and line not in ("require (", ")") and (
+                raw.split("//", 1)[1].strip() == "indirect" if "//" in raw else False) != indirect:
+            continue
         if line == "require (":
             block = True
         elif block and line == ")":
@@ -60,7 +72,9 @@ def test_ci_sets_up_the_pinned_go_by_commit_sha(file: str) -> None:
     text = (WORKFLOWS / file).read_text(encoding="utf-8")
     assert len(SETUP_GO.findall(text)) == 1, f"{file}: actions/setup-go once, pinned by commit SHA with its tag"
     assert GO_VERSION.findall(text) == [pinned_go()], f"{file}: setup-go's go-version is installer/mise.toml's go"
-    assert "cache: false" in text
+    # The module and build caches keyed on go.sum (the modules are downloaded, not committed).
+    assert "          cache: true\n          cache-dependency-path: go.sum\n" in text
+    assert "GOPROXY" not in text and "GOSUMDB" not in text and "-mod=vendor" not in text
 
 
 def test_the_workflows_pin_the_same_setup_go() -> None:
@@ -107,18 +121,79 @@ def test_go_mod_names_the_repository_and_the_pins_language_version() -> None:
     assert not re.search(r"^toolchain ", text, re.MULTILINE), "no toolchain line: GOTOOLCHAIN=local is the pin's"
 
 
-def test_go_mod_requires_only_the_allowed_dependency_and_vendor_holds_it() -> None:
+def test_go_mod_requires_only_the_approved_dependencies_and_go_sum_pins_each() -> None:
     required = requirements(go_mod())
-    assert set(required) == DEPENDENCIES, "a new Go dependency needs the owner's decision (principle 2)"
-    modules = (ROOT / "vendor/modules.txt").read_text(encoding="utf-8")
-    vendored = dict(re.findall(r"^# (\S+) (v\S+)$", modules, re.MULTILINE))
-    assert vendored == required
+    assert set(requirements(go_mod(), indirect=False)) == DEPENDENCIES, \
+        "a new Go dependency needs the owner's decision (principle 2)"
     sums = (ROOT / "go.sum").read_text(encoding="utf-8")
     for module, version in required.items():
         assert f"{module} {version} h1:" in sums and f"{module} {version}/go.mod h1:" in sums, module
-        assert (ROOT / "vendor" / module).is_dir(), module
+
+
+def test_no_module_is_vendored() -> None:
+    # Downloaded into the module cache, never committed (#304, owner): vendor/ is ignored and never tracked.
+    assert "\n/vendor/\n" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", "vendor"], capture_output=True, text=True,
+                             check=False)
+    if tracked.returncode != 0:
+        pytest.skip("not a Git checkout")
+    assert tracked.stdout == ""
+
+
+def test_a_merge_changing_the_go_module_prints_the_explicit_install() -> None:
+    # The configuration-only post-merge builds offline from the module cache; only an explicit install downloads.
+    packages = tomllib.loads((ROOT / ".agents/forge.toml").read_text(encoding="utf-8"))["post_merge"]["packages"]
+    assert {"go.mod", "go.sum"} <= set(packages["paths"])
+    assert packages["command"].endswith("installer/sync.py install --yes")
+
+
+def go_files() -> list[Path]:
+    """Loomatic's own Go files (testdata/ aside, and an untracked vendor/ of a local experiment)."""
+    return sorted(path for path in ROOT.rglob("*.go") if not {"vendor", "testdata", "node_modules", ".git"}
+                  & set(path.relative_to(ROOT).parts))
+
+
+IMPORT_BLOCK = re.compile(r"^import \((.*?)^\)", re.MULTILINE | re.DOTALL)
+IMPORT_LINE = re.compile(r'^import (?:\w+ |_ |\. )?"([^"]+)"', re.MULTILINE)
+
+
+def imports(text: str) -> set[str]:
+    found = set(IMPORT_LINE.findall(text))
+    for block in IMPORT_BLOCK.findall(text):
+        found |= set(re.findall(r'^\s*(?:\w+ |_ |\. )?"([^"]+)"', block, re.MULTILINE))
+    return found
+
+
+def test_loomatic_go_imports_only_the_standard_library_itself_and_the_approved_modules() -> None:
+    files = go_files()
+    assert ROOT / "tests/gokit/gokit.go" in files
+    outside = sorted(f"{path.relative_to(ROOT)}: {name}" for path in files for name in imports(path.read_text())
+                     if "." in name.split("/")[0] and not name.startswith(MODULE)
+                     and not any(name == module or name.startswith(module + "/") for module in DEPENDENCIES))
+    assert outside == []
+
+
+def test_every_go_test_package_runs_under_the_test_kit() -> None:
+    # Go has no plugin loaded for every package: each test package's TestMain calls gokit.Main (or its tests build
+    # their processes' environment with gokit.Env); the kit's own calls Main.
+    packages: dict[Path, list[Path]] = {}
+    for path in go_files():
+        if path.name.endswith("_test.go"):
+            packages.setdefault(path.parent, []).append(path)
+    assert ROOT / "tests/gokit" in packages and ROOT / "internal/cli" in packages
+    bare = sorted(str(directory.relative_to(ROOT)) for directory, tests in packages.items()
+                  if not any(re.search(r"\bgokit\.(Main|Env)\(" if directory != ROOT / "tests/gokit"
+                                       else r"os\.Exit\(Main\(m\)\)", path.read_text()) for path in tests))
+    assert bare == [], "these Go test packages do not use tests/gokit"
+
+
+def test_the_import_reader_reads_both_forms() -> None:
+    text = 'import "os"\nimport (\n\t"fmt"\n\t_ "modernc.org/sqlite"\n\tx "golang.org/x/term"\n)\n'
+    assert imports(text) == {"os", "fmt", "modernc.org/sqlite", "golang.org/x/term"}
 
 
 def test_the_requirements_reader_reads_both_forms() -> None:
     assert requirements("require a v1\n") == {"a": "v1"}
     assert requirements("require (\n\ta v1 // indirect\n\tb v2\n)\n") == {"a": "v1", "b": "v2"}
+    assert requirements("require (\n\ta v1 // indirect\n\tb v2\n)\n", indirect=True) == {"a": "v1"}
+    assert requirements("require (\n\ta v1 // indirect\n\tb v2\n)\n", indirect=False) == {"b": "v2"}

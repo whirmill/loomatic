@@ -1,8 +1,9 @@
 # One Go unit's checks (the Go port, #303/#304): called by the unit-<name>.yml pull request workflows of the units ported
 # to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS). It sets up the Go pinned in installer/mise.toml (the same
-# version, which tests/repo/test_go_module.py keeps equal), then runs gofmt (any file listed fails), go vet and go test
-# on the unit's package patterns, offline: GOTOOLCHAIN=local (no toolchain download), GOFLAGS=-mod=vendor (the
-# committed vendor/), GOPROXY=off (no module download), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
+# version, which tests/repo/test_go_module.py keeps equal) with its module cache keyed on go.sum, downloads the modules
+# go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
+# test on the unit's package patterns with GOTOOLCHAIN=local (no toolchain download), GOFLAGS=-mod=readonly (go.mod
+# and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
 # commit is checked out (not the merge ref); a scheduled run checks out the default branch.
 name: _go-unit
 
@@ -35,10 +36,9 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     env:
       GOTOOLCHAIN: local
-      GOFLAGS: -mod=vendor
+      GOFLAGS: -mod=readonly
       GOWORK: "off"
       CGO_ENABLED: "0"
-      GOPROXY: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,14 +48,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5" # installer/mise.toml go
-          cache: false
+          # The module and build caches, keyed on go.sum (the modules are not in the repository).
+          cache: true
+          cache-dependency-path: go.sum
 
       - name: Tool versions
         run: |
           go version
           go env GOTOOLCHAIN GOFLAGS GOWORK CGO_ENABLED
 
-      # The Go files of each package directory of the patterns (go list: never vendor/ or testdata/), tests included.
+      - name: go mod download
+        run: go mod download
+
+      # The Go files of each package directory of the patterns (go list: never testdata/), tests included.
       - name: gofmt
         env:
           PACKAGES: ${{ inputs.packages }}

@@ -72,7 +72,16 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5" # installer/mise.toml go
-          cache: false
+          # The module and build caches, keyed on go.sum (the modules are not in the repository).
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Download the Go modules
+        if: ${{ inputs.go }}
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: go mod download
 
       # uv's managed CPython at the repository's pin (.python-version), as on the workstations.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
