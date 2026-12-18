@@ -579,19 +579,19 @@ func (a *App) lockedApplyInstall(components []string, skipDependencyInstall bool
 		// Every kit takes the lock colab-llm pi-sync takes: Pi's agent directory may be shared beyond this home.
 		agent, err := gpukit.AgentDir(a.Home, a.Lookup)
 		if err != nil {
-			return asBootstrap(err)
+			return valueToBootstrap(err)
 		}
 		lock, err := gpukit.ConfigurationLock([]string{a.Home, agent})
 		if err != nil {
-			return asBootstrap(err)
+			return valueToBootstrap(err)
 		}
 		err = a.applyInstall(components, skipDependencyInstall)
 		lock.Release()
 		if err != nil {
-			return asBootstrap(err)
+			return valueToBootstrap(err)
 		}
 	} else if err := a.applyInstall(components, skipDependencyInstall); err != nil {
-		return asBootstrap(err)
+		return valueToBootstrap(err)
 	}
 	if err := a.checkTerminated(); err != nil {
 		return err
@@ -716,3 +716,19 @@ func osErrorText(err error) string {
 
 // packageListsStep is the explicit install's package step (a variable: the suites record its calls).
 var packageListsStep = (*App).InstallPackageLists
+
+// valueToBootstrap is _locked_apply_install's `except ValueError as error: raise BootstrapError(str(error))`: a
+// refusal a planner raised becomes the installer's error; an OSError (and a stop by signal) stays what it is.
+func valueToBootstrap(err error) error {
+	var bootstrap *runner.BootstrapError
+	var stopped *Terminated
+	var pathError *os.PathError
+	var linkError *os.LinkError
+	var syscallError *os.SyscallError
+	var program *runner.Program
+	if errors.As(err, &bootstrap) || errors.As(err, &stopped) || errors.As(err, &pathError) ||
+		errors.As(err, &linkError) || errors.As(err, &syscallError) || errors.As(err, &program) {
+		return err
+	}
+	return &runner.BootstrapError{Message: err.Error()}
+}

@@ -90,3 +90,6 @@ func fileExists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
 }
+
+// asError is errors.As.
+func asError(err error, target any) bool { return err != nil && errorsAs(err, target) }
