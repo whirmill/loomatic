@@ -77,7 +77,7 @@ the component is (Semgrep: the `semgrep` component and skill; Playwright CLI: `b
 An opt-in CLI without a bound skill (hadolint, act, dive, pandoc, stern, gitleaks, glances; #264, the owner's
 decision) gets a short non-interactive recipe, "where installed", in the shared skill whose work calls for it,
 instead of a skill of its own (the description budget has no room for one per tool); the skill never assumes it.
-The implementation skill's `focused_checks.py` runs hadolint on a changed Dockerfile and a project's own Semgrep
+The implementation skill's `focused-checks` command runs hadolint on a changed Dockerfile and a project's own Semgrep
 rules (`.semgrep/`) on the changed files, each reported as not run where the tool is missing.
 
 Every harness component installs the same toolbelt: it implies the `agent-shell` component (`implies` in
@@ -149,7 +149,7 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   version, and every `actions/setup-go` of CI sets up the mise pin's Go with its module cache keyed on `go.sum`.
   pr-gate's Go step runs `go mod download`, `go mod verify`, `gofmt`, `go build`, `go vet` and the shared packages'
   and Go test kit's tests; every Go test package runs under `tests/gokit`.
-- `tests/repo/test_focused_checks.py`: hadolint on Dockerfiles (not on look-alikes such as `Dockerfile.md`) and one
+- `tools/helpers/internal/focusedchecks` (Go tests): hadolint on Dockerfiles (not on look-alikes such as `Dockerfile.md`) and one
   scan with the project's `.semgrep/` rules, each not run where the tool is missing. Loomatic's own rules
   (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
   has no semgrep, so neither is a CI gate.
@@ -451,7 +451,7 @@ putting secrets in an overlay, even a private one.
 - The shipped defaults name no personal host, account or agent: `dotfiles/ssh/.ssh/config` and its local example set
   no SSH agent and no personal host alias (the 1Password recipe is an opt-in in `config.local.example`), and
   your own commits are signed with `ssh-keygen` unless your global Git config opts into 1Password
-  (`installer/tests/test_ssh_bootstrap.py`, `tools/helpers/tests/test_agent_signing.py`).
+  (`installer/tests/test_ssh_bootstrap.py`, `tools/helpers/internal/scripts/signing_test.go`).
 - `installer/lib/loomatic_installer/bootstrap_app/overlay.py`: `ALLOWED_TARGETS`, a list of secret paths refused by name
   (`secrets.zsh`, SSH keys, auth stores) and name patterns (`*secret*`, `*token*`, `*.pem`, ...), and a
   private-key check on file contents. `installer/tests/test_bootstrap_overlay.py` covers each refusal and checks that

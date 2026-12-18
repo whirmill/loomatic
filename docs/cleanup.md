@@ -273,6 +273,24 @@ The discord component's CLI is a Go binary since the Go port's first switchover 
 launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
 `rm -r` line above takes it (the whole `~/.local/lib/discord`, which held nothing else).
 
+The helper commands are Go binaries since the helpers' switchover (#308): the first sync that builds them (the
+explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts `wt-hydrate`,
+`via-egress` and (macOS) `rex-app-settings` in `~/.local/bin` in place of their former Python launchers, which move into
+that run's bootstrap backup, and adds `focused-checks` and `browser-session` there. The implementation and
+browser-debug skills no longer ship their scripts: a harness skill directory a sync wrote before may keep
+`scripts/focused_checks.py`, `scripts/browser_session.py`, `scripts/owned-browser.json` and a `scripts/__pycache__`,
+which nothing runs (browser-session writes its configuration to
+`~/.local/state/loomatic/browser-session/owned-browser.json`). Remove them where they are left:
+
+```sh
+for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skills" "$HOME/.gemini/config/skills"; do
+  rm -f -- "$skills/implementation/scripts/focused_checks.py" "$skills/browser-debug/scripts/browser_session.py" \
+    "$skills/browser-debug/scripts/owned-browser.json"
+  rm -rf -- "$skills/implementation/scripts/__pycache__" "$skills/browser-debug/scripts/__pycache__"
+  rmdir -- "$skills/implementation/scripts" "$skills/browser-debug/scripts" 2>/dev/null || true
+done
+```
+
 The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists (never a path outside it, nor the
 receipt itself), then the receipt, then the directory once empty:
 

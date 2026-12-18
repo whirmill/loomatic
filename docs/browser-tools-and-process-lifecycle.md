@@ -18,7 +18,7 @@ The [App Server documentation](https://learn.chatgpt.com/docs/app-server#unsubsc
 
 ## Read-only audit and migration
 
-Run `python3 tools/helpers/lib/audit_codex_processes.py` for a sanitized PID/parent/family/RSS census. It does not print command arguments or environments and never terminates processes. Compare snapshots around fresh sessions and controlled close, recording versions and native IDs. RSS totals are not a reclaimed-memory estimate. A sleeping or old process, or a directory with no visible active chat, does not prove abandonment.
+Run `GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0 go run ./tools/helpers/cmd/audit-codex-processes` (from the checkout, with the pinned Go) for a sanitized PID/parent/family/RSS census. It does not print command arguments or environments and never terminates processes. Compare snapshots around fresh sessions and controlled close, recording versions and native IDs. RSS totals are not a reclaimed-memory estimate. A sleeping or old process, or a directory with no visible active chat, does not prove abandonment.
 
 An earlier audit found many Chrome DevTools launcher/server/watchdog groups whose ancestry led to a live desktop App Server; they were not demonstrated PPID=1 orphans. Removing the global Chrome MCP prevents new copies from that configuration; it does not retroactively terminate existing loaded threads.
 
