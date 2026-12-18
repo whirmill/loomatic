@@ -27,6 +27,7 @@ const (
 	typingRefresh    = 8.0
 	typingMax        = 15 * 60.0
 	discordEpochMS   = 1420070400000
+	apiTimeout       = 30 // seconds, per socket operation (an API request's)
 	downloadTimeout  = 30 // seconds, per socket operation
 	downloadDeadline = 300.0
 	downloadChunk    = 64 * 1024

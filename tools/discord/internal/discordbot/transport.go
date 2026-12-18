@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	osuser "os/user"
@@ -213,33 +215,57 @@ func networkError(ctx context.Context, err error) error {
 	return discordError("network error: " + err.Error())
 }
 
-// HTTPTransport is one HTTPS request with a 30 s timeout; a redirect is never followed (it would carry the
-// Authorization header to the new URL): it is an error naming the host.
+// apiIdleTimeout is the longest an API request may make no progress (the Python's 30 s socket timeout): each of the
+// dial, the TLS handshake, the wait for the response headers and every wait to send or receive more of a body.
+var apiIdleTimeout = apiTimeout * time.Second
+
+// defaultAPIClient bounds the dial, the TLS handshake and the response headers by apiIdleTimeout, with no total
+// timeout: a large upload that keeps progressing completes (HTTPTransport's watchdog fails a stalled one).
+func defaultAPIClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableCompression = true // as urllib: no transparent gzip
+	transport.DialContext = (&net.Dialer{Timeout: apiIdleTimeout, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = apiIdleTimeout
+	transport.ResponseHeaderTimeout = apiIdleTimeout
+	return &http.Client{Transport: transport}
+}
+
+// HTTPTransport is one HTTPS request that fails with "timed out" once it makes no progress for apiIdleTimeout
+// (connecting, sending its body, awaiting or reading the response), with no limit on a request that keeps
+// progressing; a redirect is never followed (it would carry the Authorization header to the new URL): it is an
+// error naming the host.
 func HTTPTransport(client *http.Client) Transport {
 	if client == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.DisableCompression = true // as urllib: no transparent gzip
-		client = &http.Client{Transport: transport, Timeout: 30 * time.Second}
+		client = defaultAPIClient()
 	}
 	noRedirects := *client
 	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return func(ctx context.Context, method, target string, headers map[string]string, body []byte) (int,
 		map[string]string, []byte, error) {
-		var reader io.Reader
-		if body != nil {
-			reader = bytes.NewReader(body)
-		}
-		request, err := http.NewRequestWithContext(ctx, method, target, reader)
+		requestContext, watch := newWatchdog(ctx, apiIdleTimeout)
+		defer watch.stop()
+		request, err := http.NewRequestWithContext(watch.traced(requestContext), method, target, nil)
 		if err != nil {
 			return 0, nil, nil, discordError("network error: " + err.Error())
+		}
+		if body != nil { // every read of the body by the connection is progress
+			request.Body = &progressReader{reader: bytes.NewReader(body), watch: watch}
+			request.GetBody = func() (io.ReadCloser, error) {
+				return &progressReader{reader: bytes.NewReader(body), watch: watch}, nil
+			}
+			request.ContentLength = int64(len(body))
+			if len(body) == 0 {
+				request.Body, request.GetBody = http.NoBody, nil
+			}
 		}
 		for key, value := range headers {
 			request.Header.Set(key, value)
 		}
 		response, err := noRedirects.Do(request)
 		if err != nil {
-			return 0, nil, nil, networkError(ctx, err)
+			return 0, nil, nil, watch.networkError(ctx, err)
 		}
+		watch.touch()
 		defer response.Body.Close()
 		if location := response.Header.Get("Location"); isRedirect(response.StatusCode) && location != "" {
 			next, _ := response.Request.URL.Parse(location)
@@ -249,9 +275,9 @@ func HTTPTransport(client *http.Client) Transport {
 			}
 			return 0, nil, nil, discordError(fmt.Sprintf("Discord API redirected to %s; not followed", hostText(host)))
 		}
-		data, err := io.ReadAll(response.Body)
+		data, err := io.ReadAll(&idleBody{body: response.Body, watch: watch})
 		if err != nil {
-			return 0, nil, nil, networkError(ctx, err)
+			return 0, nil, nil, watch.networkError(ctx, err)
 		}
 		return response.StatusCode, lowerHeaders(response.Header), data, nil
 	}
@@ -280,39 +306,110 @@ func cdnURLAllowed(raw string) bool {
 		(port == "" || port == "443") && parsed.User == nil
 }
 
-// fetchIdleTimeout is the longest a CDN download may wait for its response or its next bytes (the Python's socket
-// timeout): then it fails with "timed out".
+// fetchIdleTimeout is the longest a CDN download may wait for its connection, its response or its next bytes (the
+// Python's socket timeout): then it fails with "timed out".
 var fetchIdleTimeout = downloadTimeout * time.Second
 
-// errTimedOut is a CDN download that waited fetchIdleTimeout for bytes.
+// errTimedOut is a transfer that waited its idle timeout for progress.
 var errTimedOut = errors.New("timed out")
 
-// idleBody is a response body whose reads must each come within the idle timeout.
-type idleBody struct {
-	body   io.ReadCloser
+// watchdog cancels a request that makes no progress for idle (the Python's per-operation socket timeout): it is armed
+// when made and every touch (progress) restarts it; pause stops it until the next touch.
+type watchdog struct {
+	idle   time.Duration
 	timer  *time.Timer
-	fired  *atomic.Bool
+	fired  atomic.Bool
 	cancel context.CancelFunc
+}
+
+func newWatchdog(ctx context.Context, idle time.Duration) (context.Context, *watchdog) {
+	ctx, cancel := context.WithCancel(ctx)
+	w := &watchdog{idle: idle, cancel: cancel}
+	w.timer = time.AfterFunc(idle, func() { w.fired.Store(true); cancel() })
+	return ctx, w
+}
+
+func (w *watchdog) touch() {
+	if !w.fired.Load() {
+		w.timer.Reset(w.idle)
+	}
+}
+
+func (w *watchdog) pause() { w.timer.Stop() }
+
+// stop ends the request: the timer and the context.
+func (w *watchdog) stop() {
+	w.timer.Stop()
+	w.cancel()
+}
+
+// traced makes each step of the connection (DNS, dial, TLS handshake, the request written, the first response byte)
+// progress: each may take up to idle.
+func (w *watchdog) traced(ctx context.Context) context.Context {
+	touch := func() { w.touch() }
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		DNSDone:              func(httptrace.DNSDoneInfo) { touch() },
+		ConnectDone:          func(string, string, error) { touch() },
+		TLSHandshakeDone:     func(tls.ConnectionState, error) { touch() },
+		GotConn:              func(httptrace.GotConnInfo) { touch() },
+		WroteHeaders:         touch,
+		WroteRequest:         func(httptrace.WroteRequestInfo) { touch() },
+		GotFirstResponseByte: touch,
+	})
+}
+
+// networkError is networkError, "timed out" when the watchdog ended the request.
+func (w *watchdog) networkError(ctx context.Context, err error) error {
+	if w.fired.Load() && ctx.Err() == nil {
+		return discordError("network error: timed out")
+	}
+	return networkError(ctx, err)
+}
+
+// progressReader is a request body whose every read (the connection taking more of it) is progress.
+type progressReader struct {
+	reader io.Reader
+	watch  *watchdog
+}
+
+func (r *progressReader) Read(p []byte) (int, error) {
+	count, err := r.reader.Read(p)
+	r.watch.touch()
+	return count, err
+}
+
+func (r *progressReader) Close() error { return nil }
+
+// idleBody is a response body whose reads must each come within the watchdog's idle timeout (the end of the body
+// pauses it).
+type idleBody struct {
+	body  io.ReadCloser
+	watch *watchdog
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	count, err := b.body.Read(p)
-	if b.fired.Load() {
+	if b.watch.fired.Load() {
 		return count, errTimedOut
 	}
-	b.timer.Reset(fetchIdleTimeout)
+	if err == io.EOF {
+		b.watch.pause()
+	} else {
+		b.watch.touch()
+	}
 	return count, err
 }
 
 func (b *idleBody) Close() error {
-	b.timer.Stop()
+	b.watch.pause()
 	err := b.body.Close()
-	b.cancel()
+	b.watch.stop()
 	return err
 }
 
-// HTTPFetch is one streamed CDN GET, each wait for bytes bounded (fetchIdleTimeout); a redirect is followed only to
-// another allowed CDN URL. Bodies come as served (no transparent decompression, as urllib's).
+// HTTPFetch is one streamed CDN GET, each wait (connecting, for the response, for more bytes) bounded by
+// fetchIdleTimeout; a redirect is followed only to another allowed CDN URL. Bodies come as served (no transparent
+// decompression, as urllib's).
 func HTTPFetch(client *http.Client) Fetch {
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{
@@ -335,13 +432,10 @@ func HTTPFetch(client *http.Client) Fetch {
 	}
 	return func(ctx context.Context, target string, headers map[string]string) (int, map[string]string,
 		io.ReadCloser, error) {
-		requestContext, cancel := context.WithCancel(ctx)
-		fired := &atomic.Bool{}
-		timer := time.AfterFunc(fetchIdleTimeout, func() { fired.Store(true); cancel() })
-		stop := func() { timer.Stop(); cancel() }
-		request, err := http.NewRequestWithContext(requestContext, http.MethodGet, target, nil)
+		requestContext, watch := newWatchdog(ctx, fetchIdleTimeout)
+		request, err := http.NewRequestWithContext(watch.traced(requestContext), http.MethodGet, target, nil)
 		if err != nil {
-			stop()
+			watch.stop()
 			return 0, nil, nil, discordError("network error: " + err.Error())
 		}
 		for key, value := range headers {
@@ -349,23 +443,20 @@ func HTTPFetch(client *http.Client) Fetch {
 		}
 		response, err := cdn.Do(request)
 		if err != nil {
-			stop()
+			watch.stop()
 			var refused *DiscordError
-			switch {
-			case errors.As(err, &refused):
+			if errors.As(err, &refused) {
 				return 0, nil, nil, refused
-			case fired.Load():
-				return 0, nil, nil, discordError("network error: timed out")
 			}
-			return 0, nil, nil, networkError(ctx, err)
+			return 0, nil, nil, watch.networkError(ctx, err)
 		}
 		if response.StatusCode >= 400 {
 			response.Body.Close()
-			stop()
+			watch.stop()
 			return response.StatusCode, lowerHeaders(response.Header), nil, nil
 		}
-		return response.StatusCode, lowerHeaders(response.Header),
-			&idleBody{body: response.Body, timer: timer, fired: fired, cancel: cancel}, nil
+		watch.touch() // the headers came: the first body read gets the whole idle timeout
+		return response.StatusCode, lowerHeaders(response.Header), &idleBody{body: response.Body, watch: watch}, nil
 	}
 }
 

@@ -65,6 +65,18 @@ type response struct {
 	body    any
 	chunks  [][]byte
 	stall   time.Duration // a CDN answer then waits this long (or until the client gives up) before it ends
+	wait    time.Duration // a CDN answer waits this long before its headers
+	gap     time.Duration // and this long before each chunk
+}
+
+// pause waits d or until the client gives up.
+func pause(r *http.Request, d time.Duration) {
+	if d > 0 {
+		select {
+		case <-time.After(d):
+		case <-r.Context().Done():
+		}
+	}
 }
 
 func ok(body any) response { return response{status: 200, body: body} }
@@ -168,17 +180,17 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		for k, v := range answer.headers {
 			w.Header().Set(k, v)
 		}
+		pause(r, answer.wait)
 		w.WriteHeader(answer.status)
+		if answer.gap > 0 { // the headers now, the first chunk after the gap
+			w.(http.Flusher).Flush()
+		}
 		for _, chunk := range answer.chunks {
+			pause(r, answer.gap)
 			w.Write(chunk)
 			w.(http.Flusher).Flush()
 		}
-		if answer.stall > 0 {
-			select {
-			case <-time.After(answer.stall):
-			case <-r.Context().Done():
-			}
-		}
+		pause(r, answer.stall)
 		return
 	default:
 		f.t.Errorf("a request to %s left the fake's hosts", r.Host)

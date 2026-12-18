@@ -4,9 +4,12 @@ package discordbot
 // RealTransportTests).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -81,4 +84,152 @@ func TestCDNFetchKeepsItsAllowlistedRedirects(t *testing.T) {
 	body.Close()
 	equal(t, []any{status, string(data), len(f.cdnCalls)}, []any{200, "png", 2})
 	equal(t, f.cdnCalls[1].URL, "https://media.discordapp.net/a/1/x.png")
+}
+
+// The CDN's idle timeout restarts when the response headers come: slow headers leave the first body read its whole
+// timeout (the Python's per-operation socket timeout), so a download whose every wait is shorter completes.
+func TestCDNFetchGivesTheFirstReadItsWholeIdleTimeout(t *testing.T) {
+	previous := fetchIdleTimeout
+	fetchIdleTimeout = 600 * time.Millisecond
+	t.Cleanup(func() { fetchIdleTimeout = previous })
+	f := newFake(t, nil)
+	f.cdn("https://cdn.discordapp.com/a/1/x.png", response{status: 200, wait: 450 * time.Millisecond,
+		gap: 350 * time.Millisecond, chunks: [][]byte{[]byte("p"), []byte("ng")}})
+	status, _, body, err := HTTPFetch(f.client)(context.Background(), "https://cdn.discordapp.com/a/1/x.png", map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(body)
+	body.Close()
+	equal(t, []any{status, string(data), err}, []any{200, "png", error(nil)})
+}
+
+// uplink is a connection whose writes go out 16 KiB at a time, each after delay (a slow uplink); past stallAfter
+// bytes (when set) a write waits until the connection is closed (an uplink that stalls).
+type uplink struct {
+	net.Conn
+	delay      time.Duration
+	stallAfter int
+	written    int
+	closed     chan struct{}
+	once       sync.Once
+}
+
+func (u *uplink) Write(p []byte) (int, error) {
+	total := 0
+	for len(p) > 0 {
+		piece := p[:min(len(p), 16*1024)]
+		if u.stallAfter > 0 && u.written+len(piece) > u.stallAfter {
+			<-u.closed
+			return total, net.ErrClosed
+		}
+		select {
+		case <-time.After(u.delay):
+		case <-u.closed:
+			return total, net.ErrClosed
+		}
+		count, err := u.Conn.Write(piece)
+		total, u.written, p = total+count, u.written+count, p[count:]
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func (u *uplink) Close() error {
+	u.once.Do(func() { close(u.closed) })
+	return u.Conn.Close()
+}
+
+// apiTestClient is the API's default client (no total timeout; dial, TLS and headers bounded), without a proxy,
+// through an uplink.
+func apiTestClient(delay time.Duration, stallAfter int) *http.Client {
+	client := defaultAPIClient()
+	transport := client.Transport.(*http.Transport)
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &uplink{Conn: conn, delay: delay, stallAfter: stallAfter, closed: make(chan struct{})}, nil
+	}
+	return client
+}
+
+// An API request has no total timeout: an upload (or a response) that keeps progressing completes however long it
+// takes, while one that stalls for the idle timeout (sending, awaiting the headers, reading) fails with "timed out"
+// (the Python's 30 s per socket operation; Python 3.14 bounds a whole body write by it, Go only each wait).
+func TestAPIRequestsTimeOutOnlyWhenTheyStopProgressing(t *testing.T) {
+	previous := apiIdleTimeout
+	apiIdleTimeout = 250 * time.Millisecond
+	t.Cleanup(func() { apiIdleTimeout = previous })
+	upload := bytes.Repeat([]byte("u"), 1024*1024)
+	received := func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		fmt.Fprintf(w, `{"received": %d}`, len(data))
+	}
+	timedOut := &DiscordError{"network error: timed out"}
+	cases := []struct {
+		name       string
+		delay      time.Duration // the uplink's, per 16 KiB
+		stallAfter int
+		handler    http.HandlerFunc
+		err        error
+		least      time.Duration // the request takes at least this long (several idle timeouts when it succeeds)
+	}{
+		{"a slow upload that keeps progressing", 10 * time.Millisecond, 0, received, nil, 500 * time.Millisecond},
+		{"a stalled upload", 0, 256 * 1024, received, timedOut, apiIdleTimeout},
+		{"headers that never come", 0, 0, func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			pause(r, 3*time.Second)
+		}, timedOut, apiIdleTimeout},
+		{"a slow response that keeps progressing", 0, 0, func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			w.Write([]byte(`{"received": `))
+			for range 4 {
+				w.(http.Flusher).Flush()
+				time.Sleep(150 * time.Millisecond)
+				w.Write([]byte(" "))
+			}
+			fmt.Fprintf(w, `%d}`, len(data))
+		}, nil, 500 * time.Millisecond},
+		{"a response that stalls", 0, 0, func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			w.Write([]byte(`{"received": `))
+			w.(http.Flusher).Flush()
+			pause(r, 3*time.Second)
+		}, timedOut, apiIdleTimeout},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server := httptest.NewServer(c.handler)
+			t.Cleanup(server.Close)
+			started := time.Now()
+			status, _, body, err := HTTPTransport(apiTestClient(c.delay, c.stallAfter))(context.Background(), "POST",
+				server.URL+"/x", map[string]string{"Content-Type": "application/octet-stream"}, upload)
+			elapsed := time.Since(started)
+			equal(t, err, c.err)
+			if c.err == nil {
+				var payload map[string]any
+				json.Unmarshal(body, &payload)
+				equal(t, []any{status, payload["received"]}, []any{200, float64(len(upload))})
+			}
+			if elapsed < c.least {
+				t.Errorf("took %v, under %v: the test did not outlast the idle timeout", elapsed, c.least)
+			}
+			if elapsed > 2*time.Second {
+				t.Errorf("took %v: a stall held the request", elapsed)
+			}
+		})
+	}
+}
+
+// The API's default client bounds the dial, the TLS handshake and the headers, and sets no total timeout.
+func TestAPIClientHasNoTotalTimeout(t *testing.T) {
+	client := defaultAPIClient()
+	transport := client.Transport.(*http.Transport)
+	equal(t, []any{client.Timeout, transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout,
+		transport.DisableCompression}, []any{time.Duration(0), 30 * time.Second, 30 * time.Second, true})
 }
