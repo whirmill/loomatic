@@ -27,6 +27,7 @@ import (
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
 	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
 	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
 
@@ -60,6 +61,12 @@ const (
 // python3 is the shim: `python3 [-I] [-B] SCRIPT ARGS` or `python3 [-I] -c SNIPPET ARGS`, routed to the Go port.
 func python3(args []string) int {
 	deps := kit.Deps{}
+	// Never Hugging Face: a test names its fake hub, else a closed local port (hf-size answers 0, as unknown).
+	hub := os.Getenv("GPU_KITS_HF_BASE")
+	if hub == "" {
+		hub = "http://127.0.0.1:9"
+	}
+	helper.HFBase, serving.HFBase = hub, hub
 	original := args
 	for len(args) > 0 && (args[0] == "-I" || args[0] == "-B" || args[0] == "-u" || args[0] == "-IB") {
 		args = args[1:]

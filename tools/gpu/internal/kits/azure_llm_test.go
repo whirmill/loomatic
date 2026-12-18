@@ -1592,28 +1592,11 @@ func TestAzureComponentInstallIsFileOnlyIdempotentAndSeedsAnEmptyPin(t *testing.
 		filepath.Join(code, "lib/azure_profiles.py"), "manifest", "qwen4-heretic-q8-1m-a100"))
 }
 
-// installerPiSync is the installer's own Pi component (still Python until the installer is ported, stage 7) run on
-// home with every subprocess refused, as the Python suite ran it.
-const installerPiSync = `
-import contextlib, io, sys, tomllib
-from pathlib import Path
-from unittest.mock import patch
-repo, home = Path(sys.argv[1]), Path(sys.argv[2])
-sys.path[:0] = [str(repo / "installer/lib/loomatic_installer"), str(repo / "tools/gpu/install"), str(repo / "tools/gpu/lib")]
-sys.dont_write_bytecode = True
-from bootstrap import BootstrapApp
-manifest = tomllib.loads((repo / "installer/manifest.toml").read_text())
-app = BootstrapApp(repo_root=repo, home=home, manifest=manifest, dry_run=False)
-with contextlib.redirect_stdout(io.StringIO()), patch("subprocess.run", side_effect=AssertionError("external bootstrap command")):
-    app.apply_install(components=["pi"], dependencies=[], skip_dependency_install=True, deps_only=False)
-`
-
 func TestAzureComponentDefaultPiSyncKeepsTheAzurePackageEnabled(t *testing.T) {
 	python := realPython(t)
 	h := newAzureComponentHome(t)
 	h.install(false, "azure-llm")
-	ok(t, runLauncher(t, []string{"HOME=" + h.home, "PATH=" + systemPath(), "PI_CODING_AGENT_DIR=", "AZURE_LLM_PORT=18082"}, "",
-		python, "-I", "-B", "-c", installerPiSync, gputest.Repo(), h.home))
+	installer(t, python, h, "install", `["pi"]`)
 	packages := list(gputest.LoadFile(t, filepath.Join(h.home, ".pi/agent/settings.json")), "packages")
 	has := func(extensions []any) bool {
 		return slices.ContainsFunc(packages, func(item any) bool {

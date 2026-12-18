@@ -2190,16 +2190,27 @@ func (h *componentHome) planner() *install.Planner {
 	return install.NewPlanner(gputest.Repo(), h.home, h.environ)
 }
 
-// install applies the components' plans in order (a dry run only plans).
-func (h *componentHome) install(dry bool, components ...string) {
+// install syncs the components in order as the installer does: under the configuration lock (not on a dry run),
+// each renamed kit's former directories moved first, then each kit planned and (not on a dry run) applied. It
+// returns what it logged.
+func (h *componentHome) install(dry bool, components ...string) string {
 	h.t.Helper()
+	var log strings.Builder
+	planner := h.planner()
+	if !dry {
+		release := common.ConfigurationLock(h.environ, []string{h.home, install.AgentDir(h.environ, h.home)})
+		defer release()
+	}
 	for _, component := range components {
-		planner := h.planner()
+		planner.Migrate(component, dry, func(line string) { log.WriteString(line + "\n") })
+	}
+	for _, component := range components {
 		writes := planner.Plan(component)
 		if !dry {
 			planner.Apply(writes, component)
 		}
 	}
+	return log.String()
 }
 
 func (h *componentHome) clean(kit string) {
