@@ -84,7 +84,7 @@ func writeTrailer(data *pyjson.Object) {
 
 func refuse(code, message string, fields ...any) int {
 	fmt.Fprintf(stderr, "lane forwarded: %s\n", message)
-	writeTrailer(merge(pyjson.NewObject("interface", ForwardInterface, "error", code, "message", message),
+	writeTrailer(merge(pyjson.NewObject("interface", ForwardInterface(), "error", code, "message", message),
 		pyjson.NewObject(fields...)))
 	return RefusedExit
 }
@@ -351,11 +351,11 @@ func watchStdin() {
 
 // ForwardedMain is `lane forwarded --interface N`: the forwarded command's exit code; its trailer last on stdout.
 func ForwardedMain(iface int, run func([]string) int) int {
-	if iface != ForwardInterface {
+	if iface != ForwardInterface() {
 		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d: sync "+
 			"the mux component on the machine with the lower number (installer/sync.py install --yes "+
-			"--skip-dependency-install there); nothing was done here", ForwardInterface, iface), "theirs",
-			ForwardInterface)
+			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface), "theirs",
+			ForwardInterface())
 	}
 	envelope, err := ReadEnvelope(readLine(0, EnvelopeMax))
 	if err != nil {
@@ -414,7 +414,7 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	code := 1
 	ForwardResult = pyjson.NewObject()
 	defer func() {
-		trailer := merge(pyjson.NewObject("interface", ForwardInterface, "code", code), ForwardResult,
+		trailer := merge(pyjson.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
 			collect(lanes, ForwardResult.Value("send_ids")))
 		writeTrailer(trailer)
 	}()

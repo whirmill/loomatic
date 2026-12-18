@@ -13,27 +13,25 @@ import (
 )
 
 const (
-	ResumeMS     = 20_000
-	FilePollMS   = 5_000 // without the event bus only
-	ErrorTail    = 6     // error markers count only on the last few screen lines
-	ScreenTail   = 12
-	SettleMS     = 300_000
-	CloseWaitMin = 10
-	SubmitMS     = 60_000
-	StartReadyS  = 15
-	// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go).
-	ForwardInterface = 2
-	PruneAtClose     = 20
-	PruneBoundS      = 2.0
-	RemoteBackstopS  = 10 // a follow with an `alive` check asks it this often
-	ResultTextMax    = 1_000_000
-	TrustReadyMS     = 90_000
-	CheckpointExit   = 4
-	CheckpointPat    = "^CHECKPOINT"
-	ReplacedExit     = 5 // a wait replaced by a newer send or wait on its lane: not an event
-	ResultLines      = 200
-	PutMax           = 1_000_000
-	MaxDepthDefault  = 1
+	ResumeMS        = 20_000
+	FilePollMS      = 5_000 // without the event bus only
+	ErrorTail       = 6     // error markers count only on the last few screen lines
+	ScreenTail      = 12
+	SettleMS        = 300_000
+	CloseWaitMin    = 10
+	SubmitMS        = 60_000
+	StartReadyS     = 15
+	PruneAtClose    = 20
+	PruneBoundS     = 2.0
+	RemoteBackstopS = 10 // a follow with an `alive` check asks it this often
+	ResultTextMax   = 1_000_000
+	TrustReadyMS    = 90_000
+	CheckpointExit  = 4
+	CheckpointPat   = "^CHECKPOINT"
+	ReplacedExit    = 5 // a wait replaced by a newer send or wait on its lane: not an event
+	ResultLines     = 200
+	PutMax          = 1_000_000
+	MaxDepthDefault = 1
 )
 
 // The settings and test constants loadConfig reads.
@@ -236,3 +234,7 @@ var LaneEnvByKind = map[string][][2]string{
 
 // LaneArgs is a lane harness's own arguments after its full access, by kind (none today).
 var LaneArgs = map[string][]string{}
+
+// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 2 (a var only so a test's
+// engine of another version can speak another, in its own process, as the Python tests patch the module constant).
+var ForwardInterface = func() int { return 2 }

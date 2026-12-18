@@ -273,4 +273,3 @@ func TestTheStartsOwnMultiplexerDownInAdmissionIsAskedAgainForItsOneWriterCheck(
 		t.Error(second)
 	}
 }
-

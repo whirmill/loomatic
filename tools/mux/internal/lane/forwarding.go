@@ -299,7 +299,7 @@ func callerObject() *pyjson.Object {
 }
 
 func envelopeOf(command *Command, target Target, nonce string) *pyjson.Object {
-	data := pyjson.NewObject("interface", ForwardInterface, "nonce", nonce, "argv", command.Argv, "backend",
+	data := pyjson.NewObject("interface", ForwardInterface(), "nonce", nonce, "argv", command.Argv, "backend",
 		strOrNone(target.Backend), "caller", merge(callerObject(), pyjson.NewObject("target", target.Label),
 			command.Caller), "files", command.Files, "cursors", command.Cursors, "expect", command.Expect,
 		"start", command.Start, "held", command.Held)
@@ -314,7 +314,7 @@ func LauncherArgv() []string { return []string{Self()} }
 
 // forwardArgv is the command that runs `lane forwarded` on the target: over SSH, or here.
 func forwardArgv(target Target) []string {
-	words := []string{"forwarded", "--interface", fmt.Sprint(ForwardInterface)}
+	words := []string{"forwarded", "--interface", fmt.Sprint(ForwardInterface())}
 	if target.Local {
 		return append(LauncherArgv(), words...)
 	}
@@ -474,12 +474,12 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	if answer.Refused() == "interface" {
 		theirs := answer.Trailer.Value("theirs")
 		lower := "this machine"
-		if number, ok := pyjson.Int(theirs); ok && number < ForwardInterface {
+		if number, ok := pyjson.Int(theirs); ok && number < int64(ForwardInterface()) {
 			lower = target.Label
 		}
 		return nil, Fail("%s speaks forwarding interface %s, this machine %d: sync the mux component on %s "+
 			"(installer/sync.py install --yes --skip-dependency-install there); nothing was done there", target.Label,
-			pyjson.Str(theirs), ForwardInterface, lower)
+			pyjson.Str(theirs), ForwardInterface(), lower)
 	}
 	return answer, nil
 }

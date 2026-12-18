@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(8)
 	}
+	if fake, ok := forwardFakes[os.Getenv(laneFakeEnv)]; ok {
+		os.Exit(fake(os.Args[1:]))
+	}
 	if fake, ok := admissionFakes[os.Getenv(laneFakeEnv)]; ok {
 		os.Exit(fake(os.Args[1:]))
 	}
