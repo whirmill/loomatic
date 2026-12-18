@@ -129,7 +129,8 @@ RUNTIME = {
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
     # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
     "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
-               "tools/helpers/bin/via-mac-egress", f"{CHECKS}check_provider_smoke.py", *HARNESS_CONFIG),
+               "tools/helpers/bin/via-egress", "tools/helpers/bin/via-mac-egress",
+               f"{CHECKS}check_provider_smoke.py", *HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",

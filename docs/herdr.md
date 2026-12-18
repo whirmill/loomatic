@@ -76,7 +76,8 @@ copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 The herdr component also installs two Herdr plugins: `autoname`
 ([naming](#naming-every-root-session)) and `laneguard`
 ([lanes nobody waits on](orchestration.md#lane-on-herdr)),
-and the optional `via-mac-egress` helper
+and the optional `via-egress` helper (its former name `via-mac-egress` stays
+for one release, [cleanup](cleanup.md#orchestration-mux-and-herdr-components))
 ([borrowed network egress](orchestration.md#borrowed-network-egress)).
 
 ### Naming every root session
