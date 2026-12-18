@@ -3,15 +3,16 @@
 //
 // Options may come before, between or after the positionals; "--" ends the options. A long option takes its value as
 // --name=value or --name value and may be abbreviated to a unique prefix; a short one as -xvalue or -x value, and
-// short flags cluster (-yq). A value-taking option followed by another option (or nothing) is an error; a negative
+// short flags cluster (-yq). A value-taking option followed by another option, "--" or nothing is an error; a negative
 // number (-5, -.5) and an unknown option-like argument with a space are values. Positionals are consumed as argparse
 // consumes them: each run of arguments between options fills as many positionals as it can, so a "*" positional
 // filled before an option takes no more values after it (they are unrecognized). -h and --help (a -h inside a
 // cluster too: -yh) print the help on stdout and exit 0, as --version prints its text (Version); --help=value is a
 // usage error. A usage error prints the usage and "<prog>: error: <message>" on stderr and exits 2 (ExitUsage), with
 // argparse's messages: the arguments that are required, "unrecognized arguments: ...", "argument --x: expected one
-// argument", "invalid choice: ...", "invalid int value: ..." (an int is converted before its choices are checked),
-// "ambiguous option: ...", "not allowed with argument ..." (Exclusive). A subcommand (Command) is a positional like
+// argument", "invalid choice: ...", "invalid int value: ..." (an int or a Func value is converted before its choices
+// are checked, both before an exclusive group's conflict), "ambiguous option: ..." (--=x matches every long option),
+// "not allowed with argument ..." (Exclusive). A subcommand (Command) is a positional like
 // argparse's subparsers (after "--" too): the positionals before it are filled first, it receives every argument after
 // its name, the arguments it does not recognize are reported by the top parser, and the top parser's required
 // arguments are checked after it (its -h wins).
@@ -75,7 +76,7 @@ type Option struct {
 	text     *string
 	number   *int
 	list     *[]string
-	convert  func(string) error
+	convert  func(string) (string, func(), error) // Func's: the converted value's text and what stores it
 	version  string
 }
 
@@ -178,10 +179,18 @@ func (p *Parser) Append(target *[]string, help string, names ...string) *Option 
 	return p.option(&Option{names: names, help: help, kind: appendKind, list: target})
 }
 
-// Func adds an option taking one value that convert checks and stores (argparse's type=): an error's text becomes
-// the usage error "argument --x: <text>", as an ArgumentTypeError's does.
-func (p *Parser) Func(convert func(string) error, help string, names ...string) *Option {
-	return p.option(&Option{names: names, help: help, kind: funcKind, convert: convert})
+// Func adds to p an option taking one value that convert converts (argparse's type=): an error's text becomes the
+// usage error "argument --x: <text>", as an ArgumentTypeError's does. As argparse, the choices are checked on the
+// converted value (its fmt.Sprint) and target is set only once they and the exclusive groups accept it.
+func Func[T any](p *Parser, target *T, convert func(string) (T, error), help string, names ...string) *Option {
+	return p.option(&Option{names: names, help: help, kind: funcKind,
+		convert: func(text string) (string, func(), error) {
+			value, err := convert(text)
+			if err != nil {
+				return "", nil, err
+			}
+			return fmt.Sprint(value), func() { *target = value }, nil
+		}})
 }
 
 // BooleanOptional adds --name and --no-name (argparse.BooleanOptionalAction): target becomes true or false; Given
@@ -557,14 +566,14 @@ func (p *Parser) options() []*Option {
 }
 
 // resolveLong finds a long option by its name or a unique prefix of one (ErrHelp: --help or a prefix of it) and the
-// name it matched.
-func (p *Parser) resolveLong(name string) (*Option, string, error) {
+// name it matched; arg is the whole argument (with any "=value"), as argparse names it in the ambiguity message.
+func (p *Parser) resolveLong(name, arg string) (*Option, string, error) {
 	var matches []string
 	var found []*Option
 	if name == "--help" {
 		return nil, "", ErrHelp
 	}
-	if strings.HasPrefix("--help", name) && len(name) > 2 {
+	if strings.HasPrefix("--help", name) { // "--" too (--=foo): every long option matches it, as in argparse
 		matches, found = append(matches, "--help"), append(found, nil)
 	}
 	for _, o := range p.options() {
@@ -582,7 +591,7 @@ func (p *Parser) resolveLong(name string) (*Option, string, error) {
 	case len(matches) == 0:
 		return nil, "", nil
 	case len(matches) > 1:
-		return nil, "", usageError(p, "ambiguous option: %s could match %s", name, strings.Join(matches, ", "))
+		return nil, "", usageError(p, "ambiguous option: %s could match %s", arg, strings.Join(matches, ", "))
 	case found[0] == nil:
 		return nil, "", ErrHelp
 	}
@@ -598,13 +607,11 @@ func (p *Parser) findShort(name string) *Option {
 	return nil
 }
 
-// value returns the argument after index that an option takes as its value (argparse's '-*A' for one argument:
-// a "--" before it is skipped) and the index of the last argument used; ok is false when there is none.
+// value returns the argument after index that an option takes as its value (argparse's 'A' for an option's one
+// argument: a "--" there is no value, so "-f -- x" lacks one) and the index of the last argument used; ok is false
+// when there is none.
 func (state *parseState) value(index int) (string, int, bool) {
 	next := index + 1
-	if next < len(state.pattern) && state.pattern[next] == '-' {
-		next++
-	}
 	if next < len(state.pattern) && state.pattern[next] == 'A' {
 		return state.args[next], next, true
 	}
@@ -620,7 +627,7 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 	}
 	if strings.HasPrefix(arg, "--") {
 		name, value, hasValue := strings.Cut(arg, "=")
-		o, matched, err := p.resolveLong(name)
+		o, matched, err := p.resolveLong(name, arg)
 		if errors.Is(err, ErrHelp) && hasValue {
 			return index, usageError(p, "argument -h/--help: ignored explicit argument '%s'", value)
 		}
@@ -686,9 +693,14 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 	return index + 1, nil
 }
 
-// take stores an option's value (name: the option string given), refusing one of a mutually exclusive group whose
-// other member was given, as argparse's take_action.
+// take stores an option's value (name: the option string given) as argparse's take_action: the value is converted
+// and its choices checked first, then one of a mutually exclusive group whose other member was given is refused;
+// nothing is stored or marked given when one of them fails.
 func (p *Parser) take(o *Option, name, value string) error {
+	store, err := o.prepare(name, value, p)
+	if err != nil {
+		return err
+	}
 	for _, group := range p.groups {
 		if !slices.Contains(group, o) {
 			continue
@@ -699,49 +711,53 @@ func (p *Parser) take(o *Option, name, value string) error {
 			}
 		}
 	}
-	if err := o.set(name, value, p); err != nil {
+	if err := store(); err != nil {
 		return err
 	}
+	o.given = true
 	p.seen[o] = true
 	return nil
 }
 
-// set stores value (name: the option string given); as argparse, an int is converted before its choices are checked
-// (they hold the converted value: "01" is choice "1"), and nothing is stored or marked given when either fails.
-func (o *Option) set(name, value string, p *Parser) error {
-	number, choice := 0, value
-	if o.kind == intKind {
-		var err error
-		if number, err = strconv.Atoi(strings.TrimSpace(value)); err != nil {
-			return usageError(p, "argument %s: invalid int value: '%s'", o.invocation(), value)
-		}
-		choice = strconv.Itoa(number)
-	}
-	if len(o.choices) > 0 && o.kind != flagKind && !slices.Contains(o.choices, choice) {
-		return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", o.invocation(), choice,
-			quoted(o.choices))
-	}
+// prepare converts value (name: the option string given) and checks its choices, returning what stores it. As
+// argparse, an int or a Func value is converted before its choices are checked (they hold the converted value: "01"
+// is choice "1").
+func (o *Option) prepare(name, value string, p *Parser) (func() error, error) {
+	choice := value
+	var store func()
 	switch o.kind {
 	case flagKind:
-		*o.flag = true
+		store = func() { *o.flag = true }
 	case booleanOptionalKind:
-		*o.flag = !strings.HasPrefix(name, "--no-")
+		store = func() { *o.flag = !strings.HasPrefix(name, "--no-") }
 	case versionKind:
-		fmt.Fprint(p.stdout(), strings.Join(wrap(o.version, Columns()-2), "\n")+"\n")
-		return ErrVersion
+		return func() error {
+			fmt.Fprint(p.stdout(), strings.Join(wrap(o.version, Columns()-2), "\n")+"\n")
+			return ErrVersion
+		}, nil
 	case stringKind:
-		*o.text = value
+		store = func() { *o.text = value }
 	case intKind:
-		*o.number = number
-	case appendKind:
-		*o.list = append(*o.list, value)
-	case funcKind:
-		if err := o.convert(value); err != nil {
-			return usageError(p, "argument %s: %s", o.invocation(), err.Error())
+		number, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return nil, usageError(p, "argument %s: invalid int value: '%s'", o.invocation(), value)
 		}
+		choice = strconv.Itoa(number)
+		store = func() { *o.number = number }
+	case appendKind:
+		store = func() { *o.list = append(*o.list, value) }
+	case funcKind:
+		text, keep, err := o.convert(value)
+		if err != nil {
+			return nil, usageError(p, "argument %s: %s", o.invocation(), err.Error())
+		}
+		choice, store = text, keep
 	}
-	o.given = true
-	return nil
+	if len(o.choices) > 0 && o.kind != flagKind && !slices.Contains(o.choices, choice) {
+		return nil, usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", o.invocation(), choice,
+			quoted(o.choices))
+	}
+	return func() error { store(); return nil }, nil
 }
 
 func quoted(values []string) string {

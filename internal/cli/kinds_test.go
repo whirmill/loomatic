@@ -16,13 +16,12 @@ func buildKinds() (*Parser, func() string) {
 	p.Arg(&name, "name", One, "")
 	h := p.BooleanOptional(&hoist, "show separately", "--hoist")
 	m := p.BooleanOptional(&mentionable, "", "--mentionable")
-	size := p.Func(func(text string) error {
+	size := Func(p, &maxBytes, func(text string) (int, error) {
 		number, err := strconv.Atoi(text)
 		if err != nil || number < 0 {
-			return errors.New("bad size '" + text + "'; use bytes")
+			return 0, errors.New("bad size '" + text + "'; use bytes")
 		}
-		maxBytes = number
-		return nil
+		return number, nil
 	}, "largest file", "--max-bytes").Metavar("N")
 	p.Version("kinds 1.4.0")
 	return p, func() string {

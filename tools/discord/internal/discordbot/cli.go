@@ -98,15 +98,6 @@ func buildParser(a *Args) *cli.Parser {
 		sub.Args(&a.Text, "text", cli.Any, "message text")
 		sub.String(&a.File, "read the message text (not an attachment) from a file (- for stdin)", "--file")
 	}
-	size := func(target *int64) func(string) error {
-		return func(text string) error {
-			number, err := parseSize(text)
-			if err == nil {
-				*target = number
-			}
-			return err
-		}
-	}
 	limits := make([]string, 100)
 	for index := range limits {
 		limits[index] = strconv.Itoa(index + 1)
@@ -140,7 +131,7 @@ func buildParser(a *Args) *cli.Parser {
 	s.Arg(&a.Channel, "channel", cli.One, "#name, channel id or thread id")
 	s.Args(&a.Messages, "messages", cli.Some, "").Metavar("MSG_ID")
 	s.String(&a.Out, "created with mode 700 when missing; must be empty", "--out").Required().Metavar("DIR")
-	s.Func(size(&a.AttachmentsMaxBytes), "largest file to save, e.g. 500k, 8m (default 25m)", "--max-bytes").
+	cli.Func(s, &a.AttachmentsMaxBytes, parseSize, "largest file to save, e.g. 500k, 8m (default 25m)", "--max-bytes").
 		Metavar("N")
 	s.Append(&a.Types, "only these content types, e.g. image/* (repeatable)", "--type").Metavar("PATTERN")
 	s.Flag(&a.ShowURL, "also print the signed CDN URLs (secrets)", "--show-url")
@@ -151,9 +142,9 @@ func buildParser(a *Args) *cli.Parser {
 	s.String(&a.ReplyTo, "", "--reply-to").Metavar("MSG_ID")
 	s.Append(&a.Attach, fmt.Sprintf("attach this file (repeatable, at most %d; the text is then optional). "+
 		"Not --file, which reads the message text", maxAttachments), "--attach").Metavar("FILE")
-	a.given["send_max_bytes"] = s.Func(size(&a.SendMaxBytes), "largest --attach file, e.g. 8m, 50m (default: the "+
-		"server's limit by boost tier, 20 MiB without boosts, 50 MiB at tier 2, 100 MiB at tier 3)", "--max-bytes").
-		Metavar("N")
+	a.given["send_max_bytes"] = cli.Func(s, &a.SendMaxBytes, parseSize, "largest --attach file, e.g. 8m, 50m "+
+		"(default: the server's limit by boost tier, 20 MiB without boosts, 50 MiB at tier 2, 100 MiB at tier 3)",
+		"--max-bytes").Metavar("N")
 	s.Flag(&a.ShowURL, "keep attachment URLs in --json (signed: secrets)", "--show-url")
 	s = add("thread-create", "start a thread on a message (--message) or a public thread in a channel")
 	s.Arg(&a.Channel, "channel", cli.One, "parent channel #name or id")
