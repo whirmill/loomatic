@@ -733,12 +733,17 @@ type Stubs struct {
 	// apply_overlay, report_skipped_local_pi_dependencies, check_antidote, clear_zsh_runtime_artifacts,
 	// ensure_local_templates, print_next_steps.
 	Skip map[string]bool
+	// Fail makes the named steps (the same names) fail with their error.
+	Fail map[string]error
 }
 
 func (a *App) skipped(step string) bool { return a.stubs != nil && a.stubs.Skip[step] }
 
 // unlessSkipped runs step unless the stubs skip it.
 func (a *App) unlessSkipped(name string, step func() error) error {
+	if a.stubs != nil && a.stubs.Fail[name] != nil {
+		return a.stubs.Fail[name]
+	}
 	if a.skipped(name) {
 		return nil
 	}
