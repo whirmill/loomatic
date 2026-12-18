@@ -16,10 +16,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/whirmill/loomatic/installer/internal/app"
 	"github.com/whirmill/loomatic/installer/internal/fixture"
+	"github.com/whirmill/loomatic/installer/internal/paths"
 	"github.com/whirmill/loomatic/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/installer/internal/platforms"
 	"github.com/whirmill/loomatic/installer/internal/py"
@@ -1630,5 +1632,272 @@ func TestASelectionWithoutPackageListsRunsNoPackageStep(t *testing.T) {
 	m.ok(m.install(linuxPacman(), "ssh"))
 	if got := joined(m.calls("mise"), m.calls("pacman"), m.calls("brew"), m.uvInstalls()); len(got) != 0 {
 		t.Errorf("ran %v", got)
+	}
+}
+
+// nodeShim is the managed shim the install writes for npm: key: mise's node, by resolved path, running the package's bin.
+func (m *stepMachine) nodeShim(kind, key, exports string) string {
+	bin, _ := py.StringList(py.Dict(m.lit.Value("NPM_BINS")).Value(key))
+	node := filepath.Join(m.inst, "node", m.pin("node"), "bin/node")
+	cli := filepath.Join(m.inst, strings.ReplaceAll(strings.TrimLeft(key[4:], "@"), "/", "-"), m.pin(key), "node_modules", key[4:], bin[1])
+	return paths.ShimHeader(kind) + exports + "exec " + node + " " + cli + " \"$@\"\n"
+}
+
+func inodeOf(t *testing.T, path string) uint64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Sys().(*syscall.Stat_t).Ino
+}
+
+// Rows 18, 19 and 37: Node from mise, installed first; Pi and the Playwright CLI from npm: keys, their ~/.local/bin
+// commands managed shims onto that node; node, npm and npx linked into ~/.local/bin; Pi's extensions run with that
+// node's npm first on PATH.
+func TestPiAndThePlaywrightCliRunOnMisesNodeByResolvedPath(t *testing.T) {
+	m := newStepMachine(t)
+	piKey, playwright := m.text("PI_KEY"), m.text("PLAYWRIGHT_KEY")
+	nodeDir := filepath.Join(m.inst, "node", m.pin("node"), "bin")
+	piShim := m.nodeShim("Pi", piKey, "export PI_SKIP_VERSION_CHECK=1\n")
+	browserShim := m.nodeShim("browser", playwright, "")
+	bin := filepath.Join(m.home, ".local/bin")
+	// A hand-placed pi and the former npm --prefix ~/.local link of the Playwright CLI: both move to the backup.
+	writeText(t, filepath.Join(bin, "pi"), "#!/bin/sh\necho 1.9.1\n")
+	writeText(t, filepath.Join(m.home, ".local/lib/node_modules/@playwright/cli/playwright-cli.js"), "// former\n")
+	if err := os.Symlink("../lib/node_modules/@playwright/cli/playwright-cli.js", filepath.Join(bin, "playwright-cli")); err != nil {
+		t.Fatal(err)
+	}
+	keys := joined([]string{"node", "go"}, m.list("TOOLBELT_MISE"), []string{playwright, piKey, m.text("WORKTRUNK")})
+	var inodes map[string]uint64
+	for _, run := range []string{"first", "former managed shim", "repeat"} {
+		m.clearLog()
+		if run == "former managed shim" { // an earlier install's shim onto nvm's Node: rewritten in place
+			writeText(t, filepath.Join(bin, "pi"), paths.ShimHeader("Pi")+"export PI_SKIP_VERSION_CHECK=1\nexec "+m.home+
+				"/.nvm/versions/node/v24.24.0/bin/node /old/cli.js \"$@\"\n")
+		}
+		output := m.ok(m.install(linuxPacman(), "pi,browser-debug"))
+		if got := m.calls("mise install"); !slices.Equal(got, []string{"mise install --locked " + strings.Join(keys, " ")}) {
+			t.Errorf("%s: mise %v", run, got)
+		}
+		if got := m.calls("mise where"); !slices.Equal(got, []string{"mise where " + playwright, "mise where " + piKey}) {
+			t.Errorf("%s: where %v", run, got)
+		}
+		if readText(t, filepath.Join(bin, "pi")) != piShim || readText(t, filepath.Join(bin, "playwright-cli")) != browserShim ||
+			isLink(filepath.Join(bin, "pi")) || isLink(filepath.Join(bin, "playwright-cli")) {
+			t.Errorf("%s: shims differ", run)
+		}
+		for _, name := range []string{"node", "npm", "npx"} {
+			if got := readlink(t, filepath.Join(bin, name)); got != filepath.Join(nodeDir, name) {
+				t.Errorf("%s: %s -> %s", run, name, got)
+			}
+		}
+		found := false
+		for _, line := range strings.Split(output, "\n") {
+			found = found || (strings.Contains(line, "$ env PATH="+nodeDir+":") && strings.Contains(line, bin+"/pi install npm:"))
+		}
+		if !found {
+			t.Errorf("%s: Pi's extensions did not run on mise's npm: %s", run, tail(output))
+		}
+		if run == "first" {
+			var saved, links []string
+			for _, path := range m.backups("pi") {
+				saved = append(saved, readText(t, path))
+			}
+			for _, path := range m.backups("playwright-cli") {
+				links = append(links, readlink(t, path))
+			}
+			if !slices.Equal(saved, []string{"#!/bin/sh\necho 1.9.1\n"}) || !slices.Equal(links, []string{"../lib/node_modules/@playwright/cli/playwright-cli.js"}) {
+				t.Errorf("backups %v %v", saved, links)
+			}
+		} else if len(m.backups("pi")) != 1 || strings.Contains(output, "Backing up") { // our own shim is rewritten, never backed up
+			t.Errorf("%s: backups %v", run, m.backups("pi"))
+		}
+		if run == "repeat" { // an equal shim is left alone, not written again, and the log says so
+			for name, inode := range inodes {
+				if inodeOf(t, filepath.Join(bin, name)) != inode {
+					t.Errorf("%s was written again", name)
+				}
+			}
+			if strings.Contains(output, "wrote the managed shims") || !strings.Contains(output, piKey+": the managed shims pi are current in "+bin) {
+				t.Errorf("repeat: %s", tail(output))
+			}
+		}
+		inodes = map[string]uint64{"pi": inodeOf(t, filepath.Join(bin, "pi")), "playwright-cli": inodeOf(t, filepath.Join(bin, "playwright-cli"))}
+		if !lexists(filepath.Join(m.home, ".local/state/loomatic/browser-debug.installed")) {
+			t.Errorf("%s: no marker", run)
+		}
+	}
+}
+
+// An earlier link of a mise version of the Playwright CLI (into MISE_DATA_DIR/installs): replaced by the managed shim,
+// not moved to the backup.
+func TestALinkIntoMisesInstallsBecomesTheShimWithoutABackup(t *testing.T) {
+	m := newStepMachine(t)
+	earlier := filepath.Join(m.inst, "npm-playwright-cli/0.1.24/bin/playwright-cli")
+	writeText(t, earlier, "#!/bin/sh\n")
+	link := filepath.Join(m.home, ".local/bin/playwright-cli")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(earlier, link); err != nil {
+		t.Fatal(err)
+	}
+	output := m.ok(m.install(linuxPacman(), "browser-debug"))
+	if isLink(link) || readText(t, link) != m.nodeShim("browser", m.text("PLAYWRIGHT_KEY"), "") || len(m.backups("playwright-cli")) != 0 ||
+		strings.Contains(output, "Backing up "+link) {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+// upgradedNodeHome is a home an earlier Loomatic installed Pi and the Playwright CLI into: nvm's Node, npm's
+// ~/.local copies, the managed pi shim and the npm --prefix link running on them, and a record listing nvm and both CLIs.
+func (m *stepMachine) upgradedNodeHome() {
+	nvmNode := filepath.Join(m.home, ".nvm/versions/node/v24.24.0/bin/node")
+	piCLI := filepath.Join(m.home, ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js")
+	browserCLI := filepath.Join(m.home, ".local/lib/node_modules/@playwright/cli/playwright-cli.js")
+	for _, path := range []string{nvmNode, piCLI, browserCLI} {
+		writeText(m.t, path, "// former\n")
+	}
+	bin := filepath.Join(m.home, ".local/bin")
+	writeText(m.t, filepath.Join(bin, "pi"), paths.ShimHeader("Pi")+"export PI_SKIP_VERSION_CHECK=1\nexec "+nvmNode+" "+piCLI+" \"$@\"\n")
+	if err := os.Symlink("../lib/node_modules/@playwright/cli/playwright-cli.js", filepath.Join(bin, "playwright-cli")); err != nil {
+		m.t.Fatal(err)
+	}
+	writeText(m.t, filepath.Join(m.home, ".local/state/loomatic/installed.json"), `{"format": 1, "components": ["browser-debug", "pi"], `+
+		`"dependencies": ["git", "nvm", "pi-coding-agent", "playwright-cli"]}`)
+}
+
+func nvmNotices(output string) []string {
+	var out []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "no longer uses nvm") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// #171 review: the configuration-only sync leaves ~/.local/bin/pi and playwright-cli on nvm's Node and drops nvm from
+// the record; its notice names the explicit install that moves them, never a bare rm -rf of what they run on. That
+// explicit install names the removal once; later runs say nothing.
+func TestTheNvmNoticeNamesNoRemovalTheShimsStillNeed(t *testing.T) {
+	m := newStepMachine(t)
+	m.upgradedNodeHome()
+	copies := "~/.nvm ~/.local/lib/node_modules/@earendil-works/pi-coding-agent ~/.local/lib/node_modules/@playwright/cli"
+	for _, run := range []string{"post-merge", "second post-merge"} {
+		output := m.ok(m.install(linuxPacman(), "pi,browser-debug", "--skip-dependency-install"))
+		notices := nvmNotices(output)
+		if len(m.calls("mise install")) != 0 || strings.Contains(output, "rm -rf") || m.record().Has("dependencies") {
+			t.Errorf("%s: %s", run, tail(output))
+		}
+		if run == "post-merge" {
+			if len(notices) != 1 || !strings.Contains(notices[0], "~/.local/bin/pi and ~/.local/bin/playwright-cli still run on ~/.nvm, ") ||
+				!strings.Contains(notices[0], "(installer/sync.py install --yes --components pi,browser-debug); that install names how to remove them") {
+				t.Errorf("notices %q", notices)
+			}
+		} else if len(notices) != 0 {
+			t.Errorf("second notices %q", notices)
+		}
+	}
+	for _, run := range []string{"explicit install", "repeat"} {
+		output := m.ok(m.install(linuxPacman(), "pi,browser-debug"))
+		var want []string
+		if run == "explicit install" {
+			want = []string{"[bootstrap] Loomatic no longer uses nvm or npm's ~/.local prefix (Node, Pi and the Playwright CLI come from mise) " +
+				"and never deletes them; if nothing else of yours uses them, remove them with: rm -rf " + copies}
+		}
+		if strings.Contains(readText(t, filepath.Join(m.home, ".local/bin/pi")), filepath.Join(m.home, ".nvm")) ||
+			!slices.Equal(nvmNotices(output), want) || !lexists(filepath.Join(m.home, ".nvm/versions/node/v24.24.0/bin/node")) {
+			t.Errorf("%s: notices %q", run, nvmNotices(output))
+		}
+	}
+}
+
+func TestAHomeWithoutTheFormerNodeCopiesGetsNoNvmNotice(t *testing.T) {
+	m := newStepMachine(t)
+	m.upgradedNodeHome()
+	for _, relative := range []string{".nvm", ".local/lib/node_modules"} {
+		if err := os.RemoveAll(filepath.Join(m.home, relative)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, extra := range [][]string{{"--skip-dependency-install"}, nil} {
+		if output := m.ok(m.install(linuxPacman(), "pi,browser-debug", extra...)); strings.Contains(output, "no longer uses nvm") {
+			t.Errorf("%v: %s", extra, tail(output))
+		}
+	}
+}
+
+// #200 re-review: only ~/.local/bin/pi runs on nvm's Node (no playwright-cli): "pi still runs on", not "run".
+func TestOneCommandOnTheFormerCopiesGetsASingularVerb(t *testing.T) {
+	m := newStepMachine(t)
+	m.upgradedNodeHome()
+	os.Remove(filepath.Join(m.home, ".local/bin/playwright-cli"))
+	found := nvmNotices(m.ok(m.install(linuxPacman(), "pi", "--skip-dependency-install")))
+	if len(found) != 1 || !strings.Contains(found[0], ", but ~/.local/bin/pi still runs on ~/.nvm, ") ||
+		!strings.Contains(found[0], "keep them until an explicit install moves it onto mise's Node (installer/sync.py install --yes "+
+			"--components pi); that install names how to remove them") {
+		t.Errorf("notices %q", found)
+	}
+}
+
+// #200 re-review: the home is reached through a link and the earlier pi shim names nvm's node by its resolved path: it
+// still runs on the former copies, so the notice names the install that moves it and no removal.
+func TestAShimNamingTheFormerCopiesByTheirResolvedPathStillRunsOnThem(t *testing.T) {
+	m := newStepMachine(t)
+	m.upgradedNodeHome()
+	os.Remove(filepath.Join(m.home, ".local/bin/playwright-cli"))
+	linked := filepath.Join(m.root, "linked-home")
+	if err := os.Symlink(m.home, linked); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readText(t, filepath.Join(m.home, ".local/bin/pi")), "exec "+m.home+"/.nvm/") {
+		t.Fatal("the shim does not name the resolved home")
+	}
+	output := m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", linked, "--components", "pi", "--dependencies", "none",
+		"--skip-dependency-install"}, ""))
+	found := nvmNotices(output)
+	if len(found) != 1 || !strings.Contains(found[0], ", but ~/.local/bin/pi still run") || strings.Contains(output, "rm -rf") {
+		t.Errorf("notices %q", found)
+	}
+}
+
+// #171 review: no command of ours runs on ~/.nvm here, but a configuration-only sync installs no mise Node: the notice
+// names the explicit install first and the removal only after it.
+func TestAConfigurationOnlySyncNamesTheInstallBeforeTheRemoval(t *testing.T) {
+	m := newStepMachine(t)
+	if err := os.MkdirAll(filepath.Join(m.home, ".nvm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(m.home, ".local/state/loomatic/installed.json"), `{"format": 1, "components": ["git"], "dependencies": ["nvm"]}`)
+	found := nvmNotices(m.ok(m.install(linuxPacman(), "git", "--skip-dependency-install")))
+	if len(found) != 1 {
+		t.Fatalf("notices %q", found)
+	}
+	install, removal := strings.Index(found[0], "installer/sync.py install --yes"), strings.Index(found[0], "rm -rf ~/.nvm")
+	if !(install >= 0 && install < removal) {
+		t.Errorf("notice %q", found[0])
+	}
+}
+
+func TestADryRunWritesNoNodeShim(t *testing.T) {
+	m := newStepMachine(t)
+	playwright := m.text("PLAYWRIGHT_KEY")
+	output := m.ok(m.install(linuxPacman(), "browser-debug", "--dry-run"))
+	if readText(t, m.log) != "" || !strings.Contains(output, "/mise install --locked node "+playwright+"\n") ||
+		!strings.Contains(output, "Would write the managed browser shims of "+playwright) || lexists(filepath.Join(m.home, ".local/bin/playwright-cli")) {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+func TestADryRunRunsNoPackageManager(t *testing.T) {
+	m := newStepMachine(t)
+	os.Remove(filepath.Join(m.bin, "mise"))
+	m.missing = "mise"
+	output := m.ok(m.install(linuxPacman(), "lazydocker,posting", "--dry-run"))
+	if readText(t, m.log) != "" || !strings.Contains(output, "$ mise install --locked aqua:jesseduffield/lazydocker") ||
+		!strings.Contains(output, "Would check the distro packages mise (pacman -T)") {
+		t.Errorf("%s", tail(output))
 	}
 }
