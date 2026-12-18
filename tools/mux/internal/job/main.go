@@ -35,7 +35,7 @@ func (c *Core) Parser() *parsed {
 	description, epilog, _ := strings.Cut(c.Doc, "\n\n")
 	place := c.Provider.Place()
 	top := cli.New(Prog, description)
-	top.Epilog, top.Raw = epilog, true
+	top.Epilog, top.RawDescription = epilog, true
 	top.CommandDest, top.CommandMetavar = "action", "{run,wait,status,log,stop,clean,prune}"
 	top.Stdout, top.Stderr = c.Stdout, c.Stderr
 	p.top = top
@@ -66,7 +66,7 @@ func (c *Core) Parser() *parsed {
 	p.clean.Flag(&p.keepFiles, "only close the "+place+"s", "--keep-files")
 	p.prune = top.Command("prune", "remove expired jobs (also run, at most hourly, by run and clean)")
 	p.prune.Flag(&p.dry, "list what would go, remove nothing", "--dry-run")
-	p.runner = top.HiddenCommand("runner")
+	p.runner = top.CommandWithoutHelp("runner")
 	p.runner.Arg(&p.name, "name", cli.One, "")
 	p.runner.String(&p.token, "", "--token").Required()
 	return p

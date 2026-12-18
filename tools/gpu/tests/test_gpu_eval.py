@@ -980,7 +980,9 @@ class RunnerEndToEndTests(unittest.TestCase):
         self.env = {
             **hermetic_env(source_environment(os.environ)),
             "HOME": str(self.home),
-            "PATH": system_path(self.fake_bin),
+            # sbin too: on macOS the runner finds a detached SIP binary (/bin/sleep, its env hidden from ps -E) by its
+            # cwd with lsof, which lives in /usr/sbin, as it is on a user's PATH.
+            "PATH": system_path(self.fake_bin, sbin=True),
             "FAKE_EVAL_DIR": str(EVAL_DIR),
             "FAKE_PI_LOG": str(self.pi_log),
             "FAKE_PI_GRANDCHILD_LOG": str(self.grandchild_log),
