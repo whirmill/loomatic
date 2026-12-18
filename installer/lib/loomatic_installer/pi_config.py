@@ -14,7 +14,6 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from engram_config import APP_MODULES, CLI_SOURCE, SKILL_SOURCE
 import skill_selection
 from harness.merge import deep_merge, merge_leaves, string_array, union_strings
 from harness_config import read_json
@@ -23,8 +22,7 @@ from harness_config import read_json
 PACKAGES_SOURCE = "pi-packages"
 GPU_KITS = ("colab", "vast", "azure")
 # Package directory -> its installed files, from the package root: exact files, not whole package trees (never copy
-# caches, node_modules or machine-local additions from a development checkout). ENGRAM_ASSEMBLY gives the sources of
-# pi-engram-memory's assembled ones.
+# caches, node_modules or machine-local additions from a development checkout).
 PACKAGE_FILES = {
     # The GPU kits' one extension (/gpu <provider>) and gpu-job.ts, the mux-job runner it imports (not an extension).
     "pi-gpu": ("package.json", "README.md", "gpu-job.ts", "index.ts"),
@@ -33,8 +31,9 @@ PACKAGE_FILES = {
     # Its node_modules come from the lockfile (bootstrap runs npm ci there), never from this checkout.
     "pi-render": ("package.json", "package-lock.json", "README.md", "NOTICE", "index.ts",
                   *(f"src/{name}.ts" for name in ("chrome", "diff", "highlight", "renderers", "view"))),
-    "pi-engram-memory": ("package.json", "README.md", *(f"cli/engram_app/{name}" for name in APP_MODULES),
-                         "cli/engram_memory.py", "extensions/engram.ts", "skills/engram-memory/SKILL.md"),
+    # A thin extension over the shared Engram CLI the engram-memory component installs (engram_config.py), which
+    # also installs its skill and the pi-memory alias.
+    "pi-engram-memory": ("package.json", "README.md", "extensions/engram.ts"),
 }
 # The GPU kits' one package. The baseline lists it inactive ({"source": GPU_PACKAGE, "extensions": []}); a kit's
 # component enables its one extension by adding the path below to that entry's `extensions` filter (Pi matches
@@ -46,13 +45,6 @@ GPU_EXTENSION = "index.ts"
 FORMER_GPU_EXTENSIONS = tuple(f"{kit}/index.ts" for kit in GPU_KITS)
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
-# pi-memory lives with the memory CLI (tools/engram, #174); the Pi component installs it.
-PI_MEMORY_SOURCE = "tools/engram/bin/pi-memory"
-# The engram-memory package's cli/ and skill, assembled from tools/engram/lib and skills/engram-memory (#174): the
-# installed package's path -> its repository source.
-ENGRAM_ASSEMBLY = {**{f"cli/engram_app/{name}": f"{CLI_SOURCE.rpartition('/')[0]}/engram_app/{name}"
-                      for name in APP_MODULES},
-                   "cli/engram_memory.py": CLI_SOURCE, "skills/engram-memory/SKILL.md": SKILL_SOURCE}
 
 
 def load_secrets(home: Path, names: tuple[str, ...], label: str = "Pi API keys") -> dict[str, str]:
@@ -113,13 +105,11 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
     target = home / ".pi/agent"
     roots = [(source / name, target / name, False)
              for name in ("AGENTS.md", "prompts/review.md", "prompts/plan.md", "prompts/handoff.md", "themes/claude-dark-teal.json")]
-    roots.extend((repo / ENGRAM_ASSEMBLY[name] if package == "pi-engram-memory" and name in ENGRAM_ASSEMBLY
-                  else repo / PACKAGES_SOURCE / package / name, target / "packages" / package / name, False)
+    roots.extend((repo / PACKAGES_SOURCE / package / name, target / "packages" / package / name, False)
                  for package, files in PACKAGE_FILES.items() for name in files)
     roots.extend((origin, target / "skills" / name / relative, False)
                  for name, relative, origin in skill_selection.whitelist(repo, home, optional))
-    roots.extend((repo / source, home / ".local/bin" / Path(source).name, False)
-                 for source in (SAFE_RUN_SOURCE, PI_MEMORY_SOURCE))
+    roots.append((repo / SAFE_RUN_SOURCE, home / ".local/bin" / Path(SAFE_RUN_SOURCE).name, False))
     return roots
 
 

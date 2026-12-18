@@ -73,10 +73,8 @@ class EngramBootstrapTests(unittest.TestCase):
         self.assertTrue(os.access(HOOK, os.X_OK) and os.access(REPO / "tools/engram/bin/agent-memory", os.X_OK))
 
     def test_one_skill_source_for_every_harness(self) -> None:
-        """Pi loads the engram-memory skill from its package; Codex, Claude Code and Antigravity get copies of that
-        same file. No second committed copy can drift."""
+        """Every harness gets the same global skill; the thin Pi package does not copy one into itself."""
         import antigravity_config
-        import pi_config
         source = REPO / engram_config.SKILL_SOURCE
         text = source.read_text()
         self.assertTrue(text.startswith("---\nname: engram-memory\n"), "engram-memory lost its front matter")
@@ -87,9 +85,31 @@ class EngramBootstrapTests(unittest.TestCase):
         self.assertEqual({src for src, target, _ in engram_config.FILES if target.endswith("/SKILL.md")},
                          {engram_config.SKILL_SOURCE})
         self.assertIn((engram_config.SKILL_SOURCE, "engram-memory"), antigravity_config.EXTRA_SKILLS)
-        home = Path("/temporary/home")
-        pi_target = home / ".pi/agent/packages/pi-engram-memory/skills/engram-memory/SKILL.md"
-        self.assertIn((source, pi_target, False), pi_config.source_roots(REPO, home))
+        self.assertIn((engram_config.SKILL_SOURCE, ".pi/agent/skills/engram-memory/SKILL.md", 0o644),
+                      engram_config.FILES)
+
+    def test_component_installs_pi_skill_and_pi_memory_alias_to_shared_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            self.install(home)
+            cli = home / ".local/share/agent-memory/engram_memory.py"
+            skill = home / ".pi/agent/skills/engram-memory/SKILL.md"
+            launcher = home / ".local/bin/pi-memory"
+            self.assertEqual(skill.read_bytes(), (REPO / engram_config.SKILL_SOURCE).read_bytes())
+            self.assertEqual(launcher.read_bytes(), (REPO / "tools/engram/bin/pi-memory").read_bytes())
+            python = home / ".local/lib/loomatic/python3"
+            # The install recorded this link to a real interpreter: replace the link, never write through it.
+            python.unlink()
+            log = home / "pi-memory-call.json"
+            python.write_text("#!/usr/bin/env python3\n"
+                              "import json, os, sys\n"
+                              "from pathlib import Path\n"
+                              "Path(os.environ['PI_MEMORY_TEST_LOG']).write_text(json.dumps(sys.argv[1:]))\n")
+            python.chmod(0o755)
+            result = subprocess.run([str(launcher), "status"], env={**os.environ, "HOME": str(home),
+                                    "PI_MEMORY_TEST_LOG": str(log)}, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(log.read_text()), [str(cli), "status"])
 
     def test_install_merges_hooks_preserving_others_and_repeats_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

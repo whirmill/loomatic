@@ -300,6 +300,14 @@ The Colab kit's former marker, once the kit runs under its colab-llm name:
 rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 ```
 
+`pi-engram-memory` is a thin extension over the shared Engram CLI (the `engram-memory` component's
+`~/.local/share/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
+(its `package.json` no longer lists `skills/`, and the extension runs the shared CLI):
+
+```sh
+(cd "$HOME/.pi/agent/packages/pi-engram-memory" && rm -r -- cli skills)
+```
+
 ### The hooks' former interpreter link
 
 The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`), removed

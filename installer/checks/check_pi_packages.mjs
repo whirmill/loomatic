@@ -29,7 +29,7 @@ try {
  const home=path.join(base,'home');
  const agent=path.join(home,'.pi/agent');
  const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never'}; // never the real Herdr CLI's integrations, never a CPython download
- execFileSync('python3',[path.join(repo,'installer/sync.py'),'install','--yes','--packages','pi,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
+ execFileSync('python3',[path.join(repo,'installer/sync.py'),'install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
  const memory=path.join(agent,'packages/pi-engram-memory');
  for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']){
@@ -80,7 +80,7 @@ esac
  assert.deepEqual(loader.getSkills().diagnostics.filter(x=>x.type==='error'),[]);
  const memories=loader.getSkills().skills.filter(s=>s.name==='engram-memory');
  assert.equal(memories.length,1);
- assert.equal(memories[0].filePath,path.join(memory,'skills/engram-memory/SKILL.md'));
+ assert.equal(memories[0].filePath,path.join(agent,'skills/engram-memory/SKILL.md'));
  const tools=loader.getExtensions().extensions.flatMap(e=>[...e.tools.keys()]);
  assert.equal(tools.filter(n=>n==='subagent').length,0);
  assert(!tools.some(n=>n.startsWith('mem_')),'No memory extension tools expected');
@@ -369,8 +369,11 @@ esac
  assert.equal(woken.length,beforeShutdown,'a wait stopped at shutdown stays silent');
  for(const key of ['MUX_BACKEND','MUX_JOB_REX','MUX_JOB_POLL_S'])delete process.env[key];
  const storage=path.join(base,'memory-data');
- const status=JSON.parse(execFileSync(path.join(home,'.local/bin/pi-memory'),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
- assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
+ // agent-memory and its pi-memory alias run the one installed CLI (the engram-memory component).
+ for(const launcher of ['agent-memory','pi-memory']){
+  const status=JSON.parse(execFileSync(path.join(home,'.local/bin',launcher),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
+  assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
+ }
  // The optional Colab, Vast and Azure kits are one package, pi-gpu, inactive in the baseline: enabled whole, or through
  // the entry's extensions filter (as a kit's component enables it), it loads one command, /gpu, which offers only the
  // installed kits' providers (none in this home), and adds no model-callable tool (#227).

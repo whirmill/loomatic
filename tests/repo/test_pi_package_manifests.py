@@ -20,19 +20,8 @@ def package_sources(baseline: dict) -> list[str]:
 
 
 def present(folder: str, item: str) -> bool:
-    """A package path exists in the package as installed. pi-engram-memory's cli/ and skills/ are assembled at install
-    from tools/engram/lib and skills/engram-memory (#174, pi_config.source_roots): its paths are checked there (each
-    installed file's source exists); the other packages' inside the repository package."""
-    package = PACKAGES / folder
-    if folder != "pi-engram-memory":
-        return (package / item).exists()
-    home = Path("/temporary/home")
-    target = home / ".pi/agent/packages" / folder
-    files = {installed.relative_to(target).as_posix(): source
-             for source, installed, _ in source_roots(ROOT, home, optional=()) if installed.is_relative_to(target)}
-    item = item.removeprefix("./").rstrip("/")
-    found = [source for name, source in files.items() if name == item or name.startswith(item + "/")]
-    return bool(found) and all(source.exists() for source in found)
+    """A declared package path is committed with its package, not assembled by another component."""
+    return (PACKAGES / folder / item).exists()
 
 
 def npm_name(source: str) -> str:
@@ -142,7 +131,9 @@ class PackageManifestTests(unittest.TestCase):
 
     def test_memory_is_skill_only_and_not_a_child_skill(self):
         info = json.loads((PACKAGES / "pi-engram-memory/package.json").read_text())
-        self.assertEqual(info["pi"], {"extensions": ["./extensions/engram.ts"], "skills": ["./skills"]})
+        self.assertEqual(info["pi"], {"extensions": ["./extensions/engram.ts"]})
+        self.assertEqual(info["files"], ["extensions", "README.md"])
+        self.assertNotIn("bin", info)
         source = (PACKAGES / "pi-engram-memory/extensions/engram.ts").read_text()
         self.assertNotIn("registerTool", source)
         self.assertNotIn("session_before_compact", source)
