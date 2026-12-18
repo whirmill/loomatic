@@ -368,34 +368,72 @@ func (m *Model) drawList(s *Screen, y, x, height, width int) {
 	}
 }
 
-// Wrap is textwrap.wrap: words filled to width, a longer word broken.
+// Wrap is textwrap.wrap without its hyphen breaks (a deliberate difference: a hyphenated word breaks only when longer
+// than the width): tabs expanded, words filled to width keeping their spaces, a longer word filling the line's rest.
 func Wrap(text string, width int) []string {
-	var lines []string
-	var current []rune
-	for _, word := range strings.Fields(text) {
-		runes := []rune(word)
-		for len(runes) > 0 {
-			space := 0
-			if len(current) > 0 {
-				space = 1
+	if width < 1 {
+		width = 1
+	}
+	// expandtabs(8), then each of textwrap's whitespace characters becomes a space.
+	var expanded []rune
+	column := 0
+	for _, r := range text {
+		switch {
+		case r == '\t':
+			for pad := 8 - column%8; pad > 0; pad-- {
+				expanded = append(expanded, ' ')
 			}
-			if len(current)+space+len(runes) <= width {
-				if space == 1 {
-					current = append(current, ' ')
-				}
-				current = append(current, runes...)
-				runes = nil
-			} else if len(current) > 0 {
-				lines = append(lines, string(current))
-				current = nil
-			} else {
-				lines = append(lines, string(runes[:width]))
-				runes = runes[width:]
-			}
+			column += 8 - column%8
+		case r == '\n' || r == '\r':
+			expanded = append(expanded, ' ')
+			column = 0
+		case r == '\v' || r == '\f':
+			expanded = append(expanded, ' ')
+			column++
+		default:
+			expanded = append(expanded, r)
+			column++
 		}
 	}
-	if len(current) > 0 {
-		lines = append(lines, string(current))
+	// The chunks: runs of spaces and runs of the rest (textwrap's words, without its hyphen breaks).
+	var chunks [][]rune
+	for index := 0; index < len(expanded); {
+		end := index
+		for end < len(expanded) && (expanded[end] == ' ') == (expanded[index] == ' ') {
+			end++
+		}
+		chunks = append(chunks, expanded[index:end])
+		index = end
+	}
+	blank := func(chunk []rune) bool { return len(chunk) > 0 && chunk[0] == ' ' }
+	var lines []string
+	for len(chunks) > 0 {
+		if blank(chunks[0]) && len(lines) > 0 {
+			chunks = chunks[1:]
+			continue
+		}
+		var line [][]rune
+		length := 0
+		for len(chunks) > 0 && length+len(chunks[0]) <= width {
+			line = append(line, chunks[0])
+			length += len(chunks[0])
+			chunks = chunks[1:]
+		}
+		if left := width - length; len(chunks) > 0 && len(chunks[0]) > width && left > 0 {
+			// A word longer than the width fills what is left of the line (textwrap's break_long_words).
+			line = append(line, chunks[0][:left])
+			chunks[0] = chunks[0][left:]
+		}
+		if len(line) > 0 && blank(line[len(line)-1]) {
+			line = line[:len(line)-1]
+		}
+		var joined []rune
+		for _, chunk := range line {
+			joined = append(joined, chunk...)
+		}
+		if len(joined) > 0 {
+			lines = append(lines, string(joined))
+		}
 	}
 	return lines
 }
