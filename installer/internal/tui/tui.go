@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -578,26 +581,95 @@ func (s *Screen) Flush(out io.Writer) {
 	io.WriteString(out, buffer.String())
 }
 
-// ReadKey reads one key from a raw terminal: escape sequences become the curses codes, a lone Esc is KeyEscape.
-func ReadKey(in *bufio.Reader) (int, error) {
-	r, _, err := in.ReadRune()
+// EscapeDelay is how long an Esc waits for the rest of an escape sequence (curses' ESCDELAY): a sequence split across
+// reads (a slow terminal, SSH) still decodes, and a lone Esc is Esc after it.
+var EscapeDelay = 100 * time.Millisecond
+
+// Interrupted is the selector stopped by a signal: SIGTERM, SIGHUP, or SIGINT (also Ctrl-C, which raw mode reads as a
+// byte where curses' cbreak mode delivered SIGINT). Run restores the terminal, then the process dies of the signal, as
+// the Python's uncaught KeyboardInterrupt (or default signal action) ends it.
+type Interrupted struct{ Signal syscall.Signal }
+
+func (i *Interrupted) Error() string { return "selector interrupted by " + i.Signal.String() }
+
+type readResult struct {
+	r   rune
+	err error
+}
+
+// Keys reads a terminal's runes on demand, one read per request, so nothing is read ahead of the selector (what is
+// typed after it belongs to what runs next); a request that timed out stays pending and its rune comes next. A signal
+// on signals ends a wait with *Interrupted.
+type Keys struct {
+	requests chan struct{}
+	results  chan readResult
+	pending  bool
+	signals  <-chan os.Signal
+}
+
+// NewKeys reads in's runes.
+func NewKeys(in io.Reader) *Keys {
+	keys := &Keys{requests: make(chan struct{}), results: make(chan readResult, 1)}
+	reader := bufio.NewReader(in)
+	go func() {
+		for range keys.requests {
+			r, _, err := reader.ReadRune()
+			keys.results <- readResult{r, err}
+		}
+	}()
+	return keys
+}
+
+// next is the next rune; wait < 0 waits for it, else ok is false when none came within wait.
+func (k *Keys) next(wait time.Duration) (r rune, ok bool, err error) {
+	if !k.pending {
+		k.requests <- struct{}{}
+		k.pending = true
+	}
+	var timeout <-chan time.Time
+	if wait >= 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+	select {
+	case result := <-k.results:
+		k.pending = false
+		return result.r, result.err == nil, result.err
+	case received := <-k.signals:
+		return 0, false, &Interrupted{received.(syscall.Signal)}
+	case <-timeout:
+		return 0, false, nil
+	}
+}
+
+// ReadKey reads one key from a raw terminal: escape sequences become the curses codes, a lone Esc is KeyEscape, Ctrl-C
+// is *Interrupted (SIGINT).
+func ReadKey(in *Keys) (int, error) {
+	r, _, err := in.next(-1)
 	if err != nil {
 		return 0, err
+	}
+	if r == 0x03 {
+		return 0, &Interrupted{syscall.SIGINT}
 	}
 	if r != 0x1b {
 		return int(r), nil
 	}
-	if in.Buffered() == 0 {
-		return KeyEscape, nil
+	next, ok, err := in.next(EscapeDelay)
+	if stop := (*Interrupted)(nil); errors.As(err, &stop) {
+		return 0, err
 	}
-	next, _, _ := in.ReadRune()
-	if next != '[' && next != 'O' {
+	if !ok || (next != '[' && next != 'O') {
 		return KeyEscape, nil
 	}
 	var sequence []rune
-	for in.Buffered() > 0 {
-		r, _, err := in.ReadRune()
-		if err != nil {
+	for {
+		r, ok, err := in.next(EscapeDelay)
+		if stop := (*Interrupted)(nil); errors.As(err, &stop) {
+			return 0, err
+		}
+		if !ok {
 			break
 		}
 		sequence = append(sequence, r)
@@ -631,29 +703,58 @@ func ShouldLaunch(yes, listGiven bool) bool {
 // isTerminal is term.IsTerminal (a variable: the tests stand a terminal in).
 var isTerminal = term.IsTerminal
 
-// Run shows the selector on the terminal until Enter (the selection) or q/Esc (ErrAborted).
+const (
+	enterScreen = "\x1b[?1049h\x1b[?25l"        // the alternate screen, no cursor (curses' initscr, curs_set(0))
+	leaveScreen = "\x1b[0m\x1b[?25h\x1b[?1049l" // back, as curses' endwin
+)
+
+// Run shows the selector on the terminal until Enter (the selection) or q/Esc (ErrAborted). The terminal is restored
+// on every way out: a return, an error, a panic, and SIGINT (Ctrl-C), SIGTERM or SIGHUP, after which the process dies
+// of that signal.
 func (m *Model) Run() ([]string, error) {
-	input, output := int(os.Stdin.Fd()), int(os.Stdout.Fd())
+	chosen, err := m.run(os.Stdin, os.Stdout)
+	if stop := (*Interrupted)(nil); errors.As(err, &stop) {
+		raise(stop.Signal)
+	}
+	return chosen, err
+}
+
+// raise ends the process by sig, its default action (a parent sees it die of the signal), else (sig ignored since the
+// start, as under nohup) exits 128+sig.
+var raise = func(sig syscall.Signal) {
+	signal.Reset(sig)
+	_ = syscall.Kill(syscall.Getpid(), sig)
+	time.Sleep(time.Second)
+	os.Exit(128 + int(sig))
+}
+
+func (m *Model) run(stdin, stdout *os.File) ([]string, error) {
+	input, output := int(stdin.Fd()), int(stdout.Fd())
+	// Caught before raw mode and until the terminal is back (deferred calls run last in, first out).
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
 	state, err := term.MakeRaw(input)
 	if err != nil {
 		return nil, err
 	}
 	defer term.Restore(input, state)
-	fmt.Fprint(os.Stdout, "\x1b[?1049h\x1b[?25l") // the alternate screen, no cursor (curses' initscr, curs_set(0))
-	defer fmt.Fprint(os.Stdout, "\x1b[0m\x1b[?25h\x1b[?1049l")
+	fmt.Fprint(stdout, enterScreen)
+	defer fmt.Fprint(stdout, leaveScreen)
 	colors := os.Getenv("TERM") != "dumb"
-	reader := bufio.NewReader(os.Stdin)
+	keys := NewKeys(stdin)
+	keys.signals = signals
 	for {
 		width, height, err := term.GetSize(output)
 		if err != nil {
 			return nil, err
 		}
-		fmt.Fprint(os.Stdout, "\x1b[2J")
+		fmt.Fprint(stdout, "\x1b[2J")
 		if height < 24 || width < 88 {
 			screen := NewScreen(1, max(1, width), colors)
 			screen.AddN(0, 0, "Resize terminal to at least 88x24 for the bootstrap TUI.", max(1, width-1), 0)
-			screen.Flush(os.Stdout)
-			key, err := ReadKey(reader)
+			screen.Flush(stdout)
+			key, err := ReadKey(keys)
 			if err != nil {
 				return nil, err
 			}
@@ -664,8 +765,8 @@ func (m *Model) Run() ([]string, error) {
 		}
 		screen := NewScreen(height, width, colors)
 		m.Draw(screen)
-		screen.Flush(os.Stdout)
-		key, err := ReadKey(reader)
+		screen.Flush(stdout)
+		key, err := ReadKey(keys)
 		if err != nil {
 			return nil, err
 		}

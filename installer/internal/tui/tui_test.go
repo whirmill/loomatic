@@ -11,7 +11,12 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv(selectorChild) == "1" {
+		os.Exit(runSelectorChild())
+	}
+	os.Exit(gokit.Main(m))
+}
 
 var muxItems = []Item{{Name: "mux", Section: "component", Group: "shell"},
 	{Name: "zsh", Section: "component", Group: "shell"}}

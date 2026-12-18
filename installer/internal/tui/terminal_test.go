@@ -5,10 +5,13 @@ package tui
 // the curses loop's keys, and when the selector launches.
 
 import (
-	"bufio"
+	"errors"
+	"io"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestWrapIsTextwrapWrap(t *testing.T) {
@@ -40,12 +43,12 @@ func TestReadKeyDecodesTheTerminalsSequencesAsCursesKeys(t *testing.T) {
 	for input, want := range map[string]int{"\x1b[A": KeyUp, "\x1bOA": KeyUp, "\x1b[B": KeyDown, "\x1bOB": KeyDown, "\x1b[5~": KeyPageUp,
 		"\x1b[6~": KeyPageDown, "\x1bOM": KeyEnter, "\x1b": KeyEscape, "\x1bx": KeyEscape, "q": 'q', " ": ' ', "\r": 13, "é": 'é',
 		"\x1b[C": 0} {
-		got, err := ReadKey(bufio.NewReader(strings.NewReader(input)))
+		got, err := ReadKey(NewKeys(strings.NewReader(input)))
 		if err != nil || got != want {
 			t.Errorf("ReadKey(%q) = %d %v, want %d", input, got, err, want)
 		}
 	}
-	if _, err := ReadKey(bufio.NewReader(strings.NewReader(""))); err == nil {
+	if _, err := ReadKey(NewKeys(strings.NewReader(""))); err == nil {
 		t.Error("no error at the end of the input")
 	}
 }
@@ -92,5 +95,32 @@ func TestTheSelectorLaunchesOnlyOnATerminalWithoutYesOrAList(t *testing.T) {
 		if got := ShouldLaunch(item[0], item[1]); got != item[2] {
 			t.Errorf("ShouldLaunch(yes=%v, list=%v) on a terminal = %v", item[0], item[1], got)
 		}
+	}
+}
+
+// A sequence split across reads (a slow terminal, SSH) still decodes as curses' ESCDELAY lets it; a lone Esc stays
+// Esc once the delay passes; Ctrl-C reads as SIGINT.
+func TestReadKeyWaitsForASplitSequenceAndCtrlCInterrupts(t *testing.T) {
+	for _, item := range []struct {
+		parts []string
+		want  int
+	}{{[]string{"\x1b", "[A"}, KeyUp}, {[]string{"\x1b[", "6~"}, KeyPageDown}, {[]string{"\x1b[5", "~"}, KeyPageUp},
+		{[]string{"\x1b"}, KeyEscape}} {
+		reader, writer := io.Pipe()
+		go func() {
+			for _, part := range item.parts {
+				writer.Write([]byte(part))
+				time.Sleep(EscapeDelay / 4)
+			}
+		}()
+		got, err := ReadKey(NewKeys(reader))
+		if err != nil || got != item.want {
+			t.Errorf("ReadKey(%q in parts) = %d %v, want %d", item.parts, got, err, item.want)
+		}
+		writer.Close()
+	}
+	var stop *Interrupted
+	if _, err := ReadKey(NewKeys(strings.NewReader("\x03"))); !errors.As(err, &stop) || stop.Signal != syscall.SIGINT {
+		t.Errorf("Ctrl-C read as %v, want SIGINT", err)
 	}
 }
