@@ -496,7 +496,8 @@ backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", 
 packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
 
 # wt-hydrate, a Go command (the Go port, #308): the custom kind syncs its managed files, then the go sync root builds
-# it with the pinned Go (docs/bootstrap.md, go sync roots); without that Go the component syncs nothing.
+# it with the pinned Go (docs/bootstrap.md, go sync roots); without that Go only wt-hydrate is skipped (its former
+# file stays), and the config and hooks still sync.
 [[components.worktrunk.sync_roots]]
 type = "go"
 source = "tools/helpers/cmd/wt-hydrate"
