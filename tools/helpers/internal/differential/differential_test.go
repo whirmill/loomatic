@@ -100,15 +100,21 @@ func forward(t *testing.T, answer []byte) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-// refusedPort is a loopback port nothing listens on (bound, then freed: connections are refused at once).
+// refusedPort is a loopback port nothing listens on, held for the test: a bound socket that never listens refuses
+// every connection at once, and no other process can bind the port meanwhile.
 func refusedPort(t *testing.T) int {
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer syscall.Close(fd)
-	syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
-	name, _ := syscall.Getsockname(fd)
+	t.Cleanup(func() { syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	name, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return name.(*syscall.SockaddrInet4).Port
 }
 
@@ -556,16 +562,22 @@ func auditCodexProcesses(t *testing.T) suite {
 	}}
 }
 
+// python is HELPERS_PYTHON, else the first python3.14 or python3 on PATH that is Python 3.11 or later (the scripts'
+// floor: tomllib); without one the check skips.
 func python(t *testing.T) string {
 	if found := os.Getenv("HELPERS_PYTHON"); found != "" {
 		return found
 	}
 	for _, name := range []string{"python3.14", "python3"} {
-		if found, err := exec.LookPath(name); err == nil {
+		found, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if exec.Command(found, "-I", "-c", "import sys; sys.exit(sys.version_info < (3, 11))").Run() == nil {
 			return found
 		}
 	}
-	t.Skip("no python3: no differential check")
+	t.Skip("no Python 3.11 or later: no differential check")
 	return ""
 }
 
