@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
@@ -133,19 +134,44 @@ func HHMMSS(at float64) string { return localTime(at).Format("15:04:05") }
 // LstartToleranceS is how far a runner's start time may move (whole seconds, boot-time corrections).
 const LstartToleranceS = 2
 
-var startedCache = map[int64]string{}
+// StartedCacheS is how long a PID's start time is kept: the Python keeps it for its short process's life; the lane
+// engine runs this core in a process that may live long, where a PID can die and be reused.
+const StartedCacheS = 2
 
-// PidStarted is when the live process pid started, as `ps -o lstart=` prints it in the C locale and UTC, or "".
+type startedEntry struct {
+	started string
+	at      time.Time
+}
+
+var (
+	startedMu    sync.Mutex
+	startedCache = map[int64]startedEntry{}
+)
+
+// PidStarted is when the live process pid started, as `ps -o lstart=` prints it in the C locale and UTC, or "". A
+// start time read is kept StartedCacheS seconds (safe for concurrent callers); "" (ps could not tell) is not kept.
 func PidStarted(pid any) string {
+	number, _ := pyjson.Int(pid)
 	if !shared.PidAlive(pid) {
+		startedMu.Lock()
+		delete(startedCache, number)
+		startedMu.Unlock()
 		return ""
 	}
-	number, _ := pyjson.Int(pid)
-	if started, ok := startedCache[number]; ok {
-		return started
+	startedMu.Lock()
+	entry, ok := startedCache[number]
+	startedMu.Unlock()
+	if ok && time.Since(entry.at) < StartedCacheS*time.Second {
+		return entry.started
 	}
 	started := shared.PidStarted(number)
-	startedCache[number] = started
+	startedMu.Lock()
+	if started == "" {
+		delete(startedCache, number)
+	} else {
+		startedCache[number] = startedEntry{started, time.Now()}
+	}
+	startedMu.Unlock()
 	return started
 }
 
