@@ -5,6 +5,7 @@ package forgetask
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -336,11 +337,16 @@ func (a *app) openPR(repo *Repo, args *Args) ([]string, error) {
 		link = "Closes"
 	}
 	link = fmt.Sprintf("%s #%d", link, args.Issue)
-	data, readErr := os.ReadFile(pathStr(args.BodyFile))
+	// Path.read_text(): relative to the working directory, universal newlines.
+	bodyPath := pathStr(args.BodyFile)
+	if !filepath.IsAbs(bodyPath) && a.dir != "" {
+		bodyPath = filepath.Join(a.dir, bodyPath)
+	}
+	data, readErr := os.ReadFile(bodyPath)
 	if readErr != nil {
 		raise(osErrorKind(readErr), "%s", pyOSError(readErr))
 	}
-	body := string(data)
+	body := translateNewlines(string(data))
 	if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(link) + `\b`).MatchString(body) {
 		body = strings.TrimRight(body, "\n") + "\n\n" + link + "\n"
 	}

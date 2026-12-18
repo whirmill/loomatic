@@ -415,6 +415,16 @@ func TestOpenDraftWithRefsAndIssueComment(t *testing.T) {
 	truth(t, !f.anyCall(func(c []string) bool { return strings.Contains(joined(c), "addProjectV2ItemById") }))
 }
 
+// open reads --body-file as Path.read_text() reads it: relative to the working directory, with universal newlines.
+func TestOpenReadsARelativeBodyFileWithUniversalNewlines(t *testing.T) {
+	f := newFixture(t)
+	f.edit(func(state jsonMap) { delete(state["prs"].(jsonMap), "9") })
+	f.write(filepath.Join(f.feat, "notes/body.md"), "## Outcome\r\n\r\nDo it.\rRefs #7\r\n")
+	result := f.runTool("open", "--issue", "7", "--title", "Change", "--body-file", "notes/body.md")
+	code(t, result, 0)
+	equal(t, f.state()["prs"].(jsonMap)["20"].(jsonMap)["body"], "## Outcome\n\nDo it.\nRefs #7\n")
+}
+
 func TestOpenClosesAndReuseAndUnpushed(t *testing.T) {
 	f := newFixture(t)
 	f.edit(func(state jsonMap) { delete(state["prs"].(jsonMap), "9") })
