@@ -16,6 +16,7 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/mux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/mux/internal/fakecli"
+	"github.com/whirmill/loomatic/tools/mux/internal/heavy"
 )
 
 const (
@@ -142,12 +143,14 @@ func TestMain(m *testing.M) {
 			os.Exit(dispatch.Main("lane", os.Args[1:], dispatch.Deps{Lane: Main}))
 		case "lane-runner":
 			os.Exit(RunnerMain(os.Args[1:]))
+		case "lane-heavy": // cmd/mux's lane-heavy entry: the in-process live count from this engine
+			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: ReportFields}))
 		}
 	}
 	os.Exit(gokit.Main(m))
 }
 
-// installLane links lane (and lane-runner) in bin to this test binary.
+// installLane links lane (and lane-runner, lane-heavy) in bin to this test binary.
 func installLane(t testing.TB, bin string) string {
 	t.Helper()
 	self, err := os.Executable()
@@ -157,7 +160,7 @@ func installLane(t testing.TB, bin string) string {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"lane", "lane-runner"} {
+	for _, name := range []string{"lane", "lane-runner", "lane-heavy"} {
 		if err := os.Symlink(self, filepath.Join(bin, name)); err != nil && !os.IsExist(err) {
 			t.Fatal(err)
 		}
