@@ -259,3 +259,72 @@ func (f *rexFixture) assignment(name string) map[string]any {
 	json.Unmarshal(data, &record)
 	return record
 }
+
+// spawned is a `lane` run in the background, in a session of its own.
+type spawned struct {
+	command     *exec.Cmd
+	out, errOut bytes.Buffer
+	done        chan error
+	code        int
+}
+
+// spawn starts `lane <args>` in the background (its process group ended with the test).
+func (f *rexFixture) spawn(args []string, extra ...string) *spawned {
+	f.t.Helper()
+	s := &spawned{done: make(chan error, 1)}
+	s.command = exec.Command(f.laneBin, args...)
+	s.command.Env, s.command.Dir = f.env(extra...), f.tmp
+	s.command.Stdout, s.command.Stderr = &s.out, &s.errOut
+	s.command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := s.command.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	go func() { s.done <- s.command.Wait() }()
+	f.t.Cleanup(func() { syscall.Kill(-s.command.Process.Pid, syscall.SIGKILL) })
+	return s
+}
+
+// running is whether it still runs.
+func (s *spawned) running() bool {
+	select {
+	case err := <-s.done:
+		s.done <- err
+		return false
+	default:
+		return true
+	}
+}
+
+// wait waits up to timeout for its end: (exit code, stdout, stderr).
+func (s *spawned) wait(t *testing.T, timeout time.Duration) laneRun {
+	t.Helper()
+	select {
+	case err := <-s.done:
+		s.done <- err
+		code := 0
+		if exit, ok := err.(*exec.ExitError); ok {
+			code = exit.ExitCode()
+		}
+		return laneRun{code, s.out.String(), s.errOut.String()}
+	case <-time.After(timeout):
+		t.Fatalf("still running after %v:\n%s\n%s", timeout, s.out.String(), s.errOut.String())
+	}
+	return laneRun{}
+}
+
+// waitUntil polls predicate for up to timeout.
+func waitUntil(timeout time.Duration, predicate func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if predicate() {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return predicate()
+}
+
+func fileText(path string) string {
+	data, _ := os.ReadFile(path)
+	return string(data)
+}
