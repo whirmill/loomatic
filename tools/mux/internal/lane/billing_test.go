@@ -109,6 +109,7 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 		{[]string{"--kind", "pi", "--model", "openai-codex/gpt-6.1-sol:xhigh"}, "pi thinking suffix xhigh is above max_effort high"},
 		{[]string{"--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--effort", "xhigh"}, "effort xhigh is above max_effort high"},
 		{[]string{"--kind", "claude", "--effort", "ultra"}, "unknown effort ultra"},
+		{[]string{"--kind", "codex", "--effort", ""}, "unknown effort  (known: "}, // given empty: refused as Python (review B)
 	} {
 		l.refusedBefore(t, l.billingStart("lane-z", "", false, test.flags...), test.words, "lane-z")
 		l.refusedBefore(t, l.billingStart("lane-z", billingRoutes, true, test.flags...), test.words, "lane-z")

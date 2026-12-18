@@ -284,8 +284,8 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 	if pi != nil {
 		levels = append(levels, [2]string{"pi thinking suffix", pi.Thinking})
 	}
-	for _, pair := range levels {
-		if pair[1] == "" {
+	for index, pair := range levels {
+		if pair[1] == "" && (index > 0 || !args.HasEffort) { // unset (None); an --effort given empty is refused
 			continue
 		}
 		rank, ok := effortRank(pair[1])
