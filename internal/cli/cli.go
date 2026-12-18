@@ -71,6 +71,7 @@ type Option struct {
 	kind     kind
 	choices  []string
 	required bool
+	hidden   bool
 	given    bool
 	flag     *bool
 	text     *string
@@ -88,6 +89,9 @@ func (o *Option) Required() *Option { o.required = true; return o }
 
 // Metavar names the option's value in the usage and help (default: its first long name, upper case).
 func (o *Option) Metavar(name string) *Option { o.metavar = name; return o }
+
+// Hidden leaves the option out of the usage and the help (argparse's help=SUPPRESS); it still parses.
+func (o *Option) Hidden() *Option { o.hidden = true; return o }
 
 // Given reports whether the command line set the option (a Python default of None, told from a given value).
 func (o *Option) Given() bool { return o.given }
@@ -128,6 +132,7 @@ type Parser struct {
 	Prog           string
 	Description    string
 	Epilog         string // printed after the options in the help
+	Raw            bool   // the description and epilog printed as written (argparse's RawDescriptionHelpFormatter)
 	Usage          string // replaces the generated usage line (after "usage: ") when set
 	CommandDest    string // the subcommands' name in messages (argparse's dest), default "command"
 	CommandMetavar string // the subcommands' name in the usage and help (argparse's metavar), default "{a,b,...}"
@@ -138,6 +143,7 @@ type Parser struct {
 	groups      [][]*Option
 	commands    []*Parser
 	commandHelp map[string]string
+	unlisted    map[string]bool // subcommands added without help (HiddenCommand): not in the help's list
 	name        string
 	parent      *Parser
 	chosen      *Parser
@@ -248,6 +254,20 @@ func (p *Parser) Command(name, help string) *Parser {
 	p.commands = append(p.commands, sub)
 	return sub
 }
+
+// HiddenCommand adds a subcommand as argparse's add_parser without help: it parses and is a choice, but the help
+// does not list it.
+func (p *Parser) HiddenCommand(name string) *Parser {
+	sub := p.Command(name, "")
+	if p.unlisted == nil {
+		p.unlisted = map[string]bool{}
+	}
+	p.unlisted[name] = true
+	return sub
+}
+
+// ParseKnown is argparse's parse_known_args: Parse, the arguments it does not recognize returned instead of refused.
+func (p *Parser) ParseKnown(args []string) ([]string, error) { return p.parse(args) }
 
 // Chosen returns the subcommand the command line chose (nil before Parse or without subcommands).
 func (p *Parser) Chosen() *Parser { return p.chosen }

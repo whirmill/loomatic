@@ -97,7 +97,7 @@ func (p *Parser) usageParts() (optionals, positionals []string) {
 	done := map[*Option]bool{}
 	for _, action := range p.actions {
 		a, ok := action.(*Option)
-		if !ok || done[a] {
+		if !ok || done[a] || a.hidden {
 			continue
 		}
 		group := p.group(a)
@@ -216,6 +216,9 @@ func (p *Parser) FormatHelp() string {
 	for _, action := range p.actions {
 		switch a := action.(type) {
 		case *Option:
+			if a.hidden {
+				continue
+			}
 			header := strings.Join(a.names, ", ")
 			if a.takesValue() && a.kind != versionKind {
 				header += " " + a.valueName()
@@ -228,7 +231,9 @@ func (p *Parser) FormatHelp() string {
 	if len(p.commands) > 0 {
 		positionals = append(positionals, helpItem{p.commandsName(), "", 2})
 		for _, sub := range p.commands {
-			positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+			if !p.unlisted[sub.name] {
+				positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+			}
 		}
 	}
 	longest := 0
@@ -241,7 +246,7 @@ func (p *Parser) FormatHelp() string {
 	var out strings.Builder
 	out.WriteString(p.FormatUsage())
 	if p.Description != "" {
-		out.WriteString("\n" + strings.Join(wrap(p.Description, width), "\n") + "\n")
+		out.WriteString("\n" + p.fill(p.Description, width) + "\n")
 	}
 	section := func(title string, items []helpItem) {
 		if len(items) == 0 {
@@ -270,9 +275,18 @@ func (p *Parser) FormatHelp() string {
 	section("positional arguments", positionals)
 	section("options", optionals)
 	if p.Epilog != "" {
-		out.WriteString("\n" + strings.Join(wrap(p.Epilog, width), "\n") + "\n")
+		out.WriteString("\n" + p.fill(p.Epilog, width) + "\n")
 	}
 	return out.String()
+}
+
+// fill is the description's or epilog's text: wrapped, or as written for a Raw parser (a subcommand's parent's
+// formatter is not its own: argparse gives each parser the formatter_class it was made with).
+func (p *Parser) fill(text string, width int) string {
+	if p.Raw {
+		return text
+	}
+	return strings.Join(wrap(text, width), "\n")
 }
 
 // PrintHelp writes FormatHelp to stdout.
