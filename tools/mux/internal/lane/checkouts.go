@@ -275,19 +275,25 @@ func JobRows() ([]*pyjson.Object, error) {
 		if len(matches) == 0 {
 			continue
 		}
-		var out, errOut bytes.Buffer
-		core := job.New(provider.New(backend, "mux-job"), "", nil)
-		core.Stdout, core.Stderr = &out, &errOut
-		code := core.Main([]string{"status", "--json"})
+		code, stdoutText, stderrText, err := jobStatus(backend)
+		if err != nil {
+			return nil, Fail("mux-job status (%s) failed: %s", backend, errText(err))
+		}
 		var found []any
 		ok := false
 		if code == 0 {
-			if payload := pyjson.LoadsObject(out.String()); payload != nil {
-				found, ok = pyjson.List(payload.Value("jobs"))
+			payload, err := pyjson.Loads(stdoutText)
+			if err != nil {
+				return nil, Fail("mux-job status (%s) failed: %s", backend, errText(err))
 			}
+			object, isObject := payload.(*pyjson.Object)
+			if !isObject {
+				return nil, Fail("mux-job status (%s) failed: '%s' object has no attribute 'get'", backend, pyjson.TypeName(payload))
+			}
+			found, ok = pyjson.List(object.Value("jobs"))
 		}
 		if !ok {
-			detail := tail(collapseSpaces(orDefault(errOut.String(), out.String())), 200)
+			detail := tail(collapseSpaces(orDefault(stderrText, stdoutText)), 200)
 			return nil, Fail("mux-job status (%s) failed (exit %d): %s", backend, code, orDefault(detail, "no answer"))
 		}
 		for _, item := range found {
@@ -297,6 +303,16 @@ func JobRows() ([]*pyjson.Object, error) {
 		}
 	}
 	return rows, nil
+}
+
+// jobStatus is `mux-job status --json` on backend, run in process: (exit status, stdout, stderr, why it could not run)
+// (a seam: the Python test patches checkouts.subprocess.run).
+var jobStatus = func(backend string) (int, string, string, error) {
+	var out, errOut bytes.Buffer
+	core := job.New(provider.New(backend, "mux-job"), "", nil)
+	core.Stdout, core.Stderr = &out, &errOut
+	code := core.Main([]string{"status", "--json"})
+	return code, out.String(), errOut.String(), nil
 }
 
 // stateHomeOf is ${XDG_STATE_HOME:-~/.local/state}.
