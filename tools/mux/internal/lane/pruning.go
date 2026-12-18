@@ -97,7 +97,7 @@ func ArchiveLane(lane string, generation any) error {
 	if err := os.Chtimes(source, now, now); err != nil {
 		return err
 	}
-	if err := os.Rename(source, target); err != nil {
+	if err := archiveRename(source, target); err != nil {
 		return err
 	}
 	ArchivedDirs[source] = target
@@ -240,7 +240,7 @@ func removeTree(root string, deadline *time.Time) string {
 				return why
 			}
 		}
-		if deadline != nil && !time.Now().Before(*deadline) {
+		if deadline != nil && !pruneClock().Before(*deadline) {
 			return "time bound"
 		}
 		for _, name := range files {
@@ -305,6 +305,14 @@ func hold(path string) (int, error) {
 	return fd, nil
 }
 
+// pruneClock, pruneEntries and archiveRename are prune's clock, listing and archive move (seams: the Python tests
+// patch time.monotonic, pruning.entries and os.rename).
+var (
+	pruneClock    = time.Now
+	pruneEntries  = ArchiveEntries
+	archiveRename = os.Rename
+)
+
 // Pruned is what one prune judged and did.
 type Pruned struct {
 	Entries []*ArchiveEntry
@@ -322,11 +330,11 @@ type prunedFailure struct {
 func Prune(days float64, limit *int, boundS *float64, dryRun bool) (*Pruned, error) {
 	var deadline *time.Time
 	if boundS != nil {
-		at := time.Now().Add(seconds(*boundS))
+		at := pruneClock().Add(seconds(*boundS))
 		deadline = &at
 	}
 	cutoff := now() - days*86_400
-	found, err := ArchiveEntries()
+	found, err := pruneEntries()
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +360,7 @@ func Prune(days float64, limit *int, boundS *float64, dryRun bool) (*Pruned, err
 		return result, nil
 	}
 	for done, entry := range candidates {
-		if (limit != nil && done >= *limit) || (deadline != nil && !time.Now().Before(*deadline)) {
+		if (limit != nil && done >= *limit) || (deadline != nil && !pruneClock().Before(*deadline)) {
 			result.Left = len(candidates) - done
 			break
 		}
