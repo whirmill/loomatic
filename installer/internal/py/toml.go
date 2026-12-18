@@ -1,9 +1,9 @@
 package py
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -154,13 +154,27 @@ func (o *order) value(value any, instance string) any {
 }
 
 func datetime(value time.Time) Datetime {
+	// Python's isoformat: microseconds (six digits) only when not zero, an offset as +HH:MM.
+	clock := value.Format("15:04:05")
+	if micro := value.Nanosecond() / 1000; micro != 0 {
+		clock += fmt.Sprintf(".%06d", micro)
+	}
 	switch value.Location().String() { // the TOML reader's local zones (its internal package's names)
 	case "date-local":
 		return Datetime{Text: value.Format("2006-01-02"), Kind: "date"}
 	case "time-local":
-		return Datetime{Text: strings.TrimSuffix(value.Format("15:04:05.999999"), "."), Kind: "time"}
+		return Datetime{Text: clock, Kind: "time"}
 	case "datetime-local":
-		return Datetime{Text: value.Format("2006-01-02T15:04:05.999999"), Kind: "datetime"}
+		return Datetime{Text: value.Format("2006-01-02") + "T" + clock, Kind: "datetime"}
 	}
-	return Datetime{Text: value.Format("2006-01-02T15:04:05.999999Z07:00"), Kind: "datetime"}
+	_, offset := value.Zone()
+	sign := "+"
+	if offset < 0 {
+		sign, offset = "-", -offset
+	}
+	zone := fmt.Sprintf("%s%02d:%02d", sign, offset/3600, offset%3600/60)
+	if offset%60 != 0 {
+		zone += fmt.Sprintf(":%02d", offset%60)
+	}
+	return Datetime{Text: value.Format("2006-01-02") + "T" + clock + zone, Kind: "datetime"}
 }

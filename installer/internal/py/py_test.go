@@ -106,3 +106,19 @@ func TestEqualIsPythonEquality(t *testing.T) {
 		t.Error("Truthy differs from bool()")
 	}
 }
+
+func TestTOMLDatesAreIsoformatted(t *testing.T) {
+	value, err := LoadsTOML("a=1979-05-27T07:32:00Z\nb=1979-05-27T00:32:00.5-07:00\nc=07:32:00\nd=1979-05-27\n" +
+		"e=1979-05-27T07:32:00.123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python: {k: v.isoformat() for k, v in tomllib.loads(...).items()}
+	want := map[string]string{"a": "1979-05-27T07:32:00+00:00", "b": "1979-05-27T00:32:00.500000-07:00",
+		"c": "07:32:00", "d": "1979-05-27", "e": "1979-05-27T07:32:00.123456"}
+	for key, text := range want {
+		if got := value.Value(key).(Datetime).Text; got != text {
+			t.Errorf("%s: %q, want %q", key, got, text)
+		}
+	}
+}
