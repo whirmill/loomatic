@@ -2,7 +2,7 @@
 // runs the command its name says (lane, lane-heavy, mux, mux-job, mux-service, herdr-job, herdr-service); an internal
 // entry comes as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which
 // is how a runner re-runs this binary, and the hooks (mux-notify: the notifier's harness hooks and its detached
-// sender; lane-session: the lane session hook; herdr-autoname and herdr-laneguard: the Herdr plugins). One binary
+// sender; lane-session: the lane session hook; herdr-autoname: the autoname Herdr plugin). One binary
 // keeps the launchers, runners and hooks one install, one version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
