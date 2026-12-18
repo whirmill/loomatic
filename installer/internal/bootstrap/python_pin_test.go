@@ -10,7 +10,6 @@ package bootstrap
 import (
 	"bytes"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -383,9 +382,6 @@ func samefile(a, b string) bool {
 }
 
 func inside(path, root string) bool { return path == root || strings.HasPrefix(path, root+"/") }
-
-var _ = fs.ModeSymlink
-var _ = slices.Contains[[]string]
 
 func appDeps(environ []string, out *bytes.Buffer) app.Deps {
 	return app.Deps{Environ: environ, Stdout: out, Stderr: out}
@@ -1358,4 +1354,57 @@ func TestPinPathRefusedBlocksDotdotEscapingThroughLinks(t *testing.T) {
 	m.refused(safe, filepath.Join(uvAlias, "bin", binary), false)
 	m.refused(safe, realCandidate+"/lib/../bin/"+binary, false)
 	m.refused(safe, m.base+"/safe-other/../safe-external-python", false)
+}
+
+func doubleSlash(path string) string { return "//" + strings.TrimLeft(path, "/") }
+
+// A POSIX `//` spelling must be refused like its single-slash spelling and never run during the fallback (the samefile
+// check of unsafeFallback rules out keeping the `//` target, an outside wrapper).
+func TestPinPathRefusedTreatsPosixDoubleSlashLikeSingleSlash(t *testing.T) {
+	m := newPinMachine(t)
+	pinDir, binary := py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")), "python"+m.pin
+	// Case A: `//` through a symlinked PINNED_PYTHON_DIR.
+	home := filepath.Join(m.base, "home-dblslash-dir")
+	outside, marker := filepath.Join(m.base, "outside-dblslash-dir"), filepath.Join(m.base, "dblslash-dir.marker")
+	m.fakePython(filepath.Join(outside, "cpython-"+m.pin+"-moved/bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(home, pinDir))
+	target := doubleSlash(filepath.Join(home, pinDir, "cpython-"+m.pin+"-moved/bin", binary))
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("double-slash HOOK_PYTHON through symlinked install dir", home, marker, filepath.Join(home, pinDir), pythonRun{}, true, true)
+	// Case B: `//` through an escaping candidate link inside a real PINNED_PYTHON_DIR.
+	home = filepath.Join(m.base, "home-dblslash-cand")
+	m.mkdirs(filepath.Join(home, pinDir))
+	outside, marker = filepath.Join(m.base, "outside-dblslash-cand"), filepath.Join(m.base, "dblslash-cand.marker")
+	m.fakePython(filepath.Join(outside, "bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(home, pinDir, "cpython-"+m.pin+"-esc"))
+	target = doubleSlash(filepath.Join(home, pinDir, "cpython-"+m.pin+"-esc/bin", binary))
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(home), target, true)
+	linkAt(t, target, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("double-slash HOOK_PYTHON through escaping candidate", home, marker, filepath.Join(home, pinDir),
+		pythonRun{extra: []string{"UV_PYTHON_DOWNLOADS=never"}}, false, true)
+	// Case C: `//` with the resolved home spelling and a leading and a trailing `..`.
+	realHome := filepath.Join(m.base, "home-dblslash-combo-real")
+	m.mkdirs(filepath.Join(realHome, "other"), filepath.Join(realHome, ".local/share/loomatic"))
+	alias := filepath.Join(m.base, "home-dblslash-combo-alias")
+	linkAt(t, realHome, alias)
+	outside, marker = filepath.Join(m.base, "outside-dblslash-combo"), filepath.Join(m.base, "dblslash-combo.marker")
+	m.mkdirs(filepath.Join(outside, "a"))
+	m.fakePython(filepath.Join(outside, "wrapper"), "", m.markerPreamble(marker))
+	linkAt(t, filepath.Join(outside, "a"), filepath.Join(realHome, pinDir))
+	target = doubleSlash(realHome + "/other/../" + pinDir + "/../wrapper")
+	m.isExecutableFile(target)
+	m.refused(m.pinApp(alias), target, true)
+	linkAt(t, target, filepath.Join(alias, hconfig.HookPython))
+	m.unsafeFallback("double-slash + dotdot HOOK_PYTHON through symlinked install dir", alias, marker, filepath.Join(realHome, pinDir),
+		pythonRun{}, true, true)
+	// Case D: safe controls: `//` to a legitimate interpreter inside the real install_dir or outside it.
+	home = filepath.Join(m.base, "home-dblslash-safe")
+	realPython := m.fakePython(filepath.Join(home, pinDir, "cpython-"+m.pin+"-ok/bin", binary), "", "")
+	external := m.fakePython(filepath.Join(m.base, "dblslash-external-python"), "", "")
+	safe := m.pinApp(home)
+	m.refused(safe, doubleSlash(realPython), false)
+	m.refused(safe, doubleSlash(external), false)
 }
