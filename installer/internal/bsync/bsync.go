@@ -115,6 +115,14 @@ func join(root, name string) string {
 	return root + "/" + name
 }
 
+// readDir, walkDir and rename are os.ReadDir, filepath.WalkDir and os.Rename (variables: the suites count a plan's
+// traversals and fail a write's rename).
+var (
+	readDir = os.ReadDir
+	walkDir = filepath.WalkDir
+	rename  = os.Rename
+)
+
 func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
@@ -127,7 +135,7 @@ func PlanDirectorySync(source, target string, deleteStale bool, exclude []string
 	files := map[string]bool{}
 	var walk func(root string)
 	walk = func(root string) {
-		entries, err := os.ReadDir(filepath.Join(source, root))
+		entries, err := readDir(filepath.Join(source, root))
 		if err != nil {
 			return
 		}
@@ -169,7 +177,7 @@ func PlanDirectorySync(source, target string, deleteStale bool, exclude []string
 	var removals []string
 	if _, err := os.Stat(target); deleteStale && err == nil {
 		// A single target walk: decisions never change while files are being copied.
-		_ = filepath.WalkDir(target, func(path string, entry fs.DirEntry, err error) error {
+		_ = walkDir(target, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || path == target {
 				return nil
 			}
@@ -243,7 +251,7 @@ func AtomicWriteBytes(path string, data []byte, mode *os.FileMode) error {
 			return err
 		}
 	}
-	if err := os.Rename(temporary, path); err != nil {
+	if err := rename(temporary, path); err != nil {
 		return err
 	}
 	done = true

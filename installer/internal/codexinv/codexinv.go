@@ -35,7 +35,7 @@ func (i *Inventory) load() (map[string]string, error) {
 		return nil, &Error{"skills/selection.toml: " + err.Error()}
 	}
 	names := selection.Every()
-	sources := CollectSkillSources(filepath.Join(i.RepoRoot, "skills"))
+	sources := collectSkillSources(filepath.Join(i.RepoRoot, "skills"))
 	var missing []string
 	for _, name := range names {
 		if _, ok := sources[name]; !ok && !slices.Contains(missing, name) {
@@ -90,6 +90,9 @@ func (i *Inventory) SelectedSkillNames(optional *skills.Optional) ([]string, err
 	}
 	return out, nil
 }
+
+// collectSkillSources is CollectSkillSources (a variable: the suites count the reads of skills/).
+var collectSkillSources = CollectSkillSources
 
 // CollectSkillSources is the skill directories of skills/ by name.
 func CollectSkillSources(root string) map[string]string {

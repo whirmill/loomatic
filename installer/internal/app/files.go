@@ -234,6 +234,9 @@ func (a *App) MaterializeRepoBackedTargetPath(path string) error {
 	return nil
 }
 
+// walkTree is filepath.WalkDir (a variable: the suites count the inventories of a target root).
+var walkTree = filepath.WalkDir
+
 // MaterializeRepoBackedPathsUnder materializes every repository-backed link under root, once per run.
 func (a *App) MaterializeRepoBackedPathsUnder(root string) error {
 	if !exists(root) || a.Runner.DryRun {
@@ -244,7 +247,7 @@ func (a *App) MaterializeRepoBackedPathsUnder(root string) error {
 		return nil
 	}
 	var candidates []string
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	_ = walkTree(root, func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && path != root {
 			candidates = append(candidates, path)
 		}
