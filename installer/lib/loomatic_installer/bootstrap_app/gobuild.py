@@ -1,6 +1,8 @@
 """The go sync roots (the Go port, #303/#304): a component's command built from the repository with the pinned Go.
 
-A `type = "go"` sync root names a command package (`source = "tools/<unit>/cmd/<binary>"`) and the file it installs
+A `type = "go"` sync root, on a component of any kind (a sync one's beside its other sync roots, a dependencies one's
+as its only files, a custom kind's after its own files: wt-hydrate, focused-checks, browser-session), names a command
+package (`source = "tools/<unit>/cmd/<binary>"`) and the file it installs
 (`target`, ~/.local/bin/<binary>). Every install, the explicit one and the configuration-only sync (code arrives with
 every merge), builds it with installer/mise.toml's go by its resolved path under mise's installs, never the go on
 PATH (go_build.build_go_binary: offline from the module cache, reproducible, the warm build cache), then places the
@@ -115,6 +117,12 @@ class GoBuildMixin:
                             f"downloads nothing; an explicit install downloads them: {EXPLICIT_INSTALL} "
                             f"--components {name}")
         return self._go_modules_cached
+
+    def sync_go_roots(self, name: str, config: dict[str, Any]) -> None:
+        """The go sync roots of a component whose kind syncs no other sync root (dependencies, a custom kind): each
+        command built and installed at its target (sync_go_root)."""
+        for root in self.go_sync_roots(config):
+            self.sync_go_root(name, root["source"], Path(root["target"].replace("~", str(self.home))))
 
     def sync_go_root(self, name: str, source: str, target: Path) -> None:
         """A go sync root of component name: its command package built and installed at target (install_go_binary)."""

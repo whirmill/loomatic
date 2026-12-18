@@ -58,11 +58,18 @@ class ProbesMixin:
                     if not source.exists() or (sync_root.get("type") == "go" and not any(source.glob("*.go"))):
                         component_checks["ok"] = False
                         component_checks["missing"].append(str(source))
-            elif config.get("kind") in CUSTOM_KINDS:
-                problems = self.custom_component_problems(CUSTOM_KINDS[config["kind"]], name)
-                if problems:
-                    component_checks["ok"] = False
-                    component_checks["missing"].extend(problems)
+            else:
+                if config.get("kind") in CUSTOM_KINDS:
+                    problems = self.custom_component_problems(CUSTOM_KINDS[config["kind"]], name)
+                    if problems:
+                        component_checks["ok"] = False
+                        component_checks["missing"].extend(problems)
+                # The go sync roots another kind declares (a dependencies or custom component's Go commands).
+                for sync_root in self.go_sync_roots(config):
+                    source = self.repo_root / sync_root["source"]
+                    if not any(source.glob("*.go")):
+                        component_checks["ok"] = False
+                        component_checks["missing"].append(str(source))
             if config.get("kind") == "sync_codex":
                 # Informational: the app-server daemon serves its own package copy, which the codex component pins.
                 component_checks["daemon"] = self.codex_daemon_state()

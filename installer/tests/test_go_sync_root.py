@@ -335,16 +335,33 @@ def test_the_command_is_really_built_and_runs(machine: Machine) -> None:
     ({"type": "go", "source": "tools/hello/cmd/hello", "target": "/usr/local/bin/hello"}, "sync"),
     ({"type": "go", "source": "tools/hello/cmd/hello", "target": "~/../hello"}, "sync"),
     ({"type": "go", "source": "tools/hello/cmd/hello", "target": "~/.local/bin/hello", "backup": True}, "sync"),
-    ({"type": "go", "source": "tools/hello/cmd/hello", "target": "~/.local/bin/hello"}, "dependencies"),
+    ({"type": "go", "source": "tools/hello/hello", "target": "~/.local/bin/hello"}, "dependencies"),
+    ({"type": "go", "source": "tools/hello/cmd/hello", "target": "/usr/local/bin/hello"}, "sync_worktrunk"),
 ])
 def test_the_manifest_refuses_a_go_sync_root_of_another_shape(machine: Machine, root: dict, kind: str) -> None:
     manifest = load_manifest(machine.repo / "installer/manifest.toml")
     assert validate_manifest(manifest) == []
     manifest["components"]["gohello"]["kind"] = kind
-    manifest["components"]["gohello"]["sync_roots"][0] = root
+    manifest["components"]["gohello"]["sync_roots"] = [root]
     if kind == "dependencies":
         manifest["components"]["gohello"]["packages"] = {"mise": ["node"]}
-    assert any("a go sync root of a sync component builds source tools/<unit>/cmd/<binary>" in issue
+    assert any("a go sync root builds source tools/<unit>/cmd/<binary>" in issue
+               for issue in validate_manifest(manifest))
+
+
+@pytest.mark.parametrize("kind", ["dependencies", "sync_worktrunk"])
+def test_a_component_of_another_kind_may_have_go_sync_roots_and_only_them(machine: Machine, kind: str) -> None:
+    # The Go port's PR B (#308): a dependencies component's commands (agent-shell's focused-checks, browser-debug's
+    # browser-session) and a custom kind's (worktrunk's wt-hydrate) are go sync roots; any other sync root of theirs
+    # would be ignored by their sync, so the manifest refuses it.
+    manifest = load_manifest(machine.repo / "installer/manifest.toml")
+    component = manifest["components"]["gohello"]
+    component["kind"] = kind
+    component["packages"] = {"mise": ["node"]}
+    component["sync_roots"] = component["sync_roots"][:1]
+    assert validate_manifest(manifest) == []
+    component["sync_roots"].append({"type": "file", "source": "tools/hello/README", "target": "~/README"})
+    assert any(f"components.gohello.sync_roots: a {kind} component has only go sync roots" in issue
                for issue in validate_manifest(manifest))
 
 
@@ -513,3 +530,80 @@ def test_a_go_sync_root_implies_mise_from_the_platforms_system_list(machine: Mac
     manifest["components"]["gohello"]["sync_roots"][0]["platform"] = "darwin"
     assert package_lists.selection(lists, manifest, ["gohello"], "linux") == {
         "brew": [], "distro": [], "mise": [], "uv": []}
+
+
+# A dependencies component with a go sync root (as agent-shell's focused-checks and browser-debug's browser-session).
+GO_TOOL_COMPONENT = """
+[components.gotool]
+kind = "dependencies"
+label = "A Go command of a dependencies component (a test fixture)"
+installed_marker = "~/.local/state/loomatic/gotool.installed"
+description = "A fixture dependencies component whose only file is a Go command."
+consequences = ["Installs the pinned Go and builds ~/.local/bin/gotool."]
+packages = { brew = ["mise"], distro = ["mise"], mise = ["go"] }
+targets = ["~/.local/bin/gotool", "~/.local/state/loomatic/gotool.installed"]
+
+[[components.gotool.sync_roots]]
+type = "go"
+source = "tools/hello/cmd/hello"
+target = "~/.local/bin/gotool"
+"""
+
+
+def test_a_dependencies_components_go_command_is_built_on_every_sync_where_the_home_has_it(machine: Machine) -> None:
+    # #308: its packages install only on the explicit install, its Go command on every sync (code arrives with every
+    # merge); a home without the component gets nothing of it from a configuration-only sync, not even a line about Go.
+    machine.add_component(GO_TOOL_COMPONENT)
+    target, marker = machine.home / ".local/bin/gotool", machine.home / ".local/state/loomatic/gotool.installed"
+    code, output = machine.install("--skip-dependency-install", components="gotool")
+    assert code == 0, output[-3000:]
+    assert "gotool syncs no files; its packages are skipped on a configuration-only run" in output
+    assert "gotool not synced" not in output and machine.calls("go-") == []
+    assert not target.exists() and not marker.exists() and "gotool" not in machine.recorded()
+    code, output = machine.install(components="gotool")
+    assert code == 0, output[-3000:]
+    assert target.read_text(encoding="utf-8") == "fake binary\n" and marker.is_file()
+    assert "gotool" in machine.recorded()
+    code, output = machine.install("--skip-dependency-install", components="gotool", FAKE_BUILD="rebuilt binary")
+    assert code == 0, output[-3000:]
+    assert "gotool builds only its Go commands; its packages are skipped on a configuration-only run" in output
+    assert target.read_text(encoding="utf-8") == "rebuilt binary\n"
+    # Without the pinned Go, the home keeps its last build and the component stays recorded.
+    shutil.rmtree(machine.root / "mise/mise_data_dir/installs/go")
+    code, output = machine.install("--skip-dependency-install", components="gotool")
+    assert code == 0, output[-3000:]
+    assert "Configuration only: gotool not synced: its Go commands build with the pinned Go" in output
+    assert target.read_text(encoding="utf-8") == "rebuilt binary\n" and "gotool" in machine.recorded()
+
+
+def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launcher_moves_to_the_backup(
+        machine: Machine) -> None:
+    # A custom kind's go sync root (#308): the worktrunk component syncs its managed files, then builds wt-hydrate;
+    # the former Python launcher there moves to the run's backup. Without the pinned Go, a home that does not have the
+    # component gets nothing of it (go_unready), neither its files nor a record entry.
+    hydrate, config = machine.home / ".local/bin/wt-hydrate", machine.home / ".config/worktrunk/config.toml"
+    # The fake mise links no wt: the component's own package (Worktrunk) is not under test here.
+    manifest = machine.repo / "installer/manifest.toml"
+    packages = 'packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }'
+    assert manifest.read_text(encoding="utf-8").count(packages) == 1
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(packages, 'packages = { distro = ["mise"] }'),
+                        encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install", components="worktrunk")
+    assert code == 0, output[-3000:]
+    assert [line for line in output.splitlines() if "worktrunk not synced" in line] == [
+        f"[bootstrap] Configuration only: worktrunk not synced: its Go commands build with the pinned Go {GO_PIN} "
+        f"(installer/mise.toml), which is not at {machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
+        "an explicit install puts it there: installer/sync.py install --yes --components worktrunk"]
+    assert not hydrate.exists() and not config.exists() and "worktrunk" not in machine.recorded()
+    hydrate.parent.mkdir(parents=True)
+    former = "#!/usr/bin/env python3\n# the former wt-hydrate launcher\n"
+    hydrate.write_text(former, encoding="utf-8")
+    code, output = machine.install(components="worktrunk")
+    assert code == 0, output[-3000:]
+    assert hydrate.read_text(encoding="utf-8") == "fake binary\n" and not hydrate.is_symlink()
+    assert stat.S_IMODE(hydrate.stat().st_mode) == 0o755 and config.is_file()
+    [args] = [line for line in machine.calls("go-args ") if "wt-hydrate" in line]
+    assert args.endswith(" ./tools/helpers/cmd/wt-hydrate")
+    backups = [path for path in machine.home.rglob("wt-hydrate") if "backups" in str(path)]
+    assert [path.read_text(encoding="utf-8") for path in backups] == [former]
+    assert "worktrunk" in machine.recorded()
