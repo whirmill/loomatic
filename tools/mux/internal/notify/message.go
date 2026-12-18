@@ -262,6 +262,9 @@ func pathName(path string) string {
 	return name
 }
 
+// newProvider is provider.New (a test's fake stands in for it).
+var newProvider = provider.New
+
 // whereOf is (session or workspace label, block or pane label) of a terminal through its provider's Describe.
 func whereOf(name, handle string) (session, label string) {
 	defer func() {
@@ -269,7 +272,7 @@ func whereOf(name, handle string) (session, label string) {
 			session, label = "", ""
 		}
 	}()
-	session, label = provider.New(name, "mux-notify").Describe(handle)
+	session, label = newProvider(name, "mux-notify").Describe(handle)
 	return clean(session, 60), clean(label, 60)
 }
 
