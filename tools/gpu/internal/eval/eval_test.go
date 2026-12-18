@@ -985,7 +985,9 @@ func newE2E(t *testing.T) *e2e {
 		}
 	}
 	roleScript(t, filepath.Join(e.fakeBin, "pi"), "pi")
-	environ := gokit.Env(t, "HOME="+e.home, "PATH="+gokit.SystemPath(e.fakeBin), "FAKE_PI_LOG="+e.piLog,
+	// sbin too: on macOS the runner finds a detached SIP binary (/bin/sleep, its env hidden from ps -E) by its cwd
+	// with lsof, which lives in /usr/sbin, as it is on a user's PATH.
+	environ := gokit.Env(t, "HOME="+e.home, "PATH="+gokit.SystemPathSbin(e.fakeBin), "FAKE_PI_LOG="+e.piLog,
 		"FAKE_PI_GRANDCHILD_LOG="+e.grandchildLog, "FAKE_PI_PLAN="+e.planFile)
 	for _, entry := range environ {
 		if !strings.HasPrefix(entry, "PI_CODING_AGENT_DIR=") {
