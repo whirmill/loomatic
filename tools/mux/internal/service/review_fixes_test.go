@@ -1,10 +1,12 @@
 package service
 
-// The runner's signal forwarding beside its wait (review A5 of PR #323): forward never reads the child's
-// ProcessState, which Wait writes; os.Process.Signal itself refuses a reaped child. Run under -race.
+// Review fixes of PR #323 (part A). The runner's signal forwarding beside its wait (A5): forward never reads the
+// child's ProcessState, which Wait writes; os.Process.Signal itself refuses a reaped child. Run under -race.
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -44,5 +46,18 @@ func TestASetEventWinsOverAZeroTimeout(t *testing.T) {
 		if !done.wait(0) {
 			t.Fatalf("attempt %d: a set event timed out", attempt)
 		}
+	}
+}
+
+// A missing --cwd is named under its parent's resolved path, as Path.resolve() names it (review A9 of PR #323).
+func TestAMissingCwdIsNamedUnderItsResolvedParent(t *testing.T) {
+	real, _ := filepath.EvalSymlinks(t.TempDir())
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	_, err := checkLaunch(nil, filepath.Join(link, "missing"))
+	if err == nil || err.Error() != "--cwd "+filepath.Join(real, "missing")+" is not a directory" {
+		t.Fatalf("%v", err)
 	}
 }

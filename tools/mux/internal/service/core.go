@@ -723,10 +723,21 @@ func resolvePath(cwd string) string {
 		here, _ := os.Getwd()
 		cwd = filepath.Join(here, cwd)
 	}
-	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+	return resolveExisting(filepath.Clean(cwd))
+}
+
+// resolveExisting resolves the symlinks of path as far as it exists (resolve(strict=False)): a missing tail keeps
+// its names under its resolved parent.
+func resolveExisting(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
 	}
-	return filepath.Clean(cwd)
+	parent, base := filepath.Split(path)
+	parent = filepath.Clean(parent)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolveExisting(parent), base)
 }
 
 func (c *Core) findWorkspace(target string) (string, *string, error) {
