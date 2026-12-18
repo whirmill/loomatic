@@ -134,6 +134,24 @@ probes: it is not an isolation boundary.
   for `forge-task finish`); a component waiting on it is not recorded until then ([Package steps](package-sources.md#package-steps)).
   Homebrew needs no sudo (`HOMEBREW_NO_ASK=1`).
 
+### Go commands
+
+The Go port (epic #303) installs each unit's commands as it is ported: a `sync` component names a
+`[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
+and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it, and no other key
+applies (the manifest check refuses one). Every install builds it, the explicit one and the configuration-only sync
+alike (code arrives with every merge), with the Go `installer/mise.toml` pins, run by its path under mise's installs
+(`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`: `go build -trimpath -buildvcs=false -o
+<staging file> ./<source>` from the checkout, offline (`GOTOOLCHAIN=local`, `GOFLAGS=-mod=vendor`, `GOWORK=off`,
+`CGO_ENABLED=0`, `GOENV=off`, every inherited `GO*` and `CGO_*` variable dropped). The binary is then placed like a
+`file` sync root's managed real file: an unchanged one is left as it is, anything else there goes to the run's backup
+and the new file replaces it in one rename. A selected component with a go sync root implies the `go` key on an
+explicit install (`mise install --locked go`); the pinned Go is not linked into `~/.local/bin`, so the `go` on `PATH`
+stays yours. Without the pinned Go the configuration-only sync syncs nothing of that component and says so in one
+`Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits 0,
+as for the other skipped package steps); an explicit install whose mise is pending leaves it pending, and any other
+explicit install without it fails. `--dry-run` builds nothing and says what it would build.
+
 ### Pinned selection
 
 A machine that should not carry the defaults (a server without harnesses, a box that only needs zsh, git and the mux
@@ -609,6 +627,9 @@ the area you changed; the runbooks list them. How pull requests are gated (featu
 workstation, a `develop -> main` promotion with CI green and `verify --changed`): [the develop
 flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live beside the code:
 
+- Go: `go build ./... && go vet ./... && go test ./...` and `gofmt -l` with `GOTOOLCHAIN=local GOFLAGS=-mod=vendor
+  GOWORK=off CGO_ENABLED=0` (AGENTS.md, "Commands"); the Go test kit `tests/gokit` (its package comment), the Go pin
+  and module checks `tests/repo/test_go_module.py`.
 - Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the test kit's pytest plugin (the hermetic
   environment and temporary `HOME`), `tests/testkit/src/loomatic_testkit/plugin.py`; `system_path()` and
   `check_gate_python.py`, `tests/testkit/src/gate_python.py`; the mux suites' extras, `tools/mux/tests/conftest.py`.
@@ -618,9 +639,10 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   reads the real files.
 - A restructuring that must leave installed homes unchanged proves it with `python3 tests/repo/compare_staged_homes.py
   --base <base> [--head HEAD]` (exit 0 equal, 1 different, 2 an install failed; usage in its docstring).
-- CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_python-unit.yml` and
-  `_node-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`). `tests/repo/test_ci_paths.py`
-  keeps each unit's paths equal to the closure its manifests declare (its `reads` include the docs its suites compare)
+- CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_python-unit.yml`,
+  `_node-unit.yml` and `_go-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`).
+  `tests/repo/test_ci_paths.py` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
+  `tools/<unit>/unit.toml`, with the Go module's files; its `reads` include the docs its suites compare)
   and to `.agents/forge.toml`'s `[[expected_jobs]]`; a change to any other doc runs only `pr-gate`. The workflows have
   read-only permissions (`nightly-rerun.yml` adds `actions: write` and `checks: read`), use no secrets and no
   `pull_request_target`, and pin every action by commit SHA.

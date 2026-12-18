@@ -116,7 +116,13 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   lock` runs on a trusted machine and every lock diff is reviewed. Each download is checked against the lock's
   sha256 at install.
 - **glab**'s aqua spec lists no versions: its exact pin is bumped by hand (`mise lock --bump` and `mise outdated`
-  skip it). **gopls** builds with the host's Go and the Go checksum database; Go itself is the user's.
+  skip it). **gopls** builds with the Go on `PATH` (yours) and the Go checksum database.
+- **go** (core:go, go.dev's archives with their sha256, locked like node) is the installer's build toolchain for
+  Loomatic's own Go commands ([Go commands](bootstrap.md#go-commands)): no component's `packages` names it, a selected
+  component with a go sync root implies it on an explicit install, and it is not linked into `~/.local/bin`. Its pin
+  is the Go of CI too: `actions/setup-go` in `.github/workflows/_go-unit.yml` and `pr-gate.yml` names the same version
+  (`tests/repo/test_go_module.py`), and `go.mod`'s `go` directive is its language version. To move it, change the
+  key, run `mise lock go` (format 4, never `--upgrade`) and update both workflows and, for a new minor, `go.mod`.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.
 
 ## Copies from Homebrew or the distribution

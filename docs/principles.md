@@ -92,6 +92,15 @@ toolkit is installed, the shared skills have agents run gitleaks and glances non
 without a gap that the existing tools cannot fill, and an explicit decision by the user. Service tooling (a
 database client, a cloud CLI) stays in the project that needs it.
 
+*One implementation language, standard library first.* Loomatic's own code is Go (owner decision 2026-12-18,
+epic #303): one module at the repository root (`go.mod`), each unit's commands under `tools/<unit>/cmd/` and its
+packages under `tools/<unit>/internal/`, built locally by the installer with the Go pinned in `installer/mise.toml`
+(no release pipeline, no committed binaries). The standard library comes first; the one third-party dependency is
+`github.com/BurntSushi/toml`, pinned in `go.sum` and vendored in `vendor/`, so no build or test downloads a module or
+a toolchain (`GOTOOLCHAIN=local`, `GOFLAGS=-mod=vendor`). Another dependency is a new owner decision. **Goal** (epic
+#303): until its last stage, the units are still Python (typed, standard-library-first, uv-locked), each retiring
+when its Go port reaches parity, one unit per stage.
+
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
 non-interactive output (`gh`, `glab`, `kubectl`, `docker exec`) rather than an MCP server or a plugin. Example:
 `gh pr view 12 --json state` instead of a GitHub MCP server.
@@ -115,6 +124,10 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   dasel** were evaluated in the same review (an internal note, not public) and not adopted, with no separate
   reason recorded for each; the general rule, nothing extra without an identified gap, applies. bat is still
   available for people (opt-in, in the `toolkit` component); the agents do not rely on it.
+- **For the Go port (#303):** a release pipeline or committed binaries (the installer builds each command from the
+  checkout it syncs); a hand-written TOML parser (Go's standard library has none, and the manifests and configs are
+  TOML); any other third-party Go module; a `toolchain` line or automatic toolchain download (the mise pin is the one
+  Go).
 - **MCP servers in the baseline:** the Codex MCP servers once configured per agent (ClickUp, Context7, Figma,
   Medusa, Notion, 1Password, Railway, Sentry, shadcn), retired with the agent catalog ([Codex MCP](codex.md#mcp)),
   and the Chrome DevTools MCP server.
@@ -125,6 +138,10 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   analyzer rule and "explicit authorization"; the other tool names are contract text only. The nothing-extra
   rule itself is a contract rule: no script detects a newly added tool. The MCP and plugin baselines below are
   checked.
+- `tests/repo/test_go_module.py`: `go.mod` requires only BurntSushi/toml, which `vendor/` holds; its `go` directive is
+  the mise pin's language version; CI's `actions/setup-go` (in `_go-unit.yml` and `pr-gate.yml`) sets up the mise
+  pin's Go, and every Go command there runs offline. pr-gate's Go step runs `gofmt`, `go vet`, the Go test kit and
+  `go mod verify`/`go mod vendor` with no diff.
 - `tests/repo/test_focused_checks.py`: hadolint on Dockerfiles (not on look-alikes such as `Dockerfile.md`) and one
   scan with the project's `.semgrep/` rules, each not run where the tool is missing. Loomatic's own rules
   (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
@@ -546,6 +563,12 @@ Behavioral or risky changes get one read-only reviewer of another vendor
 mechanical moves are reviewed by the coordinator. A metered or paid route is never used for a review without the
 user's decision ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)).
 
+*Derogation for the Go port (owner, 2026-12-18; epic #303, until it completes).* Each unit's Python tests are
+rewritten one-to-one as Go tests, with an old -> new test mapping in its pull request. Those replaced tests need a
+recorded mutation only on a sample, at least one per ported test file, instead of one per behavior. Everything else
+above stands: a test for each behavioral change, the cross-vendor review, and no test weakened, skipped or deleted
+to make a change pass.
+
 **Why.** A test that fails without the change proves the change does something and keeps it from silently
 regressing. A reviewer of another vendor reads the change and its test without the implementer's blind spots,
 so a test that encodes a wrong reading of the issue is caught there. A mutation shows that a replaced or merged
@@ -562,6 +585,8 @@ test can still fail where the change itself does not show it.
   record is needed only where tests of a kept behavior are replaced or merged.
 - A review of every change by another vendor: a pure deletion or a mechanical move has no new behavior to
   read, and the coordinator checks it against the plan.
+- A mutation per behavior for the Go port's one-to-one test rewrite (the derogation above): about 83k lines of
+  Python tests move; a sampled mutation per ported file, with the mapping, checks that the rewrite can still fail.
 
 **Enforced.**
 - `contracts/common/work.md` ("a test that fails without them", "cross-vendor read-only review" and "Never
