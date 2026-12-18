@@ -1,5 +1,5 @@
 # loomatic-helpers: the standalone helper commands (tools/helpers/bin: agent-aware-ssh-sign, wt-hydrate, safe-run, the
-# rex CLI shim, rex-app-settings, via-egress and its one-release former name via-mac-egress) and the uninstalled process
+# rex CLI shim, rex-app-settings, via-egress) and the uninstalled process
 # census (lib/audit_codex_processes.py, docs/codex.md). Not a package: the installer copies bin/ commands into ~/.local/bin (installer/manifest.toml, the Pi and
 # Worktrunk installers); runtime standard-library only.
 [project]

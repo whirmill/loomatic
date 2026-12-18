@@ -578,8 +578,7 @@ remote resume` on each; (5) run the change's live check (one that must run pause
 
 A remote lane uses its own machine's network access. The herdr component's `via-egress` supports an optional,
 machine-local egress forward; its setup belongs to the user and is not documented here. Use it only for networks that
-machine is authorized to reach. Its settings are `VIA_EGRESS_PORT` and `VIA_EGRESS_SERVICE`; for one release the
-former `via-mac-egress` command and `VIA_MAC_EGRESS_*` names still work, the new names winning.
+machine is authorized to reach. Its settings are `VIA_EGRESS_PORT` and `VIA_EGRESS_SERVICE`.
 
 **Limits.** Validated with a macOS coordinator and Linux lanes (Manjaro). A machine that sleeps or drops off ends a wait
 (re-arm once it is back); a laptop lane needs its suspend targets masked. A Herdr machine's non-default saved session is

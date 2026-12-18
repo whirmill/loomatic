@@ -21,9 +21,7 @@ and its forward opens only the hosts on its allowlist.
 
 Environment: VIA_EGRESS_PORT (default 1080) and VIA_EGRESS_SERVICE, the
 forward's mux-service name on the egress machine, used in messages (not
-guessed: without it they point at `mux-service list` there). For one release
-the former VIA_MAC_EGRESS_PORT and VIA_MAC_EGRESS_SERVICE are still read when
-the new name is unset.
+guessed: without it they point at `mux-service list` there).
 
 The greeting proves only that the forward is up. Whether the egress machine is
 on the expected network shows in the egress IP:
@@ -56,11 +54,9 @@ UNAVAILABLE = 69  # EX_UNAVAILABLE
 
 
 def setting(name: str) -> tuple[str, str]:
-    """VIA_EGRESS_<name> and its value; for one release the former VIA_MAC_EGRESS_<name> when the new one is unset."""
-    for key in (f"VIA_EGRESS_{name}", f"VIA_MAC_EGRESS_{name}"):
-        if os.environ.get(key):
-            return key, os.environ[key]
-    return f"VIA_EGRESS_{name}", ""
+    """VIA_EGRESS_<name> and its value ("" when unset)."""
+    key = f"VIA_EGRESS_{name}"
+    return key, os.environ.get(key, "")
 
 
 def port() -> int:
