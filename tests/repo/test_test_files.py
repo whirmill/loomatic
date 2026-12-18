@@ -18,7 +18,7 @@ PYTHON_TEST_ROOTS = ("tests/repo", "tests/testkit/tests", "tests/pi-testkit", "t
 NODE_TEST_ROOTS = ("tests/pi-testkit", "pi-packages/*/test")
 # Go tests sit beside their package, as Go requires (the Go port, #303): in a unit's directory, the shared packages
 # (internal/) or the Go test kit.
-GO_TEST_ROOTS = ("tools/*", "internal", "tests/gokit")
+GO_TEST_ROOTS = ("tools/*", "installer", "internal", "tests/gokit")
 
 
 def repository_files(pattern: str) -> list[Path]:
