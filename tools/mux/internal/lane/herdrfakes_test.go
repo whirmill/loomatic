@@ -6,6 +6,7 @@ package lane
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"sync"
@@ -132,6 +133,7 @@ func heavyMain() int {
 var (
 	standInOnce sync.Once
 	standInPID  int
+	standInPipe io.WriteCloser // held for the whole run: its close (a finalizer) would end the stand-in
 )
 
 // shellStandIn is the shell PID a fake Herdr's `pane process-info` names (tools/mux/tests/conftest.py's FAKE_SHELL_PID):
@@ -139,8 +141,7 @@ var (
 func shellStandIn() int {
 	standInOnce.Do(func() {
 		command := exec.Command("cat")
-		pipe, _ := command.StdinPipe()
-		_ = pipe // kept open (never closed): the stand-in lives as long as this process
+		standInPipe, _ = command.StdinPipe()
 		if command.Start() == nil {
 			standInPID = command.Process.Pid
 		}
