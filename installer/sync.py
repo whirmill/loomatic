@@ -5,7 +5,9 @@
                                        --skip-dependency-install (configuration only), --home, --mux-backend, ...)
   sync.py preview|doctor|list ...      the engine's other commands, unchanged
   sync.py render-contracts [--write]   check (or regenerate) the rendered root contracts from contracts/
-  sync.py verify [--changed [REF]]     the installed-runtime probes of installer/checks (lib/loomatic_installer/verify.py)
+  sync.py verify [--changed [REF]] [--live]
+                                       the installed-runtime probes of installer/checks (lib/loomatic_installer/verify.py);
+                                       --live adds the live ones (workstation only, refused under CI)
 
 Standard library only: it puts its own lib/ on sys.path (no uv, no virtual environment), and stops with one line on
 a Python older than 3.11 (macOS's /usr/bin/python3 is 3.9).
@@ -50,7 +52,7 @@ def main(argv: "list[str] | None" = None) -> int:
         return verify.main(args[1:], program=f"{program} {VERIFY}")
     if args[:1] in (["-h"], ["--help"]):
         print(f"{program} {RENDER_CONTRACTS} [--write|--print HARNESS|--installed]: the root contracts; "
-              f"{program} {VERIFY} [--changed [REF]]: the installed-runtime probes. The engine's commands:\n")
+              f"{program} {VERIFY} [--changed [REF]] [--live]: the installed-runtime probes. The engine's commands:\n")
     import bootstrap
 
     sys.argv = [program, *args]

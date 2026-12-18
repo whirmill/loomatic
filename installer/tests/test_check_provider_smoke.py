@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""check_provider_smoke.py (the provider live smoke, which replaced check_herdr_runtime.py, #211) against fakes.
+"""check_provider_smoke.py (the provider live smoke, #211; verify --live's since stage 15) and check_herdr_runtime.py
+(its offline part, bare verify's herdr probe: no server contact) against fakes.
 
 --provider herdr, against a fake herdr and a fake Herdr socket: inside Herdr as before, outside Herdr (a Rex pane)
 through the server `herdr status server --json` finds running, with the Herdr provider's read-only primitives there,
@@ -186,6 +187,23 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertEqual([method for method, _ in self.server.calls], ["events.subscribe"])
         self.assertNotIn("pane current --current", self.calls())
         self.assert_never_starts_or_stops_a_server()
+
+    def test_the_offline_herdr_runtime_check_contacts_no_server(self) -> None:
+        # Bare verify's herdr probe (stage 15): inside Herdr with a server running it still reads only the CLI's
+        # --version and --help and runs `herdr config check`; the server and its socket are verify --live's.
+        result = self.run_check_offline(HERDR_ENV="1", HERDR_SOCKET_PATH=str(self.socket))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"[check_herdr_runtime] herdr {PIN}: CLI help; herdr config check; installed helpers match", result.stdout)
+        self.assertEqual([call for call in self.calls() if not call.endswith("--help")], ["--version", "config check"])
+        self.assertEqual(self.server.calls, [])
+
+    def run_check_offline(self, **env: str) -> subprocess.CompletedProcess[str]:
+        base = {key: value for key, value in os.environ.items()
+                if key not in ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID")}
+        base.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_HERDR_DIR=str(self.dir), HOME=str(self.home),
+                    FAKE_HERDR_PIN=PIN, PYTHONDONTWRITEBYTECODE="1", **env)
+        return subprocess.run([sys.executable, str(CHECK.with_name("check_herdr_runtime.py"))], capture_output=True,
+                              text=True, env=base, timeout=60)
 
     def test_the_kinds_lanes_start_include_antigravity(self) -> None:
         self.assertEqual(check.VALUES[("agent", "start", "--kind")], ("claude", "codex", "pi", "agy"))

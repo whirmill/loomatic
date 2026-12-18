@@ -100,7 +100,8 @@ end, herdr-service on the panes an older one started; the Rex lane engine's
 `tools/mux/tests/lane/test_lane_rex*.py`), and one live smoke
 per provider, `installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (read-only without `--write`;
 with it, `mux-job` and `mux-service` from the tree in a scratch state directory; it never starts or stops a server;
-`installer/sync.py verify` runs the Herdr one, which replaced `check_herdr_runtime.py`).
+`installer/sync.py verify --live` runs it with `--write` for each backend the home has, never under CI; bare `verify`
+runs only Herdr's offline part, `check_herdr_runtime.py`, [Validation](bootstrap.md#validation)).
 
 ### Capability differences
 

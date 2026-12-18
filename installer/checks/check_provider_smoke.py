@@ -3,10 +3,11 @@
 
   check_provider_smoke.py --provider herdr|rex [--write]
 
-It never starts, stops or restarts a server, and without --write it changes nothing. It replaces
-check_herdr_runtime.py: what that checked of the Herdr helpers is the `--provider herdr` part (installer/sync.py
-verify runs it as the herdr probe), and the provider contract suite (tools/mux/tests/tools/test_mux_provider_contract.py)
-holds what each primitive does against the fakes.
+It never starts, stops or restarts a server, and without --write it changes nothing. It contacts the running
+server, so only `installer/sync.py verify --live` runs it (with --write, for each backend this home has, stage 15);
+bare verify runs check_herdr_runtime.py, its offline part (herdr_offline: CLI help, config, installed helpers). The
+provider contract suite (tools/mux/tests/tools/test_mux_provider_contract.py) holds what each primitive does against
+the fakes.
 
 --provider herdr. After every Herdr bump: the helpers call only the CLI commands, flags and JSON fields listed here
 (git-ff-default reads pane list's cwds too), and lane the event subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
@@ -28,7 +29,7 @@ home's install record lists no mux component (a profile without lanes or mux too
 list_hosts, and in a Rex terminal own_workspace, list_panes, describe and capture of its own block; with no server reachable
 it says so and passes (check_rex_runtime.py is Rex's offline check).
 
---write (either provider, by hand: verify never passes it). From this tree's launchers, on that provider (MUX_BACKEND),
+--write (either provider, by hand or through `verify --live`; bare verify never runs this program). From this tree's launchers, on that provider (MUX_BACKEND),
 in a scratch state directory: `mux-job run`, `wait --foreground`, `status --json` and `clean` of a job that echoes a
 marker, then `mux-service start` (--ready on its marker), `list` and `stop` of a service, both in the caller's own
 session or workspace (it must run in a Rex terminal or a Herdr pane). Everything it opens it closes, on a failure too:
@@ -238,8 +239,9 @@ def check_config(home: Path, warnings: list[str]) -> str:
     return "herdr config check"
 
 
-def herdr_smoke() -> tuple[list[str], list[str]]:
-    """The Herdr checks: (what was checked, the warnings)."""
+def herdr_cli() -> str:
+    """The installed herdr is the pinned one and its --help keeps every command, flag, usage and value the helpers
+    pass (offline: no server is contacted); returns the pin."""
     if not shutil.which("herdr"):
         fail("herdr is not on PATH; install the herdr component first (python3 installer/sync.py install --yes --components herdr)")
     pinned = PINNED
@@ -260,6 +262,22 @@ def herdr_smoke() -> tuple[list[str], list[str]]:
         missing = [value for value in values if value not in section[:section.find("\n\n", section.find("possible values"))]]
         if missing:
             fail(f"herdr {group} {verb} {flag} no longer accepts {', '.join(missing)}")
+    return pinned
+
+
+def herdr_offline() -> tuple[list[str], list[str]]:
+    """The offline Herdr checks (check_herdr_runtime.py, bare verify's herdr probe): the CLI help, the managed config
+    and the installed helpers; (what was checked, the warnings)."""
+    pinned = herdr_cli()
+    home = Path(os.environ.get("HOME") or Path.home())
+    warnings: list[str] = []
+    checked = ["CLI help", check_config(home, warnings), check_installed(home, warnings)]
+    return [f"herdr {pinned}: {checked[0]}", *checked[1:]], warnings
+
+
+def herdr_smoke() -> tuple[list[str], list[str]]:
+    """The Herdr checks: the offline ones and the running server's; (what was checked, the warnings)."""
+    pinned = herdr_cli()
     checked = ["CLI help"]
     inside = os.environ.get("HERDR_ENV") == "1"
     socket_path = os.environ.get("HERDR_SOCKET_PATH")

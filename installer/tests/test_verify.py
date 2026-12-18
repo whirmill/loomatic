@@ -562,3 +562,79 @@ def test_the_access_only_profile_has_rex_only(monkeypatch: pytest.MonkeyPatch,
     # No record (no install here): the PATH decides, as before.
     (Path.home() / INSTALL_RECORD).unlink()
     assert verify.home_backends(Path.home(), repo) is None
+
+
+def test_bare_verify_runs_the_offline_herdr_check(monkeypatch: pytest.MonkeyPatch,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    # Stage 15: the herdr component keeps an ordinary probe, its offline part (no server contact).
+    monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/herdr/x"}, ""))
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/bin/true" if name == "herdr" else None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+    assert verify.runtime_checks(Path("/repo"), "main", {}) == (["herdr"], [])
+    assert [command[1:] for command in ran] == [["/repo/installer/checks/check_herdr_runtime.py"]]
+    capsys.readouterr()
+
+
+def test_live_labels_and_skips_by_record_component(monkeypatch: pytest.MonkeyPatch,
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    # A harness on PATH that the install record does not select gets no live probe: skipped, named, not passing.
+    args = parse_live()
+    write_record({"components": ["claude"]})
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("claude", "codex", "pi") else None)
+    monkeypatch.setattr(verify, "pinned_claude", lambda: (False, "a fake claude"))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+
+    passed, skipped = verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
+
+    assert [Path(command[1]).name for command in ran] == ["check_claude_auth.py"]
+    assert "claude live" in passed
+    assert {"codex", "pi live"} <= set(skipped)
+    output = capsys.readouterr().out
+    assert "Skipped codex live check: this home's install record does not select the codex component" in output
+
+
+def test_live_without_an_install_record_runs_no_harness_probe(monkeypatch: pytest.MonkeyPatch,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
+    # Fail closed: without a record nothing says which harness this home selected, so no account or Codex probe runs.
+    args = parse_live()
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("claude", "codex", "pi") else None)
+    monkeypatch.setattr(verify, "pinned_claude", lambda: (False, "a fake claude"))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
+
+    verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
+
+    assert ran == []
+    assert "Skipped claude live check: this home has no install record" in capsys.readouterr().out
+
+
+def test_live_passes_under_an_empty_ci_variable_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Any non-empty CI refuses (exit 3, before a probe); an empty one is no CI.
+    monkeypatch.setattr(verify, "runtime_checks", lambda *args, **kwargs: ([], []))
+    monkeypatch.setenv("CI", "1")
+    assert verify.main(["--live"]) == verify.CI_REFUSAL == 3
+    monkeypatch.setenv("CI", "")
+    assert verify.main(["--live"]) == 0
+
+
+def test_the_codex_adapters_forward_to_the_repository_clis(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GF-1: installer/checks/check_codex_*.py run tests/repo's CLIs with their own arguments, nothing else.
+    sys.path.insert(0, str(Path(verify.__file__).resolve().parents[2] / "checks"))
+    try:
+        import codex_live
+    finally:
+        sys.path.pop(0)
+    assert codex_live.command("check_codex_agents.py", ["--runtime-models"]) == [
+        sys.executable, str(codex_live.ROOT / "tests/repo/check_codex_agents.py"), "--runtime-models"]
+    seen: list[list[str]] = []
+    monkeypatch.setattr(codex_live.subprocess, "run",
+                        lambda command, check: seen.append(command) or subprocess.CompletedProcess(command, 5))
+    assert codex_live.forward("check_codex_skills.py", []) == 5
+    assert seen == [[sys.executable, str(codex_live.ROOT / "tests/repo/check_codex_skills.py")]]
+    for name in ("agents", "plugins", "skills"):
+        adapter = codex_live.ROOT / f"installer/checks/check_codex_{name}.py"
+        assert os.access(adapter, os.X_OK)
+        assert f'forward("check_codex_{name}.py", sys.argv[1:])' in adapter.read_text()
+        assert (codex_live.ROOT / f"tests/repo/check_codex_{name}.py").is_file()
