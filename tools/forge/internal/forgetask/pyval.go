@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -50,6 +51,8 @@ func typeName(value any) string {
 		return "list"
 	case object:
 		return "dict"
+	case time.Time:
+		return tomlTimeKind(v)
 	}
 	return fmt.Sprintf("%T", value)
 }
@@ -138,8 +141,50 @@ func repr(value any) string {
 			parts = append(parts, pyjson.Repr(key)+": "+repr(entry))
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
+	case time.Time:
+		return reprTime(v)
 	}
 	return pyjson.Repr(value)
+}
+
+// tomlTimeKind is the Python type tomllib gives a TOML date-time: date, time (the local kinds BurntSushi/toml marks
+// with its zone names) or datetime.
+func tomlTimeKind(value time.Time) string {
+	switch value.Location().String() {
+	case "date-local":
+		return "date"
+	case "time-local":
+		return "time"
+	}
+	return "datetime"
+}
+
+// reprTime is the repr() of tomllib's datetime.date, datetime.time or datetime.datetime (microseconds, truncated as
+// tomllib truncates; an offset as a datetime.timezone, timezone.utc for zero).
+func reprTime(value time.Time) string {
+	kind := tomlTimeKind(value)
+	var fields []string
+	if kind != "time" {
+		fields = append(fields, strconv.Itoa(value.Year()), strconv.Itoa(int(value.Month())), strconv.Itoa(value.Day()))
+	}
+	if kind != "date" {
+		fields = append(fields, strconv.Itoa(value.Hour()), strconv.Itoa(value.Minute()))
+		if micro := value.Nanosecond() / 1000; micro != 0 {
+			fields = append(fields, strconv.Itoa(value.Second()), strconv.Itoa(micro))
+		} else if value.Second() != 0 {
+			fields = append(fields, strconv.Itoa(value.Second()))
+		}
+	}
+	if kind == "datetime" && value.Location().String() != "datetime-local" {
+		zone := "datetime.timezone.utc"
+		if _, offset := value.Zone(); offset > 0 {
+			zone = fmt.Sprintf("datetime.timezone(datetime.timedelta(seconds=%d))", offset)
+		} else if offset < 0 {
+			zone = fmt.Sprintf("datetime.timezone(datetime.timedelta(days=-1, seconds=%d))", 86400+offset)
+		}
+		fields = append(fields, "tzinfo="+zone)
+	}
+	return "datetime." + kind + "(" + strings.Join(fields, ", ") + ")"
 }
 
 // itemStr is value[key] as a str (a non-str is the TypeError the Python's string operation would raise).

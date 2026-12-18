@@ -395,6 +395,32 @@ func TestMirrorAndMalformedMergeMethodAndProjectStopNamingTheKey(t *testing.T) {
 	equal(t, []string{repo.MergeMethod, repo.Project}, []string{"squash", "Work"})
 }
 
+// A TOML date or time where the policy wants a string stops as the Python stops: tomllib's datetime.date, time and
+// datetime are no str (and their repr is in the message), never accepted as their text.
+func TestATOMLDateTimeIsNeverAPolicyString(t *testing.T) {
+	for _, entry := range []struct{ text, want string }{
+		{"project = 2026-01-01", ".agents/forge.toml: project must be a Project title (got datetime.date(2026, 1, 1))"},
+		{"required_checks = [2026-01-01]", ".agents/forge.toml: required_checks must be a non-empty list of check names"},
+		{"[status]\nstart = 2026-01-01", ".agents/forge.toml: [status] values must be Project Status names (start)"},
+		{"develop = 2026-01-01T10:00:00Z", ".agents/forge.toml: develop must be a branch name other than the default branch  (no whitespace, no leading -; got datetime.datetime(2026, 1, 1, 10, 0, tzinfo=datetime.timezone.utc))"},
+		{"merge_author = 10:30:00", ".agents/forge.toml: merge_author must be \"git\" (got datetime.time(10, 30))"},
+		{"merge_method = 2026-01-01T10:00:00.1234567+02:00", ".agents/forge.toml: merge_method must be one of merge, squash, rebase (got datetime.datetime(2026, 1, 1, 10, 0, 0, 123456, tzinfo=datetime.timezone(datetime.timedelta(seconds=7200))))"},
+		{"project = 2026-01-01T10:00:05-05:30", ".agents/forge.toml: project must be a Project title (got datetime.datetime(2026, 1, 1, 10, 0, 5, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=66600))))"},
+		{"project = 1979-05-27T07:32:00", ".agents/forge.toml: project must be a Project title (got datetime.datetime(1979, 5, 27, 7, 32))"},
+		{"[post_merge]\ncommand = 1979-05-27", ".agents/forge.toml: [post_merge] needs a command and a timeout of at most 3600 s"},
+		{"project = 2026-01-01T10:00:00+00:00", ".agents/forge.toml: project must be a Project title (got datetime.datetime(2026, 1, 1, 10, 0, tzinfo=datetime.timezone.utc))"},
+		{"[post_merge]\ncommand = \"x\"\npackages = 2026-01-01", ".agents/forge.toml: [post_merge.packages] needs exactly paths and command (got date)"},
+		{"[post_merge]\ncommand = \"x\"\n[post_merge.packages]\npaths = [1979-05-27]\ncommand = \"y\"", ".agents/forge.toml: [post_merge.packages]: paths must be a non-empty list of distinct patterns"},
+		{"[post_merge]\ncommand = \"x\"\n[post_merge.skip]\nfile = 1979-05-27T00:00:00Z\nkey = \"k\"\nvalues = [\"v\"]", ".agents/forge.toml: [post_merge.skip]: file must be a path under the home, as ~/PATH (got datetime.datetime(1979, 5, 27, 0, 0, tzinfo=datetime.timezone.utc))"},
+		{"[[expected_jobs]]\nworkflow = 07:00:00.5\njobs = [\"a\"]\npaths = [\"b\"]", ".agents/forge.toml: [[expected_jobs]] entry 1: workflow must be a file under .github/workflows/ (got datetime.time(7, 0, 0, 500000))"},
+		{"expected_jobs = [2026-01-01]", ".agents/forge.toml: [[expected_jobs]] entry 1 needs exactly workflow, jobs and paths (got date)"},
+	} {
+		data := parsePolicy(t, entry.text)
+		data.Set("repo", "o/r")
+		equal(t, makeRepoErr(t, data), entry.want)
+	}
+}
+
 // the expected-jobs check (#174)
 
 const (

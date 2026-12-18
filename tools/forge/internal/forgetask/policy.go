@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -17,7 +16,7 @@ import (
 )
 
 // parseTOML is tomllib.loads: tables as ordered objects (keys in the document's order), arrays as []any, integers as
-// int64, floats as float64.
+// int64, floats as float64, date-times as time.Time.
 func parseTOML(text string) (object, error) {
 	var data map[string]any
 	meta, err := toml.Decode(text, &data)
@@ -78,10 +77,8 @@ func tomlValue(value any, path string, order map[string][]string) any {
 			out[index] = tomlValue(entry, path, order)
 		}
 		return out
-	case time.Time:
-		return v.String()
 	}
-	return value
+	return value // a date-time stays a time.Time: never a str, as tomllib's date, time and datetime are not
 }
 
 func parseConfig(text, where string) (object, error) {
