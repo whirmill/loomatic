@@ -1,0 +1,469 @@
+package lane
+
+// A lane's situation, decided one way for `wait`, `watch` and `status` (engine.py): Judge classifies one observation
+// into exactly one outcome; a Tracker follows one lane across observations.
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+// SettledStates are the agent states a lane settles in.
+var SettledStates = []string{"idle", "done"}
+
+// Once are the outcomes reported once per send.
+var Once = map[Outcome]bool{OutcomeFailed: true, OutcomeSettled: true, OutcomeQuiet: true, OutcomeIdleOnJob: true}
+
+// Observation is one observation of a lane (engine.Look), its expensive parts asked for only when needed.
+type Observation struct {
+	State           string
+	Error           string
+	HasFile         bool
+	Result          string
+	Delivered       bool
+	Checkpoints     []any
+	Owed            bool
+	QuietS          *float64
+	Reported        map[string]bool
+	Screen          func() []string
+	Job             func() *Job
+	GraceS          float64
+	IdleS           *float64
+	Notice          bool
+	NoticeS         float64
+	Failure         string
+	Dialog          string
+	ResultUnsettled bool
+}
+
+// NewObservation is Look(state) with its defaults.
+func NewObservation(state string) Observation {
+	return Observation{State: state, Owed: true, Reported: map[string]bool{}, Screen: func() []string { return nil },
+		Job: func() *Job { return nil }, GraceS: IdleGraceS, NoticeS: JobNoticeS}
+}
+
+// Verdict is an outcome and whether the wait or watch reports it now.
+type Verdict struct {
+	Kind   Outcome
+	Ends   bool
+	Detail string
+	Job    *Job
+}
+
+// HarnessError is a harness error marker on one of the last ErrorTail screen lines ("" for none).
+func HarnessError(lines []string) string {
+	last := lastN(lines, ErrorTail)
+	for index := len(last) - 1; index >= 0; index-- {
+		if ErrorLine.MatchString(last[index]) {
+			return last[index]
+		}
+	}
+	return ""
+}
+
+// Judge is the lane's outcome, by precedence.
+func Judge(look Observation) Verdict {
+	if look.Result != "" && !(look.Delivered && look.ResultUnsettled) {
+		return Verdict{OutcomeResult, !look.Delivered, look.Result, nil}
+	}
+	if len(look.Checkpoints) > 0 {
+		return Verdict{OutcomeCheckpoint, true, orDefault(look.State, "unknown"), nil}
+	}
+	if look.State == "blocked" {
+		return Verdict{OutcomeBlocked, true, orDefault(look.Dialog, "blocked"), nil}
+	}
+	if look.Error == "agent_not_found" {
+		return Verdict{OutcomeGone, true, "", nil}
+	}
+	if look.Error != "" {
+		return Verdict{OutcomeError, false, look.Error, nil}
+	}
+	if !contains(SettledStates, look.State) {
+		return Verdict{OutcomeWorking, false, look.State, nil}
+	}
+	if !look.Owed {
+		return Verdict{OutcomeIdle, false, look.State, nil}
+	}
+	once := func(kind Outcome) bool { return !look.Reported[string(kind)] }
+	failure := look.Failure
+	if failure == "" {
+		failure = HarnessError(look.Screen())
+	}
+	if failure != "" {
+		return Verdict{OutcomeFailed, once(OutcomeFailed), failure, nil}
+	}
+	if job := look.Job(); job != nil {
+		due := look.Notice && look.IdleS != nil && *look.IdleS >= look.NoticeS
+		return Verdict{OutcomeIdleOnJob, due && once(OutcomeIdleOnJob), look.State, job}
+	}
+	if !look.HasFile || (look.Delivered && look.ResultUnsettled) {
+		return Verdict{OutcomeSettled, once(OutcomeSettled), look.State, nil}
+	}
+	if look.QuietS != nil && *look.QuietS >= look.GraceS {
+		screen := look.Screen()
+		last := "(empty screen)"
+		if len(screen) > 0 {
+			last = screen[len(screen)-1]
+		}
+		return Verdict{OutcomeQuiet, once(OutcomeQuiet), last, nil}
+	}
+	return Verdict{OutcomeIdle, false, look.State, nil}
+}
+
+// ResultUnsettledOf is whether this send's delivered result was told while the lane was still unsettled.
+func ResultUnsettledOf(marker *pyjson.Object) bool {
+	delivered, ok := marker.Value("delivered").(*pyjson.Object)
+	if !ok {
+		return false
+	}
+	state, ok := delivered.Value("state").(string)
+	return ok && state != "" && !contains(SettledStates, state)
+}
+
+// ReportedOf is the once-per-send outcomes already reported for this send.
+func ReportedOf(marker *pyjson.Object) map[string]bool {
+	kinds := map[string]bool{}
+	items, _ := pyjson.List(marker.Value("reported"))
+	if !pyjson.Truthy(marker.Value("reported")) {
+		items = nil
+	}
+	for _, kind := range items {
+		if text, ok := kind.(string); ok {
+			kinds[text] = true
+		}
+	}
+	if marker.Truthy("idle_reported") {
+		kinds["settled"], kinds["quiet"] = true, true
+	}
+	return kinds
+}
+
+// fileStat is one judged file's (inode, mtime, size); nil when it cannot be read.
+type fileStat *[3]int64
+
+// Tracker is one lane followed by a wait or a watch, on the machine where the lane runs.
+type Tracker struct {
+	Lane            string
+	Path            string // the result file ("" for none)
+	Marker          *pyjson.Object
+	Backend         string
+	Note            string
+	Spec            *pyjson.Object
+	Since           float64
+	Owed            bool
+	ResultUnsettled bool
+	Reported        map[string]bool
+	Pane            string
+	State           string
+	Error           string
+	NoticeOn        bool
+	idleSince       *time.Time
+	quietFrom       *time.Time
+	seedQuiet       *float64
+	seedIdle        *float64
+	probed          *time.Time
+	screen          []string
+	screenRead      bool
+	job             *Job
+	jobRead         bool
+	noted           string
+	News            *pyjson.Object
+	Fresh           bool
+	Sighted         bool
+	judgedFiles     []fileStat
+	judged          bool
+}
+
+// TrackerOptions are a Tracker's keyword arguments.
+type TrackerOptions struct {
+	NotOwed         bool
+	QuietS, IdleS   *float64
+	Notice          bool
+	ResultUnsettled *bool
+}
+
+// NewTracker follows lane with its result file path and marker.
+func NewTracker(lane, path string, marker *pyjson.Object, options TrackerOptions) (*Tracker, error) {
+	backend, err := LaneBackendName(lane)
+	if err != nil {
+		return nil, err
+	}
+	t := &Tracker{Lane: lane, Path: path, Marker: marker, Backend: backend, Owed: !options.NotOwed,
+		NoticeOn: options.Notice, seedQuiet: options.QuietS, seedIdle: options.IdleS, Fresh: true}
+	if spec, ok := marker.Value("checkpoints").(*pyjson.Object); ok && (spec.Truthy("lane") || spec.Truthy("file")) {
+		t.Spec = spec
+	}
+	t.Since = floatOf(marker.Value("time"))
+	if options.ResultUnsettled != nil {
+		t.ResultUnsettled = *options.ResultUnsettled
+	} else {
+		t.ResultUnsettled = ResultUnsettledOf(marker)
+	}
+	t.Reported = ReportedOf(marker)
+	return t, nil
+}
+
+// OnBackend runs body on the lane's multiplexer.
+func (t *Tracker) OnBackend(body func()) {
+	Using(t.Backend, func() struct{} { body(); return struct{}{} })
+}
+
+// Refresh asks the lane's multiplexer for its pane and state now.
+func (t *Tracker) Refresh() {
+	var seen Look
+	var at *float64
+	t.OnBackend(func() {
+		seen, _ = LaneLook(t.Lane, true, nil)
+		at = LookTime(seen.Pane)
+	})
+	t.See(seen.State, seen.Error, seen.Pane, nil, seen.Note, at)
+}
+
+// See takes one observed state; at: when its multiplexer stamped the report (nil when it keeps no time).
+func (t *Tracker) See(state, failure, pane string, when *time.Time, note string, at *float64) {
+	if at != nil && contains(SettledStates, state) && *at < t.Since {
+		if pane != "" && pane != t.Pane {
+			t.Pane, t.Fresh = pane, true
+		}
+		t.Sighted = true
+		return
+	}
+	now := time.Now()
+	if when != nil {
+		now = *when
+	}
+	if state != t.State || failure != t.Error || note != t.Note || (pane != "" && pane != t.Pane) {
+		t.Fresh = true
+	}
+	t.Sighted = true
+	if pane != "" {
+		t.Pane = pane
+	}
+	t.State, t.Error, t.Note = state, failure, note
+	if contains(SettledStates, state) {
+		if t.quietFrom == nil {
+			quiet, idle := t.seedQuiet, t.seedIdle
+			value := func(p *float64) float64 {
+				if p == nil {
+					return 0
+				}
+				return *p
+			}
+			idleSince := now.Add(-seconds(max(value(idle), value(quiet))))
+			quietOffset := value(idle)
+			if quiet != nil {
+				quietOffset = *quiet
+			}
+			quietFrom := now.Add(-seconds(quietOffset))
+			t.idleSince, t.quietFrom, t.probed = &idleSince, &quietFrom, nil
+		}
+	} else {
+		if state == "working" {
+			for kind := range Once {
+				delete(t.Reported, string(kind))
+			}
+		}
+		t.quietFrom, t.idleSince = nil, nil
+	}
+	t.seedQuiet, t.seedIdle = nil, nil
+}
+
+// QuietS is how long it has been idle with no own job seen (nil: not idle).
+func (t *Tracker) QuietS(now time.Time) *float64 {
+	if t.quietFrom == nil {
+		return nil
+	}
+	value := max(0, now.Sub(*t.quietFrom).Seconds())
+	return &value
+}
+
+// IdleS is how long it has been idle, own job or not (nil: not idle).
+func (t *Tracker) IdleS(now time.Time) *float64 {
+	if t.idleSince == nil {
+		return nil
+	}
+	value := max(0, now.Sub(*t.idleSince).Seconds())
+	return &value
+}
+
+// Due is when this lane's outcome may change without an event (nil for never).
+func (t *Tracker) Due() *time.Time {
+	if t.quietFrom == nil || t.idleSince == nil {
+		return nil
+	}
+	moments := []time.Time{t.quietFrom.Add(seconds(IdleGraceS))}
+	if t.NoticeOn && !t.Reported["idle-on-job"] {
+		moments = append(moments, t.idleSince.Add(seconds(JobNoticeS)))
+	}
+	var due *time.Time
+	for _, moment := range moments {
+		if t.probed != nil && !moment.After(*t.probed) {
+			continue
+		}
+		if due == nil || moment.Before(*due) {
+			copied := moment
+			due = &copied
+		}
+	}
+	return due
+}
+
+// FilesStat is the stats of the files it is judged by.
+func (t *Tracker) FilesStat() []fileStat {
+	var paths []string
+	if t.Path != "" {
+		paths = append(paths, t.Path)
+	}
+	if t.Spec != nil && t.Spec.Truthy("lane") {
+		paths = append(paths, StatePath(pyjson.Str(t.Spec.Value("lane")), ".checkpoints"))
+	}
+	if t.Spec != nil && t.Spec.Truthy("file") {
+		paths = append(paths, expandUser(pyjson.Str(t.Spec.Value("file"))))
+	}
+	var rows []fileStat
+	for _, path := range paths {
+		rows = append(rows, statOf(path))
+	}
+	return rows
+}
+
+func sameStats(a, b []fileStat) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if (a[index] == nil) != (b[index] == nil) || (a[index] != nil && *a[index] != *b[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+// OwesJudging is whether a follower judges it now.
+func (t *Tracker) OwesJudging(now time.Time) bool {
+	due := t.Due()
+	if t.Fresh || (due != nil && !due.After(now)) {
+		return true
+	}
+	if t.Sighted {
+		t.Sighted = false
+		return !t.judged || !sameStats(t.FilesStat(), t.judgedFiles)
+	}
+	return false
+}
+
+// Screen is its last screen lines (read once per idle stretch).
+func (t *Tracker) Screen() []string {
+	if !t.screenRead {
+		t.screenRead = true
+		t.OnBackend(func() { t.screen = lastN(orEmpty(LaneScreen(t.Lane)), ScreenTail) })
+	}
+	return t.screen
+}
+
+func orEmpty(lines []string) []string {
+	if lines == nil {
+		return []string{}
+	}
+	return lines
+}
+
+// Job is its own background job, if one runs (read once per idle stretch).
+func (t *Tracker) Job() *Job {
+	if !t.jobRead {
+		t.jobRead = true
+		t.OnBackend(func() {
+			t.job = OwnJob(t.Pane, t.Since, nil)
+			if t.job == nil {
+				t.job = OwnMuxJob(t.Lane, t.Pane, t.Since)
+			}
+		})
+		if t.job != nil {
+			now := time.Now()
+			t.quietFrom = &now
+			if t.job.String() != t.noted {
+				Log(StatePath(t.Lane, ".log"), fmt.Sprintf("idle on its own background job %s: still waiting", t.job))
+				t.noted = t.job.String()
+			}
+		}
+	}
+	return t.job
+}
+
+// Baseline counts the checkpoints there are now: only later ones are news.
+func (t *Tracker) Baseline() {
+	if t.Spec != nil {
+		t.Spec = merge(t.Spec, CheckpointCounts(t.Spec))
+	}
+}
+
+// Judge decides with the result file and checkpoints read now.
+func (t *Tracker) Judge(when *time.Time) Verdict {
+	now := time.Now()
+	if when != nil {
+		now = *when
+	}
+	t.Fresh, t.Sighted = false, false
+	t.judgedFiles, t.judged = t.FilesStat(), true
+	if t.quietFrom != nil {
+		due := t.Due()
+		if t.probed == nil || (due != nil && !due.After(now)) {
+			t.screen, t.screenRead, t.job, t.jobRead = nil, false, nil, false
+			probed := now
+			t.probed = &probed
+		}
+	}
+	result, delivered := "", false
+	if t.Path != "" {
+		line, sha := ReadResult(t.Path)
+		result = line
+		if result != "" && BeforeSend(t.Marker, sha) {
+			result = ""
+		}
+		if result != "" {
+			prior, ok := t.Marker.Value("delivered").(*pyjson.Object)
+			delivered = ok && prior.Truthy("sha256") && pyjson.Eq(sha, prior.Value("sha256"))
+		}
+	}
+	t.News = nil
+	if t.Spec != nil {
+		t.News = CheckpointNews(t.Spec)
+	}
+	texts, _ := pyjson.List(t.News.Value("texts"))
+	look := Observation{State: t.State, Error: t.Error, HasFile: t.Path != "", Result: result, Delivered: delivered,
+		Checkpoints: texts, Owed: t.Owed, QuietS: t.QuietS(now), Reported: copySet(t.Reported), Screen: t.Screen,
+		Job: t.Job, GraceS: IdleGraceS, IdleS: t.IdleS(now), Notice: t.NoticeOn, NoticeS: JobNoticeS,
+		ResultUnsettled: t.ResultUnsettled}
+	if contains(SettledStates, t.State) {
+		look.Failure = t.Note
+	}
+	if t.State == "blocked" {
+		look.Dialog = t.Note
+	}
+	verdict := Judge(look)
+	if verdict.Ends && Once[verdict.Kind] {
+		t.Reported[string(verdict.Kind)] = true
+	}
+	return verdict
+}
+
+func copySet(set map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for key, value := range set {
+		out[key] = value
+	}
+	return out
+}
+
+// statOf is a file's (inode, mtime ns, size); nil when it cannot be read.
+func statOf(path string) fileStat {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	ino, mtime := inodeOf(info)
+	return &[3]int64{ino, mtime, info.Size()}
+}

@@ -1,0 +1,513 @@
+package lane
+
+// `lane send` and `wait` (sending.py): submit a prompt, then wait on the lane here or in a detached process. Go cannot
+// fork: the detached wait is this program run again (Detach) with what the submission left, and resumes at the wait.
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+// ArgError is a command line the command refuses as argparse's parser.error would: usage, then the message, exit 2.
+type ArgError struct{ Message string }
+
+func (e *ArgError) Error() string { return e.Message }
+
+func argError(format string, args ...any) error { return &ArgError{fmt.Sprintf(format, args...)} }
+
+// SendArgs are send's and wait's arguments.
+type SendArgs struct {
+	Command       string // "send" or "wait"
+	Lane          string
+	Text          *string
+	TextFile      *string
+	Brief         bool
+	NewResult     bool
+	NoWait        bool
+	CloseOnDone   bool
+	Foreground    bool
+	Thread        string
+	NoDetach      bool
+	TimeoutMin    float64
+	AsName        *string
+	NoCheckpoints bool
+}
+
+func notSent() int {
+	if ForwardResult != nil {
+		ForwardResult.Set("send_refused", true)
+	}
+	return 1
+}
+
+func unrecorded(lane string, err error) int {
+	Log(StatePath(lane, ".log"), "send refused: no assignment record: "+errText(err))
+	fmt.Fprintf(stderr, "%s lane %s: refused: its assignment record cannot be kept (%s), so a wait could not tell its "+
+		"result from an older one; nothing was sent. Check %s (%s) and send again once it names the pane's instance.\n",
+		MuxLabel(), lane, errText(err), MuxLabel(), ServerStatusCommand(""))
+	return notSent()
+}
+
+func noPane(lane string) int {
+	Log(StatePath(lane, ".log"), "send refused: no pane instance to key its assignment record to (agent_not_found)")
+	fmt.Fprintf(stderr, "%s lane %s: refused: no live pane to key its assignment record to (agent_not_found: its pane is "+
+		"gone, or no agent has the name); nothing was sent. Inspect the lane and its pane.\n", MuxLabel(), lane)
+	return notSent()
+}
+
+// printTo is print(text, file=None if foreground else sys.stderr).
+func printTo(foreground bool, text string) {
+	if foreground {
+		fmt.Fprintln(stdout, text)
+	} else {
+		fmt.Fprintln(stderr, text)
+	}
+}
+
+// SendOrWait submits a prompt (send), then waits on the lane here or in a detached process.
+func SendOrWait(args *SendArgs) (int, error) {
+	if args.TimeoutMin <= 0 {
+		return 0, argError("--timeout-min must be positive")
+	}
+	Delivery, Checkpointed, Notice = nil, false, false
+	clearCall()
+	who, err := CallerName(CallerEnv(), args.AsName)
+	if err != nil {
+		return 0, argError("%s", errText(err))
+	}
+	var remote *pyjson.Object
+	if Forwarded == nil && LaneName.MatchString(args.Lane) {
+		if remote, err = CheckedLane(args.Lane); err != nil {
+			return 0, err
+		}
+	}
+	resumed := DetachedState()
+	if resumed != nil {
+		return armAndWait(args, who, remote, resumed)
+	}
+	resultPath := ""
+	if args.Command == "send" {
+		given := 0
+		for _, set := range []bool{args.Text != nil, args.TextFile != nil, args.Brief} {
+			if set {
+				given++
+			}
+		}
+		if given != 1 {
+			return 0, argError("send takes the text, --file PATH or --brief, exactly one of them")
+		}
+		if args.Brief && args.NewResult {
+			return 0, argError("--brief waits on the brief's result file: it excludes --new-result")
+		}
+		if args.Brief && remote == nil {
+			record := LaneRecord(args.Lane)
+			if !record.Truthy("brief") || !record.Truthy("brief_result") {
+				return 0, argError("--brief: no brief for %s (%s brief writes it)", args.Lane, Tool)
+			}
+			text := Kickoff(record)
+			args.Text, resultPath = &text, pyjson.Str(record.Value("brief_result"))
+		}
+		if args.TextFile != nil {
+			data, err := os.ReadFile(expandUser(*args.TextFile))
+			if err == nil && !utf8Valid(string(data)) {
+				err = fmt.Errorf("'utf-8' codec can't decode bytes: invalid start byte")
+			}
+			if err != nil {
+				return 0, argError("--file %s: %s", *args.TextFile, osErrorText(err))
+			}
+			text := pyRstrip(strings.TrimPrefix(string(data), "\uFEFF"))
+			if strings.TrimSpace(text) == "" {
+				return 0, argError("--file %s is empty: nothing to send", *args.TextFile)
+			}
+			args.Text = &text
+		}
+	}
+	noWait := args.Command == "send" && args.NoWait
+	if noWait && (args.CloseOnDone || args.Foreground || args.Thread != "") {
+		return 0, argError("--no-wait arms no wait: it excludes --close-on-done, --foreground and --thread")
+	}
+	if !noWait && !args.Foreground && args.Thread == "" {
+		args.Thread = os.Getenv("CODEX_THREAD_ID")
+		args.Foreground = args.Thread == "" && os.Getenv("CLAUDE_CODE_SESSION_ID") != ""
+	}
+	if !noWait && !args.Foreground && args.Thread == "" {
+		return 0, argError("no Codex thread: run it from a Codex shell command or pass --thread; Claude Code " +
+			"(CLAUDE_CODE_SESSION_ID), Pi (the lane_wait tool) and Antigravity wait with --foreground")
+	}
+	if args.Foreground && AsyncList() {
+		fmt.Fprintf(stderr, "%s %s %s: %s\n", Tool, args.Command, args.Lane, AsyncRefusal)
+		Log(StatePath(args.Lane, ".log"), fmt.Sprintf("refused %s: run as `... &` in a compound shell command",
+			args.Command))
+		Notify(fmt.Sprintf("%s %s %s refused", Tool, args.Command, args.Lane), "It ran as `... &` inside a compound "+
+			"shell command; nothing was sent. Run one command per lane (or send --no-wait).")
+		return 1, nil
+	}
+	snapshot := StartRecord(args.Lane)
+	UseRecord(snapshot)
+	view := &View{Target: args.Lane, Who: who}
+	if remote == nil {
+		view = ViewOf(args.Lane, who, snapshot, true)
+	}
+	pidPath, err := view.PidPath()
+	if err != nil {
+		return 0, err
+	}
+	running := RunningWait(pidPath, args.Lane)
+	note := ""
+	if args.Command == "send" && args.NewResult && !LaneName.MatchString(args.Lane) {
+		return 0, argError("--new-result needs the lane's name, not a pane ID")
+	}
+	if args.CloseOnDone && !(args.Command == "send" && (args.NewResult || args.Brief)) &&
+		((remote == nil && view.ResultPath() == "") || (remote != nil && args.Command == "send")) {
+		return 0, argError("--close-on-done needs a result file (send --new-result or --brief, or an assignment that " +
+			"names one): only a RESULT: done line closes a lane")
+	}
+	var plan *Assigning
+	if args.Command == "send" && remote == nil {
+		briefPath := ""
+		if args.Brief {
+			briefPath = resultPath
+		}
+		if view.Error != "" {
+			return unrecorded(args.Lane, Fail("%s", view.Error)), nil
+		}
+		if view.Directory != "" && view.Where != nil {
+			plan, err = AssigningFor(args.Lane, snapshot, briefPath, args.NewResult, view.Directory, view.Where)
+			if err != nil {
+				return unrecorded(args.Lane, err), nil
+			}
+		}
+		if plan == nil {
+			return noPane(args.Lane), nil
+		}
+		if refused := AssignmentRefusal(plan, briefPath); refused != "" {
+			return 0, argError("%s", refused)
+		}
+	}
+	checkpoints := !args.NoCheckpoints
+	if args.Command == "send" && args.Brief && remote == nil {
+		text := Kickoff(LaneRecord(args.Lane))
+		args.Text = &text
+	}
+	path := StatePath(args.Lane, ".log")
+	os.MkdirAll(filepath.Dir(path), 0o777)
+	if snapshot.Len() > 0 {
+		if backend, err := CurrentBackend(); err == nil && backend.RestoresIdentity() {
+			LaneLook(args.Lane, true, snapshot)
+		}
+	}
+	if args.Command == "send" && remote != nil {
+		machine := pyjson.Str(remote.Value("machine"))
+		submitted, err := ForwardSend(args.Lane, derefOr(args.Text, ""), args.Brief, args.NewResult, remote)
+		if err != nil {
+			return 0, err
+		}
+		if submitted.Code == 2 && submitted.Refused() == "" {
+			Log(path, fmt.Sprintf("send to %s refused on %s: %s", args.Lane, machine, LastError(submitted)))
+			return 2, nil
+		}
+		if submitted.Code != 0 {
+			failure := strings.TrimSpace(submitted.Stdout + submitted.Stderr)
+			if failure == "" {
+				failure = fmt.Sprintf("send on %s failed", machine)
+			}
+			Log(path, fmt.Sprintf("sent to %s on %s: %s", args.Lane, machine, cut(failure, 300)))
+			refusedThere := submitted.Trailer != nil && submitted.Trailer.Truthy("send_refused")
+			if !refusedThere {
+				printTo(args.Foreground, failure)
+			}
+			if submitted.Refused() != "" || refusedThere || !args.Foreground {
+				return 1, nil
+			}
+			return 0, nil
+		}
+		Log(path, fmt.Sprintf("sent to %s on %s", args.Lane, machine))
+		sendID, _ := submitted.Trailer.Object("send_ids").Value(args.Lane).(string)
+		DropStaleCursors(args.Lane, sendID)
+		if noWait {
+			fmt.Fprintln(stdout, strings.TrimRight(submitted.Stdout, "\n"))
+			return 0, nil
+		}
+	} else if args.Command == "send" && args.NewResult {
+		allocated, err := NewResultFile(args.Lane)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s lane %s: no result file allocated (%s); nothing was sent.\n", MuxLabel(), args.Lane,
+				errText(err))
+			return notSent(), nil
+		}
+		resultPath = allocated
+		text := *args.Text + fmt.Sprintf("\n\nWrite your whole result to %s, in English; its last line is "+
+			"`RESULT: done` or `RESULT: BLOCKED <reason>`, with nothing after it.", resultPath)
+		args.Text = &text
+		note = fmt.Sprintf(" New result file %s.", resultPath)
+	}
+	if args.Command == "send" && remote == nil {
+		code, done, err := submitSend(args, who, plan, snapshot, resultPath, path, &note, running, noWait, checkpoints)
+		if done || err != nil {
+			return code, err
+		}
+	}
+	by := fmt.Sprintf("%s %s", Tool, args.Command)
+	replaced, err := ReplaceRunning(pidPath, running, by)
+	if err != nil {
+		return 0, err
+	}
+	if replaced != nil {
+		Log(path, fmt.Sprintf("replaced the earlier wait pid=%d", *replaced))
+	}
+	state := pyjson.NewObject("note", note, "result", resultPath, "snapshot", snapshot)
+	if args.Foreground {
+		OwnGroup()
+	} else if !args.NoDetach {
+		detached, _, err := Detach(state)
+		if err != nil {
+			return 0, err
+		}
+		if !detached {
+			fmt.Fprintf(stdout, "armed: %s %s %s wakes Codex thread %s within %s min; log %s.%s\n", Tool, args.Command,
+				args.Lane, args.Thread, pyjson.FormatG(args.TimeoutMin), path, note)
+			return 0, nil
+		}
+	}
+	return waitArmed(args, who, remote, view, snapshot, note, resultPath, pidPath, path, checkpoints)
+}
+
+// submitSend is a local send's submission: (exit code, whether the command ends here).
+func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *pyjson.Object, resultPath, path string,
+	note *string, running *Running, noWait, checkpoints bool) (int, bool, error) {
+	sent := now()
+	marker := pyjson.NewObject("time", sent)
+	spec, err := checkpointSpecChecked(args.Lane, marker, checkpoints)
+	if err != nil {
+		printTo(args.Foreground, fmt.Sprintf("%s lane %s: %s; nothing was sent.", MuxLabel(), args.Lane, errText(err)))
+		if args.Foreground {
+			return 0, true, nil
+		}
+		return 1, true, nil
+	}
+	if spec != nil {
+		marker.Set("checkpoints", spec)
+	}
+	if plan != nil {
+		if _, err := plan.Begin(resultPath, spec, &sent); err != nil {
+			if isKind(err, lockBusyErr) {
+				fmt.Fprintf(stderr, "%s lane %s: state lock busy: nothing was sent (not a lane result).\n", MuxLabel(),
+					args.Lane)
+				return notSent(), true, nil
+			}
+			if isLane(err) {
+				return 0, true, err
+			}
+			return unrecorded(args.Lane, err), true, nil
+		}
+	}
+	failure, submittedNote, shown, err := Submit(args.Lane, *args.Text)
+	if err != nil {
+		return 0, true, err
+	}
+	*note += submittedNote
+	if plan != nil && plan.Snapshot != nil {
+		if line, err := plan.Submitted(failure, shown); err != nil {
+			Log(path, "assignment not updated after the submission: "+errText(err))
+		} else {
+			Log(path, "assignment: "+line)
+		}
+	}
+	if failure != nil {
+		Log(path, fmt.Sprintf("sent to %s: %s", args.Lane, *failure))
+	} else {
+		Log(path, fmt.Sprintf("sent to %s%s", args.Lane, *note))
+	}
+	var sentID any
+	if plan != nil && plan.Snapshot != nil {
+		sentID = plan.Snapshot.Value("send_id")
+	}
+	if id, ok := sentID.(string); ok && ForwardResult != nil && failure == nil {
+		ids, _ := ForwardResult.Value("send_ids").(*pyjson.Object)
+		if ids == nil {
+			ids = pyjson.NewObject()
+			ForwardResult.Set("send_ids", ids)
+		}
+		ids.Set(args.Lane, id)
+	}
+	outcome := any(nil)
+	if failure != nil {
+		outcome = "failed"
+	} else if shown != "" {
+		outcome = shown
+	}
+	UsageRecord("send", "target", args.Lane, "send_id", sentID, "caller", who, "backend", backendName(), "kind",
+		snapshot.Value("kind"), "outcome", outcome, "armed", !noWait)
+	if failure != nil {
+		printTo(args.Foreground, *failure)
+		if args.Foreground {
+			return 0, true, nil
+		}
+		return 1, true, nil
+	}
+	if noWait {
+		after := fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, args.Lane, Tool)
+		if running != nil {
+			after = fmt.Sprintf(" The armed wait (pid %d) carries on.", running.PID)
+		}
+		fmt.Fprintf(stdout, "%s lane %s: sent (--no-wait).%s%s\n", MuxLabel(), args.Lane, *note, after)
+		return 0, true, nil
+	}
+	return 0, false, nil
+}
+
+// checkpointSpecChecked is checkpoint_spec(..., fresh=True, watched=checkpoints), its LaneError returned.
+func checkpointSpecChecked(lane string, marker *pyjson.Object, watched bool) (spec *pyjson.Object, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if laneErr, ok := recovered.(*LaneError); ok {
+				spec, err = nil, laneErr
+				return
+			}
+			panic(recovered)
+		}
+	}()
+	return CheckpointSpec(lane, marker, true, watched), nil
+}
+
+func backendName() any {
+	if backend, err := CurrentBackend(); err == nil {
+		return backend.Name()
+	}
+	return nil
+}
+
+// armAndWait is the detached copy's part: the wait the original armed, never a second submission.
+func armAndWait(args *SendArgs, who string, remote, state *pyjson.Object) (int, error) {
+	snapshot, _ := state.Value("snapshot").(*pyjson.Object)
+	if snapshot == nil {
+		snapshot = pyjson.NewObject()
+	}
+	UseRecord(snapshot)
+	view := &View{Target: args.Lane, Who: who}
+	if remote == nil {
+		view = ViewOf(args.Lane, who, snapshot, true)
+	}
+	pidPath, err := view.PidPath()
+	if err != nil {
+		return 0, err
+	}
+	if _, _, err := Detach(nil); err != nil {
+		return 0, err
+	}
+	return waitArmed(args, who, remote, view, snapshot, state.Str("note"), state.Str("result"), pidPath,
+		StatePath(args.Lane, ".log"), !args.NoCheckpoints)
+}
+
+// waitArmed arms the wait (its pid marker, its stop handler), waits and delivers the outcome.
+func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, snapshot *pyjson.Object, note,
+	resultPath, pidPath, path string, checkpoints bool) (int, error) {
+	releasePid := func() {
+		marker := Moved(pidPath)
+		if data := readJSON(marker); data != nil {
+			if pid, ok := pyjson.Int(data.Value("pid")); ok && pid == int64(os.Getpid()) {
+				os.Remove(marker)
+			}
+		}
+	}
+	stopped := func(sig os.Signal) {
+		Current.Terminate()
+		message := StoppedMessage(args.Lane, pidPath)
+		Log(Moved(path), fmt.Sprintf("stopped by %s: %s", signalName(sig), message))
+		Delivery = nil
+		releasePid()
+		if args.Foreground {
+			fmt.Fprintln(stdout, message)
+		}
+		runAtStop()
+		if strings.Contains(message, fmt.Sprintf("(exit %d:", ReplacedExit)) {
+			os.Exit(ReplacedExit)
+		}
+		os.Exit(0)
+	}
+	ReplacedMarkers = []string{ReplacedMarker(pidPath)}
+	restore := installStop(stopped)
+	os.MkdirAll(filepath.Dir(pidPath), 0o777)
+	writeJSON(pidPath, pyjson.NewObject("pid", os.Getpid(), "lane", args.Lane))
+	ArmLive(args.Lane)
+	if remote == nil {
+		view = Reread(view)
+		UsageRecord("arm", "target", args.Lane, "send_id", view.SendID(), "caller", who, "backend", backendName(),
+			"kind", snapshot.Value("kind"))
+	}
+	line := fmt.Sprintf("armed lane=%s timeout=%smin pid=%d", args.Lane, pyjson.FormatG(args.TimeoutMin), os.Getpid())
+	if !args.Foreground {
+		line += " thread=" + args.Thread
+	}
+	if judged := orDefault(resultPath, view.ResultPath()); judged != "" {
+		line += " result=" + judged
+	}
+	if args.CloseOnDone {
+		line += " close_on_done"
+	}
+	Log(path, line)
+	var pending *Pending
+	var message string
+	forwardedCode := 0
+	if remote != nil {
+		message, forwardedCode, pending = ForwardWait(args.Lane, args.TimeoutMin, args.CloseOnDone, args.AsName, remote)
+	} else {
+		message = WaitMessage(args.Lane, args.TimeoutMin, note, args.CloseOnDone, checkpoints, snapshot, view)
+		path, pidPath = Moved(path), Moved(pidPath)
+		for index, marker := range ReplacedMarkers {
+			ReplacedMarkers[index] = Moved(marker)
+		}
+	}
+	Log(path, message)
+	releasePid()
+	beginDelivering()
+	defer func() {
+		restore()
+		endDelivering()
+		clearCall()
+	}()
+	exitCode := 0
+	announced, delivered := false, false
+	if args.Foreground {
+		_, err := fmt.Fprintln(stdout, message)
+		delivered = err == nil
+		if Checkpointed {
+			exitCode = CheckpointExit
+		}
+		if remote != nil && forwardedCode != 0 && forwardedCode != CheckpointExit {
+			exitCode = forwardedCode
+		}
+	} else {
+		title := " needs its coordinator"
+		if Notice {
+			title = ": job notice"
+		} else if Checkpointed {
+			title = ": checkpoint"
+		}
+		woken := Wake(args.Lane, args.Thread, message, path, title)
+		delivered, announced = woken == Queued, woken == Notified
+	}
+	Commit(delivered, announced)
+	if delivered && pending != nil {
+		pending.Take()
+	}
+	return exitCode, nil
+}
+
+// signalName is signal.Signals(signum).name.
+func signalName(sig os.Signal) string {
+	switch sig {
+	case syscall.SIGTERM:
+		return "SIGTERM"
+	case syscall.SIGHUP:
+		return "SIGHUP"
+	case syscall.SIGINT:
+		return "SIGINT"
+	}
+	return sig.String()
+}
