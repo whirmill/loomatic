@@ -189,6 +189,9 @@ func TestAnOutcomeThatWasNotDeliveredLeavesTheCursorHere(t *testing.T) {
 	timer := time.AfterFunc(60*time.Second, func() { wait.Process.Kill() })
 	wait.Wait()
 	timer.Stop()
+	if status := wait.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() || wait.ProcessState.ExitCode() != 0 {
+		t.Fatalf("the wait whose outcome nobody read ended by %v (Python: BrokenPipeError caught, exit 0)", wait.ProcessState)
+	}
 	if assignmentOf(f.peer, "fix-x")["send_id"] != before["send_id"] || exists(f.lanes+"/fix-x/.meta/cursor-w9:p1") {
 		t.Fatal("given to this caller")
 	}

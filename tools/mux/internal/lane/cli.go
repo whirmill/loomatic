@@ -4,7 +4,11 @@ package lane
 
 import (
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
+	"sync"
+	"syscall"
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
@@ -333,7 +337,13 @@ func ShowHelp(topic string) int {
 
 // Main is `lane`'s command line with backend for new lanes ("" for none chosen: only the commands keyed by a lane
 // record run); `guard` prints its retirement and exits 2 (mux_dispatch.core.run_lane).
+// brokenPipes makes a write to a closed pipe an EPIPE error here, never the end of this process, as Python ignores
+// SIGPIPE (a foreground outcome nobody reads is then recorded as not delivered); handled, not ignored, so the
+// commands this process starts get the default disposition back at exec.
+var brokenPipes sync.Once
+
 func Main(argv []string, backend string) int {
+	brokenPipes.Do(func() { signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) })
 	resetCtx()
 	LauncherBackend, Tool = backend, "lane"
 	commandWords = append([]string{Tool}, argv...)
