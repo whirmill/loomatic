@@ -209,6 +209,11 @@ func TestRerouteClosesRestartsOnTheNextRouteAndResendsTheBrief(t *testing.T) {
 		record["brief"] != before["brief"] || record["brief_result"] != before["brief_result"] || record["brief_writer"] != true {
 		t.Fatal(record)
 	}
+	// The restarted lane's directory is new: the kept brief's result name is reserved in it again, so a brief made in
+	// the same second never gets it (its `send --brief` would be refused as already sent).
+	if !exists(r.lanes() + "/rev-r/.meta/reserved/" + filepath.Base(before["brief_result"].(string))) {
+		t.Fatal("the kept brief's result name is not reserved in the restarted lane")
+	}
 	prompt := lastOf(r.callsOf("agent prompt rev-r"))
 	if !strings.Contains(prompt, "Read and follow "+before["brief"].(string)+". Write your whole result to "+before["brief_result"].(string)+";") ||
 		!strings.Contains(prompt, "The previous lane rev-r stopped on its route's quota or credit limit (agy/gemini-4-neon-high: ⚠ Individual quota reached.") ||
@@ -222,8 +227,13 @@ func TestRerouteClosesRestartsOnTheNextRouteAndResendsTheBrief(t *testing.T) {
 		t.Fatal(again)
 	}
 	task := r.base + "/task.md"
-	r.lane([]string{"brief", "rev-r", "--task", task, "--read-only"}, r.table)
-	r.lane([]string{"send", "rev-r", "--brief", "--no-wait"}, r.table)
+	prompts := len(r.callsOf("agent prompt rev-r"))
+	if briefed := r.lane([]string{"brief", "rev-r", "--task", task, "--read-only"}, r.table); briefed.code != 0 {
+		t.Fatal(briefed.code, briefed.stdout, briefed.stderr)
+	}
+	if sent := r.lane([]string{"send", "rev-r", "--brief", "--no-wait"}, r.table); sent.code != 0 || len(r.callsOf("agent prompt rev-r")) != prompts+1 {
+		t.Fatalf("send: %d %q %q", sent.code, sent.stdout, sent.stderr)
+	}
 	if strings.Contains(lastOf(r.callsOf("agent prompt rev-r")), "The previous lane rev-r stopped") {
 		t.Error("a restart note on a new brief")
 	}

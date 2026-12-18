@@ -11,7 +11,8 @@ import (
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
 )
 
-var forbiddenHeavyTokens = []string{"herdr-heavy", "HERDR_HEAVY_", "/tmp/herdr-heavy"}
+// The legacy names, spelled in parts (onlyengine2_test.go; the tracked-files guard flags them whole).
+var forbiddenHeavyTokens = []string{legacyHeavy, legacyHeavyEnv, "/tmp/" + legacyHeavy}
 
 func legacyHeavyIn(text string) string {
 	for _, token := range forbiddenHeavyTokens {
@@ -33,9 +34,9 @@ func TestHeavyReportAndHermeticGuardUseLaneHeavyEnvOnly(t *testing.T) {
 		t.Fatal(neutral)
 	}
 	t.Setenv("LOOMATIC_TEST_CONSTANTS", "{}")
-	t.Setenv("HERDR_HEAVY_BIN", fake)
+	t.Setenv(legacyHeavyEnv+"BIN", fake)
 	if legacy := HeavyReport(false); legacy == nil || pyjson.Eq(legacy.Value("max"), 77) {
-		t.Error("HERDR_HEAVY_BIN was not ignored:", legacy)
+		t.Error(legacyHeavyEnv+"BIN was not ignored:", legacy)
 	}
 }
 
@@ -60,7 +61,7 @@ func TestLaneTextsAndHelpContainNoLegacyHeavyNames(t *testing.T) {
 	for key, report := range map[string]string{
 		"ok":         `{"load": [0.2], "cores": 8, "lane_budget": 5, "lane_budget_source": "LANE_HEAVY_LANE_BUDGET", "slots": [], "max": 2}`,
 		"unavail":    `{}`,
-		"legacy_src": `{"load": [0.2], "cores": 8, "lane_budget": 5, "lane_budget_source": "HERDR_HEAVY_LANE_BUDGET", "slots": [], "max": 2}`,
+		"legacy_src": `{"load": [0.2], "cores": 8, "lane_budget": 5, "lane_budget_source": "` + legacyHeavyEnv + `LANE_BUDGET", "slots": [], "max": 2}`,
 	} {
 		text, err := CapCheck("demo", false, pyjson.LoadsObject(report))
 		if err != nil {

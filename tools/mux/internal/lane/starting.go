@@ -1004,7 +1004,10 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
 	}
-	data.Update(BriefFields(nilObject(args.KeepBrief)))
+	if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
+		data.Update(kept)
+		ReserveResult(args.Name, pyjson.Str(kept.Value("brief_result")))
+	}
 	if resume != "" {
 		data.Set("resume", resume)
 	}

@@ -71,6 +71,24 @@ func NewResultFile(lane string) (string, error) {
 	}
 }
 
+// ReserveResult reserves a kept result file's name again: a restart (lane reroute) keeps its brief while its lane
+// directory, and the reservations in it, are new, so a brief allocated in the same second would get the same name
+// and its `send --brief` be refused as already sent. (The Python engine has the same gap; its slower processes hide
+// it.) A name outside the lane's directory is not one NewResultFile gave out: it is left alone.
+func ReserveResult(lane, path string) {
+	if path == "" || filepath.Dir(path) != LaneDir(lane) {
+		return
+	}
+	reserved, err := ReservedDir(lane)
+	if err != nil || os.MkdirAll(reserved, 0o777) != nil {
+		return
+	}
+	fd, err := syscall.Open(filepath.Join(reserved, filepath.Base(path)), syscall.O_WRONLY|syscall.O_CREAT|syscall.O_CLOEXEC, 0o600)
+	if err == nil {
+		syscall.Close(fd)
+	}
+}
+
 // lexists is os.path.lexists.
 func lexists(path string) bool {
 	_, err := os.Lstat(path)
