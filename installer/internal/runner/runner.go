@@ -14,9 +14,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/whirmill/loomatic/installer/internal/paths"
 )
@@ -320,17 +324,69 @@ func lookupIn(name string, env []string) (string, bool) {
 	return "", false
 }
 
-func (r *Runner) run(argv []string, options Options, env []string) (Result, error) {
-	// The run's context: its cancellation (SIGTERM, SIGHUP: app.ApplyInstall) kills the command, as subprocess.run
-	// kills its child when the Python's signal handler raises.
-	cmd := command(r.ctx(), argv, options.Cwd, env)
-	var stdout, stderr bytes.Buffer
-	if options.Capture {
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	} else {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.out(), r.err()
+// CancelGrace is how long a cancelled command has between SIGTERM and SIGKILL; past it the run also stops waiting
+// for the output a descendant that outlived it still holds open.
+var CancelGrace = 2 * time.Second
+
+// terminalForeground reports this process's group is its controlling terminal's foreground group: the terminal's
+// signals (Ctrl-C, a hangup) reach it and its commands, and a command there may prompt on the terminal.
+var terminalForeground = func() bool {
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
 	}
-	err := cmd.Run()
+	defer tty.Close()
+	foreground, err := unix.IoctlGetInt(int(tty.Fd()), unix.TIOCGPGRP)
+	return err == nil && foreground == unix.Getpgrp()
+}
+
+func (r *Runner) run(argv []string, options Options, env []string) (Result, error) {
+	// The run's context: its cancellation (SIGTERM, SIGHUP: app.ApplyInstall) stops the command with SIGTERM, then
+	// SIGKILL past CancelGrace, as subprocess.run kills its child when the Python's signal handler raises. In the
+	// terminal's foreground group a command stays in the installer's group (it may prompt there, and Ctrl-C, which
+	// the installer does not catch, must reach it): only the command itself is signalled. Elsewhere it runs in its own
+	// process group and the whole group is stopped, so no descendant outlives the run.
+	cmd := command(r.ctx(), argv, options.Cwd, env)
+	ownGroup := !terminalForeground()
+	if ownGroup {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	signal := func(sig syscall.Signal) error {
+		if ownGroup {
+			return syscall.Kill(-cmd.Process.Pid, sig)
+		}
+		return cmd.Process.Signal(sig)
+	}
+	var cancelledAt atomic.Int64 // when the cancellation signalled the command (UnixNano), 0 before
+	cmd.Cancel = func() error {
+		cancelledAt.Store(time.Now().UnixNano())
+		time.AfterFunc(CancelGrace, func() { _ = signal(syscall.SIGKILL) })
+		return signal(syscall.SIGTERM)
+	}
+	var stdout, stderr bytes.Buffer
+	var output outputs
+	var err error
+	if options.Capture {
+		cmd.Stdout, cmd.Stderr, err = output.attach(&stdout, &stderr)
+	} else {
+		cmd.Stdin = os.Stdin
+		cmd.Stdout, cmd.Stderr, err = output.attach(r.out(), r.err())
+	}
+	if err == nil {
+		if err = cmd.Start(); err == nil {
+			output.started()
+			err = cmd.Wait()
+			// A cancelled run waits for the output only CancelGrace: a descendant holding it never hangs the run.
+			output.wait(r.ctx())
+			if at := cancelledAt.Load(); at != 0 && ownGroup {
+				// Its leader is gone: what is left of its group has until the grace, then is killed.
+				stopGroup(cmd.Process.Pid, time.Unix(0, at).Add(CancelGrace))
+			}
+		} else {
+			output.started()
+			output.wait(nil)
+		}
+	}
 	result := Result{Command: argv, Stdout: stdout.String(), Stderr: stderr.String()}
 	var exitError *exec.ExitError
 	switch {
@@ -343,6 +399,92 @@ func (r *Runner) run(argv []string, options Options, env []string) (Result, erro
 		return result, &Program{argv, err}
 	}
 	return result, nil
+}
+
+// stopGroup waits until deadline for the cancelled process group pgid (sent SIGTERM) to end, then kills what is
+// left of it. Its leader is reaped by then, but a group's ID is not reused while the group has a member.
+func stopGroup(pgid int, deadline time.Time) {
+	for syscall.Kill(-pgid, 0) == nil {
+		if !time.Now().Before(deadline) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// outputs is a command's output pipes, copied to their writers (as os/exec copies its own), so that a cancelled run
+// can stop waiting for them; a normal run reads them to the end, as subprocess does.
+type outputs struct {
+	readers, writers []*os.File
+	copies           sync.WaitGroup
+}
+
+// attach is the files a command writes stdout and errors to: a writer that is a file itself, else a pipe copied to
+// it (one for both when they are the same writer).
+func (o *outputs) attach(stdout, stderr io.Writer) (io.Writer, io.Writer, error) {
+	out, err := o.pipe(stdout)
+	if err != nil {
+		return nil, nil, err
+	}
+	if stderr == stdout {
+		return out, out, nil
+	}
+	errs, err := o.pipe(stderr)
+	return out, errs, err
+}
+
+func (o *outputs) pipe(writer io.Writer) (io.Writer, error) {
+	if file, ok := writer.(*os.File); ok {
+		return file, nil
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		o.started()
+		o.wait(nil)
+		return nil, err
+	}
+	o.readers, o.writers = append(o.readers, read), append(o.writers, write)
+	o.copies.Add(1)
+	go func() {
+		defer o.copies.Done()
+		_, _ = io.Copy(writer, read)
+	}()
+	return write, nil
+}
+
+// started closes this process's copies of the pipes' write ends: only the command's keep them open.
+func (o *outputs) started() {
+	for _, write := range o.writers {
+		write.Close()
+	}
+	o.writers = nil
+}
+
+// wait waits for every output to be copied to the end; once ctx (when not nil) is done, only CancelGrace more
+// (the command is killed by then), then it closes the pipes.
+func (o *outputs) wait(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		o.copies.Wait()
+		close(done)
+	}()
+	var cancelled <-chan struct{}
+	if ctx != nil {
+		cancelled = ctx.Done()
+	}
+	select {
+	case <-done:
+	case <-cancelled:
+		select {
+		case <-done:
+		case <-time.After(CancelGrace):
+		}
+	}
+	for _, read := range o.readers {
+		read.Close()
+	}
+	<-done
 }
 
 // exitCode is subprocess's returncode: the exit status, or -N for a signal N.

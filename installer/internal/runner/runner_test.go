@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -40,11 +43,11 @@ func stdinThatNeverEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Dup2(int(read.Fd()), 0); err != nil {
+	if err := unix.Dup2(int(read.Fd()), 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = syscall.Dup2(saved, 0)
+		_ = unix.Dup2(saved, 0)
 		syscall.Close(saved)
 		read.Close()
 		write.Close()
@@ -116,5 +119,105 @@ func TestACancelledRunStopsItsRunningCommand(t *testing.T) {
 	_, err := runner.Run([]string{"sh", "-c", "sleep 5"}, Options{})
 	if elapsed := time.Since(started); elapsed > 3*time.Second || !errors.Is(err, context.Canceled) {
 		t.Fatalf("the command ran on for %v after the cancellation: %v", elapsed, err)
+	}
+}
+
+// cancelling is a run cancelled 200ms in, with a short grace and the terminal's foreground group (or not) as given.
+func cancelling(t *testing.T, foreground bool, out io.Writer) *Runner {
+	t.Helper()
+	savedGrace, savedForeground := CancelGrace, terminalForeground
+	CancelGrace, terminalForeground = 500*time.Millisecond, func() bool { return foreground }
+	t.Cleanup(func() { CancelGrace, terminalForeground = savedGrace, savedForeground })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	time.AfterFunc(200*time.Millisecond, cancel)
+	return &Runner{Out: out, Err: out, Context: ctx}
+}
+
+// running reports a process whose command line has marker (a sleep of a unique duration) is still there.
+func running(t *testing.T, marker string) bool {
+	t.Helper()
+	time.Sleep(100 * time.Millisecond) // a killed process's reaping
+	found, _ := exec.Command("pgrep", "-f", marker).Output()
+	return strings.TrimSpace(string(found)) != ""
+}
+
+// A cancelled command's group is stopped (#311, PR #321's re-review): its captured output is a pipe a forked
+// grandchild holds, and the run neither waits for that grandchild nor leaves it running.
+func TestACancelledRunStopsTheGroupOfACommandWhoseGrandchildHoldsItsOutput(t *testing.T) {
+	t.Cleanup(func() { _ = exec.Command("pkill", "-KILL", "-f", "sleep 7.131").Run() })
+	runner := cancelling(t, false, &bytes.Buffer{})
+	started := time.Now()
+	_, err := runner.Run([]string{"sh", "-c", "sleep 7.131; true"}, Options{Capture: true})
+	if elapsed := time.Since(started); elapsed > 3*time.Second || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the run waited %v for the grandchild holding its output: %v", elapsed, err)
+	}
+	if running(t, "sleep 7.131") {
+		t.Fatal("the cancelled command's grandchild is still running")
+	}
+}
+
+// A grandchild that ignores SIGTERM and writes to a file (no pipe to wait on) is killed past the grace, never left
+// running after the run.
+func TestACancelledRunKillsAGrandchildThatIgnoresSigterm(t *testing.T) {
+	t.Cleanup(func() { _ = exec.Command("pkill", "-KILL", "-f", "sleep 7.257").Run() })
+	log, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	runner := cancelling(t, false, log)
+	started := time.Now()
+	_, err = runner.Run([]string{"sh", "-c", "trap '' TERM; sleep 7.257 & wait"}, Options{})
+	if elapsed := time.Since(started); elapsed > 3*time.Second || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the run went on %v after the cancellation: %v", elapsed, err)
+	}
+	if running(t, "sleep 7.257") {
+		t.Fatal("the grandchild that ignored SIGTERM outlived the run")
+	}
+}
+
+// In the terminal's foreground group the command shares the installer's group (it may prompt; Ctrl-C reaches it):
+// the cancellation sends it SIGTERM first, and a grandchild still holding the output does not hang the run.
+func TestACancelledRunInTheTerminalsGroupTermsItsCommandAndStopsWaitingForItsOutput(t *testing.T) {
+	t.Cleanup(func() { _ = exec.Command("pkill", "-KILL", "-f", "sleep 7.373").Run() })
+	var out bytes.Buffer
+	runner := cancelling(t, true, &out)
+	started := time.Now()
+	_, err := runner.Run([]string{"sh", "-c", "trap 'echo stopped by TERM\"ed\"; exit 7' TERM; sleep 7.373 & wait"}, Options{})
+	if elapsed := time.Since(started); elapsed > 3*time.Second || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the run waited %v for the output a grandchild holds: %v", elapsed, err)
+	}
+	if !strings.Contains(out.String(), "stopped by TERMed") { // the trap's output, not the logged command
+		t.Fatalf("the command was not sent SIGTERM first: %q", out.String())
+	}
+}
+
+// A run that is not cancelled reads a command's output to the end, also what a descendant writes after the command
+// exited (as subprocess.run does).
+func TestARunReadsTheOutputADescendantWritesAfterTheCommandExited(t *testing.T) {
+	runner := &Runner{Out: &bytes.Buffer{}}
+	result, err := runner.Run([]string{"sh", "-c", "(sleep 0.8; echo late) & echo early"}, Options{Capture: true})
+	if err != nil || result.ReturnCode != 0 || result.Stdout != "early\nlate\n" {
+		t.Fatalf("got %+v, %v", result, err)
+	}
+}
+
+// The command ends at SIGTERM but its grandchild ignores it: the run returns only once that grandchild is killed
+// (past the grace), never leaving it to a timer that this process may not live to fire.
+func TestACancelledRunDoesNotReturnBeforeItsGroupIsStopped(t *testing.T) {
+	t.Cleanup(func() { _ = exec.Command("pkill", "-KILL", "-f", "sleep 7.419").Run() })
+	log, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	runner := cancelling(t, false, log)
+	_, err = runner.Run([]string{"sh", "-c", "(trap '' TERM; sleep 7.419) & wait"}, Options{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	if running(t, "sleep 7.419") {
+		t.Fatal("the run returned with its cancelled command's grandchild still running")
 	}
 }
