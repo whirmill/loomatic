@@ -45,7 +45,7 @@ type Deps struct {
 	Home           string // "": $HOME
 	Environ        []string
 	Stdout, Stderr io.Writer
-	// Python is the interpreter of the Python probes ("": hconfig.BootstrapPython()).
+	// Python is the interpreter of the Python probes ("": hconfig.BootstrapPython on Environ's PATH).
 	Python string
 	// Runtime overrides the Go probes' queries (tests): nil for the real ones.
 	PinnedClaude          func() (bool, string)
@@ -283,7 +283,8 @@ func (r *runner) probeCommand(script string, arguments ...string) []string {
 	}
 	python := r.deps.Python
 	if python == "" {
-		python = hconfig.BootstrapPython()
+		path, _ := r.lookup("PATH")
+		python = hconfig.BootstrapPython(path)
 	}
 	if python == "" {
 		return nil
@@ -493,7 +494,8 @@ func (r *runner) providerTerminalReason(name string) string {
 	}
 	python := r.deps.Python
 	if python == "" {
-		python = hconfig.BootstrapPython()
+		path, _ := r.lookup("PATH")
+		python = hconfig.BootstrapPython(path)
 	}
 	if python == "" {
 		return "python3 3.11+ is not on PATH (check_provider_smoke.py stays Python until the mux unit's Go port)"

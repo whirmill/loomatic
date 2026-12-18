@@ -113,17 +113,23 @@ func LookPath(name, path string) string {
 }
 
 // BootstrapPython is the interpreter the hooks run on when no pinned one was verified (the Python's own
-// interpreter there; the Go installer has none): the first python3 on PATH, by its absolute path, when it is
-// Python 3.11+, else "". A deliberate difference of the Go port: the Python recorded itself.
-var BootstrapPython = func() string {
-	found := LookPath("python3", os.Getenv("PATH"))
-	if found == "" || !filepath.IsAbs(found) {
-		return ""
+// interpreter there; the Go installer has none): the first python3 in an absolute directory of pathEnv (the run's
+// PATH; empty and relative entries are skipped, as UVExecutable's), when it is Python 3.11+, else "". A deliberate
+// difference of the Go port: the Python recorded itself.
+var BootstrapPython = func(pathEnv string) string {
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		candidate := filepath.Join(dir, "python3")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			if !PythonAtLeast(candidate, MinPython) {
+				return ""
+			}
+			return candidate
+		}
 	}
-	if !PythonAtLeast(found, MinPython) {
-		return ""
-	}
-	return found
+	return ""
 }
 
 // PythonAtLeast reports python runs and is at least version.
@@ -175,7 +181,7 @@ func parts(path, home string) []string {
 func HookPythonProblem(home, python string) string {
 	target := python
 	if target == "" {
-		target = BootstrapPython()
+		target = BootstrapPython(os.Getenv("PATH")) // these take no environment: this process's
 		if target == "" {
 			return fmt.Sprintf("Python %d.%d+ is required to record the hooks' interpreter", MinPython[0], MinPython[1])
 		}
@@ -224,7 +230,7 @@ func RecordHookPython(home, python string) (bool, error) {
 	}
 	target := python
 	if target == "" {
-		target = BootstrapPython()
+		target = BootstrapPython(os.Getenv("PATH")) // these take no environment: this process's
 	}
 	link := filepath.Join(home, HookPython)
 	if current, err := os.Readlink(link); err == nil && current == target {

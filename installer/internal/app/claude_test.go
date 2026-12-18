@@ -278,7 +278,7 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 		return nil
 	})
 	expected := []string{".local/state/loomatic/installed.json"}
-	if python := hconfig.BootstrapPython(); python != "" {
+	if python := hconfig.BootstrapPython(os.Getenv("PATH")); python != "" {
 		expected = []string{hconfig.HookPython, ".local/state/loomatic/installed.json"}
 		linked, _ := os.Stat(filepath.Join(home, hconfig.HookPython))
 		interpreter, _ := os.Stat(python)

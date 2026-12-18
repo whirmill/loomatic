@@ -160,7 +160,7 @@ func TestLaneRunsTheInstalledMuxEngine(t *testing.T) {
 		tree(t, filepath.Join(repo, "tools/mux/lib/mux_lane"))) {
 		t.Fatal("the installed mux_lane differs from the repository's")
 	}
-	python := hconfig.BootstrapPython()
+	python := hconfig.BootstrapPython(os.Getenv("PATH"))
 	if python == "" {
 		t.Skip("lane is Python: no python3 3.11+ on PATH")
 	}

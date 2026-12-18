@@ -61,7 +61,7 @@ func TestBareVerifyNeverDispatchesAProviderOrHarnessLiveProbe(t *testing.T) {
 // python3 3.11+ (it stays Python): skipped without one.
 func guardRun(t *testing.T, commands ...string) (*verifyRun, string) {
 	t.Helper()
-	python := hconfig.BootstrapPython()
+	python := hconfig.BootstrapPython(os.Getenv("PATH"))
 	if python == "" {
 		t.Skip("no python3 3.11+: check_provider_smoke.py's terminal guard stays Python")
 	}

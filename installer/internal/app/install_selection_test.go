@@ -299,7 +299,7 @@ func TestChafaAndYamlToolsAreRetiredWithAOnceOnlyNotice(t *testing.T) {
 	t.Setenv("PATH", system)
 	savedInstallers, savedSite := availableInstallers, userSitePackages
 	t.Cleanup(func() { availableInstallers, userSitePackages = savedInstallers, savedSite })
-	userSitePackages = func() (string, string) { return userSite, "python3" }
+	userSitePackages = func(string) (string, string) { return userSite, "python3" }
 	notices := func(installers ...string) []string {
 		availableInstallers = func(platforms.Platform) []string { return installers }
 		a.out.Reset()

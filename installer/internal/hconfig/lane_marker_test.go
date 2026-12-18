@@ -30,7 +30,7 @@ type laneFixture struct {
 }
 
 func newLaneFixture(t *testing.T) *laneFixture {
-	python := hconfig.BootstrapPython()
+	python := hconfig.BootstrapPython(os.Getenv("PATH"))
 	if python == "" {
 		t.Skip("the hooks run Python: no python3 3.11+ on PATH")
 	}

@@ -135,7 +135,7 @@ func newPinMachine(t *testing.T) *pinMachine {
 	}
 	saved := hconfig.BootstrapPython
 	t.Cleanup(func() { hconfig.BootstrapPython = saved })
-	hconfig.BootstrapPython = func() string { return python }
+	hconfig.BootstrapPython = func(string) string { return python }
 	return m
 }
 

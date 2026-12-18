@@ -285,8 +285,8 @@ func (a *App) ReportRetiredElixir() {
 }
 
 // userSitePackages is the fallback Python's user site directory and its executable's name ("" without one).
-var userSitePackages = func() (string, string) {
-	python := hconfig.BootstrapPython()
+var userSitePackages = func(pathEnv string) (string, string) {
+	python := hconfig.BootstrapPython(pathEnv)
 	if python == "" {
 		return "", ""
 	}
@@ -328,7 +328,7 @@ func (a *App) ReportRetiredPackages() {
 			}
 		}
 		if name == "yaml-tools" {
-			if site, executableName := userSitePackages(); site != "" && isDir(filepath.Join(site, "yamllint")) {
+			if site, executableName := userSitePackages(a.Getenv("PATH")); site != "" && isDir(filepath.Join(site, "yamllint")) {
 				commands = append(commands, executableName+" -m pip uninstall --break-system-packages yamllint PyYAML "+
 					"(keep PyYAML if your own scripts import yaml)")
 			}
@@ -473,7 +473,7 @@ func (a *App) PrintNextSteps(selected []string) {
 func (a *App) RecordHookPython() error {
 	target := a.hooksPython
 	if target == "" {
-		target = hconfig.BootstrapPython()
+		target = hconfig.BootstrapPython(a.Getenv("PATH"))
 	}
 	if target == "" {
 		// The Go installer runs on no Python (the Python one recorded itself): without the pinned CPython and without

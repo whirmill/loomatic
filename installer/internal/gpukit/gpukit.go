@@ -606,7 +606,8 @@ func PythonModels(python string, environ []string) ModelsFunc {
 // DefaultModels is PythonModels on the first python3 on PATH that runs Python 3.11+.
 func DefaultModels(environ []string) ModelsFunc {
 	return func(repo, home, kit, port string) (*py.Object, error) {
-		python := hconfig.BootstrapPython()
+		path, _ := paths.Lookup(paths.ListEnviron(environ), "PATH")
+		python := hconfig.BootstrapPython(path)
 		if python == "" {
 			return nil, errorf("the %s kit's Pi models need python3 (3.11 or newer) on PATH until the gpu unit's Go "+
 				"port", kit)

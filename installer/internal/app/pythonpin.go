@@ -255,7 +255,7 @@ func (a *App) HooksPythonFallback(rejected []string) string {
 			return current
 		}
 	}
-	return hconfig.BootstrapPython()
+	return hconfig.BootstrapPython(a.Getenv("PATH"))
 }
 
 // PinPathRefused reports a target spelled under ~/PINNED_PYTHON_DIR that may not be kept or run.

@@ -1,9 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/whirmill/loomatic/installer/internal/hconfig"
+	"github.com/whirmill/loomatic/installer/internal/py"
+	"github.com/whirmill/loomatic/tests/gokit"
 )
 
 // PinPathRefused fails closed when the home cannot be resolved (a symlink loop, a permission error), as the Python's
@@ -23,5 +28,46 @@ func TestPinPathRefusedFailsClosedOnAnUnresolvableHome(t *testing.T) {
 	a = newTestApp(t, fixtureRepo(t), filepath.Join(base, "missing"), false, nil)
 	if a.PinPathRefused(target) {
 		t.Errorf("PinPathRefused(%s) on a missing home = true, want false", target)
+	}
+}
+
+// The fallback Python is found on the run's PATH, never this process's, and past a relative entry (doctor reports its
+// version): a python3 in the working directory is never taken, nor does it hide the next absolute directory's.
+func TestTheFallbackPythonIsOnTheRunsPathPastRelativeEntries(t *testing.T) {
+	var python string
+	for _, dir := range append(filepath.SplitList(gokit.SystemPath()), "/opt/homebrew/bin", "/usr/local/bin") {
+		if candidate := filepath.Join(dir, "python3"); isFile(candidate) && hconfig.PythonAtLeast(candidate, hconfig.MinPython) {
+			python = candidate
+			break
+		}
+	}
+	if python == "" {
+		t.Skip("no Python 3.11+")
+	}
+	base := tempHome(t)
+	bin, empty, cwd := filepath.Join(base, "bin"), filepath.Join(base, "empty"), filepath.Join(base, "cwd")
+	for _, dir := range []string{bin, empty, cwd} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(python, filepath.Join(bin, "python3")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(cwd, "python3"), []byte("#!/bin/sh\necho 3.0.0\n"), 0o755)
+	repo := fixtureRepo(t)
+	manifest := loadManifest(t, repo)
+	t.Chdir(cwd)
+	t.Setenv("PATH", empty) // this process's PATH has no python3
+	for _, path := range []string{bin, ".:" + bin, "python-dir:" + bin} {
+		var out, errs bytes.Buffer
+		a, err := New(repo, filepath.Join(base, "home"), manifest, false,
+			Deps{Stdout: &out, Stderr: &errs, Environ: []string{"HOME=" + filepath.Join(base, "home"), "PATH=" + path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := py.Str(a.Doctor(nil, false).Value("python")), hconfig.PythonVersion(python); got != want || got == "" {
+			t.Errorf("PATH %s: doctor's Python %q, want %q (the run's PATH's python3)", path, got, want)
+		}
 	}
 }

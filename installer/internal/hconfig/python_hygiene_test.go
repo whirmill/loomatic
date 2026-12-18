@@ -238,7 +238,7 @@ func TestTheRecordedPythonPrefersThePathNameOfTheSameFile(t *testing.T) {
 	}
 	for path, want := range map[string]string{same: filepath.Join(same, "python3"), h.bin: ""} {
 		t.Setenv("PATH", path)
-		if got := hconfig.BootstrapPython(); got != want {
+		if got := hconfig.BootstrapPython(os.Getenv("PATH")); got != want {
 			t.Errorf("PATH %s: %q, want %q", path, got, want)
 		}
 	}
@@ -273,7 +273,7 @@ func newApp(t *testing.T, home string, stubs *app.Stubs) *app.App {
 func useBootstrapPython(t *testing.T, python string) {
 	saved := hconfig.BootstrapPython
 	t.Cleanup(func() { hconfig.BootstrapPython = saved })
-	hconfig.BootstrapPython = func() string { return python }
+	hconfig.BootstrapPython = func(string) string { return python }
 }
 
 type seen struct {

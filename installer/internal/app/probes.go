@@ -39,7 +39,7 @@ func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 		installers = stringsToAny(availableInstallers(a.Platform))
 	}
 	checks := py.NewObject()
-	checks.Set("python", hconfig.PythonVersion(hconfig.BootstrapPython()))
+	checks.Set("python", hconfig.PythonVersion(hconfig.BootstrapPython(a.Getenv("PATH"))))
 	checks.Set("platform", a.Platform.Key)
 	checks.Set("available_installers", installers)
 	componentChecks := py.NewObject()

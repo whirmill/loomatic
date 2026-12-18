@@ -191,7 +191,7 @@ func AgentShellTools(_ []string, deps Deps) (code int) {
 	check(py.Equal(loads(runChecked([]string{"jq", "-c", "{n: .items | length}", jsonFixture}, 0)),
 		py.NewObject().Set("n", int64(2))), "jq")
 	runChecked([]string{"gh", "--version"}, 0)
-	python := hconfig.BootstrapPython()
+	python := hconfig.BootstrapPython(lastValue(environment, "PATH"))
 	if python == "" {
 		fail("uv venv needs a python3 3.11+ on PATH")
 	}
