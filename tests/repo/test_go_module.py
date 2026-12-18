@@ -1,10 +1,11 @@
 """The Go module of the port (#303, stage 0 #304): one pinned Go everywhere, one third-party dependency, offline builds.
 
-The Go of installer/mise.toml (the installer's build toolchain) is the one CI sets up: actions/setup-go in _go-unit.yml
-and pr-gate.yml names the same version, pinned by commit SHA. go.mod's module path is the repository's, its `go`
+The Go of installer/mise.toml (the installer's build toolchain) is the one CI sets up: actions/setup-go in _go-unit.yml,
+pr-gate.yml, nightly.yml's verify job (linked where the installer resolves the pinned Go in its fixture home) and,
+behind their `go` input, _python-unit.yml and _node-unit.yml names the same version, pinned by commit SHA. go.mod's module path is the repository's, its `go`
 directive the pin's language version (major.minor), and it requires only github.com/BurntSushi/toml (the owner's one
 allowed dependency), which vendor/ holds. Every Go command of the workflows runs offline: GOTOOLCHAIN=local,
-GOFLAGS=-mod=vendor, GOWORK=off, CGO_ENABLED=0.
+GOFLAGS=-mod=vendor, GOPROXY=off, GOWORK=off, CGO_ENABLED=0.
 """
 from __future__ import annotations
 
@@ -16,9 +17,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
-SETUP_GO = re.compile(r"^\s+- uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$", re.MULTILINE)
+SETUP_GO = re.compile(r"^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$", re.MULTILINE)
 GO_VERSION = re.compile(r'^\s+go-version: "([^"]+)" # installer/mise\.toml go$', re.MULTILINE)
-GO_ENV = ("GOTOOLCHAIN: local", "GOFLAGS: -mod=vendor", 'GOWORK: "off"', 'CGO_ENABLED: "0"')
+GO_ENV = ("GOTOOLCHAIN: local", "GOFLAGS: -mod=vendor", 'GOWORK: "off"', 'CGO_ENABLED: "0"', 'GOPROXY: "off"')
+SETUP_FILES = ("_go-unit.yml", "pr-gate.yml", "nightly.yml", "_python-unit.yml", "_node-unit.yml")
 DEPENDENCIES = {"github.com/BurntSushi/toml"}
 
 
@@ -53,7 +55,7 @@ def test_the_pinned_go_is_an_exact_version() -> None:
     assert re.fullmatch(r"1\.\d+\.\d+", pinned_go())
 
 
-@pytest.mark.parametrize("file", ["_go-unit.yml", "pr-gate.yml"])
+@pytest.mark.parametrize("file", SETUP_FILES)
 def test_ci_sets_up_the_pinned_go_by_commit_sha(file: str) -> None:
     text = (WORKFLOWS / file).read_text(encoding="utf-8")
     assert len(SETUP_GO.findall(text)) == 1, f"{file}: actions/setup-go once, pinned by commit SHA with its tag"
@@ -62,8 +64,29 @@ def test_ci_sets_up_the_pinned_go_by_commit_sha(file: str) -> None:
 
 
 def test_the_workflows_pin_the_same_setup_go() -> None:
-    assert len({SETUP_GO.search((WORKFLOWS / file).read_text(encoding="utf-8")).groups()
-                for file in ("_go-unit.yml", "pr-gate.yml")}) == 1
+    assert len({SETUP_GO.search((WORKFLOWS / file).read_text(encoding="utf-8")).groups() for file in SETUP_FILES}) == 1
+
+
+@pytest.mark.parametrize("file", ["_python-unit.yml", "_node-unit.yml"])
+def test_the_python_and_node_units_set_up_go_behind_their_go_input(file: str) -> None:
+    # Their suites that build or run a Go command ask for it (`go: true`); the others install no Go.
+    text = (WORKFLOWS / file).read_text(encoding="utf-8")
+    assert re.search(r"^      go:\n        description: .+\n        required: false\n        type: boolean\n"
+                     r"        default: false$", text, re.MULTILINE), file
+    assert re.search(r"^      - if: \$\{\{ inputs\.go \}\}\n        uses: actions/setup-go@", text, re.MULTILINE), file
+
+
+def test_the_nightly_verify_job_exposes_the_pinned_go_where_the_installer_resolves_it() -> None:
+    # The configuration-only sync into its fixture home builds a default component's go sync roots: the installer
+    # resolves the pinned Go at <MISE_DATA_DIR>/installs/go/<version>/bin/go (BootstrapApp.mise_go).
+    text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
+    verify = text[text.index("\n  verify:\n"):]
+    assert SETUP_GO.search(verify) and GO_VERSION.findall(verify) == [pinned_go()]
+    home = '"$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"'
+    assert f"installs={home}" in verify
+    assert f'ln -s "$(go env GOROOT)" "$installs/{pinned_go()}" # installer/mise.toml go' in verify
+    assert 'MISE_DATA_DIR="$home/.local/share/mise" python3 installer/sync.py install --yes' in verify
+    assert verify.index("Expose the pinned Go") < verify.index("Install into a fixture home")
 
 
 @pytest.mark.parametrize("file", ["_go-unit.yml", "pr-gate.yml"])

@@ -83,28 +83,25 @@ jobs:
       - name: Node test kit
         run: node --test tests/pi-testkit/test_*.mjs
 
-      # The whole Go module, offline like every Go build (GOTOOLCHAIN=local, the committed vendor/): gofmt (any file
-      # listed fails; go list's package directories, never vendor/ or testdata/), go vet, the Go test kit's own tests
-      # (each unit's run in its unit-<name>.yml), then the vendor consistency check: go mod verify (the module cache
-      # against go.sum, fetched by the proxy here) and go mod vendor leaving vendor/, go.mod and go.sum unchanged.
+      # The whole Go module, offline like every Go build (GOTOOLCHAIN=local, GOPROXY=off, the committed vendor/): gofmt
+      # (any file listed fails; go list's package directories, never vendor/ or testdata/), go build and go vet (with
+      # -mod=vendor each fails on vendor/modules.txt disagreeing with go.mod: the offline vendor check, with
+      # tests/repo/test_go_module.py's check of modules.txt, go.sum and the vendored packages), the shared packages'
+      # and the Go test kit's own tests (each unit's run in its unit-<name>.yml). Nothing is fetched: a go.mod change
+      # is vendored and verified (go mod vendor, go mod verify) on a workstation, and its vendor/ diff reviewed.
       - name: Go
         env:
           GOTOOLCHAIN: local
           GOFLAGS: -mod=vendor
           GOWORK: "off"
           CGO_ENABLED: "0"
+          GOPROXY: "off"
         run: |
           unformatted=$(go list -f '{{.Dir}}' ./... | while read -r dir; do gofmt -l "$dir"/*.go; done)
           if [ -n "$unformatted" ]; then
             echo "::error title=gofmt::these files need gofmt: $unformatted"
             exit 1
           fi
+          go build ./...
           go vet ./...
-          go test -count=1 ./tests/gokit/...
-          go mod verify
-          go mod vendor
-          changed=$(git status --porcelain -- vendor go.mod go.sum)
-          if [ -n "$changed" ]; then
-            echo "::error title=go mod vendor::vendor/, go.mod or go.sum is not what go mod vendor writes: $changed"
-            exit 1
-          fi
+          go test -count=1 ./internal/... ./tests/gokit/...

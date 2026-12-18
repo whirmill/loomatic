@@ -42,6 +42,11 @@ on:
         required: false
         type: boolean
         default: false
+      go:
+        description: "Set up the pinned Go (installer/mise.toml go), for tests that build or run Go commands"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -61,6 +66,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+
+      # The pinned Go, for tests that build or run Loomatic's Go commands (the Go port, #303).
+      - if: ${{ inputs.go }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          cache: false
 
       # uv's managed CPython at the repository's pin (.python-version), as on the workstations.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -86,6 +98,7 @@ jobs:
         run: |
           node --version
           npm --version
+          if command -v go >/dev/null; then go version; fi
           if command -v python3 >/dev/null; then python3 --version; fi
 
       - name: Install the workspace (npm ci)

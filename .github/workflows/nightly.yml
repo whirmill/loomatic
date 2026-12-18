@@ -338,6 +338,18 @@ jobs:
         run: |
           uv python install --default
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The pinned Go (installer/mise.toml go), linked where the installer resolves it in the fixture home
+      # (<MISE_DATA_DIR>/installs/go/<version>): the configuration-only sync builds a component's go sync roots with it.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          cache: false
+      - name: Expose the pinned Go to the fixture home
+        run: |
+          installs="$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"
+          mkdir -p "$installs"
+          ln -s "$(go env GOROOT)" "$installs/1.27.5" # installer/mise.toml go
+          "$installs/1.27.5/bin/go" version
       # A fixture home: the default components without their dependencies, no Rex or Herdr agent setup. Then the
       # runtime probes against it: the runner installs no harness, so each is reported skipped (never passing); this
       # proves the entry point and the probes' selection on both platforms.
@@ -348,7 +360,8 @@ jobs:
         run: |
           home="$RUNNER_TEMP/fixture-home"
           mkdir -p "$home"
-          HOME="$home" python3 installer/sync.py install --yes --skip-dependency-install --home "$home"
+          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" python3 installer/sync.py install --yes \
+            --skip-dependency-install --home "$home"
       - name: Verify the fixture home
         run: |
           home="$RUNNER_TEMP/fixture-home"

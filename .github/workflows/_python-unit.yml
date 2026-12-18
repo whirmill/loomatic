@@ -35,6 +35,11 @@ on:
         required: false
         type: boolean
         default: false
+      go:
+        description: "Set up the pinned Go (installer/mise.toml go), for suites that build or run Go commands"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,6 +70,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+
+      # The pinned Go, for suites that build or run Loomatic's Go commands (the Go port, #303).
+      - if: ${{ inputs.go }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          cache: false
 
       # basedpyright for tools/mux/tests/check_lane_types.py, which fails in CI without it: the npm:basedpyright pin of
       # installer/mise.toml and its minimum_release_age as npm's cutoff.
@@ -97,6 +109,7 @@ jobs:
           python3 --version
           python3 -c 'import sqlite3; print("sqlite", sqlite3.sqlite_version)'
           node --version
+          if command -v go >/dev/null; then go version; fi
           git --version
           if command -v zsh >/dev/null; then zsh --version; fi
           bash --version | head -n 1
