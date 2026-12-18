@@ -2,7 +2,8 @@
 // runs the command its name says (lane, lane-heavy, mux, mux-job, mux-service, herdr-job, herdr-service); an internal
 // entry comes as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which
 // is how a runner re-runs this binary, and the hooks (mux-notify: the notifier's harness hooks and its detached
-// sender; lane-session: the lane session hook; herdr-autoname: the autoname Herdr plugin). One binary
+// sender; lane-session: the lane session hook; herdr-autoname: the autoname Herdr plugin; lane-runner: the Rex lane
+// runner; herdr-laneguard: the laneguard Herdr plugin). One binary
 // keeps the launchers, runners and hooks one install, one version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
@@ -18,6 +19,7 @@ import (
 	"github.com/whirmill/loomatic/tools/mux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/mux/internal/entries"
 	"github.com/whirmill/loomatic/tools/mux/internal/heavy"
+	"github.com/whirmill/loomatic/tools/mux/internal/lane"
 	"github.com/whirmill/loomatic/tools/mux/internal/lanesession"
 	"github.com/whirmill/loomatic/tools/mux/internal/notify"
 )
@@ -35,8 +37,8 @@ func run(args []string) int {
 	}
 	deps := dispatch.Deps{
 		Here:       here,
-		Lane:       lane,
-		Heavy:      func(argv []string) int { return heavy.Main(argv, heavy.Deps{}) },
+		Lane:       lane.Main,
+		Heavy:      func(argv []string) int { return heavy.Main(argv, heavy.Deps{Live: lane.ReportFields}) },
 		Notify:     func(argv []string) int { return notify.Command(argv, notify.Deps{}) },
 		RexJob:     func(argv []string) int { return entries.Job("rex").Main(argv) },
 		RexService: func(argv []string) int { return entries.Service("rex").Main(argv) },
@@ -58,15 +60,12 @@ func run(args []string) int {
 		return lanesession.Main(argv, lanesession.Deps{})
 	case autoname.Entry: // the autoname Herdr plugin's hook
 		return autoname.Main(autoname.Deps{})
+	case lane.RunnerEntry: // the Rex lane runner a lane's window starts (mux_rex/lane_runner.py)
+		return lane.RunnerMain(argv)
+	case lane.LaneguardEntry: // the laneguard Herdr plugin's hook
+		return lane.LaneguardMain()
 	}
 	fmt.Fprintf(os.Stderr, "mux: unknown command name %q (expected lane, lane-heavy, mux, mux-job, mux-service, "+
 		"herdr-job or herdr-service)\n", name)
 	return 2
-}
-
-// lane is the lane engine, ported by the engine lane (tools/mux/internal/lane): until it lands, this binary has none.
-func lane(argv []string, backend string) int {
-	fmt.Fprintln(os.Stderr, "lane: the lane engine is not in this build yet (Go port #310, the engine's stage); "+
-		"nothing was changed")
-	return 69
 }

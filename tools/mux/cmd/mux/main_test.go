@@ -98,9 +98,6 @@ func TestLaunchersAreOneFile(t *testing.T) {
 			t.Fatalf("%s: %s %v", name, target, err)
 		}
 		code, stdout, stderr := l.run(name, []string{"--help"}, "MUX_BACKEND=rex", "LANE_HEAVY_DIR="+filepath.Join(l.tmp, "h"))
-		if name == "lane" { // the lane engine is the engine lane's (a stub here)
-			continue
-		}
 		want := "usage: " + name
 		if name == "lane-heavy" { // its help is its docstring, as the Python's
 			want = "Run a heavy local command only when one of a few machine-wide slots is free."
@@ -164,7 +161,7 @@ func TestMuxJobHelpOnRex(t *testing.T) {
 }
 
 // test_no_choice_stops_what_needs_a_backend: its lane-heavy line (lane-heavy needs no backend); its lane lines are
-// the lane engine's.
+// TestNoChoiceLaneStartStopsAndHelpNeedsNone.
 func TestNoChoiceLaneHeavyNeedsNoBackend(t *testing.T) {
 	l := newLaunchers(t)
 	code, _, stderr := l.run("lane-heavy", []string{"status", "--json"}, "LANE_HEAVY_DIR="+filepath.Join(l.tmp, "heavy"))
