@@ -480,7 +480,7 @@ func (a *App) ResolveDependencies(raw *string, noComponents string) error {
 
 // PlatformContext is the selector's banner: the OS and the first package manager found.
 func (a *App) PlatformContext() map[string]string {
-	installers := a.Platform.AvailableInstallers()
+	installers := availableInstallers(a.Platform)
 	manager := ""
 	if len(installers) > 0 {
 		manager = installers[0]

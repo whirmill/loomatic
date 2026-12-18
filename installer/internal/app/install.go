@@ -257,7 +257,7 @@ func (a *App) ReportRetiredElixir() {
 		}
 	}
 	var managers []string
-	for _, name := range a.Platform.AvailableInstallers() {
+	for _, name := range availableInstallers(a.Platform) {
 		if name != "brew" {
 			managers = append(managers, name)
 		}
@@ -309,7 +309,7 @@ func (a *App) ReportRetiredPackages() {
 		return
 	}
 	sort.Strings(recorded)
-	managers := a.Platform.AvailableInstallers()
+	managers := availableInstallers(a.Platform)
 	var commands []string
 	for _, name := range recorded {
 		command := "yamllint"

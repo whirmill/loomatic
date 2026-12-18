@@ -8,6 +8,7 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/codexcfg"
 	"github.com/whirmill/loomatic/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/installer/internal/manifest"
+	"github.com/whirmill/loomatic/installer/internal/platforms"
 	"github.com/whirmill/loomatic/installer/internal/py"
 )
 
@@ -42,7 +43,7 @@ func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 	var issues []string
 	installers := []any{}
 	if probeInstallers {
-		installers = stringsToAny(a.Platform.AvailableInstallers())
+		installers = stringsToAny(availableInstallers(a.Platform))
 	}
 	checks := py.NewObject()
 	checks.Set("python", hconfig.PythonVersion(a.HooksPython()))
@@ -157,3 +158,6 @@ func (a *App) BillingReport(selected map[string]bool) []string {
 	}
 	return notes
 }
+
+// availableInstallers is the platform's package managers on PATH (a variable: the suites count its calls).
+var availableInstallers = func(platform platforms.Platform) []string { return platform.AvailableInstallers() }
