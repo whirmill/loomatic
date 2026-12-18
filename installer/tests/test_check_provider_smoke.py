@@ -12,7 +12,9 @@ the server whoami reaches, or a pass that says none is. --write against fake lau
 ready pattern that never matches the typed command."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -408,6 +410,49 @@ class RexProviderSmokeTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 2)
         self.assertIn("--provider", result.stderr)
+
+
+class ProviderWriteTerminalGuardTests(unittest.TestCase):
+    """The direct --write guard uses the providers' own_workspace terminal identity before opening anything."""
+
+    def main(self, provider: str, env: dict[str, str]) -> tuple[int | None, str, mock.Mock]:
+        output = io.StringIO()
+        write = mock.Mock(return_value="write smoke")
+        with (mock.patch.dict(os.environ, env, clear=True),
+              mock.patch.object(check, f"{provider}_smoke", return_value=(["read-only"], [])),
+              mock.patch.object(check, "write_smoke", write),
+              contextlib.redirect_stderr(output)):
+            try:
+                result = check.main(["--provider", provider, "--write"])
+            except SystemExit as error:
+                result = error.code
+        return result, output.getvalue(), write
+
+    def test_herdr_write_requires_a_pane_id_not_herdr_env(self) -> None:
+        result, error, write = self.main("herdr", {"HERDR_ENV": "1"})
+
+        self.assertEqual(result, 1)
+        self.assertIn("HERDR_PANE_ID is unset", error)
+        write.assert_not_called()
+
+    def test_herdr_write_proceeds_from_its_own_pane_with_an_inherited_rex_block(self) -> None:
+        result, error, write = self.main("herdr", {"HERDR_PANE_ID": "w1:p1", "REX_BLOCK": "block:01"})
+
+        self.assertEqual(result, 0, error)
+        write.assert_called_once_with("herdr")
+
+    def test_rex_write_refuses_a_herdr_pane_even_with_its_inherited_block(self) -> None:
+        result, error, write = self.main("rex", {"HERDR_PANE_ID": "w1:p1", "REX_BLOCK": "block:01"})
+
+        self.assertEqual(result, 1)
+        self.assertIn("current Herdr pane owns it", error)
+        write.assert_not_called()
+
+    def test_rex_write_proceeds_when_only_herdr_env_is_inherited(self) -> None:
+        result, error, write = self.main("rex", {"HERDR_ENV": "1", "REX_BLOCK": "block:01"})
+
+        self.assertEqual(result, 0, error)
+        write.assert_called_once_with("rex")
 
 
 # mux-job and mux-service as --write runs them (check.TOOLS): each call logged with the bytecode setting it got; the

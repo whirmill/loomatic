@@ -36,6 +36,7 @@ Standard library only; installed as ~/.local/lib/mux/mux_provider.py (mux compon
 from __future__ import annotations
 
 import importlib
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -50,6 +51,16 @@ LABELS = mux_shared.BACKEND_LABELS
 EX_UNAVAILABLE = mux_shared.EX_UNAVAILABLE
 Ids = dict[str, Any]
 ErrorFactory = Callable[[str, "str | None"], Exception]
+
+
+def own_workspace_terminal(name: str, environ: Mapping[str, str] | None = None) -> str | None:
+    """The environment ID NAME's ``own_workspace()`` requires, if this process has one.
+
+    This deliberately does not use the dispatcher's backend selection: a write smoke needs the exact identity its
+    provider's ``own_workspace()`` reads. A Herdr pane also takes precedence over an inherited Rex block.
+    """
+    env = os.environ if environ is None else environ
+    return env.get({"herdr": "HERDR_PANE_ID", "rex": "REX_BLOCK"}[name])
 
 
 class ProviderError(Exception):

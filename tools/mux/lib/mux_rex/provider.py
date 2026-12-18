@@ -29,7 +29,8 @@ from typing import Any, Self, cast
 
 import mux_shared
 from mux_provider import (EVENTS_UNAVAILABLE, WORKSPACE_GONE, ErrorFactory, code_of, coded_error, Event, EventStream,
-                          Host, HostListing, Ids, Pane, ProviderError, host_listing_json, Wakeup, pick_workspace)
+                          Host, HostListing, Ids, own_workspace_terminal, Pane, ProviderError, host_listing_json,
+                          Wakeup, pick_workspace)
 from mux_rex import client
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -452,11 +453,11 @@ class RexProvider:
     # identity and workspaces ------------------------------------------------------------------------------
 
     def own_ids(self) -> Ids:
-        block = os.environ.get("REX_BLOCK")
+        block = own_workspace_terminal("rex")
         return {"block_id": block} if block else {}
 
     def own_workspace(self) -> str:
-        if not os.environ.get("REX_BLOCK"):
+        if not own_workspace_terminal("rex"):
             raise self.error("not in a Rex terminal (REX_BLOCK is unset): pass --workspace SESSION", None)
         try:
             session = self.rex_json("whoami", "--json", keep_scope=True).get("session_id")
