@@ -90,7 +90,7 @@ func TestPortableCopyAndNoCredentialsForwarded(t *testing.T) {
 		return value
 	}
 	run("", nil, "enable", "--confirm")
-	foreign := []string{"ENGRAM_URL=https://foreign.invalid", "OPENAI_API_KEY=never-forward-987", "ENGRAM_CLOUD_AUTOSYNC=1"}
+	foreign := []string{"ENGRAM_URL=https://foreign.invalid", "OPENAI_API_KEY=never-forward-987", "ENGRAM_CLOUD_AUTOSYNC=1"} // gitleaks:allow (synthetic test value)
 	saved := run("project-only marker", foreign, "save", "--title", "project fact", "--topic", "fixture/topic", "--evidence",
 		"Explicit synthetic user request", "--type", "decision", "--confirm")
 	if saved["ref"] != "project:1" {

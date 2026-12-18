@@ -209,7 +209,7 @@ func TestPortableCopyAndNoCredentialsForwarded(t *testing.T) {
 	p := newPkg(t)
 	p.installFixture()
 	p.invoke(p.a, "", true, "enable", "--confirm")
-	env := p.with("ENGRAM_URL=https://foreign.invalid", "OPENAI_API_KEY=never-forward-987", "ENGRAM_CLOUD_AUTOSYNC=1")
+	env := p.with("ENGRAM_URL=https://foreign.invalid", "OPENAI_API_KEY=never-forward-987", "ENGRAM_CLOUD_AUTOSYNC=1") // gitleaks:allow (synthetic test value)
 	p.invokeEnv(env, p.a, "project-only marker", true, "save", "--title", "project fact", "--topic", "fixture/topic",
 		"--evidence", "Explicit synthetic user request", "--type", "decision", "--confirm")
 	p.invokeEnv(env, p.a, "", true, "context")

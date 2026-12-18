@@ -171,7 +171,7 @@ func TestCheckpointCondensesRedactsAndUpsertsPerBranch(t *testing.T) {
 	p.invoke(p.a, "", true, "enable", "--confirm")
 	p.git(p.a, "checkout", "-q", "-b", "Feat/Branch_X.1")
 	summary := "## Goal\nShip the feature.\n\n## Key Decisions\n- Use native compaction.\n\n## Noise\n" +
-		strings.Repeat("irrelevant ", 2000) + "\n\n## Next Steps\n1. token=abcdefgh12345678 then test\n"
+		strings.Repeat("irrelevant ", 2000) + "\n\n## Next Steps\n1. token=abcdefgh12345678 then test\n" // gitleaks:allow (synthetic test value)
 	first := p.invoke(p.a, summary, true, "checkpoint")
 	if first["topic"] != "sessions/feat/branch_x-1" || first["replaced"] != false {
 		t.Fatalf("first: %v", first)

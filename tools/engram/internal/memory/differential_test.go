@@ -178,7 +178,7 @@ func diffSteps() []diffStep {
 		{name: "list", args: []string{"list"}},
 		{name: "list filtered", args: []string{"list", "--topic-prefix", "tools", "--title-contains", "UV"}},
 		{name: "list personal", args: []string{"list", "--scope", "personal", "--type", "decision"}},
-		{name: "checkpoint", args: []string{"checkpoint"}, stdin: "## Goal\nShip it.\n\n## Next Steps\ntoken=abcdefgh12345678 then test\n"},
+		{name: "checkpoint", args: []string{"checkpoint"}, stdin: "## Goal\nShip it.\n\n## Next Steps\ntoken=abcdefgh12345678 then test\n"}, // gitleaks:allow (synthetic test value)
 		{name: "checkpoint again", args: []string{"checkpoint"}, stdin: "<analysis>\n## Goal\nFinish it.\n## Progress\nexcerpt\nmore\n"},
 		{name: "recall", args: []string{"recall"}},
 		{name: "recall resume", args: []string{"recall", "--source", "resume"}},
