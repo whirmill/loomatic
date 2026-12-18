@@ -8,15 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/whirmill/loomatic/tests/gokit"
 )
 
 // docsCapabilityTable is docs/mux.md's "### Capability differences" table: (capability, flag cell, rex, herdr).
 func docsCapabilityTable(t *testing.T) [][4]string {
-	_, here, _, _ := runtime.Caller(0)
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(here), "../../../../docs/mux.md"))
+	data, err := os.ReadFile(gokit.RepoPath(t, "docs/mux.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

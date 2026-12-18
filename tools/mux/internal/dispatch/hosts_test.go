@@ -428,8 +428,7 @@ func TestThePlainListing(t *testing.T) {
 // test_docs_describe_the_schema
 func TestDocsDescribeTheSchema(t *testing.T) {
 	h := newHosts(t)
-	root, _ := filepath.Abs("../../../..")
-	text, err := os.ReadFile(filepath.Join(root, "docs/mux.md"))
+	text, err := os.ReadFile(gokit.RepoPath(t, "docs/mux.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
