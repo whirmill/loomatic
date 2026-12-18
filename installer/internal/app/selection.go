@@ -160,7 +160,16 @@ func (a *App) HasComponent(name string) bool {
 }
 
 // IsOwnHome reports --home is this user's home (through a symlinked path too).
-func (a *App) IsOwnHome() bool { return skills.Resolve(a.Home) == skills.Resolve(a.userHome) }
+func (a *App) IsOwnHome() bool { return skills.Resolve(a.Home) == skills.Resolve(a.PathHome()) }
+
+// PathHome is Python's Path.home(): $HOME of the run's environment, else the account's home (the password database's,
+// which IsAccountHome compares).
+func (a *App) PathHome() string {
+	if home, ok := a.Lookup("HOME"); ok {
+		return home
+	}
+	return a.userHome
+}
 
 // SkillDependents is the installed harnesses this run does not sync that an optional skill newly enabled by its
 // components must reach.

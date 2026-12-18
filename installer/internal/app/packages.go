@@ -566,7 +566,7 @@ func (a *App) ResolvedCommand(command string) string {
 // ReportSystemCopies names each copy of a linked executable that a package manager installed, outside the home.
 func (a *App) ReportSystemCopies(names []string, env *py.Object) error {
 	localBin := skills.Resolve(filepath.Join(a.Home, ".local/bin"))
-	homes := []string{skills.Resolve(a.Home), skills.Resolve(a.userHome)}
+	homes := []string{skills.Resolve(a.Home), skills.Resolve(a.PathHome())}
 	installs := skills.Resolve(a.MiseInstalls(env))
 	for _, name := range names {
 		for _, copy := range a.CommandCopies(name) {
