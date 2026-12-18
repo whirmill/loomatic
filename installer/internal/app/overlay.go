@@ -721,6 +721,9 @@ func ConfiguredMuxBackend(home string, lookup func(string) (string, bool)) strin
 // MachineMuxBackend is the backend this machine is told: given (install --mux-backend), else the overlay's mux
 // config, else this home's, else the install profile's mux_backend; "" when nothing tells it.
 func (a *App) MachineMuxBackend(given string) string {
+	if a.Preview {
+		return "" // a preview never reads the target home or an overlay (#239)
+	}
 	if slices.Contains(MuxBackends, given) {
 		return given
 	}

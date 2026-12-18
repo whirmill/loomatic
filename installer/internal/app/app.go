@@ -47,12 +47,14 @@ type App struct {
 	ctx      context.Context
 	userHome string
 
-	materializedRoots    map[string]bool
-	codexSources         *codexinv.Inventory
-	runComponents        []string
-	packageLists         *pkglists.Lists
-	goModules            goState
-	hooksPython          string
+	materializedRoots map[string]bool
+	codexSources      *codexinv.Inventory
+	runComponents     []string
+	packageLists      *pkglists.Lists
+	goModules         goState
+	hooksPython       string
+	// Preview is a metadata-only run: no home, overlay or machine backend is read.
+	Preview              bool
 	configurationStarted bool
 	terminating          *termination
 	cancel               context.CancelFunc
