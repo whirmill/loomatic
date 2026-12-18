@@ -232,6 +232,14 @@ func TestSeatbeltRunWritesTmpdirAndCannotReadAMaskedFile(t *testing.T) {
 // to a listener on this machine's loopback, which the same command reaches outside it and with --network. Hermetic:
 // a fixture secret and a local listener, nothing leaves the machine.
 func TestASafeRunMasksTheSecretsAndHasNoNetwork(t *testing.T) {
+	s := setUpSafeRun(t)
+	// The probe is a copy of this test binary inside the run's directory: bubblewrap puts an empty tmpfs over /tmp,
+	// where go test builds it, and binds the working directory (s.root) back over that tmpfs. Checked on every
+	// system through the Linux arguments, so a probe bubblewrap would hide fails here too, not only on Linux.
+	probe := copyProbe(t, filepath.Join(s.bin, "probe"))
+	if mounts := s.dryRun("Linux"); !bwrapShows(mounts, probe) {
+		t.Fatalf("the probe %s is hidden inside bubblewrap: %q", probe, mounts)
+	}
 	backend := "bwrap"
 	if runtime.GOOS == "darwin" {
 		backend = "sandbox-exec"
@@ -239,7 +247,6 @@ func TestASafeRunMasksTheSecretsAndHasNoNetwork(t *testing.T) {
 	if _, err := exec.LookPath(backend); err != nil {
 		t.Skip("no sandbox backend here (sandbox-exec on macOS, bwrap on Linux)")
 	}
-	s := setUpSafeRun(t)
 	os.WriteFile(filepath.Join(s.home, ".config/zsh/secrets.zsh"), []byte("export FIXTURE_TOKEN=fixture-secret-value\n"), 0o600)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -247,8 +254,7 @@ func TestASafeRunMasksTheSecretsAndHasNoNetwork(t *testing.T) {
 	}
 	defer listener.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
-	self, _ := os.Executable()
-	script := `cat "$HOME/.config/zsh/secrets.zsh" 2>/dev/null || echo masked; ` + ShlexJoin([]string{self})
+	script := `cat "$HOME/.config/zsh/secrets.zsh" 2>/dev/null || echo masked; ` + ShlexJoin([]string{probe})
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + s.home, "TMPDIR=" + s.tmp, fmt.Sprintf("%s=%d", probeVariable, port)}
 	runIt := func(options ...string) []string {
 		_, stdout, stderr := s.bash(env, append(options, "--", "sh", "-c", script)...)
@@ -269,6 +275,46 @@ func TestASafeRunMasksTheSecretsAndHasNoNetwork(t *testing.T) {
 	if got := runIt("--network"); strings.Join(got, " ") != "masked net-ok" {
 		t.Errorf("--network: %q", got)
 	}
+}
+
+// copyProbe copies this test binary to target (executable) and returns target.
+func copyProbe(t *testing.T, target string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// bwrapShows reports whether path is visible inside the mounts of a bwrap command line: the last mount over it (or
+// over a directory above it) is a bind, not a tmpfs. Bubblewrap mounts in argument order, a later one over an earlier.
+func bwrapShows(argv []string, path string) bool {
+	visible := false
+	under := func(dest string) bool { return dest == "/" || path == dest || strings.HasPrefix(path, dest+"/") }
+	for index := 1; index < len(argv); index++ {
+		switch argv[index] {
+		case "--bind", "--ro-bind", "--dev-bind":
+			if index += 2; under(argv[index]) {
+				visible = argv[index-1] == argv[index] // a source bound at its own path
+			}
+		case "--tmpfs", "--dev", "--proc":
+			if index++; under(argv[index]) {
+				visible = false
+			}
+		case "--die-with-parent", "--new-session", "--unshare-net":
+		default:
+			return visible // the command
+		}
+	}
+	return visible
 }
 
 func denies(profile, path string) bool {
