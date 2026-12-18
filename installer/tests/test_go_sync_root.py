@@ -243,6 +243,7 @@ def test_the_configuration_only_sync_without_the_pinned_go_stops_the_component_w
 def test_the_configuration_only_sync_without_the_modules_in_the_cache_stops_the_component(machine: Machine) -> None:
     code, output = machine.install()
     assert code == 0, output[-3000:]
+    assert machine.target.is_file() and not machine.target.is_symlink(), "no command built at ~/.local/bin/hello"
     machine.target.unlink()
     code, output = machine.install("--skip-dependency-install", FAKE_MODULES_MISSING="1")
     assert code == 0, output[-3000:]
