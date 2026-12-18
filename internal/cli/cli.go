@@ -81,6 +81,7 @@ type Option struct {
 	list     *[]string
 	convert  func(string) (string, func(), error) // Func's: the converted value's text and what stores it
 	version  string
+	hidden   bool
 }
 
 // Choices limits the option's values to these.
@@ -94,6 +95,9 @@ func (o *Option) Metavar(name string) *Option { o.metavar = name; return o }
 
 // Given reports whether the command line set the option (a Python default of None, told from a given value).
 func (o *Option) Given() bool { return o.given }
+
+// Suppress hides the option from the usage and the help (argparse's help=SUPPRESS); it is parsed as any other.
+func (o *Option) Suppress() *Option { o.hidden = true; return o }
 
 // Nargs of a positional.
 const (
@@ -144,6 +148,7 @@ type Parser struct {
 	groups      [][]*Option
 	commands    []*Parser
 	commandHelp map[string]string
+	unlisted    map[string]bool
 	name        string
 	parent      *Parser
 	chosen      *Parser
@@ -267,6 +272,17 @@ func (p *Parser) Command(name, help string) *Parser {
 	}
 	p.commandHelp[name] = help
 	p.commands = append(p.commands, sub)
+	return sub
+}
+
+// CommandWithoutHelp adds a required subcommand as add_parser(name) without help= does: it is one of the choices in
+// the usage, but the help lists no line of its own for it.
+func (p *Parser) CommandWithoutHelp(name string) *Parser {
+	sub := p.Command(name, "")
+	if p.unlisted == nil {
+		p.unlisted = map[string]bool{}
+	}
+	p.unlisted[name] = true
 	return sub
 }
 

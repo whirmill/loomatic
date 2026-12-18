@@ -113,14 +113,14 @@ func (p *Parser) group(o *Option) []*Option {
 }
 
 // usageParts are argparse's (_get_actions_usage_parts): the optionals ([-h] first; a mutually exclusive group's
-// members one part each, "[first |" ... "last]", at its first member's place), then the positionals and the
-// subcommands.
+// visible members one part each, "[first |" ... "last]", at its first visible member's place), then the positionals
+// and the subcommands.
 func (p *Parser) usageParts() (optionals, positionals []string) {
 	optionals = append(optionals, "[-h]")
 	done := map[*Option]bool{}
 	for _, action := range p.actions {
 		a, ok := action.(*Option)
-		if !ok || done[a] {
+		if !ok || done[a] || a.hidden {
 			continue
 		}
 		group := p.group(a)
@@ -135,7 +135,9 @@ func (p *Parser) usageParts() (optionals, positionals []string) {
 		start := len(optionals)
 		for _, member := range group {
 			done[member] = true
-			optionals = append(optionals, member.usagePart())
+			if !member.hidden { // a suppressed member is parsed but never shown
+				optionals = append(optionals, member.usagePart())
+			}
 		}
 		optionals[start] = "[" + optionals[start]
 		for index := start; index < len(optionals)-1; index++ {
@@ -241,6 +243,9 @@ func (p *Parser) FormatHelp() string {
 	for _, action := range p.actions {
 		switch a := action.(type) {
 		case *Option:
+			if a.hidden {
+				continue
+			}
 			header := strings.Join(a.names, ", ")
 			if a.takesValue() && a.kind != versionKind {
 				header += " " + a.valuePart()
@@ -253,7 +258,9 @@ func (p *Parser) FormatHelp() string {
 	if len(p.commands) > 0 {
 		positionals = append(positionals, helpItem{p.commandsName(), "", 2})
 		for _, sub := range p.commands {
-			positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+			if !p.unlisted[sub.name] {
+				positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+			}
 		}
 	}
 	longest := 0
