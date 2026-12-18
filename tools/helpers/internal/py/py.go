@@ -329,9 +329,10 @@ func Str(value any) string { return pyjson.Str(value) }
 // Repr is Python's repr() of a JSON value.
 func Repr(value any) string { return pyjson.Repr(value) }
 
-// UTF8Error is str() of the UnicodeDecodeError bytes.decode("utf-8") raises on data, or "" when data is valid UTF-8.
-func UTF8Error(data []byte) string {
-	for start := 0; start < len(data); {
+// utf8Fault is the first UTF-8 error at or after from, as CPython's decoder finds it: its start, how many bytes the
+// error covers (the lead and the valid continuation bytes after it) and its reason; start is -1 when there is none.
+func utf8Fault(data []byte, from int) (start, length int, reason string) {
+	for start = from; start < len(data); {
 		lead := data[start]
 		if lead < 0x80 {
 			start++
@@ -356,28 +357,90 @@ func UTF8Error(data []byte) string {
 				high = 0x8f
 			}
 		default:
-			return fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: invalid start byte", lead, start)
+			return start, 1, "invalid start byte"
 		}
 		for index := 1; index < size; index++ {
-			reason := ""
 			switch {
 			case start+index >= len(data):
-				reason = "unexpected end of data"
+				return start, index, "unexpected end of data"
 			case index == 1 && (data[start+1] < low || data[start+1] > high),
 				index > 1 && (data[start+index] < 0x80 || data[start+index] > 0xbf):
-				reason = "invalid continuation byte"
+				return start, index, "invalid continuation byte"
 			}
-			if reason == "" {
-				continue
-			}
-			if index == 1 {
-				return fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: %s", lead, start, reason)
-			}
-			return fmt.Sprintf("'utf-8' codec can't decode bytes in position %d-%d: %s", start, start+index-1, reason)
 		}
 		start += size
 	}
-	return ""
+	return -1, 0, ""
+}
+
+// UTF8Error is str() of the UnicodeDecodeError bytes.decode("utf-8") raises on data, or "" when data is valid UTF-8.
+func UTF8Error(data []byte) string {
+	start, length, reason := utf8Fault(data, 0)
+	switch {
+	case start < 0:
+		return ""
+	case length == 1:
+		return fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: %s", data[start], start, reason)
+	}
+	return fmt.Sprintf("'utf-8' codec can't decode bytes in position %d-%d: %s", start, start+length-1, reason)
+}
+
+// DecodeReplace is bytes.decode("utf-8", errors="replace"): each error CPython's decoder reports read as one U+FFFD.
+func DecodeReplace(data []byte) string {
+	var out strings.Builder
+	for from := 0; ; {
+		start, length, _ := utf8Fault(data, from)
+		if start < 0 {
+			out.Write(data[from:])
+			return out.String()
+		}
+		out.Write(data[from:start])
+		out.WriteRune(0xfffd)
+		from = start + length
+	}
+}
+
+// Newlines is universal newlines: "\r\n" and a lone "\r" read as "\n".
+func Newlines(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}
+
+// Resolve is Path(name).resolve() (not strict) relative to cwd: absolute, symbolic links resolved as far as the
+// path exists, ".." applied after them, the rest kept as written.
+func Resolve(name, cwd string) string {
+	if !strings.HasPrefix(name, "/") {
+		name = cwd + "/" + name
+	}
+	pending := Parts(name)[1:]
+	resolved, hops := "/", 0
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+		if part == ".." {
+			resolved = parentOf(resolved)
+			continue
+		}
+		next := strings.TrimSuffix(resolved, "/") + "/" + part
+		target, err := os.Readlink(next)
+		if hops++; err != nil || hops > 255 { // not a link, or a loop: kept as it is
+			resolved = next
+			continue
+		}
+		parts := Parts(target)
+		if strings.HasPrefix(target, "/") {
+			resolved, parts = "/", parts[1:]
+		}
+		pending = append(parts, pending...)
+	}
+	return resolved
+}
+
+func parentOf(name string) string {
+	index := strings.LastIndexByte(name, '/')
+	if index <= 0 {
+		return "/"
+	}
+	return name[:index]
 }
 
 // ReadText is Path.read_text() of data already read: UTF-8 (a UnicodeDecodeError's text as the error) with universal
@@ -386,5 +449,5 @@ func ReadText(data []byte) (string, error) {
 	if message := UTF8Error(data); message != "" {
 		return "", errors.New(message)
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n"), nil
+	return Newlines(string(data)), nil
 }

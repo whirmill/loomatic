@@ -166,3 +166,33 @@ func TestUTF8ErrorLikePython(t *testing.T) {
 		t.Errorf("ReadText: %q, %v", text, err)
 	}
 }
+
+// Recorded from Python 3.14's bytes.decode("utf-8", errors="replace").
+func TestDecodeReplaceLikePython(t *testing.T) {
+	cases := map[string]string{"ab\xff": "ab�", "\xe2\x82A": "�A", "x\xe2\x82": "x�",
+		"\xf0\x80\x80": "���", "ok é": "ok é"}
+	for data, want := range cases {
+		if got := DecodeReplace([]byte(data)); got != want {
+			t.Errorf("DecodeReplace(%q) = %q, want %q", data, got, want)
+		}
+	}
+}
+
+// Path.resolve(): links followed as far as the path exists, ".." after them, a missing rest kept.
+func TestResolveLikePathlib(t *testing.T) {
+	dir := gokit.Home(t)
+	os.MkdirAll(filepath.Join(dir, "real/sub"), 0o755)
+	os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "abs"))
+	os.Symlink("real/sub", filepath.Join(dir, "rel"))
+	cases := map[string]string{
+		"abs/x":              dir + "/real/x",
+		"rel/../y":           dir + "/real/y",
+		dir + "/missing/./z": dir + "/missing/z",
+		".":                  dir,
+	}
+	for name, want := range cases {
+		if got := Resolve(name, dir); got != want {
+			t.Errorf("Resolve(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
