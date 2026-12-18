@@ -23,11 +23,17 @@ const (
 
 func TestMain(m *testing.M) {
 	fakecli.Dispatch()
+	if os.Getenv(laneFakeEnv) == "agent" {
+		os.Exit(fakeAgentMain(os.Args[1:]))
+	}
 	if os.Getenv(asyncProbeEnv) == "1" {
 		fmt.Println(AsyncList())
 		os.Exit(0)
 	}
 	if os.Getenv(testChildEnv) == "1" {
+		if len(os.Args) > 1 && os.Args[1] == "--as="+RunnerEntry {
+			os.Exit(RunnerMain(os.Args[2:]))
+		}
 		switch filepath.Base(os.Args[0]) {
 		case "lane":
 			os.Exit(Main(os.Args[1:], os.Getenv(backendEnv)))

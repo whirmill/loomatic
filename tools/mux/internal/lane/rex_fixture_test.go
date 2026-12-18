@@ -1,0 +1,236 @@
+package lane
+
+// The fixture of tools/mux/tests/lane/test_lane_rex.py (LaneRexTestCase): a fake rex (fakecli, its JSON state file;
+// `window new` really starts the lane runner, which starts the fake agent once the start record is there), the fake
+// harnesses and shell, and `lane` (this test binary) on Rex.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/mux/internal/fakecli"
+)
+
+const (
+	rexSession = "session:01-test"
+	rexCaller  = "block:00-caller"
+)
+
+type rexFixture struct {
+	t                                            *testing.T
+	tmp, bin, heavy, stateHome, lanes, home, cwd string
+	state, log, laneBin                          string
+	constants                                    map[string]any
+}
+
+func newRexFixture(t *testing.T) *rexFixture {
+	t.Helper()
+	tmp, err := os.MkdirTemp("/tmp", "lane-rex-") // short: Unix socket paths
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, _ = filepath.EvalSymlinks(tmp)
+	f := &rexFixture{t: t, tmp: tmp, bin: filepath.Join(tmp, "bin"), heavy: filepath.Join(tmp, "heavy-status"),
+		stateHome: filepath.Join(tmp, "state"), home: filepath.Join(tmp, "home"), cwd: filepath.Join(tmp, "project"),
+		state: filepath.Join(tmp, "rex-state.json"), log: filepath.Join(tmp, "rex-calls.jsonl")}
+	f.lanes = filepath.Join(f.stateHome, "lane")
+	t.Cleanup(func() {
+		f.killSpawned()
+		os.RemoveAll(tmp)
+	})
+	for _, directory := range []string{f.home, f.cwd} {
+		os.MkdirAll(directory, 0o755)
+	}
+	if err := fakecli.Install(f.bin, "rex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := installFakeAgents(f.bin, "claude", "codex", "pi", "agy"); err != nil {
+		t.Fatal(err)
+	}
+	f.laneBin = installLane(t, f.bin)
+	os.WriteFile(f.heavy, []byte("#!/bin/sh\necho '{\"load\": [0.1], \"cores\": 8, \"lane_budget\": 6, \"slots\": [], "+
+		"\"max\": 2}'\n"), 0o755)
+	os.WriteFile(f.log, nil, 0o644)
+	f.writeJSON(f.state, map[string]any{"session": rexSession, "serial": 0, "windows": []any{}, "pids": []any{},
+		"dir": tmp, "log": f.log, "blocks": map[string]any{rexCaller: map[string]any{"window_id": "window:00",
+			"session": rexSession, "label": "coordinator"}}})
+	f.constants = map[string]any{"mux_lane.backend_rex.QUIET_READY_S": 0.5,
+		"mux_lane.backend_rex.PASTE_SETTLE_S": 0.05, "mux_lane.api.HEAVY_BIN": f.heavy}
+	return f
+}
+
+func (f *rexFixture) writeJSON(path string, value any) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// killSpawned ends the windows' process groups and the harnesses' own.
+func (f *rexFixture) killSpawned() {
+	var pids []int
+	for _, item := range anyList(f.rexState()["pids"]) {
+		if number, ok := item.(float64); ok {
+			pids = append(pids, int(number))
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(f.tmp, "harness.pids")); err == nil {
+		for _, field := range strings.Fields(string(data)) {
+			var pid int
+			fmt.Sscan(field, &pid)
+			pids = append(pids, pid)
+		}
+	}
+	for _, pid := range pids {
+		if pid > 0 {
+			syscall.Kill(-pid, syscall.SIGKILL)
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+}
+
+func (f *rexFixture) env(extra ...string) []string {
+	environ := gokit.Env(f.t, "PATH="+gokit.SystemPath(f.bin), "HOME="+f.home, "XDG_STATE_HOME="+f.stateHome,
+		"FAKE_REX_STATE="+f.state, "REX_BLOCK="+rexCaller, "LANE_REX="+filepath.Join(f.bin, "rex"),
+		"SHELL="+filepath.Join(f.bin, "ksh"), "CLAUDE_CODE_SESSION_ID=coordinator-session", "LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8", fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1", backendEnv+"=rex")
+	environ, err := gokit.Constants(environ, f.constants)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return gokit.With(environ, extra...)
+}
+
+// laneRun is one `lane` run: its exit code and output.
+type laneRun struct {
+	code           int
+	stdout, stderr string
+}
+
+func (r laneRun) String() string {
+	return fmt.Sprintf("exit %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
+}
+
+// lane runs `lane <args>` on Rex with extra environment entries (KEY=VALUE), bounded by 90 s.
+func (f *rexFixture) lane(args []string, extra ...string) laneRun {
+	f.t.Helper()
+	command := exec.Command(f.laneBin, args...)
+	command.Env, command.Dir = f.env(extra...), f.tmp
+	var out, errOut bytes.Buffer
+	command.Stdout, command.Stderr = &out, &errOut
+	if err := command.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(90 * time.Second):
+		command.Process.Kill()
+		f.t.Fatalf("lane %v timed out:\n%s\n%s", args, out.String(), errOut.String())
+	}
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	} else if err != nil {
+		f.t.Fatal(err)
+	}
+	return laneRun{code, out.String(), errOut.String()}
+}
+
+func (f *rexFixture) rexState() map[string]any {
+	data, err := os.ReadFile(f.state)
+	state := map[string]any{}
+	if err == nil {
+		json.Unmarshal(data, &state)
+	}
+	return state
+}
+
+func (f *rexFixture) calls() [][]string {
+	data, _ := os.ReadFile(f.log)
+	var rows [][]string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		var words []string
+		json.Unmarshal([]byte(line), &words)
+		var kept []string
+		for _, word := range words {
+			if word != "--autostart=false" {
+				kept = append(kept, word)
+			}
+		}
+		rows = append(rows, kept)
+	}
+	return rows
+}
+
+func (f *rexFixture) record(name string) map[string]any {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.lanes, name, ".meta", "lane.json"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	record := map[string]any{}
+	json.Unmarshal(data, &record)
+	return record
+}
+
+// start starts lane name of kind in mode and returns its record.
+func (f *rexFixture) start(name, kind, mode string, extra ...string) map[string]any {
+	f.t.Helper()
+	done := f.lane([]string{"start", name, "--kind", kind, "--cwd", f.cwd}, append([]string{"FAKE_AGENT_MODE=" + mode},
+		extra...)...)
+	if done.code != 0 {
+		f.t.Fatalf("%s%s", done, f.startEvidence(name))
+	}
+	return f.record(name)
+}
+
+// startEvidence is what a failed start leaves behind: the newest block's screen and the lane log.
+func (f *rexFixture) startEvidence(name string) string {
+	serial, _ := f.rexState()["serial"].(float64)
+	screen, _ := os.ReadFile(filepath.Join(f.tmp, fmt.Sprintf("block:%02d.out", int(serial))))
+	log, _ := os.ReadFile(filepath.Join(f.lanes, name, ".meta", "log"))
+	return fmt.Sprintf("\n--- block screen ---\n%s\n--- lane log ---\n%s", screen, log)
+}
+
+// agentEnv is what the fake agent of block saw of its environment.
+func (f *rexFixture) agentEnv(block string) map[string]any {
+	f.t.Helper()
+	path := filepath.Join(f.tmp, block+".env")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	seen := map[string]any{}
+	json.Unmarshal(data, &seen)
+	return seen
+}
+
+func (f *rexFixture) screen(block string) string {
+	data, _ := os.ReadFile(filepath.Join(f.tmp, block+".out"))
+	return string(data)
+}
