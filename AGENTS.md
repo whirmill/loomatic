@@ -56,8 +56,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   its own configuration; `uv run pytest tests/repo` (or bare `uv run pytest`: `tests/repo` and `tests/testkit`) for
   the repository-level tests; `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's; `uv run ruff check`
   to lint.
-- `python3 installer/sync.py verify [--changed [REF]]`: the installed-runtime probes of `installer/checks` (with
-  `--changed`, only those the changes since REF call for).
+- `python3 installer/sync.py verify [--changed [REF]] [--live]`: the installed-runtime probes of `installer/checks` (with
+  `--changed`, only those the changes since REF call for); `--live` adds the probes that contact real servers and
+  CLIs (provider write smokes, harness auth status, Codex diagnostics), never in CI.
 - `python3 installer/sync.py render-contracts [--write]`: check or regenerate the root contracts.
 - `semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]` (where semgrep is installed): the
   repository's own rules on the changed files (the implementation skill's focused checks run it), the whole tree
@@ -73,7 +74,7 @@ explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case, executable 
 pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked` installs the test kit `tests/testkit` and its
 plugin; the mux suites' `tools/mux/tests/conftest.py`), each unit with its own `[tool.pytest.ini_options]`: every test
 file sits in its unit (`tools/<unit>/tests`, `installer/tests`, `pi-packages/<name>/test`) or under `tests/`
-(`tests/repo`, the repository-level tests and, as `tests/repo/test_gate_scripts.py` cases, the `check_*.py` gates;
+(`tests/repo`, the repository-level tests;
 `tests/dotfiles`; the kits), unittest or pytest style; `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node
 --test`, in a clean environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary
 homes, never real user state; a PATH with system directories comes from `gate_python.system_path()` (the test kit).

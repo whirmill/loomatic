@@ -14,16 +14,15 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from engram_config import APP_MODULES, CLI_SOURCE, SKILL_SOURCE
 import skill_selection
+from harness.merge import deep_merge, merge_leaves, string_array, union_strings
 from harness_config import read_json
 
 # The Pi packages' sources (#174); each installs into <agent>/packages/<its directory name>.
 PACKAGES_SOURCE = "pi-packages"
 GPU_KITS = ("colab", "vast", "azure")
 # Package directory -> its installed files, from the package root: exact files, not whole package trees (never copy
-# caches, node_modules or machine-local additions from a development checkout). ENGRAM_ASSEMBLY gives the sources of
-# pi-engram-memory's assembled ones.
+# caches, node_modules or machine-local additions from a development checkout).
 PACKAGE_FILES = {
     # The GPU kits' one extension (/gpu <provider>) and gpu-job.ts, the mux-job runner it imports (not an extension).
     "pi-gpu": ("package.json", "README.md", "gpu-job.ts", "index.ts"),
@@ -32,8 +31,9 @@ PACKAGE_FILES = {
     # Its node_modules come from the lockfile (bootstrap runs npm ci there), never from this checkout.
     "pi-render": ("package.json", "package-lock.json", "README.md", "NOTICE", "index.ts",
                   *(f"src/{name}.ts" for name in ("chrome", "diff", "highlight", "renderers", "view"))),
-    "pi-engram-memory": ("package.json", "README.md", *(f"cli/engram_app/{name}" for name in APP_MODULES),
-                         "cli/engram_memory.py", "extensions/engram.ts", "skills/engram-memory/SKILL.md"),
+    # A thin extension over the shared Engram CLI the engram-memory component installs (engram_config.py), which
+    # also installs its skill and the pi-memory alias.
+    "pi-engram-memory": ("package.json", "README.md", "extensions/engram.ts"),
 }
 # The GPU kits' one package. The baseline lists it inactive ({"source": GPU_PACKAGE, "extensions": []}); a kit's
 # component enables its one extension by adding the path below to that entry's `extensions` filter (Pi matches
@@ -45,13 +45,6 @@ GPU_EXTENSION = "index.ts"
 FORMER_GPU_EXTENSIONS = tuple(f"{kit}/index.ts" for kit in GPU_KITS)
 # safe-run lives with the other helper commands (tools/helpers, #174); the Pi component installs it.
 SAFE_RUN_SOURCE = "tools/helpers/bin/safe-run"
-# pi-memory lives with the memory CLI (tools/engram, #174); the Pi component installs it.
-PI_MEMORY_SOURCE = "tools/engram/bin/pi-memory"
-# The engram-memory package's cli/ and skill, assembled from tools/engram/lib and skills/engram-memory (#174): the
-# installed package's path -> its repository source.
-ENGRAM_ASSEMBLY = {**{f"cli/engram_app/{name}": f"{CLI_SOURCE.rpartition('/')[0]}/engram_app/{name}"
-                      for name in APP_MODULES},
-                   "cli/engram_memory.py": CLI_SOURCE, "skills/engram-memory/SKILL.md": SKILL_SOURCE}
 
 
 def load_secrets(home: Path, names: tuple[str, ...], label: str = "Pi API keys") -> dict[str, str]:
@@ -112,13 +105,11 @@ def source_roots(repo: Path, home: Path, optional: Iterable[str] | None = None) 
     target = home / ".pi/agent"
     roots = [(source / name, target / name, False)
              for name in ("AGENTS.md", "prompts/review.md", "prompts/plan.md", "prompts/handoff.md", "themes/claude-dark-teal.json")]
-    roots.extend((repo / ENGRAM_ASSEMBLY[name] if package == "pi-engram-memory" and name in ENGRAM_ASSEMBLY
-                  else repo / PACKAGES_SOURCE / package / name, target / "packages" / package / name, False)
+    roots.extend((repo / PACKAGES_SOURCE / package / name, target / "packages" / package / name, False)
                  for package, files in PACKAGE_FILES.items() for name in files)
     roots.extend((origin, target / "skills" / name / relative, False)
                  for name, relative, origin in skill_selection.whitelist(repo, home, optional))
-    roots.extend((repo / source, home / ".local/bin" / Path(source).name, False)
-                 for source in (SAFE_RUN_SOURCE, PI_MEMORY_SOURCE))
+    roots.append((repo / SAFE_RUN_SOURCE, home / ".local/bin" / Path(SAFE_RUN_SOURCE).name, False))
     return roots
 
 
@@ -185,15 +176,11 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any]) -> dict[st
     # Optional: a baseline without a theme leaves the installed choice alone (docs/pi-harness.md).
     if "theme" in baseline:
         result["theme"] = baseline["theme"]
-    enabled = result.get("enabledModels", [])
-    if not isinstance(enabled, list) or any(not isinstance(item, str) for item in enabled):
-        raise ValueError("Pi enabledModels must be a string array")
-    result["enabledModels"] = list(dict.fromkeys(baseline["enabledModels"] + enabled))
-    skills = result.get("skills", [])
-    if not isinstance(skills, list) or any(not isinstance(item, str) for item in skills):
-        raise ValueError("Pi skills must be a string array")
+    enabled = string_array(result.get("enabledModels", []), "Pi enabledModels")
+    result["enabledModels"] = union_strings(baseline["enabledModels"], enabled)
+    skills = string_array(result.get("skills", []), "Pi skills")
     # Managed exclusions keep vendor-installed skills project-scoped; local entries stay.
-    result["skills"] = list(dict.fromkeys(skills + baseline.get("skills", [])))
+    result["skills"] = union_strings(skills, baseline.get("skills", []))
     packages = result.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
@@ -263,21 +250,10 @@ WEB_ACCESS_CONFLICTS = ("searchProvider", "searchRouting")
 def merge_web_access(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     """Apply managed pi-web-access defaults over a local web-search.json."""
     result = {key: copy.deepcopy(value) for key, value in current.items() if key not in WEB_ACCESS_CONFLICTS}
+    # Tables merge key by key at every depth (a managed tools.sourceCheck.enabled keeps a local tools.sourceCheck.x
+    # and tools.otherTool); any other managed value replaces the local one whole.
     deep_merge(result, baseline)
     return result
-
-
-def deep_merge(local: dict[str, Any], managed: dict[str, Any]) -> None:
-    """Merge `managed` into `local` in place: tables merge key by key at every depth (a managed
-    tools.sourceCheck.enabled keeps a local tools.sourceCheck.x and tools.otherTool); any other managed value
-    (a list, a scalar) replaces the local one whole."""
-    for key, value in managed.items():
-        mine = local.get(key)
-        if isinstance(value, dict) and isinstance(mine, dict):
-            deep_merge(mine, value)
-        else:
-            local[key] = copy.deepcopy(value)
-
 
 
 # rpiv-ask-user-question's config (read through @juicesharp/rpiv-config): $XDG_CONFIG_HOME/<name>/config.json
@@ -289,4 +265,4 @@ ASK_USER_CONFIG = ".config/rpiv-ask-user-question/config.json"
 
 def merge_ask_user_question(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     """Managed top-level keys (`guidance`) replace local ones whole; local keys (collapseKey, notesKey) stay."""
-    return {**copy.deepcopy(current), **copy.deepcopy(baseline)}
+    return merge_leaves(current, baseline)

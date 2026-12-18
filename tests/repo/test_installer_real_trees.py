@@ -21,9 +21,9 @@ TESTS = ROOT / "installer/tests"
 # mechanics (probes, package lists, pins, overlays, profiles) need no rerun: their inputs are the fixture's.
 SUITES = ("test_antigravity_bootstrap.py", "test_billing_overrides.py", "test_claude_bootstrap.py",
           "test_codex_config_render.py", "test_codex_daemon.py", "test_codex_integrity_regressions.py",
-          "test_harness_lane_marker.py", "test_herdr_agent_setup.py", "test_herdr_bootstrap.py",
-          "test_orchestration.py", "test_pi_bootstrap.py", "test_rex_agent_setup.py", "test_skill_selection.py",
-          "test_worktrunk_bootstrap.py", "test_zsh_bootstrap.py")
+          "test_harness_lane_marker.py", "test_harness_registry.py", "test_herdr_agent_setup.py",
+          "test_herdr_bootstrap.py", "test_orchestration.py", "test_pi_bootstrap.py", "test_rex_agent_setup.py",
+          "test_skill_selection.py", "test_worktrunk_bootstrap.py", "test_zsh_bootstrap.py")
 TIMEOUT = 600
 
 

@@ -2,7 +2,8 @@
 """Helpers shared by the harness installers (Claude Code, Antigravity, Engram, Worktrunk, Herdr orchestration, Pi).
 
 A planned file write and the filter keeping the pending ones, the JSON object reader,
-writer and hook-group merge, the interpreter every managed hook runs on (HOOK_PYTHON, recorded by each
+writer and hook-group merge, the one JSON hook-file step (hook_file_write: read, drop former forms, merge, write), the
+contract and skills a harness installs as exact files (harness_files, harness_file_writes), the interpreter every managed hook runs on (HOOK_PYTHON, recorded by each
 install), the earlier forms of a managed hook's cleanup (drop_hook_matching) and safe target checks. Every installer
 module that imports this one counts as a source of the components it renders
 (bootstrap follows imports).
@@ -19,6 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable, Iterable
 from typing import Any
+
+import skill_selection
+from harness.registry import Harness
+from render_contracts import installed_contract
 
 # The lane session hook (mux component, tools/mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
 # for `lane start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
@@ -386,3 +391,64 @@ def merge_hooks(current: Any, managed: dict[str, dict[str, Any]], label: str) ->
         else:
             groups.append(copy.deepcopy(group))
     return result
+
+
+# A JSON hook file's labels by the harness whose hooks it holds: its reader's label and shape (errors name them, never
+# the contents), and what drop_hook_matching's report adds to `~/<file>` (Claude's hooks are one key of its settings).
+HOOK_FILE_LABELS = {"Claude": ("Claude settings", "an object", " hooks"), "Codex": ("Codex hooks.json", "a JSON object", "")}
+
+
+def with_hooks(settings: dict[str, Any], managed: dict[str, dict[str, Any]], kind: str, *, home: Path,
+               scripts: Iterable[Path] = (), label: str = "hooks") -> dict[str, Any]:
+    """`settings` with the `managed` hook groups merged into its hooks object (merge_hooks, `kind` naming it in an
+    error), after dropping every earlier sync's form of `scripts` but the current one (drop_hook_matching, reported
+    as `label`); no scripts, nothing dropped. Every other key, and its position, stays."""
+    hooks = settings.get("hooks")
+    scripts = tuple(scripts)
+    if scripts:
+        hooks = drop_hook_matching(hooks, *scripts, home=home, keep=managed_commands(managed), label=label)
+    return {**settings, "hooks": merge_hooks(hooks, managed, kind)}
+
+
+def hook_file_write(home: Path, relative: str, managed: dict[str, dict[str, Any]], kind: str, *,
+                    scripts: Iterable[Path] = ()) -> Write:
+    """The one JSON hook-file step of the hook-registering components (Engram, Worktrunk, orchestration): read
+    `home`/`relative` (the `kind` harness's JSON hook file, {} when absent), merge the managed groups (with_hooks) and
+    plan its write, mode 0600, keeping its bytes when nothing changes (json_write). The caller checks the target
+    first (safe_target)."""
+    read_label, shape, report = HOOK_FILE_LABELS[kind]
+    path = home / relative
+    current = read_json(path, read_label, shape=shape)
+    merged = with_hooks(current, managed, kind, home=home, scripts=scripts, label=f"~/{relative}{report}")
+    return json_write(path, current, merged, 0o600)
+
+
+def harness_files(repo: Path, home: Path, harness: Harness, optional: Iterable[str] | None = None,
+                  extra: Iterable[tuple[str, str]] = ()) -> list[tuple[Path, Path]]:
+    """(source, target) of the files a harness installs as exact copies: its root contract, the shared skills of the
+    selection (optional: the enabled optional skills; None: the ones this home has installed) under its skills root,
+    and `extra` skills ((repository source, skill name): their SKILL.md). ValueError on a target named twice."""
+    if harness.skills is None:
+        raise ValueError(f"{harness.label} installs no exact skill copies")
+    pairs = [(repo / harness.contract, home / harness.installed_contract)]
+    target = home / harness.skills
+    pairs.extend((origin, target / name / relative)
+                 for name, relative, origin in skill_selection.whitelist(repo, home, optional))
+    pairs.extend((repo / source, target / name / "SKILL.md") for source, name in extra)
+    targets = [path for _, path in pairs]
+    if len(targets) != len(set(targets)):
+        raise ValueError(f"Duplicate {harness.label} source whitelist target")
+    return pairs
+
+
+def harness_file_writes(repo: Path, home: Path, harness: Harness, pairs: Iterable[tuple[Path, Path]]) -> list[Write]:
+    """The planned writes of harness_files' pairs: the root contract rendered with this home's profile
+    (installer/sync.py render-contracts), every other file as is; a Python file is executable."""
+    writes = []
+    for source, target in pairs:
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"Missing or symlinked {harness.label} source file: {source}")
+        content = (installed_contract(repo, home, harness.key) if target == home / harness.installed_contract
+                   else source.read_bytes())
+        writes.append(Write(target, content, 0o755 if source.suffix == ".py" else 0o644))
+    return writes

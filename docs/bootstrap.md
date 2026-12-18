@@ -10,7 +10,7 @@ python3 installer/sync.py                      # interactive TUI in a terminal
 python3 installer/sync.py install --yes        # non-interactive, platform defaults
 python3 installer/sync.py install --yes --skip-dependency-install   # configuration only (the post-merge sync)
 python3 installer/sync.py render-contracts [--write]                # check or regenerate the root contracts
-python3 installer/sync.py verify [--changed [REF]]                  # the installed-runtime probes (Validation)
+python3 installer/sync.py verify [--changed [REF]] [--live]         # the installed-runtime probes (Validation)
 LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
 python3 installer/sync.py doctor --components claude                # manifest and platform state
 ```
@@ -179,7 +179,7 @@ directory is removed; moving the pin is a repository change and a new install on
 Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on that link, never on
 the `python3` first on `PATH`, and fail closed with one line naming the fix when it is missing (Antigravity's Engram hook
 injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
-`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `via-mac-egress`, `wt-hydrate`, `git-ff-default`,
+`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `via-egress`, `wt-hydrate`, `git-ff-default`,
 `discord-bot`, `rex-app-settings`) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
 link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
 cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. Shell wrappers (`agent-memory`,
@@ -351,7 +351,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
 | `mux` | `lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux` and `~/.local/lib/mux` ([neutral commands](mux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
-| `herdr` | the Herdr config, `herdr-service`, `herdr-job`, `via-mac-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
+| `herdr` | the Herdr config, `herdr-service`, `herdr-job`, `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf
@@ -505,7 +505,9 @@ Pi, Claude Code, Codex and Antigravity run as root sessions only, native subagen
 separate root CLI session through Rex or Herdr ([root-only orchestration](orchestration.md)). They share the method
 skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram-memory.md)), native memories are off.
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
-lifecycle](browser-tools-and-process-lifecycle.md).
+lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
+`installer/lib/loomatic_installer/harness/registry.py`; mux keeps its own lane-kind tables, which
+`tests/repo/test_harness_parity.py` keeps agreeing with it.
 
 | Harness | Default model set in | Runbook |
 |---|---|---|
@@ -626,7 +628,21 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   and its `RUNTIME` map, a missing runtime skipped and never passing, a failed probe retried once, the exit codes). It
   probes only the multiplexer backends the home has (the record's components or its profile's `mux_backend`; with no
   record, the command on `PATH`), and a backend's probe skips its `~/.local/lib/mux` checks where the record lists no
-  `mux` component (`access-only`'s manual Rex).
+  `mux` component (`access-only`'s manual Rex). Bare `verify` is offline and CI-safe: it contacts no multiplexer
+  server and no account (Herdr's probe is `check_herdr_runtime.py`, the CLI, config and installed helpers).
+- `installer/sync.py verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` or
+  `GITHUB_ACTIONS` is present (empty included), and no workflow passes it. After the same probes it runs the live
+  ones, each only where this home has it:
+  `check_provider_smoke.py --provider rex|herdr --write` for each backend the home has (the read-only calls on the
+  server already running, then a `mux-job` and a `mux-service` in a scratch state directory, closed on a failure too;
+  it never starts, stops or restarts a server, and `--write` needs a terminal of that backend: run it from a Rex
+  terminal or a Herdr pane), and, for a component the install record lists, `check_claude_auth.py` (`claude auth
+  status --json` only), `check_pi_credentials.py` (Pi's local `auth.json`, offline, nothing printed but a count) and
+  the three Codex diagnostics (`check_codex_agents.py --runtime-models`, `check_codex_plugins.py`,
+  `check_codex_skills.py`, adapters that run `tests/repo`'s CLIs). No login, token refresh, model prompt, install or
+  sync. A live probe whose command is missing, or whose component the record does not list (or with no record), is
+  skipped and never passing; `--changed` selects live probes as it does the others, and they get the same retry.
+  Sync `$HOME` first (`install --yes --skip-dependency-install`) so the installed helpers match the tree it checks.
 
 ## Shell, editor and terminal notes
 

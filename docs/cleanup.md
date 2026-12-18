@@ -217,6 +217,16 @@ the Rex lane guard, the lane authority guard's package and the per-backend host 
 #141, #159, #167, #211). The always-allow stub
 `~/.local/lib/mux/lane_authority.py` is still installed by the mux component: leave it.
 
+`via-mac-egress` is now `via-egress` (#239), with `VIA_EGRESS_PORT` and `VIA_EGRESS_SERVICE`. For one release the
+herdr component still installs `~/.local/bin/via-mac-egress` as a stub that runs `via-egress` with the same arguments,
+and `via-egress` still reads `VIA_MAC_EGRESS_PORT` and `VIA_MAC_EGRESS_SERVICE` when the new name is unset: move your
+scripts and settings to the new names. Remove after one release: the release that drops the stub stops installing it,
+and then, once nothing of yours calls it:
+
+```sh
+rm -- "$HOME/.local/bin/via-mac-egress"
+```
+
 ```sh
 rm -- "$HOME/.local/bin/herdr-lane" "$HOME/.local/bin/herdr-heavy"
 rm -r -- "$HOME/.local/lib/herdr"        # herdr_shared.py, herdr_events.py, lane_authority.py and their __pycache__
@@ -288,6 +298,14 @@ The Colab kit's former marker, once the kit runs under its colab-llm name:
 
 ```sh
 rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
+```
+
+`pi-engram-memory` is a thin extension over the shared Engram CLI (the `engram-memory` component's
+`~/.local/share/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
+(its `package.json` no longer lists `skills/`, and the extension runs the shared CLI):
+
+```sh
+(cd "$HOME/.pi/agent/packages/pi-engram-memory" && rm -r -- cli skills)
 ```
 
 ### The hooks' former interpreter link

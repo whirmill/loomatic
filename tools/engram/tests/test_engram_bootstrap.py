@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,10 +17,13 @@ from pathlib import Path
 import engram_config
 import harness_config
 from bootstrap import BootstrapApp, BootstrapError
+from engram_fixture import CLI_DIR, Memory
+from test_pi_engram_memory import FIXTURE_CORE
 
 REPO = Path(__file__).resolve().parents[3]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text())
 HOOK = REPO / "tools/engram/hooks/agent-memory-hook"
+memory = Memory()
 HERDR = {"type": "command", "command": "bash '/fixture/herdr-agent-state.sh' session", "timeout": 10}
 
 # Records its arguments and stdin, then answers like the real CLI.
@@ -30,7 +34,11 @@ with log.open("a") as handle:
     handle.write(json.dumps({"args": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd()}) + "\\n")
 enabled = os.environ.get("FIXTURE_ENABLED") == "1"
 if sys.argv[1] == "recall":
-    print(json.dumps({"enabled": True, "text": "Durable notes: fixture"} if enabled else {"enabled": False}))
+    context = os.environ.get("FIXTURE_CONTEXT", "Protocol: fixture\\n\\nDurable notes: fixture")
+    reply = {"enabled": True, "text": "Durable notes: fixture", "context": context}
+    if context == "<missing>":
+        del reply["context"]
+    print(json.dumps(reply if enabled else {"enabled": False}))
 else:
     print(json.dumps({"enabled": enabled, "topic": "sessions/main"}))
 """
@@ -65,10 +73,8 @@ class EngramBootstrapTests(unittest.TestCase):
         self.assertTrue(os.access(HOOK, os.X_OK) and os.access(REPO / "tools/engram/bin/agent-memory", os.X_OK))
 
     def test_one_skill_source_for_every_harness(self) -> None:
-        """Pi loads the engram-memory skill from its package; Codex, Claude Code and Antigravity get copies of that
-        same file. No second committed copy can drift."""
+        """Every harness gets the same global skill; the thin Pi package does not copy one into itself."""
         import antigravity_config
-        import pi_config
         source = REPO / engram_config.SKILL_SOURCE
         text = source.read_text()
         self.assertTrue(text.startswith("---\nname: engram-memory\n"), "engram-memory lost its front matter")
@@ -79,9 +85,31 @@ class EngramBootstrapTests(unittest.TestCase):
         self.assertEqual({src for src, target, _ in engram_config.FILES if target.endswith("/SKILL.md")},
                          {engram_config.SKILL_SOURCE})
         self.assertIn((engram_config.SKILL_SOURCE, "engram-memory"), antigravity_config.EXTRA_SKILLS)
-        home = Path("/temporary/home")
-        pi_target = home / ".pi/agent/packages/pi-engram-memory/skills/engram-memory/SKILL.md"
-        self.assertIn((source, pi_target, False), pi_config.source_roots(REPO, home))
+        self.assertIn((engram_config.SKILL_SOURCE, ".pi/agent/skills/engram-memory/SKILL.md", 0o644),
+                      engram_config.FILES)
+
+    def test_component_installs_pi_skill_and_pi_memory_alias_to_shared_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            self.install(home)
+            cli = home / ".local/share/agent-memory/engram_memory.py"
+            skill = home / ".pi/agent/skills/engram-memory/SKILL.md"
+            launcher = home / ".local/bin/pi-memory"
+            self.assertEqual(skill.read_bytes(), (REPO / engram_config.SKILL_SOURCE).read_bytes())
+            self.assertEqual(launcher.read_bytes(), (REPO / "tools/engram/bin/pi-memory").read_bytes())
+            python = home / ".local/lib/loomatic/python3"
+            # The install recorded this link to a real interpreter: replace the link, never write through it.
+            python.unlink()
+            log = home / "pi-memory-call.json"
+            python.write_text("#!/usr/bin/env python3\n"
+                              "import json, os, sys\n"
+                              "from pathlib import Path\n"
+                              "Path(os.environ['PI_MEMORY_TEST_LOG']).write_text(json.dumps(sys.argv[1:]))\n")
+            python.chmod(0o755)
+            result = subprocess.run([str(launcher), "status"], env={**os.environ, "HOME": str(home),
+                                    "PI_MEMORY_TEST_LOG": str(log)}, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(log.read_text()), [str(cli), "status"])
 
     def test_install_merges_hooks_preserving_others_and_repeats_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -143,8 +171,9 @@ class EngramBootstrapTests(unittest.TestCase):
             self.install(home, dry_run=True)
             self.assertFalse(home.exists())
 
-    def run_hook(self, home: Path, harness: str, payload: object, *, enabled: bool = True) -> str:
-        env = {**os.environ, "HOME": str(home), "FIXTURE_ENABLED": "1" if enabled else "0"}
+    def run_hook(self, home: Path, harness: str, payload: object, *, enabled: bool = True,
+                 extra: dict[str, str] | None = None) -> str:
+        env = {**os.environ, "HOME": str(home), "FIXTURE_ENABLED": "1" if enabled else "0", **(extra or {})}
         body = payload if isinstance(payload, str) else json.dumps(payload)
         result = subprocess.run([sys.executable, str(HOOK), harness], input=body, text=True,
                                 capture_output=True, env=env, timeout=30, check=False)
@@ -164,16 +193,18 @@ class EngramBootstrapTests(unittest.TestCase):
             for harness in ("claude", "codex"):
                 output = json.loads(self.run_hook(home, harness, start))["hookSpecificOutput"]
                 self.assertEqual(output["hookEventName"], "SessionStart")
-                self.assertIn("skill `engram-memory`", output["additionalContext"])
-                self.assertIn('run `agent-memory search "<terms>"`', output["additionalContext"])
-                self.assertTrue(output["additionalContext"].endswith("Durable notes: fixture"))
+                # recall's context, verbatim: the CLI owns the protocol and the empty-store fallback.
+                self.assertEqual(output["additionalContext"], "Protocol: fixture\n\nDurable notes: fixture")
+            for context in ("<missing>", "", "  \n"):
+                self.assertEqual(self.run_hook(home, "claude", start, extra={"FIXTURE_CONTEXT": context}), "")
+                self.assertEqual(json.loads(self.run_hook(home, "antigravity", {"workspacePaths": [str(work)]},
+                                                          extra={"FIXTURE_CONTEXT": context})), {})
             self.assertEqual(self.run_hook(home, "claude", start, enabled=False), "")
             # Antigravity: no event name or cwd, an injected system message, and always a JSON object.
             antigravity = {"conversationId": "c1", "workspacePaths": [str(work)], "modelName": "fixture"}
             steps = json.loads(self.run_hook(home, "antigravity", antigravity))["injectSteps"]
             message = steps[0]["systemMessage"]["systemMessage"]
-            self.assertIn("save it to project scope", message)
-            self.assertTrue(message.endswith("Durable notes: fixture"))
+            self.assertEqual(message, "Protocol: fixture\n\nDurable notes: fixture")
             for silent in ("not json", antigravity):  # unreadable payload, then memory disabled
                 self.assertEqual(json.loads(self.run_hook(home, "antigravity", silent, enabled=False)), {})
             self.assertEqual(self.run_hook(home, "claude", "not json"), "")
@@ -191,6 +222,42 @@ class EngramBootstrapTests(unittest.TestCase):
             checkpoint = [call for call in calls if call["args"] == ["checkpoint"]]
             self.assertEqual([call["stdin"] for call in checkpoint], ["Goal: fixture\nNext steps: verify"])
             self.assertTrue(all(Path(call["cwd"]).resolve() == work for call in calls))
+
+    def test_hook_injects_the_real_cli_context(self) -> None:
+        """End to end: the hook runs the real memory CLI (copied as the installer does) over the fixture core."""
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            home, root, work = base / "home", base / "memory", base / "work"
+            work.mkdir()
+            subprocess.run(["git", "init", "-q", str(work)], check=True, capture_output=True)
+            shutil.copytree(CLI_DIR, home / ".local/share/agent-memory",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            memory.check_root(root)
+            memory.initialize(root)
+            directory = memory.runtime_dir(root)
+            directory.mkdir(parents=True)
+            data = (f"#!{sys.executable}\n" + FIXTURE_CORE).encode()
+            (directory / "engram").write_bytes(data)
+            (directory / "engram").chmod(0o700)
+            name, sha = memory.archive_spec()
+            memory.atomic_json(directory / "receipt.json", {"version": memory.VERSION, "platform": name,
+                               "archive_sha256": sha, "binary_sha256": memory.digest(data)})
+            extra = {"PI_ENGRAM_HOME": str(root)}
+            start = {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(work)}
+            output = json.loads(self.run_hook(home, "claude", start, extra=extra))["hookSpecificOutput"]
+            self.assertEqual(output["additionalContext"],
+                             f"{memory.PROTOCOL}\n\nNo notes saved yet for this repository.")
+            self.assertIn('run `agent-memory search "<terms>"`', output["additionalContext"])
+            self.assertNotIn("pi-memory", output["additionalContext"])
+            env = {**os.environ, "HOME": str(home), **extra}
+            subprocess.run([sys.executable, str(home / ".local/share/agent-memory/engram_memory.py"), "save",
+                            "--title", "hook fact", "--topic", "hook/fact", "--evidence", "Synthetic request",
+                            "--type", "decision", "--confirm"], cwd=work, env=env, input="hook marker",
+                           text=True, capture_output=True, timeout=30, check=True)
+            steps = json.loads(self.run_hook(home, "antigravity", {"workspacePaths": [str(work)]}, extra=extra))
+            message = steps["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertTrue(message.startswith(memory.PROTOCOL + "\n\n"), message)
+            self.assertIn("hook fact (project:1", message)
 
 
 if __name__ == "__main__":

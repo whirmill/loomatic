@@ -129,7 +129,9 @@ try {
 	assert.deepEqual([...handlers.keys()], ["tool_call"]);
 	const saved = { ...process.env };
 	Object.assign(process.env, env());
-	delete process.env.LOOMATIC_LANE;
+	// mux_shared.LANE_MARKERS: inherited lane state must not make this synthetic Pi root look like a lane.
+	for (const marker of ["LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "LOOMATIC_LANE_PYTHON",
+		"LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SERVICE"]) delete process.env[marker];
 	delete process.env.REX_BLOCK;
 	try {
 		const reply = await handlers.get("tool_call")({ toolName: "bash", input: { command: "ls" } }, { cwd: base });

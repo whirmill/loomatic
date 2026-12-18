@@ -3,7 +3,7 @@
 # additions are never synced. Codex copies each selected skill's whole directory, its agents/ metadata included.
 # A file given as { path = ..., source = "tools/..." } comes from a tool's sources (the skill assembly, #174): every
 # harness installs it at path inside the skill, Codex in the skill's assembled directory.
-# No provider integration belongs here (tests/repo/check_external_model_policy.py).
+# No provider integration belongs here (tests/repo/test_external_model_policy.py).
 [skills]
 implementation = ["SKILL.md", "scripts/focused_checks.py"]
 exploration = ["SKILL.md"]

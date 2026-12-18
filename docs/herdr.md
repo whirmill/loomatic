@@ -76,7 +76,8 @@ copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 The herdr component also installs two Herdr plugins: `autoname`
 ([naming](#naming-every-root-session)) and `laneguard`
 ([lanes nobody waits on](orchestration.md#lane-on-herdr)),
-and the optional `via-mac-egress` helper
+and the optional `via-egress` helper (its former name `via-mac-egress` stays
+for one release, [cleanup](cleanup.md#orchestration-mux-and-herdr-components))
 ([borrowed network egress](orchestration.md#borrowed-network-egress)).
 
 ### Naming every root session
@@ -311,7 +312,8 @@ in `tools/mux/tests/tools/test_mux_service_generic.py`); `tools/mux/tests/tools/
 core and `tools/mux/tests/tools/test_mux_provider_contract.py` the Herdr provider's primitives; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
 `tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
 check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
-provider's live smoke, which replaced `check_herdr_runtime.py`, #211) checks the
+provider's live smoke, #211; `installer/sync.py verify --live` runs it with `--write`, bare `verify` only its offline
+part, `check_herdr_runtime.py`: CLI help, config check and installed helpers, no server) checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, the plugins, agy lanes, the machine, status and
 config commands), plus the event subscriptions lane uses on the socket, and that
@@ -321,7 +323,8 @@ Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a
 Rex-only machine; it never starts a server), with the Herdr provider's read-only primitives there.
-`installer/tests/test_check_provider_smoke.py` covers the three cases with a fake herdr and socket; the provider
+`installer/tests/test_check_provider_smoke.py` covers the three cases and the offline check with a fake herdr and
+socket; the provider
 contract suite (`tools/mux/tests/tools/test_mux_provider_contract.py`) what each primitive does.
 `herdr config check` checks the installed parser. Real OS notification permission, audibility and a restart/
 restore cycle require human validation; no live restart is part of setup.

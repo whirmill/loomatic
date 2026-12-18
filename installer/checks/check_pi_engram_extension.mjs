@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Offline lifecycle check for the Engram recall/checkpoint extension: real Pi
 // extension loader and pinned Engram core, disposable memory home and Git repos.
-// No network, model calls or user memory. Requires `pi-memory install` once.
+// No network, model calls or user memory. Requires `agent-memory install` once.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,15 +15,16 @@ import {dropLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const installed=path.join(os.homedir(),'.local/share/pi-engram-memory/runtime');
-assert(fs.existsSync(installed),'Install the pinned core once with `pi-memory install`');
+assert(fs.existsSync(installed),'Install the pinned core once with `agent-memory install`');
 const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
-// The package as the bootstrap assembles it (#174): its cli/ from tools/engram/lib, its skill from skills/.
+// The thin package as committed: the extension runs the CLI the engram-memory component installs under
+// ~/.local/share/agent-memory, here a disposable HOME's copy of tools/engram/lib.
 const pkg=path.join(base,'package');
-fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true});
-fs.cpSync(path.join(repo,'tools/engram/lib'),path.join(pkg,'cli'),{recursive:true,filter:s=>!s.includes('__pycache__')});
-fs.cpSync(path.join(repo,'skills/engram-memory'),path.join(pkg,'skills/engram-memory'),{recursive:true});
-const cli=path.join(pkg,'cli/engram_memory.py');
+fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true,filter:s=>!s.includes('node_modules')});
+const installCli=home=>{const dir=path.join(home,'.local/share/agent-memory');
+ fs.cpSync(path.join(repo,'tools/engram/lib'),dir,{recursive:true,filter:s=>!s.includes('__pycache__')});
+ return path.join(dir,'engram_memory.py');};
 const home=path.join(base,'memory');
 const previous=process.env.PI_ENGRAM_HOME;
 process.env.PI_ENGRAM_HOME=home;
@@ -40,6 +41,7 @@ link(linkHome,'.local/lib/loomatic/python3',python);
 const failing=path.join(base,'failing-python');
 fs.writeFileSync(failing,'#!/bin/sh\necho wrong interpreter >&2\nexit 1\n',{mode:0o755});
 link(linkHome,'.local/lib/dotfiles/python3',failing);
+const cli=installCli(linkHome);
 process.env.HOME=linkHome;
 try {
  // Reuse the verified pinned binary; the receipt check still applies.
@@ -72,10 +74,18 @@ try {
   return event.systemPromptOptions.sections.engram_memory;
  };
 
+ // Without the engram-memory component (no installed CLI) the extension is silent: no recall, no warning.
+ const bareHome=path.join(base,'bare-home');
+ link(bareHome,'.local/lib/loomatic/python3',python);
+ process.env.HOME=bareHome;
+ assert.equal(await start(enabledRepo),undefined,'no installed CLI: nothing injected');
+ assert.deepEqual(notes,[],'no installed CLI: silent');
+ process.env.HOME=linkHome;
  assert.equal(await start(plainRepo),undefined,'disabled repo: nothing injected');
  assert.equal(await start(outside),undefined,'outside Git: nothing injected');
  const recall=await start(enabledRepo);
  assert.match(recall,/Engram project memory is active/);
+ assert.match(recall,/agent-memory search/);
  assert.match(recall,/Use native compaction \(project:1, pi\/context\)/);
 
  const summary='## Goal\nShip demo.\n\n## Key Decisions\n- Keep it small.\n\n## Next Steps\n1. api_key=supersecretvalue123 run checks\n';
@@ -89,11 +99,12 @@ try {
  await fire('session_compact',{type:'session_compact',reason:'manual',fromExtension:false,willRetry:false,
   compactionEntry:{type:'compaction',summary,firstKeptEntryId:'x',tokensBefore:1}},ctx(plainRepo));
  assert.equal(fs.readdirSync(path.join(home,'projects')).length,1,'no store created for a disabled repo');
- // No usable recorded link (missing, a directory, a dangling link), even beside a usable former one: recall is
- // skipped with the fix (naming the recorded link), not a spawn error.
+ // With the CLI installed but no usable recorded link (missing, a directory, a dangling link), even beside a usable
+ // former one: recall is skipped with the fix (naming the recorded link), not a spawn error.
  for(const unusable of ['missing','directory','dangling link']){
   const brokenHome=path.join(base,`broken-home-${unusable.replace(' ','-')}`);
   link(brokenHome,'.local/lib/dotfiles/python3',python);
+  installCli(brokenHome);
   const recorded=path.join(brokenHome,'.local/lib/loomatic/python3');
   fs.mkdirSync(path.dirname(recorded),{recursive:true});
   if(unusable==='directory')fs.mkdirSync(recorded);
@@ -104,7 +115,7 @@ try {
   const missing=`no Python 3.11+ recorded at ${recorded}`;
   assert(notes.some(([l,m])=>l==='warning'&&m.includes(missing)),JSON.stringify(notes));
  }
- console.log(JSON.stringify({status:'PASS',onByDefault:true,recallInjected:true,disabledRepoSilent:true,outsideGitSilent:true,checkpointSaved:true,
+ console.log(JSON.stringify({status:'PASS',onByDefault:true,missingCliSilent:true,recallInjected:true,disabledRepoSilent:true,outsideGitSilent:true,checkpointSaved:true,
   checkpointRecalled:true,secretsRedacted:true,formerLinkIgnored:true,tools:0,networkCalls:0,inferenceCalls:0}));
 } finally {
  if(previous===undefined)delete process.env.PI_ENGRAM_HOME;else process.env.PI_ENGRAM_HOME=previous;

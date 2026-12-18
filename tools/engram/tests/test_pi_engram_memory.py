@@ -22,8 +22,7 @@ from unittest.mock import patch
 from engram_fixture import Memory
 
 REPO = Path(__file__).resolve().parents[3]
-PACKAGE = REPO / "pi-packages/pi-engram-memory"
-# The package's cli/ is assembled from tools/engram/lib, its skill from skills/engram-memory (#174).
+# The memory CLI (#174), installed once under ~/.local/share/agent-memory.
 LIB = REPO / "tools/engram/lib"
 CLI = LIB / "engram_memory.py"
 memory = Memory()
@@ -162,6 +161,34 @@ class MemoryPackageTests(unittest.TestCase):
         self.assertEqual(self.invoke("checkpoint", text="## Goal\nx"), {"enabled": False})
         self.invoke("search", "x", success=False)
         self.assertTrue(self.invoke("recall", cwd=self.b)["enabled"])  # opt-out is per repository
+
+    def test_recall_context_is_protocol_plus_digest_or_empty_fallback(self):
+        """The hooks inject recall's `context` verbatim: the protocol names agent-memory, then the digest."""
+        self.fake_install()
+        empty = self.invoke("recall")
+        self.assertIn("context", empty)
+        self.assertEqual(memory.PROTOCOL.splitlines()[0],
+                         "Engram project memory is active here (rules: skill `engram-memory`).")
+        self.assertIn('run `agent-memory search "<terms>"`', memory.PROTOCOL)
+        self.assertNotIn("pi-memory", memory.PROTOCOL)
+        self.assertIn("save it to project scope without being asked.", memory.PROTOCOL)
+        self.assertIn("- Verify the paths, commands and state a note names before relying on it.", memory.PROTOCOL)
+        self.assertEqual(empty["notes"], 0)
+        self.assertEqual(empty["text"], "")  # unchanged for Pi, which formats text itself
+        self.assertEqual(empty["context"], f"{memory.PROTOCOL}\n\nNo notes saved yet for this repository.")
+        self.assertEqual(memory.EMPTY_RECALL, "No notes saved yet for this repository.")
+        self.save("context fact", "context marker", topic="context/fact")
+        result = self.invoke("recall")
+        self.assertIn("context fact (project:1", result["text"])
+        self.assertEqual(result["context"], f"{memory.PROTOCOL}\n\n{result['text'].strip()}")
+
+    def test_errors_name_the_agent_memory_command(self):
+        self.assertIn("`agent-memory install`", self.invoke("search", "x", success=False)["error"])
+        self.fake_install()
+        self.invoke("disable", "--confirm")
+        error = self.invoke("search", "x", success=False)["error"]
+        self.assertIn("`agent-memory enable --confirm`", error)
+        self.assertNotIn("pi-memory", error)
 
     def test_checkpoint_condenses_redacts_and_upserts_per_branch(self):
         self.fake_install()
@@ -332,23 +359,16 @@ class MemoryPackageTests(unittest.TestCase):
         self.assertEqual(self.invoke("read", "project:1")["observation"]["title"], "project fact")
 
     def test_portable_copy_and_no_credentials_forwarded(self):
+        """The CLI runs from a copy outside the checkout (as installed under ~/.local/share/agent-memory) and forwards
+        no foreign Engram endpoint or credential. The Pi extension's CLI path: pi-packages/pi-engram-memory/test."""
         self.fake_install()
-        package = self.base / "outside-checkout/package"
-        shutil.copytree(PACKAGE, package)
-        shutil.copytree(LIB, package / "cli", ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copytree(REPO / "skills/engram-memory", package / "skills/engram-memory")
-        script = package / "cli/engram_memory.py"
+        installed = self.base / "outside-checkout/agent-memory"
+        shutil.copytree(LIB, installed, ignore=shutil.ignore_patterns("__pycache__"))
+        script = installed / "engram_memory.py"
         subprocess.run([sys.executable, str(script), "enable", "--confirm"], cwd=self.a, env=os.environ.copy(), check=True, capture_output=True)
         with patch.dict(os.environ, {"ENGRAM_URL": "https://foreign.invalid", "OPENAI_API_KEY": "never-forward-987", "ENGRAM_CLOUD_AUTOSYNC": "1"}):
             self.save()
             self.invoke("context")
-        settings = json.loads((PACKAGE / "package.json").read_text())
-        self.assertEqual(settings["pi"]["extensions"], ["./extensions/engram.ts"])
-        self.assertEqual(settings["pi"]["skills"], ["./skills"])
-        # The extension resolves the CLI relative to itself, so a portable copy works.
-        self.assertIn('"../cli/engram_memory.py"', (package / "extensions/engram.ts").read_text())
-        self.assertTrue(settings["private"])
-        self.assertNotIn("publishConfig", settings)
         self.assertFalse((self.root / "personal").exists())
 
     def test_git_identity_is_not_overridden_and_worktrees_share(self):
@@ -605,14 +625,11 @@ class MemoryPackageTests(unittest.TestCase):
         with memory.locked(self.root) as fd, \
                 memory.patched("run_core", side_effect=AssertionError("core run during a metadata recall")), \
                 patch.object(memory.Listing, "content", autospec=True, side_effect=original) as content:
-            started = time.monotonic()
             result = memory.recall(self.root, repo, fd)
-            elapsed = time.monotonic() - started
         shown = result["text"].count("\n- [")
         self.assertEqual(result["notes"], 5001)
         self.assertGreater(shown, 0)
         self.assertLessEqual(content.call_count, shown + 1)  # the shown bodies and the one that did not fit
-        self.assertLess(elapsed, 5.0)  # a full export of 15 MB of bodies is no longer read
         self.assertEqual({path.name: (path.stat().st_size, path.stat().st_mtime_ns) for path in data.iterdir()}, before)
         work = data.parent / "work"
         self.assertEqual([path.name for path in work.iterdir() if path.name.startswith("read-")], [])
@@ -621,13 +638,10 @@ class MemoryPackageTests(unittest.TestCase):
         with memory.locked(self.root) as fd, \
                 memory.patched("run_core", side_effect=AssertionError("core run during a metadata recall")), \
                 patch.object(memory.Listing, "content", autospec=True, side_effect=original) as content:
-            started = time.monotonic()
             result = memory.recall(self.root, repo, fd, changed=["bulk/7.py"])
-            elapsed = time.monotonic() - started
         read = {call.args[1]["id"] for call in content.call_args_list}
         self.assertIn("On this branch's changed files", result["text"])
         self.assertLessEqual(len(read), shown + 1 + memory.CANDIDATE_BODIES)
-        self.assertLess(elapsed, 5.0)
         self.assertEqual(result["notes"], 5001)
 
     def test_recall_falls_back_to_export_on_schema_or_sqlite_trouble(self):

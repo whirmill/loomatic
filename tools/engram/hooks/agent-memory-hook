@@ -21,12 +21,6 @@ CLI = Path.home() / ".local/share/agent-memory/engram_memory.py"
 TIMEOUT = 20
 SOURCES = ("startup", "resume", "clear", "compact", "fork")
 
-# The obligations only; the skill holds the rules and the contract says memory is never authority.
-PROTOCOL = """Engram project memory is active here (rules: skill `engram-memory`).
-- Before investigating an area, incident or past decision, run `agent-memory search "<terms>"`.
-- Once durable knowledge is established (a decision and its rationale, a root cause, a non-obvious discovery, a convention), save it to project scope without being asked.
-- Verify the paths, commands and state a note names before relying on it."""
-
 
 def cli(args: list[str], cwd: str | None, stdin: str = "") -> dict | None:
     result = subprocess.run([sys.executable, str(CLI), *args], cwd=cwd, input=stdin.encode(),
@@ -59,8 +53,9 @@ def handle(harness: str, payload: object) -> dict | None:
         recall = cli(["recall", "--source", source if source in SOURCES else "startup"], cwd)
         if not recall or not recall.get("enabled"):
             return None
-        text = str(recall.get("text") or "").strip() or "No notes saved yet for this repository."
-        context = f"{PROTOCOL}\n\n{text}"
+        context = recall.get("context")  # the memory CLI owns the protocol and the empty-store fallback
+        if not isinstance(context, str) or not context.strip():
+            return None
         if harness == "antigravity":
             return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
         return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}

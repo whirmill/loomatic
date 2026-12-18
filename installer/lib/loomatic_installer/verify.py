@@ -1,20 +1,31 @@
-"""`sync.py verify`: the installed-runtime probes of installer/checks (stage 7f; drift and --live come in stage 15).
+"""`sync.py verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones (stage 15).
 
-  sync.py verify [--changed [REF]]
+  sync.py verify [--changed [REF]] [--live]
 
 Each probe checks a harness or tool as installed on this machine: the Pi node checks, check_claude_runtime.py (the
-pinned claude only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_provider_smoke.py --provider herdr (the
-Herdr provider's live smoke, read-only: it replaced check_herdr_runtime.py, #211) and check_rex_runtime.py (offline,
-never starting a Rex server). One backend per machine (#239): the rex and herdr probes run only where the home has that
-backend (its install record lists the component, or the recorded profile names it as its mux_backend; with no record,
-the command on PATH decides), any other is skipped. Without --changed every probe runs; with --changed [REF]
-(default origin/main, uncommitted work included; with HEAD at REF, as on main after a merge, since HEAD's first
-parent) only those the paths changed since REF call for (RUNTIME; a change of the manifest or installer/mise.toml counts
-when its diff names the tool as a whole word): a promotion pull request's workstation gate, as `check_all.py --changed --runtime-only` ran them
-before 7f. A probe whose runtime is missing is reported as skipped (Rex too where its rex shim finds no Rex.app), never
-as passing; a failed probe is retried once at once (passing then, it is reported FLAKY). It ends with
-`[verify] passed|FAILED ...`. Exit: 0 passed (skipped probes included), 1 a probe failed, 2 the changes since REF
-cannot be listed.
+pinned claude only), check_worktrunk_runtime.py, check_antigravity_runtime.py (offline), check_herdr_runtime.py
+(offline: the Herdr CLI, config and installed helpers, no server) and check_rex_runtime.py (offline, never starting a
+Rex server). Bare verify contacts no multiplexer server and no account: it is the CI-safe one. One backend per machine
+(#239): the rex and herdr probes run only where the home has that backend (its install record lists the component, or
+the recorded profile names it as its mux_backend; with no record, the command on PATH decides), any other is skipped.
+Without --changed every probe runs; with --changed [REF] (default origin/main, uncommitted work included; with HEAD at
+REF, as on main after a merge, since HEAD's first parent) only those the paths changed since REF call for (RUNTIME; a
+change of the manifest or installer/mise.toml counts when its diff names the tool as a whole word): a promotion pull
+request's workstation gate, as `check_all.py --changed --runtime-only` ran them before 7f. A probe whose runtime is
+missing is reported as skipped (Rex too where its rex shim finds no Rex.app), never as passing; a failed probe is
+retried once at once (passing then, it is reported FLAKY). It ends with `[verify] passed|FAILED ...`. Exit: 0 passed
+(skipped probes included), 1 a probe failed, 2 the changes since REF cannot be listed, 3 --live refused under CI or
+GitHub Actions.
+
+--live (explicit, on a workstation; refused when CI or GITHUB_ACTIONS is present, empty included) runs the same probes,
+then the live ones (LIVE), each only
+where this home has it: check_provider_smoke.py --provider rex|herdr --write for each backend the home has (its
+read-only calls and a scratch mux-job and mux-service it opens and closes, on the server already running: none is
+ever started), and, for a component its install record lists, check_claude_auth.py (`claude auth status --json`
+only), check_pi_credentials.py (Pi's local auth.json, offline) and the three Codex diagnostics (check_codex_agents.py
+--runtime-models, check_codex_plugins.py, check_codex_skills.py: adapters for tests/repo's CLIs). No login, token
+refresh, model prompt or install. A live probe whose command is missing, or whose component the record does not list,
+is skipped (never passing); --changed selects live probes as it does the others, and they get the same retry.
 
 Standard library only, like sync.py: the probes' environment (probe_environment) is the test kit's source environment,
 which the installer's tests keep equal.
@@ -109,50 +120,92 @@ MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orch
 # probe -> path prefixes that call for it, and the word (or words) whose whole-word mention in a diff of the manifest or
 # installer/mise.toml (the pins moved to the package lists, #171) calls for it too.
 # The installer's engine (ENGINE) and its runtime probes (CHECKS) by repository path (#174); ENGINE's harness_config.py
-# is imported by every harness's installer, so it calls for each of their probes.
+# and its harness package (the harness registry, #239) are imported by every harness's installer, so each calls for
+# every one of their probes (HARNESS_CONFIG names both).
 ENGINE = "installer/lib/loomatic_installer/"
 CHECKS = "installer/checks/"
-HARNESS_CONFIG = f"{ENGINE}harness_config.py"
+HARNESS_CONFIG = (f"{ENGINE}harness_config.py", f"{ENGINE}harness/")
 RUNTIME = {
     "pi": (("dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/bin/", "tools/engram/hooks/",
             "tools/engram/lib/", "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
             f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py",
             "tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run",
-            "tools/forge/lib/", HARNESS_CONFIG),
+            "tools/forge/lib/", *HARNESS_CONFIG),
            "pi-coding-agent"),  # npm:@earendil-works/pi-coding-agent in installer/mise.toml
     "claude": (("dotfiles/claude/", "skills/", "contracts/", f"{ENGINE}claude_config.py", f"{ENGINE}skill_selection.py",
-                "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", HARNESS_CONFIG),
+                "tools/forge/lib/", f"{CHECKS}check_claude_runtime.py", *HARNESS_CONFIG),
                "claude-code"),  # aqua:anthropics/claude-code in installer/mise.toml
     "worktrunk": (("dotfiles/worktrunk/", f"{ENGINE}worktrunk_config.py", f"{CHECKS}check_worktrunk_runtime.py",
-                   "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", HARNESS_CONFIG), "worktrunk"),
+                   "tests/testkit/src/lane_markers.py", "tools/helpers/bin/wt-hydrate", *HARNESS_CONFIG), "worktrunk"),
     # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
     # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
     "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
-               "tools/helpers/bin/via-mac-egress", f"{CHECKS}check_provider_smoke.py", HARNESS_CONFIG),
+               "tools/helpers/bin/via-egress", "tools/helpers/bin/via-mac-egress",
+               f"{CHECKS}check_herdr_runtime.py", f"{CHECKS}check_provider_smoke.py", *HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",
                      f"{ENGINE}antigravity_config.py", f"{ENGINE}skill_selection.py", "tools/forge/lib/",
-                     f"{CHECKS}check_antigravity_runtime.py", HARNESS_CONFIG),
+                     f"{CHECKS}check_antigravity_runtime.py", *HARNESS_CONFIG),
                     ("antigravity", "antigravity-cli")),  # http:antigravity-cli in installer/mise.toml
     "rex": (("dotfiles/rex/", *MUX, "tools/helpers/bin/rex", f"{ENGINE}rex_", f"{CHECKS}check_rex_runtime.py",
-            HARNESS_CONFIG),
+            *HARNESS_CONFIG),
             "rex"),
 }
+# The components with a live probe only (verify --live), selected by --changed as RUNTIME's are.
+LIVE_ONLY = {
+    "codex": (("dotfiles/codex/", "skills/", "contracts/", f"{ENGINE}codex_source_inventory.py",
+               f"{ENGINE}render_codex_config.py", f"{ENGINE}skill_selection.py", f"{ENGINE}bootstrap_app/codex.py",
+               "tests/repo/check_codex_", "tests/repo/codex_prompt_skills.py", f"{CHECKS}check_codex_",
+               f"{CHECKS}codex_live.py", *HARNESS_CONFIG),
+              "codex"),  # aqua:openai/codex in installer/mise.toml
+}
+# component -> its live probes (installer/checks command lines), in this order. The backends' run for each backend the
+# home has (home_backends); the harnesses' only for a component the install record lists (home_components).
+LIVE = {
+    "claude": (("check_claude_auth.py",),),
+    "pi": (("check_pi_credentials.py",),),
+    "codex": (("check_codex_agents.py", "--runtime-models"), ("check_codex_plugins.py",), ("check_codex_skills.py",)),
+    "herdr": (("check_provider_smoke.py", "--provider", "herdr", "--write"),),
+    "rex": (("check_provider_smoke.py", "--provider", "rex", "--write"),),
+}
+# component -> the paths that call for its live probes besides its RUNTIME (or LIVE_ONLY) entry: their own programs.
+LIVE_PATHS = {"claude": (f"{CHECKS}check_claude_auth.py",), "rex": (f"{CHECKS}check_provider_smoke.py",)}
+CI_REFUSAL = 3
+
+
+def live_table() -> dict[str, tuple[tuple[str, ...], str | tuple[str, ...]]]:
+    """The selection table of the live probes: RUNTIME's and LIVE_ONLY's entries with LIVE_PATHS added."""
+    return {name: ((*prefixes, *LIVE_PATHS.get(name, ())), words)
+            for name, (prefixes, words) in {**RUNTIME, **LIVE_ONLY}.items() if name in LIVE}
 # The multiplexer backends' probes, each named as its component and its backend (one backend per machine, #239).
 BACKENDS = ("rex", "herdr")
 _PROFILE_NAME = re.compile(r"[a-z][a-z0-9-]*")  # bootstrap_app.profiles' names
+
+
+def install_record(home: Path) -> dict | None:
+    """This home's install record (format 1), None when missing or unreadable."""
+    try:
+        record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) and record.get("format") == 1 else None
+
+
+def home_components(home: Path) -> set[str] | None:
+    """The components this home's install record lists; None without a readable record."""
+    record = install_record(home)
+    if record is None:
+        return None
+    return {name for name in record.get("components") or [] if isinstance(name, str)}
 
 
 def home_backends(home: Path, root: Path = ROOT) -> set[str] | None:
     """The multiplexer backends this home has, from its install record: the rex and herdr components it lists and the
     backend its profile names (mux_backend in installer/profiles: access-only's Rex is a manual step, no component);
     None without a readable record (no install here: the command on PATH decides, as before)."""
-    try:
-        record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict) or record.get("format") != 1:
+    record = install_record(home)
+    if record is None:
         return None
     found = {name for name in record.get("components") or [] if name in BACKENDS}
     profile = record.get("profile")
@@ -170,8 +223,6 @@ def home_backends(home: Path, root: Path = ROOT) -> set[str] | None:
 PIN_FILES = ("installer/manifest.toml", "installer/mise.toml")
 # probe -> the command it needs on PATH, when not named after the probe
 COMMANDS = {"worktrunk": "wt", "antigravity": "agy"}
-# probe -> its command line under installer/checks, when not check_<name>_runtime.py
-SCRIPTS = {"herdr": ("check_provider_smoke.py", "--provider", "herdr")}
 PI_CHECKS = ("check_pi_runtime.mjs", "check_pi_packages.mjs", "check_pi_engram_extension.mjs", "check_pi_render.mjs",
              "check_pi_background.mjs")
 
@@ -197,13 +248,15 @@ def changed_paths(root: Path, ref: str) -> tuple[set[str], str]:
     return names, out("diff", base, "--", *PIN_FILES)
 
 
-def selected(paths: set[str], manifest_diff: str) -> list[str]:
-    """The probes the changed paths (or a diff of PIN_FILES naming the tool as a whole word) call for."""
+def selected(paths: set[str], manifest_diff: str,
+             table: Mapping[str, tuple[tuple[str, ...], str | tuple[str, ...]]] = RUNTIME) -> list[str]:
+    """The probes of TABLE (RUNTIME's by default) the changed paths (or a diff of PIN_FILES naming the tool as a whole
+    word) call for."""
     lines = [line for line in manifest_diff.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
     named = {name: re.compile("|".join(rf"(?<![\w-]){re.escape(word)}(?![\w-])"
                                        for word in ((words,) if isinstance(words, str) else words)))
-             for name, (_, words) in RUNTIME.items()}
-    return [name for name, (prefixes, _) in RUNTIME.items()
+             for name, (_, words) in table.items()}
+    return [name for name, (prefixes, _) in table.items()
             if any(named[name].search(line) for line in lines) or any(path.startswith(prefixes) for path in paths)]
 
 
@@ -219,15 +272,18 @@ def missing_rex_cli() -> str | None:
     return probe()
 
 
-def runtime_checks(root: Path, ref: str | None, env: dict[str, str],
-                   retries: Retries | None = None, home: Path | None = None) -> tuple[list[str], list[str]]:
-    """The probes the changes since REF need (every probe when REF is None); (passed, skipped). A backend's probe runs
-    only where HOME (default: this user's) has that backend (home_backends). A failed probe raises (after its retry); so
-    does a failure to list the changes (git's CalledProcessError, cmd[0] "git")."""
+def runtime_checks(root: Path, ref: str | None, env: dict[str, str], retries: Retries | None = None,
+                   home: Path | None = None, *, live: bool = False) -> tuple[list[str], list[str]]:
+    """The probes the changes since REF need (every probe when REF is None), then with LIVE the live ones (live_checks);
+    (passed, skipped). A backend's probe runs only where HOME (default: this user's) has that backend (home_backends).
+    A failed probe raises (after its retry); so does a failure to list the changes (git's CalledProcessError, cmd[0]
+    "git")."""
     passed: list[str] = []
     skipped: list[str] = []
-    backends = home_backends(Path.home() if home is None else home, root)
-    for name in (selected(*changed_paths(root, ref)) if ref else list(RUNTIME)):
+    home = Path.home() if home is None else home
+    backends = home_backends(home, root)
+    changes = changed_paths(root, ref) if ref else None
+    for name in (selected(*changes) if changes else list(RUNTIME)):
         if name in BACKENDS and backends is not None and name not in backends:
             # One backend per machine: never a failure for the backend this machine does not install.
             print(f"{PREFIX}Skipped {name} runtime check: this home's install record has no {name} backend")
@@ -254,11 +310,51 @@ def runtime_checks(root: Path, ref: str | None, env: dict[str, str],
             skipped.append(name)
             continue
         else:
-            script, *arguments = SCRIPTS.get(name, (f"check_{name}_runtime.py",))
-            run([sys.executable, str(root / CHECKS / script), *arguments], env=env, retries=retries)
+            run([sys.executable, str(root / CHECKS / f"check_{name}_runtime.py")], env=env, retries=retries)
         passed.append(name)
+    if live:
+        live_checks(root, changes, env, retries, home, backends, passed, skipped)
     print(runtime_summary(ref, passed, skipped))
     return passed, skipped
+
+
+def live_reason(name: str, components: set[str] | None, backends: set[str] | None) -> str | None:
+    """Why component NAME's live probes do not run on this home (None: they run): a backend this home does not have,
+    a harness its install record does not list, or a missing command."""
+    if name in BACKENDS:
+        if backends is None:
+            return "this home has no install record naming its components"
+        if name not in backends:
+            return f"this home's install record has no {name} backend"
+        if name == "rex" and shutil.which("rex") and (why := missing_rex_cli()):
+            return why
+    elif components is None:
+        return "this home has no install record naming its components"
+    elif name not in components:
+        return f"this home's install record does not select the {name} component"
+    if not shutil.which(name):
+        return f"{name} is not installed"
+    return None
+
+
+def live_checks(root: Path, changes: tuple[set[str], str] | None, env: dict[str, str], retries: Retries | None,
+                home: Path, backends: set[str] | None, passed: list[str], skipped: list[str]) -> None:
+    """verify --live's probes (LIVE), for the components the changes call for (every one without CHANGES), each only
+    where this home has it (live_reason); appended to PASSED and SKIPPED as "<name> live" ("codex", whose probes are
+    live only). A failed probe raises (after its retry)."""
+    names = selected(*changes, live_table()) if changes else list(LIVE)
+    components = home_components(home)
+    for name in LIVE:
+        if name not in names:
+            continue
+        label = name if name in LIVE_ONLY else f"{name} live"
+        if why := live_reason(name, components, backends):
+            print(f"{PREFIX}Skipped {name} live check: {why}")
+            skipped.append(label)
+            continue
+        for script, *arguments in LIVE[name]:
+            run([sys.executable, str(root / CHECKS / script), *arguments], env=env, retries=retries)
+        passed.append(label)
 
 
 def runtime_summary(ref: str | None, passed: list[str], skipped: list[str]) -> str:
@@ -290,17 +386,26 @@ def parse(argv: list[str], program: str = "sync.py verify") -> argparse.Namespac
                         help="only the probes the changes since REF call for (default origin/main); without it, every "
                              "probe")
     parser.add_argument("--no-retry", action="store_true", help="fail on a probe's first failure (no retry)")
+    parser.add_argument("--live", action="store_true",
+                        help="also the live probes, on a workstation only (refused when CI or GITHUB_ACTIONS is set): "
+                             "provider smoke with --write on its running server (never started), claude auth status, "
+                             "Pi's local credentials and the Codex diagnostics, for the components this home has")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None, program: str = "sync.py verify") -> int:
     args = parse(sys.argv[1:] if argv is None else argv, program)
+    if args.live and any(name in os.environ for name in ("CI", "GITHUB_ACTIONS")):
+        # A hard boundary, not a workflow convention: live probes contact servers and accounts (stage 15, VL-3).
+        print(f"{PREFIX}refusing --live: CI or GITHUB_ACTIONS is set ({program} --live runs on a workstation only; "
+              "bare verify is the CI one)", file=sys.stderr, flush=True)
+        return CI_REFUSAL
     retries = Retries(enabled=not args.no_retry)
     env = probe_environment(os.environ)
     closing = summary(None)
     try:
         try:
-            passed, skipped = runtime_checks(ROOT, args.changed, env, retries)
+            passed, skipped = runtime_checks(ROOT, args.changed, env, retries, live=args.live)
         except subprocess.CalledProcessError as error:
             if error.cmd[0] == "git":
                 print(f"{PREFIX}cannot list the changes since {args.changed}: {(error.stderr or '').strip() or error}",

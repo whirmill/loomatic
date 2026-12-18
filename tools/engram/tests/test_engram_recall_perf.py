@@ -331,46 +331,40 @@ class EngramRecallPerfTests(unittest.TestCase):
         }
 
         startup = self.invoke("recall", "--source", "startup", cwd=repo)
+        startup_text = (
+            "Last checkpoint for this branch (project:3, fixture-002): "
+            "Cut recall latency on session start.\n"
+            "Full text: `agent-memory read project:3`.\n\n"
+            + notes_block
+        )
         self.assertEqual(
             startup,
-            {
-                **common_fields,
-                "text": (
-                    "Last checkpoint for this branch (project:3, fixture-002): "
-                    "Cut recall latency on session start.\n"
-                    "Full text: `agent-memory read project:3`.\n\n"
-                    + notes_block
-                ),
-            },
+            {**common_fields, "text": startup_text, "context": f"{memory.PROTOCOL}\n\n{startup_text}"},
         )
 
         resume = self.invoke("recall", "--source", "resume", cwd=repo)
+        resume_text = (
+            "Last checkpoint for this branch (project:3, fixture-002): "
+            "Cut recall latency on session start.\n"
+            "Full text: `agent-memory read project:3`.\n"
+            "Measured sequential git calls.\n"
+            "Next step is batching rev-parse.\n\n"
+            + notes_block
+        )
         self.assertEqual(
             resume,
-            {
-                **common_fields,
-                "text": (
-                    "Last checkpoint for this branch (project:3, fixture-002): "
-                    "Cut recall latency on session start.\n"
-                    "Full text: `agent-memory read project:3`.\n"
-                    "Measured sequential git calls.\n"
-                    "Next step is batching rev-parse.\n\n"
-                    + notes_block
-                ),
-            },
+            {**common_fields, "text": resume_text, "context": f"{memory.PROTOCOL}\n\n{resume_text}"},
         )
 
         compact = self.invoke("recall", "--source", "compact", cwd=repo)
+        compact_text = (
+            "Last checkpoint for this branch (project:3, fixture-002)\n"
+            "Full text: `agent-memory read project:3`.\n\n"
+            + notes_block
+        )
         self.assertEqual(
             compact,
-            {
-                **common_fields,
-                "text": (
-                    "Last checkpoint for this branch (project:3, fixture-002)\n"
-                    "Full text: `agent-memory read project:3`.\n\n"
-                    + notes_block
-                ),
-            },
+            {**common_fields, "text": compact_text, "context": f"{memory.PROTOCOL}\n\n{compact_text}"},
         )
 
     def test_recall_relevance_output_pins_branch_uncommitted_and_untracked_changes(self) -> None:

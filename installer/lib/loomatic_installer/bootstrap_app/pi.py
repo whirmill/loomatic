@@ -8,7 +8,8 @@ from pathlib import Path
 from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
 from loomatic_paths import LOCK_STAMP_NAME
-from render_contracts import INSTALLED, installed_contract
+from harness.registry import PI
+from render_contracts import installed_contract
 from pi_config import (
     ASK_USER_CONFIG, ASK_USER_SOURCE, PACKAGES_SOURCE, load_api_keys as load_pi_api_keys,
     load_settings as load_pi_settings,
@@ -54,12 +55,12 @@ class PiMixin:
                 ):
                     self.backup_directory_copy(target)
                 self.sync_directory(source, target, delete=False, exclude=[])
-            elif target == self.home / INSTALLED["pi"]:  # the root contract, rendered with this home's profile
+            elif target == self.home / PI.installed_contract:  # the root contract, rendered with this home's profile
                 self.sync_rendered(installed_contract(self.repo_root, self.home, "pi"), target, source=source, backup=True)
             else:
                 self.sync_file(source, target, backup=True)
         for baseline, relative, merge in (
-                ("dotfiles/pi/.pi/agent/settings.json", ".pi/agent/settings.json", merge_pi_settings),
+                (PI.settings_source, PI.settings, merge_pi_settings),
                 ("dotfiles/pi/.pi/agent/models.json", ".pi/agent/models.json", merge_pi_models),
                 ("dotfiles/pi/.pi/agent/web-search.json", ".pi/agent/web-search.json", merge_pi_web_access),
                 (ASK_USER_SOURCE, ASK_USER_CONFIG, merge_pi_ask_user)):
@@ -110,7 +111,7 @@ class PiMixin:
         node = self.pi_node()
         # Pi installs an npm: package with the npm on PATH: the one beside its own Node.
         env = ["env", f"PATH={self.node_path_env(node)}", f"PI_CODING_AGENT_DIR={self.home / '.pi/agent'}"]
-        for item in load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json")["packages"]:
+        for item in load_pi_settings(self.repo_root / PI.settings_source)["packages"]:
             source = item if isinstance(item, str) else item["source"]
             if source.startswith("npm:"):
                 self.runner.run([*env, str(pi), "install", source], cwd=self.home if self.home.exists() else None)
@@ -119,7 +120,7 @@ class PiMixin:
     def local_pi_lockfiles(self) -> list[tuple[str, Path]]:
         """Local packages of the Pi baseline that ship a package-lock.json, with that lockfile."""
         found: list[tuple[str, Path]] = []
-        for item in load_pi_settings(self.repo_root / "dotfiles/pi/.pi/agent/settings.json")["packages"]:
+        for item in load_pi_settings(self.repo_root / PI.settings_source)["packages"]:
             source = item if isinstance(item, str) else item["source"]
             name = source.removeprefix("./packages/")
             if name == source or not name or "/" in name or name in {".", ".."}:

@@ -101,32 +101,45 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
-    root = repo_root()
+AGENTS_MAX_BYTES = 6400
+
+
+def source_problems(root: Path) -> list[str]:
+    """The source-level problems of the Codex instructions and baseline (empty when they hold); the pytest suite
+    test_codex_agents.py runs them directly, the CLI adds the runtime model catalog."""
+    found: list[str] = []
     generated_root = root / "dotfiles/codex/.codex/generated"
     agents_md = root / "dotfiles/codex/.codex/AGENTS.md"
     if generated_root.exists():
-        fail(f"Versioned generated Codex snapshots are no longer allowed: {generated_root}")
+        found.append(f"Versioned generated Codex snapshots are no longer allowed: {generated_root}")
     if not agents_md.is_file():
-        fail(f"Missing AGENTS.md: {agents_md}")
+        return [*found, f"Missing AGENTS.md: {agents_md}"]
 
     raw_agents = agents_md.read_text(encoding="utf-8")
-    agents_text = " ".join(raw_agents.split())
-    if len(raw_agents.encode("utf-8")) >= 6400:
-        fail("global AGENTS.md must remain below 6400 B")
-    if missing := missing_markers(agents_text, AGENTS_MARKERS):
-        fail(f"AGENTS.md missing orchestration markers: {', '.join(missing)}")
+    if len(raw_agents.encode("utf-8")) >= AGENTS_MAX_BYTES:
+        found.append(f"global AGENTS.md must remain below {AGENTS_MAX_BYTES} B")
+    if missing := missing_markers(raw_agents, AGENTS_MARKERS):
+        found.append(f"AGENTS.md missing orchestration markers: {', '.join(missing)}")
 
     if (root / "dotfiles/codex/.codex/agent-policies").exists():
-        fail("agent-policies/ is retired: Codex instructions live in contracts/ (rendered AGENTS.md)")
+        found.append("agent-policies/ is retired: Codex instructions live in contracts/ (rendered AGENTS.md)")
 
     config = load_toml(root / "dotfiles/codex/.codex/config.toml")
     # The built-in personality section is dropped from the developer prompt; the root contract sets the tone.
     if config.get("personality") != "none":
-        fail(f"Portable baseline must set personality = \"none\", got {config.get('personality')!r}")
+        found.append(f"Portable baseline must set personality = \"none\", got {config.get('personality')!r}")
+    return found
+
+
+def main() -> int:
+    args = parse_args()
+    root = repo_root()
+    if problems := source_problems(root):
+        for problem in problems[:-1]:
+            print(f"[check_codex_agents] {problem}", file=sys.stderr)
+        fail(problems[-1])
     if args.runtime_models:
-        validate_runtime_model_catalog(args.codex_bin, config)
+        validate_runtime_model_catalog(args.codex_bin, load_toml(root / "dotfiles/codex/.codex/config.toml"))
 
     log("Validated root-only Codex instructions and routing policy")
     return 0

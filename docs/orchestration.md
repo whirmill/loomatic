@@ -321,8 +321,8 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
   or canceled check stops it); no issue closes, no machine syncs.
 - **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check: ruff, lock checks, repository tests,
   test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs `python3
-  installer/sync.py verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; from Rex the Herdr
-  probe says whether it used a running server). Its `forge-task finish` closes the stage's issues and runs the
+  installer/sync.py verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; its Herdr probe is
+  offline, the server's checks are `verify --live`'s). Its `forge-task finish` closes the stage's issues and runs the
   `[post_merge]` sync on the saved machines (printing the install command where a package list changed; access-only
   machines skipped, [Profiles](bootstrap.md#profiles)).
 - **`nightly`** runs every unit on macOS and Ubuntu; `nightly-rerun` reruns jobs no runner acquired, never a test failure
@@ -576,9 +576,10 @@ remote resume` on each; (5) run the change's live check (one that must run pause
 
 ### Borrowed network egress
 
-A remote lane uses its own machine's network access. The herdr component's `via-mac-egress` supports an optional,
+A remote lane uses its own machine's network access. The herdr component's `via-egress` supports an optional,
 machine-local egress forward; its setup belongs to the user and is not documented here. Use it only for networks that
-machine is authorized to reach.
+machine is authorized to reach. Its settings are `VIA_EGRESS_PORT` and `VIA_EGRESS_SERVICE`; for one release the
+former `via-mac-egress` command and `VIA_MAC_EGRESS_*` names still work, the new names winning.
 
 **Limits.** Validated with a macOS coordinator and Linux lanes (Manjaro). A machine that sleeps or drops off ends a wait
 (re-arm once it is back); a laptop lane needs its suspend targets masked. A Herdr machine's non-default saved session is

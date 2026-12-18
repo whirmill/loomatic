@@ -143,7 +143,7 @@ clipboard as before.
   or newer (Pi is pinned to 1.9.1); an older Pi keeps every web tool available.
   A local `toolActivation` value is replaced on the next sync, like other managed
   top-level keys; changing the default is a repository change.
-- Local engram-memory: project recall/checkpoints and pi-memory CLI.
+- Local engram-memory: project recall/checkpoints over the shared `agent-memory` CLI (the `engram-memory` component).
 - Local loomatic-core `rex-status.ts`: adds Pi's background waits to its OSC 7501 Program Status in Rex
   (TUI mode with a TTY stdout when `REX_BLOCK` is set or `PI_PROGRAM_STATUS=1`; off when
   `PI_PROGRAM_STATUS=0` or in RPC/JSON/print modes). Pi's built-in `ProgramStatusReporter` owns

@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import check_codex_plugins as plugins
 
+REPO = Path(__file__).resolve().parents[2]
+
 
 class PluginCheckerTests(unittest.TestCase):
     def test_baseline_launches_no_global_mcp_server(self) -> None:
@@ -147,6 +149,38 @@ class PluginCheckerTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
                 plugins.configured_plugins(fixture)
             self.assertIn("features.apps = false", error.getvalue())
+
+
+    def source_check(self, check: object) -> object:
+        """Run a real-repository source check, failing with its diagnostics instead of a bare SystemExit."""
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            try:
+                return check(REPO)  # type: ignore[operator]
+            except SystemExit:
+                self.fail(error.getvalue().strip())
+
+    def test_repository_plugin_baseline(self) -> None:
+        # The source half of check_codex_plugins.py, run in-process.
+        self.assertEqual(self.source_check(plugins.configured_plugins),
+                         {"github@openai-curated-remote", "code-review@openai-bundled"})
+
+    def test_repository_skill_ownership(self) -> None:
+        self.source_check(plugins.validate_source_ownership)
+
+    def test_source_ownership_rejects_collisions_and_plugin_owned_names(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            dirs = []
+            for directory, name in (("alpha", "alpha"), ("beta", "alpha"), ("yeet", "yeet")):
+                (root / directory).mkdir()
+                (root / directory / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
+                dirs.append(root / directory)
+            for selected, message in ((dirs[:2], "exposed-name collisions: {'alpha': ['alpha', 'beta']}"),
+                                      (dirs[2:], "plugin-owned names: yeet")):
+                with (patch.object(plugins, "selected_skill_dirs", return_value=selected),
+                      contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit)):
+                    plugins.validate_source_ownership(root)
+                self.assertIn(message, error.getvalue())
 
 
 if __name__ == "__main__":

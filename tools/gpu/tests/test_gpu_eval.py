@@ -7,6 +7,8 @@ import hashlib
 import json
 import math
 import os
+import select
+import signal
 import shutil
 import statistics
 import subprocess
@@ -17,6 +19,9 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from gate_python import system_path
+from loomatic_testkit.environment import hermetic_env, source_environment
 
 REPO = Path(__file__).resolve().parents[3]
 EVAL_DIR = REPO / "tools/gpu/eval"
@@ -33,6 +38,44 @@ def tree_digest(root: Path) -> dict[str, str]:
         rel = path.relative_to(root).as_posix()
         out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return out
+
+
+def process_is_reaped(pid: int) -> bool:
+    """Whether `pid` is absent or only a zombie, on Linux or macOS."""
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.is_file():
+        try:
+            state = proc_stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split(maxsplit=1)[0]
+        except (OSError, IndexError):
+            return not proc_stat.exists()
+        return state == "Z"
+
+    try:
+        stat = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1.0,
+            check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return not stat or stat.startswith("Z")
+
+
+def wait_for_process_reaped(pid: int, timeout_s: float = 2.0) -> bool:
+    """Poll a bounded interval for a dead or zombie process."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if process_is_reaped(pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
 
 
 def make_pi_stream(
@@ -286,14 +329,13 @@ def make_pi_retry_stream(
 FAKE_PI_SCRIPT = r"""#!/usr/bin/env python3
 import json
 import os
+import select
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 eval_dir = os.environ["FAKE_EVAL_DIR"]
-sys.path.insert(0, eval_dir)
-import tasks  # noqa: E402
 
 log_path = Path(os.environ["FAKE_PI_LOG"])
 plan = json.loads(Path(os.environ["FAKE_PI_PLAN"]).read_text(encoding="utf-8"))
@@ -306,7 +348,6 @@ with log_path.open("a", encoding="utf-8") as handle:
     handle.write(json.dumps({"cwd": str(cwd), "task": task_id, "repeat": repeat, "argv": sys.argv[1:]}) + "\n")
 
 mode = plan.get(f"{task_id}:{repeat}", plan.get(task_id, "pass"))
-task = tasks.TASK_MAP[task_id]
 
 
 def record_grandchild_pid(pid: int) -> None:
@@ -314,6 +355,38 @@ def record_grandchild_pid(pid: int) -> None:
     if pid_log:
         with Path(pid_log).open("a", encoding="utf-8") as h:
             h.write(json.dumps({"task": task_id, "repeat": repeat, "mode": mode, "pid": pid}) + "\n")
+
+
+def start_sigterm_ignoring_grandchild(*, detached: bool, chdir: bool) -> tuple[subprocess.Popen[bytes], int]:
+    ready_read, ready_write = os.pipe()
+    env = dict(os.environ)
+    env["FAKE_PI_READY_FD"] = str(ready_write)
+    child_code = "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    if chdir:
+        child_code += "os.chdir('/tmp'); "
+    child_code += "os.write(int(os.environ['FAKE_PI_READY_FD']), b'1'); time.sleep(30)"
+    try:
+        child = subprocess.Popen(
+            [sys.executable, "-c", child_code],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=detached,
+            pass_fds=(ready_write,),
+            env=env,
+        )
+    finally:
+        os.close(ready_write)
+    return child, ready_read
+
+
+def wait_for_grandchild_ready(ready_read: int) -> None:
+    try:
+        readable, _, _ = select.select([ready_read], [], [], 5.0)
+        if not readable or os.read(ready_read, 1) != b"1":
+            raise RuntimeError("SIGTERM-ignoring grandchild did not become ready")
+    finally:
+        os.close(ready_read)
 
 
 if mode == "timeout":
@@ -327,10 +400,9 @@ if mode == "timeout_grandchild":
     sys.exit(0)
 
 if mode == "timeout_grandchild_sigterm_ign":
-    child = subprocess.Popen(
-        [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"]
-    )
+    child, ready_read = start_sigterm_ignoring_grandchild(detached=False, chdir=False)
     record_grandchild_pid(child.pid)
+    wait_for_grandchild_ready(ready_read)
     time.sleep(30.0)
     sys.exit(0)
 
@@ -354,22 +426,18 @@ if mode == "leftover_grandchild_detached":
     record_grandchild_pid(child.pid)
 
 if mode == "leftover_grandchild_detached_chdir_sigterm_ign":
-    child = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); os.chdir('/tmp'); time.sleep(30)",
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    child, ready_read = start_sigterm_ignoring_grandchild(detached=True, chdir=True)
     record_grandchild_pid(child.pid)
+    wait_for_grandchild_ready(ready_read)
 
 if mode == "exit_fail":
     sys.stderr.write("fatal: simulated pi crash\n")
     sys.exit(3)
+
+sys.path.insert(0, eval_dir)
+import tasks  # noqa: E402
+
+task = tasks.TASK_MAP[task_id]
 
 if mode in (
     "pass",
@@ -910,9 +978,9 @@ class RunnerEndToEndTests(unittest.TestCase):
         self.grandchild_log = self.root / "grandchildren.jsonl"
         self.plan_file = self.root / "plan.json"
         self.env = {
-            **os.environ,
+            **hermetic_env(source_environment(os.environ)),
             "HOME": str(self.home),
-            "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
+            "PATH": system_path(self.fake_bin),
             "FAKE_EVAL_DIR": str(EVAL_DIR),
             "FAKE_PI_LOG": str(self.pi_log),
             "FAKE_PI_GRANDCHILD_LOG": str(self.grandchild_log),
@@ -921,6 +989,44 @@ class RunnerEndToEndTests(unittest.TestCase):
         }
         self.env.pop("PI_CODING_AGENT_DIR", None)
         self.addCleanup(self._cleanup_any_stray_grandchildren)
+
+    def _start_sigterm_ignoring_process(self) -> subprocess.Popen[bytes]:
+        ready_read, ready_write = os.pipe()
+        child_code = (
+            "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "os.write(int(os.environ['FAKE_PI_READY_FD']), b'1'); time.sleep(30)"
+        )
+        env = {**self.env, "FAKE_PI_READY_FD": str(ready_write)}
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", child_code],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                pass_fds=(ready_write,),
+                env=env,
+            )
+        finally:
+            os.close(ready_write)
+        try:
+            readable, _, _ = select.select([ready_read], [], [], 5.0)
+            if not readable or os.read(ready_read, 1) != b"1":
+                self.fail("SIGTERM-ignoring process did not become ready")
+        finally:
+            os.close(ready_read)
+        return proc
+
+    def _kill_process_group(self, proc: subprocess.Popen[bytes]) -> None:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            self.fail(f"test cleanup could not reap process group {proc.pid}")
 
     def _cleanup_any_stray_grandchildren(self) -> None:
         if not self.grandchild_log.is_file():
@@ -1064,6 +1170,14 @@ class RunnerEndToEndTests(unittest.TestCase):
         self.assertIn("pi exited 3", by_id["da_unit_mismatch"]["error"])
         self.assertIn("simulated pi crash", by_id["da_unit_mismatch"]["error"])
 
+    def test_sigterm_ignoring_process_group_is_killed(self) -> None:
+        proc = self._start_sigterm_ignoring_process()
+        try:
+            run_eval._terminate_process_group(proc, grace_s=0.1)
+            self.assertTrue(wait_for_process_reaped(proc.pid), f"SIGTERM-ignoring process {proc.pid} survived SIGKILL")
+        finally:
+            self._kill_process_group(proc)
+
     def test_process_group_kill_reaps_grandchildren_on_timeout_and_normal_exit(self) -> None:
         self.plan_file.write_text(
             json.dumps({
@@ -1075,40 +1189,47 @@ class RunnerEndToEndTests(unittest.TestCase):
             }),
             encoding="utf-8",
         )
-        report_path = self.root / "pgid.json"
-        proc = self.run_cli(
+        timeout_report_path = self.root / "timeout-pgid.json"
+        timeout_proc = self.run_cli(
             "--model", "vast/test",
             "--repeats", "1",
-            "--tasks", "da_duplicates,da_unit_mismatch,da_real_outlier,da_hidden_corr,da_hidden_subgroup",
+            "--tasks", "da_duplicates,da_unit_mismatch",
             "--timeout", "0.4",
-            "--out", str(report_path),
+            "--out", str(timeout_report_path),
             "--quiet",
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-        by_id = {r["task"]: r for r in report["runs"]}
-        self.assertFalse(by_id["da_duplicates"]["pass"])
-        self.assertIn("timeout", by_id["da_duplicates"]["error"])
-        self.assertFalse(by_id["da_unit_mismatch"]["pass"])
-        self.assertIn("timeout", by_id["da_unit_mismatch"]["error"])
-        self.assertTrue(by_id["da_real_outlier"]["pass"])
-        self.assertTrue(by_id["da_hidden_corr"]["pass"])
-        self.assertTrue(by_id["da_hidden_subgroup"]["pass"])
+        self.assertEqual(timeout_proc.returncode, 0, timeout_proc.stderr)
+        timeout_report = json.loads(timeout_report_path.read_text(encoding="utf-8"))
+        timeout_by_id = {r["task"]: r for r in timeout_report["runs"]}
+        self.assertFalse(timeout_by_id["da_duplicates"]["pass"])
+        self.assertIn("timeout after 0.4s", timeout_by_id["da_duplicates"]["error"])
+        self.assertFalse(timeout_by_id["da_unit_mismatch"]["pass"])
+        self.assertIn("timeout after 0.4s", timeout_by_id["da_unit_mismatch"]["error"])
+
+        normal_report_path = self.root / "normal-pgid.json"
+        normal_proc = self.run_cli(
+            "--model", "vast/test",
+            "--repeats", "1",
+            "--tasks", "da_real_outlier,da_hidden_corr,da_hidden_subgroup",
+            "--timeout", "30",
+            "--out", str(normal_report_path),
+            "--quiet",
+        )
+        self.assertEqual(normal_proc.returncode, 0, normal_proc.stderr)
+        normal_report = json.loads(normal_report_path.read_text(encoding="utf-8"))
+        normal_by_id = {r["task"]: r for r in normal_report["runs"]}
+        self.assertTrue(normal_by_id["da_real_outlier"]["pass"])
+        self.assertTrue(normal_by_id["da_hidden_corr"]["pass"])
+        self.assertTrue(normal_by_id["da_hidden_subgroup"]["pass"])
 
         records = [json.loads(line) for line in self.grandchild_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(len(records), 5)
-        # Allow a tiny moment for kernel reaping after SIGKILL.
         for rec in records:
             pid = int(rec["pid"])
-            alive = True
-            for _ in range(20):
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    alive = False
-                    break
-                time.sleep(0.05)
-            self.assertFalse(alive, f"grandchild PID {pid} ({rec['mode']}) survived cleanup")
+            self.assertTrue(
+                wait_for_process_reaped(pid),
+                f"grandchild PID {pid} ({rec['mode']}) survived cleanup",
+            )
 
     def test_real_pi_background_tool_process_is_reaped_on_normal_exit(self) -> None:
         real_pi = shutil.which("pi", path=os.environ.get("PATH", ""))
