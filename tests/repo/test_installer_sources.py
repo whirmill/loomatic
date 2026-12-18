@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -20,12 +21,14 @@ import tomllib
 import unittest
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import antigravity_config
 import gate_python
 import skill_selection
 from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest
 from bootstrap_platforms.macos import MacOSPlatform
+from go_build import go_modules_cached
 from harness_config import HOOK_PYTHON
 from pi_config import load_settings, merge_settings, source_roots
 
@@ -50,6 +53,41 @@ def load_installer_suite(name: str) -> ModuleType:
 _PIN = load_installer_suite("test_bootstrap_python_pin")
 LOCAL_BIN, BootstrapPinBase = _PIN.LOCAL_BIN, _PIN.BootstrapPinBase
 find_real_python_binary, repository_launcher = _PIN.find_real_python_binary, _PIN.repository_launcher
+
+
+GO_PIN = str(tomllib.loads((REPO / "installer/mise.toml").read_text(encoding="utf-8"))["tools"]["go"])
+
+
+def pinned_go_toolchain() -> tuple[Path, Path] | None:
+    """The machine's Go at installer/mise.toml's pin (the go on PATH, as setup-go puts it, else mise's install under
+    the user's real home) as (GOROOT, its module cache), read with the user's real home (the test kit's HOME is a
+    temporary one); None when the machine has no Go of the pin."""
+    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    candidates = [shutil.which("go"), str(real_home / f".local/share/mise/installs/go/{GO_PIN}/bin/go")]
+    env = {**os.environ, "HOME": str(real_home), "GOTOOLCHAIN": "local"}
+    for go in candidates:
+        if not go or not os.access(go, os.X_OK):
+            continue
+        try:
+            result = subprocess.run([go, "env", "GOROOT", "GOVERSION", "GOMODCACHE"], capture_output=True, text=True,
+                                    env=env, timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        lines = result.stdout.splitlines()
+        if result.returncode == 0 and len(lines) == 3 and lines[1] == f"go{GO_PIN}":
+            return Path(lines[0]), Path(lines[2])
+    return None
+
+
+def provide_pinned_go(home: Path, scratch: Path, toolchain: tuple[Path, Path]) -> dict[str, str]:
+    """Put the machine's Go of the pin where the installer resolves it for a --home other than the user's
+    (<home>/.local/share/mise/installs/go/<pin>, as nightly's verify job does) and return the environment its builds
+    need: the machine's module cache (the configuration-only sync builds offline from it) and a build cache in scratch."""
+    goroot, module_cache = toolchain
+    installs = home / ".local/share/mise/installs/go"
+    installs.mkdir(parents=True, exist_ok=True)
+    (installs / GO_PIN).symlink_to(goroot)
+    return {"GOMODCACHE": str(module_cache), "GOCACHE": str(scratch / "go-build")}
 
 
 def active_lines(path: Path) -> list[str]:
@@ -286,9 +324,38 @@ class ManifestLauncherTests(BootstrapPinBase):
                 components.append(name)
         return components, launchers, go_commands
 
+    def go_environment(self, go_commands: list[str]) -> dict[str, str]:
+        """With Go commands to build, the pinned Go and its caches for the test home (provide_pinned_go); the test is
+        skipped on a machine without a Go of the pin, and fails when the module cache lacks a module go.sum pins."""
+        if not go_commands:
+            return {}
+        toolchain = pinned_go_toolchain()
+        if toolchain is None:
+            self.skipTest(f"the manifest builds Go commands ({', '.join(go_commands)}) and this machine has no Go "
+                          f"{GO_PIN} (installer/mise.toml) on PATH or under mise to stand in for the pinned one")
+        env = provide_pinned_go(self.home, self.base, toolchain)
+        go = self.home / f".local/share/mise/installs/go/{GO_PIN}/bin/go"
+        self.assertTrue(go_modules_cached(go, REPO, {**os.environ, **env}),
+                        f"the Go modules go.sum pins are not all in {env['GOMODCACHE']}: run go mod download first")
+        return env
+
+    def test_the_pinned_go_reaches_a_test_home_with_its_module_cache(self) -> None:
+        # What the launcher test gives the install once the manifest builds a Go command: the installer of a test home
+        # finds the pinned Go and builds offline from the machine's module cache.
+        toolchain = pinned_go_toolchain()
+        if toolchain is None:
+            self.skipTest(f"this machine has no Go {GO_PIN} (installer/mise.toml) on PATH or under mise")
+        env = {**os.environ, **provide_pinned_go(self.home, self.base, toolchain)}
+        with mock.patch.dict(os.environ, env, clear=True):
+            app = BootstrapApp(repo_root=REPO, home=self.home, manifest=MANIFEST, dry_run=True)
+            go = app.mise_go()
+        self.assertTrue(go.is_file() and os.access(go, os.X_OK), f"no pinned Go at {go}")
+        self.assertTrue(go_modules_cached(go, REPO, env), f"the modules go.sum pins are not in {env['GOMODCACHE']}")
+
     def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
         components, launchers, go_commands = self.manifest_launchers()
-        result = self.run_bootstrap_install(checkout=True, components=",".join(components))
+        result = self.run_bootstrap_install(checkout=True, components=",".join(components),
+                                            extra_env=self.go_environment(go_commands))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
 
         link = self.assert_hook_python_not_dangling()

@@ -79,17 +79,27 @@ jobs:
           uv lock --check
           npm ci --dry-run --no-audit --no-fund
 
+      # The modules go.sum pins, before the repository tests: the launcher test builds the manifest's Go commands
+      # offline from this cache (tests/repo/test_installer_sources.py). go mod download checks each against go.sum and
+      # the checksum database, go mod verify that the cached modules are unchanged since.
+      - name: Go modules
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: |
+          go mod download
+          go mod verify
+
       - name: Repository tests and test kits
         run: uv run --locked pytest tests/repo tests/testkit tests/pi-testkit -n auto --dist=worksteal -ra
 
       - name: Node test kit
         run: node --test tests/pi-testkit/test_*.mjs
 
-      # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed): go mod download
-      # (the modules go.sum pins, into the cache keyed on it, checked against go.sum and the checksum database) and go
-      # mod verify (the cached modules unchanged since), gofmt (any file listed fails; go list's package directories,
-      # never testdata/), go build, go vet, the shared packages' and the Go test kit's own tests (each unit's run in its
-      # unit-<name>.yml).
+      # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
+      # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,
+      # go vet, the shared packages' and the Go test kit's own tests (each unit's run in its unit-<name>.yml).
       - name: Go
         env:
           GOTOOLCHAIN: local
@@ -97,8 +107,6 @@ jobs:
           GOWORK: "off"
           CGO_ENABLED: "0"
         run: |
-          go mod download
-          go mod verify
           unformatted=$(go list -f '{{.Dir}}' ./... | while read -r dir; do gofmt -l "$dir"/*.go; done)
           if [ -n "$unformatted" ]; then
             echo "::error title=gofmt::these files need gofmt: $unformatted"
