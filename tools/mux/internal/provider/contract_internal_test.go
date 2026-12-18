@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
 )
 
 // standIn puts a herdr script answering every call with answer (a shell case body may refine it) on MUX_JOB_HERDR.
@@ -77,5 +78,56 @@ esac
 	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if calls[len(calls)-1] != "pane close ws3:idle" || strings.Contains(string(data), "tab create") {
 		t.Fatal(calls)
+	}
+}
+
+// test_rex_agent_state_is_the_latest_root_record_whatever_its_stamps_form
+func TestRexAgentStateIsTheLatestRootRecordWhateverItsStampsForm(t *testing.T) {
+	records := []string{`{"state": "idle", "updated_at": "2026-12-16T09:00:00.123456789Z"}`,
+		`{"state": "working", "updated_at": "2026-12-16T10:00:00.5+01:00"}`,
+		`{"state": "blocked", "updated_at": "2026-12-16T08:59:59.999Z"}`,
+		`{"state": "done", "updated_at": "not a time"}`,
+		`{"state": "error", "updated_at": "2026-12-16T09:30:00Z", "id": "child"}`}
+	root := func(indexes ...int) string {
+		var parts []string
+		for _, index := range indexes {
+			parts = append(parts, records[index])
+		}
+		found := RootStatus(pyjson.LoadsObject(`{"records": [` + strings.Join(parts, ", ") + `]}`))
+		if found == nil {
+			return ""
+		}
+		return found.Str("state")
+	}
+	for _, c := range []struct {
+		indexes []int
+		state   string
+	}{{[]int{0, 1, 2, 3, 4}, "working"}, {[]int{3, 2}, "blocked"}, {[]int{3}, "done"}, {[]int{4}, ""}} {
+		if got := root(c.indexes...); got != c.state {
+			t.Fatalf("%v: %q, want %q", c.indexes, got, c.state)
+		}
+	}
+	objects := make([]*pyjson.Object, 4)
+	for index := range objects {
+		objects[index] = pyjson.LoadsObject(records[index])
+	}
+	order := []int{3, 2, 0, 1} // unreadable first, then by time
+	for index := 0; index+1 < len(order); index++ {
+		if !stampLess(objects[order[index]], objects[order[index+1]]) {
+			t.Fatalf("%d not before %d", order[index], order[index+1])
+		}
+	}
+}
+
+// test_all_tool_backends_expose_matching_capabilities (mux-job's and mux-service's providers; the lane engine's
+// backends are the engine lane's)
+func TestAllToolBackendsExposeMatchingCapabilities(t *testing.T) {
+	for _, backend := range shared.BackendNames {
+		for _, tool := range []string{"mux-job", "mux-service"} {
+			got := New(backend, tool).Capabilities()
+			if len(got) != len(shared.Capabilities[backend]) {
+				t.Fatalf("%s %s: %v", backend, tool, got)
+			}
+		}
 	}
 }
