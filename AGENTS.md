@@ -83,7 +83,7 @@ Flags are in each command's `--help`; components, overlays and validation in `do
 Go (the port's units): standard library first, then only the approved modules (pinned in `go.sum`, downloaded once
 into the module cache, never vendored: sqlite's libc would add ~141 MB); the shared `internal/cli` (argparse-compatible
 parsing, exit 2 on a usage error) and `internal/jsonout` (json.dumps-compatible output); an explicit `main` per command
-under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory or
+under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory, `internal/` or
 `tests/gokit`), run by `go test` (`_go-unit.yml`) and hermetic through `tests/gokit` (`TestMain` calling `gokit.Main`:
 a temporary home and the scrubbed environment; `gokit.Env`, `gokit.SystemPath` for what a test starts);
 `gofmt`- and `go vet`-clean. Python, while units remain: typed and standard-library-first, `from __future__ import
