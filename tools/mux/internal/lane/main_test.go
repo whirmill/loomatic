@@ -1,0 +1,50 @@
+package lane
+
+// The test binary's modes: the Go fake rex and herdr (fakecli), and `lane` itself when run through a link named lane
+// (LANE_TEST_CHILD=1; its backend from LANE_TEST_BACKEND, "" for none chosen), so a wait's command line names lane as
+// an installed one does (WaitsOn); the lane runner as `lane-runner`.
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/mux/internal/fakecli"
+)
+
+const (
+	testChildEnv = "LANE_TEST_CHILD"
+	backendEnv   = "LANE_TEST_BACKEND"
+)
+
+func TestMain(m *testing.M) {
+	fakecli.Dispatch()
+	if os.Getenv(testChildEnv) == "1" {
+		switch filepath.Base(os.Args[0]) {
+		case "lane":
+			os.Exit(Main(os.Args[1:], os.Getenv(backendEnv)))
+		case "lane-runner":
+			os.Exit(RunnerMain(os.Args[1:]))
+		}
+	}
+	os.Exit(gokit.Main(m))
+}
+
+// installLane links lane (and lane-runner) in bin to this test binary.
+func installLane(t testing.TB, bin string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"lane", "lane-runner"} {
+		if err := os.Symlink(self, filepath.Join(bin, name)); err != nil && !os.IsExist(err) {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(bin, "lane")
+}

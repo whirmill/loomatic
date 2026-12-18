@@ -340,6 +340,10 @@ func Main(argv []string, backend string) int {
 		fmt.Fprintln(stderr, GuardRetired)
 		return 2
 	}
+	if err := loadConfig(); err != nil { // Python's import-time ValueError: its traceback ends with this line
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if len(argv) > 0 && argv[0] == "allow" {
 		fmt.Fprintf(stderr, "%s allow: retired with the lane authority guard (#167): lanes hold no capabilities.\n", Tool)
 		return 2
