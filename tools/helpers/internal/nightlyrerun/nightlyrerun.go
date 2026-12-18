@@ -361,14 +361,24 @@ func Main(argv []string, deps Deps) (code int) {
 		if err != nil {
 			py.Raise("OSError", "%s", py.OSError(err, summary))
 		}
-		defer handle.Close()
 		rerun := "no rerun"
 		if decision.Rerun && !dryRun {
 			rerun = "rerun requested"
 		}
-		fmt.Fprintf(handle, "run %d attempt %d: %s; %s\n", runID, attempt, rerun, decision.Reason)
+		var text strings.Builder
+		fmt.Fprintf(&text, "run %d attempt %d: %s; %s\n", runID, attempt, rerun, decision.Reason)
 		for _, name := range decision.Jobs {
-			fmt.Fprintf(handle, "- %s\n", name)
+			fmt.Fprintf(&text, "- %s\n", name)
+		}
+		_, err = handle.WriteString(text.String())
+		if closed := handle.Close(); err == nil {
+			err = closed
+		}
+		if err != nil { // the Python's buffered write fails at its close: an OSError without the file name
+			if errno, ok := py.Errno(err); ok {
+				py.Raise("OSError", "[Errno %d] %s", int(errno), py.Strerror(err))
+			}
+			py.Raise("OSError", "%s", err)
 		}
 	}
 	return 0

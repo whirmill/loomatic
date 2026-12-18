@@ -309,6 +309,25 @@ func TestTheCommandRunsGhFromPathAndFailsWhenGhFails(t *testing.T) {
 	}
 }
 
+// A step summary that cannot be written fails the step (the Python's OSError), here a file size limit of 0 blocks.
+func TestAnUnwritableStepSummaryFailsTheCommand(t *testing.T) {
+	dir := t.TempDir()
+	summary := filepath.Join(dir, "summary.md")
+	self, _ := os.Executable()
+	// SIGXFSZ ignored: the write returns EFBIG instead of the signal ending the process.
+	command := exec.Command("/bin/sh", "-c", `trap '' XFSZ; ulimit -f 0; exec "$0" "$@"`, self, "--repo", repo,
+		"--run-id", fmt.Sprint(run), "--attempt", "2") // a second attempt: no gh call, the summary still written
+	command.Env = []string{"PATH=" + gokit.SystemPath(), "HOME=" + dir, "GITHUB_STEP_SUMMARY=" + summary, runMain + "=1"}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	err := command.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 ||
+		!strings.Contains(stderr.String(), "unexpected OSError: [Errno 27] File too large") {
+		t.Errorf("%v: %q", err, stderr.String())
+	}
+}
+
 // nightly-rerun.yml runs after the nightly with the minimal token (the workflow is checked where it calls the rerun;
 // the command line it runs keeps the three arguments, whichever implementation it names).
 func TestTheWorkflowRunsAfterTheNightlyWithTheMinimalToken(t *testing.T) {
