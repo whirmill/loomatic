@@ -23,6 +23,8 @@ const (
 	asyncProbeEnv = "LANE_TEST_ASYNC_PROBE"
 	// spyEnv names the file a `lane` child logs its wait's wait_state and file_wait calls to (waitTrace).
 	spyEnv = "LANE_TEST_SPY"
+	// pausedWatchEnv names the flag a `lane watch` child writes once its outcome is staged, then sleeps 30 s.
+	pausedWatchEnv = "LANE_TEST_PAUSED_WATCH"
 )
 
 func TestMain(m *testing.M) {
@@ -47,6 +49,12 @@ func TestMain(m *testing.M) {
 				}
 				data, _ := json.Marshal(row)
 				appendLine(spy, string(data))
+			}
+		}
+		if flag := os.Getenv(pausedWatchEnv); flag != "" {
+			afterWatch = func() {
+				os.WriteFile(flag, []byte("staged"), 0o644)
+				time.Sleep(30 * time.Second)
 			}
 		}
 		switch filepath.Base(os.Args[0]) {

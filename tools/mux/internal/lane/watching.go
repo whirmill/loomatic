@@ -926,6 +926,9 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		}
 		var failure error
 		message, code, failure = WatchLanes(lanes, args.TimeoutMin)
+		if afterWatch != nil {
+			afterWatch()
+		}
 		return failure
 	}()
 	if err != nil {
@@ -975,3 +978,6 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	return exitCode, nil
 }
+
+// afterWatch, when set, runs once a local watch found its outcome, before it delivers (the Python tests' paused watch).
+var afterWatch func()
