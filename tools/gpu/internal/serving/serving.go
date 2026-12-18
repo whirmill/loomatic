@@ -514,15 +514,22 @@ func SetupMinutes(doc py.Object, name string, inetDownMbps, cpuCores float64) fl
 // HFBase is the Hugging Face Hub (a test points it at a fake).
 var HFBase = "https://huggingface.co"
 
+// HFTimeout bounds each Hub request, as urlopen(..., timeout=60) (a variable for tests).
+var HFTimeout = 60 * time.Second
+
 // HFFiles lists the files of repo at revision (all but .gitattributes and *.md, or those matching globs) with size
 // and SHA-256: LFS files carry it in the Hub API, small ones are downloaded and hashed.
 func HFFiles(client *http.Client, repo, revision string, globs []string) []py.Object {
 	if !Repo.MatchString(repo) || !SHA.MatchString(revision) {
 		valueError("hf-files needs ORG/REPO and a full 40-character revision")
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+	// A copy with the timeout: a caller's client (kit.Deps fills one with none) must not make a stalled Hub hang.
+	bounded := http.Client{}
+	if client != nil {
+		bounded = *client
 	}
+	bounded.Timeout = HFTimeout
+	client = &bounded
 	treeValue := fetchJSON(client, HFBase+"/api/models/"+repo+"/tree/"+revision+"?recursive=true")
 	var tree []py.Object
 	for _, item := range py.List(treeValue) {
