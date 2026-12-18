@@ -331,30 +331,58 @@ func wrap(text string, width int) []string {
 	return lines
 }
 
-// hyphenChunks splits a word after the hyphens textwrap breaks at (break_on_hyphens): one preceded by two letters
-// (or by letter-hyphen-letter) and followed by a letter, an optional hyphen and a letter ("OpenAI-compatible" is
-// "OpenAI-" and "compatible"; "13k-token" stays whole). A letter is textwrap's [^\d\W].
+// hyphenChunks splits a word into textwrap's chunks (wordsep_re with break_on_hyphens). A word breaks after a hyphen
+// preceded by two letters (or by letter-hyphen-letter) and followed by a letter, an optional hyphen and a letter
+// ("OpenAI-compatible" is "OpenAI-" and "compatible"; "13k-token" stays whole), and an em-dash, two or more hyphens
+// after one of \w!"'&.,? and before a \w, is a chunk of its own ("foo--bar" is "foo", "--" and "bar"; "foo--" and
+// "a)--b" stay whole). A letter is textwrap's [^\d\W], a word character its \w.
 func hyphenChunks(word string) []string {
 	runes := []rune(word)
-	letter := func(at int) bool {
+	wordChar := func(at int) bool {
 		if at < 0 || at >= len(runes) {
 			return false
 		}
 		r := runes[at]
-		return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) && !unicode.IsDigit(r)
+		return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
 	}
-	var chunks []string
-	start := 0
-	for at := 1; at < len(runes); at++ {
+	letter := func(at int) bool { return wordChar(at) && !unicode.IsDigit(runes[at]) }
+	hyphenBreak := func(at int) bool {
 		if runes[at] != '-' {
-			continue
+			return false
 		}
 		before := letter(at-2) && letter(at-1) || letter(at-3) && at >= 2 && runes[at-2] == '-' && letter(at-1)
 		after := letter(at+1) && (letter(at+2) || at+3 < len(runes) && runes[at+2] == '-' && letter(at+3))
-		if before && after {
-			chunks = append(chunks, string(runes[start:at+1]))
-			start = at + 1
-		}
+		return before && after
 	}
-	return append(chunks, string(runes[start:]))
+	emDash := func(at int) int { // the length of the em-dash starting at at, 0 for none
+		n := 0
+		for at+n < len(runes) && runes[at+n] == '-' {
+			n++
+		}
+		if n >= 2 && at > 0 && (wordChar(at-1) || strings.ContainsRune(`!"'&.,?`, runes[at-1])) && wordChar(at+n) {
+			return n
+		}
+		return 0
+	}
+	var chunks []string
+	for start := 0; start < len(runes); {
+		if n := emDash(start); n > 0 {
+			chunks = append(chunks, string(runes[start:start+n]))
+			start += n
+			continue
+		}
+		end := start + 1
+		for ; end < len(runes); end++ {
+			if hyphenBreak(end) {
+				end++
+				break
+			}
+			if emDash(end) > 0 {
+				break
+			}
+		}
+		chunks = append(chunks, string(runes[start:end]))
+		start = end
+	}
+	return chunks
 }
