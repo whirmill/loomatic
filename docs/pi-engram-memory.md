@@ -14,7 +14,7 @@ compaction manages active context; Engram keeps what should outlive a session.
 
 | Harness | Recall | Compaction checkpoint | Skill |
 |---|---|---|---|
-| Pi | package extension, start and after compaction | automatic (Pi summary) | package `engram-memory` |
+| Pi | package extension, start and after compaction | automatic (Pi summary) | `~/.pi/agent/skills/engram-memory` |
 | Claude Code | SessionStart hook (startup, resume, clear, compact) | automatic (`PostCompact.compact_summary`) | `~/.claude/skills/engram-memory` |
 | Codex | SessionStart hook | model-driven: `agent-memory checkpoint` before ending long work (Codex `PostCompact` carries no summary) | `~/.codex/skills/engram-memory` |
 | Antigravity | SessionStart hook (the `loomatic-engram` group in `~/.gemini/config/hooks.json`, [Antigravity](antigravity.md#engram)) | model-driven: `agent-memory checkpoint` | `~/.gemini/config/skills/engram-memory` |
@@ -36,10 +36,11 @@ before `agent-memory install`, in disabled repositories or on any failure.
 
 ## Components
 
-- `pi`: the Engram package (CLI, extension, skill) and the `pi-memory` launcher.
-- `engram-memory`: the same CLI under `~/.local/share/agent-memory`, the
-  `agent-memory` launcher, `agent-memory-hook`, copies of the package's one
-  skill for Codex and Claude (Antigravity gets one too), and idempotent hook entries in `~/.claude/settings.json` and
+- `pi`: the thin Engram package (`pi-engram-memory`: the extension only). It runs the CLI the `engram-memory`
+  component installs and is silent without it.
+- `engram-memory`: the CLI under `~/.local/share/agent-memory`, the
+  `agent-memory` launcher and its `pi-memory` alias, `agent-memory-hook`, copies of the one
+  `engram-memory` skill for Pi, Codex and Claude (Antigravity gets one too), and idempotent hook entries in `~/.claude/settings.json` and
   `~/.codex/hooks.json` that keep unrelated hooks (e.g. Herdr). Codex asks once
   to trust the new hook; that approval stays with the user and survives later
   Codex renders. The hooks, both launchers and the Pi extension run the CLI on

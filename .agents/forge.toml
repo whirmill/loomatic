@@ -59,7 +59,6 @@ paths = [
     ".github/workflows/unit-engram.yml",
     ".python-version",
     "installer/**",
-    "pi-packages/pi-engram-memory/**",
     "pyproject.toml",
     "skills/engram-memory/**",
     "tests/testkit/**",
@@ -165,6 +164,7 @@ paths = [
     "package-lock.json",
     "package.json",
     "pi-packages/pi-engram-memory/**",
+    "tools/engram/bin/pi-memory",
 ]
 
 [[expected_jobs]]
