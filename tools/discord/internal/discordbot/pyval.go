@@ -267,15 +267,13 @@ func pyIntBig(value any) *big.Int {
 		number, _ := asInt(v)
 		return big.NewInt(number)
 	case float64:
-		result, _ := big.NewFloat(math.Trunc(v)).Int(nil)
-		return result
+		return floatInt(v)
 	case pyjson.Number:
 		if v.IsInt() {
 			result, _ := new(big.Int).SetString(string(v), 10)
 			return result
 		}
-		result, _ := big.NewFloat(math.Trunc(v.Float64())).Int(nil)
-		return result
+		return floatInt(v.Float64())
 	case string:
 		if number, ok := parseDecimal(v); ok {
 			return number
@@ -285,6 +283,19 @@ func pyIntBig(value any) *big.Int {
 	raise("TypeError", "int() argument must be a string, a bytes-like object or a real number, not '%s'",
 		typeName(value))
 	return nil
+}
+
+// floatInt is int() of a float: truncated; infinity (1e400 in JSON) raises OverflowError and NaN ValueError, as in
+// Python.
+func floatInt(value float64) *big.Int {
+	switch {
+	case math.IsInf(value, 0):
+		raise("OverflowError", "cannot convert float infinity to integer")
+	case math.IsNaN(value):
+		raise("ValueError", "cannot convert float NaN to integer")
+	}
+	result, _ := big.NewFloat(math.Trunc(value)).Int(nil)
+	return result
 }
 
 // pyInt is pyIntBig as an int64 (larger values raise OverflowError: no Discord field is one).

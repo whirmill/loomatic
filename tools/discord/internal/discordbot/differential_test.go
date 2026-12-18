@@ -189,6 +189,10 @@ func diffCases(home string) []diffCase {
 		{name: "kick refused", args: []string{"kick", "mallory", "--guild", "Alpha"}},
 		{name: "ban dry run", args: []string{"--dry-run", "ban", "<@" + user + ">", "--guild", "Alpha", "--delete-messages", "1d"}},
 		{name: "roles", args: []string{"roles", "--guild", "Alpha"}, setup: roles},
+		{name: "roles with a non-finite number", args: []string{"roles", "--guild", "Alpha"}, setup: func(s *suite) {
+			s.fake.route("GET", "/guilds/"+alpha+"/roles", response{status: 200,
+				body: []byte(`[{"id": "` + alpha + `", "name": "@everyone", "position": 0, "permissions": 1e400}]`)})
+		}},
 		{name: "role edit refused", args: []string{"role-edit", "mods", "--guild", "Alpha", "--color", "#5865f2",
 			"--no-hoist", "--grant", "kick_members"}, setup: roles},
 		{name: "role move", args: []string{"role-edit", "neutral", "--guild", "Alpha", "--above", "late", "--json"}, setup: roles},
