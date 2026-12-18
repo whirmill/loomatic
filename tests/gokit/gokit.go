@@ -9,7 +9,8 @@
 // Main scrubs the process environment (Scrub: no lane markers, no XDG base directories, no lane-heavy variable, no
 // multiplexer session or harness home of the caller, no test constants; the source settings set) and points HOME at
 // a temporary directory for the package's run, removed at its end (LOOMATIC_TEST_HOME names it, LANE_HEAVY_DIR is
-// inside it). A test that needs a home of its own takes Home(t); a process it starts gets Env(t) (immutable, safe
+// inside it); Go's build and module caches stay the caller's (GOCACHE, GOMODCACHE: a go build a test starts finds the
+// modules offline), as tests/testkit keeps uv's cache. A test that needs a home of its own takes Home(t); a process it starts gets Env(t) (immutable, safe
 // with t.Parallel()), its PATH built with SystemPath, and Constants for the test constants seam. ReadTOML reads a
 // TOML file with github.com/BurntSushi/toml.
 package gokit
@@ -20,6 +21,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -271,7 +273,7 @@ func Env(t testing.TB, extra ...string) []string {
 		marker = home
 	}
 	base := []string{"HOME=" + home, "LANE_HEAVY_DIR=" + filepath.Join(home, "lane-heavy"), TestHome + "=" + marker}
-	return With(Scrub(os.Environ()), append(base, extra...)...)
+	return With(With(Scrub(os.Environ()), base...), extra...)
 }
 
 // Constants returns environ with overrides ("<module>.<CONSTANT>": value) set through the test constants seam: on
@@ -296,19 +298,25 @@ func Constants(environ []string, overrides map[string]any) ([]string, error) {
 	return With(environ, TestConstants+"="+string(data), TestHome+"="+marker), nil
 }
 
-// With returns environ with each KEY=VALUE entry of extra set (replacing that key's earlier entries).
+// With returns environ with each KEY=VALUE entry of extra set (replacing that key's earlier entries, in environ and in
+// extra: one entry per key of extra, its last).
 func With(environ []string, extra ...string) []string {
-	replaced := map[string]bool{}
-	for _, entry := range extra {
-		replaced[keyOf(entry)] = true
+	last := map[string]int{}
+	for index, entry := range extra {
+		last[keyOf(entry)] = index
 	}
 	var result []string
 	for _, entry := range environ {
-		if !replaced[keyOf(entry)] {
+		if _, replaced := last[keyOf(entry)]; !replaced {
 			result = append(result, entry)
 		}
 	}
-	return append(result, extra...)
+	for index, entry := range extra {
+		if last[keyOf(entry)] == index {
+			result = append(result, entry)
+		}
+	}
+	return result
 }
 
 // Lookup returns the value of key in environ and whether it is set (its last entry wins, as for exec.Cmd).
@@ -322,9 +330,35 @@ func Lookup(environ []string, key string) (string, bool) {
 	return value, found
 }
 
+// goCaches returns GOCACHE and GOMODCACHE as KEY=VALUE entries for the caller's environ on goos, before Main moves
+// HOME: each one environ sets as it is, else Go's default there (GOCACHE: the user cache directory's go-build,
+// $HOME/Library/Caches on darwin, else $XDG_CACHE_HOME or $HOME/.cache; GOMODCACHE: the first GOPATH entry's pkg/mod,
+// else $HOME/go/pkg/mod). A setting of the user's go env file is not read. Without HOME, none it would derive.
+func goCaches(environ []string, goos string) []string {
+	home, _ := Lookup(environ, "HOME")
+	var entries []string
+	if value, ok := Lookup(environ, "GOCACHE"); ok && value != "" {
+		entries = append(entries, "GOCACHE="+value)
+	} else if cache, ok := Lookup(environ, "XDG_CACHE_HOME"); goos != "darwin" && ok && filepath.IsAbs(cache) {
+		entries = append(entries, "GOCACHE="+filepath.Join(cache, "go-build"))
+	} else if home != "" && goos == "darwin" {
+		entries = append(entries, "GOCACHE="+filepath.Join(home, "Library/Caches/go-build"))
+	} else if home != "" {
+		entries = append(entries, "GOCACHE="+filepath.Join(home, ".cache/go-build"))
+	}
+	if value, ok := Lookup(environ, "GOMODCACHE"); ok && value != "" {
+		entries = append(entries, "GOMODCACHE="+value)
+	} else if path, ok := Lookup(environ, "GOPATH"); ok && path != "" {
+		entries = append(entries, "GOMODCACHE="+filepath.Join(filepath.SplitList(path)[0], "pkg/mod"))
+	} else if home != "" {
+		entries = append(entries, "GOMODCACHE="+filepath.Join(home, "go/pkg/mod"))
+	}
+	return entries
+}
+
 // Main runs a package's tests in the hermetic environment: the process environment scrubbed (Scrub), HOME,
-// LOOMATIC_TEST_HOME and LANE_HEAVY_DIR in a temporary home made for the run and removed after it. It returns the
-// exit code for os.Exit.
+// LOOMATIC_TEST_HOME and LANE_HEAVY_DIR in a temporary home made for the run and removed after it, Go's caches the
+// caller's (goCaches). It returns the exit code for os.Exit.
 func Main(m *testing.M) int {
 	home, err := os.MkdirTemp("", "loomatic-test-home-")
 	if err == nil {
@@ -335,8 +369,9 @@ func Main(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(home)
-	if err := apply(With(Scrub(os.Environ()), "HOME="+home, TestHome+"="+home,
-		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"))); err != nil {
+	caches := goCaches(os.Environ(), runtime.GOOS)
+	if err := apply(With(Scrub(os.Environ()), append(caches, "HOME="+home, TestHome+"="+home,
+		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"))...)); err != nil {
 		os.Stderr.WriteString("gokit: cannot set the hermetic environment: " + err.Error() + "\n")
 		return 1
 	}

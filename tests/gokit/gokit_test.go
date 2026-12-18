@@ -201,6 +201,60 @@ func TestWithReplacesEarlierEntries(t *testing.T) {
 	}
 }
 
+func TestWithAndEnvKeepOneEntryPerKey(t *testing.T) {
+	got := With([]string{"A=1"}, "B=1", "A=2", "B=3")
+	if want := []string{"A=2", "B=3"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	env := Env(t, "HOME=/custom", "EXTRA=1")
+	for _, key := range []string{"HOME", "EXTRA", "LANE_HEAVY_DIR"} {
+		count := 0
+		for _, entry := range env {
+			if strings.HasPrefix(entry, key+"=") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s: %d entries in %q", key, count, env)
+		}
+	}
+	if home, _ := Lookup(env, "HOME"); home != "/custom" {
+		t.Errorf("HOME = %q, want the extra entry's", home)
+	}
+}
+
+func TestGoCachesFollowGosDefaults(t *testing.T) {
+	tests := []struct {
+		environ []string
+		goos    string
+		want    []string
+	}{
+		{[]string{"HOME=/h"}, "darwin", []string{"GOCACHE=/h/Library/Caches/go-build", "GOMODCACHE=/h/go/pkg/mod"}},
+		{[]string{"HOME=/h"}, "linux", []string{"GOCACHE=/h/.cache/go-build", "GOMODCACHE=/h/go/pkg/mod"}},
+		{[]string{"HOME=/h", "XDG_CACHE_HOME=/x", "GOPATH=/p:/q"}, "linux",
+			[]string{"GOCACHE=/x/go-build", "GOMODCACHE=/p/pkg/mod"}},
+		{[]string{"HOME=/h", "XDG_CACHE_HOME=/x"}, "darwin", []string{"GOCACHE=/h/Library/Caches/go-build",
+			"GOMODCACHE=/h/go/pkg/mod"}},
+		{[]string{"HOME=/h", "GOCACHE=/c", "GOMODCACHE=/m", "GOPATH=/p"}, "linux", []string{"GOCACHE=/c", "GOMODCACHE=/m"}},
+		{nil, "linux", nil},
+	}
+	for _, test := range tests {
+		if got := goCaches(test.environ, test.goos); !slices.Equal(got, test.want) {
+			t.Errorf("%q on %s: %q, want %q", test.environ, test.goos, got, test.want)
+		}
+	}
+}
+
+func TestMainKeepsTheCallersGoCaches(t *testing.T) {
+	home := os.Getenv("HOME")
+	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
+		value := os.Getenv(key)
+		if !filepath.IsAbs(value) || strings.HasPrefix(value, home+string(filepath.Separator)) {
+			t.Errorf("%s = %q, want the caller's cache (absolute, outside the temporary home %q)", key, value, home)
+		}
+	}
+}
+
 func TestReadTOML(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "unit.toml")
