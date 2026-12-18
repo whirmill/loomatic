@@ -2,8 +2,8 @@
 // runs the command its name says (lane, lane-heavy, mux, mux-job, mux-service, herdr-job, herdr-service); an internal
 // entry comes as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which
 // is how a runner re-runs this binary, and the hooks (mux-notify: the notifier's harness hooks and its detached
-// sender; lane-session: the lane session hook). One binary keeps the launchers, runners and hooks one install, one
-// version.
+// sender; lane-session: the lane session hook; herdr-autoname and herdr-laneguard: the Herdr plugins). One binary
+// keeps the launchers, runners and hooks one install, one version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
 package main
@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/whirmill/loomatic/tools/mux/internal/autoname"
 	"github.com/whirmill/loomatic/tools/mux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/mux/internal/entries"
 	"github.com/whirmill/loomatic/tools/mux/internal/heavy"
@@ -55,6 +56,8 @@ func run(args []string) int {
 		return notify.Main(argv, notify.Deps{})
 	case lanesession.Entry: // the lane session hook (lane_session.py)
 		return lanesession.Main(argv, lanesession.Deps{})
+	case autoname.Entry: // the autoname Herdr plugin's hook
+		return autoname.Main(autoname.Deps{})
 	}
 	fmt.Fprintf(os.Stderr, "mux: unknown command name %q (expected lane, lane-heavy, mux, mux-job, mux-service, "+
 		"herdr-job or herdr-service)\n", name)
