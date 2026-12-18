@@ -28,6 +28,13 @@ func TestScrub(t *testing.T) {
 			want:   map[string]string{"KEEP": "1"},
 		},
 		{
+			name: "drops the credentials the repository reads and any other *_TOKEN or *_API_KEY",
+			environ: append(prefixed(SecretVariables, "=secret"), "SOME_SERVICE_TOKEN=x", "OTHER_API_KEY=y",
+				"TOKENIZERS_PARALLELISM=false", "KEY_FILE=/x", "TOKEN_COUNT=3"),
+			absent: append(append([]string{}, SecretVariables...), "SOME_SERVICE_TOKEN", "OTHER_API_KEY"),
+			want:   map[string]string{"TOKENIZERS_PARALLELISM": "false", "KEY_FILE": "/x", "TOKEN_COUNT": "3"},
+		},
+		{
 			name: "drops the lane markers, former ones included",
 			environ: []string{"LOOMATIC_LANE=go", "LOOMATIC_LANE_ROLE=writer", "DOTFILES_LANE=x",
 				"DOTFILES_LANE_SHIMS=/x", "LOOMATIC_LANEX=kept"},
@@ -72,6 +79,29 @@ func TestScrub(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// prefixed is each name with suffix appended (KEY=value entries).
+func prefixed(names []string, suffix string) []string {
+	out := make([]string, len(names))
+	for index, name := range names {
+		out[index] = name + suffix
+	}
+	return out
+}
+
+// A credential the caller exports never reaches a started process either.
+func TestEnvCarriesNoCredential(t *testing.T) {
+	t.Setenv("DISCORD_BOT_TOKEN", "caller-secret")
+	for _, entry := range Env(t) {
+		if strings.HasPrefix(entry, "DISCORD_BOT_TOKEN=") {
+			t.Fatalf("Env kept the caller's %s", entry)
+		}
+	}
+	// A test's own fake credential, given explicitly, is kept (applied after the scrub).
+	if got, ok := Lookup(Env(t, "DISCORD_BOT_TOKEN=fake"), "DISCORD_BOT_TOKEN"); !ok || got != "fake" {
+		t.Fatalf("Env(t, \"DISCORD_BOT_TOKEN=fake\") gave %q, %v; want the fake", got, ok)
 	}
 }
 

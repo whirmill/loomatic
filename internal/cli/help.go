@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,9 @@ func Columns() int {
 	return 80
 }
 
-func (o *Option) takesValue() bool { return o.kind != flagKind }
+func (o *Option) takesValue() bool {
+	return o.kind != flagKind && o.kind != booleanOptionalKind && o.kind != versionKind
+}
 
 func (o *Option) valueName() string {
 	if o.metavar != "" {
@@ -46,6 +49,9 @@ func (o *Option) valueName() string {
 }
 
 func (a *Positional) valueName() string {
+	if a.metavar != "" {
+		return a.metavar
+	}
 	if len(a.choices) > 0 {
 		return "{" + strings.Join(a.choices, ",") + "}"
 	}
@@ -53,6 +59,9 @@ func (a *Positional) valueName() string {
 }
 
 func (p *Parser) commandsName() string {
+	if p.CommandMetavar != "" {
+		return p.CommandMetavar
+	}
 	names := make([]string, len(p.commands))
 	for index, sub := range p.commands {
 		names[index] = sub.name
@@ -60,20 +69,56 @@ func (p *Parser) commandsName() string {
 	return "{" + strings.Join(names, ",") + "}"
 }
 
-// usageParts are argparse's: the optionals ([-h] first), then the positionals and the subcommands.
+// usagePart is an option's part of the usage, without the brackets of an optional one.
+func (o *Option) usagePart() string {
+	switch {
+	case o.kind == booleanOptionalKind:
+		return strings.Join(o.names, " | ")
+	case o.takesValue():
+		return o.names[0] + " " + o.valueName()
+	}
+	return o.names[0]
+}
+
+func (p *Parser) group(o *Option) []*Option {
+	for _, group := range p.groups {
+		if slices.Contains(group, o) {
+			return group
+		}
+	}
+	return nil
+}
+
+// usageParts are argparse's (_get_actions_usage_parts): the optionals ([-h] first; a mutually exclusive group's
+// members one part each, "[first |" ... "last]", at its first member's place), then the positionals and the
+// subcommands.
 func (p *Parser) usageParts() (optionals, positionals []string) {
 	optionals = append(optionals, "[-h]")
+	done := map[*Option]bool{}
 	for _, action := range p.actions {
-		if a, ok := action.(*Option); ok {
-			part := a.names[0]
-			if a.takesValue() {
-				part += " " + a.valueName()
-			}
+		a, ok := action.(*Option)
+		if !ok || done[a] {
+			continue
+		}
+		group := p.group(a)
+		if len(group) < 2 {
+			part := a.usagePart()
 			if !a.required {
 				part = "[" + part + "]"
 			}
 			optionals = append(optionals, part)
+			continue
 		}
+		start := len(optionals)
+		for _, member := range group {
+			done[member] = true
+			optionals = append(optionals, member.usagePart())
+		}
+		optionals[start] = "[" + optionals[start]
+		for index := start; index < len(optionals)-1; index++ {
+			optionals[index] += " |"
+		}
+		optionals[len(optionals)-1] += "]"
 	}
 	positionals = p.positionalParts()
 	if len(p.commands) > 0 {
@@ -172,7 +217,7 @@ func (p *Parser) FormatHelp() string {
 		switch a := action.(type) {
 		case *Option:
 			header := strings.Join(a.names, ", ")
-			if a.takesValue() {
+			if a.takesValue() && a.kind != versionKind {
 				header += " " + a.valueName()
 			}
 			optionals = append(optionals, helpItem{header, a.help, 2})
@@ -224,6 +269,9 @@ func (p *Parser) FormatHelp() string {
 	}
 	section("positional arguments", positionals)
 	section("options", optionals)
+	if p.Epilog != "" {
+		out.WriteString("\n" + strings.Join(wrap(p.Epilog, width), "\n") + "\n")
+	}
 	return out.String()
 }
 
