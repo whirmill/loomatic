@@ -417,6 +417,9 @@ func poll[T any](a *app, read func() (T, error), done func(T) bool) (T, error) {
 			break
 		}
 		a.sleep(seconds(a.pollSeconds))
+		if err := a.ctx.Err(); err != nil { // interrupted: Main exits 130
+			return value, err
+		}
 		if value, err = read(); err != nil {
 			return value, err
 		}

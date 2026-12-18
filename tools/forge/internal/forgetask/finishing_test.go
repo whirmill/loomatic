@@ -439,6 +439,21 @@ func TestAnInterruptStopsTheLocalPostMergeGroupAndFinishExits130(t *testing.T) {
 	truth(t, gone, "the post-merge's process group outlived the interrupt")
 }
 
+// An interrupt ends a poll's wait at once (the default sleep watches the context), with no read after it.
+func TestAnInterruptEndsAPollWaitAtOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := newApp(Deps{Context: ctx, Environ: []string{"PATH=/nonexistent"}})
+	a.settings()
+	a.pollSeconds = 20
+	reads := 0
+	started := time.Now()
+	_, err := poll(a, func() (int, error) { reads++; cancel(); return reads, nil }, func(int) bool { return false })
+	truth(t, time.Since(started) < 5*time.Second, "the poll slept through the interrupt")
+	truth(t, errors.Is(err, context.Canceled), err)
+	equal(t, reads, 1)
+}
+
 func TestThePostMergeGraceDefaultsTo60SAndCanBeOverridden(t *testing.T) {
 	// 60 s lets a command that rolls back on SIGTERM (the bootstrap install) finish before SIGKILL.
 	for _, entry := range []struct {

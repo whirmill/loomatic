@@ -58,8 +58,15 @@ func newApp(deps Deps) *app {
 	if a.stderr == nil {
 		a.stderr = os.Stderr
 	}
-	if a.sleep == nil {
-		a.sleep = time.Sleep
+	if a.sleep == nil { // an interrupt ends the wait at once
+		a.sleep = func(delay time.Duration) {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-a.ctx.Done():
+			}
+		}
 	}
 	return a
 }
