@@ -305,6 +305,13 @@ func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
 		return savedCall(target, command, options)
 	}
 	t.Cleanup(func() { fanOutCall = savedCall })
+	t.Cleanup(func() { // the late child this test recorded, never left running whatever the outcome
+		for _, process := range spawned {
+			if process.Process != nil {
+				process.Process.Kill()
+			}
+		}
+	})
 	var sink strings.Builder
 	keptErr := stderr
 	stderr = &sink
