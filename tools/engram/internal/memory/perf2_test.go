@@ -31,7 +31,7 @@ func TestRepositoryIdentityLinkedWorktreeAndSubdirectory(t *testing.T) {
 				wantOrigin, identity = "github.com/example/linked-app", "origin github.com/example/linked-app"
 			}
 			for _, entry := range []struct {
-				status             m
+				status           m
 				worktree, branch string
 			}{{mainStatus, main, "main"}, {p.invoke(linked, "", true, "status"), linked, "wt-branch"},
 				{p.invoke(nested, "", true, "status"), linked, "wt-branch"}} {

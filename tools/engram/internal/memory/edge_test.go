@@ -216,7 +216,7 @@ func TestFileURIRejectsRelativePathsLikePathAsURI(t *testing.T) {
 	// Path.as_uri()'s output, recorded from Python 3.14.
 	for raw, want := range map[string]string{"/tmp/engram.db": "file:///tmp/engram.db",
 		"/tmp/dir with space/q?x#y%20/engram.db": "file:///tmp/dir%20with%20space/q%3Fx%23y%2520/engram.db",
-		"/tmp/café/engram.db": "file:///tmp/caf%C3%A9/engram.db", "/": "file:///"} {
+		"/tmp/café/engram.db":                    "file:///tmp/caf%C3%A9/engram.db", "/": "file:///"} {
 		if got, err := fileURI(raw); err != nil || got != want {
 			t.Errorf("fileURI(%q) = %q %v, want %q", raw, got, err, want)
 		}

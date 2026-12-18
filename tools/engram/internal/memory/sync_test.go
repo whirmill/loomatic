@@ -48,7 +48,9 @@ func newSyncKit(t *testing.T) *syncKit {
 
 func (s *syncKit) install(name, variant string) { s.kit.install(s.machines[name].root, variant) }
 
-func (s *syncKit) envOf(name string) []string { return s.with("PI_ENGRAM_HOME=" + s.machines[name].root) }
+func (s *syncKit) envOf(name string) []string {
+	return s.with("PI_ENGRAM_HOME=" + s.machines[name].root)
+}
 
 // appOf is an in-process app on a machine.
 func (s *syncKit) appOf(name string) *app {
