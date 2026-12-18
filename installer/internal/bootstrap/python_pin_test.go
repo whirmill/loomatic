@@ -1077,3 +1077,109 @@ func TestFailedPinInstallCleanupPreservesSiblingFilesAndPreexistingAncestors(t *
 		}
 	}
 }
+
+func TestFailedPinInstallCleanupNeverDeletesOutsideHomeThroughSwappedAncestorSymlink(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: ~/.local/share/loomatic exists before uv, is swapped for a link to an outside directory during uv, and uv
+	// exits non-zero: the cleanup removes nothing outside $HOME.
+	home := m.newHome("home-swap-fail")
+	if err := os.MkdirAll(filepath.Join(home, ".local/share/loomatic"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(m.base, "outside-swap-fail")
+	precious := filepath.Join(outside, "python/precious.txt")
+	writeText(t, precious, "do-not-delete\n")
+	writeText(t, filepath.Join(outside, "keep.txt"), "keep\n")
+	m.clearUVLog()
+	result := m.ok(m.install(pythonRun{home: home, uvInstallFail: true, extra: []string{"FAKE_UV_SWAP_PATH=" + filepath.Join(home, ".local/share/loomatic"),
+		"FAKE_UV_SWAP_TARGET=" + outside}}))
+	m.warned(result, "failed uv install after ancestor symlink swap")
+	if len(m.uvCalls()) == 0 || readText(t, precious) != "do-not-delete\n" || !lexists(filepath.Join(outside, "keep.txt")) ||
+		!samefile(m.notDangling(home), m.python) {
+		t.Error("the cleanup followed the swapped ancestor link outside $HOME, or no fallback")
+	}
+	// Case B: the swapped link holds a working interpreter and uv exits 0: post-install rejects it, never runs it.
+	home = m.newHome("home-swap-zero")
+	if err := os.MkdirAll(filepath.Join(home, ".local/share/loomatic"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside = filepath.Join(m.base, "outside-swap-zero")
+	precious = filepath.Join(outside, "python/precious.txt")
+	writeText(t, precious, "do-not-delete\n")
+	marker := filepath.Join(m.base, "swapped-outside-executed.marker")
+	m.fakePython(filepath.Join(outside, "python/cpython-"+m.pin+"-test/bin/python"+m.pin), "",
+		"    open("+py.ReprString(marker)+", 'w', encoding='utf-8').write('executed')\n")
+	m.clearUVLog()
+	result = m.ok(m.install(pythonRun{home: home, uvMode: "noop", extra: []string{"FAKE_UV_SWAP_PATH=" + filepath.Join(home, ".local/share/loomatic"),
+		"FAKE_UV_SWAP_TARGET=" + outside}}))
+	m.warned(result, "uv exit 0 after ancestor symlink swap")
+	if len(m.uvCalls()) == 0 || lexists(marker) || readText(t, precious) != "do-not-delete\n" || !samefile(m.notDangling(home), m.python) {
+		t.Error("the swapped outside interpreter ran, or the cleanup deleted outside $HOME, or no fallback")
+	}
+}
+
+// unsafeFallback runs an install for home whose HOOK_PYTHON points through an unsafe pin path to a fake Python that
+// writes marker when run: never run, never kept, the bootstrap Python instead.
+func (m *pinMachine) unsafeFallback(label, home, marker, pyDir string, run pythonRun, warns, noUV bool) {
+	m.t.Helper()
+	m.clearUVLog()
+	run.home = home
+	result := m.ok(m.install(run))
+	if noUV && len(m.uvCalls()) != 0 {
+		m.t.Errorf("%s: uv ran: %v", label, m.uvCalls())
+	}
+	if warns {
+		m.warned(result, label)
+	}
+	fixed := m.notDangling(home)
+	if lexists(marker) {
+		m.t.Errorf("%s: the unsafe HOOK_PYTHON ran", label)
+	}
+	if inside(readlink(m.t, fixed), pyDir) || !samefile(fixed, m.python) {
+		m.t.Errorf("%s: the unsafe HOOK_PYTHON was kept: %s", label, readlink(m.t, fixed))
+	}
+}
+
+func (m *pinMachine) markerPreamble(marker string) string {
+	return "    open(" + py.ReprString(marker) + ", 'w', encoding='utf-8').write('executed')\n"
+}
+
+func TestFallbackRefusesAndDoesNotExecuteHookPythonThroughUnsafePinPath(t *testing.T) {
+	m := newPinMachine(t)
+	pinDir := py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR"))
+	binary := "python" + m.pin
+	// Case A: through a symlinked ~/.local/share/loomatic/python.
+	home := m.newHome("home-fallback-symlink-dir")
+	outside, marker := filepath.Join(m.base, "outside-fallback-dir"), filepath.Join(m.base, "fallback-symlink-dir.marker")
+	m.fakePython(filepath.Join(outside, "cpython-"+m.pin+"-moved/bin", binary), "", m.markerPreamble(marker))
+	pyDir := filepath.Join(home, pinDir)
+	linkAt(t, outside, pyDir)
+	linkAt(t, filepath.Join(pyDir, "cpython-"+m.pin+"-moved/bin", binary), filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("HOOK_PYTHON through symlinked install dir", home, marker, pyDir, pythonRun{}, true, true)
+	// Case B: through a symlinked ancestor (~/.local/share/loomatic).
+	home = m.newHome("home-fallback-symlink-ancestor")
+	outside, marker = filepath.Join(m.base, "outside-fallback-ancestor"), filepath.Join(m.base, "fallback-symlink-ancestor.marker")
+	m.fakePython(filepath.Join(outside, "python/cpython-"+m.pin+"-moved/bin", binary), "", m.markerPreamble(marker))
+	linkAt(t, outside, filepath.Join(home, ".local/share/loomatic"))
+	pyDir = filepath.Join(home, pinDir)
+	linkAt(t, filepath.Join(pyDir, "cpython-"+m.pin+"-moved/bin", binary), filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("HOOK_PYTHON through symlinked ancestor", home, marker, pyDir, pythonRun{}, true, true)
+	// Case C: through an escaping candidate directory link inside install_dir.
+	home = m.newHome("home-fallback-escape-cand")
+	pyDir = filepath.Join(home, pinDir)
+	outside, marker = filepath.Join(m.base, "outside-fallback-escape-cand"), filepath.Join(m.base, "fallback-escape-cand.marker")
+	m.fakePython(filepath.Join(outside, "bin", binary), "", m.markerPreamble(marker))
+	escape := filepath.Join(pyDir, "cpython-"+m.pin+"-escape")
+	linkAt(t, outside, escape)
+	linkAt(t, filepath.Join(escape, "bin", binary), filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("HOOK_PYTHON through escaping candidate dir symlink", home, marker, pyDir, pythonRun{uvInstallFail: true}, true, false)
+	// Case D: an escaping binary link inside a real candidate directory (downloads=never).
+	home = m.newHome("home-fallback-escape-bin")
+	pyDir = filepath.Join(home, pinDir)
+	outside, marker = filepath.Join(m.base, "outside-fallback-escape-bin"), filepath.Join(m.base, "fallback-escape-bin.marker")
+	outsidePython := m.fakePython(filepath.Join(outside, binary), "", m.markerPreamble(marker))
+	escapeBinary := filepath.Join(pyDir, "cpython-"+m.pin+"-real/bin", binary)
+	linkAt(t, outsidePython, escapeBinary)
+	linkAt(t, escapeBinary, filepath.Join(home, hconfig.HookPython))
+	m.unsafeFallback("escaping candidate binary symlink", home, marker, pyDir, pythonRun{extra: []string{"UV_PYTHON_DOWNLOADS=never"}}, false, true)
+}
