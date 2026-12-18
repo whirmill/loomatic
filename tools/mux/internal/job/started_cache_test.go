@@ -27,7 +27,7 @@ func TestPidStartedIsSafeForConcurrentCallers(t *testing.T) {
 
 func TestPidStartedKeepsNoFailedReadAndExpires(t *testing.T) {
 	self := int64(os.Getpid())
-	clear(startedCache) // what an earlier test kept of this process
+	clear(startedCache)                                   // what an earlier test kept of this process
 	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty")) // no ps: the read fails
 	if got := PidStarted(self); got != "" {
 		t.Fatalf("without ps: %q", got)
