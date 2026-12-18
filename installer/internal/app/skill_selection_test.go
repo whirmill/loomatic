@@ -6,6 +6,7 @@ package app
 
 import (
 	"bytes"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -291,10 +292,49 @@ func TestASkippedDependencyInstallNeitherEnablesNorRecordsADependenciesComponent
 		fileExists(filepath.Join(home, ".local/state/loomatic/browser-debug.installed")) || slices.Contains(recorded, "browser-debug") {
 		t.Fatal("a skipped dependency install enabled browser-debug")
 	}
-	// A sync component (discord) syncs its files without dependencies: its skill comes with it.
-	installSkills(t, home, true, "claude", "discord")
-	if !fileExists(filepath.Join(home, ".claude/skills/discord/SKILL.md")) {
-		t.Fatal("no discord skill")
+	// A plain sync component (posting) syncs without dependencies: its optional skill comes with it.
+	installSkills(t, home, true, "claude", "posting")
+	if !fileExists(filepath.Join(home, ".claude/skills/api-probes/SKILL.md")) {
+		t.Fatal("no api-probes skill")
+	}
+}
+
+// A component with a go sync root (discord) the configuration-only sync stops (no pinned Go, GoReady) and that the
+// home did not have brings nothing: no command, no marker, no record entry, no optional skill, and no installed
+// harness is pulled into the sync for it (SkillDependents).
+func TestAComponentItsGoCannotBuildNeitherEnablesNorRecordsItself(t *testing.T) {
+	home := tempHome(t)
+	marker, binary := filepath.Join(home, ".local/state/loomatic/discord.installed"), filepath.Join(home, ".local/bin/discord-bot")
+	recorded := func() []string {
+		names, _ := py.StringList(py.Dict(readJSON(t, filepath.Join(home, paths.InstallRecord))).Value("components"))
+		return names
+	}
+	dependents := func() []string {
+		got, err := newTestApp(t, fixtureRepo(t), home, false, nil).SkillDependents([]string{"discord"}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	installSkills(t, home, true, "claude")
+	if got := dependents(); len(got) != 0 {
+		t.Fatalf("dependents %v", got)
+	}
+	a := installSkills(t, home, true, "claude", "discord")
+	if !reflect.DeepEqual(a.StoppedComponents, map[string]bool{"discord": true}) || fileExists(filepath.Join(home, ".claude/skills/discord")) ||
+		fileExists(binary) || fileExists(marker) || slices.Contains(recorded(), "discord") {
+		t.Fatalf("stopped %v: discord brought something", a.StoppedComponents)
+	}
+	// With the pinned Go there, the same sync builds its command and brings its skill.
+	if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got := dependents(); !slices.Equal(got, []string{"claude"}) {
+		t.Fatalf("dependents %v", got)
+	}
+	a = installSkills(t, home, true, "claude", "discord")
+	if len(a.StoppedComponents) != 0 || !isFile(binary) || !isFile(marker) || !slices.Contains(recorded(), "discord") {
+		t.Fatalf("stopped %v: discord was not synced", a.StoppedComponents)
 	}
 }
 

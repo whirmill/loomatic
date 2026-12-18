@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -421,6 +422,9 @@ func TestDiscordSkillOnlyWithTheDiscordComponent(t *testing.T) {
 	f.install(f.app(home, "", false))
 	if fileExists(filepath.Dir(skill)) || !isFile(filepath.Join(home, ".pi/agent/skills/implementation/scripts/focused_checks.py")) {
 		t.Error("discord's skill without discord, or the selected skills missing")
+	}
+	if _, err := fixture.ProvideFakeGo(home, f.repo); err != nil { // the discord component builds its Go command (stood in for)
+		t.Fatal(err)
 	}
 	both := f.app(home, "", false)
 	if err := both.ApplyInstall([]string{"pi", "discord"}, true); err != nil {

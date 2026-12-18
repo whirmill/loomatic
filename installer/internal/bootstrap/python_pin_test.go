@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/installer/internal/app"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/tests/gokit"
@@ -1517,4 +1518,35 @@ func TestPythonVersionFileMatchesPyprojectAndMinPython(t *testing.T) {
 func pyAtoiPin(text string) int {
 	number, _ := strconv.Atoi(text)
 	return number
+}
+
+// InstallEnvTests (#304 N2, #320): the environment the installs run in (HOME the test home) resolves the pinned Go under
+// the test home's mise data, not under a caller's MISE_DATA_DIR.
+func TestAnInheritedMiseDataDirDoesNotMoveTheTestHomesPinnedGo(t *testing.T) {
+	m := newPinMachine(t)
+	inherited := filepath.Join(m.base, "inherited-mise")
+	t.Setenv("MISE_DATA_DIR", inherited)
+	t.Setenv("MISE_CACHE_DIR", inherited)
+	env := m.env(pythonRun{})
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "MISE_") {
+			t.Errorf("the install environment carries %s", entry)
+		}
+	}
+	repo, err := fixture.FixtureRepo() // its installer/mise.toml pins the go (this suite's own fixture has no mise.toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.New(repo, m.home, data, true, app.Deps{Environ: env, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goPath, err := a.MiseGo()
+	if err != nil || !inside(goPath, filepath.Join(m.home, ".local/share/mise/installs/go")) {
+		t.Errorf("the pinned Go resolves to %s (%v)", goPath, err)
+	}
 }

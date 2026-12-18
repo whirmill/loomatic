@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"errors"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -157,6 +158,9 @@ func TestDiscordSkillFollowsTheDiscordComponent(t *testing.T) {
 		installClaude(t, home, false, true)
 		if fileExists(filepath.Dir(skill)) {
 			t.Fatal("discord skill without the discord component")
+		}
+		if _, err := fixture.ProvideFakeGo(home, repo); err != nil { // the discord component builds its Go command (stood in for)
+			t.Fatal(err)
 		}
 		installComponents(t, newTestApp(t, repo, home, false, nil), "claude", "discord")
 		if !bytes.Equal(readFile(t, skill), source) {
