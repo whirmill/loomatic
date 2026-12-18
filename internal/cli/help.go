@@ -3,12 +3,16 @@ package cli
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"golang.org/x/term"
 )
+
+// longBreak is argparse's HelpFormatter _long_break_matcher.
+var longBreak = regexp.MustCompile(`\n\n\n+`)
 
 // maxHelpPosition is argparse's HelpFormatter max_help_position.
 const maxHelpPosition = 24
@@ -46,6 +50,15 @@ func (o *Option) valueName() string {
 		}
 	}
 	return strings.ToUpper(strings.ReplaceAll(strings.TrimLeft(dest, "-"), "-", "_"))
+}
+
+// errorName is the positional in an error message (argparse's _get_action_name): its metavar, else its dest, never
+// the {choices} its help shows.
+func (a *Positional) errorName() string {
+	if a.metavar != "" {
+		return a.metavar
+	}
+	return a.name
 }
 
 func (a *Positional) valueName() string {
@@ -271,6 +284,9 @@ func (p *Parser) FormatHelp() string {
 	section("options", optionals)
 	if p.Epilog != "" {
 		out.WriteString("\n" + p.fill(p.Epilog, width) + "\n")
+	}
+	if p.RawDescription { // argparse collapses the blank lines a raw text adds and ends the help with one newline
+		return strings.TrimRight(longBreak.ReplaceAllString(out.String(), "\n\n"), "\n") + "\n"
 	}
 	return out.String()
 }

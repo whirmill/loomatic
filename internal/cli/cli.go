@@ -794,7 +794,11 @@ func (a *Positional) store(values []string, p *Parser) error {
 	if a.number != nil {
 		number, ok := parseInt(values[0])
 		if !ok {
-			return usageError(p, "argument %s: invalid int value: '%s'", a.valueName(), values[0])
+			return usageError(p, "argument %s: invalid int value: '%s'", a.errorName(), values[0])
+		}
+		if choice := strconv.Itoa(number); len(a.choices) > 0 && !slices.Contains(a.choices, choice) {
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.errorName(), choice,
+				quoted(a.choices))
 		}
 		a.given = true
 		*a.number = number
@@ -802,7 +806,7 @@ func (a *Positional) store(values []string, p *Parser) error {
 	}
 	for _, value := range values {
 		if len(a.choices) > 0 && !slices.Contains(a.choices, value) {
-			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.valueName(), value,
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.errorName(), value,
 				quoted(a.choices))
 		}
 	}
@@ -826,7 +830,7 @@ func (p *Parser) missing() []string {
 			}
 		case *Positional:
 			if (a.nargs == One || a.nargs == Some) && !a.given {
-				names = append(names, a.valueName())
+				names = append(names, a.errorName())
 			}
 		}
 	}
