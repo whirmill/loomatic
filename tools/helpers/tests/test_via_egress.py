@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -56,12 +57,13 @@ class ViaEgressTests(unittest.TestCase):
         # Keep the base failure an assertion: the renamed public executable is the behavior under test.
         self.assertTrue(TOOL.is_file(), f"missing renamed executable: {TOOL}")
 
-    def run_tool(self, *args: str, tool: Path = TOOL, **env: str) -> subprocess.CompletedProcess[str]:
+    def run_tool(self, *args: str, tool: Path = TOOL, input: str | None = None,
+                 **env: str) -> subprocess.CompletedProcess[str]:
         base = {key: value for key, value in os.environ.items()
                 if key.lower() not in ("https_proxy", "all_proxy")
                 and not key.startswith(("VIA_EGRESS_", "VIA_MAC_EGRESS_"))}
-        return subprocess.run([sys.executable, str(tool), *args], env={**base, **env}, capture_output=True,
-                              text=True, timeout=30)
+        return subprocess.run([sys.executable, str(tool), *args], env={**base, **env}, input=input,
+                              capture_output=True, text=True, timeout=30)
 
     def test_up_sets_the_proxy_for_that_command_only(self) -> None:
         forward = FakeForward()
@@ -85,15 +87,32 @@ class ViaEgressTests(unittest.TestCase):
         self.addCleanup(forward.close)
         legacy_port = closed_port(self)
         # New values take precedence even when the release-compatibility values disagree.
-        preferred = self.run_tool("--check", VIA_EGRESS_PORT=str(forward.port), VIA_MAC_EGRESS_PORT=str(legacy_port))
+        preferred = self.run_tool("--check", VIA_EGRESS_PORT=str(forward.port), VIA_MAC_EGRESS_PORT=str(legacy_port),
+                                  VIA_EGRESS_SERVICE="egress-new", VIA_MAC_EGRESS_SERVICE="egress-old")
         self.assertEqual(preferred.returncode, 0, preferred.stderr)
         self.assertIn(f"127.0.0.1:{forward.port}", preferred.stdout)
+        self.assertIn("egress-new", preferred.stdout)
+        self.assertNotIn("egress-old", preferred.stdout)
         # The retired command remains a forwarding entry point and accepts its former variables for one release.
-        legacy = self.run_tool("--check", tool=LEGACY_TOOL, VIA_MAC_EGRESS_PORT=str(forward.port),
-                               VIA_MAC_EGRESS_SERVICE="egress-x")
-        self.assertEqual(legacy.returncode, 0, legacy.stderr)
-        self.assertEqual(legacy.stdout, f"via-egress: forward up on 127.0.0.1:{forward.port} "
-                                        "(mux-service egress-x on the egress machine)\n")
+        legacy = self.run_tool("sh", "-c", 'read -r value; printf "%s|%s|%s" "$value" "$1" "$HTTPS_PROXY"; exit 7',
+                               "_", "arg1", tool=LEGACY_TOOL, input="payload\n",
+                               VIA_MAC_EGRESS_PORT=str(forward.port))
+        self.assertEqual(legacy.returncode, 7, legacy.stderr)
+        self.assertEqual(legacy.stdout, f"payload|arg1|socks5h://127.0.0.1:{forward.port}")
+
+    def test_legacy_shim_reports_a_missing_or_unreadable_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "via-mac-egress"
+            shutil.copyfile(LEGACY_TOOL, stub)
+            missing = self.run_tool("--check", tool=stub)
+            self.assertEqual(missing.returncode, 127, missing.stderr)
+            self.assertIn(f"cannot run {stub.with_name('via-egress')}", missing.stderr)
+            target = stub.with_name("via-egress")
+            target.write_text("#!/usr/bin/env python3\n")
+            target.chmod(0)
+            unreadable = self.run_tool("--check", tool=stub)
+            self.assertEqual(unreadable.returncode, 127, unreadable.stderr)
+            self.assertIn(f"cannot run {target}", unreadable.stderr)
 
     def test_down_names_the_restart_on_the_egress_machine_and_runs_nothing(self) -> None:
         port = closed_port(self)

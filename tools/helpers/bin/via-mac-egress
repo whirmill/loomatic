@@ -30,6 +30,9 @@ TARGET = os.path.join(os.path.dirname(os.path.realpath(__file__)), "via-egress")
 
 
 def main() -> int:
+    if not os.path.isfile(TARGET) or not os.access(TARGET, os.R_OK):
+        print(f"via-mac-egress: cannot run {TARGET}", file=sys.stderr)
+        return 127
     try:
         os.execv(sys.executable, [sys.executable, TARGET, *sys.argv[1:]])
     except OSError as error:
