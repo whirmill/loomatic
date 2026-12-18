@@ -1,8 +1,8 @@
 # loomatic-engram: the shared Engram memory (stage 7 layout, #174): the memory CLI (lib/engram_memory.py over the
-# lib/engram_app package), its launchers (bin/agent-memory, bin/pi-memory), the session hook (hooks/agent-memory-hook)
-# and the recall benchmark (bench/measure_engram_recall.py). Not a package: nothing is built from here; the installer
-# copies lib/ into ~/.local/share/agent-memory and into the Pi package's cli/ (the engram-memory and pi components);
-# runtime standard-library only. Its tests import the CLI's modules and the installer's engine through `pythonpath`.
+# lib/engram_app package), its launchers (bin/agent-memory, bin/pi-memory), and the session hook
+# (hooks/agent-memory-hook). Not a package: nothing is built from here; the installer copies lib/ into
+# ~/.local/share/agent-memory and into the Pi package's cli/ (the engram-memory and pi components); runtime
+# standard-library only. Its tests import the CLI's modules and the installer's engine through `pythonpath`.
 [project]
 name = "loomatic-engram"
 version = "0"
@@ -23,7 +23,7 @@ loomatic-installer = { workspace = true }
 [tool.pytest.ini_options]
 # ../../installer/lib/loomatic_installer: test_engram_bootstrap.py installs the component through the installer's
 # engine (`from bootstrap import ...`; the dev group's loomatic-installer).
-pythonpath = ["lib", "bench", "../../installer/lib/loomatic_installer"]
+pythonpath = ["lib", "../../installer/lib/loomatic_installer"]
 testpaths = ["tests"]
 
 [tool.loomatic]

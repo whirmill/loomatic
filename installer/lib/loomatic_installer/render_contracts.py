@@ -21,21 +21,14 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
+from harness.registry import HARNESSES
+
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "contracts"
-TARGETS = {
-    "claude": ROOT / "dotfiles/claude/.claude/CLAUDE.md",
-    "codex": ROOT / "dotfiles/codex/.codex/AGENTS.md",
-    "pi": ROOT / "dotfiles/pi/.pi/agent/AGENTS.md",
-    "antigravity": ROOT / "dotfiles/antigravity/.gemini/GEMINI.md",
-}
-# Where bootstrap installs each render, relative to the home it installs into.
-INSTALLED = {
-    "claude": ".claude/CLAUDE.md",
-    "codex": ".codex/AGENTS.md",
-    "pi": ".pi/agent/AGENTS.md",
-    "antigravity": ".gemini/GEMINI.md",
-}
+# Each harness's committed render (the harness registry's contract) ...
+TARGETS = {harness.key: ROOT / harness.contract for harness in HARNESSES}
+# ... and where bootstrap installs it, relative to the home it installs into.
+INSTALLED = {harness.key: harness.installed_contract for harness in HARNESSES}
 PROFILE = ".config/loomatic/profile.toml"  # relative to the home
 # Every profile value with its default; a profile may set only these.
 DEFAULTS: dict[str, dict[str, str]] = {

@@ -44,8 +44,8 @@ minversion = "9.0"
 # modules and the test kit's come from the workspace's editable installs (the dev group), a test's own directory from
 # pytest's prepend import mode.
 testpaths = ["tests/repo", "tests/testkit"]
-# The unittest suites and the pytest-style tests; the check_*.py gates stay plain scripts (tests/repo/test_gate_scripts.py
-# runs them). The hermetic environment comes from the test kit's plugin (tests/testkit, loaded by its pytest11 entry
+# The unittest suites and the pytest-style tests; the source gates run as tests (test_codex_*.py and the rest), and the
+# check_codex_*.py CLIs stay only for installed-runtime inspection. The hermetic environment comes from the test kit's plugin (tests/testkit, loaded by its pytest11 entry
 # point).
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]

@@ -55,6 +55,15 @@ def disabled_skill_names(config: dict) -> set[str]:
     return {name for name, enabled in state.items() if not enabled}
 
 
+# Sub-agent wording a workflow skill must not carry: delegation rules live in the root contract.
+STALE_ORCHESTRATION_MARKERS = (
+    "If you are already running as",
+    "do not delegate again to",
+    "fork_context",
+    "ROUTING_MODE=GENERIC_CHILD",
+)
+
+
 MAX_EXPOSED_SKILLS = 40
 MAX_SKILL_METADATA_CHARS = 15_000
 
@@ -108,28 +117,56 @@ def validate_synced_skill_tree(target_dir: Path, label: str) -> str:
     return exposed_skill_name(skill_file, target_dir.name)
 
 
-def validate_orchestrating_skill_source(source_dir: Path) -> None:
+def orchestrating_skill_problems(source_dir: Path) -> list[str]:
     skill_name = source_dir.name
     skill_file = source_dir / "SKILL.md"
     if not skill_file.is_file():
-        fail(f"Missing source SKILL.md for orchestrating skill: {skill_name}")
+        return [f"Missing source SKILL.md for orchestrating skill: {skill_name}"]
+    found: list[str] = []
     text = skill_file.read_text(encoding="utf-8", errors="replace")
     normalized = " ".join(text.split())
     exposed_name = exposed_skill_name(skill_file, skill_name)
     if exposed_name != skill_name:
-        fail(f"{skill_name}: frontmatter name must match directory name, got {exposed_name!r}")
+        found.append(f"{skill_name}: frontmatter name must match directory name, got {exposed_name!r}")
 
     # Delegation invariants live in AGENTS.md and its dedicated contract check.
     # Skill entrypoints may refer to that contract without repeating boilerplate.
-    forbidden_markers = (
-        "If you are already running as",
-        "do not delegate again to",
-        "fork_context",
-        "ROUTING_MODE=GENERIC_CHILD",
-    )
-    present = [marker for marker in forbidden_markers if marker in normalized]
+    present = [marker for marker in STALE_ORCHESTRATION_MARKERS if marker in normalized]
     if present:
-        fail(f"{skill_name}: stale sub-agent orchestration wording: {', '.join(present)}")
+        found.append(f"{skill_name}: stale sub-agent orchestration wording: {', '.join(present)}")
+    return found
+
+
+# Retired source paths that must not be recreated (path relative to the repository, what it was).
+RETIRED_PATHS = (
+    ("dotfiles/codex/.codex/generated", "Versioned generated Codex snapshots are no longer allowed"),
+    ("dotfiles/codex/.codex/skills", "Vendored Codex skill catalog is retired and must not be recreated"),
+    ("dotfiles/codex/.codex/fetched-skills.toml", "Fetched Codex skill manifest is retired and must not be recreated"),
+)
+
+
+def retired_path_problems(root: Path) -> list[str]:
+    return [f"{message}: {root / relative}" for relative, message in RETIRED_PATHS if (root / relative).exists()]
+
+
+def source_problems(root: Path) -> list[str]:
+    """The source-level problems of the selected skills and the baseline's skill policy (empty when they hold); the
+    pytest suite test_codex_skills.py runs them directly, the CLI (without --source-only) adds the installed runtime."""
+    found = retired_path_problems(root)
+    source_skill_dirs = selected_skill_dirs(root)
+    runtime_skill_names = {path.name for path in source_skill_dirs}
+    missing_workflows = sorted(WORKFLOW_SKILLS - runtime_skill_names)
+    if missing_workflows:
+        found.append("Workflow skills are not installed as runtime skills: " + ", ".join(missing_workflows))
+    for source_dir in source_skill_dirs:
+        if source_dir.name in WORKFLOW_SKILLS:
+            found.extend(orchestrating_skill_problems(source_dir))
+
+    with (root / "dotfiles/codex/.codex/config.toml").open("rb") as handle:
+        baseline_disabled = disabled_skill_names(tomllib.load(handle))
+    if missing := sorted(set(DISABLED_SYSTEM_SKILLS) - baseline_disabled):
+        found.append("Baseline [[skills.config]] does not turn off these .system skills by name: " + ", ".join(missing))
+    return found
 
 
 def main() -> int:
@@ -143,34 +180,16 @@ def main() -> int:
     )
     args = parser.parse_args()
     root = repo_root()
-    generated_root = root / "dotfiles/codex/.codex/generated"
-    retired_vendor_skills = root / "dotfiles/codex/.codex/skills"
-    retired_fetched_manifest = root / "dotfiles/codex/.codex/fetched-skills.toml"
     codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     target_skills_base = codex_home / "skills"
 
-    if generated_root.exists():
-        fail(f"Versioned generated Codex snapshots are no longer allowed: {generated_root}")
-    if retired_vendor_skills.exists():
-        fail(f"Vendored Codex skill catalog is retired and must not be recreated: {retired_vendor_skills}")
-    if retired_fetched_manifest.exists():
-        fail(f"Fetched Codex skill manifest is retired and must not be recreated: {retired_fetched_manifest}")
+    if problems := source_problems(root):
+        for problem in problems[:-1]:
+            print(f"[check_codex_skills] {problem}", file=sys.stderr)
+        fail(problems[-1])
     if not args.source_only and not target_skills_base.is_dir():
         fail(f"Missing target skills directory: {target_skills_base}")
-
     source_skill_dirs = selected_skill_dirs(root)
-    runtime_skill_names = {path.name for path in source_skill_dirs}
-    missing_workflows = sorted(WORKFLOW_SKILLS - runtime_skill_names)
-    if missing_workflows:
-        fail("Workflow skills are not installed as runtime skills: " + ", ".join(missing_workflows))
-    for source_dir in source_skill_dirs:
-        if source_dir.name in WORKFLOW_SKILLS:
-            validate_orchestrating_skill_source(source_dir)
-
-    with (root / "dotfiles/codex/.codex/config.toml").open("rb") as handle:
-        baseline_disabled = disabled_skill_names(tomllib.load(handle))
-    if missing := sorted(set(DISABLED_SYSTEM_SKILLS) - baseline_disabled):
-        fail("Baseline [[skills.config]] does not turn off these .system skills by name: " + ", ".join(missing))
 
     if args.source_only:
         log("Selected source skills and orchestration contracts passed")

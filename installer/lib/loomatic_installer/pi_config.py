@@ -16,6 +16,7 @@ from typing import Any
 
 from engram_config import APP_MODULES, CLI_SOURCE, SKILL_SOURCE
 import skill_selection
+from harness.merge import deep_merge, merge_leaves, string_array, union_strings
 from harness_config import read_json
 
 # The Pi packages' sources (#174); each installs into <agent>/packages/<its directory name>.
@@ -185,15 +186,11 @@ def merge_settings(current: dict[str, Any], baseline: dict[str, Any]) -> dict[st
     # Optional: a baseline without a theme leaves the installed choice alone (docs/pi-harness.md).
     if "theme" in baseline:
         result["theme"] = baseline["theme"]
-    enabled = result.get("enabledModels", [])
-    if not isinstance(enabled, list) or any(not isinstance(item, str) for item in enabled):
-        raise ValueError("Pi enabledModels must be a string array")
-    result["enabledModels"] = list(dict.fromkeys(baseline["enabledModels"] + enabled))
-    skills = result.get("skills", [])
-    if not isinstance(skills, list) or any(not isinstance(item, str) for item in skills):
-        raise ValueError("Pi skills must be a string array")
+    enabled = string_array(result.get("enabledModels", []), "Pi enabledModels")
+    result["enabledModels"] = union_strings(baseline["enabledModels"], enabled)
+    skills = string_array(result.get("skills", []), "Pi skills")
     # Managed exclusions keep vendor-installed skills project-scoped; local entries stay.
-    result["skills"] = list(dict.fromkeys(skills + baseline.get("skills", [])))
+    result["skills"] = union_strings(skills, baseline.get("skills", []))
     packages = result.get("packages", [])
     if not isinstance(packages, list):
         raise ValueError("Pi packages must be an array")
@@ -263,21 +260,10 @@ WEB_ACCESS_CONFLICTS = ("searchProvider", "searchRouting")
 def merge_web_access(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     """Apply managed pi-web-access defaults over a local web-search.json."""
     result = {key: copy.deepcopy(value) for key, value in current.items() if key not in WEB_ACCESS_CONFLICTS}
+    # Tables merge key by key at every depth (a managed tools.sourceCheck.enabled keeps a local tools.sourceCheck.x
+    # and tools.otherTool); any other managed value replaces the local one whole.
     deep_merge(result, baseline)
     return result
-
-
-def deep_merge(local: dict[str, Any], managed: dict[str, Any]) -> None:
-    """Merge `managed` into `local` in place: tables merge key by key at every depth (a managed
-    tools.sourceCheck.enabled keeps a local tools.sourceCheck.x and tools.otherTool); any other managed value
-    (a list, a scalar) replaces the local one whole."""
-    for key, value in managed.items():
-        mine = local.get(key)
-        if isinstance(value, dict) and isinstance(mine, dict):
-            deep_merge(mine, value)
-        else:
-            local[key] = copy.deepcopy(value)
-
 
 
 # rpiv-ask-user-question's config (read through @juicesharp/rpiv-config): $XDG_CONFIG_HOME/<name>/config.json
@@ -289,4 +275,4 @@ ASK_USER_CONFIG = ".config/rpiv-ask-user-question/config.json"
 
 def merge_ask_user_question(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     """Managed top-level keys (`guidance`) replace local ones whole; local keys (collapseKey, notesKey) stay."""
-    return {**copy.deepcopy(current), **copy.deepcopy(baseline)}
+    return merge_leaves(current, baseline)
