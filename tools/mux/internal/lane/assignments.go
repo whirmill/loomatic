@@ -395,12 +395,15 @@ func DropCursors(directory, keep string) int {
 		if keep != "" && pyjson.Eq(pyjson.Get(readJSON(path), "send_id"), keep) {
 			continue
 		}
-		if os.Remove(path) == nil {
+		if removeCursor(path) == nil {
 			dropped++
 		}
 	}
 	return dropped
 }
+
+// removeCursor is os.Remove (a seam: the Python test patches Path.unlink).
+var removeCursor = os.Remove
 
 // globEscape quotes glob metacharacters of a directory.
 func globEscape(path string) string {

@@ -34,6 +34,9 @@ func ReadLane(lane string, lines int) error {
 	return nil
 }
 
+// resultStamp is a new result file's time (a seam: the Python tests patch assignment.time.strftime).
+var resultStamp = func() string { return time.Now().Format("20060102-150405") }
+
 // NewResultFile is a new task's result file in the lane's directory, its name reserved under .meta/reserved.
 func NewResultFile(lane string) (string, error) {
 	if !LaneName.MatchString(lane) {
@@ -47,7 +50,7 @@ func NewResultFile(lane string) (string, error) {
 	if err := os.MkdirAll(reserved, 0o777); err != nil {
 		return "", err
 	}
-	stamp := time.Now().Format("20060102-150405")
+	stamp := resultStamp()
 	for seq := 1; ; seq++ {
 		path := filepath.Join(directory, fmt.Sprintf("result-%s-%d.md", stamp, seq))
 		if lexists(path) {

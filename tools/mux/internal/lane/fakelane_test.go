@@ -541,3 +541,24 @@ func (e *engine) constants(overrides map[string]any) {
 		}
 	}
 }
+
+// usageWriterMain writes argv[2] usage rows with send IDs <argv[1]>-<n> (argv[3], when given: the log's bound).
+func usageWriterMain() int {
+	resetCtx()
+	if err := loadConfig(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	var rows int
+	fmt.Sscan(os.Args[2], &rows)
+	if len(os.Args) > 3 {
+		fmt.Sscan(os.Args[3], &UsageMaxBytes)
+	}
+	for n := range rows {
+		if !UsageRecord("deliver", "send_id", fmt.Sprintf("%s-%d", os.Args[1], n), "caller", "block:01", "outcome", "result",
+			"armed", true, "latency_s", 0.5) {
+			return 1
+		}
+	}
+	return 0
+}
