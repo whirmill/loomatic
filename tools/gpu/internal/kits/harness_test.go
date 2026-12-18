@@ -1,9 +1,11 @@
 package kits
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -233,4 +235,19 @@ func nodeBinary(t testing.TB) string {
 		t.Skip("node runs the Pi extension offline")
 	}
 	return node
+}
+
+// raisesWith is whether fn raises the Python exception kind with text in its message.
+func raisesWith(kind, text string, fn func()) bool {
+	err := py.Catch(fn)
+	exception, ok := err.(*py.Exception)
+	return ok && exception.Kind == kind && strings.Contains(exception.Message, text)
+}
+
+func regexpMust(pattern string) *regexp.Regexp { return regexp.MustCompile(pattern) }
+
+// jsonMarshal is json.Marshal as text.
+func jsonMarshal(value any) (string, error) {
+	data, err := json.Marshal(value)
+	return string(data), err
 }

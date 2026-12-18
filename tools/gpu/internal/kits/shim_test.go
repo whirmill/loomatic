@@ -10,11 +10,13 @@ package kits
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonout"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/azure"
 	"github.com/whirmill/loomatic/tools/gpu/internal/bench"
@@ -23,6 +25,8 @@ import (
 	"github.com/whirmill/loomatic/tools/gpu/internal/helper"
 	"github.com/whirmill/loomatic/tools/gpu/internal/iface"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
+	"github.com/whirmill/loomatic/tools/gpu/internal/py"
+	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
 
@@ -148,6 +152,38 @@ func runFake(name string, args []string) int {
 				return 1
 			}
 		}
+		return 0
+	case "aztsv": // the fake az's tsv output of one JSON value: Python's str(), booleans lowercased
+		value, err := pyjson.Loads(args[0])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if flag, ok := value.(bool); ok {
+			fmt.Println(strings.ToLower(py.Str(flag)))
+		} else {
+			fmt.Println(py.Str(value))
+		}
+		return 0
+	case "azskus": // az vm list-skus without --all: the rows of stdin without a Location restriction
+		data, _ := io.ReadAll(os.Stdin)
+		value, err := pyjson.Loads(string(data))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		kept := []any{}
+		for _, row := range value.([]any) {
+			restricted := false
+			for _, item := range py.List(py.Or(py.Get(row, "restrictions"), []any{})) {
+				restricted = restricted || py.Eq(py.Get(item, "type"), "Location")
+			}
+			if !restricted {
+				kept = append(kept, row)
+			}
+		}
+		text, _ := pyjson.Dumps(kept, jsonout.Options{})
+		fmt.Println(text)
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "unknown fake %q\n", name)
