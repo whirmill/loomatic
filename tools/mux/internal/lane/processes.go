@@ -3,10 +3,9 @@ package lane
 // The wait process: pid files, replacement, detaching and waking the coordinator (processes.py).
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,19 +28,16 @@ func Wake(lane, thread, message, path, title string) string {
 	if title == "" {
 		title = " needs its coordinator"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), seconds(CodexQueueTimeoutS))
-	command := exec.CommandContext(ctx, "codex", "queue", "--thread", thread, "--message", message)
-	output, err := command.CombinedOutput()
-	cancel()
+	done, err := boundedRun([]string{"codex", "queue", "--thread", thread, "--message", message}, nil,
+		CodexQueueTimeoutS, false)
 	switch {
-	case ctx.Err() != nil:
+	case errors.Is(err, errCallTimedOut):
 		Log(path, fmt.Sprintf("codex queue timed out after %s s", pyjson.FormatG(CodexQueueTimeoutS)))
-	case err != nil && command.ProcessState == nil:
+	case err != nil:
 		Log(path, "codex queue failed: "+startErrorText(err, "codex"))
 	default:
-		code := command.ProcessState.ExitCode()
-		Log(path, fmt.Sprintf("codex queue exit %d: %s", code, strings.TrimSpace(string(output))))
-		if code == 0 {
+		Log(path, fmt.Sprintf("codex queue exit %d: %s", done.Code, strings.TrimSpace(done.Stdout+done.Stderr)))
+		if done.Code == 0 {
 			return Queued
 		}
 	}

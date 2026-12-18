@@ -47,33 +47,76 @@ type callResult struct {
 var errCallTimedOut = errors.New("timed out")
 
 // runBound runs argv (stdin closed) bounded by timeout seconds, in Current (a stop ends it with this process), and
-// through stoppedWith.
+// through finishedCall.
 func runBound(argv []string, timeout float64, env []string) (callResult, error) {
+	return boundedRun(argv, env, timeout, true)
+}
+
+// boundedRun is Popen.communicate(timeout=...) then, past the bound, kill and wait (not communicate: a child of the
+// call may still hold its pipes): the call's output until its pipes close or the bound, whichever comes first;
+// errCallTimedOut past it, the call killed and reaped. tracked: in Current while it runs, and through finishedCall.
+func boundedRun(argv, env []string, timeout float64, tracked bool) (callResult, error) {
 	command := exec.Command(argv[0], argv[1:]...)
 	command.Env = env
-	var out, errOut bytes.Buffer
-	command.Stdout, command.Stderr = &out, &errOut
-	if err := command.Start(); err != nil {
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
 		return callResult{}, err
 	}
-	Current.Add(command)
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
+	errRead, errWrite, err := os.Pipe()
+	if err != nil {
+		outRead.Close()
+		outWrite.Close()
+		return callResult{}, err
+	}
+	command.Stdout, command.Stderr = outWrite, errWrite
+	err = command.Start()
+	outWrite.Close()
+	errWrite.Close()
+	if err != nil {
+		outRead.Close()
+		errRead.Close()
+		return callResult{}, err
+	}
+	if tracked {
+		Current.Add(command)
+		defer Current.Remove(command)
+	}
+	var out, errOut bytes.Buffer
+	copied := make(chan struct{}, 2)
+	go func() { out.ReadFrom(outRead); copied <- struct{}{} }()
+	go func() { errOut.ReadFrom(errRead); copied <- struct{}{} }()
+	exited := make(chan *os.ProcessState, 1)
+	go func() {
+		state, _ := command.Process.Wait()
+		exited <- state
+	}()
 	var timer <-chan time.Time
 	if timeout > 0 {
 		timer = time.After(seconds(timeout))
 	}
-	select {
-	case <-done:
-	case <-timer:
-		command.Process.Kill()
-		<-done
-		Current.Remove(command)
-		return callResult{}, errCallTimedOut
+	var state *os.ProcessState
+	finished := 0
+	for state == nil || finished < 2 {
+		select {
+		case state = <-exited:
+		case <-copied:
+			finished++
+		case <-timer:
+			command.Process.Kill()
+			if state == nil {
+				<-exited
+			}
+			outRead.Close()
+			errRead.Close()
+			return callResult{}, errCallTimedOut
+		}
 	}
-	Current.Remove(command)
-	code := provider.ExitCode(command.ProcessState)
-	finishedCall(code)
+	outRead.Close()
+	errRead.Close()
+	code := provider.ExitCode(state)
+	if tracked {
+		finishedCall(code)
+	}
 	return callResult{code, out.String(), errOut.String()}, nil
 }
 
