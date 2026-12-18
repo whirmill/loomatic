@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
@@ -223,60 +224,102 @@ func (e *ErrOutputTooLarge) Error() string {
 	return fmt.Sprintf("its output is over %d bytes", e.Limit)
 }
 
-type limitWriter struct {
-	buffer  bytes.Buffer
-	limit   int
-	keep    bool // keep only the start (stderr), never fail
-	tooMuch chan struct{}
-	over    bool
-}
-
-func (w *limitWriter) Write(data []byte) (int, error) {
-	if w.keep {
-		room := w.limit - w.buffer.Len()
-		if room > 0 {
-			w.buffer.Write(data[:min(room, len(data))])
+// readBounded reads pipe into buffer until its end: past limit bytes it signals over and stops reading (a flooding
+// command holds no more memory); keep instead keeps the first limit bytes and drops the rest.
+func readBounded(pipe io.Reader, buffer *bytes.Buffer, limit int, keep bool, over chan<- struct{}) {
+	chunk := make([]byte, 65536)
+	for {
+		n, err := pipe.Read(chunk)
+		if n > 0 {
+			if keep {
+				buffer.Write(chunk[:min(n, max(0, limit-buffer.Len()))])
+			} else {
+				buffer.Write(chunk[:n])
+				if buffer.Len() > limit {
+					close(over)
+					return
+				}
+			}
 		}
-		return len(data), nil
+		if err != nil {
+			return
+		}
 	}
-	w.buffer.Write(data)
-	if w.buffer.Len() > w.limit && !w.over {
-		w.over = true
-		close(w.tooMuch)
-	}
-	return len(data), nil
 }
 
 // BoundedRun is (exit status, stdout, the start of stderr) of argv, stdin closed; ErrTimeout past timeout and
-// ErrOutputTooLarge past limit bytes of stdout, the command killed either way; the start's error when it cannot
-// start.
+// ErrOutputTooLarge past limit bytes of stdout, the command killed and reaped either way and its pipes closed (a
+// child it left behind may still hold them: never waited for); the start's error when it cannot start. The exit
+// status is Python's returncode (negative for the signal that ended it).
 func BoundedRun(argv []string, timeout float64, env []string, limit int) (int, []byte, []byte, error) {
 	command := Command(argv, env)
-	out := &limitWriter{limit: limit, tooMuch: make(chan struct{})}
-	errs := &limitWriter{limit: StderrKeepBytes, keep: true}
-	command.Stdout, command.Stderr = out, errs
-	if err := command.Start(); err != nil {
+	// Its own pipes, not exec's copiers: Wait then reaps the process alone, and the reads end when the pipes close.
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
 		return 0, nil, nil, err
 	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	select {
-	case err := <-done:
-		var exit *exec.ExitError
-		if err != nil && !errors.As(err, &exit) {
-			return 0, nil, nil, err
-		}
-		if out.over {
-			return 0, nil, nil, &ErrOutputTooLarge{limit}
-		}
-		return command.ProcessState.ExitCode(), out.buffer.Bytes(), errs.buffer.Bytes(), nil
-	case <-time.After(seconds(timeout)):
-		command.Process.Kill() // never waits for the pipes: a child it left behind may still hold them
-		return 0, nil, nil, ErrTimeout
-	case <-out.tooMuch:
-		command.Process.Kill()
-		return 0, nil, nil, &ErrOutputTooLarge{limit}
+	errRead, errWrite, err := os.Pipe()
+	if err != nil {
+		outRead.Close()
+		outWrite.Close()
+		return 0, nil, nil, err
 	}
+	defer outRead.Close()
+	defer errRead.Close()
+	command.Stdout, command.Stderr = outWrite, errWrite
+	err = command.Start()
+	outWrite.Close()
+	errWrite.Close()
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	var stdout, stderr bytes.Buffer
+	over := make(chan struct{})
+	read := make(chan struct{}, 2)
+	go func() { readBounded(outRead, &stdout, limit, false, over); read <- struct{}{} }()
+	go func() { readBounded(errRead, &stderr, StderrKeepBytes, true, nil); read <- struct{}{} }()
+	exited := make(chan struct{})
+	go func() { command.Wait(); close(exited) }()
+	reads, running := 2, true
+	stop := func(failure error) (int, []byte, []byte, error) {
+		command.Process.Kill()
+		if running {
+			<-exited // reaped: it cannot hold the pipes, only a child of it can
+		}
+		outRead.Close()
+		errRead.Close()
+		for ; reads > 0; reads-- {
+			<-read
+		}
+		return 0, nil, nil, failure
+	}
+	timer := time.After(seconds(timeout))
+	for reads > 0 || running {
+		select {
+		case <-read:
+			reads--
+		case <-exited:
+			running, exited = false, nil
+		case <-over:
+			return stop(&ErrOutputTooLarge{limit})
+		case <-timer:
+			return stop(ErrTimeout)
+		}
+	}
+	select {
+	case <-over: // it went over and ended before the loop saw it
+		return 0, nil, nil, &ErrOutputTooLarge{limit}
+	default:
+	}
+	return ReturnCode(command.ProcessState), stdout.Bytes(), stderr.Bytes(), nil
+}
+
+// ReturnCode is a finished process's status as Python's returncode: negative for the signal that ended it.
+func ReturnCode(state *os.ProcessState) int {
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return -int(status.Signal())
+	}
+	return state.ExitCode()
 }
 
 // HostListingJSON is the parsed JSON stdout of a listing command, or the HostListing of its failure (non-nil).
