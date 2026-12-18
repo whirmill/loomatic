@@ -45,12 +45,12 @@ func TestLoadsKeepsOrderAndDumpsAsPython(t *testing.T) {
 
 func TestLoadsRefusesAsPython(t *testing.T) {
 	for text, want := range map[string]string{
-		`{"a": 1,}`:      "Illegal trailing comma before end of object: line 1 column 8 (char 7)",
-		`[1,]`:           "Illegal trailing comma before end of array: line 1 column 3 (char 2)",
-		`{"a" 1}`:        "Expecting ':' delimiter: line 1 column 6 (char 5)",
-		``:               "Expecting value: line 1 column 1 (char 0)",
-		`{"a": 1} x`:     "Extra data: line 1 column 10 (char 9)",
-		"\"\x01\"":       "Invalid control character at: line 1 column 2 (char 1)",
+		`{"a": 1,}`:       "Illegal trailing comma before end of object: line 1 column 8 (char 7)",
+		`[1,]`:            "Illegal trailing comma before end of array: line 1 column 3 (char 2)",
+		`{"a" 1}`:         "Expecting ':' delimiter: line 1 column 6 (char 5)",
+		``:                "Expecting value: line 1 column 1 (char 0)",
+		`{"a": 1} x`:      "Extra data: line 1 column 10 (char 9)",
+		"\"\x01\"":        "Invalid control character at: line 1 column 2 (char 1)",
 		"{\n \"a\": tru}": "Expecting value: line 2 column 7 (char 8)",
 	} {
 		if _, err := Loads(text); err == nil || err.Error() != want {

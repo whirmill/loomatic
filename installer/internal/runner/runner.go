@@ -129,7 +129,7 @@ func reprString(text string) string {
 	return out.String()
 }
 
-// Quote is the installer's shell quoting of a word (the Python's shlex_quote): '' for an empty word, the word as it
+// Quote is the installer's shell quoting of a word (the Python's shlex_quote): ” for an empty word, the word as it
 // is when it holds only letters, digits and @%_-+=:,./, else single-quoted.
 func Quote(value string) string {
 	if value == "" {
