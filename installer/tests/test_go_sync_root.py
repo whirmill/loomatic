@@ -26,6 +26,7 @@ import pytest
 
 import bootstrap
 import package_lists
+import skill_selection
 from bootstrap import BootstrapError, load_manifest
 from bootstrap_manifest import validate_manifest
 from bootstrap_platforms.linux import LinuxPlatform
@@ -631,25 +632,36 @@ def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launche
     assert "worktrunk" in machine.recorded()
 
 
-def test_a_component_whose_go_commands_are_skipped_brings_its_skill_only_where_the_home_had_it(
-        machine: Machine) -> None:
-    # Owner decision (#308): no optional skill without its command. A home that did not have the component gets its
-    # files and record but not its skill while its Go commands cannot be built; once built, the skill comes, and a
-    # later run that cannot build them keeps it (the home has the component, and its former command).
+def add_hello_skill(machine: Machine) -> Path:
+    """An optional skill, hello, bound to the gohello component (skills/selection.toml); its Claude copy's path."""
     with (machine.repo / "skills/selection.toml").open("a", encoding="utf-8") as handle:
         handle.write('\n[optional.hello]\ncomponent = "gohello"\nfiles = ["SKILL.md"]\n')
     (machine.repo / "skills/hello").mkdir()
     (machine.repo / "skills/hello/SKILL.md").write_text(
         "---\nname: hello\ndescription: A fixture skill bound to the gohello component.\n---\n\n# Hello\n",
         encoding="utf-8")
-    skill = machine.home / ".claude/skills/hello/SKILL.md"
+    return machine.home / ".claude/skills/hello/SKILL.md"
+
+
+def put_pinned_go(machine: Machine) -> None:
+    """The pinned Go under mise's installs, as an explicit install's package step puts it (the fake mise), without an
+    explicit install of gohello: that one would also sync every installed harness its newly enabled skill reaches
+    (skill_dependents), and the fake mise cannot install Claude's toolbelt."""
+    subprocess.run([str(machine.bin / "mise"), "install", "--locked", "go"], env=machine.env(), check=True)
+
+
+def test_a_component_whose_go_commands_are_skipped_brings_its_skill_only_where_the_home_had_it(
+        machine: Machine) -> None:
+    # Owner decision (#308): no optional skill without its command. A home that did not have the component gets its
+    # files and record but not its skill while its Go commands cannot be built; once built, the skill comes, and a
+    # later run that cannot build them keeps it (the home has the component, and its former command).
+    skill = add_hello_skill(machine)
     code, output = machine.install("--skip-dependency-install", components="claude,gohello")
     assert code == 0, output[-3000:]
     assert "Configuration only: gohello: its Go commands hello not built" in output, output[-3000:]
     assert (machine.home / ".local/share/hello/README").is_file() and "gohello" in machine.recorded()
     assert not skill.exists() and (machine.home / ".claude/skills/implementation/SKILL.md").is_file()
-    code, output = machine.install(components="gohello")  # the explicit install puts the pinned Go there
-    assert code == 0, output[-3000:]
+    put_pinned_go(machine)
     code, output = machine.install("--skip-dependency-install", components="claude,gohello")
     assert code == 0, output[-3000:]
     assert skill.is_file() and machine.target.read_text(encoding="utf-8") == "fake binary\n"
@@ -658,3 +670,71 @@ def test_a_component_whose_go_commands_are_skipped_brings_its_skill_only_where_t
     assert code == 0, output[-3000:]
     assert "Configuration only: gohello: its Go commands hello not built" in output, output[-3000:]
     assert skill.is_file() and machine.target.read_text(encoding="utf-8") == "fake binary\n"
+
+
+def go_skipped_record(machine: Machine) -> list[str]:
+    """The components the home's install record lists as recorded without their Go commands."""
+    record = machine.home / ".local/state/loomatic/installed.json"
+    return json.loads(record.read_text(encoding="utf-8")).get("go_skipped", []) if record.is_file() else []
+
+
+@pytest.mark.parametrize("components", ["claude,gohello", "gohello,claude"])
+def test_a_skipped_components_skill_stays_off_in_either_order_and_on_every_run_until_its_command_is_built(
+        machine: Machine, components: str) -> None:
+    # Review of #322 (M2): the skill of a component whose Go commands were skipped on a home that did not have it
+    # stays off whatever the order of the components (its sync marks it before a later harness syncs) and on every
+    # later run that still cannot build them (the record lists it under go_skipped), the harness synced alone
+    # included; the run that builds its commands brings the skill and clears the entry.
+    skill = add_hello_skill(machine)
+    for _ in range(2):
+        code, output = machine.install("--skip-dependency-install", components=components)
+        assert code == 0, output[-3000:]
+        assert "Configuration only: gohello: its Go commands hello not built" in output, output[-3000:]
+        assert (machine.home / ".local/state/loomatic/gohello.installed").is_file() and "gohello" in machine.recorded()
+        assert not skill.exists() and not machine.target.exists(), output[-3000:]
+        assert (machine.home / ".claude/skills/implementation/SKILL.md").is_file()
+        assert "hello" not in skill_selection.enabled_optional(machine.repo, machine.home)
+    assert go_skipped_record(machine) == ["gohello"]
+    code, output = machine.install("--skip-dependency-install", components="claude")
+    assert code == 0, output[-3000:]
+    assert not skill.exists() and go_skipped_record(machine) == ["gohello"]
+    # An explicit install of gohello alone would bring the skill: it reaches the installed Claude harness.
+    with mock.patch.dict(os.environ, machine.env(), clear=True), \
+            mock.patch("bootstrap_app.selection.detect_platform", return_value=linux()):
+        assert machine.app(skip_dependency_install=False).skill_dependents(["gohello"], False) == ["claude"]
+    put_pinned_go(machine)
+    code, output = machine.install("--skip-dependency-install", components="gohello")  # builds the command
+    assert code == 0, output[-3000:]
+    assert machine.target.read_text(encoding="utf-8") == "fake binary\n" and go_skipped_record(machine) == []
+    assert "hello" in skill_selection.enabled_optional(machine.repo, machine.home)
+    code, output = machine.install("--skip-dependency-install", components="claude")
+    assert code == 0, output[-3000:]
+    assert skill.is_file()
+
+
+@pytest.mark.parametrize("had", [False, True], ids=["fresh-home", "home-has-the-component"])
+def test_an_explicit_install_without_the_pinned_go_fails_before_any_configuration(machine: Machine, had: bool) -> None:
+    # Review of #322 (M1): mise is there (nothing pending) but leaves no pinned Go; the explicit install fails before
+    # it writes any configuration, also on a home that already has the component (whose readiness go_unready skips).
+    readme, marker = machine.home / ".local/share/hello/README", machine.home / ".local/state/loomatic/gohello.installed"
+    if had:
+        code, output = machine.install("--skip-dependency-install")
+        assert code == 0, output[-3000:]
+        assert "gohello" in machine.recorded() and marker.is_file()
+        # What the explicit install would write again first (its configuration starts with the hooks' Python link).
+        readme.unlink()
+        (machine.home / ".local/lib/loomatic/python3").unlink()
+    record = machine.home / ".local/state/loomatic/installed.json"
+    before = record.read_bytes() if had else None
+    (machine.bin / "mise").write_text('#!/bin/sh\nprintf \'mise %s\\n\' "$*" >> "$FAKE_LOG"\nexit 0\n',
+                                      encoding="utf-8")
+    code, output = machine.install()
+    assert code == 1, output[-3000:]
+    go = machine.root / f"mise/mise_data_dir/installs/go/{GO_PIN}/bin/go"
+    assert (f"bootstrap error: gohello's Go commands need the pinned Go {GO_PIN} at {go}: installer/sync.py install "
+            "--yes --components gohello installs it (mise install --locked)") in output, output[-3000:]
+    assert "The install did not finish" not in output, output[-3000:]
+    assert any(" install " in line and "go" in line.split() for line in machine.calls("mise ")), machine.calls("mise ")
+    assert not readme.exists() and not (machine.home / ".local/lib/loomatic/python3").is_symlink()
+    assert machine.calls("go-") == [] and not machine.target.exists()
+    assert (record.read_bytes() if had else record.exists()) == (before if had else False)

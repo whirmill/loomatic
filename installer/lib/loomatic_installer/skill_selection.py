@@ -9,8 +9,9 @@ skill's directory with its external files added (assembled()).
 [optional.<skill>] gates a skill on an opt-in component: `component` names it and `files` lists the files. Such a
 skill is installed only where its component is installed: selected in the current bootstrap run, or its
 installed marker (~/.local/state/loomatic/<component>.installed) or install record entry exists in the home (the
-record also shows it through a former name, renamed_from, or the dependencies it adopts, adopts_dependencies).
-Elsewhere a harness sync retires an exact managed copy (into the bootstrap backup) and keeps an edited one.
+record also shows it through a former name, renamed_from, or the dependencies it adopts, adopts_dependencies),
+unless the record lists it under go_skipped (GO_SKIPPED: recorded by a run that could not build its Go commands on a
+home that did not have it, so no skill without its command until a run builds them). Elsewhere a harness sync retires an exact managed copy (into the bootstrap backup) and keeps an edited one.
 """
 from __future__ import annotations
 
@@ -33,6 +34,9 @@ MANIFEST = "installer/manifest.toml"
 TARGETS = {harness.key: harness.skills for harness in HARNESSES if harness.skills is not None}
 # The one repository root an external source may name (a tool's own sources).
 EXTERNAL_ROOT = "tools"
+# The install record's list of components recorded while their Go commands were skipped on a home that did not
+# have them (bootstrap_app.gobuild.go_unready): they bring no optional skill until a run builds their commands.
+GO_SKIPPED = "go_skipped"
 
 
 @dataclass(frozen=True)
@@ -158,12 +162,26 @@ def component_installed(home: Path, component: str, known: dict[str, Any] | None
     return isinstance(record, dict) and component in recorded_components(known, record)
 
 
-def enabled_optional(repo: Path, home: Path, components: Iterable[str] = ()) -> set[str]:
-    """The optional skills whose component this run selects or this home has installed."""
+def go_skipped(home: Path) -> set[str]:
+    """The components the home's install record lists under GO_SKIPPED: recorded without their Go commands, which
+    no run has built since."""
+    try:
+        record = json.loads((home / INSTALL_RECORD).read_text())
+    except (OSError, ValueError):
+        return set()
+    listed = record.get(GO_SKIPPED) if isinstance(record, dict) else None
+    return {item for item in listed or [] if isinstance(item, str)} if isinstance(listed, list) else set()
+
+
+def enabled_optional(repo: Path, home: Path, components: Iterable[str] = (), without: Iterable[str] = ()) -> set[str]:
+    """The optional skills whose component this run selects or this home has installed. A component the home has
+    only without its Go commands (go_skipped), or one in without (this run cannot build its Go commands and the home
+    did not have it: its marker may be written mid-run), counts only when this run selects it."""
     run = set(components)
+    off = set(without) | go_skipped(home)
     known = manifest(repo)
     return {name for name, (component, _) in load(repo).optional.items()
-            if component in run or component_installed(home, component, known)}
+            if component in run or (component not in off and component_installed(home, component, known))}
 
 
 def selected(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[tuple[str, tuple[str, ...]]]:

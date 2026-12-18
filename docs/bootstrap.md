@@ -174,10 +174,11 @@ far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-setti
   launchers) still sync, and it is marked and recorded as otherwise (owner decision, #308). A component that is
   nothing but its Go commands (`discord`) is stopped whole instead: nothing synced, and where the home did not have
   it, not recorded. Either way, a component the home did not have brings no optional skill without its command: its
-  skill does not reach the harnesses, nor pulls them into the sync (one the home has keeps its skill, as it keeps its
-  command). An explicit install whose mise is pending leaves the component
-  pending, and any other explicit install without the Go, or whose download fails, fails (in its package step for the
-  download). `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
+  skill does not reach the harnesses, nor pulls them into the sync, whatever the components' order, and on every
+  later run until one builds its commands (the install record lists it under `go_skipped` until then; one the home
+  had before keeps its skill, as it keeps its command). An explicit install whose mise is pending leaves the
+  component pending, and any other explicit install without the Go, or whose download fails, fails before any
+  configuration is written (in its package step for the download), also for a component the home already has. `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
   builds nothing and says what it would build.
 
 ### Pinned selection

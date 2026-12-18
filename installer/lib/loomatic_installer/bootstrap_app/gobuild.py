@@ -16,7 +16,9 @@ a missing Go, or a module missing from the cache, skips that component's Go comm
 install, as the other skipped package steps do (the run goes on and exits 0): each keeps its former file, and the
 component's other files still sync, marked and recorded as otherwise (owner, #308). A component that is nothing but
 its Go commands (go_only: discord) is stopped whole instead and, where the home did not have it, not recorded. Either
-way, one the home did not have brings none of its optional skills (go_unready, decided before the harnesses sync).
+way, one the home did not have brings none of its optional skills (go_unready, decided before the harnesses sync), on
+every run until one builds its commands (the install record's go_skipped). An explicit install decides every selected
+component's readiness before any configuration is written, so a missing pinned Go that is not pending stops it there.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import package_lists
+import skill_selection
 from bootstrap_manifest import GO_SYNC_ROOT
 from go_build import GO_BUILD_FLAGS, GoBuildError, build_go_binary, download_go_modules, go_modules_cached
 from runner import BootstrapError
@@ -93,11 +96,14 @@ class GoBuildMixin:
     def go_unready(self, components: Iterable[str]) -> set[str]:
         """Those of components with a go sync root that the home does not have and whose Go commands this run cannot
         build (go_ready, decided now): they bring none of their optional skills (optional_skills, skill_dependents),
-        no skill without its command. One the home has keeps its skill, as it keeps its former command. Ask once
-        readiness is known: at any point of a configuration-only run, after the package step of an explicit one."""
+        no skill without its command. A home has one only without its commands while the install record lists it
+        under go_skipped (a run recorded it so, write_install_record; none has built them since): it still counts as
+        not having it. One the home has keeps its skill, as it keeps its former command. Ask once readiness is known:
+        at any point of a configuration-only run, after the package step of an explicit one."""
+        skipped = skill_selection.go_skipped(self.home)
         return {name for name in components
                 if name in self.components and self.go_sync_roots(self.components[name])
-                and not self.has_component(name) and not self.go_ready(name)}
+                and (not self.has_component(name) or name in skipped) and not self.go_ready(name)}
 
     def _go_skipped(self, name: str, reason: str) -> str:
         """The line of component name whose Go commands are not built for reason (go_only: the whole component)."""
