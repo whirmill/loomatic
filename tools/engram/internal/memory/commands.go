@@ -206,12 +206,16 @@ func (a *app) rekeyCommand(args *arguments, root string, repo *Repo) (object, er
 	if err != nil {
 		return nil, err
 	}
-	result, err := a.rekey(root, args.from, args.to, lock, args.confirm)
-	configured := exists(filepath.Join(root, "sync.json"))
-	if err == nil && truthy(get(result, "rekeyed")) && configured {
-		err = a.markRekeyPending(root, str(get(result, "to")), str(get(result, "from")))
-	}
-	lock.Close()
+	configured := false
+	result, err := func() (object, error) {
+		defer lock.Close() // released before the sync below, and on a panic too
+		result, err := a.rekey(root, args.from, args.to, lock, args.confirm)
+		configured = exists(filepath.Join(root, "sync.json"))
+		if err == nil && truthy(get(result, "rekeyed")) && configured {
+			err = a.markRekeyPending(root, str(get(result, "to")), str(get(result, "from")))
+		}
+		return result, err
+	}()
 	if err != nil {
 		return nil, err
 	}

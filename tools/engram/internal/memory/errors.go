@@ -33,6 +33,21 @@ type PyError struct {
 func (e *PyError) Error() string { return e.Err.Error() }
 func (e *PyError) Unwrap() error { return e.Err }
 
+// catch runs fn as a Python try block whose `except Exception` handles what fn raises: a *PyError panic (an
+// exception the Python would raise there) comes back as fn's error; any other panic goes on.
+func catch(fn func() error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			py, ok := recovered.(*PyError)
+			if !ok {
+				panic(recovered)
+			}
+			err = py
+		}
+	}()
+	return fn()
+}
+
 func pyError(kind string, err error) error { return &PyError{Kind: kind, Err: err} }
 
 func pyErrorf(kind, format string, args ...any) error {

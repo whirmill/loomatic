@@ -405,7 +405,10 @@ func (a *app) sync(root string, repo *Repo, project *Store) (object, error) {
 		}
 		return newObject("synced", false, "reason", "another sync is still running; the next recall, save or checkpoint retries"), nil
 	}
-	err = a.syncLocked(root, info, storeInfo(root, repo, "personal", false), clone, folder, state, personal)
+	defer lock.Close()
+	err = catch(func() error {
+		return a.syncLocked(root, info, storeInfo(root, repo, "personal", false), clone, folder, state, personal)
+	})
 	if err != nil {
 		message := clipError(err)
 		items := []object{personal}
@@ -418,10 +421,8 @@ func (a *app) sync(root string, repo *Repo, project *Store) (object, error) {
 			}
 			writeSyncState(root, item)
 		}
-		lock.Close()
 		return nil, err
 	}
-	lock.Close()
 	view := newObject("synced", syncOK(personal))
 	for _, key := range []string{"exported", "error"} {
 		if value, ok := personal.Get(key); ok {

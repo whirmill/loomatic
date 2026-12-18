@@ -426,7 +426,7 @@ func (a *app) copyStore(root string, old, store *Store, plan object, existed boo
 		}
 	}
 	promoting := false
-	err = func() error {
+	err = catch(func() error {
 		stage := *store
 		stage.Dir = filepath.Join(workspace, "store")
 		if err := checkStore(&stage, true); err != nil {
@@ -462,7 +462,7 @@ func (a *app) copyStore(root string, old, store *Store, plan object, existed boo
 		}
 		promoting = true
 		return a.promote(&stage, store, existed, workspace)
-	}()
+	})
 	if err != nil {
 		message := "Rekey failed (" + clipError(err) + "); the --from store is unchanged"
 		if !promoting {
