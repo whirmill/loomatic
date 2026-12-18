@@ -11,6 +11,7 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/platforms"
 	"github.com/whirmill/loomatic/installer/internal/py"
+	"github.com/whirmill/loomatic/installer/internal/runner"
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
@@ -93,3 +94,6 @@ func fileExists(path string) bool {
 
 // asError is errors.As.
 func asError(err error, target any) bool { return err != nil && errorsAs(err, target) }
+
+// bootstrapError is the installer's error type, for asError.
+type bootstrapError = runner.BootstrapError
