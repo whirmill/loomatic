@@ -674,7 +674,11 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 		if err := a.checkTerminated(); err != nil {
 			return err
 		}
-		if err := a.SyncComponent(component); err != nil {
+		sync := (*App).SyncComponent
+		if a.sync != nil {
+			sync = a.sync
+		}
+		if err := sync(a, component); err != nil {
 			return err
 		}
 	}

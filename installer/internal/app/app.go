@@ -28,6 +28,9 @@ type Deps struct {
 	Context  context.Context
 	// UserHome is the account's own home (Path.home() and the password database's; "": os.UserHomeDir()).
 	UserHome string
+	// Sync replaces the install's component sync (nil: SyncComponent): the selection suites record the components
+	// an install syncs without syncing them (Python's patch of sync_component).
+	Sync func(a *App, name string) error
 }
 
 // App is one install, doctor or listing run for a home.
@@ -46,6 +49,7 @@ type App struct {
 	now      func() time.Time
 	ctx      context.Context
 	userHome string
+	sync     func(a *App, name string) error
 
 	materializedRoots map[string]bool
 	codexSources      *codexinv.Inventory
@@ -97,7 +101,7 @@ func PasswdHome() string {
 // New returns a run for home.
 func New(repoRoot, home string, manifestData *py.Object, dryRun bool, deps Deps) (*App, error) {
 	a := &App{RepoRoot: repoRoot, Home: home, Manifest: manifestData, environ: deps.Environ, stdout: deps.Stdout,
-		stderr: deps.Stderr, now: deps.Now, ctx: deps.Context, userHome: deps.UserHome,
+		stderr: deps.Stderr, now: deps.Now, ctx: deps.Context, userHome: deps.UserHome, sync: deps.Sync,
 		materializedRoots: map[string]bool{}, StoppedComponents: map[string]bool{}, GoReadyDecided: map[string]bool{}}
 	if a.stdout == nil {
 		a.stdout = os.Stdout
