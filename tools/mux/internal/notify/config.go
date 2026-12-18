@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,7 +32,9 @@ const (
 var (
 	topicRule = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	envName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	harnesses = map[string]string{"claude": "Claude Code", "codex": "Codex", "pi": "Pi", "agy": "Antigravity"}
+	// schemeRule is urlsplit's scheme: a letter, then letters, digits, + - or .
+	schemeRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*$`)
+	harnesses  = map[string]string{"claude": "Claude Code", "codex": "Codex", "pi": "Pi", "agy": "Antigravity"}
 )
 
 // Error is a notify failure said as `mux notify: <message>`.
@@ -66,18 +67,44 @@ type Config struct {
 
 func defaults() Config { return Config{TokenEnv: defaultTokenEnv, Priority: defaultPriority} }
 
-func (c Config) host() string {
-	parts, err := url.Parse(c.Server)
-	if err != nil {
-		return ""
+func (c Config) host() string { _, host := splitURL(c.Server); return host }
+
+// splitURL is urllib.parse.urlsplit's scheme (lower case) and hostname (lower case, "" for none) of text, without
+// its errors: a netloc with unbalanced brackets, which urlsplit refuses (ValueError), has no host here.
+func splitURL(text string) (scheme, host string) {
+	text = strings.TrimLeftFunc(text, func(r rune) bool { return r <= ' ' })
+	text = strings.NewReplacer("\t", "", "\r", "", "\n", "").Replace(text)
+	if colon := strings.IndexByte(text, ':'); colon > 0 && schemeRule.MatchString(text[:colon]) {
+		scheme, text = strings.ToLower(text[:colon]), text[colon+1:]
 	}
-	return parts.Hostname()
+	if !strings.HasPrefix(text, "//") {
+		return scheme, ""
+	}
+	netloc := text[2:]
+	if end := strings.IndexAny(netloc, "/?#"); end >= 0 {
+		netloc = netloc[:end]
+	}
+	if strings.Contains(netloc, "[") != strings.Contains(netloc, "]") {
+		return scheme, ""
+	}
+	if at := strings.LastIndexByte(netloc, '@'); at >= 0 {
+		netloc = netloc[at+1:]
+	}
+	if _, bracketed, ok := strings.Cut(netloc, "["); ok {
+		host, _, _ = strings.Cut(bracketed, "]")
+	} else {
+		host, _, _ = strings.Cut(netloc, ":")
+	}
+	name, zone, hasZone := strings.Cut(host, "%")
+	if hasZone {
+		return scheme, strings.ToLower(name) + "%" + zone
+	}
+	return scheme, strings.ToLower(host)
 }
 
 func (c Config) problems() []string {
 	var found []string
-	parts, err := url.Parse(c.Server)
-	if err != nil || (parts.Scheme != "http" && parts.Scheme != "https") || parts.Hostname() == "" {
+	if scheme, host := splitURL(c.Server); (scheme != "http" && scheme != "https") || host == "" {
 		found = append(found, "server must be an http(s) URL with a host (`mux notify on --server URL`)")
 	}
 	if !topicRule.MatchString(c.Topic) {
