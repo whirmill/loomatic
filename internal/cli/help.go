@@ -101,7 +101,7 @@ func (p *Parser) usageParts() (optionals, positionals []string) {
 	done := map[*Option]bool{}
 	for _, action := range p.actions {
 		a, ok := action.(*Option)
-		if !ok || done[a] {
+		if !ok || done[a] || a.hidden {
 			continue
 		}
 		group := p.group(a)
@@ -222,6 +222,9 @@ func (p *Parser) FormatHelp() string {
 	for _, action := range p.actions {
 		switch a := action.(type) {
 		case *Option:
+			if a.hidden {
+				continue
+			}
 			header := strings.Join(a.names, ", ")
 			if a.takesValue() && a.kind != versionKind {
 				header += " " + a.valueName()
@@ -234,7 +237,9 @@ func (p *Parser) FormatHelp() string {
 	if len(p.commands) > 0 {
 		positionals = append(positionals, helpItem{p.commandsName(), "", 2})
 		for _, sub := range p.commands {
-			positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+			if !p.unlisted[sub.name] {
+				positionals = append(positionals, helpItem{sub.name, p.commandHelp[sub.name], 4})
+			}
 		}
 	}
 	longest := 0
