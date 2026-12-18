@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import DEFAULT, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -24,21 +23,10 @@ def make_app(home: Path, *, repo: Path = REPO, dry_run: bool = False) -> Bootstr
     return BootstrapApp(repo_root=repo, home=home, manifest=MANIFEST, dry_run=dry_run)
 
 
-def install_components(home: Path, components: tuple[str, ...], *,
-                       pinned_go: bool = False) -> tuple[BootstrapApp, str]:
+def install_components(home: Path, components: tuple[str, ...]) -> tuple[BootstrapApp, str]:
     app = make_app(home)
     output = io.StringIO()
-    run: dict = {}
-    if pinned_go:
-        # A component with a go sync root (herdr's via-egress, a Go command since #308): the pinned Go, stood in for as
-        # the installer's tests do (installer/tests/fixture_tree.py), and its build let through the patched run.
-        spec = importlib.util.spec_from_file_location("fixture_tree", REPO / "installer/tests/fixture_tree.py")
-        assert spec is not None and spec.loader is not None
-        fixture_tree = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(fixture_tree)
-        fixture_tree.provide_fake_go(home, REPO)
-        run["side_effect"] = lambda command, **kwargs: fixture_tree.runs_go(command, **kwargs) or DEFAULT
-    with patch.object(app.runner, "run", **run), contextlib.redirect_stdout(output):
+    with patch.object(app.runner, "run"), contextlib.redirect_stdout(output):
         app.apply_install(components=list(components), dependencies=[], skip_dependency_install=True, deps_only=False)
     return app, output.getvalue()
 
@@ -120,7 +108,7 @@ def test_mux_only_install_runs_lane_and_imports_mux_lane_api() -> None:
 def test_both_components_herdr_tools_use_mux_library() -> None:
     with tempfile.TemporaryDirectory() as raw:
         home = Path(raw).resolve()
-        install_components(home, ("mux", "herdr"), pinned_go=True)
+        install_components(home, ("mux", "herdr"))
         env = clean_env(home)
         for tool in ("herdr-service", "herdr-job"):
             shown = subprocess.run([str(home / ".local/bin" / tool), "--help"], env=env, capture_output=True,
@@ -137,7 +125,7 @@ def test_hard_cutover_no_fallback_import_from_herdr_lib(target: str) -> None:
     """Hard cutover: nothing falls back to importing herdr_shared/herdr_events from ~/.local/lib/herdr."""
     with tempfile.TemporaryDirectory() as raw:
         home = Path(raw).resolve()
-        install_components(home, ("mux", "herdr"), pinned_go=True)
+        install_components(home, ("mux", "herdr"))
         mux_lib = home / ".local/lib/mux"
         herdr_lib = home / ".local/lib/herdr"
         herdr_lib.mkdir(parents=True, exist_ok=True)
