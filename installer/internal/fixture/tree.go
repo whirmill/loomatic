@@ -249,7 +249,8 @@ func FixtureRepo() (string, error) {
 			py.ReprString(trees))
 	}
 	sharedOnce.Do(func() {
-		holder, err := os.MkdirTemp("", "installer-fixture-repo-")
+		// Inside the test kit's temporary home when there is one (gokit.Main removes it after the run).
+		holder, err := os.MkdirTemp(os.Getenv("LOOMATIC_TEST_HOME"), "installer-fixture-repo-")
 		if err != nil {
 			sharedErr = err
 			return
