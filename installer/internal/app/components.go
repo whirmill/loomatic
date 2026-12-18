@@ -62,11 +62,19 @@ var CustomKinds = map[string]*CustomKind{
 			if err != nil {
 				return nil, err
 			}
-			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional)
+			keep, err := a.keepFormerEngramHookOnSync(preflight)
+			if err != nil {
+				return nil, err
+			}
+			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional, keep)
 		}, notes: antigravitycfg.BillingNotes},
 	"sync_engram": {Installer: "engram_config.py", Style: "managed", Label: "Engram", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
-			return engramcfg.Plan(a.RepoRoot, a.Home, preflight)
+			keep, err := a.keepFormerEngramHookOnSync(preflight)
+			if err != nil {
+				return nil, err
+			}
+			return engramcfg.Plan(a.RepoRoot, a.Home, preflight, keep)
 		}},
 	"sync_worktrunk": {Installer: "worktrunk_config.py", Style: "managed", Label: "Worktrunk", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {

@@ -615,6 +615,9 @@ var hookFileLabels = map[string][3]string{
 	"Codex":  {"Codex hooks.json", "a JSON object", ""},
 }
 
+// HookFileLabels is kind's hookFileLabels: its reader's label and shape, and what the report adds.
+func HookFileLabels(kind string) [3]string { return hookFileLabels[kind] }
+
 // WithHooks is settings with the managed hook groups merged into its hooks object (MergeHooks, kind naming it in an
 // error), after dropping every earlier sync's form of scripts but the current one; every other key stays in place.
 func WithHooks(settings *py.Object, managed Hooks, kind, home string, scripts []string, label string) (*py.Object, error) {

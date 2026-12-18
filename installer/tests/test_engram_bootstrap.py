@@ -51,14 +51,15 @@ class EngramBootstrapTests(unittest.TestCase):
     def app(self, home: Path, *, dry_run: bool = False) -> BootstrapApp:
         return BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=dry_run)
 
-    def install(self, home: Path, *, dry_run: bool = False, go: bool = True) -> str:
-        """A configuration-only sync of engram-memory into home; go: with the pinned Go (stood in for)."""
+    def install(self, home: Path, *, dry_run: bool = False, go: bool = True,
+                components: tuple[str, ...] = ("engram-memory",)) -> str:
+        """A configuration-only sync of components (engram-memory) into home; go: with the pinned Go (stood in for)."""
         if go and not dry_run:
             provide_fake_go(home, REPO)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.app(home, dry_run=dry_run).apply_install(
-                components=["engram-memory"], dependencies=[], skip_dependency_install=True, deps_only=False)
+                components=list(components), dependencies=[], skip_dependency_install=True, deps_only=False)
         return output.getvalue()
 
     def seed(self, home: Path) -> tuple[Path, Path]:
@@ -264,11 +265,91 @@ class EngramBootstrapTests(unittest.TestCase):
                              (REPO / engram_config.SKILL_SOURCE).read_bytes())
             go_claude = engram_config.hook_command(home, "claude")
             self.assertEqual(hook_lines(home)["claude:SessionStart"], [HERDR["command"], go_claude])
-            self.assertIn("engram-memory", json.loads((home / RECORD).read_text())["components"])
+            record = json.loads((home / RECORD).read_text())
+            self.assertIn("engram-memory", record["components"])
+            # A home that did not have the component (no install record naming it) records it as go_skipped.
+            self.assertIn("engram-memory", record["go_skipped"])
             ran = subprocess.run(["sh", "-c", go_claude], input="{}", capture_output=True, text=True, timeout=30,
                                  env={"PATH": os.defpath, "HOME": str(home)})
             self.assertEqual((ran.returncode, ran.stdout, ran.stderr.strip()),
                              (2, "", engram_config.hook_missing(home)))
+
+    def test_without_the_pinned_go_a_home_with_the_python_hook_keeps_its_hook_lines_until_go_builds(self) -> None:
+        # An existing home of the Python era (its install record names engram-memory, the former hook is there and
+        # its lines run it): a configuration-only sync that cannot build the Go commands leaves the Claude, Codex and
+        # Antigravity lines running the Python hook as they are, as the former launchers stay; a hook file without
+        # such a line gets the Go line. The first sync that builds the Go hook replaces them.
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            former = home / engram_config.FORMER_HOOK_TARGET
+            python = home / harness_config.HOOK_PYTHON
+            refusal = harness_config.hook_python_refusal(home)
+
+            def python_line(harness: str) -> str:
+                return f"{harness_config.hook_python_check(home, refusal)}; '{python}' '{former}' {harness}"
+
+            def group(command: str, matcher: str | None = None) -> dict:
+                hooks = {"hooks": [{"type": "command", "command": command, "timeout": 30}]}
+                return {"matcher": matcher, **hooks} if matcher else hooks
+
+            claude, codex = self.seed(home)
+            matcher = "^(startup|resume|clear|compact)$"
+            claude.write_text(json.dumps({"theme": "dark", "hooks": {
+                "SessionStart": [{"hooks": [HERDR]}, group(python_line("claude"), matcher)],
+                "PostCompact": [group(python_line("claude"))]}}))
+            codex.write_text(json.dumps({"hooks": {"SessionStart": [group(f"python3 '{former}' codex")]}}))
+            antigravity = home / ".gemini/config/hooks.json"
+            antigravity.parent.mkdir(parents=True)
+            engram_group = {"SessionStart": [{"type": "command", "command": python_line("antigravity"), "timeout": 30}]}
+            antigravity.write_text(json.dumps({"local": {"SessionStart": [HERDR]}, "loomatic-engram": engram_group}))
+            former.parent.mkdir(parents=True)
+            former.write_text("#!/usr/bin/env python3\n# the former hook\n")
+            record = home / RECORD
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps({"format": 1, "components": ["engram-memory"]}))
+            before = {path: path.read_bytes() for path in (claude, codex)}
+            output = self.install(home, go=False, components=("engram-memory", "antigravity"))
+            self.assertEqual(sum("engram-memory: its Go commands" in line for line in output.splitlines()), 1,
+                             output[-3000:])
+            for path, content in before.items():
+                self.assertEqual(path.read_bytes(), content, path)
+            hooks = json.loads(antigravity.read_text())
+            self.assertEqual(hooks["loomatic-engram"], engram_group)
+            self.assertEqual(hooks["local"], {"SessionStart": [HERDR]})
+            # The skill still syncs; an existing home keeps the component recorded, not as go_skipped.
+            self.assertEqual((home / ".claude/skills/engram-memory/SKILL.md").read_bytes(),
+                             (REPO / engram_config.SKILL_SOURCE).read_bytes())
+            written = json.loads(record.read_text())
+            self.assertIn("engram-memory", written["components"])
+            self.assertNotIn("engram-memory", written.get("go_skipped", []))
+            # A hook file without a line running the Python hook gets the Go line.
+            codex.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [HERDR]}]}}))
+            self.install(home, go=False)
+            self.assertEqual(hook_lines(home)["codex:SessionStart"],
+                             [HERDR["command"], engram_config.hook_command(home, "codex")])
+            self.assertEqual(claude.read_bytes(), before[claude])
+            # Once the pinned Go builds the hook, the Go lines replace the kept ones.
+            self.install(home, components=("engram-memory", "antigravity"))
+            go_claude = engram_config.hook_command(home, "claude")
+            self.assertEqual(hook_lines(home), {"claude:SessionStart": [HERDR["command"], go_claude],
+                                                "claude:PostCompact": [go_claude],
+                                                "codex:SessionStart": [HERDR["command"],
+                                                                       engram_config.hook_command(home, "codex")]})
+            self.assertEqual(json.loads(antigravity.read_text())["loomatic-engram"]["SessionStart"][0]["command"],
+                             engram_config.hook_command(home, "antigravity"))
+
+
+    def test_without_the_pinned_go_python_hook_lines_without_the_python_hook_become_the_go_line(self) -> None:
+        # Lines running the Python hook where its file is gone (no working hook to keep): the Go line, as on a fresh
+        # home, also without the pinned Go.
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            former = home / engram_config.FORMER_HOOK_TARGET
+            claude, codex = self.seed(home)
+            codex.write_text(json.dumps({"hooks": {"SessionStart": [
+                {"hooks": [{"type": "command", "command": f"python3 '{former}' codex", "timeout": 30}]}]}}))
+            self.install(home, go=False)
+            self.assertEqual(hook_lines(home)["codex:SessionStart"], [engram_config.hook_command(home, "codex")])
 
 
 class HookCommandTests(unittest.TestCase):

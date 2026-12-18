@@ -50,7 +50,9 @@ before `agent-memory install`, in disabled repositories or on any failure.
   bare-`python3` groups), so Codex asks once more; groups on the former link are removed by hand
   (docs/cleanup.md). Without the pinned Go, a configuration-only sync keeps the former Python launchers
   (`agent-memory`, `pi-memory`), which still run the former CLI left under `~/.local/share/agent-memory`, until an
-  explicit install builds the Go commands.
+  explicit install builds the Go commands; where that former Python hook is still there, it also keeps the Claude,
+  Codex and Antigravity hook lines running it as they are (a fresh home, or one without it, gets the guarded Go line),
+  and the first sync that builds the Go hook replaces them.
 
 Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native

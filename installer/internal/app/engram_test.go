@@ -214,7 +214,7 @@ func TestEngramInstallMergesHooksPreservingOthersAndRepeatsCleanly(t *testing.T)
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("a second sync changed a file")
 	}
-	if writes, err := engramcfg.Plan(fixtureRepo(t), home, false); err != nil || len(writes) != 0 {
+	if writes, err := engramcfg.Plan(fixtureRepo(t), home, false, false); err != nil || len(writes) != 0 {
 		t.Fatalf("pending %v %v", writes, err)
 	}
 }
@@ -282,7 +282,7 @@ func TestEngramAnEarlierSyncsPythonHookLinesAreReplacedByExactlyOneGoLine(t *tes
 	if !isFile(former) {
 		t.Fatal("the former hook file was removed")
 	}
-	if writes, err := engramcfg.Plan(fixtureRepo(t), home, false); err != nil || len(writes) != 0 {
+	if writes, err := engramcfg.Plan(fixtureRepo(t), home, false, false); err != nil || len(writes) != 0 {
 		t.Fatalf("a second sync changes %v %v", writes, err)
 	}
 }
@@ -398,13 +398,127 @@ func TestEngramWithoutThePinnedGoTheSkillAndHooksSyncAndAFormerCommandStays(t *t
 		[]string{py.Str(herdrHook.Value("command")), claude}) {
 		t.Fatalf("hooks %q", got)
 	}
-	recorded, _ := py.StringList(py.Dict(readJSON(t, filepath.Join(home, ".local/state/loomatic/installed.json"))).Value("components"))
+	record := py.Dict(readJSON(t, filepath.Join(home, ".local/state/loomatic/installed.json")))
+	recorded, _ := py.StringList(record.Value("components"))
 	if !slices.Contains(recorded, "engram-memory") {
 		t.Fatalf("not recorded: %q", recorded)
+	}
+	// A home that did not have the component (no install record naming it) records it as go_skipped.
+	if skipped, _ := py.StringList(record.Value("go_skipped")); !slices.Contains(skipped, "engram-memory") {
+		t.Fatalf("not go_skipped: %q", skipped)
 	}
 	code, stdout, stderr := runHookCommand(t, home, claude)
 	if code != 2 || stdout != "" || strings.TrimSpace(stderr) != engramcfg.HookMissing(home) {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
+	}
+}
+
+// test_without_the_pinned_go_a_home_with_the_python_hook_keeps_its_hook_lines_until_go_builds
+func TestEngramWithoutThePinnedGoAHomeWithThePythonHookKeepsItsHookLinesUntilGoBuilds(t *testing.T) {
+	home := tempHome(t)
+	former := filepath.Join(home, engramcfg.FormerHookTarget)
+	python := filepath.Join(home, hconfig.HookPython)
+	pythonLine := func(kind string) string {
+		return hconfig.HookPythonCheck(home, hconfig.HookPythonRefusal(home)) + "; '" + python + "' '" + former + "' " + kind
+	}
+	group := func(command, matcher string) *py.Object {
+		hooks := []any{py.NewObject("type", "command", "command", command, "timeout", int64(30))}
+		if matcher == "" {
+			return py.NewObject("hooks", hooks)
+		}
+		return py.NewObject("matcher", matcher, "hooks", hooks)
+	}
+	claude, codex := seedEngram(t, home)
+	matcher := "^(startup|resume|clear|compact)$"
+	writeFile(t, claude, dumps(py.NewObject("theme", "dark", "hooks", py.NewObject(
+		"SessionStart", []any{py.NewObject("hooks", []any{herdrHook}), group(pythonLine("claude"), matcher)},
+		"PostCompact", []any{group(pythonLine("claude"), "")}))), 0o644)
+	writeFile(t, codex, dumps(py.NewObject("hooks", py.NewObject("SessionStart",
+		[]any{group("python3 '"+former+"' codex", "")}))), 0o644)
+	antigravity := filepath.Join(home, ".gemini/config/hooks.json")
+	engramGroup := py.NewObject("SessionStart", []any{py.NewObject("type", "command", "command",
+		pythonLine("antigravity"), "timeout", int64(30))})
+	writeFile(t, antigravity, dumps(py.NewObject("local", py.NewObject("SessionStart", []any{herdrHook}),
+		"loomatic-engram", engramGroup)), 0o644)
+	writeFile(t, former, []byte("#!/usr/bin/env python3\n# the former hook\n"), 0o755)
+	recordPath := filepath.Join(home, ".local/state/loomatic/installed.json")
+	writeFile(t, recordPath, []byte(`{"format": 1, "components": ["engram-memory"]}`), 0o644)
+	before := map[string]string{claude: string(readFile(t, claude)), codex: string(readFile(t, codex))}
+	sync := func(withGo bool, components ...string) *testApp {
+		t.Helper()
+		if withGo {
+			if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a := newTestApp(t, fixtureRepo(t), home, false, nil)
+		if err := a.ApplyInstall(components, true); err != nil {
+			t.Fatalf("%v\n%s%s", err, a.out, a.err)
+		}
+		return a
+	}
+	a := sync(false, "engram-memory", "antigravity")
+	if got := strings.Count(a.out.String(), "engram-memory: its Go commands"); got != 1 {
+		t.Fatalf("%d lines\n%s", got, a.out)
+	}
+	for path, content := range before {
+		if string(readFile(t, path)) != content {
+			t.Fatalf("%s changed", path)
+		}
+	}
+	hooks := py.Dict(readJSON(t, antigravity))
+	if !reflect.DeepEqual(hooks.Value("loomatic-engram"), engramGroup) ||
+		!reflect.DeepEqual(hooks.Value("local"), py.NewObject("SessionStart", []any{herdrHook})) {
+		t.Fatalf("antigravity hooks %s", dumps(hooks))
+	}
+	// The skill still syncs; an existing home keeps the component recorded, not as go_skipped.
+	if string(readFile(t, filepath.Join(home, ".claude/skills/engram-memory/SKILL.md"))) !=
+		string(readFile(t, filepath.Join(fixtureRepo(t), engramcfg.SkillSource))) {
+		t.Fatal("the skill did not sync")
+	}
+	record := py.Dict(readJSON(t, recordPath))
+	recorded, _ := py.StringList(record.Value("components"))
+	skipped, _ := py.StringList(py.GetOr(record, "go_skipped", []any{}))
+	if !slices.Contains(recorded, "engram-memory") || slices.Contains(skipped, "engram-memory") {
+		t.Fatalf("record %s", dumps(record))
+	}
+	// A hook file without a line running the Python hook gets the Go line.
+	writeFile(t, codex, dumps(py.NewObject("hooks", py.NewObject("SessionStart",
+		[]any{py.NewObject("hooks", []any{herdrHook})}))), 0o644)
+	sync(false, "engram-memory")
+	herdr := py.Str(herdrHook.Value("command"))
+	if got := engramHookLines(t, home)["codex:SessionStart"]; !reflect.DeepEqual(got,
+		[]string{herdr, engramCommand(t, home, "codex")}) {
+		t.Fatalf("codex hooks %q", got)
+	}
+	if string(readFile(t, claude)) != before[claude] {
+		t.Fatal("claude changed")
+	}
+	// Once the pinned Go builds the hook, the Go lines replace the kept ones.
+	sync(true, "engram-memory", "antigravity")
+	goClaude := engramCommand(t, home, "claude")
+	want := map[string][]string{"claude:SessionStart": {herdr, goClaude}, "claude:PostCompact": {goClaude},
+		"codex:SessionStart": {herdr, engramCommand(t, home, "codex")}}
+	if got := engramHookLines(t, home); !reflect.DeepEqual(got, want) {
+		t.Fatalf("hooks %q", got)
+	}
+	group0 := py.Dict(py.Iter(py.Get(py.Get(readJSON(t, antigravity), "loomatic-engram"), "SessionStart"))[0])
+	if py.Str(group0.Value("command")) != engramCommand(t, home, "antigravity") {
+		t.Fatalf("antigravity %q", group0.Value("command"))
+	}
+}
+
+// test_without_the_pinned_go_python_hook_lines_without_the_python_hook_become_the_go_line
+func TestEngramWithoutThePinnedGoPythonHookLinesWithoutThePythonHookBecomeTheGoLine(t *testing.T) {
+	home := tempHome(t)
+	_, codex := seedEngram(t, home)
+	former := filepath.Join(home, engramcfg.FormerHookTarget)
+	writeFile(t, codex, dumps(py.NewObject("hooks", py.NewObject("SessionStart", []any{py.NewObject("hooks",
+		[]any{py.NewObject("type", "command", "command", "python3 '"+former+"' codex", "timeout", int64(30))})}))), 0o644)
+	mustInstallEngram(t, home, false)
+	if got := engramHookLines(t, home)["codex:SessionStart"]; !reflect.DeepEqual(got,
+		[]string{engramCommand(t, home, "codex")}) {
+		t.Fatalf("codex hooks %q", got)
 	}
 }
 

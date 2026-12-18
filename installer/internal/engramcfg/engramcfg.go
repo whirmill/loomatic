@@ -84,6 +84,33 @@ func FormerHookCommand(home, kind string) (string, error) {
 	return "python3 '" + target + "' " + kind, nil
 }
 
+// RunsFormerHook is whether value (a harness's hooks in any shape: Claude's and Codex's event groups, Antigravity's
+// named group) holds a hook running the former Python hook as an earlier sync wrote it (HookInvocation's managed form).
+func RunsFormerHook(value any, home string) bool {
+	switch v := value.(type) {
+	case *py.Object:
+		if v == nil {
+			return false
+		}
+		if command, ok := v.Value("command").(string); ok &&
+			hconfig.HookInvocation(command, []string{filepath.Join(home, FormerHookTarget)}, home) == "managed" {
+			return true
+		}
+		for _, key := range v.Keys() {
+			if RunsFormerHook(v.Value(key), home) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if RunsFormerHook(item, home) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ManagedHooks is event -> matcher group. Claude also checkpoints compaction summaries.
 func ManagedHooks(home, kind string) (hconfig.Hooks, error) {
 	command, err := HookCommand(home, kind)
@@ -109,8 +136,10 @@ func Paths(home string) []string {
 }
 
 // Plan is the pending writes; preflight checks the targets only (a repository-backed legacy ~/.codex link is
-// admitted then: the Codex component materializes it first).
-func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
+// admitted then: the Codex component materializes it first). keepFormerHook (a configuration-only sync that cannot
+// build the Go commands, in a home with the former Python hook: App.KeepFormerEngramHook): a hook file running the
+// former hook keeps its hooks as they are; one that does not gets the Go hook's lines.
+func Plan(repo, home string, preflight, keepFormerHook bool) ([]hconfig.Write, error) {
 	allowed := ""
 	if preflight {
 		allowed = skills.Resolve(repo)
@@ -140,6 +169,16 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 	scripts := []string{filepath.Join(home, HookTarget), filepath.Join(home, FormerHookTarget)}
 	for _, entry := range []struct{ relative, kind, label string }{{ClaudeSettings, "claude", "Claude"},
 		{CodexHooks, "codex", "Codex"}} {
+		if keepFormerHook {
+			labels := hconfig.HookFileLabels(entry.label)
+			current, err := hconfig.ReadJSON(filepath.Join(home, entry.relative), labels[0], labels[1])
+			if err != nil {
+				return nil, err
+			}
+			if RunsFormerHook(current.Value("hooks"), home) {
+				continue
+			}
+		}
 		managed, err := ManagedHooks(home, entry.kind)
 		if err != nil {
 			return nil, err

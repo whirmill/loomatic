@@ -288,6 +288,20 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 				".codex/hooks.json": `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 ` +
 					`'{home}/.local/share/agent-memory/agent-memory-hook' codex", "timeout": 30}]}]}}`}},
 		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "engram-memory,antigravity"}},
+		// A home of the Python era (its record names engram-memory, the former hook is there): without the pinned Go,
+		// its lines running the Python hook (Claude's, Antigravity's group) stay as they are; Codex's, without one, gets
+		// the Go line. Twice.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "engram-memory,antigravity"},
+			seed: map[string]string{
+				recordPath: `{"format": 1, "components": ["engram-memory"]}`,
+				".local/share/agent-memory/agent-memory-hook": "#!/usr/bin/env python3\n# the former hook\n",
+				".claude/settings.json": `{"hooks": {"SessionStart": [{"matcher": "^(startup|resume|clear|compact)$", ` +
+					`"hooks": [{"type": "command", "command": "'{home}/.local/lib/loomatic/python3' ` +
+					`'{home}/.local/share/agent-memory/agent-memory-hook' claude", "timeout": 30}]}]}}`,
+				".codex/hooks.json": `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "local-hook"}]}]}}`,
+				".gemini/config/hooks.json": `{"loomatic-engram": {"SessionStart": [{"type": "command", "command": ` +
+					`"python3 '{home}/.local/share/agent-memory/agent-memory-hook' antigravity", "timeout": 30}]}}`},
+			twice: true},
 		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "engram-memory", "--format", "text"}},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.

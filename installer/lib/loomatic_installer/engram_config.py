@@ -7,7 +7,9 @@ extension and every harness use the same archive. Hook entries are merged idempo
 hooks. They run the installed hook, and fail closed with one line naming the explicit install where it is not there
 (a sync that could not build it: no pinned Go); sync drops every earlier sync's form of them
 (harness_config.drop_hook_matching: the Python hook on the recorded interpreter, the former bare python3), never the
-current group.
+current group. One exception keeps a working home working (keep_former_hook): a configuration-only sync that cannot
+build the Go commands, in a home that still has the Python hook, leaves a harness's lines running it as they are, and
+the first sync that builds the Go hook replaces them.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.registry import CLAUDE, CODEX
-from harness_config import Write, hook_file_write, pending, safe_target
+from harness_config import HOOK_FILE_LABELS, Write, hook_file_write, hook_invocation, pending, read_json, safe_target
 
 # The one engram-memory skill: every harness gets a copy of this file.
 SKILL_SOURCE = "skills/engram-memory/SKILL.md"
@@ -69,6 +71,19 @@ def former_hook_command(home: Path, harness: str) -> str:
     return f"python3 '{target}' {harness}"
 
 
+def runs_former_hook(value: Any, home: Path) -> bool:
+    """Whether value (a harness's hooks in any shape: Claude's and Codex's event groups, Antigravity's named group)
+    holds a hook running the former Python hook as an earlier sync wrote it (hook_invocation's managed form)."""
+    if isinstance(value, dict):
+        command = value.get("command")
+        if isinstance(command, str) and hook_invocation(command, (home / FORMER_HOOK_TARGET,), home) == "managed":
+            return True
+        return any(runs_former_hook(item, home) for item in value.values())
+    if isinstance(value, list):
+        return any(runs_former_hook(item, home) for item in value)
+    return False
+
+
 def managed_hooks(home: Path, harness: str) -> dict[str, dict[str, Any]]:
     """Event -> matcher group. Claude also checkpoints compaction summaries."""
     hook = {"type": "command", "command": hook_command(home, harness), "timeout": 30}
@@ -84,7 +99,10 @@ def paths(home: Path) -> list[Path]:
     return [home / target for _, target, _ in FILES] + [home / CLAUDE_SETTINGS, home / CODEX_HOOKS]
 
 
-def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
+def plan(repo: Path, home: Path, *, preflight: bool = False, keep_former_hook: bool = False) -> list[Write]:
+    """The pending writes. keep_former_hook (a configuration-only sync that cannot build the Go commands, in a home
+    with the former Python hook: BootstrapApp.keep_former_engram_hook): a hook file running the former hook keeps its
+    hooks as they are; one that does not gets the Go hook's lines."""
     # Preflight runs before the Codex component materializes a repo-backed
     # legacy ~/.codex link; the real sync re-plans and accepts no link at all.
     allowed = repo.resolve() if preflight else None
@@ -101,6 +119,10 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
 
     # Every earlier sync's form of the hook goes (replaced, never doubled): the Python hook's included.
     scripts = (home / HOOK_TARGET, home / FORMER_HOOK_TARGET)
-    desired.append(hook_file_write(home, CLAUDE_SETTINGS, managed_hooks(home, "claude"), "Claude", scripts=scripts))
-    desired.append(hook_file_write(home, CODEX_HOOKS, managed_hooks(home, "codex"), "Codex", scripts=scripts))
+    for kind, relative, harness in (("Claude", CLAUDE_SETTINGS, "claude"), ("Codex", CODEX_HOOKS, "codex")):
+        if keep_former_hook:
+            label, shape, _ = HOOK_FILE_LABELS[kind]
+            if runs_former_hook(read_json(home / relative, label, shape=shape).get("hooks"), home):
+                continue
+        desired.append(hook_file_write(home, relative, managed_hooks(home, harness), kind, scripts=scripts))
     return pending(desired)

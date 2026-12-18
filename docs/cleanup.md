@@ -309,7 +309,8 @@ done
 `~/.local/bin/agent-memory`, its `pi-memory` alias and `~/.local/bin/agent-memory-hook` on the first sync that has the
 pinned Go and its modules, and its hook lines run that hook. The former Python CLI an earlier sync copied into
 `~/.local/share/agent-memory` (`engram_memory.py`, the `engram_app` package, the Python `agent-memory-hook` and their
-`__pycache__`) stays, and nothing runs it once the Go commands are built (until then the former launchers still do).
+`__pycache__`) stays, and nothing runs it once the Go commands are built (until then the former launchers and the
+kept Python hook lines still do).
 It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
 Remove it once `agent-memory-hook` is installed:
 
