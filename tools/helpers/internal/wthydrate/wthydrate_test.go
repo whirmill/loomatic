@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,10 +106,8 @@ func TestCopyRequiresIncludeKeepsUserExcludesAndAddsTheDenyList(t *testing.T) {
 		if !contains(argv, "--require-include") {
 			t.Errorf("no --require-include: %q", argv)
 		}
-		for index, arg := range argv {
-			if arg == "--from" && argv[index+1] != "main" {
-				t.Errorf("--from %q", argv[index+1])
-			}
+		if index := slices.Index(argv, "--from"); index < 0 || index+1 == len(argv) || argv[index+1] != "main" {
+			t.Errorf("no --from main: %q", argv)
 		}
 		patterns := excludes(t, argv)
 		if patterns[0] != "build/" {
