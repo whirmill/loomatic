@@ -184,6 +184,12 @@ func HookPythonProblem(home, python string) string {
 	if !filepath.IsAbs(target) || err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
 		return fmt.Sprintf("Cannot record the hooks' interpreter: %s is not an absolute executable file", target)
 	}
+	return HookLinkProblem(home)
+}
+
+// HookLinkProblem is HookPythonProblem's checks of the link's place in the home (a linked or non-directory parent, a
+// file or directory at the link); "" when it can be written.
+func HookLinkProblem(home string) string {
 	link := filepath.Join(home, HookPython)
 	current := home
 	for _, part := range parts(filepath.Dir(link), home) {
@@ -196,6 +202,18 @@ func HookPythonProblem(home, python string) string {
 		return "Hook Python path is not a link (a file or directory); reconcile manually: " + link
 	}
 	return ""
+}
+
+// PythonVersion is python's version (sys.version's first word), "" when it does not run.
+func PythonVersion(python string) string {
+	if python == "" {
+		return ""
+	}
+	output, err := exec.Command(python, "-I", "-c", "import sys; print(sys.version.split()[0])").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(output))
 }
 
 // RecordHookPython points <home>/HookPython at python (default BootstrapPython), atomically (a staged link renamed

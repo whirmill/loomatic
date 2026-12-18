@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"github.com/whirmill/loomatic/installer/internal/picfg"
 	"io"
 	"os"
+	"os/user"
+	"strconv"
 	"time"
 
 	"github.com/whirmill/loomatic/installer/internal/backups"
@@ -44,14 +47,18 @@ type App struct {
 	ctx      context.Context
 	userHome string
 
-	materializedRoots map[string]bool
-	codexSources      *codexinv.Inventory
-	runComponents     []string
-	packageLists      *pkglists.Lists
-	goModules         goState
+	materializedRoots    map[string]bool
+	codexSources         *codexinv.Inventory
+	runComponents        []string
+	packageLists         *pkglists.Lists
+	goModules            goState
+	hooksPython          string
+	configurationStarted bool
+	terminating          *termination
+	cancel               context.CancelFunc
 
 	SkipDependencyInstall bool
-	piAPIKeys             *[]piKey
+	piAPIKeys             *[]picfg.Secret
 	// OverlayRecord is the overlay the install record remembers after this run: unchanged (nil), a new
 	// {path, machine}, or forgotten (empty, --overlay none).
 	OverlayRecord *py.Object
@@ -77,7 +84,13 @@ type App struct {
 	MuxBackendFile *OverlayFile
 }
 
-type piKey struct{ Provider, Key string }
+// PasswdHome is this account's home in the password database (never $HOME: checks point HOME at temporary homes).
+func PasswdHome() string {
+	if account, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+		return account.HomeDir
+	}
+	return ""
+}
 
 // New returns a run for home.
 func New(repoRoot, home string, manifestData *py.Object, dryRun bool, deps Deps) (*App, error) {
@@ -99,8 +112,9 @@ func New(repoRoot, home string, manifestData *py.Object, dryRun bool, deps Deps)
 	if a.ctx == nil {
 		a.ctx = context.Background()
 	}
+	a.ctx, a.cancel = context.WithCancel(a.ctx)
 	if a.userHome == "" {
-		a.userHome, _ = os.UserHomeDir()
+		a.userHome = PasswdHome()
 	}
 	a.Runner = &runner.Runner{DryRun: dryRun, Out: a.stdout, Err: a.stderr, Context: a.ctx, Environ: a.Lookup}
 	if deps.Platform != nil {
