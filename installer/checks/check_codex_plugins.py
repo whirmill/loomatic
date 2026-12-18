@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import sys
 
+sys.dont_write_bytecode = True
+
 from codex_live import forward  # noqa: E402  (beside this file)
 
 if __name__ == "__main__":

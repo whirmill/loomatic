@@ -630,8 +630,9 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   record, the command on `PATH`), and a backend's probe skips its `~/.local/lib/mux` checks where the record lists no
   `mux` component (`access-only`'s manual Rex). Bare `verify` is offline and CI-safe: it contacts no multiplexer
   server and no account (Herdr's probe is `check_herdr_runtime.py`, the CLI, config and installed helpers).
-- `installer/sync.py verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` is set,
-  and no workflow passes it. After the same probes it runs the live ones, each only where this home has it:
+- `installer/sync.py verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` or
+  `GITHUB_ACTIONS` is present (empty included), and no workflow passes it. After the same probes it runs the live
+  ones, each only where this home has it:
   `check_provider_smoke.py --provider rex|herdr --write` for each backend the home has (the read-only calls on the
   server already running, then a `mux-job` and a `mux-service` in a scratch state directory, closed on a failure too;
   it never starts, stops or restarts a server, and `--write` needs a terminal of that backend: run it from a Rex

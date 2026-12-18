@@ -27,6 +27,8 @@ def status() -> tuple[bool, str]:
                               stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.SubprocessError) as error:
         return False, f"failed: claude auth status could not run ({type(error).__name__})"
+    if done.returncode:
+        return False, f"failed: claude auth status exited {done.returncode}"
     try:
         report = json.loads(done.stdout)
     except ValueError:

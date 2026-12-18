@@ -40,6 +40,12 @@ def parse_live(*args: str) -> object:
         raise
 
 
+def workstation_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allow a test that invokes main(--live) to be hermetic under CI runners."""
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
 def test_the_probes_run_in_the_test_kits_source_environment() -> None:
     # The installer stays standard-library only, so verify spells the environment itself; it must stay the one the
     # source checks get (check_all.py passed source_environment(os.environ) to its runtime checks).
@@ -78,14 +84,17 @@ def test_live_is_an_explicit_option_and_composes_with_changed(capsys: pytest.Cap
     assert args.changed == "origin/develop"
 
 
-def test_live_refuses_in_ci_before_any_probe(monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("name", "value"), (("CI", ""), ("CI", "false"), ("CI", "0"),
+                                                  ("GITHUB_ACTIONS", "true")))
+def test_live_refuses_in_ci_before_any_probe(name: str, value: str, monkeypatch: pytest.MonkeyPatch,
                                               capsys: pytest.CaptureFixture[str]) -> None:
-    """VL-3: CI is a hard boundary, so it cannot even begin a retryable live probe."""
+    """VL-3: CI is a hard boundary, so it cannot even begin a retryable live probe (including an empty CI)."""
     parse_live()
-    monkeypatch.setenv("CI", "true")
+    workstation_live(monkeypatch)
+    monkeypatch.setenv(name, value)
     monkeypatch.setattr(verify, "runtime_checks", lambda *args, **kwargs: pytest.fail("a CI live probe ran"))
 
-    assert verify.main(["--live"]) != 0
+    assert verify.main(["--live"]) == verify.CI_REFUSAL == 3
     output = capsys.readouterr()
     assert "CI" in output.out + output.err
     assert "--live" in output.out + output.err
@@ -95,6 +104,7 @@ def test_live_failure_keeps_the_retry_and_closing_status_rules(monkeypatch: pyte
                                                                 capsys: pytest.CaptureFixture[str]) -> None:
     """VL-1: live checks have the same one-retry and final FAILED semantics as ordinary checks."""
     parse_live()
+    workstation_live(monkeypatch)
 
     def failed_live_check(root: Path, ref: str | None, env: dict[str, str], retries: verify.Retries, *, live: bool
                           ) -> tuple[list[str], list[str]]:
@@ -328,10 +338,11 @@ def test_live_skips_an_installed_component_when_its_live_prerequisite_is_missing
 def test_live_changed_filters_the_codex_and_provider_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     # VL-4: --changed must not turn an explicit live run into an every-component sweep.
     args = parse_live("--changed", "develop")
-    write_record({"components": ["codex", "rex", "mux"]})
+    write_record({"components": ["claude", "pi", "codex", "herdr", "rex", "mux"]})
     monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/codex/.codex/config.toml",
                                                                        "dotfiles/rex/init.lua"}, ""))
-    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("codex", "rex") else None)
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in
+                        ("claude", "pi", "codex", "herdr", "rex") else None)
     monkeypatch.setattr(verify, "missing_rex_cli", lambda: None)
     ran: list[list[str]] = []
     monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
@@ -339,10 +350,8 @@ def test_live_changed_filters_the_codex_and_provider_probes(monkeypatch: pytest.
     verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
 
     scripts = [Path(command[1]).name for command in ran]
-    assert scripts.count("check_provider_smoke.py") == 1
-    assert {"check_codex_agents.py", "check_codex_plugins.py", "check_codex_skills.py"} <= set(scripts)
-    assert "check_claude_auth.py" not in scripts
-    assert "check_pi_credentials.py" not in scripts
+    assert scripts == ["check_rex_runtime.py", "check_codex_agents.py", "check_codex_plugins.py",
+                       "check_codex_skills.py", "check_provider_smoke.py"]
 
 
 def test_live_codex_keeps_the_three_existing_runtime_diagnostics_component_aware(
@@ -371,6 +380,7 @@ def test_live_harness_auth_checks_use_only_the_approved_noninteractive_adapters(
     args = parse_live()
     write_record({"components": ["claude", "pi"]})
     monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("claude", "node", "pi") else None)
+    monkeypatch.setattr(verify, "pinned_claude", lambda: (False, "a fake claude"))
     ran: list[list[str]] = []
     monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
 
@@ -595,28 +605,23 @@ def test_live_labels_and_skips_by_record_component(monkeypatch: pytest.MonkeyPat
     assert "Skipped codex live check: this home's install record does not select the codex component" in output
 
 
-def test_live_without_an_install_record_runs_no_harness_probe(monkeypatch: pytest.MonkeyPatch,
-                                                              capsys: pytest.CaptureFixture[str]) -> None:
-    # Fail closed: without a record nothing says which harness this home selected, so no account or Codex probe runs.
+def test_live_without_an_install_record_runs_no_live_probe(monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    # Fail closed: without a record nothing says which component this home selected, including its mux backend.
     args = parse_live()
-    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in ("claude", "codex", "pi") else None)
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/bin/{name}" if name in
+                        ("claude", "codex", "pi", "herdr", "rex") else None)
     monkeypatch.setattr(verify, "pinned_claude", lambda: (False, "a fake claude"))
     ran: list[list[str]] = []
     monkeypatch.setattr(verify, "run", lambda command, **_: ran.append(command))
 
     verify.runtime_checks(Path("/repo"), args.changed, {}, live=args.live)
 
-    assert ran == []
-    assert "Skipped claude live check: this home has no install record" in capsys.readouterr().out
-
-
-def test_live_passes_under_an_empty_ci_variable_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Any non-empty CI refuses (exit 3, before a probe); an empty one is no CI.
-    monkeypatch.setattr(verify, "runtime_checks", lambda *args, **kwargs: ([], []))
-    monkeypatch.setenv("CI", "1")
-    assert verify.main(["--live"]) == verify.CI_REFUSAL == 3
-    monkeypatch.setenv("CI", "")
-    assert verify.main(["--live"]) == 0
+    assert [Path(command[1]).name for command in ran] == ["check_herdr_runtime.py", "check_rex_runtime.py"]
+    output = capsys.readouterr().out
+    assert "Skipped claude live check: this home has no install record" in output
+    assert "Skipped herdr live check: this home has no install record" in output
+    assert "Skipped rex live check: this home has no install record" in output
 
 
 def test_the_codex_adapters_forward_to_the_repository_clis(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -636,5 +641,6 @@ def test_the_codex_adapters_forward_to_the_repository_clis(monkeypatch: pytest.M
     for name in ("agents", "plugins", "skills"):
         adapter = codex_live.ROOT / f"installer/checks/check_codex_{name}.py"
         assert os.access(adapter, os.X_OK)
+        assert "sys.dont_write_bytecode = True" in adapter.read_text()
         assert f'forward("check_codex_{name}.py", sys.argv[1:])' in adapter.read_text()
         assert (codex_live.ROOT / f"tests/repo/check_codex_{name}.py").is_file()

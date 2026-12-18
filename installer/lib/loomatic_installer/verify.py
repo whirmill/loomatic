@@ -14,9 +14,11 @@ change of the manifest or installer/mise.toml counts when its diff names the too
 request's workstation gate, as `check_all.py --changed --runtime-only` ran them before 7f. A probe whose runtime is
 missing is reported as skipped (Rex too where its rex shim finds no Rex.app), never as passing; a failed probe is
 retried once at once (passing then, it is reported FLAKY). It ends with `[verify] passed|FAILED ...`. Exit: 0 passed
-(skipped probes included), 1 a probe failed, 2 the changes since REF cannot be listed, 3 --live refused under CI.
+(skipped probes included), 1 a probe failed, 2 the changes since REF cannot be listed, 3 --live refused under CI or
+GitHub Actions.
 
---live (explicit, on a workstation; refused when CI is set) runs the same probes, then the live ones (LIVE), each only
+--live (explicit, on a workstation; refused when CI or GITHUB_ACTIONS is present, empty included) runs the same probes,
+then the live ones (LIVE), each only
 where this home has it: check_provider_smoke.py --provider rex|herdr --write for each backend the home has (its
 read-only calls and a scratch mux-job and mux-service it opens and closes, on the server already running: none is
 ever started), and, for a component its install record lists, check_claude_auth.py (`claude auth status --json`
@@ -320,7 +322,9 @@ def live_reason(name: str, components: set[str] | None, backends: set[str] | Non
     """Why component NAME's live probes do not run on this home (None: they run): a backend this home does not have,
     a harness its install record does not list, or a missing command."""
     if name in BACKENDS:
-        if backends is not None and name not in backends:
+        if backends is None:
+            return "this home has no install record naming its components"
+        if name not in backends:
             return f"this home's install record has no {name} backend"
         if name == "rex" and shutil.which("rex") and (why := missing_rex_cli()):
             return why
@@ -383,7 +387,7 @@ def parse(argv: list[str], program: str = "sync.py verify") -> argparse.Namespac
                              "probe")
     parser.add_argument("--no-retry", action="store_true", help="fail on a probe's first failure (no retry)")
     parser.add_argument("--live", action="store_true",
-                        help="also the live probes, on a workstation only (refused when CI is set): each backend's "
+                        help="also the live probes, on a workstation only (refused when CI or GITHUB_ACTIONS is set): "
                              "provider smoke with --write on its running server (never started), claude auth status, "
                              "Pi's local credentials and the Codex diagnostics, for the components this home has")
     return parser.parse_args(argv)
@@ -391,10 +395,10 @@ def parse(argv: list[str], program: str = "sync.py verify") -> argparse.Namespac
 
 def main(argv: list[str] | None = None, program: str = "sync.py verify") -> int:
     args = parse(sys.argv[1:] if argv is None else argv, program)
-    if args.live and os.environ.get("CI"):
+    if args.live and any(name in os.environ for name in ("CI", "GITHUB_ACTIONS")):
         # A hard boundary, not a workflow convention: live probes contact servers and accounts (stage 15, VL-3).
-        print(f"{PREFIX}refusing --live: CI is set ({program} --live runs on a workstation only; bare verify is the "
-              "CI one)", file=sys.stderr, flush=True)
+        print(f"{PREFIX}refusing --live: CI or GITHUB_ACTIONS is set ({program} --live runs on a workstation only; "
+              "bare verify is the CI one)", file=sys.stderr, flush=True)
         return CI_REFUSAL
     retries = Retries(enabled=not args.no_retry)
     env = probe_environment(os.environ)
