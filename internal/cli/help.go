@@ -52,6 +52,15 @@ func (o *Option) valueName() string {
 	return strings.ToUpper(strings.ReplaceAll(strings.TrimLeft(dest, "-"), "-", "_"))
 }
 
+// errorName is the positional in an error message (argparse's _get_action_name): its metavar, else its dest, never
+// the {choices} its help shows.
+func (a *Positional) errorName() string {
+	if a.metavar != "" {
+		return a.metavar
+	}
+	return a.name
+}
+
 func (a *Positional) valueName() string {
 	if a.metavar != "" {
 		return a.metavar

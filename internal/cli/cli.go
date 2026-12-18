@@ -113,6 +113,7 @@ type Positional struct {
 	nargs   string
 	choices []string
 	text    *string
+	number  *int
 	list    *[]string
 	given   bool
 }
@@ -225,6 +226,14 @@ func (p *Parser) Arg(target *string, name, nargs, help string) *Positional {
 		panic("cli: Arg takes One or Optional; Args takes Any, Some or Remainder")
 	}
 	a := &Positional{name: name, help: help, nargs: nargs, text: target}
+	p.actions = append(p.actions, a)
+	return a
+}
+
+// IntArg adds a positional taking one integer value (type=int): a value that is not one is the usage error
+// "argument <name>: invalid int value: '<value>'", raised as argparse raises it, while the positional is consumed.
+func (p *Parser) IntArg(target *int, name, help string) *Positional {
+	a := &Positional{name: name, help: help, nargs: One, number: target}
 	p.actions = append(p.actions, a)
 	return a
 }
@@ -744,8 +753,8 @@ func (o *Option) prepare(name, value string, p *Parser) (func() error, error) {
 	case stringKind:
 		store = func() { *o.text = value }
 	case intKind:
-		number, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil {
+		number, ok := parseInt(value)
+		if !ok {
 			return nil, usageError(p, "argument %s: invalid int value: '%s'", o.invocation(), value)
 		}
 		choice = strconv.Itoa(number)
@@ -777,13 +786,32 @@ func quoted(values []string) string {
 // invocation is the option's names as argparse's messages give them (--repo/-r).
 func (o *Option) invocation() string { return strings.Join(o.names, "/") }
 
+// parseInt is int() of an argument, as the conversions here read it (surrounding whitespace allowed).
+func parseInt(value string) (int, bool) {
+	number, err := strconv.Atoi(strings.TrimSpace(value))
+	return number, err == nil
+}
+
 func (a *Positional) store(values []string, p *Parser) error {
 	if len(values) == 0 { // "?" or "*" with nothing: the default stays
 		return nil
 	}
+	if a.number != nil {
+		number, ok := parseInt(values[0])
+		if !ok {
+			return usageError(p, "argument %s: invalid int value: '%s'", a.errorName(), values[0])
+		}
+		if choice := strconv.Itoa(number); len(a.choices) > 0 && !slices.Contains(a.choices, choice) {
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.errorName(), choice,
+				quoted(a.choices))
+		}
+		a.given = true
+		*a.number = number
+		return nil
+	}
 	for _, value := range values {
 		if len(a.choices) > 0 && !slices.Contains(a.choices, value) {
-			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.valueName(), value,
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.errorName(), value,
 				quoted(a.choices))
 		}
 	}
@@ -807,7 +835,7 @@ func (p *Parser) missing() []string {
 			}
 		case *Positional:
 			if (a.nargs == One || a.nargs == Some) && !a.given {
-				names = append(names, a.valueName())
+				names = append(names, a.errorName())
 			}
 		}
 	}
