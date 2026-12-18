@@ -10,6 +10,7 @@ package paths
 import (
 	"os"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -71,4 +72,22 @@ func Knob(name string, environ Environ) (variable, value string, ok bool) {
 func KnobValue(name string, environ Environ) string {
 	_, value, _ := Knob(name, environ)
 	return value
+}
+
+// OSEnviron is the process environment.
+func OSEnviron(key string) (string, bool) { return os.LookupEnv(key) }
+
+// Lookup looks key up in environ (nil: the process environment).
+func Lookup(environ Environ, key string) (string, bool) { return environ.lookup(key) }
+
+// ExpandUser is Path.expanduser for ~ and ~/... (the process's HOME; another user's ~name is left as it is).
+func ExpandUser(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return home + path[1:]
 }

@@ -709,3 +709,16 @@ func HarnessFileWrites(repo, home string, h harness.Harness, pairs []Pair) ([]Wr
 	}
 	return writes, nil
 }
+
+var shellUnsafe = regexp.MustCompile(`[^A-Za-z0-9_@%+=:,./-]`)
+
+// ShlexQuote is Python's shlex.quote.
+func ShlexQuote(text string) string {
+	if text == "" {
+		return "''"
+	}
+	if !shellUnsafe.MatchString(text) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'"'"'`) + "'"
+}

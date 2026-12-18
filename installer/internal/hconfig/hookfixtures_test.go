@@ -6,7 +6,6 @@ package hconfig
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/whirmill/loomatic/installer/internal/py"
@@ -43,18 +42,7 @@ const (
 
 var laneScope = `p=$(cat); lane=` + LaneSet + `; case "${lane:+L}:$p" in`
 
-var shellUnsafe = regexp.MustCompile(`[^A-Za-z0-9_@%+=:,./-]`)
-
-// shlexQuote is Python's shlex.quote.
-func shlexQuote(text string) string {
-	if text == "" {
-		return "''"
-	}
-	if !shellUnsafe.MatchString(text) {
-		return text
-	}
-	return "'" + strings.ReplaceAll(text, "'", `'"'"'`) + "'"
-}
+func shlexQuote(text string) string { return ShlexQuote(text) }
 
 func before8a(command string) string { return strings.ReplaceAll(command, rerun, pre8aRerun) }
 
