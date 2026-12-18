@@ -20,7 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
@@ -314,32 +314,86 @@ var fetchIdleTimeout = downloadTimeout * time.Second
 var errTimedOut = errors.New("timed out")
 
 // watchdog cancels a request that makes no progress for idle (the Python's per-operation socket timeout): it is armed
-// when made and every touch (progress) restarts it; pause stops it until the next touch.
+// when made and every touch (progress) restarts it; pause stops it until the next touch; stop ends it for good. Its
+// state is guarded by mu: progress comes from several goroutines (the transport writing the body, the trace, the
+// reader), and a touch after stop, or racing an expiry, must neither re-arm it nor count as progress once it fired.
+// Each arming has its own generation: an expiry of an earlier one (a timer that fired while a touch replaced it)
+// does nothing.
 type watchdog struct {
 	idle   time.Duration
-	timer  *time.Timer
-	fired  atomic.Bool
 	cancel context.CancelFunc
+
+	mu         sync.Mutex
+	timer      *time.Timer
+	generation uint64
+	stopped    bool
+	fired      bool
 }
 
 func newWatchdog(ctx context.Context, idle time.Duration) (context.Context, *watchdog) {
 	ctx, cancel := context.WithCancel(ctx)
 	w := &watchdog{idle: idle, cancel: cancel}
-	w.timer = time.AfterFunc(idle, func() { w.fired.Store(true); cancel() })
+	w.mu.Lock()
+	w.arm()
+	w.mu.Unlock()
 	return ctx, w
 }
 
-func (w *watchdog) touch() {
-	if !w.fired.Load() {
-		w.timer.Reset(w.idle)
+// arm (mu held) replaces the timer with one of a new generation.
+func (w *watchdog) arm() {
+	w.disarm()
+	generation := w.generation
+	w.timer = time.AfterFunc(w.idle, func() { w.expire(generation) })
+}
+
+// disarm (mu held) stops the timer and voids its generation: an expiry already on its way does nothing.
+func (w *watchdog) disarm() {
+	w.generation++
+	if w.timer != nil {
+		w.timer.Stop()
 	}
 }
 
-func (w *watchdog) pause() { w.timer.Stop() }
+func (w *watchdog) expire(generation uint64) {
+	w.mu.Lock()
+	if w.stopped || w.fired || generation != w.generation {
+		w.mu.Unlock()
+		return
+	}
+	w.fired = true
+	w.mu.Unlock()
+	w.cancel()
+}
+
+// touch is progress: the idle timeout starts again, unless the watchdog fired or was stopped.
+func (w *watchdog) touch() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped && !w.fired {
+		w.arm()
+	}
+}
+
+// pause stops the idle timeout until the next touch.
+func (w *watchdog) pause() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.disarm()
+}
+
+// hasFired is whether the idle timeout ended the request.
+func (w *watchdog) hasFired() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.fired
+}
 
 // stop ends the request: the timer and the context.
 func (w *watchdog) stop() {
-	w.timer.Stop()
+	w.mu.Lock()
+	w.stopped = true
+	w.disarm()
+	w.mu.Unlock()
 	w.cancel()
 }
 
@@ -360,7 +414,7 @@ func (w *watchdog) traced(ctx context.Context) context.Context {
 
 // networkError is networkError, "timed out" when the watchdog ended the request.
 func (w *watchdog) networkError(ctx context.Context, err error) error {
-	if w.fired.Load() && ctx.Err() == nil {
+	if w.hasFired() && ctx.Err() == nil {
 		return discordError("network error: timed out")
 	}
 	return networkError(ctx, err)
@@ -380,8 +434,8 @@ func (r *progressReader) Read(p []byte) (int, error) {
 
 func (r *progressReader) Close() error { return nil }
 
-// idleBody is a response body whose reads must each come within the watchdog's idle timeout (the end of the body
-// pauses it).
+// idleBody is a response body whose reads must each come within the watchdog's idle timeout (the end of the body,
+// or any read error, pauses it).
 type idleBody struct {
 	body  io.ReadCloser
 	watch *watchdog
@@ -389,10 +443,10 @@ type idleBody struct {
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	count, err := b.body.Read(p)
-	if b.watch.fired.Load() {
+	if b.watch.hasFired() {
 		return count, errTimedOut
 	}
-	if err == io.EOF {
+	if err != nil { // the end of the body, or a failed read: nothing more comes, so nothing to wait for
 		b.watch.pause()
 	} else {
 		b.watch.touch()

@@ -1,12 +1,13 @@
 package discordbot
 
-// The real HTTP transports against loopback servers; no external network (tools/discord/tests/test_discord_cli.py's
+// The real HTTP transports against loopback servers; no external network (the former Python suite test_discord_cli.py's
 // RealTransportTests).
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -90,11 +91,12 @@ func TestCDNFetchKeepsItsAllowlistedRedirects(t *testing.T) {
 // timeout (the Python's per-operation socket timeout), so a download whose every wait is shorter completes.
 func TestCDNFetchGivesTheFirstReadItsWholeIdleTimeout(t *testing.T) {
 	previous := fetchIdleTimeout
-	fetchIdleTimeout = 600 * time.Millisecond
+	fetchIdleTimeout = time.Second
 	t.Cleanup(func() { fetchIdleTimeout = previous })
 	f := newFake(t, nil)
-	f.cdn("https://cdn.discordapp.com/a/1/x.png", response{status: 200, wait: 450 * time.Millisecond,
-		gap: 350 * time.Millisecond, chunks: [][]byte{[]byte("p"), []byte("ng")}})
+	// Each wait 300 ms or more under the timeout, the headers and the first chunk together 300 ms over it.
+	f.cdn("https://cdn.discordapp.com/a/1/x.png", response{status: 200, wait: 700 * time.Millisecond,
+		gap: 600 * time.Millisecond, chunks: [][]byte{[]byte("p"), []byte("ng")}})
 	status, _, body, err := HTTPFetch(f.client)(context.Background(), "https://cdn.discordapp.com/a/1/x.png", map[string]string{})
 	if err != nil {
 		t.Fatal(err)
@@ -188,9 +190,9 @@ func TestAPIRequestsTimeOutOnlyWhenTheyStopProgressing(t *testing.T) {
 		{"a slow response that keeps progressing", 0, 0, func(w http.ResponseWriter, r *http.Request) {
 			data, _ := io.ReadAll(r.Body)
 			w.Write([]byte(`{"received": `))
-			for range 4 {
+			for range 12 { // 600 ms in all, each pause 200 ms under the idle timeout
 				w.(http.Flusher).Flush()
-				time.Sleep(150 * time.Millisecond)
+				time.Sleep(50 * time.Millisecond)
 				w.Write([]byte(" "))
 			}
 			fmt.Fprintf(w, `%d}`, len(data))
@@ -232,4 +234,40 @@ func TestAPIClientHasNoTotalTimeout(t *testing.T) {
 	transport := client.Transport.(*http.Transport)
 	equal(t, []any{client.Timeout, transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout,
 		transport.DisableCompression}, []any{time.Duration(0), 30 * time.Second, 30 * time.Second, true})
+}
+
+// A touch after stop (the transport's goroutine still writing the body) never re-arms the watchdog: a request that
+// ended is not reported as timed out (#305's review: touch, stop and the expiry are serialized).
+func TestTheWatchdogStaysStoppedAfterAProgressThatComesLate(t *testing.T) {
+	_, watch := newWatchdog(context.Background(), 20*time.Millisecond)
+	watch.stop()
+	watch.touch()
+	time.Sleep(150 * time.Millisecond)
+	failure := errors.New("connection reset")
+	equal(t, watch.networkError(context.Background(), failure), networkError(context.Background(), failure))
+}
+
+// brokenThenData fails its first read (not with io.EOF), then gives data.
+type brokenThenData struct{ reads int }
+
+func (b *brokenThenData) Read(p []byte) (int, error) {
+	b.reads++
+	if b.reads == 1 {
+		return 0, errors.New("connection reset by peer")
+	}
+	return copy(p, "data"), nil
+}
+
+// A body read that fails, with any error, pauses the watchdog as the end of the body does: no timeout fires on a
+// body nobody reads after a failure (#305's review).
+func TestAFailedBodyReadPausesTheWatchdog(t *testing.T) {
+	_, watch := newWatchdog(context.Background(), 50*time.Millisecond)
+	body := &idleBody{body: io.NopCloser(&brokenThenData{}), watch: watch}
+	buffer := make([]byte, 8)
+	if _, err := body.Read(buffer); err == nil || err == errTimedOut {
+		t.Fatalf("the first read: %v, want the body's own error", err)
+	}
+	time.Sleep(250 * time.Millisecond)
+	count, err := body.Read(buffer)
+	equal(t, []any{count, err}, []any{4, error(nil)})
 }
