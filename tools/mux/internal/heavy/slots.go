@@ -80,6 +80,11 @@ func expandUser(path string) string {
 // slotDir is the checked slot directory: a real directory of this user (created 0700 when asked).
 func slotDir(create bool) (string, error) {
 	directory, source := stateDir()
+	return slotDirAt(directory, source, create)
+}
+
+// slotDirAt checks directory, which comes from source.
+func slotDirAt(directory, source string, create bool) (string, error) {
 	if create {
 		os.MkdirAll(directory, 0o700) // a non-directory is reported below
 	}
@@ -443,3 +448,6 @@ func holderLine(row *pyjson.Object) string {
 	}
 	return fmt.Sprintf("pid %s  %s  %s  %s%s  %s", pid, duration(row.Value("elapsed_s")), pane, labels, cwd, command)
 }
+
+// writeJSON writes a slot record or a waiting marker (a test records its calls).
+var writeJSON = shared.WriteJSON

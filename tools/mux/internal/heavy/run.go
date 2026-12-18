@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -91,8 +92,7 @@ func (d Deps) run(argv []string) (int, error) {
 		}
 	}
 	if stopped != 0 { // die of it, as before the wait handled it
-		signal.Reset(stopped)
-		syscall.Kill(os.Getpid(), stopped)
+		dieOf(stopped)
 		return 128 + int(stopped), nil
 	}
 	if slot == 0 {
@@ -114,7 +114,7 @@ func (d Deps) run(argv []string) (int, error) {
 		return exTempfail, nil
 	}
 	info := filepath.Join(directory, fmt.Sprintf("slot-%d.json", slot))
-	if err := shared.WriteJSON(info, describe(argv), false); err != nil {
+	if err := writeJSON(info, describe(argv), false); err != nil {
 		unix.Close(fd)
 		return 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
 	}
@@ -145,7 +145,7 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 		}
 	}()
 	os.Mkdir(waiting, 0o700)
-	if err := shared.WriteJSON(marker, describe(argv), false); err != nil {
+	if err := writeJSON(marker, describe(argv), false); err != nil {
 		return 0, -1, 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
 	}
 	fmt.Fprintf(d.Stderr, "lane-heavy: no free slot (%d busy); waiting up to %s min for one (lane-heavy status shows "+
@@ -194,6 +194,9 @@ func (d Deps) provider(name string) provider.Provider {
 // execute runs the command (niced, TERM and HUP passed on, INT and QUIT left to it) and ends as it did.
 func (d Deps) execute(argv []string, fd int, slot string, nice int, info, threads string) int {
 	if nice != 0 {
+		// Linux sets a thread's niceness, and a child inherits its forking thread's: this goroutine keeps the
+		// reniced thread through the start (never unlocked: the thread ends with the goroutine).
+		runtime.LockOSThread()
 		renice(nice)
 	}
 	forwarded := make(chan os.Signal, 4)
@@ -245,9 +248,17 @@ func (d Deps) execute(argv []string, fd int, slot string, nice int, info, thread
 	if crashSignals[signum] { // the command's crash is reported; lane-heavy does not crash too
 		return 128 + int(signum)
 	}
+	dieOf(signum)
+	return 128 + int(signum)
+}
+
+// dieOf ends this process by signum's default action, as os.kill(os.getpid(), signum) does in Python: the Go runtime
+// acts on a signal it no longer relays on another thread, so this waits for it (returning, after a second, only
+// if the signal did not end the process).
+func dieOf(signum syscall.Signal) {
 	signal.Reset(signum)
 	syscall.Kill(os.Getpid(), signum)
-	return 128 + int(signum)
+	time.Sleep(time.Second)
 }
 
 // withEnv is environ with each key set to its value (replaced where present).

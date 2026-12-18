@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,8 +22,7 @@ import (
 const heavyTool = "MUX_HEAVY_TEST_TOOL"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(heavyTool) != "" {
-		os.Unsetenv(heavyTool)
+	if os.Getenv(heavyTool) != "" { // kept for a nested lane-heavy (this binary again) a command runs
 		os.Exit(Main(os.Args[1:], Deps{}))
 	}
 	os.Exit(gokit.Main(m))
@@ -39,6 +39,7 @@ type heavyCase struct {
 	log     string
 	env     []string
 	holders []*exec.Cmd
+	cwd     string // the directory lane-heavy runs in (empty: base)
 }
 
 func defaultDir() string { return fmt.Sprintf("/tmp/lane-heavy-%d", os.Getuid()) }
@@ -93,6 +94,9 @@ func (h *heavyCase) command(args []string, env ...string) *exec.Cmd {
 	command := exec.Command(self, args...)
 	command.Env = gokit.With(gokit.With(h.env, heavyTool+"=1"), env...)
 	command.Dir = h.base
+	if h.cwd != "" {
+		command.Dir = h.cwd
+	}
 	return command
 }
 
@@ -285,4 +289,13 @@ func flockHeld(path string) bool {
 		return true
 	}
 	return false
+}
+
+func closeFd(fd int) { syscall.Close(fd) }
+
+// running is whether command's process has not ended: neither gone nor a zombie (ps; nothing is reaped here).
+func running(command *exec.Cmd) bool {
+	out, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(command.Process.Pid)).Output()
+	state := strings.TrimSpace(string(out))
+	return state != "" && !strings.HasPrefix(state, "Z")
 }
