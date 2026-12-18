@@ -219,3 +219,25 @@ func TestSocketPathPrefersTheSessionVariable(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A closed subscription fails every Next at once, the second as the first, and a Close beside a Next is no race
+// (review A4 of PR #323; run under -race).
+func TestAClosedSubscriptionFailsEveryNextAtOnce(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "h.sock")
+	newFakeHerdrServer(t, sock, "")
+	sub, err := Subscribe(paneExited(), sock, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); sub.Next(0.2) }()
+	sub.Close()
+	<-done
+	var unavailable *ErrEventsUnavailable
+	for attempt := range 3 {
+		began := time.Now()
+		if _, err := sub.Next(5); !asUnavailable(err, &unavailable) || time.Since(began) > time.Second {
+			t.Fatalf("Next %d after Close: %v after %s", attempt+1, err, time.Since(began))
+		}
+	}
+}

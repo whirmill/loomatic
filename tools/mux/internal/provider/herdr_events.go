@@ -43,7 +43,6 @@ type Subscription struct {
 	buffer  []byte
 	waker   *Waker
 	reading chan readResult
-	pending *readResult
 }
 
 type readResult struct {
@@ -156,12 +155,14 @@ func (s *Subscription) read(timeout float64) (*pyjson.Object, error) {
 // chunk reads once from the socket within left: (data, err, true), or ok false at the timeout or a wake (a read
 // still in flight is kept for the next call).
 func (s *Subscription) chunk(left time.Duration) ([]byte, error, bool) {
-	if s.pending == nil && s.reading == nil {
-		s.reading = make(chan readResult, 1)
+	if s.reading == nil {
+		s.mu.Lock()
 		conn := s.conn
-		if conn == nil {
+		s.mu.Unlock()
+		if conn == nil { // closed: every read fails at once, as on Python's closed socket
 			return nil, errors.New("[Errno 9] Bad file descriptor"), true
 		}
+		s.reading = make(chan readResult, 1)
 		go func(out chan readResult) {
 			buffer := make([]byte, 65536)
 			conn.SetReadDeadline(time.Time{})
