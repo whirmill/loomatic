@@ -160,6 +160,10 @@ func (d *decoder) number() (any, error) {
 		if value, err := strconv.ParseInt(literal, 10, 64); err == nil {
 			return value, nil
 		}
+		// Python's int() refuses a literal past sys.get_int_max_str_digits() (4300 by default): a ValueError.
+		if digits := len(strings.TrimPrefix(literal, "-")); digits > IntMaxStrDigits {
+			return nil, &IntDigitsError{digits}
+		}
 		value, _ := new(big.Int).SetString(literal, 10)
 		return value, nil
 	}
@@ -482,4 +486,15 @@ func QuoteJSON(text string, ascii bool) string {
 	}
 	out.WriteByte('"')
 	return out.String()
+}
+
+// IntMaxStrDigits is Python's default sys.get_int_max_str_digits().
+const IntMaxStrDigits = 4300
+
+// IntDigitsError is the ValueError Python's json raises for an integer literal past IntMaxStrDigits.
+type IntDigitsError struct{ Digits int }
+
+func (e *IntDigitsError) Error() string {
+	return fmt.Sprintf("Exceeds the limit (%d digits) for integer string conversion: value has %d digits; use "+
+		"sys.set_int_max_str_digits() to increase the limit", IntMaxStrDigits, e.Digits)
 }
