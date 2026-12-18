@@ -82,9 +82,15 @@ func (a *app) checksVerdict(repo *Repo, number int, allowNone, develop bool) (st
 		return fmt.Sprintf("%d passed", len(checks)), nil
 	}
 	// Path-filtered CI skips jobs on purpose and lets the required checks decide.
+	// The Python's {c["name"] for c in checks}: only a str name can equal a required one ("123" is not 123).
 	names := map[string]bool{}
 	for _, check := range checks {
-		names[str(item(check, "name"))] = true
+		switch name := item(check, "name").(type) {
+		case string:
+			names[name] = true
+		case []any, object:
+			raise("TypeError", "cannot use '%s' as a set element (unhashable type: '%s')", typeName(name), typeName(name))
+		}
 	}
 	required := func(check any) bool {
 		name, ok := item(check, "name").(string)

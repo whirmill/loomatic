@@ -608,6 +608,23 @@ func TestFinishRequiredSkippingOrMissingStops(t *testing.T) {
 	truth(t, !f.called("pr", "merge"))
 }
 
+// A check whose name is not a str never stands in for the required check of the same text: it is missing (the
+// Python's set of names keeps 123 apart from "123"), and an unhashable name is the Python's TypeError.
+func TestARequiredCheckIsNotMatchedByANonStringName(t *testing.T) {
+	f := newFixture(t)
+	f.config("required_checks = [\"123\"]\n", false, "")
+	f.update(jsonMap{"checks": []any{jsonMap{"name": 123, "state": "X", "bucket": "skipping"}}})
+	result := f.finish("--allow-no-checks")
+	code(t, result, 1)
+	contains(t, result.stderr, "required checks (required_checks in .agents/forge.toml) missing or not passing")
+	contains(t, result.stderr, "123: missing")
+	f.update(jsonMap{"checks": []any{jsonMap{"name": []any{"123"}, "state": "X", "bucket": "pass"}}})
+	result = f.finish("--allow-no-checks")
+	code(t, result, 1)
+	contains(t, result.stderr, "unexpected TypeError: cannot use 'list' as a set element (unhashable type: 'list')")
+	truth(t, !f.called("pr", "merge"))
+}
+
 func TestFinishRequiredPassButNonRequiredFailedStops(t *testing.T) {
 	f := newFixture(t)
 	f.config("required_checks = [\"required-checks-pr\"]\n", false, "")
