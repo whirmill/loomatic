@@ -54,19 +54,15 @@ paths = [
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-engram.yml"
-jobs = ["engram / pytest"]
+jobs = ["engram / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
     ".github/workflows/unit-engram.yml",
-    ".python-version",
-    "installer/**",
-    "pyproject.toml",
-    "skills/engram-memory/**",
-    "tests/testkit/**",
+    "go.mod",
+    "go.sum",
+    "internal/**",
+    "tests/gokit/**",
     "tools/engram/**",
-    "tools/gpu/**",
-    "tools/mux/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]

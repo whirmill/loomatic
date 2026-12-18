@@ -1,0 +1,9 @@
+# engram: the shared Engram memory, a Go unit of the port (#303, #306): agent-memory (cmd/agent-memory, its packages in
+# internal/memory), installed also as its pi-memory alias, and the session hook (cmd/agent-memory-hook, internal/hook),
+# built by the bootstrap's engram-memory component with the pinned Go and installed once into ~/.local/bin. Its tests'
+# fake Engram core is internal/fakecore. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths) is
+# this directory, the Go module's files and these declarations.
+# Runtime couplings to other Loomatic CLIs: none (it runs git and the pinned Engram core).
+uses = []
+# The repository trees and docs its suites read in place outside the unit: none.
+reads = []

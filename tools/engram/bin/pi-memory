@@ -1,9 +1,0 @@
-#!/bin/sh
-# Alias of agent-memory (the former Pi command): the same installed Engram CLI and archive.
-# Runs on the Python the Loomatic bootstrap recorded, never a python3 on PATH that may be too old.
-py="$HOME/.local/lib/loomatic/python3"
-if [ ! -f "$py" ] || [ ! -x "$py" ]; then
-  printf '%s\n' "pi-memory: no Python 3.11+ recorded at $py: rerun the Loomatic bootstrap with Python 3.11+" >&2
-  exit 2
-fi
-exec "$py" "$HOME/.local/share/agent-memory/engram_memory.py" "$@"
