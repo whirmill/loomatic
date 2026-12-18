@@ -262,6 +262,7 @@ func (b *brokenThenData) Read(p []byte) (int, error) {
 // body nobody reads after a failure (#305's review).
 func TestAFailedBodyReadPausesTheWatchdog(t *testing.T) {
 	_, watch := newWatchdog(context.Background(), 50*time.Millisecond)
+	t.Cleanup(watch.stop) // the second read re-arms it: no timer outlives the test
 	body := &idleBody{body: io.NopCloser(&brokenThenData{}), watch: watch}
 	buffer := make([]byte, 8)
 	if _, err := body.Read(buffer); err == nil || err == errTimedOut {
