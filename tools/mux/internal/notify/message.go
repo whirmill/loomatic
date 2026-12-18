@@ -9,16 +9,29 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/whirmill/loomatic/tools/mux/internal/provider"
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
 )
 
 var (
 	control   = regexp.MustCompile("[\x00-\x08\x0b-\x1f\x7f\u0080-\u009f]")
-	tail      = regexp.MustCompile(`[\s*_` + "`" + `)\]"'>.:]*$`)
-	paragraph = regexp.MustCompile(`\n\s*\n`)
+	tail      = regexp.MustCompile(`[` + pySpace + `*_` + "`" + `)\]"'>.:]*$`)
+	paragraph = regexp.MustCompile(`\n[` + pySpace + `]*\n`)
 )
+
+// pySpace is the members of Python's \s for a str pattern (str.isspace's characters), for a character class: Go's
+// \s is ASCII only and has no \v.
+const pySpace = `\t\n\v\f\r\x{1c}-\x{1f} \x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
+
+// isPySpace is str.isspace for one character.
+func isPySpace(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }
+
+// strip is str.strip(); rstrip str.rstrip().
+func strip(text string) string  { return strings.TrimFunc(text, isPySpace) }
+func rstrip(text string) string { return strings.TrimRightFunc(text, isPySpace) }
 
 // text is str(value or "").
 func text(value any) string {
@@ -32,21 +45,21 @@ func text(value any) string {
 }
 
 func clean(value any, limit int) string {
-	cleaned := strings.TrimSpace(control.ReplaceAllString(text(value), " "))
+	cleaned := strip(control.ReplaceAllString(text(value), " "))
 	runes := []rune(cleaned)
 	if len(runes) <= limit {
 		return cleaned
 	}
-	return strings.TrimRight(string(runes[:limit-1]), " \t\n\r\v\f") + "…"
+	return rstrip(string(runes[:limit-1])) + "…"
 }
 
 func bounded(lines []string, limit int) string {
-	joined := strings.TrimSpace(strings.Join(lines, "\n"))
+	joined := strip(strings.Join(lines, "\n"))
 	runes := []rune(joined)
 	if len(runes) <= limit {
 		return joined
 	}
-	return strings.TrimRight(string(runes[:limit-1]), " \t\n\r\v\f") + "…"
+	return rstrip(string(runes[:limit-1])) + "…"
 }
 
 // pick is the first of names among mapping's keys, matched without case.
@@ -87,7 +100,7 @@ func questionsText(arguments any) string {
 	for _, entry := range entries[:min(4, len(entries))] {
 		item, ok := entry.(*pyjson.Object)
 		if !ok {
-			if s, ok := entry.(string); ok && strings.TrimSpace(s) != "" {
+			if s, ok := entry.(string); ok && strip(s) != "" {
 				lines = append(lines, "", clean(s, maxLine))
 			}
 			continue
@@ -117,16 +130,16 @@ func questionsText(arguments any) string {
 // endsOnQuestion is the last paragraph of an assistant message when it ends on a question, else "".
 func endsOnQuestion(message string) string {
 	var paragraphs []string
-	for _, part := range paragraph.Split(strings.TrimSpace(message), -1) {
-		if strings.TrimSpace(part) != "" {
-			paragraphs = append(paragraphs, strings.TrimSpace(part))
+	for _, part := range paragraph.Split(strip(message), -1) {
+		if strip(part) != "" {
+			paragraphs = append(paragraphs, strip(part))
 		}
 	}
 	if len(paragraphs) == 0 {
 		return ""
 	}
 	last := paragraphs[len(paragraphs)-1]
-	lines := strings.Split(last, "\n")
+	lines := shared.SplitLines(last)
 	if !strings.HasSuffix(tail.ReplaceAllString(lines[len(lines)-1], ""), "?") {
 		return ""
 	}
@@ -234,11 +247,23 @@ func projectOf(cwd string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rexTimeoutS*float64(time.Second)))
 	defer cancel()
 	command := exec.CommandContext(ctx, "git", "-C", cwd, "rev-parse", "--show-toplevel")
-	if out, err := command.Output(); err == nil && strings.TrimSpace(string(out)) != "" {
-		return filepath.Base(strings.TrimSpace(string(out)))
+	if out, err := command.Output(); err == nil && strip(string(out)) != "" {
+		return pathName(strip(string(out)))
 	}
-	return filepath.Base(cwd)
+	return pathName(cwd)
 }
+
+// pathName is pathlib's Path(path).name: the last component, "" for a root or ".".
+func pathName(path string) string {
+	name := filepath.Base(path)
+	if name == "/" || name == "." {
+		return ""
+	}
+	return name
+}
+
+// newProvider is provider.New (a test's fake stands in for it).
+var newProvider = provider.New
 
 // whereOf is (session or workspace label, block or pane label) of a terminal through its provider's Describe.
 func whereOf(name, handle string) (session, label string) {
@@ -247,7 +272,7 @@ func whereOf(name, handle string) (session, label string) {
 			session, label = "", ""
 		}
 	}()
-	session, label = provider.New(name, "mux-notify").Describe(handle)
+	session, label = newProvider(name, "mux-notify").Describe(handle)
 	return clean(session, 60), clean(label, 60)
 }
 
