@@ -79,6 +79,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(laneFakeEnv) == "laneguard" {
 		os.Exit(LaneguardMain())
 	}
+	if os.Getenv(laneFakeEnv) == "ssh-capture" {
+		os.Exit(sshCaptureMain(os.Args[1:]))
+	}
 	if os.Getenv(laneFakeEnv) == "herdr-states" {
 		os.Exit(herdrStatesMain(os.Args[1:]))
 	}
