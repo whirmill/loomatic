@@ -17,6 +17,7 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/contracts"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/runner"
+	"github.com/whirmill/loomatic/installer/internal/setupnvim"
 	"github.com/whirmill/loomatic/installer/internal/verify"
 )
 
@@ -24,6 +25,7 @@ const (
 	RenderContracts = "render-contracts"
 	Verify          = "verify"
 	Check           = "check"
+	SetupNvim       = "setup-nvim"
 )
 
 // Deps is what a run reads from its process.
@@ -107,6 +109,12 @@ func Main(argv []string, prog string, deps Deps) (code int) {
 				Stdout: stdout, Stderr: stderr})
 		case Check:
 			return check(argv[1:], root, environ, stdout, stderr)
+		case SetupNvim:
+			home := lookup(environ, "HOME")
+			if home == "" {
+				home = app.PasswdHome()
+			}
+			return setupnvim.Main(argv[1:], prog+" "+SetupNvim, root, home, environ, stdout, stderr)
 		}
 		if argv[0] == "-h" || argv[0] == "--help" {
 			fmt.Fprintf(stdout, "%s %s [--write|--print HARNESS|--installed]: the root contracts; %s %s [--changed "+
