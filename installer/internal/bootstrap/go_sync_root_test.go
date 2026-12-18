@@ -928,14 +928,17 @@ func TestASkippedComponentsSkillStaysOffInEitherOrderAndOnEveryRunUntilItsComman
 }
 
 // Review of #322 (M1): mise is there (nothing pending) but leaves no pinned Go; the explicit install fails before it
-// writes any configuration, also on a home that already has the component (whose readiness GoUnready skips).
+// writes any configuration, also on a home that already has the component (whose readiness GoUnready skips). The
+// Python's two cases, and a third: the home has the component built (no go_skipped entry), so that only the explicit
+// install's own readiness check stands between it and its configuration (in the second case go_skipped lets GoUnready
+// decide the readiness first).
 func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testing.T) {
-	for _, had := range []bool{false, true} {
-		name := "fresh-home"
-		if had {
-			name = "home-has-the-component"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, item := range []struct {
+		name       string
+		had, built bool
+	}{{"fresh-home", false, false}, {"home-has-the-component", true, false}, {"home-has-the-component-built", true, true}} {
+		had := item.had
+		t.Run(item.name, func(t *testing.T) {
 			m := newGoMachine(t)
 			readme, marker := filepath.Join(m.home, ".local/share/hello/README"), filepath.Join(m.home, ".local/state/loomatic/gohello.installed")
 			hookPython := filepath.Join(m.home, ".local/lib/loomatic/python3")
@@ -945,9 +948,19 @@ func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testi
 				saved := hconfig.BootstrapPython
 				t.Cleanup(func() { hconfig.BootstrapPython = saved })
 				hconfig.BootstrapPython = func(string) string { return python }
-				code, output := m.install(t, "", []string{"--skip-dependency-install"})
-				if code != 0 || !slices.Contains(m.recorded(t), "gohello") || !exists(marker) {
+				var argv []string
+				if !item.built {
+					argv = []string{"--skip-dependency-install"}
+				}
+				code, output := m.install(t, "", argv)
+				if code != 0 || !slices.Contains(m.recorded(t), "gohello") || !exists(marker) ||
+					slices.Contains(m.goSkippedRecord(t), "gohello") == item.built {
 					t.Fatal(tail(output))
+				}
+				if item.built { // the pinned Go gone again, its build left; the run's calls start afresh
+					os.RemoveAll(filepath.Join(m.root, "mise/mise_data_dir/installs/go"))
+					os.Remove(m.target())
+					writeText(t, m.log, "")
 				}
 				// What the explicit install would write again first (its configuration starts with the hooks' Python link).
 				os.Remove(readme)
