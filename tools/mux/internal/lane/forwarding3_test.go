@@ -191,9 +191,20 @@ func TestResumeLiftsAMarkerItCanRemoveAndNamesOneItCannot(t *testing.T) {
 }
 
 // inProcess is this test's environment for this process (pausing.py in process).
+// The whole environment is put back after the test (registered first, so it runs after every other cleanup): a
+// cleared key t.Setenv set would otherwise be restored to its cleared state, unset for every later test.
 func (f *forward) inProcess() {
+	environ := f.env()
+	saved := os.Environ()
+	f.t.Cleanup(func() {
+		os.Clearenv()
+		for _, entry := range saved {
+			key, value, _ := strings.Cut(entry, "=")
+			os.Setenv(key, value)
+		}
+	})
 	os.Clearenv()
-	for _, entry := range f.env() {
+	for _, entry := range environ {
 		key, value, _ := strings.Cut(entry, "=")
 		f.t.Setenv(key, value)
 	}
