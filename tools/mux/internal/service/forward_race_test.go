@@ -34,3 +34,15 @@ func TestForwardBesideTheChildsWaitIsNoRace(t *testing.T) {
 		<-forwarding
 	}
 }
+
+// A set event is set at any timeout, zero included (MUX_SERVICE_FAST_S=0 with a command already ended): never the
+// timeout's pseudo-random pick (review A9 of PR #323).
+func TestASetEventWinsOverAZeroTimeout(t *testing.T) {
+	done := newEvent()
+	done.set()
+	for attempt := range 200 {
+		if !done.wait(0) {
+			t.Fatalf("attempt %d: a set event timed out", attempt)
+		}
+	}
+}

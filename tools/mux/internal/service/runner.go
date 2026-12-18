@@ -195,8 +195,13 @@ func newEvent() *event { return &event{ch: make(chan struct{})} }
 
 func (e *event) set() { e.once.Do(func() { close(e.ch) }) }
 
-// wait is true once set, false after timeout seconds.
+// wait is true once set (already set: true at any timeout), false after timeout seconds.
 func (e *event) wait(timeout float64) bool {
+	select {
+	case <-e.ch:
+		return true
+	default:
+	}
 	select {
 	case <-e.ch:
 		return true
