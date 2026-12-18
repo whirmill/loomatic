@@ -220,8 +220,9 @@ def root_dev_deps() -> list[str]:
 # A unit's in-place doc reads: a Python path join of an upper-case module constant (ROOT, REPO, ...) with a "docs"
 # string (a temporary repository's are lower-case names: repo, self.a), or a Node join or resolve from `root`.
 NODE_DOC_READ = re.compile(r"""(?:join|resolve)\(\s*root\s*,\s*["'](docs(?:/[^"']*)?)["']""")
-# A Go suite's: a Join (filepath's or path's) of the repository root with a "docs" string, or a ReadFile of one.
-GO_DOC_READ = re.compile(r'(?:Join\(\s*\w+\s*,\s*|ReadFile\(\s*)"(docs(?:/[^"]*)?)"')
+# A Go suite's: a Join (filepath's or path's) of the repository root (a name ending in root/Root, or an upper-case
+# constant, as the Python rule) with a "docs" string, or a ReadFile of one; a temporary repository's (repo, dir) is not.
+GO_DOC_READ = re.compile(r'(?:Join\(\s*(?:\w*[Rr]oot|[A-Z][A-Z0-9_]*)\s*,\s*|ReadFile\(\s*)"(docs(?:/[^"]*)?)"')
 
 
 def doc_reads(unit: Unit) -> set[str]:
@@ -651,10 +652,11 @@ def test_the_doc_read_finder_sees_a_go_suites_reads(tmp_path: Path) -> None:
     root = synthetic_repo(tmp_path)
     (root / "tools/demo/internal/core/core_test.go").write_text(
         'package core\n\nvar a = filepath.Join(root, "docs/mux.md")\nvar b, _ = os.ReadFile("docs/orchestration.md")\n'
-        'var c = filepath.Join(home, ".config", "docs")\n', encoding="utf-8")
+        'var c = filepath.Join(home, ".config", "docs")\nvar d = filepath.Join(repo, "docs/beta.md")\n'
+        'var e = filepath.Join(repoRoot, "docs/bootstrap.md")\nvar f = filepath.Join(ROOT, "docs/rex.md")\n', encoding="utf-8")
     unit = units(root)["demo"]
     with mock.patch(f"{__name__}.ROOT", root):
-        assert doc_reads(unit) == {"docs/mux.md", "docs/orchestration.md"}
+        assert doc_reads(unit) == {"docs/mux.md", "docs/orchestration.md", "docs/bootstrap.md", "docs/rex.md"}
 
 
 def test_the_jobs_reader_reads_block_scalar_inputs() -> None:
