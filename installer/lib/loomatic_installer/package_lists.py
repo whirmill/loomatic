@@ -41,11 +41,11 @@ SOURCE_BACKENDS = ("go:",)
 # tool whose configured node is not installed yet).
 CORE_TOOLS = ("node", "go")
 NODE = "node"
-# Go (core:go): the installer's build toolchain for the repository's Go commands (bootstrap_app/gobuild.py). No
-# component's `packages` names it: a selected component with a go sync root implies it (selection), and it is not
-# linked into ~/.local/bin.
+# Go (core:go): the installer's build toolchain for the repository's Go commands (go_build.py), and the Go the go:
+# keys (gopls) build with: a component naming one names go too, and mise installs go before them. The agent toolbelt
+# (agent-shell) names it, so every harness machine has it; a selected component with a go sync root implies it
+# (selection). It is not linked into ~/.local/bin: the go on PATH stays the user's.
 GO = "go"
-IMPLIED_KEYS = (GO,)
 SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
@@ -171,7 +171,6 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
     """What is wrong between the manifest's `packages`, the lists and mise.lock (empty: consistent)."""
     issues = list(lists.problems)
     claimed: dict[str, set[str]] = {source: set() for source in ORDER}
-    claimed["mise"].update(IMPLIED_KEYS)  # the installer's own (a go sync root implies go)
     for name in manifest.get("components", {}):
         for source, entries in component_packages(manifest, name).items():
             for entry in entries:
@@ -180,6 +179,9 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
                     issues.append(f"components.{name}.packages.{source} names {entry}, which its list does not have")
             if source == "mise" and NODE not in entries and any(entry.startswith(SIDECAR_BACKENDS) for entry in entries):
                 issues.append(f"components.{name}.packages.mise names npm: keys without {NODE}, which runs them and "
+                              "mise installs first")
+            if source == "mise" and GO not in entries and any(entry.startswith(SOURCE_BACKENDS) for entry in entries):
+                issues.append(f"components.{name}.packages.mise names go: keys without {GO}, which builds them and "
                               "mise installs first")
     for source in ORDER:
         for entry in lists.names(source):

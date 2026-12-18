@@ -214,8 +214,9 @@ class PackagesMixin:
         """mise install --locked with the selected mise.toml keys, then their executables linked into ~/.local/bin."""
         if not keys:
             return
-        # Node first: the npm: keys run on it, and mise refuses one whose configured node is not installed yet.
-        keys = sorted(keys, key=lambda key: key != package_lists.NODE)
+        # Node and Go first: the npm: keys run on node (mise refuses one whose configured node is not installed yet),
+        # the go: keys build with go.
+        keys = sorted(keys, key=lambda key: {package_lists.NODE: 0, package_lists.GO: 1}.get(key, 2))
         mise = self.local_command("mise")
         if mise is None:
             if self.runner.dry_run:

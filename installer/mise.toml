@@ -10,8 +10,9 @@
 node = "24.24.0"
 # Go (core:go, go.dev's archives, checked against their sha256 at lock time): the installer's build toolchain for
 # Loomatic's own Go commands (a component's `type = "go"` sync roots, docs/bootstrap.md), run by its resolved path with
-# GOTOOLCHAIN=local, never the go on PATH. A selected component with a go sync root implies this key on an explicit
-# install; it is not linked into ~/.local/bin (the go on PATH stays the user's).
+# GOTOOLCHAIN=local, never the go on PATH, and the Go the go: keys below build with. The agent toolbelt (agent-shell)
+# and lsp-extra name it, and a selected component with a go sync root implies it on an explicit install; it is not
+# linked into ~/.local/bin (the go on PATH stays the user's).
 go = "1.27.5"
 # Pi (the pi component) and the Playwright CLI (the browser-debug component): npm: keys locked through aube like the
 # language servers below, each minimum_release_age the former npm --before cutoff (the day after its publish). Their
@@ -88,8 +89,8 @@ go = "1.27.5"
 "github:JohnnyMorganz/StyLua" = "2.6.0"
 "aqua:hashicorp/terraform-ls" = "0.39.1"
 "github:supabase-community/postgres-language-server" = "0.28.2"
-# Built with the Go on PATH (the user's, not the go key above), verified by the Go checksum database (no download to
-# lock).
+# Built with the go key above (lsp-extra names both; mise installs go first), verified by the Go checksum database (no
+# download to lock).
 "go:golang.org/x/tools/gopls" = "0.25.0"
 
 # taplo publishes no digest for its release assets (F10): mise checks each download against these as well as the lock.

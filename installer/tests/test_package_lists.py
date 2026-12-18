@@ -89,7 +89,8 @@ PACKAGES = {
     "nvim": {"brew": ["make", "unzip", "gnu-tar", "curl", "mise"],
              "distro": ["base-devel", "make", "unzip", "tar", "curl", "mise"],
              "mise": [NODE, *EDITOR_MISE, *NVIM_MISE, "aqua:astral-sh/uv"], "uv": ["ruff"]},
-    "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": [NODE, *LSP_EXTRA_MISE]},
+    # gopls builds with the pinned go (the Go port, #303), which mise installs first.
+    "lsp-extra": {"brew": ["mise"], "distro": ["mise"], "mise": [NODE, "go", *LSP_EXTRA_MISE]},
     # The optional toolkit: rows 35, 45 and 46 (watch, tree, pv) from Brewfile.optional and the distro, rows 31, 36, 43
     # (lazygit, nvim's too) and 72 (gitleaks) from mise, row 44 glances (btop's replacement, a standalone tool, #249)
     # from uv; then the opt-in tools: rows 8 (dive) and 75-82 (82: 1password-cli, from 1Password's archives by mise);
@@ -127,8 +128,8 @@ PACKAGES = {
     "herdr-app": {"brew": ["herdr-app"]},
     # The agent toolbelt every harness implies: rows 65-70 and 74 (agent-shell), 29, 30, 32, 33 and 39 (agent-search),
     # all from mise (#249), 34 and 73 (agent-checks: coreutils brings timeout, yamllint from uv). Row 83 (semgrep) from
-    # uv with the opt-in semgrep component.
-    "agent-shell": {"brew": ["mise", "coreutils"], "distro": ["mise", "coreutils"], "mise": TOOLBELT_MISE,
+    # uv with the opt-in semgrep component. And the pinned Go the installer builds Loomatic's Go commands with (#303).
+    "agent-shell": {"brew": ["mise", "coreutils"], "distro": ["mise", "coreutils"], "mise": ["go", *TOOLBELT_MISE],
                     "uv": ["yamllint"]},
     "semgrep": {"uv": ["semgrep"], **UV_ENTRY},
 }
@@ -980,7 +981,7 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(code, 0, output[-3000:])
                 self.assertEqual(self.calls("pacman"), [TOOLBELT_PACMAN])
                 self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
-                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                self.assertEqual(self.calls("mise "), [f"mise install --locked go {' '.join(keys)}",
                                                        *(f"mise bin-paths {key}" for key in keys)])
                 for key in keys:
                     name = EXECUTABLES[key]
@@ -1015,7 +1016,7 @@ class PackageStepTests(unittest.TestCase):
                 # The system uv stays; pacman is asked only which package owns it (report_system_copies).
                 self.assertEqual(self.calls("pacman"), [TOOLBELT_PACMAN, f"pacman -Qqo {system_uv}"])
                 self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
-                self.assertEqual(self.calls("mise "), [f"mise install --locked {' '.join(keys)}",
+                self.assertEqual(self.calls("mise "), [f"mise install --locked go {' '.join(keys)}",
                                                        *(f"mise bin-paths {key}" for key in keys)])
                 for key in TOOLBELT_MISE:
                     name = EXECUTABLES[key]
@@ -1101,7 +1102,9 @@ class PackageStepTests(unittest.TestCase):
         start = log.index(bundle[0]) + 1
         self.assertEqual(log[start:start + 2], ['brew "mise"', 'brew "coreutils"'])
         self.assertEqual(self.calls("mise install"),
-                         [f"mise install --locked {' '.join(TOOLBELT_MISE)} aqua:anthropics/claude-code {WORKTRUNK}"])
+                         [f"mise install --locked go {' '.join(TOOLBELT_MISE)} aqua:anthropics/claude-code {WORKTRUNK}"])
+        # The pinned Go is the installer's build toolchain: not linked into ~/.local/bin (the go on PATH is yours).
+        self.assertFalse(os.path.lexists(self.home / ".local/bin/go"))
         for key in TOOLBELT_MISE:
             name = EXECUTABLES[key]
             self.assertTrue((self.home / ".local/bin" / name).is_symlink(), key)
@@ -1695,10 +1698,11 @@ class PackageStepTests(unittest.TestCase):
                     start = log.index(bundle[0]) + 1
                     self.assertEqual(log[start:start + 5], ['brew "mise"', 'brew "make"', 'brew "unzip"', 'brew "gnu-tar"',
                                                             'brew "curl"'])
-                # One locked install of both components' keys (node first, which the npm: keys run on; then lsp-extra's:
-                # components in name order), the editor's tools and uv (ruff's) on both platforms (#249).
+                # One locked install of both components' keys (node first, which the npm: keys run on, then go, which
+                # gopls builds with; then lsp-extra's: components in name order), the editor's tools and uv (ruff's) on
+                # both platforms (#249).
                 self.assertEqual(self.calls("mise install"), ["mise install --locked " + " ".join(
-                    [NODE, *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE, "aqua:astral-sh/uv"])])
+                    [NODE, "go", *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE, "aqua:astral-sh/uv"])])
                 self.assertEqual(self.calls("sudo"), [])
                 for name in ("gopls", "terraform-ls", "postgres-language-server", "language-server", "taplo", "StyLua",
                              "basedpyright", "compose-language-service"):
@@ -1858,7 +1862,7 @@ class PackageStepTests(unittest.TestCase):
                                    "aqua:kubernetes/kubernetes/kubectl, aqua:helm/helm, "
                                    "aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, "
                                    "aqua:jesseduffield/lazydocker, "
-                                   f"{', '.join([NODE, *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, "
+                                   f"{', '.join([NODE, 'go', *LSP_EXTRA_MISE, *EDITOR_MISE, *NVIM_MISE])}, http:rex, harlequin, azure-cli, ruff, "
                                    "posting); "
                                    "an explicit "
                                    "install runs them: installer/sync.py install --yes"])
@@ -1921,7 +1925,7 @@ class PackageStepTests(unittest.TestCase):
         former.parent.mkdir(parents=True)
         former.write_text("// former\n")
         (bin_dir / "playwright-cli").symlink_to("../lib/node_modules/@playwright/cli/playwright-cli.js")
-        keys = [NODE, *TOOLBELT_MISE, PLAYWRIGHT_KEY, PI_KEY, WORKTRUNK]
+        keys = [NODE, "go", *TOOLBELT_MISE, PLAYWRIGHT_KEY, PI_KEY, WORKTRUNK]
         inodes: dict[str, int] = {}
         for run in ("first", "former managed shim", "repeat"):
             with self.subTest(run):

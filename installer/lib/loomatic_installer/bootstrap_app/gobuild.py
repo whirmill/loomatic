@@ -3,12 +3,12 @@
 A `type = "go"` sync root names a command package (`source = "tools/<unit>/cmd/<binary>"`) and the file it installs
 (`target`, ~/.local/bin/<binary>). Every install, the explicit one and the configuration-only sync (code arrives with
 every merge), builds it with installer/mise.toml's go by its resolved path under mise's installs, never the go on
-PATH: `go build -trimpath -buildvcs=false -o <staging file> ./<source>` from the checkout, offline (GO_ENVIRONMENT: no
-toolchain or module download, the committed vendor/, no workspace, no cgo, no go env file), then places the binary
-as a managed real file: unchanged, it is left as it is; another file there moves to the run's backup and the new one
-is renamed over it. A selected component with a go sync root implies the go key on the explicit install
-(package_lists.selection); on the configuration-only sync a missing Go stops that component with one line naming the
-explicit install, as the other skipped package steps do (the run goes on and exits 0).
+PATH (go_build.build_go_binary: offline, reproducible, the warm build cache), then places the binary as a managed
+real file: unchanged, it is left as it is; another file there moves to the run's backup and the new one is renamed
+over it (install_go_binary, which a custom component kind calls for a command it installs). A selected component
+with a go sync root implies the go key on the explicit install (package_lists.selection); on the configuration-only
+sync a missing Go stops that component with one line naming the explicit install, as the other skipped package steps
+do (the run goes on and exits 0).
 """
 from __future__ import annotations
 
@@ -21,23 +21,10 @@ from typing import Any
 
 import package_lists
 from bootstrap_manifest import GO_SYNC_ROOT
+from go_build import GO_BUILD_FLAGS, GoBuildError, build_go_binary
 from runner import BootstrapError
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
-
-# The environment of every Go build: the pinned toolchain only, the vendored modules only, no go.work, no cgo (a
-# static binary needs no C toolchain), and no go env file of the user's (GOENV=off). Every inherited GO* and CGO_*
-# variable is dropped first (a GOROOT, GOOS or GOFLAGS of the caller's would change what is built).
-GO_ENVIRONMENT = {"GOTOOLCHAIN": "local", "GOFLAGS": "-mod=vendor", "GOWORK": "off", "CGO_ENABLED": "0",
-                  "GOENV": "off"}
-GO_BUILD_FLAGS = ("-trimpath", "-buildvcs=false")
-
-
-def go_environment(environ: dict[str, str] | os._Environ[str]) -> dict[str, str]:
-    """environ without its GO* and CGO_* variables, with GO_ENVIRONMENT."""
-    env = {key: value for key, value in environ.items() if not key.startswith(("GO", "CGO_"))}
-    env.update(GO_ENVIRONMENT)
-    return env
 
 
 class GoBuildMixin:
@@ -76,30 +63,34 @@ class GoBuildMixin:
                              f"--components {name} installs it (mise install --locked)")
 
     def sync_go_root(self, source: str, target: Path) -> None:
-        """Build the command package source (repository-relative) with the pinned Go and place it at target."""
-        package = f"./{source}"
+        """A go sync root: its command package built and installed at target (install_go_binary)."""
+        self.install_go_binary(source, target)
+
+    def install_go_binary(self, package: str, target: Path) -> None:
+        """Build the command package (repository-relative, tools/<unit>/cmd/<binary>) with the pinned Go and place it
+        at target as a managed real file; a dry run only says so. The caller checks go_ready first."""
         if self.runner.dry_run:
-            self.runner.log(f"Would build {target} from {package} with the pinned Go {self.mise_go()} "
+            self.runner.log(f"Would build {target} from ./{package} with the pinned Go {self.mise_go()} "
                             f"(go build {' '.join(GO_BUILD_FLAGS)})")
             return
         self.materialize_repo_backed_target_path(target)
         self.ensure_directory(target.parent)
         staging = Path(tempfile.mkdtemp(prefix="bootstrap-go-"))
         try:
-            built = staging / target.name
-            self.runner.run([str(self.mise_go()), "build", *GO_BUILD_FLAGS, "-o", str(built), package],
-                            cwd=self.repo_root, env=go_environment(os.environ))
-            if not built.is_file():
-                raise BootstrapError(f"go build wrote no {built} for {package}")
+            try:
+                built = build_go_binary(self.mise_go(), self.repo_root, package, staging / target.name, os.environ,
+                                        run=self.runner.run)
+            except GoBuildError as error:
+                raise BootstrapError(str(error)) from error
             if target.is_file() and not target.is_symlink() and filecmp.cmp(built, target, shallow=False):
-                self.runner.log(f"{target} is current (built from {package})")
+                self.runner.log(f"{target} is current (built from ./{package})")
                 return
             if target.exists() or target.is_symlink():
                 if target.is_dir() and not target.is_symlink():
                     self.backup_path(target)
                 else:
                     self.backup_before_replace(target)
-            self.runner.log(f"Installing {target} built from {package}")
+            self.runner.log(f"Installing {target} built from ./{package}")
             # Copied beside target, then one rename: the old file stays until the new one replaces it.
             with tempfile.NamedTemporaryFile(delete=False, dir=str(target.parent), prefix=f".{target.name}.") as handle:
                 placed = Path(handle.name)

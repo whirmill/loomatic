@@ -414,7 +414,7 @@ class SyncEntryTests(unittest.TestCase):
             self.assertIn("pacman -T coreutils", made, output)
         else:
             self.assertIn("brew bundle install --no-upgrade", made, output)
-        self.assertIn("mise install --locked aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "
+        self.assertIn("mise install --locked go aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "
                       "aqua:gitlab.com/gitlab-org/cli aqua:koalaman/shellcheck aqua:mvdan/sh aqua:rhysd/actionlint "
                       "aqua:BurntSushi/ripgrep aqua:sharkdp/fd aqua:junegunn/fzf aqua:jqlang/jq aqua:cli/cli", made, output)
 

@@ -23,6 +23,7 @@ from unittest import mock
 import pytest
 
 import bootstrap
+import go_build
 import package_lists
 from bootstrap import BootstrapError, load_manifest
 from bootstrap_manifest import validate_manifest
@@ -55,8 +56,10 @@ MAIN = 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("hello from go
 FAKE_GO = """#!/bin/sh
 printf 'go-args %s\\n' "$*" >> "$FAKE_LOG"
 printf 'go-cwd %s\\n' "$PWD" >> "$FAKE_LOG"
-printf 'go-env %s|%s|%s|%s|%s|%s|%s|%s\\n' "${GOTOOLCHAIN-unset}" "${GOFLAGS-unset}" "${GOWORK-unset}" \\
-  "${CGO_ENABLED-unset}" "${GOENV-unset}" "${GOOS-unset}" "${GOROOT-unset}" "${CGO_CFLAGS-unset}" >> "$FAKE_LOG"
+printf 'go-env %s|%s|%s|%s|%s|%s|%s|%s|%s\\n' "${GOTOOLCHAIN-unset}" "${GOFLAGS-unset}" "${GOWORK-unset}" \\
+  "${CGO_ENABLED-unset}" "${GOENV-unset}" "${GOPROXY-unset}" "${GOOS-unset}" "${GOROOT-unset}" "${CGO_CFLAGS-unset}" \\
+  >> "$FAKE_LOG"
+printf 'go-cache %s\\n' "${GOCACHE-unset}" >> "$FAKE_LOG"
 out=""
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; shift; fi
@@ -130,7 +133,9 @@ class Machine:
         return self.home / ".local/bin/hello"
 
     def env(self, **extra: str) -> dict[str, str]:
+        # The build cache isolated per test (production keeps the warm one: GOCACHE is passed through).
         return {"PATH": self.path, "HOME": str(self.home), "FAKE_LOG": str(self.log),
+                "GOCACHE": str(self.root / "go-build-cache"),
                 "FAKE_GO_SOURCE": str(self.fake_go), "FAKE_GOROOT": self.goroot,
                 **{name: str(self.root / "mise" / name.lower()) for name in MISE_DIRS}, **extra}
 
@@ -164,8 +169,10 @@ def machine() -> Iterator[Machine]:
 
 
 def test_an_explicit_install_builds_the_command_with_the_pinned_go_into_the_home(machine: Machine) -> None:
-    # A caller's Go settings must not change what is built: they are dropped, and the build's own are set.
-    code, output = machine.install(GOOS="plan9", GOROOT="/nonexistent", GOFLAGS="-mod=mod", CGO_CFLAGS="-O0")
+    # A caller's Go settings must not change what is built: they are dropped, and the build's own are set; the build
+    # cache is the caller's (kept warm across runs).
+    code, output = machine.install(GOOS="plan9", GOROOT="/nonexistent", GOFLAGS="-mod=mod", CGO_CFLAGS="-O0",
+                                   GOPROXY="https://proxy.golang.org")
     assert code == 0, output[-3000:]
     # The go sync root implies the go key: mise installs it, and it is not linked into ~/.local/bin.
     assert machine.calls("mise ") == ["mise install --locked go"]
@@ -179,7 +186,8 @@ def test_an_explicit_install_builds_the_command_with_the_pinned_go_into_the_home
     staging = Path(words[4])
     assert staging.name == "hello" and not staging.is_relative_to(machine.home) and not staging.exists()
     assert machine.calls("go-cwd ") == [f"go-cwd {machine.repo}"]
-    assert machine.calls("go-env ") == ["go-env local|-mod=vendor|off|0|off|unset|unset|unset"]
+    assert machine.calls("go-env ") == ["go-env local|-mod=vendor|off|0|off|off|unset|unset|unset"]
+    assert machine.calls("go-cache ") == [f"go-cache {machine.root / 'go-build-cache'}"]
     # A managed real file, executable, with what go built.
     assert machine.target.is_file() and not machine.target.is_symlink()
     assert stat.S_IMODE(machine.target.stat().st_mode) == 0o755
@@ -286,8 +294,30 @@ def test_the_manifest_refuses_a_go_sync_root_of_another_shape(machine: Machine, 
 def test_a_go_sync_root_implies_the_go_key_only_where_it_applies(machine: Machine) -> None:
     manifest = load_manifest(machine.repo / "installer/manifest.toml")
     lists = package_lists.load(machine.repo)
-    assert package_lists.problems(lists, manifest) == []  # go is the installer's own key: no component claims it
+    assert package_lists.problems(lists, manifest) == []
     assert package_lists.selection(lists, manifest, ["gohello"], "linux")["mise"] == ["go"]
     manifest["components"]["gohello"]["sync_roots"][0]["platform"] = "darwin"
     assert package_lists.selection(lists, manifest, ["gohello"], "linux")["mise"] == []
     assert package_lists.selection(lists, manifest, ["gohello"], "darwin")["mise"] == ["go"]
+
+
+def test_go_is_claimed_by_the_toolbelt_and_by_whoever_names_a_go_key(machine: Machine) -> None:
+    # The pinned Go reaches every harness machine (agent-shell) and builds gopls (lsp-extra): a component naming a go:
+    # key names go too, as one naming an npm: key names node.
+    manifest = load_manifest(machine.repo / "installer/manifest.toml")
+    lists = package_lists.load(machine.repo)
+    assert "go" in package_lists.CORE_TOOLS
+    for name in ("agent-shell", "lsp-extra"):
+        assert "go" in manifest["components"][name]["packages"]["mise"], name
+    manifest["components"]["lsp-extra"]["packages"]["mise"].remove("go")
+    assert ("components.lsp-extra.packages.mise names go: keys without go, which builds them and mise installs first"
+            in package_lists.problems(lists, manifest))
+    manifest["components"]["agent-shell"]["packages"]["mise"].remove("go")
+    assert "mise list entry go belongs to no component's packages" in package_lists.problems(lists, manifest)
+
+
+def test_the_builder_refuses_a_package_that_is_no_units_command(tmp_path: Path) -> None:
+    # go_build.build_go_binary is the engine's one builder (custom kinds call it through install_go_binary).
+    for package in ("tools/hello", "./tools/hello/cmd/hello", "tools/hello/cmd/hello/../x", "internal/cli"):
+        with pytest.raises(go_build.GoBuildError, match="not a Go command package"):
+            go_build.build_go_binary(tmp_path / "go", tmp_path, package, tmp_path / "out", {})

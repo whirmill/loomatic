@@ -143,11 +143,14 @@ applies (the manifest check refuses one). Every install builds it, the explicit 
 alike (code arrives with every merge), with the Go `installer/mise.toml` pins, run by its path under mise's installs
 (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`: `go build -trimpath -buildvcs=false -o
 <staging file> ./<source>` from the checkout, offline (`GOTOOLCHAIN=local`, `GOFLAGS=-mod=vendor`, `GOWORK=off`,
-`CGO_ENABLED=0`, `GOENV=off`, every inherited `GO*` and `CGO_*` variable dropped). The binary is then placed like a
+`CGO_ENABLED=0`, `GOENV=off`, `GOPROXY=off`; every other inherited `GO*` and `CGO_*` variable but `GOCACHE` dropped). A
+custom component kind installs a Go command the same way (`install_go_binary`, `installer/lib/loomatic_installer/go_build.py`):
+once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The binary is then placed like a
 `file` sync root's managed real file: an unchanged one is left as it is, anything else there goes to the run's backup
-and the new file replaces it in one rename. A selected component with a go sync root implies the `go` key on an
-explicit install (`mise install --locked go`); the pinned Go is not linked into `~/.local/bin`, so the `go` on `PATH`
-stays yours. Without the pinned Go the configuration-only sync syncs nothing of that component and says so in one
+and the new file replaces it in one rename. The agent toolbelt (`agent-shell`, which every harness implies) installs the pinned Go on an explicit install,
+and a selected component with a go sync root implies the `go` key too (`mise install --locked go`); the pinned Go is
+not linked into `~/.local/bin`, so the `go` on `PATH` stays yours. The build cache stays warm across runs (`GOCACHE`,
+yours or Go's default under your cache directory), and `GOPROXY=off` keeps the build from downloading anything. Without the pinned Go the configuration-only sync syncs nothing of that component and says so in one
 `Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits 0,
 as for the other skipped package steps); an explicit install whose mise is pending leaves it pending, and any other
 explicit install without it fails. `--dry-run` builds nothing and says what it would build.

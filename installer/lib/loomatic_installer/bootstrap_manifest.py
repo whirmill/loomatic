@@ -5,6 +5,7 @@ import sys
 from collections.abc import Mapping
 from typing import Any
 
+from go_build import GO_PACKAGE
 from loomatic_paths import STATE
 
 # The package lists a component's `packages` names entries of (package_lists.SOURCES).
@@ -12,7 +13,6 @@ PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
 # A sync root of this type builds a Go command of the repository with the pinned Go (bootstrap_app/gobuild.py): its
 # source is the command's package, tools/<unit>/cmd/<binary>, its target the installed file.
 GO_SYNC_ROOT = "go"
-GO_SOURCE = re.compile(r"tools/[a-z0-9][a-z0-9-]*/cmd/[a-z0-9][a-z0-9-]*")
 
 
 def platform_sync_roots(config: Mapping[str, Any], platform: str) -> list[dict[str, Any]]:
@@ -221,7 +221,7 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
             if root.get("type") != GO_SYNC_ROOT:
                 continue
             source, target = str(root.get("source", "")), str(root.get("target", ""))
-            if (component.get("kind") != "sync" or not GO_SOURCE.fullmatch(source) or not target.startswith("~/")
+            if (component.get("kind") != "sync" or not GO_PACKAGE.fullmatch(source) or not target.startswith("~/")
                     or ".." in target.split("/") or target.endswith("/")
                     or set(root) - {"type", "source", "target", "platform", "platforms"}):
                 issues.append(f"components.{name}.sync_roots: a go sync root of a sync component builds source "
