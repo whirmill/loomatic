@@ -1440,4 +1440,3 @@ func TestTheAutomaticPruneIsThrottledAndCanBeTurnedOff(t *testing.T) {
 		t.Fatal("stamp not refreshed")
 	}
 }
-

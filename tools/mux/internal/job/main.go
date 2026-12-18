@@ -11,15 +11,12 @@ import (
 )
 
 // FloatValue is argparse's type=float: Python's float() of the value.
-func FloatValue(target *float64) func(string) error {
-	return func(value string) error {
-		number, err := shared.PyFloat(value)
-		if err != nil {
-			return fmt.Errorf("invalid float value: %s", pyjson.Quote(value))
-		}
-		*target = number
-		return nil
+func FloatValue(value string) (float64, error) {
+	number, err := shared.PyFloat(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid float value: %s", pyjson.Quote(value))
 	}
+	return number, nil
 }
 
 type parsed struct {
@@ -51,7 +48,7 @@ func (c *Core) Parser() *parsed {
 	p.run.String(&p.workspace, "where to open the "+place, "--workspace").Metavar(c.Provider.WorkspaceMetavar())
 	p.wait = top.Command("wait", "wait for the first of the jobs to finish")
 	p.wait.Args(&p.names, "names", cli.Some, "")
-	p.wait.Func(FloatValue(&p.timeoutMin), "", "--timeout-min").Metavar("TIMEOUT_MIN")
+	cli.Func(p.wait, &p.timeoutMin, FloatValue, "", "--timeout-min").Metavar("TIMEOUT_MIN")
 	foreground := p.wait.Flag(&p.foreground, "wait here and print the outcome (implied in Claude Code)",
 		"--foreground")
 	p.threadOption = p.wait.String(&p.thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
