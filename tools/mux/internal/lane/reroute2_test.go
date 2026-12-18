@@ -170,3 +170,31 @@ func TestRerouteOnRexRestartsAFailedLaneOnItsNextRouteWithItsBrief(t *testing.T)
 func pyjsonObject(fields map[string]any) *pyjson.Object {
 	return pyjson.LoadsObject(pyjson.Dump(fields))
 }
+
+// A reroute whose restart rolls back at startup leaves no result reservation behind: the kept brief's result name is
+// reserved only once the new start owns its record and runs (review B of PR #323).
+func TestARerouteRolledBackAtStartupLeavesNoResultReservation(t *testing.T) {
+	s := newStartupQuotaRex(t)
+	if started := s.lane([]string{"start", "rev-q", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
+		t.Fatal(started, s.startEvidence("rev-q"))
+	}
+	task := s.tmp + "/task.md"
+	os.WriteFile(task, []byte(rerouteTask), 0o644)
+	if brief := s.lane([]string{"brief", "rev-q", "--task", task, "--read-only"}); brief.code != 0 {
+		t.Fatal(brief)
+	}
+	s.nameResult("rev-q", s.record("rev-q")["brief_result"].(string))
+	if failed := s.lane([]string{"send", "rev-q", "error:" + allowance, "--timeout-min", "1"}); !strings.Contains(failed.stdout,
+		"Recovery, never automatic: lane reroute rev-q (") {
+		t.Fatal(failed)
+	}
+	done := s.lane([]string{"reroute", "rev-q"}, "FAKE_AGENT_MODE=idle", "FAKE_AGENT_MODE_AGY=start-banner",
+		"FAKE_START_TEXT="+agyBanner)
+	if done.code == 0 || !strings.Contains(done.stdout, "rolled back (no pane, no record)") ||
+		exists(s.lanes+"/rev-q/.meta/lane.json") {
+		t.Fatal(done)
+	}
+	if reserved, _ := filepath.Glob(s.lanes + "/rev-q/.meta/reserved/*"); len(reserved) != 0 {
+		t.Fatalf("a rolled-back start left reservations: %v", reserved)
+	}
+}

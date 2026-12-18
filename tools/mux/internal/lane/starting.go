@@ -804,13 +804,19 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			say()
 		}
 		if started && data != nil {
+			owned := false
 			UpdateRecord(record, func(current *pyjson.Object) bool {
 				if !SameIdentity(current, data) {
 					return false
 				}
+				owned = true
 				current.Delete("starting")
 				return true
 			}, false, nil)
+			if owned && data.Truthy("brief_result") { // a kept brief's result name, never reused by a new brief;
+				// reserved only here: a start rolled back or superseded leaves no reservation behind
+				ReserveResult(args.Name, pyjson.Str(data.Value("brief_result")))
+			}
 		}
 		if recovered != nil {
 			panic(recovered)
@@ -1005,8 +1011,7 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 		data.Set("route", args.RouteTaken)
 	}
 	if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
-		data.Update(kept)
-		ReserveResult(args.Name, pyjson.Str(kept.Value("brief_result")))
+		data.Update(kept) // its result name is reserved once the start owns its record and runs (Start's defer)
 	}
 	if resume != "" {
 		data.Set("resume", resume)
