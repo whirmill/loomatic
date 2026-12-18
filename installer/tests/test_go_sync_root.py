@@ -258,33 +258,42 @@ def test_an_unchanged_command_is_left_as_it_is_and_another_file_there_moves_to_t
     assert [path.read_text(encoding="utf-8") for path in machine.backups()] == ["the user's own hello\n"]
 
 
-def test_the_configuration_only_sync_without_the_pinned_go_stops_the_component_with_one_line(machine: Machine) -> None:
+def test_the_configuration_only_sync_without_the_pinned_go_skips_only_the_go_commands_with_one_line(
+        machine: Machine) -> None:
+    # Owner decision (#308): the component's other files sync, marked and recorded as otherwise; only its Go commands
+    # are skipped, one line naming the explicit install, and a former command stays in place.
+    machine.target.parent.mkdir(parents=True)
+    machine.target.write_text("the former hello\n", encoding="utf-8")
     code, output = machine.install("--skip-dependency-install")
     assert code == 0, output[-3000:]  # the other skipped package steps' convention: a line, and the run goes on
-    lines = [line for line in output.splitlines() if "gohello not synced" in line]
+    lines = [line for line in output.splitlines() if "gohello" in line and "Go" in line]
     go = machine.root / f"mise/mise_data_dir/installs/go/{GO_PIN}/bin/go"
-    assert lines == [f"[bootstrap] Configuration only: gohello not synced: its Go commands build with the pinned Go "
-                     f"{GO_PIN} (installer/mise.toml), which is not at {go}; an explicit install puts it there: "
-                     "installer/sync.py install --yes --components gohello"], output[-3000:]
-    # Nothing of the component is synced or marked, and no go ran (neither mise's nor the PATH's).
-    assert not machine.target.exists() and not (machine.home / ".local/share/hello").exists()
-    assert not (machine.home / ".local/state/loomatic/gohello.installed").exists()
+    assert lines == [f"[bootstrap] Configuration only: gohello: its Go commands hello not built: they build with the "
+                     f"pinned Go {GO_PIN} (installer/mise.toml), which is not at {go}; an explicit install puts it "
+                     "there: installer/sync.py install --yes --components gohello"], output[-3000:]
+    assert (machine.home / ".local/share/hello/README").read_text(encoding="utf-8") == "hello\n"
+    assert (machine.home / ".local/state/loomatic/gohello.installed").is_file() and "gohello" in machine.recorded()
+    assert machine.target.read_text(encoding="utf-8") == "the former hello\n" and machine.backups() == []
+    # No go ran (neither mise's nor the PATH's).
     assert machine.calls("go-") == [] and machine.calls("path-go") == [] and machine.calls("mise ") == []
 
 
-def test_the_configuration_only_sync_without_the_modules_in_the_cache_stops_the_component(machine: Machine) -> None:
+def test_the_configuration_only_sync_without_the_modules_in_the_cache_skips_only_the_go_commands(
+        machine: Machine) -> None:
     code, output = machine.install()
     assert code == 0, output[-3000:]
     assert machine.target.is_file() and not machine.target.is_symlink(), "no command built at ~/.local/bin/hello"
-    machine.target.unlink()
-    code, output = machine.install("--skip-dependency-install", FAKE_MODULES_MISSING="1")
+    (machine.home / ".local/share/hello/README").unlink()
+    code, output = machine.install("--skip-dependency-install", FAKE_MODULES_MISSING="1", FAKE_BUILD="rebuilt")
     assert code == 0, output[-3000:]
-    lines = [line for line in output.splitlines() if "gohello not synced" in line]
-    assert lines == ["[bootstrap] Configuration only: gohello not synced: the Go modules go.sum pins are not all in "
-                     "the module cache, and this sync downloads nothing; an explicit install downloads them: "
-                     "installer/sync.py install --yes --components gohello"], output[-3000:]
+    lines = [line for line in output.splitlines() if "gohello" in line and "Go" in line]
+    assert lines == ["[bootstrap] Configuration only: gohello: its Go commands hello not built: the Go modules go.sum "
+                     "pins are not all in the module cache, and this sync downloads nothing; an explicit install "
+                     "downloads them: installer/sync.py install --yes --components gohello"], output[-3000:]
     assert machine.calls("go-mod ")[1:] == ["go-mod mod download proxy=off flags=-mod=readonly"]
-    assert len(machine.calls("go-args ")) == 1 and not machine.target.exists()
+    # The former build stays; the component's file syncs again.
+    assert len(machine.calls("go-args ")) == 1 and machine.target.read_text(encoding="utf-8") == "fake binary\n"
+    assert (machine.home / ".local/share/hello/README").read_text(encoding="utf-8") == "hello\n"
 
 
 def test_a_dry_run_builds_nothing(machine: Machine) -> None:
@@ -458,11 +467,20 @@ def test_a_failed_module_download_stops_the_explicit_install_before_any_configur
     assert machine.calls("go-args ") == [] and machine.recorded() == []
 
 
-def test_a_stopped_component_the_home_did_not_have_is_not_recorded(machine: Machine) -> None:
+def test_a_component_that_is_only_go_commands_is_stopped_and_not_recorded_where_the_home_did_not_have_it(
+        machine: Machine) -> None:
+    # A component that is nothing but its Go commands (go_only, as discord) has nothing else to sync: without its Go
+    # it is stopped whole, and a home that did not have it does not record it (#320).
+    manifest = machine.repo / "installer/manifest.toml"
+    readme = ('\n[[components.gohello.sync_roots]]\ntype = "file"\nsource = "tools/hello/README"\n'
+              'target = "~/.local/share/hello/README"\n')
+    assert manifest.read_text(encoding="utf-8").count(readme) == 1
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(readme, ""), encoding="utf-8")
     code, output = machine.install("--skip-dependency-install")
     assert code == 0, output[-3000:]
-    assert "gohello not synced" in output, output[-3000:]
+    assert "Configuration only: gohello not synced: its Go commands build with the pinned Go" in output, output[-3000:]
     assert "gohello" not in machine.recorded()
+    assert not (machine.home / ".local/state/loomatic/gohello.installed").exists()
     # One the home has stays recorded while a sync cannot build it (its last build stays in place).
     code, output = machine.install()
     assert code == 0, output[-3000:]
@@ -476,7 +494,8 @@ def test_a_stopped_component_the_home_did_not_have_is_not_recorded(machine: Mach
 
 def test_a_custom_kinds_go_command_cannot_skip_the_readiness_check(machine: Machine) -> None:
     # install_go_binary checks go_ready itself: on the configuration-only sync, modules missing from the cache or no
-    # pinned Go stop the component with its one line (once per run), build nothing and report False.
+    # pinned Go skip the component's Go commands with its one line (once per run), build nothing and report False;
+    # the component itself is not stopped (it has other files: not go_only).
     code, output = machine.install()
     assert code == 0, output[-3000:]
     machine.target.unlink()
@@ -490,20 +509,21 @@ def test_a_custom_kinds_go_command_cannot_skip_the_readiness_check(machine: Mach
             with contextlib.redirect_stdout(output):
                 results = [app.install_go_binary("gohello", "tools/hello/cmd/hello", machine.target) for _ in range(2)]
         return results, app.stopped_components, [line for line in output.getvalue().splitlines()
-                                                 if "gohello not synced" in line]
+                                                 if "gohello" in line and "not built" in line]
 
     results, stopped, lines = calls(FAKE_MODULES_MISSING="1")
-    assert (results, stopped) == ([False, False], {"gohello"})
-    assert lines == ["[bootstrap] Configuration only: gohello not synced: the Go modules go.sum pins are not all in "
-                     "the module cache, and this sync downloads nothing; an explicit install downloads them: "
-                     "installer/sync.py install --yes --components gohello"]
+    assert (results, stopped) == ([False, False], set())
+    assert lines == ["[bootstrap] Configuration only: gohello: its Go commands hello not built: the Go modules go.sum "
+                     "pins are not all in the module cache, and this sync downloads nothing; an explicit install "
+                     "downloads them: installer/sync.py install --yes --components gohello"]
     shutil.rmtree(machine.root / "mise/mise_data_dir/installs/go")
     results, stopped, lines = calls()
-    assert (results, stopped) == ([False, False], {"gohello"})
+    assert (results, stopped) == ([False, False], set())
     assert lines == [
-        f"[bootstrap] Configuration only: gohello not synced: its Go commands build with the pinned Go {GO_PIN} "
-        f"(installer/mise.toml), which is not at {machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
-        "an explicit install puts it there: installer/sync.py install --yes --components gohello"]
+        f"[bootstrap] Configuration only: gohello: its Go commands hello not built: they build with the pinned Go "
+        f"{GO_PIN} (installer/mise.toml), which is not at "
+        f"{machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; an explicit install puts it there: "
+        "installer/sync.py install --yes --components gohello"]
     assert len(machine.calls("go-args ")) == builds and machine.calls("path-go") == [] and not machine.target.exists()
 
 
@@ -568,19 +588,20 @@ def test_a_dependencies_components_go_command_is_built_on_every_sync_where_the_h
     assert code == 0, output[-3000:]
     assert "gotool builds only its Go commands; its packages are skipped on a configuration-only run" in output
     assert target.read_text(encoding="utf-8") == "rebuilt binary\n"
-    # Without the pinned Go, the home keeps its last build and the component stays recorded.
+    # Without the pinned Go, the home keeps its last build and the component stays marked and recorded.
     shutil.rmtree(machine.root / "mise/mise_data_dir/installs/go")
+    marker.unlink()
     code, output = machine.install("--skip-dependency-install", components="gotool")
     assert code == 0, output[-3000:]
-    assert "Configuration only: gotool not synced: its Go commands build with the pinned Go" in output
+    assert "Configuration only: gotool: its Go commands gotool not built: they build with the pinned Go" in output
     assert target.read_text(encoding="utf-8") == "rebuilt binary\n" and "gotool" in machine.recorded()
 
 
 def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launcher_moves_to_the_backup(
         machine: Machine) -> None:
     # A custom kind's go sync root (#308): the worktrunk component syncs its managed files, then builds wt-hydrate;
-    # the former Python launcher there moves to the run's backup. Without the pinned Go, a home that does not have the
-    # component gets nothing of it (go_unready), neither its files nor a record entry.
+    # the former Python launcher there moves to the run's backup. Without the pinned Go, its files still sync and it
+    # is recorded (owner decision): only wt-hydrate is skipped, the former launcher left in place.
     hydrate, config = machine.home / ".local/bin/wt-hydrate", machine.home / ".config/worktrunk/config.toml"
     # The fake mise links no wt: the component's own package (Worktrunk) is not under test here.
     manifest = machine.repo / "installer/manifest.toml"
@@ -588,16 +609,17 @@ def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launche
     assert manifest.read_text(encoding="utf-8").count(packages) == 1
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(packages, 'packages = { distro = ["mise"] }'),
                         encoding="utf-8")
-    code, output = machine.install("--skip-dependency-install", components="worktrunk")
-    assert code == 0, output[-3000:]
-    assert [line for line in output.splitlines() if "worktrunk not synced" in line] == [
-        f"[bootstrap] Configuration only: worktrunk not synced: its Go commands build with the pinned Go {GO_PIN} "
-        f"(installer/mise.toml), which is not at {machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
-        "an explicit install puts it there: installer/sync.py install --yes --components worktrunk"]
-    assert not hydrate.exists() and not config.exists() and "worktrunk" not in machine.recorded()
     hydrate.parent.mkdir(parents=True)
     former = "#!/usr/bin/env python3\n# the former wt-hydrate launcher\n"
     hydrate.write_text(former, encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install", components="worktrunk")
+    assert code == 0, output[-3000:]
+    assert [line for line in output.splitlines() if "worktrunk" in line and "not built" in line] == [
+        f"[bootstrap] Configuration only: worktrunk: its Go commands wt-hydrate not built: they build with the pinned "
+        f"Go {GO_PIN} (installer/mise.toml), which is not at "
+        f"{machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; an explicit install puts it there: "
+        "installer/sync.py install --yes --components worktrunk"]
+    assert hydrate.read_text(encoding="utf-8") == former and config.is_file() and "worktrunk" in machine.recorded()
     code, output = machine.install(components="worktrunk")
     assert code == 0, output[-3000:]
     assert hydrate.read_text(encoding="utf-8") == "fake binary\n" and not hydrate.is_symlink()
@@ -607,3 +629,32 @@ def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launche
     backups = [path for path in machine.home.rglob("wt-hydrate") if "backups" in str(path)]
     assert [path.read_text(encoding="utf-8") for path in backups] == [former]
     assert "worktrunk" in machine.recorded()
+
+
+def test_a_component_whose_go_commands_are_skipped_brings_its_skill_only_where_the_home_had_it(
+        machine: Machine) -> None:
+    # Owner decision (#308): no optional skill without its command. A home that did not have the component gets its
+    # files and record but not its skill while its Go commands cannot be built; once built, the skill comes, and a
+    # later run that cannot build them keeps it (the home has the component, and its former command).
+    with (machine.repo / "skills/selection.toml").open("a", encoding="utf-8") as handle:
+        handle.write('\n[optional.hello]\ncomponent = "gohello"\nfiles = ["SKILL.md"]\n')
+    (machine.repo / "skills/hello").mkdir()
+    (machine.repo / "skills/hello/SKILL.md").write_text(
+        "---\nname: hello\ndescription: A fixture skill bound to the gohello component.\n---\n\n# Hello\n",
+        encoding="utf-8")
+    skill = machine.home / ".claude/skills/hello/SKILL.md"
+    code, output = machine.install("--skip-dependency-install", components="claude,gohello")
+    assert code == 0, output[-3000:]
+    assert "Configuration only: gohello: its Go commands hello not built" in output, output[-3000:]
+    assert (machine.home / ".local/share/hello/README").is_file() and "gohello" in machine.recorded()
+    assert not skill.exists() and (machine.home / ".claude/skills/implementation/SKILL.md").is_file()
+    code, output = machine.install(components="gohello")  # the explicit install puts the pinned Go there
+    assert code == 0, output[-3000:]
+    code, output = machine.install("--skip-dependency-install", components="claude,gohello")
+    assert code == 0, output[-3000:]
+    assert skill.is_file() and machine.target.read_text(encoding="utf-8") == "fake binary\n"
+    shutil.rmtree(machine.root / "mise/mise_data_dir/installs/go")
+    code, output = machine.install("--skip-dependency-install", components="claude,gohello")
+    assert code == 0, output[-3000:]
+    assert "Configuration only: gohello: its Go commands hello not built" in output, output[-3000:]
+    assert skill.is_file() and machine.target.read_text(encoding="utf-8") == "fake binary\n"
