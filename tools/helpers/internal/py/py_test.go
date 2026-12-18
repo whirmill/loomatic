@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -191,6 +192,16 @@ func TestResolveLikePathlib(t *testing.T) {
 		".":                  dir,
 	}
 	for name, want := range cases {
+		if got := Resolve(name, dir); got != want {
+			t.Errorf("Resolve(%q) = %q, want %q", name, got, want)
+		}
+	}
+	// Only links count toward the loop limit: a link below 300 plain directories is still followed, a loop is kept.
+	deep := filepath.Join(dir, strings.Repeat("d/", 300))
+	os.MkdirAll(deep, 0o755)
+	os.Symlink(filepath.Join(dir, "real"), filepath.Join(deep, "link"))
+	os.Symlink("loop", filepath.Join(dir, "loop"))
+	for name, want := range map[string]string{filepath.Join(deep, "link/x"): dir + "/real/x", "loop/x": dir + "/loop/x"} {
 		if got := Resolve(name, dir); got != want {
 			t.Errorf("Resolve(%q) = %q, want %q", name, got, want)
 		}

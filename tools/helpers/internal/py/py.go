@@ -422,7 +422,11 @@ func Resolve(name, cwd string) string {
 		}
 		next := strings.TrimSuffix(resolved, "/") + "/" + part
 		target, err := os.Readlink(next)
-		if hops++; err != nil || hops > 255 { // not a link, or a loop: kept as it is
+		if err != nil { // not a link: kept as it is
+			resolved = next
+			continue
+		}
+		if hops++; hops > 255 { // a loop: the link kept as it is
 			resolved = next
 			continue
 		}
