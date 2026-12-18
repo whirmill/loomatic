@@ -64,8 +64,7 @@ func (p *Parser) commandsName() string {
 func (p *Parser) usageParts() (optionals, positionals []string) {
 	optionals = append(optionals, "[-h]")
 	for _, action := range p.actions {
-		switch a := action.(type) {
-		case *Option:
+		if a, ok := action.(*Option); ok {
 			part := a.names[0]
 			if a.takesValue() {
 				part += " " + a.valueName()
@@ -74,24 +73,34 @@ func (p *Parser) usageParts() (optionals, positionals []string) {
 				part = "[" + part + "]"
 			}
 			optionals = append(optionals, part)
-		case *Positional:
-			name := a.valueName()
-			switch a.nargs {
-			case One:
-				positionals = append(positionals, name)
-			case Optional:
-				positionals = append(positionals, "["+name+"]")
-			case Any:
-				positionals = append(positionals, "["+name+" ...]")
-			case Some:
-				positionals = append(positionals, name+" ["+name+" ...]")
-			}
 		}
 	}
+	positionals = p.positionalParts()
 	if len(p.commands) > 0 {
 		positionals = append(positionals, p.commandsName()+" ...")
 	}
 	return optionals, positionals
+}
+
+// positionalParts are the positionals' usage parts, in the order added.
+func (p *Parser) positionalParts() []string {
+	var parts []string
+	for _, action := range p.actions {
+		if a, ok := action.(*Positional); ok {
+			name := a.valueName()
+			switch a.nargs {
+			case One:
+				parts = append(parts, name)
+			case Optional:
+				parts = append(parts, "["+name+"]")
+			case Any:
+				parts = append(parts, "["+name+" ...]")
+			case Some:
+				parts = append(parts, name+" ["+name+" ...]")
+			}
+		}
+	}
+	return parts
 }
 
 // FormatUsage is argparse's format_usage: "usage: ...\n", wrapped as argparse wraps it.

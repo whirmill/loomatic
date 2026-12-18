@@ -185,3 +185,106 @@ func TestColumnsFollowsCOLUMNS(t *testing.T) {
 		}
 	}
 }
+
+// A -h inside a cluster of short flags is the help, --help with a value is an error, and an int option's choices are
+// checked after the conversion (Python 3.14's argparse on the same declarations, COLUMNS=80).
+func TestHelpClustersAndIntChoicesLikeArgparse(t *testing.T) {
+	t.Setenv("COLUMNS", "80")
+	const usage = "usage: flags [-h] [-y] [-q] [-r R] [--n {1,2}]\n"
+	const help = usage + "\noptions:\n  -h, --help  show this help message and exit\n  -y, --yes\n  -q\n  -r R\n" +
+		"  --n {1,2}\n"
+	type flags struct {
+		yes, q         bool
+		r              string
+		n              int
+		parser         *Parser
+		stdout, stderr bytes.Buffer
+	}
+	build := func() *flags {
+		f := &flags{}
+		p := New("flags", "")
+		p.Stdout, p.Stderr = &f.stdout, &f.stderr
+		p.Flag(&f.yes, "", "-y", "--yes")
+		p.Flag(&f.q, "", "-q")
+		p.String(&f.r, "", "-r")
+		p.Int(&f.n, "", "--n").Choices("1", "2")
+		f.parser = p
+		return f
+	}
+	tests := []struct {
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{[]string{"-yh"}, 0, help, ""},
+		{[]string{"-hy"}, 0, help, ""},
+		{[]string{"-hfoo"}, 0, help, ""},
+		{[]string{"--help=foo"}, ExitUsage, "", usage + "flags: error: argument -h/--help: ignored explicit argument 'foo'\n"},
+		{[]string{"--he=foo"}, ExitUsage, "", usage + "flags: error: argument -h/--help: ignored explicit argument 'foo'\n"},
+		{[]string{"--n", "q"}, ExitUsage, "", usage + "flags: error: argument --n: invalid int value: 'q'\n"},
+		{[]string{"--n", "3"}, ExitUsage, "", usage + "flags: error: argument --n: invalid choice: '3' (choose from '1', '2')\n"},
+	}
+	for _, test := range tests {
+		f := build()
+		code, _ := f.parser.Run(test.args)
+		if code != test.code || f.stdout.String() != test.stdout || f.stderr.String() != test.stderr {
+			t.Errorf("%q: code %d\nstdout %q\nwant   %q\nstderr %q\nwant   %q", test.args, code, f.stdout.String(),
+				test.stdout, f.stderr.String(), test.stderr)
+		}
+	}
+	f := build()
+	if code, ok := f.parser.Run([]string{"--n", "01", "-rh"}); !ok || code != 0 || f.n != 1 || f.r != "h" {
+		t.Errorf("--n 01 -rh: ok %v code %d, n %d r %q, stderr %q", ok, code, f.n, f.r, f.stderr.String())
+	}
+}
+
+// The positionals before a subcommand keep their values, the subcommand's prog names them, a subcommand's -h prints
+// its help before the top parser's required options are checked, and "--" does not hide the subcommand.
+func TestSubcommandAfterPositionalsLikeArgparse(t *testing.T) {
+	t.Setenv("COLUMNS", "80")
+	type nested struct {
+		repo, token, lane string
+		parser, start     *Parser
+		stdout, stderr    bytes.Buffer
+	}
+	build := func() *nested {
+		n := &nested{}
+		p := New("tool", "")
+		p.Stdout, p.Stderr = &n.stdout, &n.stderr
+		p.Arg(&n.repo, "repo", One, "")
+		p.String(&n.token, "", "--token").Required()
+		n.start = p.Command("start", "start one")
+		n.start.Arg(&n.lane, "lane", One, "")
+		n.parser = p
+		return n
+	}
+	const top = "usage: tool [-h] --token TOKEN repo {start} ...\n"
+	const start = "usage: tool repo start [-h] lane\n"
+	tests := []struct {
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{[]string{"r", "start", "--help"}, 0, start + "\npositional arguments:\n  lane\n\noptions:\n" +
+			"  -h, --help  show this help message and exit\n", ""},
+		{[]string{"r", "start", "a"}, ExitUsage, "", top + "tool: error: the following arguments are required: --token\n"},
+		{[]string{"--token", "t", "r", "start"}, ExitUsage, "",
+			start + "tool repo start: error: the following arguments are required: lane\n"},
+	}
+	for _, test := range tests {
+		n := build()
+		code, _ := n.parser.Run(test.args)
+		if code != test.code || n.stdout.String() != test.stdout || n.stderr.String() != test.stderr {
+			t.Errorf("%q: code %d\nstdout %q\nwant   %q\nstderr %q\nwant   %q", test.args, code, n.stdout.String(),
+				test.stdout, n.stderr.String(), test.stderr)
+		}
+	}
+	for _, args := range [][]string{{"r", "--token", "t", "start", "a"}, {"--token", "t", "--", "r", "start", "a"}} {
+		n := build()
+		code, ok := n.parser.Run(args)
+		if !ok || code != 0 || n.repo != "r" || n.token != "t" || n.parser.Chosen() != n.start || n.lane != "a" {
+			t.Errorf("%q: ok %v code %d, repo %q token %q lane %q, stderr %q", args, ok, code, n.repo, n.token, n.lane,
+				n.stderr.String())
+		}
+	}
+}

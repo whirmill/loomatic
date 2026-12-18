@@ -4,16 +4,19 @@
 // Options may come before, between or after the positionals; "--" ends the options. A long option takes its value as
 // --name=value or --name value and may be abbreviated to a unique prefix; a short one as -xvalue or -x value, and
 // short flags cluster (-yq). A value-taking option followed by another option (or nothing) is an error, a negative
-// number is a value. -h and --help print the help on stdout and exit 0. A usage error prints the usage and
-// "<prog>: error: <message>" on stderr and exits 2 (ExitUsage), with argparse's messages: the arguments that are
-// required, "unrecognized arguments: ...", "argument --x: expected one argument", "invalid choice: ...",
-// "invalid int value: ...", "ambiguous option: ...". A subcommand (Command) receives every argument after its name;
-// arguments it does not recognize are reported by the top parser, as argparse's subparsers do.
+// number is a value. -h and --help (a -h inside a cluster too: -yh) print the help on stdout and exit 0. A usage
+// error prints the usage and "<prog>: error: <message>" on stderr and exits 2 (ExitUsage), with argparse's messages:
+// the arguments that are required, "unrecognized arguments: ...", "argument --x: expected one argument", "invalid
+// choice: ...", "invalid int value: ...", "ambiguous option: ...". A subcommand (Command) receives every argument after its name;
+// arguments it does not recognize are reported by the top parser, as argparse's subparsers do; the positionals before
+// it are filled first and the top parser's required arguments are checked after it (its -h wins).
 //
 // The usage and help are laid out as argparse lays them out (Python 3.14): the usage wrapped at the terminal width
 // less 2 (COLUMNS, else the terminal of stdout, else 80), the help column at most 24, help text wrapped. Not
 // supported: argparse's %(default)s expansion, mutually exclusive groups, argument groups, prefix_chars other than
-// "-", and its colored output. A port whose usage differs sets Usage.
+// "-", its colored output, and an Optional or Any positional before a subcommand (argparse's greedy matching gives it
+// a value only when one is left for the subcommand; here the subcommand takes the first slot after the required
+// ones). A port whose usage differs sets Usage.
 package cli
 
 import (
@@ -174,9 +177,11 @@ func (p *Parser) Args(target *[]string, name, nargs, help string) *Positional {
 	return a
 }
 
-// Command adds a required subcommand and returns its parser (prog "<prog> <name>").
+// Command adds a required subcommand and returns its parser (prog "<prog> <name>", with the usage of the positionals
+// added before it in between, as argparse's: "<prog> repo <name>").
 func (p *Parser) Command(name, help string) *Parser {
-	sub := New(p.Prog+" "+name, "")
+	prog := strings.Join(append(append([]string{p.Prog}, p.positionalParts()...), name), " ")
+	sub := New(prog, "")
 	sub.name, sub.parent = name, p
 	if p.commandHelp == nil {
 		p.commandHelp = map[string]string{}
@@ -263,8 +268,9 @@ func (p *Parser) parse(args []string) ([]string, error) {
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		if endOfOptions || !looksLikeOption(arg) {
-			if !endOfOptions && len(p.commands) > 0 && p.commandSlot(positionals) {
-				return p.runCommand(arg, args[index+1:], extras)
+			// The subcommand's slot, after "--" too (argparse's subparsers take the next positional either way).
+			if len(p.commands) > 0 && p.commandSlot(positionals) {
+				return p.runCommand(arg, positionals, args[index+1:], extras)
 			}
 			positionals = append(positionals, arg)
 			continue
@@ -307,19 +313,22 @@ func (p *Parser) commandSlot(positionals []string) bool {
 	return len(positionals) >= needed
 }
 
-func (p *Parser) runCommand(name string, rest, extras []string) ([]string, error) {
+// runCommand gives the positionals before the subcommand their values, then parses the subcommand's arguments, and
+// only then reports what the top parser is missing, as argparse does (`tool start -h` prints start's help even when
+// the top parser has a required option).
+func (p *Parser) runCommand(name string, positionals, rest, extras []string) ([]string, error) {
 	for _, sub := range p.commands {
 		if sub.name == name {
 			p.chosen = sub
-			if err := p.assign(nil, &extras); err != nil {
+			if err := p.assign(positionals, &extras); err != nil {
 				return nil, err
-			}
-			if missing := p.missing(); len(missing) > 0 {
-				return nil, usageError(p, "the following arguments are required: %s", strings.Join(missing, ", "))
 			}
 			more, err := sub.parse(rest)
 			if err != nil {
 				return nil, err
+			}
+			if missing := p.missing(); len(missing) > 0 {
+				return nil, usageError(p, "the following arguments are required: %s", strings.Join(missing, ", "))
 			}
 			return append(extras, more...), nil
 		}
@@ -386,6 +395,9 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 	if strings.HasPrefix(arg, "--") {
 		name, value, hasValue := strings.Cut(arg, "=")
 		o, err := p.resolveLong(name)
+		if errors.Is(err, ErrHelp) && hasValue {
+			return index, usageError(p, "argument -h/--help: ignored explicit argument '%s'", value)
+		}
 		if err != nil {
 			return index, err
 		}
@@ -411,6 +423,9 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 	// A short option, or a cluster of short flags ending, perhaps, in one that takes the rest as its value.
 	cluster := arg[1:]
 	for position := 0; position < len(cluster); position++ {
+		if cluster[position] == 'h' { // -h in a cluster (-yh, -hfoo): the help, as argparse's help action
+			return index, ErrHelp
+		}
 		o := p.findShort("-" + cluster[position:position+1])
 		if o == nil {
 			if position == 0 {
@@ -439,9 +454,19 @@ func (p *Parser) consumeOption(args []string, index int, extras *[]string) (int,
 	return index, nil
 }
 
+// set stores value; as argparse, an int is converted before its choices are checked (they hold the converted value:
+// "01" is choice "1"), and nothing is stored or marked given when either fails.
 func (o *Option) set(value string, p *Parser) error {
-	if len(o.choices) > 0 && o.kind != flagKind && !slices.Contains(o.choices, value) {
-		return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", o.invocation(), value,
+	number, choice := 0, value
+	if o.kind == intKind {
+		var err error
+		if number, err = strconv.Atoi(strings.TrimSpace(value)); err != nil {
+			return usageError(p, "argument %s: invalid int value: '%s'", o.invocation(), value)
+		}
+		choice = strconv.Itoa(number)
+	}
+	if len(o.choices) > 0 && o.kind != flagKind && !slices.Contains(o.choices, choice) {
+		return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", o.invocation(), choice,
 			quoted(o.choices))
 	}
 	o.given = true
@@ -451,10 +476,6 @@ func (o *Option) set(value string, p *Parser) error {
 	case stringKind:
 		*o.text = value
 	case intKind:
-		number, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil {
-			return usageError(p, "argument %s: invalid int value: '%s'", o.invocation(), value)
-		}
 		*o.number = number
 	case appendKind:
 		*o.list = append(*o.list, value)
