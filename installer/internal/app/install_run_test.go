@@ -41,6 +41,9 @@ func singleApp(t *testing.T, repo, home string, dryRun bool) *testApp {
 // runChild is the signal test's child: it pauses inside the second component's directory sync, with the staging
 // directory in the home, until the parent's signal arrives; a stop exits 128 + the signal.
 func runChild(kind string, args []string) int {
+	if kind == "fakerex" {
+		return fakeRexMain(args)
+	}
 	repo, home, marker := args[0], args[1], args[2]
 	manifestData := py.NewObject("components", py.NewObject(
 		"first", py.NewObject("kind", "sync", "sync_roots", []any{py.NewObject("source", "first", "target", "~/.first",
