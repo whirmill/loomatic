@@ -15,3 +15,6 @@ func StartError(err error, program string) string {
 	}
 	return OSErrorText(err)
 }
+
+// DefaultPath is os.defpath: the search path of an environment without PATH (a variable for the tests).
+var DefaultPath = "/bin:/usr/bin"

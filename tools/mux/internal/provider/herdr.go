@@ -763,7 +763,7 @@ func (p *HerdrProvider) ListHosts(timeout float64, env shared.Env) shared.HostLi
 	if binary == "" {
 		path, ok := env.Lookup("PATH")
 		if !ok {
-			path = "/bin:/usr/bin"
+			path = shared.DefaultPath
 		}
 		binary = shared.LookPathIn("herdr", path)
 	}

@@ -54,7 +54,7 @@ func FindRex(names []string, env shared.Env, app, executable bool) string {
 	} else {
 		path, ok := env.Lookup("PATH")
 		if !ok {
-			path = "/bin:/usr/bin"
+			path = shared.DefaultPath
 		}
 		found = shared.LookPathIn("rex", path)
 	}

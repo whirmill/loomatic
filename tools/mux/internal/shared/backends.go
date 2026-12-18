@@ -272,12 +272,10 @@ func BoundedRun(argv []string, timeout float64, env []string, limit int) (int, [
 		}
 		return command.ProcessState.ExitCode(), out.buffer.Bytes(), errs.buffer.Bytes(), nil
 	case <-time.After(seconds(timeout)):
-		command.Process.Kill()
-		<-done
+		command.Process.Kill() // never waits for the pipes: a child it left behind may still hold them
 		return 0, nil, nil, ErrTimeout
 	case <-out.tooMuch:
 		command.Process.Kill()
-		<-done
 		return 0, nil, nil, &ErrOutputTooLarge{limit}
 	}
 }
