@@ -74,6 +74,8 @@ func (o *Option) usagePart() string {
 	switch {
 	case o.kind == booleanOptionalKind:
 		return strings.Join(o.names, " | ")
+	case o.kind == optionalKind:
+		return o.names[0] + " [" + o.valueName() + "]"
 	case o.takesValue():
 		return o.names[0] + " " + o.valueName()
 	}
@@ -217,7 +219,9 @@ func (p *Parser) FormatHelp() string {
 		switch a := action.(type) {
 		case *Option:
 			header := strings.Join(a.names, ", ")
-			if a.takesValue() && a.kind != versionKind {
+			if a.kind == optionalKind {
+				header += " [" + a.valueName() + "]"
+			} else if a.takesValue() && a.kind != versionKind {
 				header += " " + a.valueName()
 			}
 			optionals = append(optionals, helpItem{header, a.help, 2})
