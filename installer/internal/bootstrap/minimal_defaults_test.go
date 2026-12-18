@@ -319,7 +319,10 @@ func readRecord(t *testing.T, home string) *py.Object {
 	return py.Dict(loaded)
 }
 
-func isFile(path string) bool { info, err := os.Stat(path); return err == nil && info.Mode().IsRegular() }
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
 
 func lexists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
