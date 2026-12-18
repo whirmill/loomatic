@@ -258,18 +258,23 @@ class ManifestLauncherTests(BootstrapPinBase):
     """From installer/tests/test_bootstrap_python_pin.py. The checkout's own tree, read from its manifest: every launcher it installs into ~/.local/bin runs on the
     hooks' Python."""
 
-    def manifest_launchers(self) -> tuple[list[str], dict[str, Path | None]]:
-        """The components installing a launcher into ~/.local/bin on this platform, and each launcher's name with
-        its repository source (None for a custom kind's, whose source the manifest does not name)."""
+    def manifest_launchers(self) -> tuple[list[str], dict[str, Path | None], list[str]]:
+        """The components installing a launcher into ~/.local/bin on this platform, each launcher's name with its
+        repository source (None for a custom kind's, whose source the manifest does not name), and the names of the
+        Go commands go sync roots build there (binaries: no launcher, no shebang)."""
         manifest = load_manifest(REPO / skill_selection.MANIFEST)
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=manifest, dry_run=True)
         components: list[str] = []
         launchers: dict[str, Path | None] = {}
+        go_commands: list[str] = []
         for name, config in manifest["components"].items():
             if config.get("kind") == "sync":
                 roots = [root for root in app.sync_roots_for_platform(config)
                          if root["target"].startswith(LOCAL_BIN)]
                 for root in roots:
+                    if root.get("type") == "go":
+                        go_commands.append(root["target"][len(LOCAL_BIN):])
+                        continue
                     self.assertEqual(root.get("type"), "file", f"{name}: a launcher root that is no file: {root}")
                     launchers[root["target"][len(LOCAL_BIN):]] = REPO / root["source"]
             elif config.get("kind") in CUSTOM_KINDS:
@@ -279,10 +284,10 @@ class ManifestLauncherTests(BootstrapPinBase):
                 continue  # dependencies: downloaded releases, not repository launchers
             if roots:
                 components.append(name)
-        return components, launchers
+        return components, launchers, go_commands
 
     def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
-        components, launchers = self.manifest_launchers()
+        components, launchers, go_commands = self.manifest_launchers()
         result = self.run_bootstrap_install(checkout=True, components=",".join(components))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
 
@@ -346,6 +351,13 @@ class ManifestLauncherTests(BootstrapPinBase):
                                      f"installed {bin_name} --help failed: {installed_run.stderr}")
                     self.assertNotIn("decoy python3 must not run", installed_run.stderr)
         self.assertTrue(python_launchers, f"No Python launcher among {sorted(launchers)}")
+        # A Go command is a binary built with the pinned Go: an executable regular file, never read as text.
+        for bin_name in go_commands:
+            with self.subTest(go_command=bin_name):
+                installed = self.home / ".local/bin" / bin_name
+                self.assertTrue(installed.is_file() and not installed.is_symlink() and os.access(installed, os.X_OK),
+                                f"Expected an installed executable Go command at {installed}")
+                self.assertNotEqual(installed.read_bytes()[:2], b"#!", f"{installed} is a script, not a Go binary")
 
 
 class AntigravitySourcesTests(unittest.TestCase):

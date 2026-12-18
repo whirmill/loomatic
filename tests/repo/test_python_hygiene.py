@@ -67,11 +67,12 @@ def manifest_components() -> dict[str, dict]:
 
 
 def checked_launchers() -> dict[str, Path]:
-    """Installed name -> repository source of every launcher CHECKED_COMPONENTS install into ~/.local/bin."""
+    """Installed name -> repository source of every launcher CHECKED_COMPONENTS install into ~/.local/bin; a go sync
+    root's command (a Go package built into a binary, the Go port's) is no Python launcher."""
     components = manifest_components()
     return {root["target"][len(LOCAL_BIN):]: ROOT / root["source"]
             for name in CHECKED_COMPONENTS for root in components[name].get("sync_roots", [])
-            if root["target"].startswith(LOCAL_BIN)}
+            if root["target"].startswith(LOCAL_BIN) and root.get("type") != "go"}
 
 
 def plugin_dirs() -> list[Path]:
