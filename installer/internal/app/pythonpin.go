@@ -26,10 +26,11 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/skills"
 )
 
-const (
-	UVInstallTimeout = 600 * time.Second
-	VerifyTimeout    = 10 * time.Second
-)
+// UVInstallTimeout bounds `uv python install` (a variable: the tests shorten it, as Python's patched
+// UV_INSTALL_TIMEOUT_S).
+var UVInstallTimeout = 600 * time.Second
+
+const VerifyTimeout = 10 * time.Second
 
 // RequiredModules is what the hooks and launchers import from the standard library beyond the builtins.
 var RequiredModules = []string{"dataclasses", "json", "pathlib", "re", "shlex", "shutil", "signal", "sqlite3", "ssl",
