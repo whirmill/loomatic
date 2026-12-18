@@ -330,6 +330,10 @@ func jobsNote(name string, snapshot *pyjson.Object) string {
 
 // strerrorOf is OSError.strerror, else str(error).
 func strerrorOf(err error) string {
+	var linked *errNotDirectory
+	if errors.As(err, &linked) {
+		return notDirectoryReason
+	}
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
 		text := errno.Error()

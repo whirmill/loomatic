@@ -31,8 +31,11 @@ func ArchiveDir() string { return filepath.Join(StateDir(), ArchiveName) }
 // errNotDirectory is NotADirectoryError: the archive is no real directory (a link is never followed).
 type errNotDirectory struct{ Path string }
 
+// notDirectoryReason is the error's strerror.
+const notDirectoryReason = "the archive is no real directory: a link is never followed"
+
 func (e *errNotDirectory) Error() string {
-	return fmt.Sprintf("[Errno 20] the archive is no real directory: a link is never followed: %s", shared.Quote1(e.Path))
+	return fmt.Sprintf("[Errno 20] %s: %s", notDirectoryReason, shared.Quote1(e.Path))
 }
 
 // realDirectory is whether path is a real directory (false when missing); errNotDirectory for anything else.
