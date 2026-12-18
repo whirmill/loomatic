@@ -460,3 +460,77 @@ func ReprString(text string) string {
 	out.WriteRune(quote)
 	return out.String()
 }
+
+// Error is what the Python would have raised as an exception the installer does not catch (a malformed manifest or
+// record shape): the Go port panics with it, and the command's Main prints it as Python's last traceback line
+// ("<Kind>: <Message>") and exits 1.
+type Error struct{ Kind, Message string }
+
+func (e *Error) Error() string { return e.Kind + ": " + e.Message }
+
+// Raise panics with an Error.
+func Raise(kind, format string, args ...any) {
+	panic(&Error{kind, fmt.Sprintf(format, args...)})
+}
+
+// Dict is a value used as a dict (its .get, .items): an *Object, an empty one for a missing value (nil); any other
+// value raises AttributeError as Python's attribute lookup would.
+func Dict(value any) *Object {
+	switch v := value.(type) {
+	case *Object:
+		if v == nil {
+			return NewObject()
+		}
+		return v
+	case nil:
+		return NewObject()
+	}
+	Raise("AttributeError", "'%s' object has no attribute 'get'", TypeName(value))
+	return nil
+}
+
+// AsDict returns value as an *Object and whether it is one (isinstance(value, dict)).
+func AsDict(value any) (*Object, bool) {
+	object, ok := value.(*Object)
+	return object, ok && object != nil
+}
+
+// Iter is iterating over a value as a list: a list's items, a dict's keys, a str's characters; nil (a missing
+// value iterated as []) is empty; anything else raises TypeError.
+func Iter(value any) []any {
+	switch v := value.(type) {
+	case nil:
+		return nil
+	case []any:
+		return v
+	case []string:
+		return Strings(v)
+	case *Object:
+		return Strings(v.Keys())
+	case string:
+		out := []any{}
+		for _, r := range v {
+			out = append(out, string(r))
+		}
+		return out
+	}
+	Raise("TypeError", "'%s' object is not iterable", TypeName(value))
+	return nil
+}
+
+// Get is value.get(key) of a dict-like value (Dict).
+func Get(value any, key string) any { return Dict(value).Value(key) }
+
+// GetOr is value.get(key, fallback).
+func GetOr(value any, key string, fallback any) any {
+	if found, ok := Dict(value).Get(key); ok {
+		return found
+	}
+	return fallback
+}
+
+// Text is value when it is a str, else "".
+func Text(value any) string {
+	text, _ := value.(string)
+	return text
+}
