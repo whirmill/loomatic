@@ -52,14 +52,20 @@ source = "tools/hello/README"
 target = "~/.local/share/hello/README"
 """
 MAIN = 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("hello from go") }\n'
-# The fake go: its argv, working directory and Go environment to $FAKE_LOG; the file after -o gets $FAKE_BUILD.
+# The fake go: `go mod download` records its proxy and fails offline when $FAKE_MODULES_MISSING is set; a build records
+# its argv, working directory and Go environment to $FAKE_LOG, and the file after -o gets $FAKE_BUILD.
 FAKE_GO = """#!/bin/sh
+if [ "$1" = mod ]; then
+  printf 'go-mod %s proxy=%s flags=%s\\n' "$*" "${GOPROXY-unset}" "${GOFLAGS-unset}" >> "$FAKE_LOG"
+  if [ "${GOPROXY-}" = off ] && [ -n "$FAKE_MODULES_MISSING" ]; then exit 1; fi
+  exit 0
+fi
 printf 'go-args %s\\n' "$*" >> "$FAKE_LOG"
 printf 'go-cwd %s\\n' "$PWD" >> "$FAKE_LOG"
 printf 'go-env %s|%s|%s|%s|%s|%s|%s|%s|%s\\n' "${GOTOOLCHAIN-unset}" "${GOFLAGS-unset}" "${GOWORK-unset}" \\
   "${CGO_ENABLED-unset}" "${GOENV-unset}" "${GOPROXY-unset}" "${GOOS-unset}" "${GOROOT-unset}" "${CGO_CFLAGS-unset}" \\
   >> "$FAKE_LOG"
-printf 'go-cache %s\\n' "${GOCACHE-unset}" >> "$FAKE_LOG"
+printf 'go-cache %s %s\\n' "${GOCACHE-unset}" "${GOMODCACHE-unset}" >> "$FAKE_LOG"
 out=""
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; shift; fi
@@ -133,9 +139,9 @@ class Machine:
         return self.home / ".local/bin/hello"
 
     def env(self, **extra: str) -> dict[str, str]:
-        # The build cache isolated per test (production keeps the warm one: GOCACHE is passed through).
+        # The build and module caches isolated per test (production keeps the user's warm ones: passed through).
         return {"PATH": self.path, "HOME": str(self.home), "FAKE_LOG": str(self.log),
-                "GOCACHE": str(self.root / "go-build-cache"),
+                "GOCACHE": str(self.root / "go-build-cache"), "GOMODCACHE": str(self.root / "go-mod-cache"),
                 "FAKE_GO_SOURCE": str(self.fake_go), "FAKE_GOROOT": self.goroot,
                 **{name: str(self.root / "mise" / name.lower()) for name in MISE_DIRS}, **extra}
 
@@ -169,25 +175,27 @@ def machine() -> Iterator[Machine]:
 
 
 def test_an_explicit_install_builds_the_command_with_the_pinned_go_into_the_home(machine: Machine) -> None:
-    # A caller's Go settings must not change what is built: they are dropped, and the build's own are set; the build
-    # cache is the caller's (kept warm across runs).
+    # A caller's Go settings must not change what is built or fetched: they are dropped, and the build's own are set;
+    # the build and module caches are the caller's (kept warm across runs).
     code, output = machine.install(GOOS="plan9", GOROOT="/nonexistent", GOFLAGS="-mod=mod", CGO_CFLAGS="-O0",
-                                   GOPROXY="https://proxy.golang.org")
+                                   GOPROXY="https://example.invalid", GOSUMDB="off")
     assert code == 0, output[-3000:]
     # The go sync root implies the go key: mise installs it, and it is not linked into ~/.local/bin.
     assert machine.calls("mise ") == ["mise install --locked go"]
     assert not (machine.home / ".local/bin/go").exists()
     assert "go: the pinned Go builds the selected Go commands; not linked into" in output
-    # The pinned go under mise's installs, never the go on PATH.
+    # The pinned go under mise's installs, never the go on PATH. The explicit install downloads the modules go.sum
+    # pins first, online through Go's own proxy and checksum database (the caller's GOPROXY and GOSUMDB dropped).
     assert machine.calls("path-go") == []
+    assert machine.calls("go-mod ") == ["go-mod mod download proxy=unset flags=-mod=readonly"]
     [args] = machine.calls("go-args ")
     words = args.split()[1:]
     assert words[:4] == ["build", "-trimpath", "-buildvcs=false", "-o"] and words[5:] == ["./tools/hello/cmd/hello"]
     staging = Path(words[4])
     assert staging.name == "hello" and not staging.is_relative_to(machine.home) and not staging.exists()
     assert machine.calls("go-cwd ") == [f"go-cwd {machine.repo}"]
-    assert machine.calls("go-env ") == ["go-env local|-mod=vendor|off|0|off|off|unset|unset|unset"]
-    assert machine.calls("go-cache ") == [f"go-cache {machine.root / 'go-build-cache'}"]
+    assert machine.calls("go-env ") == ["go-env local|-mod=readonly|off|0|off|off|unset|unset|unset"]
+    assert machine.calls("go-cache ") == [f"go-cache {machine.root / 'go-build-cache'} {machine.root / 'go-mod-cache'}"]
     # A managed real file, executable, with what go built.
     assert machine.target.is_file() and not machine.target.is_symlink()
     assert stat.S_IMODE(machine.target.stat().st_mode) == 0o755
@@ -204,6 +212,8 @@ def test_an_unchanged_command_is_left_as_it_is_and_another_file_there_moves_to_t
     code, output = machine.install("--skip-dependency-install")
     assert code == 0, output[-3000:]
     assert len(machine.calls("go-args ")) == 2
+    # It downloads nothing: it only checks, offline, that the modules are in the cache.
+    assert machine.calls("go-mod ")[1:] == ["go-mod mod download proxy=off flags=-mod=readonly"]
     assert f"{machine.target} is current (built from ./tools/hello/cmd/hello)" in output
     after = machine.target.stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
@@ -228,6 +238,20 @@ def test_the_configuration_only_sync_without_the_pinned_go_stops_the_component_w
     assert not machine.target.exists() and not (machine.home / ".local/share/hello").exists()
     assert not (machine.home / ".local/state/loomatic/gohello.installed").exists()
     assert machine.calls("go-") == [] and machine.calls("path-go") == [] and machine.calls("mise ") == []
+
+
+def test_the_configuration_only_sync_without_the_modules_in_the_cache_stops_the_component(machine: Machine) -> None:
+    code, output = machine.install()
+    assert code == 0, output[-3000:]
+    machine.target.unlink()
+    code, output = machine.install("--skip-dependency-install", FAKE_MODULES_MISSING="1")
+    assert code == 0, output[-3000:]
+    lines = [line for line in output.splitlines() if "gohello not synced" in line]
+    assert lines == ["[bootstrap] Configuration only: gohello not synced: the Go modules go.sum pins are not all in "
+                     "the module cache, and this sync downloads nothing; an explicit install downloads them: "
+                     "installer/sync.py install --yes --components gohello"], output[-3000:]
+    assert machine.calls("go-mod ")[1:] == ["go-mod mod download proxy=off flags=-mod=readonly"]
+    assert len(machine.calls("go-args ")) == 1 and not machine.target.exists()
 
 
 def test_a_dry_run_builds_nothing(machine: Machine) -> None:

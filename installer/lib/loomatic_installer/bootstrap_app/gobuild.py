@@ -3,12 +3,13 @@
 A `type = "go"` sync root names a command package (`source = "tools/<unit>/cmd/<binary>"`) and the file it installs
 (`target`, ~/.local/bin/<binary>). Every install, the explicit one and the configuration-only sync (code arrives with
 every merge), builds it with installer/mise.toml's go by its resolved path under mise's installs, never the go on
-PATH (go_build.build_go_binary: offline, reproducible, the warm build cache), then places the binary as a managed
-real file: unchanged, it is left as it is; another file there moves to the run's backup and the new one is renamed
-over it (install_go_binary, which a custom component kind calls for a command it installs). A selected component
-with a go sync root implies the go key on the explicit install (package_lists.selection); on the configuration-only
-sync a missing Go stops that component with one line naming the explicit install, as the other skipped package steps
-do (the run goes on and exits 0).
+PATH (go_build.build_go_binary: offline from the module cache, reproducible, the warm build cache), then places the
+binary as a managed real file: unchanged, it is left as it is; another file there moves to the run's backup and the
+new one is renamed over it (install_go_binary, which a custom component kind calls for a command it installs). A
+selected component with a go sync root implies the go key on the explicit install (package_lists.selection), which
+also downloads the modules go.sum pins into the user's module cache once before its first build (go mod download,
+online). On the configuration-only sync a missing Go, or a module missing from the cache, stops that component with
+one line naming the explicit install, as the other skipped package steps do (the run goes on and exits 0).
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from typing import Any
 
 import package_lists
 from bootstrap_manifest import GO_SYNC_ROOT
-from go_build import GO_BUILD_FLAGS, GoBuildError, build_go_binary
+from go_build import GO_BUILD_FLAGS, GoBuildError, build_go_binary, download_go_modules, go_modules_cached
 from runner import BootstrapError
 
 from .core import CONFIGURATION_ONLY, EXPLICIT_INSTALL
@@ -49,7 +50,7 @@ class GoBuildMixin:
             return True
         go = self.mise_go()
         if go.is_file() and os.access(go, os.X_OK):
-            return True
+            return self.go_modules_ready(name, go)
         version = go.parent.parent.name
         if getattr(self, "skip_dependency_install", False):
             self.runner.log(f"{CONFIGURATION_ONLY} {name} not synced: its Go commands build with the pinned Go "
@@ -61,6 +62,23 @@ class GoBuildMixin:
             return False
         raise BootstrapError(f"{name}'s Go commands need the pinned Go {version} at {go}: {EXPLICIT_INSTALL} "
                              f"--components {name} installs it (mise install --locked)")
+
+    def go_modules_ready(self, name: str, go: Path) -> bool:
+        """The modules go.sum pins, in the user's module cache: the explicit install downloads them once per run (a
+        failure stops it); the configuration-only sync checks offline that they are there, else stops component name
+        with one line naming the explicit install."""
+        if not getattr(self, "skip_dependency_install", False):
+            if not getattr(self, "_go_modules_downloaded", False):
+                download_go_modules(go, self.repo_root, os.environ, run=self.runner.run)
+                self._go_modules_downloaded = True
+            return True
+        if getattr(self, "_go_modules_cached", None) is None:
+            self._go_modules_cached = go_modules_cached(go, self.repo_root, os.environ)
+        if not self._go_modules_cached:
+            self.runner.log(f"{CONFIGURATION_ONLY} {name} not synced: the Go modules go.sum pins are not all in the "
+                            f"module cache, and this sync downloads nothing; an explicit install downloads them: "
+                            f"{EXPLICIT_INSTALL} --components {name}")
+        return self._go_modules_cached
 
     def sync_go_root(self, source: str, target: Path) -> None:
         """A go sync root: its command package built and installed at target (install_go_binary)."""
