@@ -159,7 +159,11 @@ func (a *app) realRunCore(root string, store *Store, args []string, lock *os.Fil
 	if cwd == "" {
 		cwd = filepath.Join(store.Dir, "work")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), CoreTimeout)
+	timeout := CoreTimeout
+	if a.seams.coreTimeout > 0 {
+		timeout = a.seams.coreTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, binary, args...)
 	command.Dir, command.Env = cwd, a.coreEnvironment(store)

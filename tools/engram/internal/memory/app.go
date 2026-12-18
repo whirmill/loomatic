@@ -45,6 +45,7 @@ type seams struct {
 	records           func(root string, store *Store, lock *os.File) ([]object, error)
 	metadataSupported func(db *sql.Conn) (bool, error)
 	readTimeout       time.Duration
+	coreTimeout       time.Duration
 	content           func(row object)
 	locked            func() error
 	orphan            string

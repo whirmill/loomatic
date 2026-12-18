@@ -12,13 +12,28 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/engram/internal/fakecore"
 )
 
+// holdLock names a file this test binary, run with it set, holds an exclusive flock on for a second ("held" once
+// taken), as another process would.
+const holdLock = "ENGRAM_TEST_HOLD_LOCK"
+
 func TestMain(m *testing.M) {
+	if path := os.Getenv(holdLock); path != "" {
+		file, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil || syscall.Flock(int(file.Fd()), syscall.LOCK_EX) != nil {
+			os.Exit(1)
+		}
+		os.Stdout.WriteString("held\n")
+		time.Sleep(time.Second)
+		os.Exit(0)
+	}
 	if variant := os.Getenv(fakecore.Variable); variant != "" {
 		os.Exit(fakecore.Main(os.Args[1:])) // this binary is a test's fake Engram core
 	}
@@ -110,6 +125,16 @@ func (k *kit) fakeInstall(root, variant string) {
 // install writes (or rewrites) the core and its receipt.
 func (k *kit) install(root, variant string) {
 	k.t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	k.installScript(root, fakecore.Script(self, variant))
+}
+
+// installScript installs data as the verified core.
+func (k *kit) installScript(root string, data []byte) {
+	k.t.Helper()
 	a := k.app()
 	if err := initialize(root); err != nil {
 		k.t.Fatal(err)
@@ -121,11 +146,6 @@ func (k *kit) install(root, variant string) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		k.t.Fatal(err)
 	}
-	self, err := os.Executable()
-	if err != nil {
-		k.t.Fatal(err)
-	}
-	data := fakecore.Script(self, variant)
 	if err := os.WriteFile(filepath.Join(directory, "engram"), data, 0o700); err != nil {
 		k.t.Fatal(err)
 	}
