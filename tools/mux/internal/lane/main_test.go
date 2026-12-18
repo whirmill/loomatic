@@ -39,6 +39,12 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(probeEnv); mode != "" {
 		os.Exit(noticeProbeMain(mode))
 	}
+	if os.Getenv(laneFakeEnv) == "herdr-server" {
+		os.Exit(herdrServerMain(os.Args[1:]))
+	}
+	if os.Getenv(laneFakeEnv) == "heavy" {
+		os.Exit(heavyMain())
+	}
 	if os.Getenv(laneFakeEnv) == "laneguard" {
 		os.Exit(LaneguardMain())
 	}
