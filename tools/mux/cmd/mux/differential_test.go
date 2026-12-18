@@ -3,7 +3,8 @@ package main
 // A black-box differential check: the Python launchers (tools/mux/bin/<name>, on the repository's Python) and this
 // binary (linked under the same names) run the same command lines, each in a fresh temporary home; exit code, stdout
 // and stderr must be the same once each home's path reads HOME. It skips where no Python 3.11+ runs the launchers
-// (MUX_TEST_PYTHON names one; else the repository's uv environment, else python3 on PATH).
+// (MUX_TEST_PYTHON names one; else the repository's uv environment, else python3 on PATH). Every case starts from an
+// empty store with no fake CLI: the parity of populated stores and of the fakes' calls is the ported unit tests'.
 
 import (
 	"bytes"
