@@ -6,6 +6,7 @@ package lane
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -325,5 +326,21 @@ func TestAnErrorRootSettlesAsFailedAndBlockedKeepsItsNote(t *testing.T) {
 	s.records = []map[string]any{rootRecord("idle", rexStamp(1, 0))}
 	if state, note := s.wait(scripted(dialog), []string{"working"}, 3000); state != "blocked" || note != "permission: Allow Bash?" {
 		t.Error(state, note)
+	}
+}
+
+// StartAgent opens its stream through the rex_stream seam, as every other Rex wait (backend_rex.py's start_agent
+// builds the same RexStream the tests replace; review B of PR #323).
+func TestStartAgentOpensItsStreamThroughTheSeam(t *testing.T) {
+	s := newRexSpy(t)
+	bin := t.TempDir()
+	writeScript(t, bin+"/rex", "#!/bin/sh\nexit 1\n") // never the real rex, should the seam be bypassed
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	opened := 0
+	rexStreamOf = func([]string, string) (provider.EventStream, error) { opened++; return nil, &eventsError{"no stream"} }
+	s.answer = func([]string) (*pyjson.Object, error) { return nil, Fail("rex down") }
+	s.backend.StartAgent("lane-a", "pi", "block:01", nil, []string{"pi"})
+	if opened != 1 {
+		t.Fatalf("the seam opened %d streams", opened)
 	}
 }

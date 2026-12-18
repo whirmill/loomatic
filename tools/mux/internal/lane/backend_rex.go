@@ -799,10 +799,22 @@ func (r *RexBackend) HostSession(label string) (string, *pyjson.Object, error) {
 	return project, pyjson.NewObject("create_session", project), nil
 }
 
+// withPair is env with key set to value: replaced where it is (a dict's update), else appended.
+func withPair(env [][2]string, key, value string) [][2]string {
+	out := append([][2]string{}, env...)
+	for index := range out {
+		if out[index][0] == key {
+			out[index][1] = value
+			return out
+		}
+	}
+	return append(out, [2]string{key, value})
+}
+
 // OpenLane is the lane's window (labeled after the lane) running the lane runner.
 func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Object, movedCwd bool, env [][2]string,
 	argv []string, generation string) (*pyjson.Object, error) {
-	env = append(append([][2]string{}, env...), [2]string{shared.LaneVar + "_GENERATION", generation})
+	env = withPair(env, shared.LaneVar+"_GENERATION", generation) // {**env, ...}: once, in its place
 	var forward [][2]string
 	constants, marker := os.Getenv(shared.TestConstants), os.Getenv(shared.TestMarker)
 	if constants != "" && marker != "" {
@@ -876,7 +888,7 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Objec
 // StartAgent waits until the runner's harness reports (or its screen is still): see backend_rex.py.
 func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv []string) error {
 	deadline := rexNow().Add(seconds(StartReadyS + readyS))
-	stream, err := newRexStream([]string{pane}, "")
+	stream, err := rexStreamOf([]string{pane}, "")
 	if err != nil {
 		stream = nil
 	}

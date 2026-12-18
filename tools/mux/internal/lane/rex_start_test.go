@@ -58,6 +58,15 @@ func TestStartRecordsARexLaneAndHoldsTheHarnessUntilItsRecord(t *testing.T) {
 	if !contains(created, "--focus=false") || !contains(created, "--interactive") {
 		t.Errorf("window new %v", created)
 	}
+	generations := 0 // the lane's marks once each, as open_lane's env dict holds them (review B of PR #323)
+	for _, word := range created {
+		if strings.HasPrefix(word, "LOOMATIC_LANE_GENERATION=") {
+			generations++
+		}
+	}
+	if generations != 1 {
+		t.Errorf("window new passes the generation %d times: %v", generations, created)
+	}
 	for index, word := range created {
 		if word == "-s" && created[index+1] != rexSession {
 			t.Errorf("session %v", created)
