@@ -40,12 +40,12 @@ func (c *Core) Parser() *parsed {
 	entry := c.Entry
 	description, epilog, _ := strings.Cut(entry.Doc, "\n\n")
 	top := cli.New(entry.Prog, description)
-	top.Epilog, top.Raw = epilog, true
+	top.Epilog, top.RawDescription = epilog, true
 	top.CommandDest, top.CommandMetavar = "action", "{start,restart,stop,list}"
 	top.Stdout, top.Stderr = c.Stdout, c.Stderr
 	p.top = top
 	metavar := c.Provider.WorkspaceMetavar()
-	p.start = top.HiddenCommand("start")
+	p.start = top.CommandWithoutHelp("start")
 	p.start.Arg(&p.name, "name", cli.One, "")
 	p.start.String(&p.cwd, "", "--cwd").Required()
 	p.readyOption = p.start.String(&p.ready, "regex that marks the service ready", "--ready")
@@ -54,42 +54,42 @@ func (c *Core) Parser() *parsed {
 		"--respawn").Metavar("SECONDS")
 	p.workspaceOption = p.start.String(&p.workspace, entry.StartWorkspaceHelp, "--workspace", "--session").
 		Metavar(metavar)
-	p.restart = top.HiddenCommand("restart")
+	p.restart = top.CommandWithoutHelp("restart")
 	p.restart.Arg(&p.name, "name", cli.One, "")
 	p.restartWorkspace = p.restart.String(&p.workspace, entry.RestartWorkspaceHelp, "--workspace", "--session").
 		Metavar(metavar)
-	p.stop = top.HiddenCommand("stop")
+	p.stop = top.CommandWithoutHelp("stop")
 	p.stop.Args(&p.names, "names", cli.Some, "")
-	p.list = top.HiddenCommand("list")
+	p.list = top.CommandWithoutHelp("list")
 	for _, command := range []*cli.Parser{p.start, p.restart, p.stop, p.list} {
 		command.String(&p.machine, entry.MachineHelp, "--machine")
 	}
 	for _, command := range []*cli.Parser{p.start, p.restart} {
 		// Hidden: the lane a caller on another machine runs this for (--machine forwards the caller's).
-		option := command.String(&p.laneGuard, "", "--lane-guard").Hidden()
+		option := command.String(&p.laneGuard, "", "--lane-guard").Suppress()
 		if command == p.start {
 			p.laneGuardOption = option
 		} else {
 			p.restartGuard = option
 		}
-		command.String(&p.laneAllow, "", "--lane-allow").Hidden()
+		command.String(&p.laneAllow, "", "--lane-allow").Suppress()
 	}
-	p.run = top.HiddenCommand("run") // the service's runner, in its pane
+	p.run = top.CommandWithoutHelp("run") // the service's runner, in its pane
 	p.run.Arg(&p.name, "name", cli.One, "")
 	p.run.String(&p.token, "", "--token").Required()
-	p.closed = top.HiddenCommand("closed") // the hook a pane's state change runs (the pane-state-hook capability)
+	p.closed = top.CommandWithoutHelp("closed") // the hook a pane's state change runs (the pane-state-hook capability)
 	p.closed.Arg(&p.pane, "pane", cli.One, "")
 	p.closedNameOption = p.closed.String(&p.closedName, "", "--name")
 	p.closedTokenOption = p.closed.String(&p.closedToken, "", "--token")
 	if entry.LegacyHooks {
 		// The hooks a pane herdr-service started before the generic runner still types.
-		p.exited = top.HiddenCommand("exited")
+		p.exited = top.CommandWithoutHelp("exited")
 		p.exited.Arg(&p.name, "name", cli.One, "")
 		p.exited.Arg(&p.code, "code", cli.One, "")
 		p.exited.Flag(&p.respawnFlag, "", "--respawn")
 		p.exited.String(&p.token, "", "--token").Required()
 		p.exited.Int(&p.proto, "", "--proto")
-		p.shell = top.HiddenCommand("shell")
+		p.shell = top.CommandWithoutHelp("shell")
 		p.shell.Arg(&p.name, "name", cli.One, "")
 		p.shell.String(&p.token, "", "--token").Required()
 		p.shell.String(&p.lane, "", "--lane").Required()

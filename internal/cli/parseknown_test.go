@@ -10,14 +10,14 @@ import (
 // as written; parse_known_args returns what it does not recognize.
 func TestHiddenRawAndKnown(t *testing.T) {
 	top := New("tool", "first line\n  indented line")
-	top.Raw = true
+	top.RawDescription = true
 	top.Epilog = "keep\n\n  this   spacing"
 	top.CommandDest, top.CommandMetavar = "action", "{start}"
 	start := top.Command("start", "start it")
 	var name, guard string
 	start.Arg(&name, "name", One, "")
-	start.String(&guard, "", "--lane-guard").Hidden()
-	top.HiddenCommand("run")
+	start.String(&guard, "", "--lane-guard").Suppress()
+	top.CommandWithoutHelp("run")
 	help := top.FormatHelp()
 	want := "usage: tool [-h] {start} ...\n\nfirst line\n  indented line\n\npositional arguments:\n  {start}\n" +
 		"    start     start it\n\noptions:\n  -h, --help  show this help message and exit\n\nkeep\n\n  this   spacing\n"

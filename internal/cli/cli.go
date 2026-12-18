@@ -74,7 +74,6 @@ type Option struct {
 	kind     kind
 	choices  []string
 	required bool
-	hidden   bool
 	given    bool
 	flag     *bool
 	text     *string
@@ -82,6 +81,7 @@ type Option struct {
 	list     *[]string
 	convert  func(string) (string, func(), error) // Func's: the converted value's text and what stores it
 	version  string
+	hidden   bool
 }
 
 // Choices limits the option's values to these.
@@ -92,9 +92,6 @@ func (o *Option) Required() *Option { o.required = true; return o }
 
 // Metavar names the option's value in the usage and help (default: its first long name, upper case).
 func (o *Option) Metavar(name string) *Option { o.metavar = name; return o }
-
-// Hidden is a transitional alias of Suppress (refactor/mux-go's name before develop's merge).
-func (o *Option) Hidden() *Option { return o.Suppress() }
 
 // Given reports whether the command line set the option (a Python default of None, told from a given value).
 func (o *Option) Given() bool { return o.given }
@@ -140,7 +137,6 @@ type Parser struct {
 	Prog           string
 	Description    string
 	Epilog         string // printed after the options in the help
-	Raw            bool   // transitional alias of RawDescription (refactor/mux-go's name before develop's merge)
 	Usage          string // replaces the generated usage line (after "usage: ") when set
 	RawDescription bool   // the description and epilog printed as they are (argparse's RawDescriptionHelpFormatter)
 	CommandDest    string // the subcommands' name in messages (argparse's dest), default "command"
@@ -152,7 +148,7 @@ type Parser struct {
 	groups      [][]*Option
 	commands    []*Parser
 	commandHelp map[string]string
-	unlisted    map[string]bool // subcommands added without help (CommandWithoutHelp): not in the help's list
+	unlisted    map[string]bool
 	name        string
 	parent      *Parser
 	chosen      *Parser
@@ -289,9 +285,6 @@ func (p *Parser) CommandWithoutHelp(name string) *Parser {
 	p.unlisted[name] = true
 	return sub
 }
-
-// HiddenCommand is a transitional alias of CommandWithoutHelp (refactor/mux-go's name before develop's merge).
-func (p *Parser) HiddenCommand(name string) *Parser { return p.CommandWithoutHelp(name) }
 
 // ParseKnown is argparse's parse_known_args: Parse, the arguments it does not recognize returned instead of refused.
 func (p *Parser) ParseKnown(args []string) ([]string, error) { return p.parse(args) }

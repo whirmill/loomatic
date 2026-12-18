@@ -273,7 +273,7 @@ func (p *Parser) FormatHelp() string {
 	var out strings.Builder
 	out.WriteString(p.FormatUsage())
 	text := func(text string) string {
-		if p.raw() {
+		if p.RawDescription {
 			return text
 		}
 		return strings.Join(wrap(text, width), "\n")
@@ -310,14 +310,11 @@ func (p *Parser) FormatHelp() string {
 	if p.Epilog != "" {
 		out.WriteString("\n" + text(p.Epilog) + "\n")
 	}
-	if p.raw() { // argparse collapses the blank lines a raw text adds and ends the help with one newline
+	if p.RawDescription { // argparse collapses the blank lines a raw text adds and ends the help with one newline
 		return strings.TrimRight(longBreak.ReplaceAllString(out.String(), "\n\n"), "\n") + "\n"
 	}
 	return out.String()
 }
-
-// raw tells whether the description and epilog print as written (RawDescription, or its transitional alias Raw).
-func (p *Parser) raw() bool { return p.RawDescription || p.Raw }
 
 // PrintHelp writes FormatHelp to stdout.
 func (p *Parser) PrintHelp() { fmt.Fprint(p.stdout(), p.FormatHelp()) }

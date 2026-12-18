@@ -1,0 +1,319 @@
+package notify
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/provider"
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+var (
+	control   = regexp.MustCompile("[\x00-\x08\x0b-\x1f\x7f\u0080-\u009f]")
+	tail      = regexp.MustCompile(`[\s*_` + "`" + `)\]"'>.:]*$`)
+	paragraph = regexp.MustCompile(`\n\s*\n`)
+)
+
+// text is str(value or "").
+func text(value any) string {
+	if !pyjson.Truthy(value) {
+		return ""
+	}
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return pyjson.Str(value)
+}
+
+func clean(value any, limit int) string {
+	cleaned := strings.TrimSpace(control.ReplaceAllString(text(value), " "))
+	runes := []rune(cleaned)
+	if len(runes) <= limit {
+		return cleaned
+	}
+	return strings.TrimRight(string(runes[:limit-1]), " \t\n\r\v\f") + "…"
+}
+
+func bounded(lines []string, limit int) string {
+	joined := strings.TrimSpace(strings.Join(lines, "\n"))
+	runes := []rune(joined)
+	if len(runes) <= limit {
+		return joined
+	}
+	return strings.TrimRight(string(runes[:limit-1]), " \t\n\r\v\f") + "…"
+}
+
+// pick is the first of names among mapping's keys, matched without case.
+func pick(mapping *pyjson.Object, names ...string) any {
+	folded := map[string]any{}
+	for _, key := range mapping.Keys() {
+		folded[strings.ToLower(key)] = mapping.Value(key)
+	}
+	for _, name := range names {
+		if value, ok := folded[strings.ToLower(name)]; ok {
+			return value
+		}
+	}
+	return nil
+}
+
+func optionText(option any) string {
+	if object, ok := option.(*pyjson.Object); ok {
+		return clean(pick(object, "label", "text", "title", "value"), maxLine)
+	}
+	return clean(option, maxLine)
+}
+
+// questionsText is the question(s) and their options of a question tool's arguments; "" when none is found.
+func questionsText(arguments any) string {
+	object, ok := arguments.(*pyjson.Object)
+	if !ok {
+		return ""
+	}
+	entries, ok := pick(object, "questions").([]any)
+	if !ok {
+		entries = nil
+		if pyjson.Truthy(pick(object, "question")) {
+			entries = []any{object}
+		}
+	}
+	var lines []string
+	for _, entry := range entries[:min(4, len(entries))] {
+		item, ok := entry.(*pyjson.Object)
+		if !ok {
+			if s, ok := entry.(string); ok && strings.TrimSpace(s) != "" {
+				lines = append(lines, "", clean(s, maxLine))
+			}
+			continue
+		}
+		question := clean(pick(item, "question", "text", "prompt"), maxLine)
+		header := clean(pick(item, "header"), 40)
+		if question == "" {
+			continue
+		}
+		if header != "" {
+			question = "[" + header + "] " + question
+		}
+		lines = append(lines, "", question)
+		if options, ok := pick(item, "options").([]any); ok {
+			index := 0
+			for _, option := range options[:min(6, len(options))] {
+				index++
+				if label := optionText(option); label != "" {
+					lines = append(lines, fmt.Sprintf("  %d. %s", index, label))
+				}
+			}
+		}
+	}
+	return bounded(lines, maxBody)
+}
+
+// endsOnQuestion is the last paragraph of an assistant message when it ends on a question, else "".
+func endsOnQuestion(message string) string {
+	var paragraphs []string
+	for _, part := range paragraph.Split(strings.TrimSpace(message), -1) {
+		if strings.TrimSpace(part) != "" {
+			paragraphs = append(paragraphs, strings.TrimSpace(part))
+		}
+	}
+	if len(paragraphs) == 0 {
+		return ""
+	}
+	last := paragraphs[len(paragraphs)-1]
+	lines := strings.Split(last, "\n")
+	if !strings.HasSuffix(tail.ReplaceAllString(lines[len(lines)-1], ""), "?") {
+		return ""
+	}
+	for index, line := range lines {
+		lines[index] = clean(line, maxBody)
+	}
+	return bounded(lines, maxBody)
+}
+
+// ask is what a hook found: the harness, the question and where the session runs.
+type ask struct {
+	harness, body, cwd, kind string
+}
+
+// extract is the question in a harness payload; nil when the event is not one to forward.
+func extract(harness string, payload any) *ask {
+	object, ok := payload.(*pyjson.Object)
+	if !ok {
+		return nil
+	}
+	cwd := text(object.Value("cwd"))
+	switch harness {
+	case "claude":
+		event := object.Value("hook_event_name")
+		if event == "PreToolUse" && object.Value("tool_name") == "AskUserQuestion" {
+			body := questionsText(object.Value("tool_input"))
+			if body == "" {
+				body = "Claude Code asks you a question."
+			}
+			return &ask{harness, body, cwd, "question"}
+		}
+		if event == "Notification" {
+			kind, hasKind := object.Value("notification_type"), object.Has("notification_type") &&
+				object.Value("notification_type") != nil
+			message := clean(object.Value("message"), maxLine)
+			if kind == "permission_prompt" || (!hasKind && strings.Contains(strings.ToLower(message), "permission")) {
+				if message == "" {
+					message = "Claude Code needs your permission."
+				}
+				return &ask{harness, message, cwd, "permission"}
+			}
+		}
+		return nil
+	case "codex":
+		if kind := object.Value("type"); kind != nil && kind != "agent-turn-complete" {
+			return nil
+		}
+		message := object.Value("last-assistant-message")
+		if !pyjson.Truthy(message) {
+			message = object.Value("last_assistant_message")
+		}
+		body := ""
+		if s, ok := message.(string); ok {
+			body = endsOnQuestion(s)
+		}
+		if body == "" {
+			return nil
+		}
+		return &ask{harness, body, cwd, "question"}
+	case "pi":
+		arguments := any(object)
+		if input, ok := object.Value("input").(*pyjson.Object); ok {
+			arguments = input
+		}
+		body := questionsText(arguments)
+		if body == "" {
+			body = "Pi asks you a question."
+		}
+		return &ask{harness, body, cwd, "question"}
+	case "agy":
+		call, ok := object.Value("toolCall").(*pyjson.Object)
+		if !ok {
+			call = pyjson.NewObject()
+		}
+		name := text(call.Value("name"))
+		lowered := strings.ToLower(name)
+		if name != "" && !strings.Contains(lowered, "question") && !strings.Contains(lowered, "ask") {
+			return nil
+		}
+		if cwd == "" {
+			if paths, ok := object.Value("workspacePaths").([]any); ok && len(paths) > 0 {
+				cwd = pyjson.Str(paths[0])
+			}
+		}
+		arguments := call.Value("args")
+		if s, ok := arguments.(string); ok {
+			if decoded, err := pyjson.Loads(s); err == nil {
+				arguments = decoded
+			}
+		}
+		body := questionsText(arguments)
+		if body == "" {
+			body = "Antigravity asks you a question."
+		}
+		return &ask{harness, body, cwd, "question"}
+	}
+	return nil
+}
+
+// projectOf is the Git checkout's directory name (a worktree's own), else the directory's.
+func projectOf(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rexTimeoutS*float64(time.Second)))
+	defer cancel()
+	command := exec.CommandContext(ctx, "git", "-C", cwd, "rev-parse", "--show-toplevel")
+	if out, err := command.Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return filepath.Base(strings.TrimSpace(string(out)))
+	}
+	return filepath.Base(cwd)
+}
+
+// whereOf is (session or workspace label, block or pane label) of a terminal through its provider's Describe.
+func whereOf(name, handle string) (session, label string) {
+	defer func() {
+		if recover() != nil {
+			session, label = "", ""
+		}
+	}()
+	session, label = provider.New(name, "mux-notify").Describe(handle)
+	return clean(session, 60), clean(label, 60)
+}
+
+type message struct {
+	title, body string
+	tags        []string
+	priority    int64
+}
+
+func hostname() string {
+	name, _ := os.Hostname()
+	return strings.SplitN(name, ".", 2)[0]
+}
+
+// compose is a message: the title the harness and project, the body where it runs then the question.
+func compose(harnessLabel, project, body, block, kind string, where *[2]string, herdrPane string) message {
+	host := hostname()
+	terminal, handle := "Rex", block
+	if herdrPane != "" {
+		terminal, handle = "Herdr", herdrPane
+	}
+	session, label := "", ""
+	switch {
+	case where != nil:
+		session, label = where[0], where[1]
+	case handle != "":
+		backend := "rex"
+		if herdrPane != "" {
+			backend = "herdr"
+		}
+		session, label = whereOf(backend, handle)
+	}
+	var place string
+	switch {
+	case session != "" || label != "":
+		var parts []string
+		for _, part := range []string{session, label} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		place = fmt.Sprintf("%s %s on %s", terminal, strings.Join(parts, " / "), host)
+	case handle != "":
+		place = fmt.Sprintf("%s %s on %s", terminal, handle, host)
+	default:
+		place = "on " + host
+	}
+	verb := "asks"
+	switch kind {
+	case "permission":
+		verb = "needs your permission"
+	case "waiting":
+		verb = "is waiting for you"
+	}
+	in := ""
+	if project != "" {
+		in = " in " + project
+	}
+	lines := []string{place}
+	if body != "" {
+		lines = append(lines, "", body)
+	}
+	tags := []string{"question"}
+	if kind == "waiting" {
+		tags = []string{"hourglass"}
+	}
+	return message{title: clean(fmt.Sprintf("%s root%s %s", harnessLabel, in, verb), maxTitle),
+		body: bounded(lines, maxBody), tags: tags}
+}

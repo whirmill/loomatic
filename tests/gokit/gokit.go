@@ -424,3 +424,41 @@ func ReadTOML(t testing.TB, path string, v any) {
 		t.Fatalf("gokit: %s has keys the value does not decode: %v", path, undecoded)
 	}
 }
+
+// Module is the repository's Go module path (go.mod's module line): RepoPath finds the checkout by it.
+const Module = "github.com/whirmill/loomatic"
+
+// RepoPath returns the absolute path of rel (slash-separated, relative to the repository root) in the checkout the
+// test runs from: the nearest directory above the working directory (a package's, under go test) whose go.mod
+// declares Module. It is the one way a Go suite reads a file of the repository in place, so tests/repo/test_ci_paths.py
+// (GO_DOC_READ) sees a suite's doc reads and puts the docs in its unit's CI closure: write rel as one literal.
+func RepoPath(t testing.TB, rel string) string {
+	t.Helper()
+	if filepath.IsAbs(rel) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		t.Fatalf("gokit: RepoPath(%q): not a path inside the repository", rel)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("gokit: RepoPath: the working directory: %v", err)
+	}
+	for {
+		if data, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil && declares(string(data), Module) {
+			return filepath.Join(dir, filepath.FromSlash(rel))
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("gokit: RepoPath(%q): no go.mod of %s above the working directory", rel, Module)
+		}
+		dir = parent
+	}
+}
+
+// declares reports whether a go.mod's text declares module path.
+func declares(gomod, path string) bool {
+	for _, line := range strings.Split(gomod, "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "module" && strings.Trim(fields[1], `"`) == path {
+			return true
+		}
+	}
+	return false
+}
