@@ -114,17 +114,23 @@ func TestExactVersionPin(t *testing.T) {
 	if pin != Pin {
 		t.Fatalf("installer/mise.toml pins playwright-cli %q, this helper %q: verify the adapter before moving it", pin, Pin)
 	}
-	probe, _ := os.ReadFile(filepath.Join(root, "installer/checks/check_browser_runtime.py"))
+	probe, err := os.ReadFile(filepath.Join(root, "installer/checks/check_browser_runtime.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(string(probe), "=='"+pin+"'") {
 		t.Errorf("check_browser_runtime.py does not check the pinned %s", pin)
 	}
 	versions := regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`)
 	for _, name := range []string{"skills/browser-debug/SKILL.md", "tools/helpers/internal/browsersession/browsersession.go"} {
-		data, _ := os.ReadFile(filepath.Join(root, name))
-		for _, found := range versions.FindAllString(string(data), -1) {
-			if found != pin {
-				t.Errorf("%s names playwright-cli %s, installer/mise.toml pins %s", name, found, pin)
-			}
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := versions.FindAllString(string(data), -1) // the Python's set(found) == {pin}: the pin, and only it
+		slices.Sort(found)
+		if found = slices.Compact(found); !slices.Equal(found, []string{pin}) {
+			t.Errorf("%s names playwright-cli %q, installer/mise.toml pins %s", name, found, pin)
 		}
 	}
 }
