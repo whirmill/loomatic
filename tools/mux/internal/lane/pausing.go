@@ -37,11 +37,18 @@ func strerror(err error) string {
 	return "OSError"
 }
 
+// pausedNow and readPauseMarker are Paused as RemoteMain calls it and the marker's read in Paused (seams: the Python
+// tests patch pausing.paused and Path.read_bytes).
+var (
+	pausedNow       = Paused
+	readPauseMarker = os.ReadFile
+)
+
 // Paused is the pause marker here, or nil when remote starts are not paused. Only a missing marker is no pause.
 func Paused() *pyjson.Object {
 	path := PauseMarkerPath()
 	for range 3 {
-		raw, err := os.ReadFile(path)
+		raw, err := readPauseMarker(path)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) || isNotDir(err) {
 				return unreadablePause(path, strerror(err))
@@ -157,7 +164,7 @@ func RemoteMain(argv []string) (int, error) {
 	}
 	op := parser.Chosen().Name()
 	if op == "status" {
-		marker := Paused()
+		marker := pausedNow()
 		switch {
 		case asJSON && marker == nil:
 			fmt.Fprintln(stdout, "null")
@@ -180,9 +187,10 @@ func RemoteMain(argv []string) (int, error) {
 	if op == "resume" {
 		var marker *pyjson.Object
 		err := RecordsLocked(&timeout, false, func() error {
-			marker = Paused()
+			marker = pausedNow()
 			if marker != nil {
-				if err := os.Remove(path); err != nil {
+				if err := syscall.Unlink(path); err != nil { // never os.Remove: Path.unlink removes no directory
+					err = &os.PathError{Op: "unlink", Path: path, Err: err}
 					return Fail("cannot remove the pause marker %s: %s; remove it by hand", path, osErrorText(err))
 				}
 			}
@@ -216,7 +224,7 @@ func RemoteMain(argv []string) (int, error) {
 		"lane", lane, "time", time.Now().Format("2006-01-02T15:04:05-07:00"))
 	var before *pyjson.Object
 	err = RecordsLocked(&timeout, true, func() error {
-		before = Paused()
+		before = pausedNow()
 		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 			return err
 		}
