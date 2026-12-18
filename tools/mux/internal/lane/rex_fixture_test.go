@@ -328,3 +328,16 @@ func fileText(path string) string {
 	data, _ := os.ReadFile(path)
 	return string(data)
 }
+
+// addBlock adds another live block of the session (another coordinator's).
+func (f *rexFixture) addBlock(block, label string) {
+	state := f.rexState()
+	state["blocks"].(map[string]any)[block] = map[string]any{"window_id": "window:77", "session": rexSession,
+		"label": label}
+	f.writeJSON(f.state, state)
+}
+
+func (f *rexFixture) hasBlock(block string) bool {
+	_, ok := f.rexState()["blocks"].(map[string]any)[block]
+	return ok
+}

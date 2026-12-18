@@ -3,9 +3,11 @@ package lane
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -103,4 +105,58 @@ func assign(t *testing.T, directory, lane string, sent float64, resultFile, send
 		t.Fatal(err)
 	}
 	return record
+}
+
+// detachedSleep is a process in its own group whose parent exits at once (a running mux-job's runner and job group);
+// it is killed with the test.
+func detachedSleep(t *testing.T) int {
+	t.Helper()
+	out, err := exec.Command("/bin/sh", "-c", "set -m; sleep 120 </dev/null >/dev/null 2>&1 & echo $!").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	fmt.Sscan(string(out), &pid)
+	t.Cleanup(func() {
+		syscall.Kill(-pid, syscall.SIGKILL)
+		syscall.Kill(pid, syscall.SIGKILL)
+	})
+	return pid
+}
+
+// writeJob writes a mux-job record (mux_job's layout) owned by lane ("" for none), with its log and, when finished,
+// its result.
+func writeJob(t *testing.T, root, name, lane, state, backend string, pid int, log string, endedAgo float64,
+	extra map[string]any) string {
+	t.Helper()
+	directory := filepath.Join(root, "mux-job", backend)
+	os.MkdirAll(filepath.Join(directory, name, ".meta"), 0o700)
+	now := float64(time.Now().UnixNano()) / 1e9
+	record := map[string]any{"name": name, "token": "tok-" + name, "state": state, "summary": "pytest",
+		"backend": backend, "started_at": now - endedAgo - 30, "created_at": now - endedAgo - 31, "cwd": "/tmp"}
+	if lane != "" {
+		record["owner_lane"] = lane
+	}
+	if state == "running" {
+		record["runner_pid"], record["job_pgid"] = pid, pid
+	} else {
+		code, outcome := 1, "BLOCKED exit 1"
+		if state == "done" {
+			code, outcome = 0, "done"
+		}
+		record["ended_at"], record["duration_s"], record["exit_code"] = now-endedAgo, 30.0, code
+		os.WriteFile(filepath.Join(directory, name+".result"), []byte("mux-job "+name+"\nRESULT: "+outcome+"\n"), 0o644)
+	}
+	for key, value := range extra {
+		record[key] = value
+	}
+	data, _ := json.Marshal(record)
+	os.WriteFile(filepath.Join(directory, name+".json"), data, 0o644)
+	os.WriteFile(filepath.Join(directory, name, ".meta", "log"), []byte(log), 0o644)
+	return directory
+}
+
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
 }
