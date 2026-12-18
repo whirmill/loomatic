@@ -448,8 +448,8 @@ func UpdateRecord(path string, change func(*pyjson.Object) bool, bestEffort bool
 	return written, err
 }
 
-// writeJSON is mux_shared.write_json (atomic, 0644).
-func writeJSON(path string, data any) error { return shared.WriteJSON(path, data, false) }
+// writeJSON is mux_shared.write_json (atomic, 0644, flushed to disk before the replace).
+func writeJSON(path string, data any) error { return shared.WriteJSON(path, data, true) }
 
 // readJSON is mux_shared.read_json.
 func readJSON(path string) *pyjson.Object { return shared.ReadJSON(path) }
@@ -636,7 +636,7 @@ func PutLocal(lane, name string, data []byte) (string, bool, error) {
 	}
 	target := filepath.Join(directory, name)
 	replaced := exists(target)
-	if err := shared.ReplaceFile(target, data, false, 0o644); err != nil {
+	if err := shared.ReplaceFile(target, data, true, 0o644); err != nil {
 		return "", false, err
 	}
 	return target, replaced, nil

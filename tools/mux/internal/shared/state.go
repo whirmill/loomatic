@@ -105,7 +105,7 @@ func ReplaceFile(path string, data []byte, fsync bool, mode os.FileMode) error {
 		return fail(err)
 	}
 	if fsync {
-		if err := scratch.Sync(); err != nil {
+		if err := Fsync(scratch); err != nil {
 			return fail(err)
 		}
 	}
@@ -116,12 +116,19 @@ func ReplaceFile(path string, data []byte, fsync bool, mode os.FileMode) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, path); err != nil {
+	if err := Rename(name, path); err != nil {
 		os.Remove(name)
 		return err
 	}
 	return nil
 }
+
+// Fsync and Rename are ReplaceFile's flush and replace (seams: a test makes one fail, as the Python tests patch
+// os.fsync and os.replace).
+var (
+	Fsync  = func(file *os.File) error { return file.Sync() }
+	Rename = os.Rename
+)
 
 // WriteJSON writes a JSON state record atomically, as json.dumps(data) prints it.
 func WriteJSON(path string, data any, fsync bool) error {

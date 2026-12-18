@@ -470,7 +470,7 @@ func (g *Guard) coordinatorGone(pane string) {
 	if exists(seen) {
 		return
 	}
-	if err := shared.ReplaceFile(seen, []byte(strings.Join(lanes, " ")), false, 0o644); err != nil {
+	if err := shared.ReplaceFile(seen, []byte(strings.Join(lanes, " ")), true, 0o644); err != nil {
 		panic(err)
 	}
 	g.notify(fmt.Sprintf("Coordinator pane %s is gone with %d open lane(s)", pane, len(lanes)),

@@ -154,7 +154,7 @@ func WriteAssignment(directory string, record *pyjson.Object) (*pyjson.Object, e
 		return nil, err
 	}
 	if err := shared.WritePrivate(filepath.Join(directory, RecordName), []byte(pyjson.Dump(pyjson.SortKeys(data))),
-		false); err != nil {
+		true); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -384,7 +384,7 @@ func WriteCursor(directory, who string, sendID any, fields *pyjson.Object) (*pyj
 	if err != nil {
 		return nil, err
 	}
-	return data, shared.WritePrivate(path, []byte(pyjson.Dump(pyjson.SortKeys(data))), false)
+	return data, shared.WritePrivate(path, []byte(pyjson.Dump(pyjson.SortKeys(data))), true)
 }
 
 // DropCursors removes every caller's cursor in directory (but those for the send keep, when not ""): how many.
