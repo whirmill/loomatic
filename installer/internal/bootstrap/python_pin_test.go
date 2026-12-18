@@ -578,3 +578,101 @@ func TestVerificationRejectsWrongMinorBelowMinAndBrokenInterpreter(t *testing.T)
 		t.Error("a broken candidate replaced the pre-seeded HOOK_PYTHON")
 	}
 }
+
+func (m *pinMachine) launchers() *py.Object { return py.Dict(m.lit.Value("FIXTURE_LAUNCHERS")) }
+
+func (m *pinMachine) pythonLauncher() string { return py.Str(m.lit.Value("FIXTURE_PYTHON_LAUNCHER")) }
+
+// Installed Python launchers pin `#!<home>/.local/lib/loomatic/python3`; repo copies keep env python3.
+func TestInstalledPythonLaunchersUseHookPythonLinkShebangAndRepoUnchanged(t *testing.T) {
+	m := newPinMachine(t)
+	m.ok(m.install(pythonRun{}))
+	link := m.notDangling("")
+	expected, resolved := "#!"+link, "#!"+readlink(t, link)
+	launchers := m.launchers()
+	for _, name := range launchers.Keys() {
+		source := filepath.Join(m.repo, py.Str(m.lit.Value("FIXTURE_SOURCE_DIR")), name)
+		repoText := readText(t, source)
+		if repoText != py.Str(launchers.Value(name)) {
+			t.Errorf("the install changed the repository copy of %s", name)
+		}
+		installed := filepath.Join(m.home, ".local/bin", name)
+		info, err := os.Lstat(installed)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+			t.Fatalf("%s is no executable regular file", installed)
+		}
+		repoLines, installedLines := strings.Split(repoText, "\n"), strings.Split(readText(t, installed), "\n")
+		if repoLines[0] != "#!/usr/bin/env python3" {
+			// Non-Python shell launchers keep their shell shebangs (and every other byte).
+			if readText(t, installed) != repoText {
+				t.Errorf("installed shell launcher %s differs", name)
+			}
+			continue
+		}
+		if installedLines[0] != expected || installedLines[0] == resolved || !slices.Equal(installedLines[1:], repoLines[1:]) {
+			t.Errorf("%s: shebang %q, want %q (the link, not its target)", name, installedLines[0], expected)
+		}
+	}
+	// The repository copy still runs directly from the checkout.
+	command := exec.Command(filepath.Join(m.repo, "bin", m.pythonLauncher()), "--help")
+	command.Env = m.env(pythonRun{withoutUV: true})
+	command.Env = append(command.Env, "PATH="+filepath.Dir(m.python)+":"+gokit.SystemPath())
+	out, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "usage: "+m.pythonLauncher()) {
+		t.Errorf("the repository copy: %v %s", err, out)
+	}
+}
+
+func TestInstalledLauncherHelpRunsDirectlyOnPinnedPythonWithoutPathPython3(t *testing.T) {
+	m := newPinMachine(t)
+	if realPinned(m.pin) == "" {
+		t.Skipf("no real Python %s binary on this host to execute the `#!` line directly", m.pin)
+	}
+	m.ok(m.install(pythonRun{}))
+	link := m.notDangling("")
+	if !inside(readlink(t, link), m.loomaticPython) {
+		t.Fatalf("HOOK_PYTHON -> %s", readlink(t, link))
+	}
+	// A failing decoy python3 first on PATH: the installed launcher runs on its `#!` line, never PATH's python3.
+	decoy := filepath.Join(m.base, "decoy-bin/python3")
+	writeText(t, decoy, "#!/bin/sh\necho 'decoy python3 must not run' >&2\nexit 99\n")
+	if err := os.Chmod(decoy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(filepath.Join(m.home, ".local/bin", m.pythonLauncher()), "--help")
+	command.Env = append(m.env(pythonRun{withoutUV: true}), "PATH="+gokit.SystemPath(filepath.Dir(decoy)))
+	command.Dir = m.base
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err != nil || !strings.Contains(stdout.String(), "usage: "+m.pythonLauncher()) ||
+		!strings.Contains(stdout.String(), "python "+m.pin) || stderr.String() != "" {
+		t.Errorf("%v: %s %s", err, stdout.String(), stderr.String())
+	}
+}
+
+// `--dry-run` plans the pin without calling `uv python install` or mutating the home.
+func TestDryRunChangesNothingInFreshOrSeededHome(t *testing.T) {
+	m := newPinMachine(t)
+	planned := func(output string) bool {
+		return strings.Contains(output, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR"))) ||
+			(regexp.MustCompile(`\buv\b`).MatchString(output) && strings.Contains(output, m.pin))
+	}
+	fresh := m.ok(m.install(pythonRun{dryRun: true}))
+	if entries, _ := os.ReadDir(m.home); len(entries) != 0 {
+		t.Errorf("the dry run mutated the empty home: %v", entries)
+	}
+	if len(m.pythonInstalls()) != 0 || !planned(fresh.output) {
+		t.Errorf("installs %v: %s", m.pythonInstalls(), tail(fresh.output))
+	}
+	// Seeded home: pre-seeded HOOK_PYTHON and existing launcher bytes stay untouched.
+	preseeded := m.preseeded("")
+	launcher := filepath.Join(m.home, ".local/bin", m.pythonLauncher())
+	sentinel := "#!/usr/bin/env python3\n# sentinel unchanged by dry-run\n"
+	writeText(t, launcher, sentinel)
+	m.clearUVLog()
+	seeded := m.ok(m.install(pythonRun{dryRun: true}))
+	if len(m.pythonInstalls()) != 0 || lexists(m.loomaticPython) || readlink(t, m.hookPython()) != preseeded ||
+		readText(t, launcher) != sentinel || !planned(seeded.output) {
+		t.Errorf("the dry run changed the seeded home: %s", tail(seeded.output))
+	}
+}
