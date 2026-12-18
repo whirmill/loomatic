@@ -461,8 +461,18 @@ func (c *Core) Busy(pane string, data Record) (bool, error) {
 	return c.Provider.PaneBusy(pane)
 }
 
-// StateOf is this record's state from its own pane, and whether the pane is open.
-func (c *Core) StateOf(name string, data Record) (string, bool, error) {
+// StateOf is this record's state from its own pane, and whether the pane is open. A knob that is not a number (Knob's
+// *Error panic, a ServiceError the Python's state_of raises) is its error, as the provider's are.
+func (c *Core) StateOf(name string, data Record) (state string, open bool, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			failure, ok := recovered.(*Error)
+			if !ok {
+				panic(recovered)
+			}
+			state, open, err = "", false, failure
+		}
+	}()
 	if data.Truthy("stopped_at") {
 		return "stopped", false, nil
 	}

@@ -245,27 +245,60 @@ type Running interface {
 // exit; *ErrCallTimeout past the bound (killed and reaped); the start's error when it cannot start.
 func BoundedCall(argv, env []string, timeout float64, running Running) (Finished, error) {
 	command := shared.Command(argv, env)
-	var stdout, stderr bytes.Buffer
-	command.Stdout, command.Stderr = &stdout, &stderr
-	if err := command.Start(); err != nil {
+	// Its own pipes, not exec's copiers: Wait then reaps the process alone, and past the bound the reads end when
+	// the pipes close (client.bounded_call's kill()+wait(), not communicate(): a child of it may still hold them).
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
+		return Finished{}, err
+	}
+	errRead, errWrite, err := os.Pipe()
+	if err != nil {
+		outRead.Close()
+		outWrite.Close()
+		return Finished{}, err
+	}
+	defer outRead.Close()
+	defer errRead.Close()
+	command.Stdout, command.Stderr = outWrite, errWrite
+	err = command.Start()
+	outWrite.Close()
+	errWrite.Close()
+	if err != nil {
 		return Finished{}, err
 	}
 	if running != nil {
 		running.Add(command)
 		defer running.Remove(command)
 	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
+	var stdout, stderr bytes.Buffer
+	read := make(chan struct{}, 2)
+	go func() { stdout.ReadFrom(outRead); read <- struct{}{} }()
+	go func() { stderr.ReadFrom(errRead); read <- struct{}{} }()
+	exited := make(chan struct{})
+	go func() { command.Wait(); close(exited) }()
 	var timer <-chan time.Time
 	if timeout > 0 {
 		timer = time.After(time.Duration(timeout * float64(time.Second)))
 	}
-	select {
-	case <-done:
-	case <-timer:
-		command.Process.Kill()
-		<-done
-		return Finished{}, &ErrCallTimeout{argv, timeout}
+	reads := 2
+	for exited != nil || reads > 0 { // its exit and the end of both pipes, within the bound
+		select {
+		case <-exited:
+			exited = nil
+		case <-read:
+			reads--
+		case <-timer:
+			command.Process.Kill()
+			if exited != nil {
+				<-exited // reaped: it cannot hold the pipes, only a child of it can
+			}
+			outRead.Close() // ends the reads a child of it would keep open
+			errRead.Close()
+			for ; reads > 0; reads-- {
+				<-read
+			}
+			return Finished{}, &ErrCallTimeout{argv, timeout}
+		}
 	}
 	return Finished{ExitCode(command.ProcessState), stdout.String(), stderr.String()}, nil
 }
