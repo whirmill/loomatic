@@ -191,3 +191,19 @@ func TestTheRunnerGetsNoSeamUnlessBothItsVariablesAreSet(t *testing.T) {
 		}
 	}
 }
+
+// The harness starts with SIGTTOU at its default, as lane_runner.py resets it in the child: the runner ignores it
+// only for its own tcsetpgrp, and an ignored signal would survive the exec (review B of PR #323).
+func TestTheHarnessDoesNotInheritAnIgnoredSIGTTOU(t *testing.T) {
+	perl, err := exec.LookPath("perl")
+	if err != nil {
+		t.Skip("no perl to read the harness's SIGTTOU disposition")
+	}
+	command := exec.Command(os.Args[0])
+	command.Env = gokit.With(os.Environ(), ttouRunEnv+"="+perl)
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // no controlling terminal: never the user's
+	out, err := command.Output()
+	if err != nil || strings.TrimSpace(string(out)) != "0" {
+		t.Fatalf("the harness's exit %q (3: it inherited SIGTTOU ignored): %v", out, err)
+	}
+}

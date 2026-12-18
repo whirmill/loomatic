@@ -31,6 +31,9 @@ const (
 	// groupRaceEnv: run that many harnesses through runHarness and print the failures; groupProbeEnv: be one.
 	groupRaceEnv  = "LANE_TEST_GROUP_RACE"
 	groupProbeEnv = "LANE_TEST_GROUP_PROBE"
+	// ttouRunEnv names a perl that runHarness runs as the harness, its exit printed (3: it inherited SIGTTOU
+	// ignored; a Go probe cannot tell: its runtime installs its own SIGTTOU handler over an inherited SIG_IGN).
+	ttouRunEnv = "LANE_TEST_TTOU_RUN"
 	// streamSpawnEnv names the pid file the bare rex events writes: the stream is started, SIGTERM comes meanwhile.
 	streamSpawnEnv = "LANE_TEST_STREAM_SPAWN"
 )
@@ -105,6 +108,10 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 		os.Exit(2)
+	}
+	if perl := os.Getenv(ttouRunEnv); perl != "" { // the runner's half: one harness, its exit printed
+		fmt.Println(runHarness([]string{perl, "-e", "exit((($SIG{TTOU} || q()) eq q(IGNORE)) ? 3 : 0)"}))
+		os.Exit(0)
 	}
 	if runs := os.Getenv(groupRaceEnv); runs != "" { // runs harnesses through runHarness, as the runner does
 		var limit, failed int

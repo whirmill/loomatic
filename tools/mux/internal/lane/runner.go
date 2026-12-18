@@ -74,8 +74,10 @@ func runHarness(argv []string) int {
 	}
 	caught := make(chan os.Signal, 8) // SIGINT and SIGQUIT reach the harness only (a handler: the harness's default)
 	signal.Notify(caught, syscall.SIGINT, syscall.SIGQUIT)
-	signal.Ignore(syscall.SIGTTOU)
 	defer signal.Stop(caught)
+	// SIGTTOU stays at its default for the harness: an ignored signal survives the exec (lane_runner.py resets it in
+	// the child). ForkExec's TIOCSPGRP runs with signals blocked; only this runner's own tcsetpgrp, from the
+	// background, ignores it below (a caught one would restart that call for ever on Linux).
 	path, err := exec.LookPath(argv[0])
 	pid := 0
 	if err == nil {
@@ -105,6 +107,7 @@ func runHarness(argv []string) int {
 		break
 	}
 	if tty >= 0 {
+		signal.Ignore(syscall.SIGTTOU) // until the login shell's exec resets it (RunnerMain)
 		tcsetpgrp(tty, syscall.Getpgrp())
 		syscall.Close(tty)
 	}
