@@ -1,6 +1,6 @@
 ---
 name: forge-pr-workflow
-description: Track implementation through an issue and a draft PR on GitHub (gh) or merge request on GitLab (glab), and inspect, summarize or review PRs/MRs, checks, pipelines and CI. Use for any GitHub or GitLab issue/PR/MR work.
+description: Track implementation through an issue and a draft PR on GitHub (gh) or merge request on GitLab (glab), and inspect, summarize or review PRs/MRs, checks, pipelines and CI. Use for any GitHub or GitLab issue/PR/MR/Project work.
 ---
 
 # GitHub and GitLab work
