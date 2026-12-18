@@ -573,3 +573,20 @@ func TestAReusedAppDecidesGoReadinessAgainForEachInstall(t *testing.T) {
 		t.Errorf("stopped %v: the second install kept the first one's Go readiness", a.StoppedComponents)
 	}
 }
+
+// The selection's preflight before Go readiness leaves its kits to their own after their migration (#311, PR #321's
+// re-review): a selection of kits only checks no component, never the doctor's every component (a nil list).
+func TestTheSelectionPreflightOfKitsOnlyChecksNoComponent(t *testing.T) {
+	a := newTestApp(t, fixtureRepo(t), tempHome(t), false, nil)
+	var asked [][]string
+	a.stubs = &Stubs{Doctor: func(_ *App, components []string, _ bool) *py.Object {
+		asked = append(asked, components)
+		return py.NewObject("issues", []any{})
+	}}
+	if err := a.selectionPreflight([]string{"colab-llm"})(); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] == nil || len(asked[0]) != 0 {
+		t.Errorf("the doctor checked %#v, want one check of no component", asked)
+	}
+}

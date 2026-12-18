@@ -198,13 +198,14 @@ func (a *App) skillDependents(components []string, skipDependencyInstall bool, p
 		return nil, err
 	}
 	if skipDependencyInstall {
-		// No package step installs Go: readiness is known now. Only the binders' readiness matters here.
+		// No package step installs Go: readiness is known now. Only the binders' readiness matters here. The mode is
+		// set first: the preflight of a configuration-only run validates no package list.
+		a.SkipDependencyInstall = true
 		if preflight != nil {
 			if err := preflight(); err != nil {
 				return nil, err
 			}
 		}
-		a.SkipDependencyInstall = true
 		unready, err := a.GoUnready(binders)
 		if err != nil {
 			return nil, err

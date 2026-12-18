@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/installer/internal/app"
+	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/paths"
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -82,5 +83,33 @@ func TestGoReadinessIsNotAskedOutsideTheInstallLock(t *testing.T) {
 	}
 	if strings.Contains(result.stdout, notReady) {
 		t.Errorf("Go readiness was decided outside the install lock:\n%s%s", result.stdout, result.stderr)
+	}
+}
+
+// A configuration-only run validates no package list, whichever path reaches its preflight (#311, PR #321's
+// re-review): with an installed harness the preflight runs before Go readiness, and a broken package list (the
+// Brewfile missing) still does not fail it.
+func TestAConfigurationOnlyRunWithAnInstalledHarnessValidatesNoPackageList(t *testing.T) {
+	home, env := readinessHome(t)
+	raw, err := os.MkdirTemp("", "config-only-package-lists-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(raw) })
+	root, _ := filepath.EvalSymlinks(raw)
+	// A private fixture repository: its Brewfile is removed.
+	repo, err := fixture.CopyFixtureRepo(filepath.Join(root, "repo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, "installer/Brewfile")); err != nil {
+		t.Fatal(err)
+	}
+	result := runSync(t, repo, env, "install", "--yes", "--skip-dependency-install", "--home", home, "--components",
+		"discord")
+	if result.code != 0 || strings.Contains(result.stderr, "Bootstrap preflight failed") ||
+		!strings.Contains(result.stdout, notReady) {
+		t.Fatalf("exit %d: the configuration-only run validated the package lists\n%s%s", result.code, result.stdout,
+			result.stderr)
 	}
 }

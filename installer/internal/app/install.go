@@ -569,18 +569,10 @@ func (a *App) resetRunState() {
 }
 
 func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, withSkillDependents bool) error {
+	// The run's mode before any preflight: a configuration-only run never validates the package lists.
+	a.SkipDependencyInstall = skipDependencyInstall
 	if withSkillDependents {
-		// The selection's own preflight (its kits' after their migration, in applyInstall) before Go readiness.
-		preflight := func() error {
-			var checked []string
-			for _, name := range a.ImpliedComponents(components) {
-				if !slices.Contains(a.KitComponents([]string{name}), name) {
-					checked = append(checked, name)
-				}
-			}
-			return a.preflight(checked)
-		}
-		dependents, err := a.skillDependents(components, skipDependencyInstall, preflight)
+		dependents, err := a.skillDependents(components, skipDependencyInstall, a.selectionPreflight(components))
 		if err != nil {
 			return err
 		}
@@ -652,6 +644,20 @@ func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, wit
 	backups.Prune(a.Home, backups.KeepRuns, a.BackupDir, a.Runner.DryRun, a.Runner.Log)
 	a.ReportManualSteps()
 	return a.ReportPendingPackages() // last, so it is the line a summary shows
+}
+
+// selectionPreflight is the selection's own preflight before Go readiness: its implied components but its kits
+// (theirs after their migration, in applyInstall). A selection of kits only checks no component, never every one.
+func (a *App) selectionPreflight(components []string) func() error {
+	return func() error {
+		checked := []string{}
+		for _, name := range a.ImpliedComponents(components) {
+			if !slices.Contains(a.KitComponents([]string{name}), name) {
+				checked = append(checked, name)
+			}
+		}
+		return a.preflight(checked)
+	}
 }
 
 // preflight is the doctor's check of components before anything is installed or written.
