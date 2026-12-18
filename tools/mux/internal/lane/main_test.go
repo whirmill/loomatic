@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(8)
 	}
+	if os.Getenv(laneFakeEnv) == "rex-route" {
+		os.Exit(rexRouteMain())
+	}
 	if os.Getenv(laneFakeEnv) == "herdr-pids" {
 		os.Exit(herdrPidsMain())
 	}

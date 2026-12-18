@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/mux/internal/fakecli"
 )
 
 const (
@@ -252,4 +253,81 @@ func refusedClean(t *testing.T, done laneRun, context string) string {
 		t.Errorf("%s: %s", context, done)
 	}
 	return done.stdout + done.stderr
+}
+
+// rexRouteMain is rex_local_route_wrapper: the fake rex with the local endpoint's `-S unix:///fake/rex/server.sock`
+// dropped (pane_argv passes it; the fake takes only `-S <host>`), its state REX_ROUTE_STATE unless FAKE_REX_STATE is
+// set (a block of REX_ROUTE_PEER's state: that one).
+func rexRouteMain() int {
+	args := os.Args[1:]
+	var cleaned []string
+	for index := 0; index < len(args); index++ {
+		if args[index] == "-S" && index+1 < len(args) && args[index+1] == "unix:///fake/rex/server.sock" {
+			index++
+			continue
+		}
+		cleaned = append(cleaned, args[index])
+	}
+	if os.Getenv("FAKE_REX_STATE") == "" {
+		target, peer := os.Getenv("REX_ROUTE_STATE"), os.Getenv("REX_ROUTE_PEER")
+		if at := indexOf(cleaned, "-b"); peer != "" && at >= 0 && at+1 < len(cleaned) {
+			state := map[string]any{}
+			if data, err := os.ReadFile(peer); err == nil {
+				json.Unmarshal(data, &state)
+			}
+			if blocks, ok := state["blocks"].(map[string]any); ok && blocks[cleaned[at+1]] != nil {
+				target = peer
+			}
+		}
+		os.Setenv("FAKE_REX_STATE", target)
+		if peer != "" && os.Getenv("FAKE_REX_PEER_STATE") == "" {
+			os.Setenv("FAKE_REX_PEER_STATE", peer)
+		}
+	}
+	os.Unsetenv(laneFakeEnv)
+	return fakecli.Rex(cleaned)
+}
+
+// rexBesideHerdr is a fake Rex server beside Herdr: its state and the environment that reaches it.
+func (s *herdrSub) rexBesideHerdr() (string, []string) {
+	rexBin, rexDir, rexState, rexLog := s.base+"/rex-bin", s.base+"/rex-work", s.base+"/rex-state.json", s.base+"/rex-calls.jsonl"
+	os.MkdirAll(rexDir, 0o755)
+	os.MkdirAll(rexBin, 0o755)
+	if err := installFakeAgents(rexBin, "claude"); err != nil {
+		s.t.Fatal(err)
+	}
+	self, _ := os.Executable()
+	writeScript(s.t, rexBin+"/rex", "#!/bin/sh\n"+laneFakeEnv+"=rex-route REX_ROUTE_STATE='"+rexState+"' exec '"+self+"' \"$@\"\n")
+	os.WriteFile(rexLog, nil, 0o644)
+	writeJSONFile(s.t, rexState, map[string]any{"session": rexSession, "serial": 0, "windows": []any{}, "pids": []any{},
+		"dir": rexDir, "log": rexLog, "blocks": map[string]any{rexCaller: map[string]any{"window_id": "window:00",
+			"session": rexSession, "label": "coordinator"}}})
+	s.t.Cleanup(func() {
+		state := map[string]any{}
+		json.Unmarshal([]byte(fileText(rexState)), &state)
+		var pids []int
+		for _, item := range anyList(state["pids"]) {
+			if number, ok := item.(float64); ok {
+				pids = append(pids, int(number))
+			}
+		}
+		for _, field := range strings.Fields(fileText(rexDir + "/harness.pids")) {
+			var pid int
+			fmt.Sscan(field, &pid)
+			pids = append(pids, pid)
+		}
+		for _, pid := range pids {
+			if pid > 0 {
+				syscall.Kill(-pid, syscall.SIGKILL)
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	environ, err := gokit.Constants(nil, map[string]any{"mux_lane.backend_rex.QUIET_READY_S": 0.5,
+		"mux_lane.backend_rex.PASTE_SETTLE_S": 0.05, "mux_lane.api.HEAVY_BIN": s.base + "/heavy-status"})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return rexState, append([]string{"PATH=" + gokit.SystemPath(rexBin, s.bin), "LANE_REX=" + rexBin + "/rex",
+		"FAKE_REX_STATE=" + rexState, "SHELL=" + rexBin + "/ksh", "FAKE_AGENT_MODE=idle"}, environ...)
 }
