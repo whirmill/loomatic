@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -117,6 +118,8 @@ type Deps struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	TempDir, Home  string
+	// UserHome is the user database's home directory, where HOME is unset, empty or relative.
+	UserHome func() (string, error)
 }
 
 func (d *Deps) fill() {
@@ -138,8 +141,20 @@ func (d *Deps) fill() {
 	if d.TempDir == "" {
 		d.TempDir = os.TempDir()
 	}
+	if d.UserHome == nil {
+		d.UserHome = func() (string, error) {
+			current, err := user.Current()
+			if err != nil {
+				return "", err
+			}
+			return current.HomeDir, nil
+		}
+	}
 	if d.Home == "" {
 		d.Home, _ = py.Getenv(d.Environ, "HOME")
+	}
+	if !filepath.IsAbs(d.Home) { // never a configuration under the working directory
+		d.Home, _ = d.UserHome()
 	}
 }
 
@@ -199,6 +214,11 @@ func Main(argv []string, deps Deps) (code int) {
 	if err != nil {
 		parser.PrintError(err.Error())
 		return cli.ExitUsage
+	}
+	if args[0] == "open" && !filepath.IsAbs(deps.Home) {
+		fmt.Fprintf(deps.Stderr, "%s: error: no absolute home directory (HOME, else the user database's) for the configuration\n",
+			deps.Prog)
+		return 1
 	}
 	globalRoot, err := os.MkdirTemp(deps.TempDir, "owned-browser-global-")
 	if err != nil {

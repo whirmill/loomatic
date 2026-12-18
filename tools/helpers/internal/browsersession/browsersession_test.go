@@ -6,10 +6,13 @@ package browsersession
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,6 +125,60 @@ func TestExactVersionPin(t *testing.T) {
 			if found != pin {
 				t.Errorf("%s names playwright-cli %s, installer/mise.toml pins %s", name, found, pin)
 			}
+		}
+	}
+}
+
+// Without an absolute HOME the configuration goes under the user database's home, never under the working
+// directory; without either, an open runs nothing and writes nothing.
+func TestOpenWithoutAnAbsoluteHomeUsesTheUserDatabaseOrRefuses(t *testing.T) {
+	root := gokit.Home(t)
+	bin, cwd, userHome := filepath.Join(root, "bin"), filepath.Join(root, "cwd"), filepath.Join(root, "user")
+	for _, dir := range []string{bin, cwd, userHome} {
+		os.MkdirAll(dir, 0o755)
+	}
+	os.WriteFile(filepath.Join(bin, "playwright-cli"), []byte(fakeCLI), 0o755)
+	log := filepath.Join(root, "log")
+	t.Chdir(cwd)
+	base := []string{"PATH=" + gokit.SystemPath(bin), "FAKE_LOG=" + log, "FAKE_VERSION=" + Pin}
+	for _, c := range []struct {
+		name, home string
+		userHome   func() (string, error)
+		code       int
+		config     string
+	}{
+		{"unset", "", func() (string, error) { return userHome, nil }, 5, ConfigPath(userHome)},
+		{"empty", "HOME=", func() (string, error) { return userHome, nil }, 5, ConfigPath(userHome)},
+		{"relative", "HOME=rel", func() (string, error) { return userHome, nil }, 5, ConfigPath(userHome)},
+		{"no home at all", "", func() (string, error) { return "", errors.New("unknown user") }, 1, ""},
+	} {
+		os.RemoveAll(filepath.Dir(ConfigPath(userHome)))
+		os.Remove(log)
+		environ := slices.Clone(base)
+		if c.home != "" {
+			environ = append(environ, c.home)
+		}
+		var stderr bytes.Buffer
+		code := Main([]string{"--session", "task-abc", "open"}, Deps{Prog: "browser-session", Environ: environ,
+			Stdout: io.Discard, Stderr: &stderr, TempDir: root, UserHome: c.userHome, Stdin: strings.NewReader("")})
+		if code != c.code {
+			t.Errorf("%s: exit %d, want %d: %q", c.name, code, c.code, stderr.String())
+		}
+		if left, _ := os.ReadDir(cwd); len(left) != 0 {
+			t.Errorf("%s: written under the working directory: %v", c.name, left)
+		}
+		logged, _ := os.ReadFile(log)
+		if c.config == "" {
+			if len(logged) != 0 || !strings.Contains(stderr.String(), "no absolute home directory") {
+				t.Errorf("%s: ran %q, stderr %q", c.name, logged, stderr.String())
+			}
+			continue
+		}
+		if written, err := os.ReadFile(c.config); err != nil || !bytes.Equal(written, OwnedBrowserConfig) {
+			t.Errorf("%s: config %q %v", c.name, written, err)
+		}
+		if !strings.Contains(string(logged), " --config="+c.config+"\n") {
+			t.Errorf("%s: logged %q", c.name, logged)
 		}
 	}
 }
