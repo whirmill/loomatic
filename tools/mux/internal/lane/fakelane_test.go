@@ -32,6 +32,7 @@ type fakeLane struct {
 	onPaneInstance func(pane string) (string, error)
 	onNotice       func(title, body string) string // why a notice was not shown ("" when it was)
 	opened         func(*fakes.Pane)               // fields every pane OpenLane adds gets
+	onWaitState    func(target string, until []string, timeoutMS int) (string, string)
 }
 
 func (f *fakeLane) ServerID() (string, error) {
@@ -147,6 +148,13 @@ func (f *fakeLane) NamedAgent(name string) string {
 }
 
 func (f *fakeLane) WaitState(target string, until []string, timeoutMS int) (string, string) {
+	if f.onWaitState != nil {
+		return f.onWaitState(target, until, timeoutMS)
+	}
+	return f.waitState(target, until, timeoutMS)
+}
+
+func (f *fakeLane) waitState(target string, until []string, timeoutMS int) (string, string) {
 	if until == nil {
 		f.record("wait_state", target, nil)
 	} else {
