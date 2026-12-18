@@ -20,6 +20,8 @@ type lifecycle struct {
 	t                                     *testing.T
 	base, bin, state, calls, cwd, laneBin string
 	constants                             map[string]any
+	fixed                                 []string // a suite's own settings (its setUp's self.env), before a call's
+	dropped                               []string // variables a suite drops (clean_lane_env)
 }
 
 const lifecycleRoutes = `[roles.writer]
@@ -67,11 +69,23 @@ func (l *lifecycle) env(extra ...string) []string {
 		"XDG_STATE_HOME="+l.base+"/xdg", "HOME="+l.base+"/home", "CLAUDE_CODE_SESSION_ID=own-session",
 		"HERDR_PANE_ID=w9:p9", "HERDR_SOCKET_PATH="+l.base+"/no-herdr.sock", "LANE_HEAVY_DIR="+l.base+"/heavy",
 		fmt.Sprintf("FAKE_SHELL_PID=%d", shellStandIn()), fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1")
+	environ = gokit.With(environ, l.fixed...)
 	environ, err := gokit.Constants(environ, l.constants)
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	return gokit.With(environ, extra...)
+	var kept []string
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		drop := false
+		for _, prefix := range l.dropped {
+			drop = drop || strings.HasPrefix(key, prefix)
+		}
+		if !drop {
+			kept = append(kept, entry)
+		}
+	}
+	return gokit.With(kept, extra...)
 }
 
 // lane runs `lane <args>` (bounded by 30 s).

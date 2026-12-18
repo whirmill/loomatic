@@ -45,6 +45,12 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(8)
 	}
+	if os.Getenv(laneFakeEnv) == "herdr-pids" {
+		os.Exit(herdrPidsMain())
+	}
+	if os.Getenv(laneFakeEnv) == "in-herdr-pane" {
+		os.Exit(inPaneMain())
+	}
 	if os.Getenv(laneFakeEnv) == "herdr-server" {
 		os.Exit(herdrServerMain(os.Args[1:]))
 	}
