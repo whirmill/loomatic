@@ -115,6 +115,14 @@ func TestDifferentialAgainstPython(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The python3 a Python launcher finds on PATH, alone: the interpreter's own directory may hold the real rex and
+	// herdr (Homebrew's /opt/homebrew/bin), which no test may run.
+	pythonOnly := filepath.Join(gokit.Home(t), "python-only")
+	os.MkdirAll(pythonOnly, 0o755)
+	if err := os.WriteFile(filepath.Join(pythonOnly, "python3"), []byte("#!/bin/sh\nexec '"+python+"' \"$@\"\n"),
+		0o755); err != nil {
+		t.Fatal(err)
+	}
 	same := 0
 	cases := diffCases()
 	for _, c := range cases {
@@ -128,7 +136,7 @@ func TestDifferentialAgainstPython(t *testing.T) {
 			command.Dir = home
 			path := gokit.SystemPath()
 			if side == "python" { // a launcher execs herdr-job and herdr-service on the python3 first on PATH
-				path = gokit.SystemPath(filepath.Dir(python))
+				path = gokit.SystemPath(pythonOnly)
 			}
 			command.Env = gokit.Env(t, append([]string{"HOME=" + home, "PATH=" + path, "COLUMNS=80",
 				"LANE_HEAVY_DIR=" + filepath.Join(home, "heavy"), "PYTHONDONTWRITEBYTECODE=1", childMarker + "=1"},
