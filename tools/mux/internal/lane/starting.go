@@ -135,6 +135,9 @@ func LoggedOut(kind string, code int, stdout, text string) bool {
 	return strings.Contains(strings.ToLower(text), "not logged into antigravity") || text == ""
 }
 
+// preflightRun is runText as Preflight calls it (a seam: the Python tests patch starting.subprocess.run).
+var preflightRun = runText
+
 // Preflight is the target's own login status command; LoginFailed only when it answered "logged out".
 func Preflight(kind, model string, overSSH bool) (string, error) {
 	commands := map[string][]string{"agy": {"agy", "models"}, "claude": {"claude", "auth", "status"},
@@ -146,7 +149,7 @@ func Preflight(kind, model string, overSSH bool) (string, error) {
 	if kind == "pi" && model == "" {
 		return "login not checked: Pi needs --model for `pi auth check`", nil
 	}
-	code, out, errOut, err := runText(command, 30*time.Second, nil)
+	code, out, errOut, err := preflightRun(command, 30*time.Second, nil)
 	if err != nil {
 		return "", Fail("%s: login check failed (%s)", kind, osErrorText(err))
 	}
