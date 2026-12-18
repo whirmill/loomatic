@@ -13,12 +13,16 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/mux/internal/gitff"
 )
 
 const childMarker = "MUX_CMD_TEST_CHILD"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childMarker) == "1" {
+		if filepath.Base(os.Args[0]) == "git-ff-default" { // its own binary: the differential test links it here
+			os.Exit(gitff.Main(os.Args[1:], gitff.Deps{}))
+		}
 		os.Exit(run(os.Args))
 	}
 	os.Exit(gokit.Main(m))
