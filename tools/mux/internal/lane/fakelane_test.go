@@ -33,6 +33,7 @@ type fakeLane struct {
 	onNotice       func(title, body string) string // why a notice was not shown ("" when it was)
 	opened         func(*fakes.Pane)               // fields every pane OpenLane adds gets
 	onWaitState    func(target string, until []string, timeoutMS int) (string, string)
+	onPanes        func() []*pyjson.Object // Panes' rows, as a test writes them (malformed ones included)
 }
 
 func (f *fakeLane) ServerID() (string, error) {
@@ -93,6 +94,9 @@ func (f *fakeLane) Panes(timeout *float64) ([]*pyjson.Object, error) {
 	}
 	if timeout != nil && f.ListingS > *timeout {
 		return nil, provider.Coded("fake pane list failed (fake_unresponsive)", "fake_unresponsive")
+	}
+	if f.onPanes != nil {
+		return f.onPanes(), nil
 	}
 	var out []*pyjson.Object
 	for _, id := range f.Order {
@@ -370,10 +374,15 @@ type engine struct {
 	fake *fakeLane
 }
 
+// newFakeProvider is the in-memory fake of backend name.
+func newFakeProvider(name string) *fakeLane {
+	return &fakeLane{Provider: fakes.New(shared.Capabilities[name]...), name: name, label: shared.BackendLabels[name],
+		paneEnv: paneEnvOf[name]}
+}
+
 func newEngine(t *testing.T, name string) *engine {
 	base := t.TempDir()
-	fake := &fakeLane{Provider: fakes.New(shared.Capabilities[name]...), name: name, label: shared.BackendLabels[name],
-		paneEnv: paneEnvOf[name]}
+	fake := newFakeProvider(name)
 	if name == "rex" {
 		fake.PaneFormat = "block:{serial:02d}"
 	}
