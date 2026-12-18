@@ -94,8 +94,8 @@ func (p *Parser) group(o *Option) []*Option {
 }
 
 // usageParts are argparse's (_get_actions_usage_parts): the optionals ([-h] first; a mutually exclusive group's
-// members one part each, "[first |" ... "last]", at its first member's place), then the positionals and the
-// subcommands.
+// visible members one part each, "[first |" ... "last]", at its first visible member's place), then the positionals
+// and the subcommands.
 func (p *Parser) usageParts() (optionals, positionals []string) {
 	optionals = append(optionals, "[-h]")
 	done := map[*Option]bool{}
@@ -116,7 +116,9 @@ func (p *Parser) usageParts() (optionals, positionals []string) {
 		start := len(optionals)
 		for _, member := range group {
 			done[member] = true
-			optionals = append(optionals, member.usagePart())
+			if !member.hidden { // a suppressed member is parsed but never shown
+				optionals = append(optionals, member.usagePart())
+			}
 		}
 		optionals[start] = "[" + optionals[start]
 		for index := start; index < len(optionals)-1; index++ {
