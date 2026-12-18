@@ -164,7 +164,7 @@ func HerdrJSON(timeout *float64, args ...string) (*pyjson.Object, error) {
 			MuxCode: "herdr_unresponsive", HasMux: true}
 	}
 	if err != nil {
-		return nil, Fail("herdr %s %s: %s", args[0], args[1], startErrorText(err, "herdr"))
+		return nil, Fail("herdr %s: %s", name, startErrorText(err, "herdr"))
 	}
 	raw := done.Stdout
 	if raw == "" {
