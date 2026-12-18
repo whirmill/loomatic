@@ -180,6 +180,30 @@ func TestAnInterruptedReplacementKeepsBothVersionsAndTheNextOneReplacesThem(t *t
 	}
 }
 
+// Not a ported Python test (PR #317 review, finding 2): the never-deleting-notes guard's second half. A core that
+// reports a successful import but wrote nothing must leave the old version in place: the replacement is refused
+// before any delete.
+func TestAReplacementThatDidNotImportDeletesNothing(t *testing.T) {
+	p := newPkg(t)
+	p.installFixture()
+	p.invoke(p.a, "", true, "enable", "--confirm")
+	p.save(p.a, "project fact", "version one", "project", true)
+	row := p.invoke(p.a, "", true, "read", "--topic", "fixture/topic")
+	marker := filepath.Join(p.storeDir(p.a, "project"), "data/skip-import")
+	write(t, marker, "")
+	message := errorOf(p.save(p.a, "project fact", "version two", "project", false, "replace_ref", row["ref"].(string),
+		"if_hash", row["hash"].(string)))
+	if !strings.Contains(message, "The replacement did not import; nothing replaced") {
+		t.Fatalf("not imported: %q", message)
+	}
+	os.Remove(marker)
+	kept := p.invoke(p.a, "", true, "read", "--topic", "fixture/topic")
+	if kept["ref"] != row["ref"] || kept["hash"] != row["hash"] ||
+		!strings.HasPrefix(kept["observation"].(m)["content"].(string), "version one") {
+		t.Fatalf("the old version was not kept: %v", kept)
+	}
+}
+
 // test_backup_restore_is_consistent_scoped_and_non_overwriting
 func TestBackupRestoreIsConsistentScopedAndNonOverwriting(t *testing.T) {
 	p := newPkg(t)

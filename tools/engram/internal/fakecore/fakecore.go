@@ -3,7 +3,8 @@
 // test binary with ENGRAM_FAKE_CORE naming the variant; the test package's TestMain hands such a run to Main.
 //
 // "fixture" speaks save, import, delete, export, search, context and obsidian-export over its SQLite file (stamps
-// fixture-NNN; data/fail-delete makes delete fail, data/other-project makes an empty export name another project).
+// fixture-NNN; data/fail-delete makes delete fail, data/skip-import makes import report success and write nothing,
+// data/other-project makes an empty export name another project).
 // "sync" speaks the save/export/import/sync subset agent-memory's sync uses, as core 3.4.0 does: chunks of sessions,
 // observations, prompts and mutations, a manifest, tombstones exported once by chunk presence, the export rule by
 // sync id or by a second-precision time later than the newest chunk. "failing-import" writes the first row of an
@@ -260,6 +261,10 @@ func (c *core) fixture() {
 		}
 		fmt.Fprintln(c.stdout, "Memory saved")
 	case "import":
+		if _, err := os.Stat(filepath.Join(c.data, "skip-import")); err == nil {
+			fmt.Fprintln(c.stdout, "Imported") // a core that reports success but wrote nothing
+			return
+		}
 		for _, item := range list(get(load(c.args[1]), "observations")) {
 			row := item.(*pyjson.Object)
 			c.exec("INSERT INTO observations(project,scope,type,title,content,topic_key,revision_count,updated_at,sync_id) "+
