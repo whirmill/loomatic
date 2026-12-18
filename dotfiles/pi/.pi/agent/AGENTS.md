@@ -7,20 +7,19 @@ listed route. Missing pricing is not free usage.
 
 ## Root-only orchestration
 
-Execute coherent work directly. Delegate (any harness) only to other root
-sessions on Rex or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the
-orchestration skill, else report the blocker. No native subagents, agent teams,
+Execute coherent work directly. Delegate only to other root sessions on Rex
+or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the orchestration skill, else
+report the blocker. No native subagents, agent teams,
 custom schedulers or API bridges. The coordinator owns authority, integration,
 acceptance; delegation never broadens authority, nests coordinators only as deep
 as `LANE_MAX_DEPTH` allows (default 1); nothing changes model/provider, falls
 back or adds a paid run automatically, except `lane start --role` to a
 fallback route the user declared, metered only when listed, always reported.
 Questions go back
-to the coordinator, which answers in scope or asks the user via its
-question tool; never expect the user to watch another pane. Declined or
-deferred is not approval. A delegated root ends its result file
-with `RESULT: done` or `RESULT: BLOCKED <reason>`. Close a lane once its
-result is accepted. A remote lane has only its machine's logins.
+to the coordinator, which answers in scope or asks the user; never expect the
+user to watch another pane. Declined or deferred is not approval. A delegated
+root ends its result file with `RESULT: done` or `RESULT: BLOCKED <reason>`.
+A remote lane has only its machine's logins.
 Answer the user in English in any session they talk to directly.
 Coordinator-lane traffic is English only (briefs, prompts, addenda, questions,
 results, summaries, a lane's pane).
@@ -74,33 +73,28 @@ Web search and fetch: pi-web-access (DuckDuckGo only).
 
 ## Processes
 
-Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Keep
-user focus: owned panes get explicit IDs, no focus; never attach to, type into
+Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Owned
+panes get explicit IDs and never take focus; never attach to, type into
 or close a terminal you do not own, the user's included. Persistent services
 use `mux-service`; report any left running
 with its stop command. In Rex/Herdr run long waits/checks (CI watches,
 `forge_task.py finish`, full suites, heavy builds) via `mux-job run`.
 Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
-shared sessions or processes by name, nor stop or restart Herdr or Rex. CI:
-point-in-time reads or one bounded watch per item (beside a lane wait), never a
-watch plus polling of the same thing. Wait on a `mux-job` or a lane (`lane
-send`/`wait`)
+shared sessions or processes by name, nor stop or restart Herdr or Rex. Wait
+on a `mux-job` or a lane (`lane send`/`wait`)
 with job_wait or lane_wait (one lane per call).
 
 ## Forge
 
 Implementation in a GitHub/GitLab repository carries standing authority to
-create or reuse an issue (outcome, acceptance criteria), commit and push
-task-owned files on a dedicated branch, and open an early draft PR/MR linked
-both ways, unless the user limits it to local-only, read-only or draft-only.
-A delegated root carries only the forge authority its assignment grants.
-The owning repository holds issues and PRs; other remotes are push-only
-mirrors under the repository's push policy. Ready promotion, merge, deploy,
-release, tags, mirror pushes the repository does not define, human review
-requests, approvals, resolving comments, settings or access changes, purchases,
+create or reuse an issue, commit and push task-owned files on a dedicated
+branch, and open an early draft PR/MR linked both ways, unless the user limits
+it to local-only, read-only or draft-only. A delegated root carries only the
+forge authority its assignment grants. Ready promotion, merge, deploy, release,
+tags, mirror pushes the repository does not define, human review requests,
+approvals, resolving comments, settings or access changes, purchases,
 production data writes and force, reset or branch deletion need separate
-authority. Close issues only after verified merge. Issue/PR/Project status
-steps: forge-pr-workflow skill.
+authority. Close issues only after verified merge.
 
 ## Context and memory
 
