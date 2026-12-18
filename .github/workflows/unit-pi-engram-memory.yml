@@ -1,5 +1,5 @@
-# unit-pi-engram-memory: the Engram Pi package (pi-packages/pi-engram-memory): its manifest check (unit-engram runs the extension's
-# tests).
+# unit-pi-engram-memory: the Engram Pi package (pi-packages/pi-engram-memory): its manifest check and its
+# node tests (test/test_pi_engram.mjs).
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
 # tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
 # members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
@@ -16,6 +16,7 @@ on:
       - "package-lock.json"
       - "package.json"
       - "pi-packages/pi-engram-memory/**"
+      - "tools/engram/bin/pi-memory"
 
 permissions:
   contents: read
@@ -31,3 +32,4 @@ jobs:
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-engram-memory"
+      node-tests: true

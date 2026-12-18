@@ -127,7 +127,7 @@ jobs:
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: |
-        pi-packages/pi-engram-memory
+        pi-packages/pi-engram-memory node-tests
         pi-packages/pi-gpu python-tests
         pi-packages/pi-loomatic-core node-tests
         pi-packages/pi-render node-tests
@@ -237,6 +237,7 @@ jobs:
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-engram-memory"
+      node-tests: true
       os: ${{ matrix.os }}
 
   pi-gpu:

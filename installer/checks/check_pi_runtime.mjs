@@ -110,7 +110,7 @@ for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core'
 for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
 assert(!loader.getExtensions().extensions.some(e=>e.path.includes('pi-subagent')),'No native subagent extension may load');
 assert(skillNames.includes('orchestration'),'Shared orchestration skill must be natively discovered');
-assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'packages/pi-engram-memory/skills/engram-memory/SKILL.md'));
+assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'skills/engram-memory/SKILL.md'));
 // The shared skills skills/selection.toml selects for this home (an optional one only where its component is installed).
 const whitelist=JSON.parse(execFileSync('python3',['-B','-c',
  'import json,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]+"/installer/lib/loomatic_installer");import skill_selection;'+
@@ -126,7 +126,7 @@ assert.deepEqual(loader.getSkills().diagnostics.filter(d=>d.type==='error'),[]);
 assert.deepEqual(loader.getSkills().diagnostics.filter(d=>whitelist.some(name=>String(d.path).includes(`/skills/${name}/`))),[],'Managed skill diagnostics');
 assert(!skillNames.includes('use-railway'),'use-railway must be project-scoped, not loaded globally');
 assert.equal(skillNames.filter(name=>name==='engram-memory').length,1,'One global memory skill is required');
-assert(!whitelist.includes('engram-memory'),'Memory skill is discovered through its package, not copied twice');
+assert(!whitelist.includes('engram-memory'),'Memory skill comes from the engram-memory component, not the shared selection too');
 const promptNames=loader.getPrompts().prompts.map(p=>p.name);
 for(const name of ['review','plan','handoff'])assert(promptNames.includes(name),`Managed prompt missing: ${name}`);
 assert.deepEqual(loader.getPrompts().diagnostics.filter(d=>d.type==='error'),[]);

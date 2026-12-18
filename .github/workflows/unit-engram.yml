@@ -14,7 +14,6 @@ on:
       - ".github/workflows/unit-engram.yml"
       - ".python-version"
       - "installer/**"
-      - "pi-packages/pi-engram-memory/**"
       - "pyproject.toml"
       - "skills/engram-memory/**"
       - "tests/testkit/**"

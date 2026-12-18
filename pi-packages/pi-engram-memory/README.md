@@ -1,7 +1,9 @@
 # @whirmill/pi-engram-memory
 
-Local Engram memory for Pi: a standalone Python CLI (`pi-memory`), a skill and a
-small tool-less extension. Requires Python 3.11+, Git and macOS/Linux arm64/x64.
+Local Engram memory for Pi: a small tool-less extension over the shared Engram CLI
+(`agent-memory`, alias `pi-memory`) and skill that Loomatic's `engram-memory` component
+installs (`~/.local/share/agent-memory`, `~/.pi/agent/skills/engram-memory`).
+The commands below are that CLI's ([Engram memory](../../docs/pi-engram-memory.md)). Requires Python 3.11+, Git and macOS/Linux arm64/x64.
 **No MCP, background server, cloud or model calls**; the only network use is the
 optional Git sync below. Canonical docs/AGENTS/current
 evidence remain authoritative; memory is prior context, never authority.
@@ -9,15 +11,16 @@ evidence remain authoritative; memory is prior context, never authority.
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components pi   # Loomatic: package + launcher
-pi-memory install          # pinned Engram core, once per machine (only network operation)
-pi-memory status
+python3 installer/sync.py install --yes --components pi,engram-memory   # Loomatic: extension, CLI, skill
+agent-memory install       # pinned Engram core, once per machine (only network operation)
+agent-memory status
 ```
 
 Loomatic's bootstrap loads `./packages/pi-engram-memory` relative to the Pi agent directory and
 copies an explicit list of source files (no node_modules or caches). `private: true`
 blocks npm publication. Standalone: `pi install /absolute/path/to/pi-engram-memory`.
-The extension and skill resolve the CLI relative to the package, not through PATH.
+The extension runs `~/.local/share/agent-memory/engram_memory.py` on `~/.local/lib/loomatic/python3`, not
+through PATH; without that CLI it stays silent.
 Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/reload` Pi.
 If Python.org Python lacks a CA bundle on macOS, use `SSL_CERT_FILE=/etc/ssl/cert.pem`
 for `install`; never disable certificate checks.
@@ -25,7 +28,7 @@ for `install`; never disable certificate checks.
 ## Scope
 
 - **On in every Git repository** once the core is installed; nothing happens
-  outside Git. `pi-memory disable --confirm` turns a repository off (e.g. client
+  outside Git. `agent-memory disable --confirm` turns a repository off (e.g. client
   or confidential code) without deleting data; `enable --confirm` turns it back on.
   The user registry stores only these per-repository choices; a repository's own
   `.pi`/`.engram` files cannot change them.
@@ -67,17 +70,17 @@ for `install`; never disable certificate checks.
 
 ## Automatic behavior
 
-`extensions/engram.ts` (no tools) calls the CLI:
+`extensions/engram.ts` (no tools) calls the installed CLI:
 
 - **Recall**: before the first turn of a session, after `/tree` and after each
-  compaction it runs `pi-memory recall --source <startup|resume|compact>` and places
+  compaction it runs `agent-memory recall --source <startup|resume|compact>` and places
   a bounded section (~2 KB) in the system prompt: the memory protocol, the branch
   checkpoint by reference (age, first line and the read command; a few lines of
   body on a resume or fork, none after a compaction) and the newest durable notes
   as one line each (title, ref, topic, first line). On a branch with changes, up to
   two of those lines first go to older notes about the changed files (see below).
 - **Checkpoints**: on each native Pi compaction it pipes the summary to
-  `pi-memory checkpoint`, which keeps Goal/Decisions/Constraints/Next steps/Progress
+  `agent-memory checkpoint`, which keeps Goal/Decisions/Constraints/Next steps/Progress
   (max 8 KB), redacts likely secrets and upserts the `session_summary` note
   `sessions/<branch>`. It only observes compaction; never cancels or edits it.
 - **Proactive saves** are model behavior from the skill: durable project decisions,
@@ -86,18 +89,18 @@ for `install`; never disable certificate checks.
 ## Commands
 
 ```sh
-pi-memory search "package manager"           # project + personal; --scope project|personal
-pi-memory read project:1                     # full note, ref and hash
-pi-memory read --topic area/subject          # the same by topic key (stable across updates)
-pi-memory context --scope project
-pi-memory save --title "Use the locked package manager" --type decision \
+agent-memory search "package manager"           # project + personal; --scope project|personal
+agent-memory read project:1                     # full note, ref and hash
+agent-memory read --topic area/subject          # the same by topic key (stable across updates)
+agent-memory context --scope project
+agent-memory save --title "Use the locked package manager" --type decision \
   --topic tools/package-manager --evidence "Explicit user decision" --confirm <<'NOTE'
 Use this repository's existing lockfile and package-manager contract.
 NOTE
-pi-memory recall [--source resume]           # what the extension injects
-pi-memory doctor [--json] [--stale-days 90] [--scope project|personal|both]  # read-only report
-pi-memory rekey --from github.com/owner/old --to github.com/owner/new [--confirm]  # copy a store to a new origin
-pi-memory checkpoint < summary.md            # what the extension saves on compaction
+agent-memory recall [--source resume]           # what the extension injects
+agent-memory doctor [--json] [--stale-days 90] [--scope project|personal|both]  # read-only report
+agent-memory rekey --from github.com/owner/old --to github.com/owner/new [--confirm]  # copy a store to a new origin
+agent-memory checkpoint < summary.md            # what the extension saves on compaction
 ```
 
 Save bodies come from stdin or `--text-file PATH` (`-` for stdin), at most 4,000
@@ -233,15 +236,16 @@ ordinary local filesystems.
 ## Backup, restore, Obsidian
 
 ```sh
-pi-memory backup [--scope personal]
-pi-memory restore <backup_id> --confirm      # EMPTY target only, never overwrites
-pi-memory export-obsidian [--scope personal] # one-way mirror under private storage
+agent-memory backup [--scope personal]
+agent-memory restore <backup_id> --confirm      # EMPTY target only, never overwrites
+agent-memory export-obsidian [--scope personal] # one-way mirror under private storage
 ```
 
 ## Verification and removal
 
 `uv run pytest tools/engram/tests/test_pi_engram_memory.py` (fixture core, disposable repos),
-`node scripts/check_pi_engram_extension.mjs` (real Pi loader and pinned core,
-disposable home) and `node scripts/check_pi_packages.mjs` run offline. They verify
+`node --test pi-packages/pi-engram-memory/test/test_*.mjs` (the extension's wiring, fake CLI),
+`node installer/checks/check_pi_engram_extension.mjs` (real Pi loader and pinned core,
+disposable home) and `node installer/checks/check_pi_packages.mjs` run offline. They verify
 wiring, not recall quality or model behavior. Uninstalling the package removes the
 capability, not the memories; back up before any separately requested deletion.
