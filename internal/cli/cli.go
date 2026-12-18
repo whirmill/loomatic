@@ -99,6 +99,7 @@ const (
 // Positional is a positional argument.
 type Positional struct {
 	name    string
+	metavar string
 	help    string
 	nargs   string
 	choices []string
@@ -110,17 +111,22 @@ type Positional struct {
 // Choices limits the positional's values to these.
 func (a *Positional) Choices(values ...string) *Positional { a.choices = values; return a }
 
+// Metavar names the positional in the usage, help and messages (default: its name).
+func (a *Positional) Metavar(name string) *Positional { a.metavar = name; return a }
+
 // Given reports whether the command line gave the positional a value.
 func (a *Positional) Given() bool { return a.given }
 
 // Parser is one command's (or subcommand's) arguments.
 type Parser struct {
-	Prog        string
-	Description string
-	Usage       string // replaces the generated usage line (after "usage: ") when set
-	CommandDest string // the subcommands' name in messages (argparse's dest), default "command"
-	Stdout      io.Writer
-	Stderr      io.Writer
+	Prog           string
+	Description    string
+	Epilog         string // printed after the options in the help
+	Usage          string // replaces the generated usage line (after "usage: ") when set
+	CommandDest    string // the subcommands' name in messages (argparse's dest), default "command"
+	CommandMetavar string // the subcommands' name in the usage, help and messages (argparse's metavar)
+	Stdout         io.Writer
+	Stderr         io.Writer
 
 	actions     []any // *Option and *Positional, in the order added (the help and the required list follow it)
 	groups      [][]*Option
@@ -376,8 +382,16 @@ func (p *Parser) runCommand(name string, positionals, rest, extras []string) ([]
 	for index, sub := range p.commands {
 		names[index] = "'" + sub.name + "'"
 	}
-	return nil, usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", p.CommandDest, name,
+	return nil, usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", p.commandsDest(), name,
 		strings.Join(names, ", "))
+}
+
+// commandsDest is the subcommands' name in messages: argparse's metavar, else its dest.
+func (p *Parser) commandsDest() string {
+	if p.CommandMetavar != "" {
+		return p.CommandMetavar
+	}
+	return p.CommandDest
 }
 
 func (p *Parser) options() []*Option {
@@ -619,7 +633,8 @@ func (p *Parser) assign(values []string, extras *[]string) error {
 func (a *Positional) store(values []string, p *Parser) error {
 	for _, value := range values {
 		if len(a.choices) > 0 && !slices.Contains(a.choices, value) {
-			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.name, value, quoted(a.choices))
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.valueName(), value,
+				quoted(a.choices))
 		}
 	}
 	a.given = true
@@ -642,12 +657,12 @@ func (p *Parser) missing() []string {
 			}
 		case *Positional:
 			if (a.nargs == One || a.nargs == Some) && !a.given {
-				names = append(names, a.name)
+				names = append(names, a.valueName())
 			}
 		}
 	}
 	if len(p.commands) > 0 && p.chosen == nil {
-		names = append(names, p.CommandDest)
+		names = append(names, p.commandsDest())
 	}
 	return names
 }

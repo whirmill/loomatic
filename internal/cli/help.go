@@ -49,6 +49,9 @@ func (o *Option) valueName() string {
 }
 
 func (a *Positional) valueName() string {
+	if a.metavar != "" {
+		return a.metavar
+	}
 	if len(a.choices) > 0 {
 		return "{" + strings.Join(a.choices, ",") + "}"
 	}
@@ -56,6 +59,9 @@ func (a *Positional) valueName() string {
 }
 
 func (p *Parser) commandsName() string {
+	if p.CommandMetavar != "" {
+		return p.CommandMetavar
+	}
 	names := make([]string, len(p.commands))
 	for index, sub := range p.commands {
 		names[index] = sub.name
@@ -263,6 +269,9 @@ func (p *Parser) FormatHelp() string {
 	}
 	section("positional arguments", positionals)
 	section("options", optionals)
+	if p.Epilog != "" {
+		out.WriteString("\n" + strings.Join(wrap(p.Epilog, width), "\n") + "\n")
+	}
 	return out.String()
 }
 
