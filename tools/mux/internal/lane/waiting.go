@@ -399,7 +399,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 		detail := textOf(failure)
 		switch {
 		case state == "failed":
-			spent, fields := QuotaOnFailure(lane, failure, "wait")
+			spent, fields := waitQuotaOnFailure(lane, failure, "wait")
 			tell(view, "failed", merge(pyjson.NewObject("line", failure), told, fields))
 			before := ""
 			if resultFile != "" {
@@ -517,3 +517,6 @@ func waitingFileWait(lane, path string, marker *pyjson.Object, timeoutMS int, al
 	}
 	return FileWait(lane, path, marker, timeoutMS, alive)
 }
+
+// waitQuotaOnFailure is QuotaOnFailure as a wait calls it (a seam: the Python test patches quota.on_failure).
+var waitQuotaOnFailure = QuotaOnFailure

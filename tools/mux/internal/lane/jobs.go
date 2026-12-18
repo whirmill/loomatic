@@ -186,7 +186,7 @@ func OwnMuxJob(target, pane string, since float64) *Job {
 		lane = target
 	}
 	generation := record.Value("generation")
-	rows, err := JobRows()
+	rows, err := muxJobRows()
 	if err != nil {
 		return nil
 	}
@@ -213,3 +213,6 @@ func OwnMuxJob(target, pane string, since float64) *Job {
 	}
 	return nil
 }
+
+// muxJobRows is JobRows as a lane's own mux-job lookup calls it (a seam: the Python test patches checkouts.job_rows).
+var muxJobRows = JobRows

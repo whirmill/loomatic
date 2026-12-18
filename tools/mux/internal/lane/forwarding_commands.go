@@ -406,6 +406,10 @@ type groupDone struct {
 	err    string
 }
 
+// fanOutPointer and fanOutCall are Pointer and Call as the fan-out calls them (seams: the Python test patches
+// forwarding.pointer and forwarding.call).
+var fanOutPointer, fanOutCall = Pointer, Call
+
 // FanOutWatch is a watch over lanes on several machines: one `watch --foreground` per machine, this machine's own
 // lanes in a local child; the first outcome ends the others.
 func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
@@ -417,7 +421,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 	var order []string
 	groups := map[string]*group{}
 	for _, lane := range lanes {
-		record := Pointer(lane)
+		record := fanOutPointer(lane)
 		label := ""
 		if record != nil {
 			label = pyjson.Str(record.Value("machine"))
@@ -466,7 +470,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 				}
 				lock.Unlock()
 			}
-			answer, err := Call(entry.target, command, CallOptions{Timeout: minutes*60 + waitSlackS, Started: started})
+			answer, err := fanOutCall(entry.target, command, CallOptions{Timeout: minutes*60 + waitSlackS, Started: started})
 			if err != nil {
 				done <- groupDone{label, entry.lanes, nil, fmt.Sprintf("%s; its lanes (%s) are not watched", errText(err),
 					strings.Join(entry.lanes, ", "))}

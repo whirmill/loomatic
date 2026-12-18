@@ -689,7 +689,7 @@ func WatchOwner(thread string) string {
 // WatchMarkerOf is where this caller's watch on lane keeps its pid: watch-<caller>.pid in the lane's metadata
 // directory; a forwarded watch, and one on a lane of another machine, keep the legacy `.meta/watch`.
 func WatchMarkerOf(lane string) (string, error) {
-	if Forwarded != nil || Pointer(lane) != nil {
+	if Forwarded != nil || watchPointer(lane) != nil {
 		return StatePath(lane, ".watch"), nil
 	}
 	meta, err := LaneMeta(lane)
@@ -741,7 +741,7 @@ func WatchMain(args *WatchArgs) (int, error) {
 	lanes := unique(args.Lanes)
 	if Forwarded == nil { // a name both here and forwarded is refused before anything
 		for _, lane := range lanes {
-			if _, err := CheckedLane(lane); err != nil {
+			if _, err := watchCheckedLane(lane); err != nil {
 				return 0, err
 			}
 		}
@@ -982,12 +982,15 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 // anyForwarded and fanOutWatch are AnyForwarded and FanOutWatch (seams: the Python tests patch watching's).
 var anyForwarded, fanOutWatch = AnyForwarded, FanOutWatch
 
-// watchLanes, ownGroup and commitDelivery are WatchLanes, OwnGroup and Commit as the watch and wait sites call them
-// (seams: the Python tests patch watching.watch, own_group and delivery.commit).
+// watchPointer, watchCheckedLane, watchLanes, ownGroup and commitDelivery are Pointer, CheckedLane, WatchLanes, OwnGroup and
+// Commit as the watch and wait sites call them
+// (seams: the Python tests patch watching.pointer, checked_lane, watch, own_group and delivery.commit).
 var (
-	watchLanes     = WatchLanes
-	ownGroup       = OwnGroup
-	commitDelivery = Commit
+	watchPointer     = Pointer
+	watchCheckedLane = CheckedLane
+	watchLanes       = WatchLanes
+	ownGroup         = OwnGroup
+	commitDelivery   = Commit
 )
 
 // afterWatch, when set, runs once a local watch found its outcome, before it delivers (the Python tests' paused watch).
