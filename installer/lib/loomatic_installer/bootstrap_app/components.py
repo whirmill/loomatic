@@ -194,7 +194,6 @@ class ComponentsMixin:
             # A component with Go commands syncs nothing of its own without the pinned Go to build them: its files
             # and commands stay as the last sync left them, consistent with each other.
             if self.go_sync_roots(config) and not self.go_ready(name):
-                self.stopped_components.add(name)
                 return
             for sync_root in self.sync_roots_for_platform(config):
                 source = self.repo_root / sync_root["source"]
@@ -202,7 +201,7 @@ class ComponentsMixin:
                 if sync_root["type"] == "file":
                     self.sync_file(source, target, backup=bool(sync_root.get("backup")))
                 elif sync_root["type"] == GO_SYNC_ROOT:
-                    self.sync_go_root(sync_root["source"], target)
+                    self.sync_go_root(name, sync_root["source"], target)
                 else:
                     self.sync_directory(
                         source,

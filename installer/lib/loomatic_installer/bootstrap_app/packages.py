@@ -92,6 +92,9 @@ class PackagesMixin:
         self.brew_bundle(selected["brew"])
         self.check_distro_packages(selected["distro"])
         self.mise_install(selected["mise"])
+        if package_lists.GO in selected["mise"]:
+            # The Go modules too, before any configuration is written (gobuild.prefetch_go_modules).
+            self.prefetch_go_modules()
         self.uv_tools_install(selected["uv"])
         self.pending_components = self.deferred_components(components)
         # Not on the home yet: neither marked (write_installed_marker) nor recorded until its package step has run.

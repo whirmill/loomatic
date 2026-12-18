@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import stat
 import subprocess
 import tempfile
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
@@ -23,7 +25,6 @@ from unittest import mock
 import pytest
 
 import bootstrap
-import go_build
 import package_lists
 from bootstrap import BootstrapError, load_manifest
 from bootstrap_manifest import validate_manifest
@@ -31,7 +32,9 @@ from bootstrap_platforms.linux import LinuxPlatform
 from fixture_tree import copy_fixture_repo
 from gate_python import python_dir
 
-GO_PIN = "1.27.5"  # installer/mise.toml's go (the fixture copies the real file)
+REPO = Path(__file__).resolve().parents[2]
+# installer/mise.toml's go (the fixture copies the real file); read without failing the collection where it pins none.
+GO_PIN = str(tomllib.loads((REPO / "installer/mise.toml").read_text(encoding="utf-8")).get("tools", {}).get("go", ""))
 COMPONENT = """
 [components.gohello]
 kind = "sync"
@@ -51,13 +54,26 @@ type = "file"
 source = "tools/hello/README"
 target = "~/.local/share/hello/README"
 """
+# Added only where a test needs it (it claims the go key, as agent-shell does).
+GO_KEY_COMPONENT = """
+[components.gokey]
+kind = "dependencies"
+label = "The go key alone (a test fixture)"
+installed_marker = "~/.local/state/loomatic/gokey.installed"
+description = "A fixture component naming the go key, with no Go command of its own (as agent-shell)."
+consequences = ["Installs the pinned Go."]
+packages = { brew = ["mise"], distro = ["mise"], mise = ["go"] }
+targets = ["~/.local/state/loomatic/gokey.installed"]
+"""
 MAIN = 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("hello from go") }\n'
-# The fake go: `go mod download` records its proxy and fails offline when $FAKE_MODULES_MISSING is set; a build records
-# its argv, working directory and Go environment to $FAKE_LOG, and the file after -o gets $FAKE_BUILD.
+# The fake go: `go mod download` records its proxy and fails offline when $FAKE_MODULES_MISSING is set, online when
+# $FAKE_DOWNLOAD_FAILS is; a build records its argv, working directory and Go environment to $FAKE_LOG, and the file
+# after -o gets $FAKE_BUILD.
 FAKE_GO = """#!/bin/sh
 if [ "$1" = mod ]; then
   printf 'go-mod %s proxy=%s flags=%s\\n' "$*" "${GOPROXY-unset}" "${GOFLAGS-unset}" >> "$FAKE_LOG"
   if [ "${GOPROXY-}" = off ] && [ -n "$FAKE_MODULES_MISSING" ]; then exit 1; fi
+  if [ "${GOPROXY-}" != off ] && [ -n "$FAKE_DOWNLOAD_FAILS" ]; then exit 1; fi
   exit 0
 fi
 printf 'go-args %s\\n' "$*" >> "$FAKE_LOG"
@@ -145,9 +161,9 @@ class Machine:
                 "FAKE_GO_SOURCE": str(self.fake_go), "FAKE_GOROOT": self.goroot,
                 **{name: str(self.root / "mise" / name.lower()) for name in MISE_DIRS}, **extra}
 
-    def install(self, *argv: str, **extra: str) -> tuple[int, str]:
+    def install(self, *argv: str, components: str = "gohello", **extra: str) -> tuple[int, str]:
         output = io.StringIO()
-        command = ["install", "--yes", "--home", str(self.home), "--components", "gohello", "--dependencies", "none",
+        command = ["install", "--yes", "--home", str(self.home), "--components", components, "--dependencies", "none",
                    *argv]
         with mock.patch.dict(os.environ, self.env(**extra), clear=True), \
                 mock.patch("bootstrap_app.selection.detect_platform", return_value=linux()), \
@@ -161,6 +177,22 @@ class Machine:
 
     def calls(self, prefix: str) -> list[str]:
         return [line for line in self.log.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
+
+    def add_component(self, text: str) -> None:
+        with (self.repo / "installer/manifest.toml").open("a", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def recorded(self) -> list[str]:
+        """The components the home's install record names."""
+        record = self.home / ".local/state/loomatic/installed.json"
+        return json.loads(record.read_text(encoding="utf-8")).get("components", []) if record.is_file() else []
+
+    def app(self, *, skip_dependency_install: bool) -> bootstrap.BootstrapApp:
+        """A BootstrapApp on this machine's fixture repository and home (call it under self.env())."""
+        app = bootstrap.BootstrapApp(repo_root=self.repo, home=self.home,
+                                     manifest=load_manifest(self.repo / "installer/manifest.toml"), dry_run=False)
+        app.skip_dependency_install = skip_dependency_install
+        return app
 
     def backups(self) -> list[Path]:
         """The files named hello this home's run backups hold."""
@@ -342,7 +374,108 @@ def test_go_is_claimed_by_the_toolbelt_and_by_whoever_names_a_go_key(machine: Ma
 
 
 def test_the_builder_refuses_a_package_that_is_no_units_command(tmp_path: Path) -> None:
-    # go_build.build_go_binary is the engine's one builder (custom kinds call it through install_go_binary).
+    # go_build.build_go_binary is the engine's one builder (custom kinds call it through install_go_binary). Imported
+    # here: the module is new, and the other tests of this file must run (and fail by assertion) without it.
+    import go_build
     for package in ("tools/hello", "./tools/hello/cmd/hello", "tools/hello/cmd/hello/../x", "internal/cli"):
         with pytest.raises(go_build.GoBuildError, match="not a Go command package"):
             go_build.build_go_binary(tmp_path / "go", tmp_path, package, tmp_path / "out", {})
+
+
+def test_an_explicit_install_naming_only_the_go_key_downloads_the_modules(machine: Machine) -> None:
+    # No go sync root selected (as agent-shell, which every harness machine has): the explicit install still downloads
+    # the modules go.sum pins, in its package step, right after mise installs the pinned Go.
+    machine.add_component(GO_KEY_COMPONENT)
+    code, output = machine.install(components="gokey")
+    assert code == 0, output[-3000:]
+    lines = [line for line in machine.log.read_text(encoding="utf-8").splitlines() if line.startswith(("mise ", "go-"))]
+    assert lines == ["mise install --locked go", "go-mod mod download proxy=unset flags=-mod=readonly"]
+    # The configuration-only sync downloads nothing.
+    code, output = machine.install("--skip-dependency-install", components="gokey")
+    assert code == 0, output[-3000:]
+    assert len(machine.calls("go-mod ")) == 1
+
+
+def test_a_failed_module_download_stops_the_explicit_install_before_any_configuration(machine: Machine) -> None:
+    code, output = machine.install(FAKE_DOWNLOAD_FAILS="1")
+    assert code == 1, output[-3000:]
+    assert "bootstrap error: Command failed (1):" in output and " mod download" in output, output[-3000:]
+    # Stopped in the package step: no configuration written (not even the hooks' Python link), nothing to roll back.
+    assert "The install did not finish" not in output, output[-3000:]
+    assert not (machine.home / ".local/lib/loomatic/python3").is_symlink()
+    assert not machine.target.exists() and not (machine.home / ".local/share/hello").exists()
+    assert machine.calls("go-args ") == [] and machine.recorded() == []
+
+
+def test_a_stopped_component_the_home_did_not_have_is_not_recorded(machine: Machine) -> None:
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert "gohello not synced" in output, output[-3000:]
+    assert "gohello" not in machine.recorded()
+    # One the home has stays recorded while a sync cannot build it (its last build stays in place).
+    code, output = machine.install()
+    assert code == 0, output[-3000:]
+    assert "gohello" in machine.recorded()
+    shutil.rmtree(machine.root / "mise/mise_data_dir/installs/go")
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert "gohello not synced" in output and "gohello" in machine.recorded()
+    assert machine.target.is_file()
+
+
+def test_a_custom_kinds_go_command_cannot_skip_the_readiness_check(machine: Machine) -> None:
+    # install_go_binary checks go_ready itself: on the configuration-only sync, modules missing from the cache or no
+    # pinned Go stop the component with its one line (once per run), build nothing and report False.
+    code, output = machine.install()
+    assert code == 0, output[-3000:]
+    machine.target.unlink()
+    builds = len(machine.calls("go-args "))
+
+    def calls(**extra: str) -> tuple[list[bool], set[str], list[str]]:
+        with mock.patch.dict(os.environ, machine.env(**extra), clear=True), \
+                mock.patch("bootstrap_app.selection.detect_platform", return_value=linux()):
+            app = machine.app(skip_dependency_install=True)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                results = [app.install_go_binary("gohello", "tools/hello/cmd/hello", machine.target) for _ in range(2)]
+        return results, app.stopped_components, [line for line in output.getvalue().splitlines()
+                                                 if "gohello not synced" in line]
+
+    results, stopped, lines = calls(FAKE_MODULES_MISSING="1")
+    assert (results, stopped) == ([False, False], {"gohello"})
+    assert lines == ["[bootstrap] Configuration only: gohello not synced: the Go modules go.sum pins are not all in "
+                     "the module cache, and this sync downloads nothing; an explicit install downloads them: "
+                     "installer/sync.py install --yes --components gohello"]
+    shutil.rmtree(machine.root / "mise/mise_data_dir/installs/go")
+    results, stopped, lines = calls()
+    assert (results, stopped) == ([False, False], {"gohello"})
+    assert lines == [
+        f"[bootstrap] Configuration only: gohello not synced: its Go commands build with the pinned Go {GO_PIN} "
+        f"(installer/mise.toml), which is not at {machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
+        "an explicit install puts it there: installer/sync.py install --yes --components gohello"]
+    assert len(machine.calls("go-args ")) == builds and machine.calls("path-go") == [] and not machine.target.exists()
+
+
+def test_a_same_bytes_command_that_is_not_executable_is_replaced(machine: Machine) -> None:
+    code, output = machine.install()
+    assert code == 0, output[-3000:]
+    machine.target.chmod(0o644)
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert f"{machine.target} is current" not in output
+    assert stat.S_IMODE(machine.target.stat().st_mode) == 0o755
+    assert machine.target.read_text(encoding="utf-8") == "fake binary\n"
+
+
+def test_a_go_sync_root_implies_mise_from_the_platforms_system_list(machine: Machine) -> None:
+    # The implied go key needs mise: the Brewfile's on macOS, linux-packages.txt's on Linux (as a component naming a
+    # mise key declares it), so a fresh machine without mise gets it (or the PENDING line) instead of an error.
+    manifest = load_manifest(machine.repo / "installer/manifest.toml")
+    lists = package_lists.load(machine.repo)
+    assert package_lists.selection(lists, manifest, ["gohello"], "linux") == {
+        "brew": [], "distro": ["mise"], "mise": ["go"], "uv": []}
+    assert package_lists.selection(lists, manifest, ["gohello"], "darwin") == {
+        "brew": ["mise"], "distro": [], "mise": ["go"], "uv": []}
+    manifest["components"]["gohello"]["sync_roots"][0]["platform"] = "darwin"
+    assert package_lists.selection(lists, manifest, ["gohello"], "linux") == {
+        "brew": [], "distro": [], "mise": [], "uv": []}

@@ -148,8 +148,10 @@ compiled into a harness's skill tree.
   every harness implies) installs it on an explicit install, and a selected component with a go sync root implies the
   `go` key too (`mise install --locked go`). It is not linked into `~/.local/bin`, so the `go` on `PATH` stays yours.
 - **The modules.** `go.mod` and `go.sum` pin them; they are not in the repository (no `vendor/`: `modernc.org/sqlite`
-  and its libc alone would add about 141 MB). An explicit install runs `go mod download` once before its first build:
-  online, into your normal module cache, each module checked against `go.sum` and the Go checksum database. A merge
+  and its libc alone would add about 141 MB). An explicit install whose selection has the `go` key runs `go mod
+  download` in its package step, before any configuration is written (a failed download stops it with the home's
+  configuration untouched): online, into your normal module cache, each module checked against `go.sum` and the Go
+  checksum database. A merge
   that changes `go.mod` or `go.sum` prints that explicit install for each machine (`.agents/forge.toml`
   `[post_merge.packages]`).
 - **The build.** Every install builds the command, the explicit one and the configuration-only sync alike (code
@@ -157,14 +159,16 @@ compiled into a harness's skill tree.
   offline (`GOPROXY=off`, every module from the cache), with `GOTOOLCHAIN=local`, `GOFLAGS=-mod=readonly`,
   `GOWORK=off`, `CGO_ENABLED=0` and `GOENV=off`; every other inherited `GO*` and `CGO_*` variable is dropped except
   the caches (`GOCACHE`, `GOMODCACHE`, `GOPATH`), which stay yours and warm across runs. The binary is then placed
-  like a `file` sync root's managed real file: an unchanged one is left as it is, anything else there goes to the
-  run's backup and the new file replaces it in one rename.
+  like a `file` sync root's managed real file: an unchanged (and executable) one is left as it is, anything else
+  there goes to the run's backup and the new file replaces it in one rename.
 - **What is missing.** Without the pinned Go, or with a module missing from the cache (checked offline with `go mod
   download` and `GOPROXY=off`), the configuration-only sync syncs nothing of that component and says so in one
   `Configuration only:` line naming `installer/sync.py install --yes --components <name>` (the run goes on and exits
-  0, as for the other skipped package steps). An explicit install whose mise is pending leaves the component pending,
-  and any other explicit install without the Go, or whose download fails, fails. `--dry-run` builds nothing and says
-  what it would build.
+  0, as for the other skipped package steps); a component it stops that the home did not have is not recorded as
+  installed. An explicit install whose mise is pending leaves the component pending, and any other explicit install
+  without the Go, or whose download fails, fails (in its package step for the download). `install_go_binary` makes
+  this check itself, so a custom kind's command cannot skip it. `--dry-run` builds nothing and says what it would
+  build.
 
 ### Pinned selection
 

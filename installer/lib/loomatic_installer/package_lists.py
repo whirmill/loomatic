@@ -46,6 +46,8 @@ NODE = "node"
 # (agent-shell) names it, so every harness machine has it; a selected component with a go sync root implies it
 # (selection). It is not linked into ~/.local/bin: the go on PATH stays the user's.
 GO = "go"
+# mise itself, in the Brewfile and linux-packages.txt: what installs the mise keys (the implied go key's included).
+MISE = "mise"
 SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
@@ -152,19 +154,21 @@ def selection(lists: PackageLists, manifest: dict[str, Any], components: list[st
                     continue
                 if entry not in selected[source]:
                     selected[source].append(entry)
-        if (builds_go(manifest.get("components", {}).get(name, {}), platform) and GO not in selected["mise"]
+        if (builds_go(manifest.get("components", {}).get(name, {}), platform)
                 and platform in mise_platforms(lists.mise.get(GO, {}))):
-            selected["mise"].append(GO)
+            # The implied go key, and mise that installs it from the platform's system list (the Brewfile or
+            # linux-packages.txt), as a component naming a mise key declares it.
+            if GO not in selected["mise"]:
+                selected["mise"].append(GO)
+            for source in ("brew", "distro"):
+                if (platform in SOURCES[source] and MISE in lists.names(source)
+                        and MISE not in selected[source]):
+                    selected[source].append(MISE)
     return selected
 
 
 def uses_package_lists(manifest: dict[str, Any]) -> bool:
     return any(config.get("packages") for config in manifest.get("components", {}).values())
-
-
-def needs_go(config: dict[str, Any]) -> bool:
-    """Whether a component's config builds a Go command on some platform (it implies the go key there)."""
-    return any(builds_go(config, platform) for platform in MISE_OS)
 
 
 def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:

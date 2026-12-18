@@ -64,6 +64,8 @@ class SelectionMixin:
         self.withheld_components: list[str] = []
         # Components a run left unsynced because their Go commands could not be built (gobuild.go_ready).
         self.stopped_components: set[str] = set()
+        # go_ready's answer per component, decided once per run (its stop line printed once).
+        self.go_ready_decided: dict[str, bool] = {}
         # The --dependencies selector (retired names) the run was given, if any: a rerun that names components keeps it.
         self.explicit_dependencies: str | None = None
         # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).

@@ -160,7 +160,7 @@ def npm(version: str, cutoff: str) -> dict[str, str]:
 
 MISE = {
     "node": "24.24.0",  # core:node, nodejs.org's archives
-    "go": "1.27.5",  # core:go, go.dev's archives: the installer's build toolchain (go sync roots), no component's packages
+    "go": "1.27.5",  # core:go, go.dev's archives: the installer's build toolchain (agent-shell and lsp-extra name it)
     PI_KEY: npm("1.9.1", "2026-12-11T00:00:00Z"),
     PLAYWRIGHT_KEY: npm("0.1.25", "2026-11-19T00:00:00Z"),
     "aqua:gitleaks/gitleaks": "8.30.1",
