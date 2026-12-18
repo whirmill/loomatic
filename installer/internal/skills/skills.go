@@ -319,6 +319,37 @@ func orEmpty(value any) any {
 	return value
 }
 
+// GoSkippedKey is the install record's list of components recorded while their Go commands were skipped on a home
+// that did not have them (app.GoUnready): they bring no optional skill until a run builds their commands.
+const GoSkippedKey = "go_skipped"
+
+// GoSkipped is the components the home's install record lists under GoSkippedKey.
+func GoSkipped(home string) map[string]bool {
+	out := map[string]bool{}
+	data, err := os.ReadFile(filepath.Join(home, paths.InstallRecord))
+	if err != nil {
+		return out
+	}
+	record, err := py.Loads(string(data))
+	if err != nil {
+		return out
+	}
+	dict, ok := py.AsDict(record)
+	if !ok {
+		return out
+	}
+	listed, ok := dict.Value(GoSkippedKey).([]any)
+	if !ok {
+		return out
+	}
+	for _, item := range listed {
+		if name, ok := item.(string); ok {
+			out[name] = true
+		}
+	}
+	return out
+}
+
 // EnabledOptional is the optional skills whose component this run selects or this home has installed.
 func EnabledOptional(repo, home string, components []string) (map[string]bool, error) {
 	known, err := Manifest(repo)

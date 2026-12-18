@@ -271,7 +271,7 @@ func (a *App) SyncComponent(name string) error {
 		return err
 	}
 	config := a.Component(name)
-	if a.StoppedComponents[name] {
+	if a.StoppedComponents[name] { // nothing but Go commands, which could not be built (GoReady)
 		return nil
 	}
 	if !py.Equal(config.Value("kind"), "dependencies") {
@@ -315,16 +315,25 @@ func (a *App) SyncComponentFiles(name string) error {
 		}
 	}
 	kind := py.Str(config.Value("kind"))
+	if kind == "dependencies" && a.SkipDependencyInstall && !a.HasComponent(name) {
+		// Configuration only, a dependencies component the home does not have installs nothing, its Go commands
+		// included (EffectiveComponents): no readiness to decide.
+		a.Runner.Logf("%s syncs no files; its packages are skipped on a configuration-only run", name)
+		return nil
+	}
+	// A component that is nothing but its Go commands (GoOnly: discord) syncs nothing without the pinned Go to build
+	// them. Any other component with go sync roots syncs its other files as usual and skips only its Go commands, each
+	// keeping its former file (InstallGoBinary checks GoReady).
+	if a.GoOnly(name) {
+		ready, err := a.GoReady(name)
+		if err != nil || !ready {
+			return err
+		}
+	}
 	switch kind {
 	case "sync":
 		pluginsChanged := name == "zsh" && !a.FilesMatch(filepath.Join(a.RepoRoot, "dotfiles/zsh/.zsh_plugins.txt"),
 			filepath.Join(a.Home, ".zsh_plugins.txt"))
-		if len(a.GoSyncRoots(config)) > 0 {
-			ready, err := a.GoReady(name)
-			if err != nil || !ready {
-				return err
-			}
-		}
 		for _, root := range a.SyncRootsForPlatform(config) {
 			source := filepath.Join(a.RepoRoot, py.Str(root.Value("source")))
 			target := strings.ReplaceAll(py.Str(root.Value("target")), "~", a.Home)
@@ -355,14 +364,27 @@ func (a *App) SyncComponentFiles(name string) error {
 		}
 		return nil
 	case "dependencies":
+		// Its only files are its Go commands, built on every sync (code arrives with every merge).
+		if err := a.SyncGoRoots(name, config); err != nil {
+			return err
+		}
 		if a.SkipDependencyInstall {
-			a.Runner.Logf("%s syncs no files; its packages are skipped on a configuration-only run", name)
+			files := "syncs no files"
+			if len(a.GoSyncRoots(config)) > 0 {
+				files = "builds only its Go commands"
+			}
+			a.Runner.Logf("%s %s; its packages are skipped on a configuration-only run", name, files)
 			return nil
 		}
+		// Its marker is written once its packages are (skipped above without them).
 		return a.WriteInstalledMarker(name, config)
 	}
 	if custom, ok := CustomKinds[kind]; ok {
-		return a.SyncCustomComponent(custom, name)
+		if err := a.SyncCustomComponent(custom, name); err != nil {
+			return err
+		}
+		// Then the Go commands it declares (go sync roots): its own files are synced before them.
+		return a.SyncGoRoots(name, config)
 	}
 	return runner.Errorf("Unsupported component kind for %s: %s", name, kind)
 }

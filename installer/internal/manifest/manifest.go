@@ -418,10 +418,17 @@ func Validate(manifest *py.Object) []string {
 	})
 	allowed := []string{"type", "source", "target", "platform", "platforms"}
 	each(func(name string, component *py.Object) {
-		// A go sync root: a sync component's command package, built into a file under the home.
+		// A go sync root: a component's command package, built into a file under the home. A sync component may have
+		// any sync root; one of another kind (dependencies, a custom kind) only go sync roots, the one kind its own
+		// sync does not handle (app's components build them for it).
 		for _, item := range py.Iter(py.GetOr(component, "sync_roots", []any{})) {
 			root := py.Dict(item)
 			if !py.Equal(root.Value("type"), GoSyncRoot) {
+				if !py.Equal(component.Value("kind"), "sync") {
+					issues = append(issues, fmt.Sprintf("components.%s.sync_roots: a %s component has only go sync "+
+						"roots, not %s %s", name, py.Str(component.Value("kind")), py.Repr(root.Value("type")),
+						py.Repr(root.Value("source"))))
+				}
 				continue
 			}
 			source, target := py.Str(py.GetOr(root, "source", "")), py.Str(py.GetOr(root, "target", ""))
@@ -431,12 +438,12 @@ func Validate(manifest *py.Object) []string {
 					extra = true
 				}
 			}
-			if !py.Equal(component.Value("kind"), "sync") || !gobuild.Package.MatchString(source) ||
+			if !gobuild.Package.MatchString(source) ||
 				!strings.HasPrefix(target, "~/") || slices.Contains(strings.Split(target, "/"), "..") ||
 				strings.HasSuffix(target, "/") || extra {
-				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: a go sync root of a sync component "+
-					"builds source tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than "+
-					"platform or platforms, not %s -> %s", name, py.ReprString(source), py.ReprString(target)))
+				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: a go sync root builds source "+
+					"tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than platform or "+
+					"platforms, not %s -> %s", name, py.ReprString(source), py.ReprString(target)))
 			}
 		}
 	})
