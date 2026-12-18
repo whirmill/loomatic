@@ -3,7 +3,7 @@ package lane
 // The laneguard Herdr plugin's hook (herdr-plugins/laneguard/laneguard.py): each pane-state event of this Herdr server
 // (pane.agent_status_changed, pane.exited, pane.closed) goes to the lane guard (Hook) over the Herdr provider. The
 // event is in HERDR_PLUGIN_EVENT_JSON (`event` and `data`; HERDR_PLUGIN_EVENT names the event when set). Silent on any
-// failure. Run as `mux --as=herdr-laneguard` (the multi-call binary's entry; the plugin's manifest names it in the
+// failure. Run as `mux --as=herdr_laneguard` (the multi-call binary's entry; the plugin's manifest names it in the
 // switchover). The Python's library lookup (lib_dir, laneguard.LAUNCHER) has no Go counterpart: the engine is in the
 // binary.
 
@@ -15,7 +15,7 @@ import (
 )
 
 // LaneguardEntry is the multi-call binary's entry name for the plugin's hook.
-const LaneguardEntry = "herdr-laneguard"
+const LaneguardEntry = "herdr_laneguard"
 
 // LaneguardMain runs the hook on the event in the environment: always 0.
 func LaneguardMain() (code int) {

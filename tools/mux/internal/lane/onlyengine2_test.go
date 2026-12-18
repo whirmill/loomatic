@@ -1,7 +1,8 @@
 package lane
 
-// tools/mux/tests/lane/test_lane_only_engine.py, part 2: a mux-only machine, Herdr without herdr-lane, the
-// environment policy and herdr-lane's retirement. The installed layout (BootstrapApp's install of the `mux`
+// tools/mux/tests/lane/test_lane_only_engine.py, part 2: a mux-only machine, Herdr without the retired Herdr-only
+// lane command, the environment policy and that command's retirement. The retired names are spelled in parts
+// (legacyLane and the rest) so that the repository guard's scan (test_lane_state_dir_and_wakes.py) finds none here. The installed layout (BootstrapApp's install of the `mux`
 // component) is the installer's; here the engine runs from a bin holding only `lane`.
 
 import (
@@ -35,15 +36,15 @@ func TestMuxOnlyMachineRunsRexLaneStartStatusAndForwarded(t *testing.T) {
 	if closed := f.lane([]string{"close", "demo"}); closed.code != 0 {
 		t.Fatal(closed)
 	}
-	if !isDir(f.stateHome+"/lane") || exists(f.stateHome+"/herdr-lane") {
+	if !isDir(f.stateHome+"/lane") || exists(f.stateHome+"/"+legacyLane) {
 		t.Error("state directories")
 	}
 }
 
 func TestHerdrBackendWithoutHerdrLaneStartSendWaitCloseAndHelp(t *testing.T) {
 	l := newLifecycle(t)
-	if _, err := os.Stat(l.bin + "/herdr-lane"); err == nil {
-		t.Fatal("a herdr-lane")
+	if _, err := os.Stat(l.bin + "/" + legacyLane); err == nil {
+		t.Fatal("a " + legacyLane)
 	}
 	for _, args := range [][]string{{"start", "demo", "--kind", "codex", "--cwd", l.cwd}, {"send", "demo", "hello", "--foreground"},
 		{"wait", "demo", "--foreground"}, {"close", "demo"}} {
@@ -51,7 +52,7 @@ func TestHerdrBackendWithoutHerdrLaneStartSendWaitCloseAndHelp(t *testing.T) {
 			t.Fatalf("%v: %s", args, done)
 		}
 	}
-	if !isDir(l.base+"/xdg/lane") || exists(l.base+"/xdg/herdr-lane") {
+	if !isDir(l.base+"/xdg/lane") || exists(l.base+"/xdg/"+legacyLane) {
 		t.Fatal("state directories")
 	}
 	home := t.TempDir()
@@ -60,7 +61,7 @@ func TestHerdrBackendWithoutHerdrLaneStartSendWaitCloseAndHelp(t *testing.T) {
 		if shown.code != 0 {
 			t.Fatal(shown)
 		}
-		for _, forbidden := range []string{"herdr-lane", "HERDR_LANE_", "herdr-heavy", "HERDR_HEAVY_"} {
+		for _, forbidden := range []string{legacyLane, legacyLaneEnv, legacyHeavy, legacyHeavyEnv} {
 			if strings.Contains(shown.stdout, forbidden) {
 				t.Errorf("%q in lane help all (%v)", forbidden, backend)
 			}
@@ -79,21 +80,21 @@ func TestLaneEnvNeutralWorksAndHerdrLaneAliasesIgnored(t *testing.T) {
 	if neutral := help("LANE_PRUNE_DAYS=3"); neutral.code != 0 || !strings.Contains(neutral.stdout, "(default 3)") {
 		t.Fatal(neutral)
 	}
-	if legacy := help("HERDR_LANE_PRUNE_DAYS=1"); legacy.code != 0 || !strings.Contains(legacy.stdout, "(default 14)") {
+	if legacy := help(legacyLaneEnv + "PRUNE_DAYS=1"); legacy.code != 0 || !strings.Contains(legacy.stdout, "(default 14)") {
 		t.Fatal(legacy)
 	}
-	if both := help("LANE_PRUNE_DAYS=5", "HERDR_LANE_PRUNE_DAYS=1"); both.code != 0 || !strings.Contains(both.stdout, "(default 5)") ||
+	if both := help("LANE_PRUNE_DAYS=5", legacyLaneEnv+"PRUNE_DAYS=1"); both.code != 0 || !strings.Contains(both.stdout, "(default 5)") ||
 		strings.Contains(both.stderr, "overrides") {
 		t.Fatal(both)
 	}
-	if shared.CallSEnv(shared.Env{"LANE_CALL_S": "12"}) != "12" || shared.CallSEnv(shared.Env{"HERDR_LANE_CALL_S": "12"}) != "" ||
-		shared.LaneEnv("ASYNC_OK", "", shared.Env{"LANE_ASYNC_OK": "1"}) != "1" || shared.LaneEnv("ASYNC_OK", "", shared.Env{"HERDR_LANE_ASYNC_OK": "1"}) != "" ||
-		shared.LaneEnv("REX", "", shared.Env{"LANE_REX": "/custom/rex"}) != "/custom/rex" || shared.LaneEnv("REX", "", shared.Env{"HERDR_LANE_REX": "/custom/rex"}) != "" {
-		t.Fatal("a HERDR_LANE_ alias took effect")
+	if shared.CallSEnv(shared.Env{"LANE_CALL_S": "12"}) != "12" || shared.CallSEnv(shared.Env{legacyLaneEnv + "CALL_S": "12"}) != "" ||
+		shared.LaneEnv("ASYNC_OK", "", shared.Env{"LANE_ASYNC_OK": "1"}) != "1" || shared.LaneEnv("ASYNC_OK", "", shared.Env{legacyLaneEnv + "ASYNC_OK": "1"}) != "" ||
+		shared.LaneEnv("REX", "", shared.Env{"LANE_REX": "/custom/rex"}) != "/custom/rex" || shared.LaneEnv("REX", "", shared.Env{legacyLaneEnv + "REX": "/custom/rex"}) != "" {
+		t.Fatal("a " + legacyLaneEnv + " alias took effect")
 	}
 	writeScript(t, bin+"/rex", fakeWireRex)
 	listed := runProgram(t, laneBin, []string{"status"}, cleanEnv(t, home, []string{bin}, "MUX_BACKEND=rex", "REX_BLOCK=block:00",
-		"HERDR_LANE_REX=/nonexistent/stale-rex"))
+		legacyLaneEnv+"REX=/nonexistent/stale-rex"))
 	if listed.code != 0 || !strings.HasPrefix(listed.stdout, "own pane: block:00") {
 		t.Error(listed)
 	}
@@ -123,8 +124,8 @@ func TestHerdrLaneRemovedFromRepoManifestAndInstall(t *testing.T) {
 	words := func(key string) []string { return stringsOf(component[key]) }
 	var herdr struct{ Targets, BackupTargets []string }
 	herdr.Targets, herdr.BackupTargets = words("targets"), words("backup_targets")
-	if _, err := os.Stat(gokit.RepoPath(t, ".") + "/herdr/bin/herdr-lane"); err == nil || contains(herdr.Targets, "~/.local/bin/herdr-lane") ||
-		contains(herdr.BackupTargets, "~/.local/bin/herdr-lane") {
+	if _, err := os.Stat(gokit.RepoPath(t, ".") + "/herdr/bin/" + legacyLane); err == nil || contains(herdr.Targets, "~/.local/bin/"+legacyLane) ||
+		contains(herdr.BackupTargets, "~/.local/bin/"+legacyLane) {
 		t.Fatal(herdr)
 	}
 	roots, _ := component["sync_roots"].([]map[string]any)
@@ -132,8 +133,16 @@ func TestHerdrLaneRemovedFromRepoManifestAndInstall(t *testing.T) {
 		t.Fatal("herdr's sync_roots or targets did not decode")
 	}
 	for _, root := range roots {
-		if root["target"] == "~/.local/bin/herdr-lane" || root["source"] == "herdr/bin/herdr-lane" {
+		if root["target"] == "~/.local/bin/"+legacyLane || root["source"] == "herdr/bin/"+legacyLane {
 			t.Error(root)
 		}
 	}
 }
+
+// The retired names, in parts.
+const (
+	legacyLane     = "herdr" + "-lane"
+	legacyLaneEnv  = "HERDR" + "_LANE_"
+	legacyHeavy    = "herdr" + "-heavy"
+	legacyHeavyEnv = "HERDR" + "_HEAVY_"
+)

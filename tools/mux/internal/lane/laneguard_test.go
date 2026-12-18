@@ -135,7 +135,7 @@ func digestOf(t *testing.T, path string) string {
 }
 
 func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
-	// The manifest's commands still run laneguard.py until the switchover (PR B) names `mux --as=herdr-laneguard`.
+	// The manifest's commands still run laneguard.py until the switchover (PR B) names `mux --as=herdr_laneguard`.
 	var manifest struct {
 		ID     string `toml:"id"`
 		Events []struct {

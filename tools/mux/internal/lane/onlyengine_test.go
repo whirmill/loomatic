@@ -133,7 +133,7 @@ func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) 
 			if words, _ = forwarded(constants...); strings.Join(words, " ") != "/custom/bin/lane-wrapper --flag forwarded --interface 2" {
 				t.Fatal(words)
 			}
-			if words, _ = forwarded("HERDR_LANE_REMOTE_TOOL=/stale/herdr-lane"); words[0] != "lane" || words[1] != "forwarded" {
+			if words, _ = forwarded(legacyLaneEnv + "REMOTE_TOOL=/stale/" + legacyLane); words[0] != "lane" || words[1] != "forwarded" {
 				t.Error(words)
 			}
 		})

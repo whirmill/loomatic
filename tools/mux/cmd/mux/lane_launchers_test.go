@@ -56,7 +56,7 @@ func TestTheLaneEntriesRunTheirCommands(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "no start record of this lane") {
 		t.Errorf("runner: %d %q", code, stderr)
 	}
-	code, stdout, stderr := l.run("mux", []string{"--as=herdr-laneguard"}, "HERDR_PLUGIN_EVENT_JSON=not json")
+	code, stdout, stderr := l.run("mux", []string{"--as=herdr_laneguard"}, "HERDR_PLUGIN_EVENT_JSON=not json")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Errorf("laneguard: %d %q %q", code, stdout, stderr)
 	}
