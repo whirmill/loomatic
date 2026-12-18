@@ -312,8 +312,11 @@ func envelopeOf(command *Command, target Target, nonce string) *pyjson.Object {
 // LauncherArgv is this machine's `lane`, for a watch's local group: this program run as `lane`.
 func LauncherArgv() []string { return []string{Self()} }
 
-// forwardArgv is the command that runs `lane forwarded` on the target: over SSH, or here.
-func forwardArgv(target Target) []string {
+// forwardArgv is forwardArgvOf (a seam: the Python tests patch forwarding.forward_argv).
+var forwardArgv = forwardArgvOf
+
+// forwardArgvOf is the command that runs `lane forwarded` on the target: over SSH, or here.
+func forwardArgvOf(target Target) []string {
 	words := []string{"forwarded", "--interface", fmt.Sprint(ForwardInterface())}
 	if target.Local {
 		return append(LauncherArgv(), words...)

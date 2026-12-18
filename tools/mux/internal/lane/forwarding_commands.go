@@ -445,7 +445,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 	var lock sync.Mutex
 	running := map[string]*exec.Cmd{}
 	stdins := map[string]io.WriteCloser{}
-	ending := ""
+	ending, ended := "", false // the first group to finish (the local group's label is "")
 	end := func(label string) {
 		if stdin := stdins[label]; stdin != nil {
 			stdin.Close()
@@ -464,7 +464,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 			started := func(process *exec.Cmd, stdin io.WriteCloser) {
 				lock.Lock()
 				running[label], stdins[label] = process, stdin
-				late := ending != "" && ending != label
+				late := ended && ending != label
 				if late {
 					end(label)
 				}
@@ -481,7 +481,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 	}
 	finished := []groupDone{<-done}
 	lock.Lock()
-	ending = finished[0].label
+	ending, ended = finished[0].label, true
 	for label := range running {
 		if label != ending {
 			end(label)
