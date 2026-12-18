@@ -1,0 +1,270 @@
+package heavy
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/provider"
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
+	"golang.org/x/sys/unix"
+)
+
+func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+
+const usage = "usage: lane-heavy [--wait-min N] [--] <command>..."
+
+// run is `lane-heavy [--wait-min N] [--] <command>...`.
+func (d Deps) run(argv []string) (int, error) {
+	waitMinutes, given := 0.0, false
+	for len(argv) > 0 && strings.HasPrefix(argv[0], "-") {
+		option := argv[0]
+		argv = argv[1:]
+		if option == "--" {
+			break
+		}
+		var value string
+		switch {
+		case option == "--wait-min" && len(argv) > 0:
+			value, argv = argv[0], argv[1:]
+		case strings.HasPrefix(option, "--wait-min="):
+			value = strings.SplitN(option, "=", 2)[1]
+		default:
+			return 0, fail("unknown option %s; %s", option, strings.TrimPrefix(usage, "usage: "))
+		}
+		number, err := shared.PyFloat(value)
+		if err != nil {
+			return 0, fail("--wait-min %s is not a number", pyjson.Quote(value))
+		}
+		if number < 0 {
+			return 0, fail("--wait-min must be at least 0")
+		}
+		waitMinutes, given = number, true
+	}
+	if len(argv) == 0 {
+		return 0, fail("no command; %s", strings.TrimPrefix(usage, "usage: "))
+	}
+	if !given {
+		waitMinutes = shared.ConstantFloat("mux_heavy.WAIT_MIN", waitMin)
+	}
+	poll := math.Max(0.01, shared.ConstantFloat("mux_heavy.POLL_S", pollS))
+	nice := shared.ConstantInt("mux_heavy.NICE", niceness)
+	total, err := MaxSlots()
+	if err != nil {
+		return 0, err
+	}
+	if held := os.Getenv(SlotEnv); held != "" { // already inside a slot
+		threads := os.Getenv(ThreadsEnv)
+		if threads == "" {
+			threads = strconv.Itoa(max(1, Cores()/total))
+		}
+		return d.execute(argv, -1, held, 0, "", threads), nil
+	}
+	threads := strconv.Itoa(max(1, Cores()/total))
+	directory, err := slotDir(true)
+	if err != nil {
+		return 0, err
+	}
+	waiting := filepath.Join(directory, "waiting")
+	marker := filepath.Join(waiting, fmt.Sprintf("%d.json", os.Getpid()))
+	if isDir(waiting) {
+		pruneWaiting(waiting)
+	}
+	slot, fd, busy, err := takeSlot(directory, total)
+	if err != nil {
+		return 0, err
+	}
+	var stopped syscall.Signal
+	if slot == 0 && waitMinutes > 0 { // 0 tries once: no marker, no notice, no wait
+		slot, fd, stopped, err = d.wait(directory, waiting, marker, argv, total, busy, waitMinutes, poll)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if stopped != 0 { // die of it, as before the wait handled it
+		signal.Reset(stopped)
+		syscall.Kill(os.Getpid(), stopped)
+		return 128 + int(stopped), nil
+	}
+	if slot == 0 {
+		rows, err := slots(directory)
+		if err != nil {
+			return 0, err
+		}
+		var holders strings.Builder
+		count := 0
+		for _, row := range rows {
+			if row.Truthy("busy") {
+				count++
+				fmt.Fprintf(&holders, "\n  slot %s: %s", pyjson.Str(row.Value("slot")), holderLine(row))
+			}
+		}
+		fmt.Fprintf(d.Stderr, "lane-heavy: no free slot after %s min (%d busy); the command did not run: %s%s\nRetry "+
+			"later, wait longer (--wait-min N) or check who holds them: lane-heavy status\n",
+			pyjson.FormatG(waitMinutes), count, shared.Join(argv), holders.String())
+		return exTempfail, nil
+	}
+	info := filepath.Join(directory, fmt.Sprintf("slot-%d.json", slot))
+	if err := shared.WriteJSON(info, describe(argv), false); err != nil {
+		unix.Close(fd)
+		return 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
+	}
+	defer func() {
+		os.Remove(info)
+		unix.Close(fd) // releases the slot
+	}()
+	return d.execute(argv, fd, strconv.Itoa(slot), nice, info, threads), nil
+}
+
+// wait waits for a slot with a waiting marker and the queued notice; TERM or HUP ends it (stopped).
+func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy int, minutes, poll float64) (
+	slot, fd int, stopped syscall.Signal, err error) {
+	signals := make(chan os.Signal, 2)
+	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(signum) { // one ignored, as under nohup, stays ignored
+			signal.Notify(signals, signum)
+		}
+	}
+	shown := false
+	defer func() {
+		os.Remove(marker)
+		if shown {
+			d.showQueued("")
+		}
+		if stopped == 0 {
+			signal.Stop(signals)
+		}
+	}()
+	os.Mkdir(waiting, 0o700)
+	if err := shared.WriteJSON(marker, describe(argv), false); err != nil {
+		return 0, -1, 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
+	}
+	fmt.Fprintf(d.Stderr, "lane-heavy: no free slot (%d busy); waiting up to %s min for one (lane-heavy status shows "+
+		"who holds them)\n", busy, pyjson.FormatG(minutes))
+	deadline := time.Now().Add(time.Duration(minutes * 60 * float64(time.Second)))
+	shown = true
+	d.showQueued(fmt.Sprintf("heavy: queued (%d slots busy)", total))
+	for slot == 0 && time.Now().Before(deadline) {
+		pause := min(time.Duration(poll*float64(time.Second)), max(0, time.Until(deadline)))
+		select {
+		case got := <-signals:
+			signal.Stop(signals)
+			return 0, -1, got.(syscall.Signal), nil
+		case <-time.After(pause):
+		}
+		if slot, fd, _, err = takeSlot(directory, total); err != nil {
+			return 0, -1, 0, err
+		}
+	}
+	return slot, fd, 0, nil
+}
+
+// showQueued shows (or clears) the slot wait beside the terminal this runs in; display only, silent on any failure.
+func (d Deps) showQueued(title string) {
+	state := "clear"
+	if title != "" {
+		state = "working"
+	}
+	for _, terminal := range provider.Terminals(nil) {
+		func() {
+			defer func() { recover() }()
+			p := d.provider(terminal.Name)
+			p.SidebarStatus(terminal.IDs, "", "lane-heavy", state, title, provider.StatusOptions{
+				Record: fmt.Sprintf("lane-heavy-%d", os.Getpid()), Badge: "heavy: queued"})
+		}()
+	}
+}
+
+func (d Deps) provider(name string) provider.Provider {
+	if d.Provider != nil {
+		return d.Provider(name)
+	}
+	return provider.New(name, "lane-heavy")
+}
+
+// execute runs the command (niced, TERM and HUP passed on, INT and QUIT left to it) and ends as it did.
+func (d Deps) execute(argv []string, fd int, slot string, nice int, info, threads string) int {
+	if nice != 0 {
+		renice(nice)
+	}
+	forwarded := make(chan os.Signal, 4)
+	signal.Notify(forwarded, syscall.SIGTERM, syscall.SIGHUP)
+	terminal := make(chan os.Signal, 4) // the terminal sends these to the command too: caught, so not inherited
+	signal.Notify(terminal, syscall.SIGINT, syscall.SIGQUIT)
+	defer signal.Stop(terminal)
+	defer signal.Stop(forwarded)
+	select {
+	case got := <-forwarded: // stopped before the command started
+		return 128 + int(got.(syscall.Signal))
+	default:
+	}
+	child := exec.Command(argv[0], argv[1:]...)
+	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	child.Env = withEnv(os.Environ(), SlotEnv, slot, ThreadsEnv, threads)
+	if err := child.Start(); err != nil {
+		var execErr *exec.Error
+		if errors.As(err, &execErr) || errors.Is(err, syscall.ENOENT) {
+			fmt.Fprintf(d.Stderr, "lane-heavy: %s: command not found\n", argv[0])
+			return 127
+		}
+		fmt.Fprintf(d.Stderr, "lane-heavy: %s: %s\n", argv[0], strerror(err))
+		return 126
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case got := <-forwarded:
+				child.Process.Signal(got)
+			case <-terminal:
+			case <-done:
+				return
+			}
+		}
+	}()
+	child.Wait()
+	close(done)
+	status, _ := child.ProcessState.Sys().(syscall.WaitStatus)
+	if !status.Signaled() {
+		return child.ProcessState.ExitCode()
+	}
+	signum := status.Signal()
+	if fd >= 0 && info != "" { // release the slot before dying the way the command died
+		os.Remove(info)
+		unix.Close(fd)
+	}
+	if crashSignals[signum] { // the command's crash is reported; lane-heavy does not crash too
+		return 128 + int(signum)
+	}
+	signal.Reset(signum)
+	syscall.Kill(os.Getpid(), signum)
+	return 128 + int(signum)
+}
+
+// withEnv is environ with each key set to its value (replaced where present).
+func withEnv(environ []string, pairs ...string) []string {
+	out := make([]string, 0, len(environ)+len(pairs)/2)
+	set := map[string]string{}
+	for index := 0; index+1 < len(pairs); index += 2 {
+		set[pairs[index]] = pairs[index+1]
+	}
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, replaced := set[key]; !replaced {
+			out = append(out, entry)
+		}
+	}
+	for index := 0; index+1 < len(pairs); index += 2 {
+		out = append(out, pairs[index]+"="+pairs[index+1])
+	}
+	return out
+}
