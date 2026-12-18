@@ -192,13 +192,12 @@ func (a *app) makeRepo(data object, slug, top, baseRef, source string) (*Repo, e
 		return nil, stopf("%s: [[mirror]] is no longer supported (forge-task pushes no mirror); remove it", configPath)
 	}
 	status := newOrdered()
-	var statusValues []any
+	values := map[string]any{}
 	for _, pair := range defaultStatus {
 		status.set(pair[0], pair[1])
-		statusValues = append(statusValues, pair[1])
+		values[pair[0]] = pair[1]
 	}
 	var bad []string
-	values := map[string]any{"start": "In progress", "merged": "Done"}
 	if table, ok := data.Get("status"); ok {
 		mapping, isTable := table.(object)
 		if !isTable {
@@ -216,7 +215,6 @@ func (a *app) makeRepo(data object, slug, top, baseRef, source string) (*Repo, e
 			bad = append(bad, key)
 		}
 	}
-	_ = statusValues
 	slices.Sort(bad)
 	if len(bad) > 0 {
 		return nil, stopf("%s: [status] values must be Project Status names (%s)", configPath, strings.Join(bad, ", "))
