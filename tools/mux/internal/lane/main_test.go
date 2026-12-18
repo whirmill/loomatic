@@ -33,6 +33,9 @@ const (
 
 func TestMain(m *testing.M) {
 	fakecli.Dispatch()
+	if os.Getenv(laneFakeEnv) == "rex-recorder" {
+		os.Exit(rexRecorderMain(os.Args[1:]))
+	}
 	if os.Getenv(laneFakeEnv) == "agent" {
 		os.Exit(fakeAgentMain(os.Args[1:]))
 	}

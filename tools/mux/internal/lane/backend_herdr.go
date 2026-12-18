@@ -73,9 +73,12 @@ func runBound(argv []string, timeout float64, env []string) (callResult, error) 
 	}
 	Current.Remove(command)
 	code := provider.ExitCode(command.ProcessState)
-	stoppedWith(code)
+	finishedCall(code)
 	return callResult{code, out.String(), errOut.String()}, nil
 }
+
+// finishedCall is what a finished call goes through: stoppedWith (a seam: the Python tests mock stopped_with).
+var finishedCall = func(code int) { stoppedWith(code) }
 
 // startErrorText is how Python's Popen says argv[0] could not start.
 func startErrorText(err error, program string) string { return shared.StartError(err, program) }
