@@ -1410,3 +1410,225 @@ func TestMacosBundlesTheToolkitFromBothBrewfiles(t *testing.T) {
 		t.Errorf("mise %v uv %v", m.calls("mise "), m.uvInstalls())
 	}
 }
+
+// Rows 20 and 21: the git and zsh components check their distro packages (never sudo); a missing zsh ends the run
+// pending with its sudo command, the zsh component unrecorded until the rerun. antidote installs and links all the same.
+func TestGitAndZshComeFromTheDistroCheckOnLinuxAndWaitPending(t *testing.T) {
+	m := newStepMachine(t)
+	m.missing = "zsh"
+	output := m.pending(m.install(linuxPacman(), "git,zsh"))
+	if got := m.calls("pacman"); !slices.Equal(got, []string{"pacman -T git zsh"}) || len(joined(m.calls("sudo"), m.calls("brew"))) != 0 ||
+		!slices.Equal(m.calls("mise "), m.antidoteCalls()) {
+		t.Errorf("pacman %v mise %v", got, m.calls("mise "))
+	}
+	m.expectAntidoteLinked(output)
+	if !strings.Contains(output, "PENDING (distro packages the installer never installs, it runs no sudo): sudo pacman -S --needed zsh;") {
+		t.Errorf("%s", tail(output))
+	}
+	// Both are defaults: the rerun (an install without --components) selects them again.
+	var pending []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "PENDING") {
+			pending = append(pending, line)
+		}
+	}
+	if len(pending) != 1 || !strings.HasSuffix(pending[0], "Then rerun: cd "+m.repo+" && python3 installer/sync.py install --yes") {
+		t.Errorf("pending %v", pending)
+	}
+	if !slices.Contains(m.recorded(), "git") || slices.Contains(m.recorded(), "zsh") || m.record().Has("dependencies") {
+		t.Errorf("record %v", m.record())
+	}
+	m.missing = ""
+	m.ok(m.install(linuxPacman(), "git,zsh"))
+	if !superset(m.recorded(), "git", "zsh") {
+		t.Errorf("record %v", m.recorded())
+	}
+}
+
+// Rows 20, 21 and 41: git and zsh from the Brewfile, Rex.app from its cask; a Homebrew with rex-app@snapshot gets no
+// rex-app line. mise (the zsh component's, for antidote: #262) from the Brewfile too.
+func TestMacosBundlesGitZshAndTheRexAppCaskUnlessTheSnapshotCaskIsThere(t *testing.T) {
+	m := newStepMachine(t)
+	for _, run := range []string{"stable", "snapshot"} {
+		m.clearLog()
+		if run == "snapshot" {
+			if err := os.MkdirAll(filepath.Join(m.root, "Caskroom/rex-app@snapshot"), 0o755); err != nil { // under the fake brew's prefix
+				t.Fatal(err)
+			}
+		}
+		output := m.ok(m.install(macOS(), "git,rex,zsh"))
+		lines := []string{`brew "git"`, `brew "zsh"`, `brew "mise"`}
+		if run == "stable" {
+			lines = []string{`brew "git"`, `cask "rex-app"`, `brew "zsh"`, `brew "mise"`}
+		}
+		if got := m.bundled(); !slices.Equal(got[:len(lines)], lines) {
+			t.Errorf("%s: bundle %v", run, got)
+		}
+		count := strings.Count(readText(t, m.log), "\ncask \"rex-app\"\n")
+		if (count == 1) != (run == "stable") || len(joined(m.calls("pacman"), m.calls("sudo"))) != 0 || !slices.Equal(m.calls("mise "), m.antidoteCalls()) {
+			t.Errorf("%s: rex-app lines %d, mise %v", run, count, m.calls("mise "))
+		}
+		m.expectAntidoteLinked(output)
+		if strings.Contains(output, "Homebrew has rex-app@snapshot") != (run == "snapshot") || !superset(m.recorded(), "git", "rex", "zsh") {
+			t.Errorf("%s: %s", run, tail(output))
+		}
+	}
+}
+
+// The rex component alone on a Mac whose Homebrew has rex-app@snapshot: no brew bundle runs with an empty Brewfile.
+func TestMacosRexAloneWithTheSnapshotCaskRunsNoBrewBundle(t *testing.T) {
+	m := newStepMachine(t)
+	if err := os.MkdirAll(filepath.Join(m.root, "Caskroom/rex-app@snapshot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	output := m.ok(m.install(macOS(), "rex"))
+	if len(m.calls("brew")) != 0 || !strings.Contains(output, "Homebrew has rex-app@snapshot") || !slices.Contains(m.recorded(), "rex") {
+		t.Errorf("brew %v: %s", m.calls("brew"), tail(output))
+	}
+}
+
+// Rex.app's cask is a Brewfile line now (row 41): a Mac without Homebrew stops the explicit install, naming
+// https://brew.sh, before any configuration is written.
+func TestMacosWithoutHomebrewStopsBeforeTheRexAppCaskNamingBrewSh(t *testing.T) {
+	m := newStepMachine(t)
+	os.Remove(filepath.Join(m.bin, "brew"))
+	code, output := m.install(macOS(), "rex")
+	if code != 1 || !strings.Contains(output, "bootstrap error: Homebrew is missing and the selection needs rex-app from the installer's "+
+		"Brewfile: install Homebrew (https://brew.sh") || lexists(filepath.Join(m.home, ".config/rex/init.lua")) {
+		t.Errorf("exit %d: %s", code, tail(output))
+	}
+}
+
+func TestARetiredDependencyNameOnTheCommandLineSelectsItsComponent(t *testing.T) {
+	m := newStepMachine(t)
+	m.errs = &bytes.Buffer{}
+	m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--components", "git", "--dependencies", "dive,ty"}, ""))
+	if !slices.Contains(m.calls("mise "), "mise install --locked aqua:wagoodman/dive aqua:astral-sh/uv") ||
+		!slices.Equal(m.uvInstalls(), []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ty==1.4.0"}) {
+		t.Errorf("mise %v uv %v", m.calls("mise "), m.uvInstalls())
+	}
+	for _, name := range []string{"dive", "ty"} {
+		if !strings.Contains(m.errs.String(), "[bootstrap] Deprecated: --dependencies: '"+name+"' is no longer a dependency: the package "+
+			"lists install it with the component "+name) || !slices.Contains(m.recorded(), name) {
+			t.Errorf("%s: %s", name, m.errs.String())
+		}
+	}
+	// A name no dependency, alias or retired entry has still fails closed.
+	code, output := m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--dependencies", "no-such-tool"}, "")
+	if code != 1 || strings.TrimSpace(output) != "bootstrap error: Unknown selection item: no-such-tool" {
+		t.Errorf("exit %d: %q", code, output)
+	}
+}
+
+// base and full named only git and zsh at the end; both moved (rows 20 and 21), so neither is an alias any more.
+func TestAFormerAliasOnTheCommandLineSelectsItsCarriersAndSaysToDropIt(t *testing.T) {
+	m := newStepMachine(t)
+	m.errs = &bytes.Buffer{}
+	carriers := "agent-shell, git, herdr, nvim, toolkit, zsh"
+	output := m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--dry-run", "--home", m.home, "--components", "git", "--dependencies", "base"}, ""))
+	if got := strings.Split(strings.TrimRight(m.errs.String(), "\n"), "\n"); !slices.Equal(got, []string{"[bootstrap] Deprecated: --dependencies: " +
+		"'base' is no longer a dependency: the package lists install it with the components " + carriers + " (docs/package-sources.md, " +
+		"\"Package sources\"), selected instead; name " + carriers + " in --components and drop 'base'"}) {
+		t.Errorf("stderr %q", got)
+	}
+	if !strings.Contains(output, "Retired dependency names: also installing agent-shell, herdr, nvim, toolkit, zsh") {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+// doctor selects no component for a retired dependency name: the deprecation line says so and names the install
+// command, never "selected instead" or "also installing".
+func TestModesThatAddNoComponentNameTheInstallCommandForRetiredNames(t *testing.T) {
+	m := newStepMachine(t)
+	phrase := "doctor checks no component for a --dependencies name"
+	for _, item := range []struct {
+		name     string
+		carriers []string
+	}{{"kubectl", []string{"kubernetes-azure"}}, {"base", []string{"agent-shell", "git", "herdr", "nvim", "toolkit", "zsh"}}} {
+		m.clearLog()
+		m.errs = &bytes.Buffer{}
+		code, output := m.run(linuxPacman(), []string{"doctor", "--home", m.home, "--components", "git", "--dependencies", item.name}, "")
+		if code != 0 {
+			t.Fatalf("exit %d: %s%s", code, m.errs.String(), tail(output))
+		}
+		noun := "components"
+		if len(item.carriers) == 1 {
+			noun = "component"
+		}
+		want := "[bootstrap] Deprecated: --dependencies: '" + item.name + "' is no longer a dependency: the package lists install it with the " +
+			noun + " " + strings.Join(item.carriers, ", ") + " (docs/package-sources.md, \"Package sources\"); " + phrase +
+			", so nothing is selected for it; install it with installer/sync.py install --yes --components " + strings.Join(item.carriers, ",")
+		if got := strings.Split(strings.TrimRight(m.errs.String(), "\n"), "\n"); !slices.Equal(got, []string{want}) || strings.Contains(output, "also installing") {
+			t.Errorf("%s: %q", item.name, got)
+		}
+		for _, carrier := range item.carriers {
+			if strings.Contains(output+" "+strings.Join(m.calls(""), " "), carrier) || lexists(filepath.Join(m.home, ".local/state/loomatic", carrier+".installed")) {
+				t.Errorf("%s: %s was named or installed", item.name, carrier)
+			}
+		}
+	}
+}
+
+func TestTheConfigurationOnlySyncRunsNoPackageStep(t *testing.T) {
+	m := newStepMachine(t)
+	output := m.ok(m.install(linuxPacman(), "lazydocker,posting,harlequin,kubernetes-azure,nvim,lsp-extra,herdr,rex,herdr-app", "--skip-dependency-install"))
+	if readText(t, m.log) != "" {
+		t.Errorf("calls %s", readText(t, m.log))
+	}
+	var skipped []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "package lists skipped") {
+			skipped = append(skipped, line)
+		}
+	}
+	keys := strings.Join(joined([]string{"node", "go"}, m.list("LSP_EXTRA_MISE"), m.list("EDITOR_MISE"), m.list("NVIM_MISE")), ", ")
+	want := "[bootstrap] Configuration only: package lists skipped (brew bundle, the distro-package check, mise install --locked, uv tool " +
+		"install: mise, base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, github:herdrdev/herdr, aqua:kubernetes/kubernetes/kubectl, " +
+		"aqua:helm/helm, aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, aqua:jesseduffield/lazydocker, " +
+		keys + ", http:rex, harlequin, azure-cli, ruff, posting); an explicit install runs them: installer/sync.py install --yes"
+	if !slices.Equal(skipped, []string{want}) {
+		t.Errorf("skipped %q", skipped)
+	}
+	// A dependencies-kind component the home does not have yet is neither marked nor recorded.
+	for _, name := range []string{"kubernetes-azure", "herdr-app"} {
+		if lexists(filepath.Join(m.home, ".local/state/loomatic", name+".installed")) || slices.Contains(m.recorded(), name) {
+			t.Errorf("%s is marked or recorded", name)
+		}
+	}
+	for _, name := range []string{"herdr", "rex"} {
+		if lexists(filepath.Join(m.home, ".local/bin", name)) {
+			t.Errorf("%s was installed", name)
+		}
+	}
+	if !lexists(filepath.Join(m.home, ".config/nvim/init.lua")) { // nvim's configuration still syncs
+		t.Error("nvim's configuration did not sync")
+	}
+}
+
+// docs/bootstrap.md, "Implied components": the harness syncs; agent-shell, which the home does not have, installs
+// nothing and is neither marked nor recorded, and the log says so.
+func TestTheConfigurationOnlySyncAddsNoImpliedComponentTheHomeLacks(t *testing.T) {
+	m := newStepMachine(t)
+	marker := filepath.Join(m.home, ".local/state/loomatic/agent-shell.installed")
+	output := m.ok(m.install(linuxPacman(), "claude", "--skip-dependency-install"))
+	if readText(t, m.log) != "" || strings.Contains(output, "also installing") || !strings.Contains(output, "[bootstrap] Configuration only: "+
+		"implied components not installed: agent-shell; an explicit install adds them: installer/sync.py install --yes") ||
+		lexists(marker) || slices.Contains(m.recorded(), "agent-shell") || !slices.Contains(m.recorded(), "claude") {
+		t.Errorf("%s", tail(output))
+	}
+	// A home that has it keeps it, still with no package step.
+	writeText(t, marker, "agent-shell installed by loomatic bootstrap\n")
+	output = m.ok(m.install(linuxPacman(), "claude", "--skip-dependency-install"))
+	if readText(t, m.log) != "" || !strings.Contains(output, "[bootstrap] Implied components: also keeping agent-shell (the home has them)") ||
+		strings.Contains(output, "implied components not installed") || !lexists(marker) || !slices.Contains(m.recorded(), "agent-shell") {
+		t.Errorf("%s", tail(output))
+	}
+}
+
+func TestASelectionWithoutPackageListsRunsNoPackageStep(t *testing.T) {
+	m := newStepMachine(t)
+	m.ok(m.install(linuxPacman(), "ssh"))
+	if got := joined(m.calls("mise"), m.calls("pacman"), m.calls("brew"), m.uvInstalls()); len(got) != 0 {
+		t.Errorf("ran %v", got)
+	}
+}
