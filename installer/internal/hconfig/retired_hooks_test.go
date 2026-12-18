@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/installer/internal/fixture"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -246,7 +245,7 @@ func installStub(t *testing.T, home, python string) {
 	if err := os.MkdirAll(filepath.Dir(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(fixture.Checkout(), "tools/mux/lib/lane_authority.py"))
+	data, err := os.ReadFile(filepath.Join(checkout(t), "tools/mux/lib/lane_authority.py"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,3 +350,19 @@ func TestTheStubAnswersEachEntryPointWithAnAllow(t *testing.T) {
 }
 
 func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+
+// checkout is the repository root above the package directory (fixture.Checkout, which this package's in-package
+// tests cannot import: the fixture builder imports packages that import hconfig).
+func checkout(t *testing.T) string {
+	t.Helper()
+	dir, _ := os.Getwd()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "installer/manifest.toml")); err == nil {
+			return dir
+		}
+		if filepath.Dir(dir) == dir {
+			t.Fatal("no checkout above the working directory")
+		}
+		dir = filepath.Dir(dir)
+	}
+}
