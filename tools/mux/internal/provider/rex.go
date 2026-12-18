@@ -571,13 +571,14 @@ func NewRex(tool string) *RexProvider {
 	return &RexProvider{Tool: tool, CLINames: names, Client: &RexClient{names, "rex not found: install Rex, or " + hint}}
 }
 
-func (p *RexProvider) Name() string             { return "rex" }
-func (p *RexProvider) Label() string            { return "Rex" }
-func (p *RexProvider) Place() string            { return "window" }
-func (p *RexProvider) WorkspaceMetavar() string { return "SESSION" }
-func (p *RexProvider) PaneEnv() string          { return "REX_BLOCK" }
-func (p *RexProvider) PaneNoun() string         { return "block" }
-func (p *RexProvider) IDKeys() []string         { return []string{"block_id", "window_id", "session_id"} }
+func (p *RexProvider) Name() string                      { return "rex" }
+func (p *RexProvider) Label() string                     { return "Rex" }
+func (p *RexProvider) Place() string                     { return "window" }
+func (p *RexProvider) WorkspaceMetavar() string          { return "SESSION" }
+func (p *RexProvider) PaneEnv() string                   { return "REX_BLOCK" }
+func (p *RexProvider) Capabilities() []shared.Capability { return shared.Capabilities["rex"] }
+func (p *RexProvider) PaneNoun() string                  { return "block" }
+func (p *RexProvider) IDKeys() []string                  { return []string{"block_id", "window_id", "session_id"} }
 
 // Rex is one rex call: its stdout.
 func (p *RexProvider) Rex(args []string, timeout float64, keepScope bool, route []string) (string, error) {

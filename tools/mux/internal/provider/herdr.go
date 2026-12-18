@@ -152,13 +152,14 @@ func NewHerdr(tool string) *HerdrProvider {
 	return &HerdrProvider{Tool: tool, CLINames: names}
 }
 
-func (p *HerdrProvider) Name() string             { return "herdr" }
-func (p *HerdrProvider) Label() string            { return "Herdr" }
-func (p *HerdrProvider) Place() string            { return "tab" }
-func (p *HerdrProvider) WorkspaceMetavar() string { return "WORKSPACE" }
-func (p *HerdrProvider) PaneEnv() string          { return "HERDR_PANE_ID" }
-func (p *HerdrProvider) PaneNoun() string         { return "pane" }
-func (p *HerdrProvider) IDKeys() []string         { return []string{"pane_id", "tab_id", "workspace_id"} }
+func (p *HerdrProvider) Name() string                      { return "herdr" }
+func (p *HerdrProvider) Label() string                     { return "Herdr" }
+func (p *HerdrProvider) Place() string                     { return "tab" }
+func (p *HerdrProvider) WorkspaceMetavar() string          { return "WORKSPACE" }
+func (p *HerdrProvider) PaneEnv() string                   { return "HERDR_PANE_ID" }
+func (p *HerdrProvider) Capabilities() []shared.Capability { return shared.Capabilities["herdr"] }
+func (p *HerdrProvider) PaneNoun() string                  { return "pane" }
+func (p *HerdrProvider) IDKeys() []string                  { return []string{"pane_id", "tab_id", "workspace_id"} }
 
 // Binary is the first of the seam's variables that is set, else herdr on PATH.
 func (p *HerdrProvider) Binary() (string, error) {

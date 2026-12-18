@@ -299,7 +299,9 @@ func AsyncList() bool {
 	if LaneEnv("ASYNC_OK", "", nil) == "1" {
 		return false
 	}
-	return signal.Ignored(syscall.SIGINT) && signal.Ignored(syscall.SIGQUIT)
+	// The Python checks SIGQUIT too; Go's runtime installs its own SIGQUIT handler at start, so an inherited ignore
+	// of SIGQUIT cannot be seen here. A shell's asynchronous list ignores both: SIGINT alone tells it.
+	return signal.Ignored(syscall.SIGINT)
 }
 
 // DetachedEnv marks the detached copy of a wait (Detach's re-exec).

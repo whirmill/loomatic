@@ -145,6 +145,7 @@ type Provider interface {
 	PaneEnv() string          // REX_BLOCK | HERDR_PANE_ID
 	PaneNoun() string         // "block" | "pane"
 	IDKeys() []string         // the pane's own first, its workspace's last
+	Capabilities() []shared.Capability
 
 	OwnIDs() IDs
 	OwnWorkspace() (string, error)
@@ -199,12 +200,20 @@ type KV struct{ Key, Value string }
 
 // Has is whether p has capability.
 func Has(p Provider, capability shared.Capability) bool {
-	return shared.HasCapability(p.Name(), capability)
+	for _, held := range p.Capabilities() {
+		if held == capability {
+			return true
+		}
+	}
+	return false
 }
 
 // Require returns nil when p has capability; else it prints the gap and returns the exit-69 error.
 func Require(stderr io.Writer, p Provider, capability shared.Capability, command, prog string) error {
-	return shared.RequireCapability(stderr, p.Name(), capability, command, prog)
+	if Has(p, capability) {
+		return nil
+	}
+	return shared.RefuseCapability(stderr, p.Name(), capability, command, prog)
 }
 
 // OwnWorkspaceTerminal is the environment ID name's OwnWorkspace requires ("" for none).
