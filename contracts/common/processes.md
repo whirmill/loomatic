@@ -1,13 +1,11 @@
 ## Processes
 
-Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Keep
-user focus: owned panes get explicit IDs, no focus; never attach to, type into
+Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Owned
+panes get explicit IDs and never take focus; never attach to, type into
 or close a terminal you do not own, the user's included. Persistent services
 use `mux-service`; report any left running
 with its stop command. In Rex/Herdr run long waits/checks (CI watches,
 `forge_task.py finish`, full suites, heavy builds) via `mux-job run`.
 Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
-shared sessions or processes by name, nor stop or restart Herdr or Rex. CI:
-point-in-time reads or one bounded watch per item (beside a lane wait), never a
-watch plus polling of the same thing. Wait on a `mux-job` or a lane (`lane
-send`/`wait`)
+shared sessions or processes by name, nor stop or restart Herdr or Rex. Wait
+on a `mux-job` or a lane (`lane send`/`wait`)
