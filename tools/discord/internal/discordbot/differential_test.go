@@ -150,6 +150,13 @@ func diffCases(home string) []diffCase {
 		{name: "ambiguous abbreviation", args: []string{"send", "#ops", "hi", "--re", "x"}},
 		{name: "bad size", args: []string{"send", "#ops", "--max-bytes", "5q"}},
 		{name: "bad choice", args: []string{"thread-create", "#ops", "x", "--auto-archive", "5"}},
+		// Once internal/cli's argparse fixes landed (stage 0 review): an int converted before its choices, -h in a
+		// cluster, --help=value.
+		{name: "int choice not a number", args: []string{"read", "#ops", "--limit", "x"}},
+		{name: "int choice with a leading zero", args: []string{"read", "#ops", "--limit", "05"}, setup: messages},
+		{name: "int choice not a number (minutes)", args: []string{"thread-create", "#ops", "n", "--auto-archive", "x"}},
+		{name: "help with a value", args: []string{"--help=foo"}},
+		{name: "help in a cluster", args: []string{"guilds", "-hx"}},
 		{name: "missing token", args: []string{"guilds"}, noToken: true},
 		{name: "guilds", args: []string{"guilds"}},
 		{name: "guilds json flag last", args: []string{"guilds", "--json"}},
