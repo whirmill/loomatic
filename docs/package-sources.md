@@ -116,7 +116,21 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   lock` runs on a trusted machine and every lock diff is reviewed. Each download is checked against the lock's
   sha256 at install.
 - **glab**'s aqua spec lists no versions: its exact pin is bumped by hand (`mise lock --bump` and `mise outdated`
-  skip it). **gopls** builds with the host's Go and the Go checksum database; Go itself is the user's.
+  skip it). **gopls** builds with the pinned go key (lsp-extra names it beside gopls, and mise installs it first;
+  a component naming a `go:` key must name `go`, as one naming an `npm:` key names `node`) and the Go checksum database.
+- **go** (core:go, go.dev's archives with their sha256, locked like node) is the installer's build toolchain for
+  Loomatic's own Go commands ([Go commands](bootstrap.md#go-commands)): the agent toolbelt (`agent-shell`, which every
+  harness implies) and `lsp-extra` name it, a selected component with a go sync root implies it on an explicit install,
+  and it is not linked into `~/.local/bin` (the `go` on `PATH` stays yours). The Go modules `go.mod` and `go.sum`
+  pin are no package list: an explicit install whose selection has the go key downloads them into the module cache
+  (`go mod download`) in its package step, before any configuration is written, never the configuration-only sync. A
+  go sync root implies mise too (the Brewfile's or `linux-packages.txt`'s, as a component naming a mise key declares
+  it). Its pin
+  is the Go of CI too: `actions/setup-go` in `.github/workflows/_go-unit.yml`, `pr-gate.yml`, `nightly.yml` (whose
+  verify job also links it as `installs/go/<version>` of the fixture home), `_python-unit.yml` and `_node-unit.yml`
+  names the same version (`tests/repo/test_go_module.py`), and `go.mod`'s `go` directive is its language version. To
+  move it, change the key, run `mise lock go` (format 4, never `--upgrade`) and update those five workflows and, for
+  a new minor, `go.mod`.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.
 
 ## Copies from Homebrew or the distribution
@@ -214,7 +228,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 57 | lsp-toml | opt-in (nvim) | mise `github:tamasfe/taplo` 0.10.0 | same | — | F10: four sha256 pinned in `mise.toml` |
 | 58 | stylua | opt-in (nvim) | mise `github:JohnnyMorganz/StyLua` 2.6.0 | same | — | GitHub attestations at lock |
 | 59 | lsp-tailwind | opt-in (lsp-extra) | mise `npm:@tailwindcss/language-server` 0.16.0 | same | — | F6 sidecar; cutoff 2026-07-18 |
-| 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the host's Go |
+| 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the pinned go key |
 | 61 | lsp-terraform | opt-in (lsp-extra) | mise `aqua:hashicorp/terraform-ls` 0.39.1 | same | — | aqua checksum |
 | 62 | tfswitch | retired (#255) | — | — | — | Terraform from mise per project ([Runtime policy](bootstrap.md#runtime-policy)) |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |

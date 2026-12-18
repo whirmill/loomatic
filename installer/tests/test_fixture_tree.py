@@ -36,6 +36,24 @@ class TreeSwitchTests(unittest.TestCase):
                     fixture_tree.fixture_repo()
 
 
+class StubTests(unittest.TestCase):
+    def test_a_go_sync_roots_source_stubs_as_a_main_package_of_the_fixture_module(self) -> None:
+        # A component's go sync root (the Go port, #303): its stand-in must be a package a Go build accepts.
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch).resolve()
+            source = repo / "tools/demo/cmd/demo"
+            fixture_tree.write_stub(repo, source, "go", True)
+            self.assertEqual(sorted(path.name for path in source.iterdir()), ["main.go"])
+            self.assertIn("package main\n", (source / "main.go").read_text(encoding="utf-8"))
+            self.assertEqual((repo / "go.mod").read_text(encoding="utf-8"), fixture_tree.GO_MOD_STUB)
+            # A second command keeps the one go.mod; an existing source is left as it is.
+            (repo / "go.mod").write_text("module kept\n", encoding="utf-8")
+            fixture_tree.write_stub(repo, repo / "tools/demo/cmd/other", "go", True)
+            fixture_tree.write_stub(repo, source, "go", True)
+            self.assertEqual((repo / "go.mod").read_text(encoding="utf-8"), "module kept\n")
+            self.assertTrue((repo / "tools/demo/cmd/other/main.go").is_file())
+
+
 class ExecutableTests(unittest.TestCase):
     def test_every_executable_the_installer_copies_can_run(self) -> None:
         # An executable without an interpreter line fails with ENOEXEC (Exec format error) once installed: the rex

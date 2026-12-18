@@ -392,10 +392,12 @@ class InstallMixin:
         self.report_retired_packages()
         self.report_retired_node(skip_dependency_install=skip_dependency_install)
         # A component whose package step is pending and that the home did not have (withheld_components) is not
-        # recorded as installed. A dependencies-kind component is nothing but its packages: a configuration-only run
-        # records only one the home already has (effective_components).
+        # recorded as installed, nor one whose Go commands could not be built (stopped_components, gobuild.go_ready)
+        # and that the home did not have. A dependencies-kind component is nothing but its packages: a
+        # configuration-only run records only one the home already has (effective_components).
+        unsynced = {name for name in self.stopped_components if not self.has_component(name)}
         recorded = [name for name in self.effective_components(components, skip_dependency_install)
-                    if name not in self.withheld_components]
+                    if name not in self.withheld_components and name not in unsynced]
         self.write_install_record(components=recorded)
         # Only a successful run prunes: a failed one keeps every backup it may need.
         prune_backups(self.home, keep=KEEP_RUNS, current=self.backup_dir, dry_run=self.runner.dry_run,

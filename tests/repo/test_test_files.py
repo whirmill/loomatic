@@ -1,5 +1,6 @@
 """Where the repository's tests live and that each one runs (stage 7f: scripts/test_script_checks.py's file checks
-until then, scanning the new test roots): every test file sits in its unit's test directory or under tests/, pytest
+until then, scanning the new test roots): every test file sits in its unit's test directory or under tests/ (a Go
+test beside its package, in its unit, internal/ or the Go test kit), pytest
 finds a test in every test_*.py (a file without one would pass silently), and no Python bytecode is tracked."""
 from __future__ import annotations
 
@@ -15,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PYTHON_TEST_ROOTS = ("tests/repo", "tests/testkit/tests", "tests/pi-testkit", "tests/dotfiles", "installer/tests",
                      "tools/*/tests", "pi-packages/*/test")
 NODE_TEST_ROOTS = ("tests/pi-testkit", "pi-packages/*/test")
+# Go tests sit beside their package, as Go requires (the Go port, #303): in a unit's directory, the shared packages
+# (internal/) or the Go test kit.
+GO_TEST_ROOTS = ("tools/*", "internal", "tests/gokit")
 
 
 def repository_files(pattern: str) -> list[Path]:
@@ -55,6 +59,9 @@ def test_every_test_file_sits_in_a_test_root(checkout: None) -> None:
     node = repository_files("*test_*.mjs")
     assert ROOT / "tests/pi-testkit/test_lane_markers.mjs" in node
     assert [str(path.relative_to(ROOT)) for path in node if not under(path, NODE_TEST_ROOTS)] == []
+    go = [path for path in repository_files("*_test.go") if path.relative_to(ROOT).parts[0] != "vendor"]
+    assert {ROOT / "tests/gokit/gokit_test.go", ROOT / "internal/cli/cli_test.go"} <= set(go)
+    assert [str(path.relative_to(ROOT)) for path in go if not under(path, GO_TEST_ROOTS)] == []
 
 
 def test_every_test_file_runs(checkout: None) -> None:

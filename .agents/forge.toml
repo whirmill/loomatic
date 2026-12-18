@@ -232,7 +232,8 @@ timeout = 900
 # it synced, to run there in its checkout (a machine the loop skipped gets none, with the reason). The installed Pi
 # packages' standalone locks are listed because the configuration-only sync skips their `npm ci`;
 # installer/manifest.toml stays: each component's `packages` names the list entries it installs (a change there changes
-# what an explicit install installs).
+# what an explicit install installs). go.mod and go.sum pin the Go modules, which only an explicit install downloads
+# into the module cache (the configuration-only sync builds the Go commands offline from it, #304).
 [post_merge.packages]
 paths = [
     "installer/Brewfile",
@@ -242,6 +243,8 @@ paths = [
     "installer/linux-packages.txt",
     "pi-packages/*/package-lock.json",
     "installer/manifest.toml",
+    "go.mod",
+    "go.sum",
 ]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes'
 

@@ -5,10 +5,31 @@ import sys
 from collections.abc import Mapping
 from typing import Any
 
+from go_build import GO_PACKAGE
 from loomatic_paths import STATE
 
 # The package lists a component's `packages` names entries of (package_lists.SOURCES).
 PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
+# A sync root of this type builds a Go command of the repository with the pinned Go (bootstrap_app/gobuild.py): its
+# source is the command's package, tools/<unit>/cmd/<binary>, its target the installed file.
+GO_SYNC_ROOT = "go"
+
+
+def platform_sync_roots(config: Mapping[str, Any], platform: str) -> list[dict[str, Any]]:
+    """The sync roots of a component's config that apply on platform (their `platform` or `platforms`, else all)."""
+    matched: list[dict[str, Any]] = []
+    for sync_root in config.get("sync_roots", []):
+        if sync_root.get("platform") and sync_root["platform"] != platform:
+            continue
+        if sync_root.get("platforms") and platform not in sync_root["platforms"]:
+            continue
+        matched.append(sync_root)
+    return matched
+
+
+def builds_go(config: Mapping[str, Any], platform: str) -> bool:
+    """Whether the component builds a Go command on platform (a go sync root): it needs the pinned Go."""
+    return any(root.get("type") == GO_SYNC_ROOT for root in platform_sync_roots(config, platform))
 
 
 def installed_marker(name: str) -> str:
@@ -194,6 +215,18 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
         elif component.get("kind") == "dependencies" and not component.get("packages"):
             issues.append(f"components.{name}.packages is required: a dependencies-kind component installs only "
                           "its packages")
+    for name, component in manifest.get("components", {}).items():
+        # A go sync root: a sync component's command package, built into a file under the home.
+        for root in component.get("sync_roots", []):
+            if root.get("type") != GO_SYNC_ROOT:
+                continue
+            source, target = str(root.get("source", "")), str(root.get("target", ""))
+            if (component.get("kind") != "sync" or not GO_PACKAGE.fullmatch(source) or not target.startswith("~/")
+                    or ".." in target.split("/") or target.endswith("/")
+                    or set(root) - {"type", "source", "target", "platform", "platforms"}):
+                issues.append(f"components.{name}.sync_roots: a go sync root of a sync component builds source "
+                              "tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than "
+                              f"platform or platforms, not {source!r} -> {target!r}")
     # [retired.dependencies]: each former dependency name or alias, mapped to the components carrying it now.
     retired = manifest.get("retired", {})
     table = retired.get("dependencies", {}) if isinstance(retired, dict) else None

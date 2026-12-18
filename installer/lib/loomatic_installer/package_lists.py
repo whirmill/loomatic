@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from bootstrap_manifest import builds_go
+
 BREWFILES = ("installer/Brewfile", "installer/Brewfile.optional")
 LINUX_PACKAGES = "installer/linux-packages.txt"
 MISE_CONFIG = "installer/mise.toml"
@@ -37,8 +39,15 @@ SOURCE_BACKENDS = ("go:",)
 # mise core tools (core:<name>, written bare): mise implements them itself, so a bare key is no registry short name. Node
 # runs every npm: key: a component naming one names node too, and mise installs node before them (it refuses an npm:
 # tool whose configured node is not installed yet).
-CORE_TOOLS = ("node",)
+CORE_TOOLS = ("node", "go")
 NODE = "node"
+# Go (core:go): the installer's build toolchain for the repository's Go commands (go_build.py), and the Go the go:
+# keys (gopls) build with: a component naming one names go too, and mise installs go before them. The agent toolbelt
+# (agent-shell) names it, so every harness machine has it; a selected component with a go sync root implies it
+# (selection). It is not linked into ~/.local/bin: the go on PATH stays the user's.
+GO = "go"
+# mise itself, in the Brewfile and linux-packages.txt: what installs the mise keys (the implied go key's included).
+MISE = "mise"
 SIDECAR_FILES = ("package.json", "aube-lock.yaml")
 UTC_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 EXACT_PIN = r"[A-Za-z0-9_.-]+==[0-9]+(?:\.[0-9]+)+"
@@ -145,6 +154,16 @@ def selection(lists: PackageLists, manifest: dict[str, Any], components: list[st
                     continue
                 if entry not in selected[source]:
                     selected[source].append(entry)
+        if (builds_go(manifest.get("components", {}).get(name, {}), platform)
+                and platform in mise_platforms(lists.mise.get(GO, {}))):
+            # The implied go key, and mise that installs it from the platform's system list (the Brewfile or
+            # linux-packages.txt), as a component naming a mise key declares it.
+            if GO not in selected["mise"]:
+                selected["mise"].append(GO)
+            for source in ("brew", "distro"):
+                if (platform in SOURCES[source] and MISE in lists.names(source)
+                        and MISE not in selected[source]):
+                    selected[source].append(MISE)
     return selected
 
 
@@ -164,6 +183,9 @@ def problems(lists: PackageLists, manifest: dict[str, Any]) -> list[str]:
                     issues.append(f"components.{name}.packages.{source} names {entry}, which its list does not have")
             if source == "mise" and NODE not in entries and any(entry.startswith(SIDECAR_BACKENDS) for entry in entries):
                 issues.append(f"components.{name}.packages.mise names npm: keys without {NODE}, which runs them and "
+                              "mise installs first")
+            if source == "mise" and GO not in entries and any(entry.startswith(SOURCE_BACKENDS) for entry in entries):
+                issues.append(f"components.{name}.packages.mise names go: keys without {GO}, which builds them and "
                               "mise installs first")
     for source in ORDER:
         for entry in lists.names(source):

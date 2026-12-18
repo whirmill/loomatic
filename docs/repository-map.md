@@ -1,6 +1,6 @@
 # Repository map
 
-Loomatic's Python-driven bootstrap. The source trees mirror what the bootstrap installs into `$HOME`; the manifest
+Loomatic's bootstrap, in Python while its units are ported to Go one per stage (epic #303). The source trees mirror what the bootstrap installs into `$HOME`; the manifest
 and selection files decide what is copied, rendered or left machine-local. Rows link to the directory's README or
 runbook where one exists.
 
@@ -8,7 +8,7 @@ runbook where one exists.
 
 | Path | Contents |
 |---|---|
-| `installer/` | the installer: entry point `sync.py` (standard library only), engine `lib/loomatic_installer/` (`bootstrap_app/` with the `CUSTOM_KINDS` registry, selection, install, packages, overlay; `harness/registry.py` the one harness registry (names, contract, skills root, settings and hook files, billing table, Rex and Herdr targets), `harness/merge.py` the settings merger's shared primitives, and the per-harness config helpers; `render_contracts.py`; `verify.py`; `loomatic_paths.py` the state paths, receipts and `LOOMATIC_*` knobs; `package_lists.py`; `bootstrap_preview.py`; `bootstrap_backups.py`; `rex_agents.py`, `herdr_agents.py` the multiplexers' agent integration; `setup_nvim.py`), `manifest.toml` (components, platform defaults, retired dependency names), `profiles/` ([Profiles](bootstrap.md#profiles)), the package lists (`Brewfile*`, `linux-packages.txt`, `mise.toml` and its locks, `uv-tools.toml`; [package sources](package-sources.md)), the runtime probes `checks/` and the tests ([bootstrap](bootstrap.md)) |
+| `installer/` | the installer: entry point `sync.py` (standard library only), engine `lib/loomatic_installer/` (`bootstrap_app/` with the `CUSTOM_KINDS` registry, selection, install, packages, overlay; `harness/registry.py` the one harness registry (names, contract, skills root, settings and hook files, billing table, Rex and Herdr targets), `harness/merge.py` the settings merger's shared primitives, and the per-harness config helpers; `render_contracts.py`; `verify.py`; `loomatic_paths.py` the state paths, receipts and `LOOMATIC_*` knobs; `package_lists.py`; `bootstrap_app/gobuild.py` the go sync roots; `bootstrap_preview.py`; `bootstrap_backups.py`; `rex_agents.py`, `herdr_agents.py` the multiplexers' agent integration; `setup_nvim.py`), `manifest.toml` (components, platform defaults, retired dependency names), `profiles/` ([Profiles](bootstrap.md#profiles)), the package lists (`Brewfile*`, `linux-packages.txt`, `mise.toml` and its locks, `uv-tools.toml`; [package sources](package-sources.md)), the runtime probes `checks/` and the tests ([bootstrap](bootstrap.md)) |
 | `contracts/` | the root contracts: shared fragments in `common/`, one template per harness, `profile.example.toml` (the machine-local `~/.config/loomatic/profile.toml`); rendered by `installer/sync.py render-contracts` |
 | `skills/` | the shared method skills of every harness, selected by `selection.toml` (provenance in `PROVENANCE.md`); Pi project resources in [`project-resources/`](../skills/project-resources/README.md) |
 | `dotfiles/zsh/`, `dotfiles/bash/`, `dotfiles/nvim/` | shell and editor sources ([shell and editor](shell-and-editor.md)); `dotfiles/bash/` holds the `bash-login` component's `~/.bash_profile`, which starts zsh for the `access-only` profile ([Profiles](bootstrap.md#profiles)) |
@@ -26,9 +26,11 @@ runbook where one exists.
 | `tools/discord/` | the optional `discord-bot` CLI ([discord](discord.md)) |
 | `docs/` | runbooks and notes ([index](../README.md#documentation)) |
 | `tests/` | the repository tests (`tests/repo`), the configuration tests (`tests/dotfiles`, with `nvim_runtime_smoke.lua`, which `setup_nvim.py` runs, and `detached.py`, which runs their shells and Neovim detached from the gate's terminal) and the test kits (`tests/testkit`, `tests/pi-testkit`); layout in AGENTS.md, "Coding style and tests" |
-| `.github/workflows/`, `.github/scripts/` | CI: `pr-gate`, one `unit-<name>` per unit, `nightly`, and `nightly-rerun`, which reruns a nightly's jobs no runner acquired, once, through `.github/scripts/nightly_rerun.py` ([validation](bootstrap.md#validation)) |
+| `.github/workflows/`, `.github/scripts/` | CI: `pr-gate` (with a Go step), one `unit-<name>` per unit (a Python unit's through `_python-unit.yml`, a Go unit's through `_go-unit.yml`), `nightly`, and `nightly-rerun`, which reruns a nightly's jobs no runner acquired, once, through `.github/scripts/nightly_rerun.py` ([validation](bootstrap.md#validation)) |
 | `.agents/forge.toml` | this repository's `forge-task` settings: owning remote, required checks, expected jobs, `[post_merge]` |
 | `.semgrep/`, `.semgrepignore` | the repository's own Semgrep rules and their test fixtures (AGENTS.md, "Commands") |
+| `go.mod`, `go.sum`, `internal/` | the one Go module (`github.com/whirmill/loomatic`, the Go port, #303): its modules (the owner's approved BurntSushi/toml, modernc.org/sqlite, golang.org/x/sys and x/term, with their transitive ones) pinned in `go.sum` and downloaded into the module cache, never vendored (`vendor/` is ignored: sqlite's libc alone would add ~141 MB); the shared packages `internal/cli` (argparse-compatible parsing) and `internal/jsonout` (json.dumps-compatible output). A Go unit keeps its commands in `tools/<unit>/cmd/<binary>/`, its packages in `tools/<unit>/internal/`, its tests beside them and its CI closure (`uses`, `reads`) in `tools/<unit>/unit.toml`; the installer builds its commands (go sync roots, [bootstrap](bootstrap.md#go-commands)) |
+| `tests/gokit/` | the Go test kit (package `gokit`): `Main` (a temporary home per run, the scrubbed environment), `Env`, `SystemPath`, `Constants`, `ReadTOML` |
 | `pyproject.toml`, `uv.lock` | the uv workspace root (`installer`, `tools/*`, `tests/testkit`): the test and lint environment |
 | `package.json`, `package-lock.json` | the npm workspace root (`pi-packages/*`, `tests/pi-testkit`) |
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and index, contribution and security policy, licences |
@@ -54,7 +56,7 @@ and `kubernetes-azure` only install packages (package-list entries); each is def
    `rex` or `herdr` component, and a backend the home has stays
    ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)).
 3. `sync` components copy files as real files, backing up conflicts and expanding
-   old repo-backed symlinks first.
+   old repo-backed symlinks first; a `go` sync root builds a Go command with the pinned Go into its target.
 4. Harness components use dedicated logic that merges only managed settings and
    leaves auth, sessions, trust and runtime state alone: `sync_codex` (renders
    `~/.codex/config.toml`, preserving `[projects]` trust and applying

@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from bootstrap_backups import run_backup_dir
-from bootstrap_manifest import (PINNED_COMPONENTS, installed_marker, pinned_components, recorded_components,
-                                retired_dependencies, retired_dependency_notice, warn_deprecated)
+from bootstrap_manifest import (PINNED_COMPONENTS, installed_marker, pinned_components, platform_sync_roots,
+                                recorded_components, retired_dependencies, retired_dependency_notice, warn_deprecated)
 from bootstrap_platforms import detect_platform
 from bootstrap_sync import atomic_write_bytes
 from codex_source_inventory import CodexSourceInventory
@@ -62,6 +62,10 @@ class SelectionMixin:
         # have yet: neither marked nor recorded as installed by this run.
         self.pending_components: list[str] = []
         self.withheld_components: list[str] = []
+        # Components a run left unsynced because their Go commands could not be built (gobuild.go_ready).
+        self.stopped_components: set[str] = set()
+        # go_ready's answer per component, decided once per run (its stop line printed once).
+        self.go_ready_decided: dict[str, bool] = {}
         # The --dependencies selector (retired names) the run was given, if any: a rerun that names components keeps it.
         self.explicit_dependencies: str | None = None
         # Components carrying the retired dependency names --dependencies gave ([retired.dependencies]).
@@ -284,16 +288,7 @@ class SelectionMixin:
         return selected
 
     def sync_roots_for_platform(self, config: dict[str, Any]) -> list[dict[str, Any]]:
-        matched: list[dict[str, Any]] = []
-        for sync_root in config.get("sync_roots", []):
-            platform = sync_root.get("platform")
-            platforms = sync_root.get("platforms")
-            if platform and platform != self.platform.key:
-                continue
-            if platforms and self.platform.key not in platforms:
-                continue
-            matched.append(sync_root)
-        return matched
+        return platform_sync_roots(config, self.platform.key)
 
     def resolve_components(self, raw: str | None) -> list[str]:
         return self._resolve_named_selection(

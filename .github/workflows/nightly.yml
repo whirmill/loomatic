@@ -6,7 +6,7 @@
 # not run. Ubuntu runs one job per unit; macOS, whose hosted runners are scarce (stage 17, #240: jobs not acquired after
 # multiple attempts), runs the mux shards and verify as their own jobs, the small Python units in one job (one pytest
 # invocation per unit, each with its own configuration) and the Node packages in one job, each job's timeout the sum of
-# its parts'. nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
+# its parts'; the Go module's shared packages and test kit run on both (go-core). nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
 # No secret, login or model call.
 name: nightly
 
@@ -118,6 +118,9 @@ jobs:
         tests/repo tests/testkit tests/pi-testkit
       os: macos-latest
       zsh: true
+      # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them, and the
+      # installer's Go build test uses a real toolchain where there is one.
+      go: true
       timeout-minutes: 360
 
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
@@ -227,6 +230,8 @@ jobs:
     with:
       pytest-paths: "tests/repo tests/testkit tests/pi-testkit"
       os: ${{ matrix.os }}
+      # The pinned Go and its modules: the launcher test builds the manifest's Go commands with them.
+      go: true
 
   pi-engram-memory:
     name: pi-engram-memory (${{ matrix.os }})
@@ -291,6 +296,20 @@ jobs:
       node-tests: true
       python: true
 
+  # The Go module's shared packages and the Go test kit (internal/, tests/gokit; the Go port, #303) on Ubuntu and
+  # macOS: pr-gate runs them on Ubuntu only, and their platform code (x/term, the pure-Go sqlite driver, the kit's
+  # temporary directories) needs macOS too. Each Go unit's packages run in its go-<unit> job and in go-units-macos.
+  go-core:
+    name: go-core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./internal/... ./tests/gokit/..."
+      os: ${{ matrix.os }}
+
   # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
   # uv.lock pin), and macOS runners are scarce (stage 17, #240).
   ruff:
@@ -338,6 +357,31 @@ jobs:
         run: |
           uv python install --default
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The pinned Go (installer/mise.toml go), linked where the installer resolves it in the fixture home
+      # (<MISE_DATA_DIR>/installs/go/<version>): the configuration-only sync builds a component's go sync roots with it.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          # The module and build caches, keyed on go.sum (the modules are not in the repository).
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Expose the pinned Go to the fixture home
+        run: |
+          installs="$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"
+          mkdir -p "$installs"
+          ln -s "$(go env GOROOT)" "$installs/1.27.5" # installer/mise.toml go
+          "$installs/1.27.5/bin/go" version
+      # The modules go.sum pins, downloaded as an explicit install does (the configuration-only sync below builds the Go
+      # commands offline, from the module cache): the runner's caches, which the installer passes through to its builds.
+      - name: Download the Go modules
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: |
+          go mod download
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
       # A fixture home: the default components without their dependencies, no Rex or Herdr agent setup. Then the
       # runtime probes against it: the runner installs no harness, so each is reported skipped (never passing); this
       # proves the entry point and the probes' selection on both platforms.
@@ -348,7 +392,8 @@ jobs:
         run: |
           home="$RUNNER_TEMP/fixture-home"
           mkdir -p "$home"
-          HOME="$home" python3 installer/sync.py install --yes --skip-dependency-install --home "$home"
+          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" python3 installer/sync.py install --yes \
+            --skip-dependency-install --home "$home"
       - name: Verify the fixture home
         run: |
           home="$RUNNER_TEMP/fixture-home"

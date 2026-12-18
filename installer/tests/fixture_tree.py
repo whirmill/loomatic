@@ -39,6 +39,11 @@ STUB = "# A fixture stub (installer/tests/fixture_tree.py): the installer copies
 # copy fails with ENOEXEC (Exec format error) in place of the stub's own exit, and only on the platform whose
 # sync roots install it.
 EXECUTABLE_STUB = f"#!/bin/sh\n{STUB}echo \"fixture stub $0: nothing runs it\" >&2\nexit 1\n"
+# A go sync root's source (a command package, the Go port's, #303) stubs as a main package of its own, in the fixture's
+# Go module (a go.mod written once): a Go build of it succeeds, and the built command fails like an executable stub.
+GO_STUB = ('// A fixture stub (installer/tests/fixture_tree.py): the installer builds it, nothing runs it.\npackage main\n\n'
+           'import "os"\n\nfunc main() {\n\tos.Stderr.WriteString("fixture stub: nothing runs it\\n")\n\tos.Exit(1)\n}\n')
+GO_MOD_STUB = "module github.com/whirmill/loomatic\n\ngo 1.21\n"
 
 # The switch to the checkout's own trees (tests/repo/test_installer_real_trees.py).
 TREES = "LOOMATIC_INSTALLER_TREES"
@@ -88,16 +93,7 @@ def copy_fixture_repo(destination: Path) -> Path:
         rendered.parent.mkdir(parents=True, exist_ok=True)
         rendered.write_text(render_contracts.render(harness, destination / "contracts"), encoding="utf-8")
     for source, kind, executable in sources(destination):
-        if source.exists() or source.is_symlink():
-            continue
-        if kind == "dir":
-            source.mkdir(parents=True)
-            (source / "README").write_text(STUB, encoding="utf-8")
-        else:
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text(EXECUTABLE_STUB if executable else STUB, encoding="utf-8")
-            if executable:
-                source.chmod(0o755)
+        write_stub(destination, source, kind, executable)
     # A Git checkout of one commit, as the real one is: a test reads its HEAD or checks that an install leaves its
     # status unchanged.
     git = ["git", "-C", str(destination), "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
@@ -105,6 +101,26 @@ def copy_fixture_repo(destination: Path) -> Path:
     for command in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]):
         subprocess.run([*git, *command], check=True, capture_output=True)
     return destination
+
+
+def write_stub(repo: Path, source: Path, kind: str, executable: bool) -> None:
+    """The stub of a source the installer reads, of its type, unless something is there: a directory with a README, a
+    Go command package (go: GO_STUB, with the fixture's go.mod), or a file (an executable keeps an interpreter line)."""
+    if source.exists() or source.is_symlink():
+        return
+    if kind == "dir":
+        source.mkdir(parents=True)
+        (source / "README").write_text(STUB, encoding="utf-8")
+    elif kind == "go":
+        source.mkdir(parents=True)
+        (source / "main.go").write_text(GO_STUB, encoding="utf-8")
+        if not (repo / "go.mod").exists():
+            (repo / "go.mod").write_text(GO_MOD_STUB, encoding="utf-8")
+    else:
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(EXECUTABLE_STUB if executable else STUB, encoding="utf-8")
+        if executable:
+            source.chmod(0o755)
 
 
 def fixture_repo() -> Path:

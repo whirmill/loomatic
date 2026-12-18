@@ -1,0 +1,88 @@
+# One Go unit's checks (the Go port, #303/#304): called by the unit-<name>.yml pull request workflows of the units ported
+# to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
+# version, which tests/repo/test_go_module.py keeps equal) with its module cache keyed on go.sum, downloads the modules
+# go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
+# test on the unit's package patterns with GOTOOLCHAIN=local (no toolchain download), GOFLAGS=-mod=readonly (go.mod
+# and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
+# commit is checked out (not the merge ref); a scheduled run checks out the default branch.
+name: _go-unit
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: >-
+          The unit's Go package patterns, space-separated (./tools/<unit>/...; nightly's go-core: ./internal/...
+          ./tests/gokit/...): gofmt, go vet and go test run on them
+        required: true
+        type: string
+      timeout-minutes:
+        description: "The job's timeout: 30 per unit"
+        required: false
+        type: number
+        default: 30
+      os:
+        description: "The runner (pull request workflows: ubuntu-latest only)"
+        required: false
+        type: string
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: go
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      GOWORK: "off"
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          # The module and build caches, keyed on go.sum (the modules are not in the repository).
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Tool versions
+        run: |
+          go version
+          go env GOTOOLCHAIN GOFLAGS GOWORK CGO_ENABLED
+
+      - name: go mod download
+        run: go mod download
+
+      # The Go files of each package directory of the patterns (go list: never testdata/), tests included.
+      - name: gofmt
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -r -a patterns <<< "$PACKAGES"
+          unformatted=$(go list -f '{{.Dir}}' "${patterns[@]}" | while read -r dir; do gofmt -l "$dir"/*.go; done)
+          if [ -n "$unformatted" ]; then
+            echo "::error title=gofmt::these files need gofmt: $unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -r -a patterns <<< "$PACKAGES"
+          go vet "${patterns[@]}"
+
+      - name: go test
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -r -a patterns <<< "$PACKAGES"
+          go test -count=1 "${patterns[@]}"

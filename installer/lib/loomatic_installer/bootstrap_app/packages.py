@@ -64,13 +64,15 @@ class PackagesMixin:
     def package_selection(self, components: Iterable[str]) -> dict[str, list[str]]:
         """The package-list entries the components need on this platform, per list (none: every list empty)."""
         names = [name for name in components if name in self.components]
-        if not any(self.components[name].get("packages") for name in names):
+        # A go sync root implies the go key (package_lists.selection).
+        if not any(self.components[name].get("packages") or self.go_sync_roots(self.components[name]) for name in names):
             return {source: [] for source in package_lists.ORDER}
         return package_lists.selection(self.package_lists(), self.manifest, names, self.platform.key)
 
     def package_list_problems(self, components: Iterable[str]) -> list[str]:
         """The preflight's package-list issues: none unless a selected component names package-list entries."""
-        if not any(self.components.get(name, {}).get("packages") for name in components):
+        if not any(self.components.get(name, {}).get("packages") or self.go_sync_roots(self.components.get(name, {}))
+                   for name in components):
             return []
         return package_lists.problems(self.package_lists(), self.manifest)
 
@@ -90,6 +92,9 @@ class PackagesMixin:
         self.brew_bundle(selected["brew"])
         self.check_distro_packages(selected["distro"])
         self.mise_install(selected["mise"])
+        if package_lists.GO in selected["mise"]:
+            # The Go modules too, before any configuration is written (gobuild.prefetch_go_modules).
+            self.prefetch_go_modules()
         self.uv_tools_install(selected["uv"])
         self.pending_components = self.deferred_components(components)
         # Not on the home yet: neither marked (write_installed_marker) nor recorded until its package step has run.
@@ -212,8 +217,9 @@ class PackagesMixin:
         """mise install --locked with the selected mise.toml keys, then their executables linked into ~/.local/bin."""
         if not keys:
             return
-        # Node first: the npm: keys run on it, and mise refuses one whose configured node is not installed yet.
-        keys = sorted(keys, key=lambda key: key != package_lists.NODE)
+        # Node and Go first: the npm: keys run on node (mise refuses one whose configured node is not installed yet),
+        # the go: keys build with go.
+        keys = sorted(keys, key=lambda key: {package_lists.NODE: 0, package_lists.GO: 1}.get(key, 2))
         mise = self.local_command("mise")
         if mise is None:
             if self.runner.dry_run:
@@ -259,12 +265,18 @@ class PackagesMixin:
     def link_mise_tool(self, mise: str, key: str, env: dict[str, str], cwd: Path) -> list[str]:
         """Link each executable of key's installed version into ~/.local/bin, moving any other file there (a former
         archive install's link included) into this run's backup; the names linked. A NODE_SHIMS key gets managed
-        shims onto mise's Node instead (write_node_shims), MISE_ANTIDOTE its directory link (link_mise_antidote)."""
+        shims onto mise's Node instead (write_node_shims), MISE_ANTIDOTE its directory link (link_mise_antidote); go is
+        not linked (the installer's build toolchain, gobuild.py)."""
         if key in NODE_SHIMS:
             self.write_node_shims(mise, key, env, cwd)
             return []
         if key == MISE_ANTIDOTE:
             self.link_mise_antidote(mise, env, cwd)
+            return []
+        if key == package_lists.GO:
+            # The installer's build toolchain (gobuild.py), run by its resolved path: the go on PATH stays the user's.
+            self.runner.log(f"{key}: the pinned Go builds the selected Go commands; not linked into "
+                            f"{self.home / '.local/bin'}")
             return []
         if self.runner.dry_run:
             self.runner.log(f"Would link the executables of {key} into {self.home / '.local/bin'}")

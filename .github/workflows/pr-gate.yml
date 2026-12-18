@@ -1,13 +1,14 @@
 # pr-gate: the repository-level gate of every ready pull request into main (stage 7f, #174), with no path filter: it
 # always runs. Ruff, the lock checks (uv.lock and package-lock.json), the repository tests and the test kits' own
-# (tests/repo: the root contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI path closures
-# of tests/repo/test_ci_paths.py; tests/testkit; tests/pi-testkit's Python and Node tests). Each unit's suites run in
-# its unit-<name>.yml workflow when a change reaches the unit (all of them on a promotion pull request, which changes
-# everything); forge-task finish requires those through .agents/forge.toml's [[expected_jobs]]. The job name `pr-gate`
-# is the check the main ruleset and .agents/forge.toml's required_checks require: keep it. Feature pull requests target
-# `develop` and run no CI (docs/orchestration.md, the develop flow); each plan stage reaches main with one
-# `develop -> main` promotion pull request. Drafts run nothing (marking one ready starts it); the pull request's head
-# commit is checked out, so the tree it tested is the head SHA its run reports. No secret, login or model call.
+# (tests/repo: the root contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI path
+# closures of tests/repo/test_ci_paths.py; tests/testkit; tests/pi-testkit's Python and Node tests) and the Go step
+# (go mod download and verify, gofmt, go vet, the shared packages and tests/gokit). Each unit's suites run in its unit-<name>.yml workflow when a change
+# reaches the unit (all of them on a promotion pull request, which changes everything); forge-task finish requires those
+# through .agents/forge.toml's [[expected_jobs]]. The job name `pr-gate` is the check the main ruleset and
+# .agents/forge.toml's required_checks require: keep it. Feature pull requests target `develop` and run no CI
+# (docs/orchestration.md, the develop flow); each plan stage reaches main with one `develop -> main` promotion pull
+# request. Drafts run nothing (marking one ready starts it); the pull request's head commit is checked out, so the tree
+# it tested is the head SHA its run reports. No secret, login or model call.
 name: pr-gate
 
 on:
@@ -49,8 +50,17 @@ jobs:
         with:
           node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
 
+      # The Go of installer/mise.toml (tests/repo/test_go_module.py keeps the two equal) for the Go step below.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          # The module and build caches, keyed on go.sum (the modules are not in the repository).
+          cache: true
+          cache-dependency-path: go.sum
+
       - name: Tool versions
         run: |
+          go version
           python3 --version
           python3 -c 'import sqlite3; print("sqlite", sqlite3.sqlite_version)'
           node --version
@@ -69,8 +79,39 @@ jobs:
           uv lock --check
           npm ci --dry-run --no-audit --no-fund
 
+      # The modules go.sum pins, before the repository tests: the launcher test builds the manifest's Go commands
+      # offline from this cache (tests/repo/test_installer_sources.py). go mod download checks each against go.sum and
+      # the checksum database, go mod verify that the cached modules are unchanged since.
+      - name: Go modules
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: |
+          go mod download
+          go mod verify
+
       - name: Repository tests and test kits
         run: uv run --locked pytest tests/repo tests/testkit tests/pi-testkit -n auto --dist=worksteal -ra
 
       - name: Node test kit
         run: node --test tests/pi-testkit/test_*.mjs
+
+      # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
+      # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,
+      # go vet, the shared packages' and the Go test kit's own tests (each unit's run in its unit-<name>.yml).
+      - name: Go
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+          CGO_ENABLED: "0"
+        run: |
+          unformatted=$(go list -f '{{.Dir}}' ./... | while read -r dir; do gofmt -l "$dir"/*.go; done)
+          if [ -n "$unformatted" ]; then
+            echo "::error title=gofmt::these files need gofmt: $unformatted"
+            exit 1
+          fi
+          go build ./...
+          go vet ./...
+          go test -count=1 ./internal/... ./tests/gokit/...
