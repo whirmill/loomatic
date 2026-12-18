@@ -189,6 +189,9 @@ func runBounded(argv []string, env []string, timeout time.Duration) (string, str
 	}
 }
 
+// psTimeout bounds a ps call (a variable for the tests).
+var psTimeout = 10 * time.Second
+
 // ErrTimeout is a bounded call that outlived its bound.
 var ErrTimeout = errors.New("timed out")
 
@@ -200,7 +203,7 @@ func PidIdentity(pid any) (bool, string) {
 	}
 	number, _ := pyjson.Int(pid)
 	stdout, _, code, err := runBounded([]string{"ps", "-o", "stat=,lstart=", "-p", strconv.FormatInt(number, 10)},
-		psEnv(true), 10*time.Second)
+		psEnv(true), psTimeout)
 	if err != nil {
 		return true, ""
 	}

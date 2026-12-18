@@ -1,7 +1,6 @@
 package job
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -231,7 +230,7 @@ func (r *Runner) execute(log *Log) int {
 		null.Close()
 		reader.Close()
 		writer.Close()
-		text := []byte(fmt.Sprintf("%s: cannot run %s: %s\n", Prog, r.summary, startError(err, r.command[0])))
+		text := []byte(fmt.Sprintf("%s: cannot run %s: %s\n", Prog, r.summary, shared.StartError(err, r.command[0])))
 		log.Write(text)
 		r.output(text)
 		return 127
@@ -359,14 +358,6 @@ loop:
 		return 128 - code
 	}
 	return code
-}
-
-func startError(err error, program string) string {
-	var execErr *exec.Error
-	if errors.As(err, &execErr) {
-		return fmt.Sprintf("[Errno 2] No such file or directory: %s", shared.Quote1(program))
-	}
-	return shared.OSErrorText(err)
 }
 
 func (r *Runner) finish(code int, began float64) int {
