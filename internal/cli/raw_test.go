@@ -5,7 +5,7 @@ import "testing"
 // A RawDescription parser keeps its description and epilog as written (argparse's RawDescriptionHelpFormatter), and an
 // IntArg positional converts its value while it is consumed (type=int): an invalid one is reported before a missing
 // required option.
-func buildRaw() (*Parser, func() string) {
+func buildRawInt() (*Parser, func() string) {
 	var head string
 	var number int
 	p := New("task", "Top line.\n\n  indented   keeps  its spacing\nand a very long line that argparse would otherwise "+
@@ -21,11 +21,11 @@ func buildRaw() (*Parser, func() string) {
 }
 
 func TestRawDescriptionAndIntPositionalLikeArgparse(t *testing.T) {
-	checkRecorded(t, rawRecorded, buildRaw)
+	checkRecorded(t, rawIntRecorded, buildRawInt)
 }
 
 // Recorded from Python 3.14's argparse (COLUMNS=80) on the same declarations.
-var rawRecorded = []recorded{
+var rawIntRecorded = []recorded{
 	{[]string{"-h"}, 0, "usage: task [-h] {show} ...\n\nTop line.\n\n  indented   keeps  its spacing\nand a very long line that argparse would otherwise wrap at the terminal width of eighty columns\n\npositional arguments:\n  {show}\n    show      show one\n\noptions:\n  -h, --help  show this help message and exit\n\nEpilog:\n  kept as written\n", ""},
 	{[]string{"show", "-h"}, 0, "usage: task show [-h] --head HEAD number\n\nshow N\n    as written\n\npositional arguments:\n  number\n\noptions:\n  -h, --help   show this help message and exit\n  --head HEAD\n", ""},
 	{[]string{"show", "7", "--head", "x"}, 0, "=show|7|x", ""},
