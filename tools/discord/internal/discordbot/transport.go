@@ -369,12 +369,23 @@ func HTTPFetch(client *http.Client) Fetch {
 	}
 }
 
+// accountHome is the account's home directory (Path.home() without HOME).
+var accountHome = func() (string, error) {
+	account, err := osuser.Current()
+	if err != nil {
+		return "", err
+	}
+	return account.HomeDir, nil
+}
+
 // TokenFromSecrets is DISCORD_BOT_TOKEN from a literal export line of ~/.config/zsh/secrets.zsh; the file is never
-// run. The last export line wins, as in the shell; a non-literal last value gives no token.
+// run. The last export line wins, as in the shell; a non-literal last value gives no token. Without HOME and an
+// account home there is no token (never a secrets file relative to the working directory).
 func TokenFromSecrets(home string) string {
 	if home == "" { // Path.home(): the account's home directory
-		if account, err := osuser.Current(); err == nil {
-			home = account.HomeDir
+		home, _ = accountHome()
+		if home == "" {
+			return ""
 		}
 	}
 	file, err := os.Open(filepath.Join(home, filepath.FromSlash(SecretsFile)))

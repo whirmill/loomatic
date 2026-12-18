@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -283,4 +284,20 @@ func TestJSONOutputIsMachineReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains(t, string(source), "Managed by loomatic")
+}
+
+// Without HOME the token file is the account home's; with no account home either there is no token, never a
+// .config/zsh/secrets.zsh relative to the working directory.
+func TestTokenFileNeedsAHome(t *testing.T) {
+	work := t.TempDir()
+	secrets := filepath.Join(work, filepath.FromSlash(SecretsFile))
+	os.MkdirAll(filepath.Dir(secrets), 0o700)
+	os.WriteFile(secrets, []byte("export DISCORD_BOT_TOKEN='MTIz.relative.SECRET'\n"), 0o600)
+	t.Chdir(work)
+	previous := accountHome
+	t.Cleanup(func() { accountHome = previous })
+	accountHome = func() (string, error) { return "", errors.New("user: unknown userid 4242") }
+	equal(t, TokenFromSecrets(""), "", "no home: the working directory's file is not read")
+	accountHome = func() (string, error) { return work, nil }
+	equal(t, TokenFromSecrets(""), "MTIz.relative.SECRET", "the account home's file")
 }
