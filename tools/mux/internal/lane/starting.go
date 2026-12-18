@@ -243,6 +243,9 @@ func announce(plan *RoutePlan, index int, skipped []skip, answer CheckAnswer) {
 	fmt.Fprintln(stdout, plan.Line(index))
 }
 
+// activeMarker is ActiveMarker (a seam: the Python tests patch starting.quota.active).
+var activeMarker = ActiveMarker
+
 // RoutedCheck walks the role's chain (an auto plan) from entry 1 (plan.First for `lane reroute`), skipping an entry
 // an unexpired quota marker names, whose login check answers "logged out", or whose harness came up on its quota or
 // credit error before any prompt; any other error stops the start (fail closed). A pinned or off plan starts its one
@@ -276,7 +279,7 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 	if plan.Mode != "auto" {
 		index := plan.Pinned
 		route := plan.Routes[index]
-		if marker := ActiveMarker(route.Kind, route.Model, nil); marker != nil {
+		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
 			fmt.Fprintf(stdout, "warning: quota marker %s until %s names this route; starting it anyway (%s)\n",
 				pyjson.Str(marker.Value("key")), UntilText(marker.Value("until"), nil), orDefault(plan.OffReason, "None"))
 		}
@@ -296,7 +299,7 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		if index < plan.First {
 			continue
 		}
-		if marker := ActiveMarker(route.Kind, route.Model, nil); marker != nil {
+		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
 			skipped = append(skipped, skip{route, MarkerText(marker)})
 			continue
 		}
