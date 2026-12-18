@@ -470,7 +470,9 @@ func linesWith(stdout string, prefixes ...string) []string {
 	return out
 }
 
-func manualLines(stdout string) []string { return linesWith(stdout, "[bootstrap] Manual step: antidote ") }
+func manualLines(stdout string) []string {
+	return linesWith(stdout, "[bootstrap] Manual step: antidote ")
+}
 
 func TestAnotherCheckoutIsNamedOnExplicitAndConfigurationOnlyRuns(t *testing.T) {
 	h := newInstallerHome(t)
