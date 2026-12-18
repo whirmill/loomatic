@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/installer/internal/app"
 	"github.com/whirmill/loomatic/installer/internal/hconfig"
@@ -1007,5 +1008,72 @@ func TestVerificationRejectsSpoofedOrNoisyOutputAndPassesIsolatedNoBytecode(t *t
 	}
 	if sawC, flags := pythonFlagsBeforeC(first); !sawC || !flags['I'] || !flags['B'] {
 		t.Errorf("verification ran %q, want -I and -B before -c", first)
+	}
+}
+
+// cleanedUp checks a failed pin install removed ~/PINNED_PYTHON_DIR and the empty ~/.local/share/loomatic it created,
+// kept the sibling file other wrote, and fell back to the bootstrap Python.
+func (m *pinMachine) cleanedUp(home, other, context string, result pinResult) {
+	m.t.Helper()
+	if len(m.uvCalls()) == 0 {
+		m.t.Errorf("%s: uv did not run", context)
+	}
+	m.warned(result, context)
+	if lexists(filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")))) || lexists(filepath.Join(home, ".local/share/loomatic")) {
+		m.t.Errorf("%s: the directories this run created were left", context)
+	}
+	if other != "" {
+		if data, err := os.ReadFile(other); err != nil || string(data) != "other-app-data\n" {
+			m.t.Errorf("%s: the cleanup deleted the unrelated sibling file %s", context, other)
+		}
+	}
+	if !samefile(m.notDangling(home), m.python) {
+		m.t.Errorf("%s: no bootstrap Python fallback", context)
+	}
+}
+
+func isDirectory(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
+}
+
+func TestFailedPinInstallCleanupPreservesSiblingFilesAndPreexistingAncestors(t *testing.T) {
+	m := newPinMachine(t)
+	// Case A: uv fails (non-zero exit) on a fresh home while another process writes ~/.local/share/other-app/data.db.
+	home := m.newHome("home-cleanup-fail")
+	other := filepath.Join(home, ".local/share/other-app/data.db")
+	m.clearUVLog()
+	result := m.ok(m.install(pythonRun{home: home, uvInstallFail: true, extra: []string{"FAKE_UV_PARTIAL_DIR=1", "FAKE_UV_TOUCH_FILE=" + other}}))
+	m.cleanedUp(home, other, "failed uv install on fresh home with sibling file", result)
+	// Case B: uv exits 0 with a broken interpreter (verification fails).
+	home = m.newHome("home-cleanup-verify-fail")
+	other = filepath.Join(home, ".local/share/other-app/data.db")
+	m.clearUVLog()
+	result = m.ok(m.install(pythonRun{home: home, uvMode: "broken", extra: []string{"FAKE_UV_TOUCH_FILE=" + other}}))
+	m.cleanedUp(home, other, "verification failure on fresh home with sibling file", result)
+	// Case C: uv times out (the bound shortened to 1.5s, as Python's driver patched it).
+	home = m.newHome("home-cleanup-timeout")
+	other = filepath.Join(home, ".local/share/other-app/data.db")
+	m.clearUVLog()
+	saved := app.UVInstallTimeout
+	app.UVInstallTimeout = 1500 * time.Millisecond
+	result = m.ok(m.install(pythonRun{home: home, extra: []string{"FAKE_UV_PARTIAL_DIR=1", "FAKE_UV_TOUCH_FILE=" + other, "FAKE_UV_SLEEP_S=10"}}))
+	app.UVInstallTimeout = saved
+	m.cleanedUp(home, other, "uv timeout on fresh home with sibling file", result)
+	// Case D: pre-existing empty ancestors (~/.local/share or ~/.local/share/loomatic) are not removed.
+	for _, item := range []struct{ name, existing string }{{"home-cleanup-preexisting-share", ".local/share"},
+		{"home-cleanup-preexisting-loomatic", ".local/share/loomatic"}} {
+		home := m.newHome(item.name)
+		if err := os.MkdirAll(filepath.Join(home, item.existing), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		m.clearUVLog()
+		m.ok(m.install(pythonRun{home: home, uvInstallFail: true, extra: []string{"FAKE_UV_PARTIAL_DIR=1"}}))
+		if lexists(filepath.Join(home, py.Str(m.lit.Value("LOOMATIC_PYTHON_DIR")))) || !isDirectory(filepath.Join(home, item.existing)) {
+			t.Errorf("%s: the pin directory was left or the pre-existing %s removed", item.name, item.existing)
+		}
+		if item.existing == ".local/share" && lexists(filepath.Join(home, ".local/share/loomatic")) {
+			t.Errorf("%s: the created ~/.local/share/loomatic was left", item.name)
+		}
 	}
 }
