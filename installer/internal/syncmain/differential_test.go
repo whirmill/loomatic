@@ -89,11 +89,30 @@ func maskDeliberate(text string) string {
 	return timestamp.ReplaceAllString(text, "<timestamp>")
 }
 
+// readinessLine is a line deciding a component's Go readiness (app.GoReady). The Python decides it before the install
+// lock for every configuration-only run; the Go installer inside the lock, after the preflight (#311): deliberately
+// later in the output.
+var readinessLine = regexp.MustCompile(`its Go commands build with the pinned Go|the Go modules go\.sum pins are not all in ` +
+	`the module cache|its Go commands wait on the pending packages`)
+
+// readinessFirst moves the readiness lines first, in their order, on both sides: only their place differs.
+func readinessFirst(text string) string {
+	var first, rest []string
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if readinessLine.MatchString(line) {
+			first = append(first, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	return strings.Join(append(first, rest...), "")
+}
+
 // normalize replaces the side's temporary root and the random part of a temporary name (tempfile's, os.MkdirTemp's).
 func (s diffSide) normalize(text, python string) string {
 	text = strings.ReplaceAll(text, s.root, "<ROOT>")
 	text = temporaryName.ReplaceAllString(text, "${1}<tmp>")
-	return maskDeliberate(text)
+	return readinessFirst(maskDeliberate(text))
 }
 
 // tree is the home's entries: path, kind, mode, and a file's digest or a link's target.

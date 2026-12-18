@@ -502,8 +502,20 @@ func (a *App) RecordHookPython() error {
 // with 128 + the signal once its cleanups have run (at the next step: a running command is stopped); a dry run takes
 // no lock. A real run that fails or stops once it began writing the configuration says how to recover.
 func (a *App) ApplyInstall(components []string, skipDependencyInstall bool) error {
+	return a.applyInstallRun(components, skipDependencyInstall, false)
+}
+
+// InstallSelection is ApplyInstall for the install command's selection: inside the install lock first, the installed
+// harnesses an optional skill newly enabled by the selection must reach join it (SkillDependents; its Go readiness
+// decided after the doctor preflight of the selection).
+func (a *App) InstallSelection(components []string, skipDependencyInstall bool) error {
+	return a.applyInstallRun(components, skipDependencyInstall, true)
+}
+
+func (a *App) applyInstallRun(components []string, skipDependencyInstall, withSkillDependents bool) error {
+	a.resetRunState()
 	if a.Runner.DryRun {
-		return a.lockedApplyInstall(components, skipDependencyInstall)
+		return a.lockedApplyInstall(components, skipDependencyInstall, withSkillDependents)
 	}
 	a.configurationStarted = false
 	a.terminating = a.watchSignals()
@@ -514,7 +526,7 @@ func (a *App) ApplyInstall(components []string, skipDependencyInstall bool) erro
 	if err == nil {
 		var lock *HeldLock
 		if lock, err = AcquireInstallLock(a.Home, a.Runner.Log, timeout); err == nil {
-			err = a.lockedApplyInstall(components, skipDependencyInstall)
+			err = a.lockedApplyInstall(components, skipDependencyInstall, withSkillDependents)
 			lock.Release()
 		}
 	}
@@ -549,7 +561,34 @@ func (a *App) RecoveryNote() {
 		"rerun installer/sync.py install", backups)
 }
 
-func (a *App) lockedApplyInstall(components []string, skipDependencyInstall bool) error {
+// resetRunState scopes the decisions and outcomes of one install to it: a reused App carries none into the next run.
+func (a *App) resetRunState() {
+	a.GoReadyDecided, a.StoppedComponents, a.goModules = map[string]bool{}, map[string]bool{}, goState{}
+	a.PendingPackages, a.PendingComponents, a.WithheldComponents = nil, nil, nil
+	a.DeferredMiseKeys, a.DeferredUVTools, a.RetiredNodeMoved, a.runComponents = nil, nil, nil, nil
+}
+
+func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, withSkillDependents bool) error {
+	if withSkillDependents {
+		// The selection's own preflight (its kits' after their migration, in applyInstall) before Go readiness.
+		preflight := func() error {
+			var checked []string
+			for _, name := range a.ImpliedComponents(components) {
+				if !slices.Contains(a.KitComponents([]string{name}), name) {
+					checked = append(checked, name)
+				}
+			}
+			return a.preflight(checked)
+		}
+		dependents, err := a.skillDependents(components, skipDependencyInstall, preflight)
+		if err != nil {
+			return err
+		}
+		if len(dependents) > 0 {
+			a.Runner.Logf("A selected component carries an optional skill: also syncing %s", strings.Join(dependents, ", "))
+			components = append(slices.Clone(components), dependents...)
+		}
+	}
 	implied := a.ImpliedComponents(components)
 	var added []string
 	for _, name := range implied {
@@ -615,6 +654,19 @@ func (a *App) lockedApplyInstall(components []string, skipDependencyInstall bool
 	return a.ReportPendingPackages() // last, so it is the line a summary shows
 }
 
+// preflight is the doctor's check of components before anything is installed or written.
+func (a *App) preflight(components []string) error {
+	doctor := (*App).Doctor
+	if a.stubs != nil && a.stubs.Doctor != nil {
+		doctor = a.stubs.Doctor
+	}
+	report := doctor(a, components, false)
+	if issues := DoctorIssues(report); len(issues) > 0 {
+		return runner.Errorf("Bootstrap preflight failed: %s", strings.Join(issues, "; "))
+	}
+	return nil
+}
+
 func (a *App) applyInstall(components []string, skipDependencyInstall bool) error {
 	a.SkipDependencyInstall = skipDependencyInstall
 	a.runComponents = a.EffectiveComponents(components, skipDependencyInstall)
@@ -630,13 +682,8 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			return err
 		}
 	}
-	doctor := (*App).Doctor
-	if a.stubs != nil && a.stubs.Doctor != nil {
-		doctor = a.stubs.Doctor
-	}
-	report := doctor(a, components, false)
-	if issues := DoctorIssues(report); len(issues) > 0 {
-		return runner.Errorf("Bootstrap preflight failed: %s", strings.Join(issues, "; "))
+	if err := a.preflight(components); err != nil {
+		return err
 	}
 	if slices.Contains(components, "codex") && !a.skipped("render_codex_config") {
 		if _, err := codexcfg.Render(a.RepoRoot, a.Home, true, true); err != nil {

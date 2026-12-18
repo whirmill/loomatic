@@ -678,15 +678,9 @@ func install(args *Args, deps Deps, newApp func(string, bool) (*app.App, error))
 		a.Runner.Logf("Overlay changes files they render from: also syncing %s", strings.Join(dependents, ", "))
 		components = append(components, dependents...)
 	}
-	dependents, err := a.SkillDependents(components, args.SkipDependencyInstall)
-	if err != nil {
-		return 0, err
-	}
-	if len(dependents) > 0 {
-		a.Runner.Logf("A selected component carries an optional skill: also syncing %s", strings.Join(dependents, ", "))
-		components = append(components, dependents...)
-	}
-	if err := a.ApplyInstall(components, args.SkipDependencyInstall); err != nil {
+	// The installed harnesses an optional skill the selection newly enables must reach join it inside the install
+	// lock (InstallSelection), Go readiness decided there after the doctor preflight: the Python decides both here.
+	if err := a.InstallSelection(components, args.SkipDependencyInstall); err != nil {
 		return 0, err
 	}
 	return installExit(a), nil

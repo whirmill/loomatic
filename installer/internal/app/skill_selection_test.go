@@ -550,3 +550,26 @@ func TestAnExternalSourceIsInstalledAtItsPathInsideTheSkill(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// One App, two installs (#311): the second decides Go readiness again and starts with no stopped component, so a
+// decision of the first (no pinned Go then) does not stop discord once the pinned Go is there.
+func TestAReusedAppDecidesGoReadinessAgainForEachInstall(t *testing.T) {
+	home := tempHome(t)
+	binary := filepath.Join(home, ".local/bin/discord-bot")
+	a := newTestApp(t, fixtureRepo(t), home, false, nil)
+	if err := a.ApplyInstall([]string{"discord"}, true); err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	if !a.StoppedComponents["discord"] || fileExists(binary) {
+		t.Fatalf("stopped %v: discord synced without the pinned Go", a.StoppedComponents)
+	}
+	if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ApplyInstall([]string{"discord"}, true); err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	if len(a.StoppedComponents) != 0 || !isFile(binary) {
+		t.Errorf("stopped %v: the second install kept the first one's Go readiness", a.StoppedComponents)
+	}
+}

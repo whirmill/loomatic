@@ -172,20 +172,53 @@ func (a *App) PathHome() string {
 }
 
 // SkillDependents is the installed harnesses this run does not sync that an optional skill newly enabled by its
-// components must reach.
+// components must reach. Configuration only, a component its Go cannot build (GoUnready) enables nothing: Go readiness
+// is decided (once per run: GoReady) only for the components that bind a newly enabled optional skill, and only when
+// an installed harness would be pulled in. It is asked inside the install lock (InstallSelection).
 func (a *App) SkillDependents(components []string, skipDependencyInstall bool) ([]string, error) {
+	return a.skillDependents(components, skipDependencyInstall, nil)
+}
+
+// skillDependents is SkillDependents; preflight (when not nil) runs before Go readiness is decided.
+func (a *App) skillDependents(components []string, skipDependencyInstall bool, preflight func() error) ([]string, error) {
 	selected := a.ImpliedComponents(components)
+	var candidates []string
+	for _, h := range harness.Harnesses {
+		if a.Components().Has(h.Key) && !slices.Contains(selected, h.Key) &&
+			isFile(filepath.Join(a.Home, h.InstalledContract)) {
+			candidates = append(candidates, h.Key)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
 	run := a.EffectiveComponents(selected, skipDependencyInstall)
+	binders, err := a.newlyEnabledBinders(run)
+	if err != nil || len(binders) == 0 {
+		return nil, err
+	}
 	if skipDependencyInstall {
-		// Configuration only, Go readiness is known before the run (no package step installs Go): a component it
-		// stops brings no skill that would pull harnesses in (GoUnready; ApplyInstall sets the mode again).
+		// No package step installs Go: readiness is known now. Only the binders' readiness matters here.
+		if preflight != nil {
+			if err := preflight(); err != nil {
+				return nil, err
+			}
+		}
 		a.SkipDependencyInstall = true
-		unready, err := a.GoUnready(run)
+		unready, err := a.GoUnready(binders)
 		if err != nil {
 			return nil, err
 		}
-		run = withoutUnready(run, unready)
+		if binders, err = a.newlyEnabledBinders(withoutUnready(run, unready)); err != nil || len(binders) == 0 {
+			return nil, err
+		}
 	}
+	return candidates, nil
+}
+
+// newlyEnabledBinders is the components of run that bind an optional skill run newly enables (the home has not got
+// it enabled), in run's order.
+func (a *App) newlyEnabledBinders(run []string) ([]string, error) {
 	withRun, err := skills.EnabledOptional(a.RepoRoot, a.Home, run)
 	if err != nil {
 		return nil, err
@@ -194,23 +227,19 @@ func (a *App) SkillDependents(components []string, skipDependencyInstall bool) (
 	if err != nil {
 		return nil, err
 	}
-	newly := false
-	for name := range withRun {
-		if !without[name] {
-			newly = true
+	selection, err := skills.Load(a.RepoRoot)
+	if err != nil {
+		return nil, err
+	}
+	var binders []string
+	for _, name := range run {
+		for _, skill := range selection.Optional {
+			if skill.Component == name && withRun[skill.Name] && !without[skill.Name] && !slices.Contains(binders, name) {
+				binders = append(binders, name)
+			}
 		}
 	}
-	if !newly {
-		return nil, nil
-	}
-	var out []string
-	for _, h := range harness.Harnesses {
-		if a.Components().Has(h.Key) && !slices.Contains(selected, h.Key) &&
-			isFile(filepath.Join(a.Home, h.InstalledContract)) {
-			out = append(out, h.Key)
-		}
-	}
-	return out, nil
+	return binders, nil
 }
 
 // OptionalSkills is the optional shared skills this run installs: their component is selected or already
