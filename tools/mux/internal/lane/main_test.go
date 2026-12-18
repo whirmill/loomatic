@@ -39,6 +39,9 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(probeEnv); mode != "" {
 		os.Exit(noticeProbeMain(mode))
 	}
+	if os.Getenv(laneFakeEnv) == "laneguard" {
+		os.Exit(LaneguardMain())
+	}
 	if os.Getenv(laneFakeEnv) == "herdr-json" {
 		os.Exit(herdrJSONMain(os.Args[1:]))
 	}
