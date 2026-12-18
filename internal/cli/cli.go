@@ -15,10 +15,12 @@
 // "not allowed with argument ..." (Exclusive). A subcommand (Command) is a positional like
 // argparse's subparsers (after "--" too): the positionals before it are filled first, it receives every argument after
 // its name, the arguments it does not recognize are reported by the top parser, and the top parser's required
-// arguments are checked after it (its -h wins).
+// arguments are checked after it (its -h wins). A Remainder positional (argparse.REMAINDER) takes the first value and
+// every argument after it as they are, options and "--" included.
 //
 // The usage and help are laid out as argparse lays them out (Python 3.14): the usage wrapped at the terminal width
-// less 2 (COLUMNS, else the terminal of stdout, else 80), the help column at most 24, help text wrapped. Not
+// less 2 (COLUMNS, else the terminal of stdout, else 80), the help column at most 24, help text wrapped (the
+// description and epilog kept as they are with RawDescription, argparse's RawDescriptionHelpFormatter). Not
 // supported: argparse's %(default)s expansion, required mutually exclusive groups, argument groups, prefix_chars
 // other than "-", and its colored output. A port whose usage differs sets Usage.
 package cli
@@ -58,6 +60,7 @@ const (
 	stringKind
 	intKind
 	appendKind
+	extendKind
 	funcKind
 	booleanOptionalKind
 	versionKind
@@ -90,18 +93,22 @@ func (o *Option) Required() *Option { o.required = true; return o }
 // Metavar names the option's value in the usage and help (default: its first long name, upper case).
 func (o *Option) Metavar(name string) *Option { o.metavar = name; return o }
 
-// Hidden leaves the option out of the usage and the help (argparse's help=SUPPRESS); it still parses.
-func (o *Option) Hidden() *Option { o.hidden = true; return o }
+// Hidden is a transitional alias of Suppress (refactor/mux-go's name before develop's merge).
+func (o *Option) Hidden() *Option { return o.Suppress() }
 
 // Given reports whether the command line set the option (a Python default of None, told from a given value).
 func (o *Option) Given() bool { return o.given }
 
+// Suppress hides the option from the usage and the help (argparse's help=SUPPRESS); it is parsed as any other.
+func (o *Option) Suppress() *Option { o.hidden = true; return o }
+
 // Nargs of a positional.
 const (
-	One      = ""  // exactly one
-	Optional = "?" // zero or one
-	Any      = "*" // zero or more
-	Some     = "+" // one or more
+	One       = ""    // exactly one
+	Optional  = "?"   // zero or one
+	Any       = "*"   // zero or more
+	Some      = "+"   // one or more
+	Remainder = "..." // argparse.REMAINDER: the rest of the command line from the first value on, options and "--" included
 
 	commandNargs = "A..." // argparse's PARSER: the subcommand and everything after it
 )
@@ -114,6 +121,7 @@ type Positional struct {
 	nargs   string
 	choices []string
 	text    *string
+	number  *int
 	list    *[]string
 	given   bool
 }
@@ -132,8 +140,9 @@ type Parser struct {
 	Prog           string
 	Description    string
 	Epilog         string // printed after the options in the help
-	Raw            bool   // the description and epilog printed as written (argparse's RawDescriptionHelpFormatter)
+	Raw            bool   // transitional alias of RawDescription (refactor/mux-go's name before develop's merge)
 	Usage          string // replaces the generated usage line (after "usage: ") when set
+	RawDescription bool   // the description and epilog printed as they are (argparse's RawDescriptionHelpFormatter)
 	CommandDest    string // the subcommands' name in messages (argparse's dest), default "command"
 	CommandMetavar string // the subcommands' name in the usage and help (argparse's metavar), default "{a,b,...}"
 	Stdout         io.Writer
@@ -143,7 +152,7 @@ type Parser struct {
 	groups      [][]*Option
 	commands    []*Parser
 	commandHelp map[string]string
-	unlisted    map[string]bool // subcommands added without help (HiddenCommand): not in the help's list
+	unlisted    map[string]bool // subcommands added without help (CommandWithoutHelp): not in the help's list
 	name        string
 	parent      *Parser
 	chosen      *Parser
@@ -185,6 +194,13 @@ func (p *Parser) Append(target *[]string, help string, names ...string) *Option 
 	return p.option(&Option{names: names, help: help, kind: appendKind, list: target})
 }
 
+// Extend adds an option taking one or more values, each occurrence's appended (nargs="+", action="extend"): it
+// takes the arguments up to the next option or "--" ("expected at least one argument" without any), one with
+// --name=value.
+func (p *Parser) Extend(target *[]string, help string, names ...string) *Option {
+	return p.option(&Option{names: names, help: help, kind: extendKind, list: target})
+}
+
 // Func adds to p an option taking one value that convert converts (argparse's type=): an error's text becomes the
 // usage error "argument --x: <text>", as an ArgumentTypeError's does. As argparse, the choices are checked on the
 // converted value (its fmt.Sprint) and target is set only once they and the exclusive groups accept it.
@@ -224,17 +240,25 @@ func (p *Parser) Exclusive(options ...*Option) {
 // Arg adds a positional taking one value (nargs One or Optional).
 func (p *Parser) Arg(target *string, name, nargs, help string) *Positional {
 	if nargs != One && nargs != Optional {
-		panic("cli: Arg takes One or Optional; Args takes Any or Some")
+		panic("cli: Arg takes One or Optional; Args takes Any, Some or Remainder")
 	}
 	a := &Positional{name: name, help: help, nargs: nargs, text: target}
 	p.actions = append(p.actions, a)
 	return a
 }
 
-// Args adds a positional taking several values (nargs Any or Some).
+// IntArg adds a positional taking one integer value (type=int): a value that is not one is the usage error
+// "argument <name>: invalid int value: '<value>'", raised as argparse raises it, while the positional is consumed.
+func (p *Parser) IntArg(target *int, name, help string) *Positional {
+	a := &Positional{name: name, help: help, nargs: One, number: target}
+	p.actions = append(p.actions, a)
+	return a
+}
+
+// Args adds a positional taking several values (nargs Any, Some or Remainder).
 func (p *Parser) Args(target *[]string, name, nargs, help string) *Positional {
-	if nargs != Any && nargs != Some {
-		panic("cli: Args takes Any or Some; Arg takes One or Optional")
+	if nargs != Any && nargs != Some && nargs != Remainder {
+		panic("cli: Args takes Any, Some or Remainder; Arg takes One or Optional")
 	}
 	a := &Positional{name: name, help: help, nargs: nargs, list: target}
 	p.actions = append(p.actions, a)
@@ -255,9 +279,9 @@ func (p *Parser) Command(name, help string) *Parser {
 	return sub
 }
 
-// HiddenCommand adds a subcommand as argparse's add_parser without help: it parses and is a choice, but the help
-// does not list it.
-func (p *Parser) HiddenCommand(name string) *Parser {
+// CommandWithoutHelp adds a required subcommand as add_parser(name) without help= does: it is one of the choices in
+// the usage, but the help lists no line of its own for it.
+func (p *Parser) CommandWithoutHelp(name string) *Parser {
 	sub := p.Command(name, "")
 	if p.unlisted == nil {
 		p.unlisted = map[string]bool{}
@@ -265,6 +289,9 @@ func (p *Parser) HiddenCommand(name string) *Parser {
 	p.unlisted[name] = true
 	return sub
 }
+
+// HiddenCommand is a transitional alias of CommandWithoutHelp (refactor/mux-go's name before develop's merge).
+func (p *Parser) HiddenCommand(name string) *Parser { return p.CommandWithoutHelp(name) }
 
 // ParseKnown is argparse's parse_known_args: Parse, the arguments it does not recognize returned instead of refused.
 func (p *Parser) ParseKnown(args []string) ([]string, error) { return p.parse(args) }
@@ -488,6 +515,8 @@ func nargsPattern(nargs string) string {
 		return "(-*A[A-]*)"
 	case commandNargs:
 		return "(-*A[-AO]*)"
+	case Remainder:
+		return "([-AO]*)"
 	}
 	return "(-*A-*)"
 }
@@ -530,7 +559,7 @@ func (p *Parser) consumePositionals(state *parseState, start int) (int, error) {
 			if state.pattern[start] == '-' {
 				values = values[1:]
 			}
-		} else if strings.IndexByte(string(state.pattern[start:start+count]), '-') >= 0 {
+		} else if a.nargs != Remainder && strings.IndexByte(string(state.pattern[start:start+count]), '-') >= 0 {
 			if at := slices.Index(values, "--"); at >= 0 {
 				values = slices.Delete(values, at, at+1)
 			}
@@ -668,6 +697,9 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 			}
 			return index + 1, p.take(o, matched, "")
 		}
+		if o.kind == extendKind && !hasValue {
+			return p.takeSeveral(state, o, matched, index)
+		}
 		last := index
 		if !hasValue {
 			var ok bool
@@ -701,6 +733,9 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 			continue
 		}
 		value := cluster[position+1:]
+		if o.kind == extendKind && value == "" {
+			return p.takeSeveral(state, o, name, index)
+		}
 		last := index
 		if value == "" {
 			var ok bool
@@ -711,6 +746,24 @@ func (p *Parser) consumeOption(state *parseState, index int) (int, error) {
 		return last + 1, p.take(o, name, value)
 	}
 	return index + 1, nil
+}
+
+// takeSeveral stores the values of an Extend option given without an attached value: the arguments after index up
+// to the next option or "--".
+func (p *Parser) takeSeveral(state *parseState, o *Option, name string, index int) (int, error) {
+	next := index + 1
+	for next < len(state.pattern) && state.pattern[next] == 'A' {
+		next++
+	}
+	if next == index+1 {
+		return index, usageError(p, "argument %s: expected at least one argument", o.invocation())
+	}
+	for _, value := range state.args[index+1 : next] {
+		if err := p.take(o, name, value); err != nil {
+			return index, err
+		}
+	}
+	return next, nil
 }
 
 // take stores an option's value (name: the option string given) as argparse's take_action: the value is converted
@@ -758,13 +811,13 @@ func (o *Option) prepare(name, value string, p *Parser) (func() error, error) {
 	case stringKind:
 		store = func() { *o.text = value }
 	case intKind:
-		number, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil {
+		number, ok := parseInt(value)
+		if !ok {
 			return nil, usageError(p, "argument %s: invalid int value: '%s'", o.invocation(), value)
 		}
 		choice = strconv.Itoa(number)
 		store = func() { *o.number = number }
-	case appendKind:
+	case appendKind, extendKind:
 		store = func() { *o.list = append(*o.list, value) }
 	case funcKind:
 		text, keep, err := o.convert(value)
@@ -791,13 +844,32 @@ func quoted(values []string) string {
 // invocation is the option's names as argparse's messages give them (--repo/-r).
 func (o *Option) invocation() string { return strings.Join(o.names, "/") }
 
+// parseInt is int() of an argument, as the conversions here read it (surrounding whitespace allowed).
+func parseInt(value string) (int, bool) {
+	number, err := strconv.Atoi(strings.TrimSpace(value))
+	return number, err == nil
+}
+
 func (a *Positional) store(values []string, p *Parser) error {
 	if len(values) == 0 { // "?" or "*" with nothing: the default stays
 		return nil
 	}
+	if a.number != nil {
+		number, ok := parseInt(values[0])
+		if !ok {
+			return usageError(p, "argument %s: invalid int value: '%s'", a.errorName(), values[0])
+		}
+		if choice := strconv.Itoa(number); len(a.choices) > 0 && !slices.Contains(a.choices, choice) {
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.errorName(), choice,
+				quoted(a.choices))
+		}
+		a.given = true
+		*a.number = number
+		return nil
+	}
 	for _, value := range values {
 		if len(a.choices) > 0 && !slices.Contains(a.choices, value) {
-			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.valueName(), value,
+			return usageError(p, "argument %s: invalid choice: '%s' (choose from %s)", a.errorName(), value,
 				quoted(a.choices))
 		}
 	}
@@ -821,7 +893,7 @@ func (p *Parser) missing() []string {
 			}
 		case *Positional:
 			if (a.nargs == One || a.nargs == Some) && !a.given {
-				names = append(names, a.valueName())
+				names = append(names, a.errorName())
 			}
 		}
 	}
