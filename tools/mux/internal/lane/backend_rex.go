@@ -528,14 +528,20 @@ func (r *RexBackend) WaitState(target string, until []string, timeoutMS int) (st
 }
 
 // paste pastes text into block via `api call block.event`, retried once with its current session on NOT_FOUND.
+// pasteRun and pasteJSON are the paste's rex calls (backend_rex.rex_run and rex_json, which the Python tests replace).
+var (
+	pasteRun  = RexRun
+	pasteJSON = RexJSON
+)
+
 func (r *RexBackend) paste(block, text string, session any) error {
 	payload := pyjson.NewObject("session_id", session, "block_id", block,
 		"event", pyjson.NewObject("type", "paste", "payload", pyjson.NewObject("text", text)))
-	_, err := RexRun([]string{"api", "call", "block.event", pyjson.Dump(payload)}, 0, false, "", nil)
+	_, err := pasteRun([]string{"api", "call", "block.event", pyjson.Dump(payload)}, 0, false, "", nil)
 	if err == nil || rexStatus(err) != rexNotFound {
 		return err
 	}
-	info, failure := RexJSON(0, false, "block", "inspect", block, "--json")
+	info, failure := pasteJSON(0, false, "block", "inspect", block, "--json")
 	if failure != nil {
 		return failure
 	}
@@ -544,7 +550,7 @@ func (r *RexBackend) paste(block, text string, session any) error {
 		return err
 	}
 	payload.Set("session_id", fresh)
-	_, err = RexRun([]string{"api", "call", "block.event", pyjson.Dump(payload)}, 0, false, "", nil)
+	_, err = pasteRun([]string{"api", "call", "block.event", pyjson.Dump(payload)}, 0, false, "", nil)
 	return err
 }
 

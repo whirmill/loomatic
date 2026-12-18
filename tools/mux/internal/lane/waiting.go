@@ -127,7 +127,7 @@ func FileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive fun
 		Log(StatePath(lane, ".log"), fmt.Sprintf("no %s events (%s); %s", mux.Label(), errText(err), what))
 	}
 	if path == "" {
-		state, failure, err := WaitState(lane, nil, timeoutMS)
+		state, failure, err := waitingState(lane, nil, timeoutMS)
 		return WaitAnswer{state, nilIfEmpty(failure)}, err
 	}
 	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
@@ -148,7 +148,7 @@ func FileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive fun
 		if left <= 0 {
 			return WaitAnswer{"", "timeout"}, nil
 		}
-		state, failure, err := WaitState(lane, []string{"blocked"}, min(FilePollMS, left))
+		state, failure, err := waitingState(lane, []string{"blocked"}, min(FilePollMS, left))
 		if err != nil {
 			return WaitAnswer{}, err
 		}
@@ -183,12 +183,12 @@ func Finished(view *View, lane, path string, marker *pyjson.Object, note string,
 		line, sha := ReadResult(path)
 		seen = pyjson.NewObject("line", strOrNone(line), "sha256", strOrNone(sha))
 	}
-	state, failure, err := WaitState(lane, SettledUntil, SettleMS)
+	state, failure, err := waitingState(lane, SettledUntil, SettleMS)
 	if err != nil {
 		return "", err
 	}
 	if closeOnDone && state == "unknown" {
-		known, _, err := WaitState(lane, KnownSettled, SettleMS)
+		known, _, err := waitingState(lane, KnownSettled, SettleMS)
 		if err != nil {
 			return "", err
 		}
@@ -339,7 +339,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	resumed := ""
 	var failure any
 	if !SubmissionConfirmed(marker) {
-		state, why, err := WaitState(lane, []string{"working"}, min(ResumeMS, timeout))
+		state, why, err := waitingState(lane, []string{"working"}, min(ResumeMS, timeout))
 		if err != nil {
 			return "", err
 		}
@@ -367,7 +367,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	state := ""
 	if failure == nil || failure == "timeout" {
 		if resultFile != "" || spec != nil || view.Assigned() {
-			answer, err := FileWait(lane, resultFile, marker, timeout, nil)
+			answer, err := waitingFileWait(lane, resultFile, marker, timeout, nil)
 			if err != nil {
 				return "", err
 			}
@@ -389,7 +389,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 				return CheckpointMessage(lane, found, note), nil
 			}
 		} else {
-			settled, why, err := WaitState(lane, nil, timeout)
+			settled, why, err := waitingState(lane, nil, timeout)
 			if err != nil {
 				return "", err
 			}
@@ -500,3 +500,20 @@ func JobMessage(lane, resultFile string, found *pyjson.Object, note, rearm strin
 }
 
 var _ = math.Inf
+
+// waitTrace, when set, is told each wait_state and file_wait call a wait makes (the Python tests' spy on them).
+var waitTrace func(call string, until []string)
+
+func waitingState(target string, until []string, timeoutMS int) (string, string, error) {
+	if waitTrace != nil {
+		waitTrace("wait_state", until)
+	}
+	return WaitState(target, until, timeoutMS)
+}
+
+func waitingFileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+	if waitTrace != nil {
+		waitTrace("file_wait", nil)
+	}
+	return FileWait(lane, path, marker, timeoutMS, alive)
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -57,4 +58,49 @@ func writeScript(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// assign writes a lane's assignment record as a send's, keyed to the pane identity its start record names (a server
+// and an instance are added to the start record when it has none). sent: the send's time.
+func assign(t *testing.T, directory, lane string, sent float64, resultFile, sendID string, fields map[string]any) map[string]any {
+	t.Helper()
+	startPath := filepath.Join(directory, lane, ".meta", "lane.json")
+	start := map[string]any{}
+	data, err := os.ReadFile(startPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal(data, &start)
+	if _, ok := start["server"]; !ok {
+		start["server"] = "fake-server"
+	}
+	if _, ok := start["instance"]; !ok {
+		start["instance"] = "fake-instance-" + lane
+	}
+	data, _ = json.Marshal(start)
+	os.WriteFile(startPath, data, 0o644)
+	provider := "herdr"
+	if backend, ok := start["backend"].(string); ok && backend != "" {
+		provider = backend
+	}
+	if sendID == "" {
+		sendID = "send-" + lane
+	}
+	var result any
+	if resultFile != "" {
+		result = resultFile
+	}
+	record := map[string]any{"v": 1, "target": lane, "provider": provider, "server": start["server"],
+		"pane": start["pane_id"], "instance": start["instance"], "send_id": sendID, "result_path": result, "sent": sent,
+		"submitted": nil, "checkpoints": nil, "announced": nil, "delivered": nil, "failure": nil,
+		"updated": float64(time.Now().UnixNano()) / 1e9}
+	for key, value := range fields {
+		record[key] = value
+	}
+	data, _ = json.Marshal(record)
+	os.MkdirAll(filepath.Dir(startPath), 0o755)
+	if err := os.WriteFile(filepath.Join(directory, lane, ".meta", "assignment.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return record
 }

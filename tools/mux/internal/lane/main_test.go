@@ -5,10 +5,12 @@ package lane
 // an installed one does (WaitsOn); the lane runner as `lane-runner`.
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/mux/internal/fakecli"
@@ -19,6 +21,8 @@ const (
 	backendEnv   = "LANE_TEST_BACKEND"
 	// asyncProbeEnv makes the test binary print whether lane would refuse to run as `... &` (AsyncList).
 	asyncProbeEnv = "LANE_TEST_ASYNC_PROBE"
+	// spyEnv names the file a `lane` child logs its wait's wait_state and file_wait calls to (waitTrace).
+	spyEnv = "LANE_TEST_SPY"
 )
 
 func TestMain(m *testing.M) {
@@ -33,6 +37,17 @@ func TestMain(m *testing.M) {
 	if os.Getenv(testChildEnv) == "1" {
 		if len(os.Args) > 1 && os.Args[1] == "--as="+RunnerEntry {
 			os.Exit(RunnerMain(os.Args[2:]))
+		}
+		if spy := os.Getenv(spyEnv); spy != "" {
+			began := time.Now()
+			waitTrace = func(call string, until []string) {
+				row := map[string]any{"call": call, "until": until, "t": time.Since(began).Seconds()}
+				if until == nil {
+					row["until"] = nil
+				}
+				data, _ := json.Marshal(row)
+				appendLine(spy, string(data))
+			}
 		}
 		switch filepath.Base(os.Args[0]) {
 		case "lane":

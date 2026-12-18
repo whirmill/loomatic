@@ -234,3 +234,28 @@ func (f *rexFixture) screen(block string) string {
 	data, _ := os.ReadFile(filepath.Join(f.tmp, block+".out"))
 	return string(data)
 }
+
+// nameResult makes path lane name's result file, as a send --new-result or --brief before leaves it: a new
+// assignment, every caller's cursor dropped.
+func (f *rexFixture) nameResult(name, path string) string {
+	f.t.Helper()
+	cursors, _ := filepath.Glob(filepath.Join(f.lanes, name, ".meta", "cursor-*"))
+	for _, cursor := range cursors {
+		os.Remove(cursor)
+	}
+	assign(f.t, f.lanes, name, float64(time.Now().UnixNano())/1e9, path, fmt.Sprintf("send-%s-%d", name,
+		time.Now().UnixNano()), nil)
+	return path
+}
+
+// assignment is the lane's assignment record.
+func (f *rexFixture) assignment(name string) map[string]any {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.lanes, name, ".meta", "assignment.json"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	record := map[string]any{}
+	json.Unmarshal(data, &record)
+	return record
+}
