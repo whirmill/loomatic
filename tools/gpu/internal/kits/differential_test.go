@@ -141,6 +141,8 @@ func TestDifferentialAgainstPython(t *testing.T) {
 		diffCase{name: "azure leftovers none", argv: scriptArgs(azureScript, "leftovers", "azure-llm-x"), stdin: `[]`},
 		diffCase{name: "azure vm-state", argv: scriptArgs(azureScript, "vm-state"), stdin: runningView},
 		diffCase{name: "azure vm-state garbage", argv: scriptArgs(azureScript, "vm-state"), stdin: "{ not json"},
+		diffCase{name: "azure vm-state no power state", argv: scriptArgs(azureScript, "vm-state"),
+			stdin: `{"instanceView": {"statuses": [{"code": "ProvisioningState/succeeded"}]}}`},
 		diffCase{name: "azure guard-time", argv: scriptArgs(azureScript, "guard-time", fmt.Sprint(time.Now().Unix()+7200))},
 		diffCase{name: "azure guard-time too far", argv: scriptArgs(azureScript, "guard-time", fmt.Sprint(time.Now().Unix()+25*3600))},
 		diffCase{name: "azure check-account", argv: scriptArgs(azureScript, "check-account"),
