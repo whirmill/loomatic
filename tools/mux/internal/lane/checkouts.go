@@ -33,8 +33,8 @@ func runText(argv []string, timeout time.Duration, env []string) (int, string, s
 	command.Stdout, command.Stderr = &out, &errOut
 	err := command.Run()
 	if ctx.Err() != nil {
-		return -1, out.String(), errOut.String(), fmt.Errorf("Command %s timed out after %s seconds",
-			pyjson.Quote(pyjson.Repr(argv)), pyjson.FloatRepr(timeout.Seconds()))
+		return -1, out.String(), errOut.String(), fmt.Errorf("Command '%s' timed out after %s seconds",
+			pyjson.Repr(argv), pyjson.FormatG(timeout.Seconds()))
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
