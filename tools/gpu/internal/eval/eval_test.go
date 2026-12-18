@@ -1379,3 +1379,23 @@ func TestCLIListTasksAndValidation(t *testing.T) {
 		t.Errorf("a missing model passed")
 	}
 }
+
+// TestStatesAssumptionMatchesThePythonPattern is new (no Python counterpart): the lookaround alternative of the
+// Python's _ASSUMPTION_RE is evaluated by hand here (RE2 has none), so its edges are pinned against the Python
+// pattern's own answers (recorded with Python 3.15: bool(tasks._ASSUMPTION_RE.search(sample))).
+func TestStatesAssumptionMatchesThePythonPattern(t *testing.T) {
+	for sample, want := range map[string]bool{
+		"Revenue per active: yes": false, "Revenue for active: yes": false, "Revenue per  active: yes": true,
+		"superactive: yes": false, "active: 5 EUR": false, "active: none": true, "active = paying accounts": true,
+		"active is defined": true, "Active are those\nwith no churn": true, "The per active customer is unclear": false,
+		"active:   $12": true, "active: EUR 3": true, "active:x": true, "inactive users: none": false,
+		"If active is 30d use": false, "active.": false, "an active,  is paying": true,
+		"active" + strings.Repeat(" ", 36) + "is here": false, "active" + strings.Repeat(" ", 35) + "is here": true,
+		"Xper active: yes": true, "per\tactive: yes": false, "Per Active: Yes": false, "ACTIVE IS YES": true,
+		"active are 5": false, "active are five": true,
+	} {
+		if got := StatesAssumption(sample); got != want {
+			t.Errorf("StatesAssumption(%q) = %v, Python's pattern says %v", sample, got, want)
+		}
+	}
+}
