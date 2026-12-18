@@ -173,6 +173,7 @@ type LocalPanes struct {
 	own      map[string]*pyjson.Object
 	ownRead  map[string]bool
 	ownError map[string]string
+	lister   func(name string) map[string]bool // a Listing's own listing (admission.go), else nil
 }
 
 // NewLocalPanes is LocalPanes(seed).
@@ -187,6 +188,10 @@ func NewLocalPanes(seed map[string]map[string]bool) *LocalPanes {
 
 // Live is the live pane IDs on that multiplexer, nil when it cannot be asked.
 func (l *LocalPanes) Live(name string) map[string]bool {
+	if !l.liveRead[name] && l.lister != nil {
+		l.liveRead[name] = true
+		l.live[name] = l.lister(name)
+	}
 	if !l.liveRead[name] {
 		l.liveRead[name] = true
 		rows, err := Named(name).Panes(nil)
