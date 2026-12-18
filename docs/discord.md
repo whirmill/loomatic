@@ -17,13 +17,14 @@ Test: `go test ./tools/discord/...` (hermetic through `tests/gokit`, a fake Disc
 1. Install the opt-in component on the machine that drives the bot:
 
    ```sh
-   python3 installer/sync.py install --yes --skip-dependency-install --components discord,pi,claude,codex,antigravity
+   python3 installer/sync.py install --yes --components discord,pi,claude,codex,antigravity
    ```
 
    It builds `~/.local/bin/discord-bot` from `tools/discord/cmd/discord-bot` with the Go pinned in
-   `installer/mise.toml` (a `type = "go"` sync root, [bootstrap](bootstrap.md)), offline from the Go module cache: an
-   explicit install (without `--skip-dependency-install`) puts the pinned Go there and downloads the modules first;
-   without them the configuration-only sync skips the component with one line naming that install. The name is not
+   `installer/mise.toml` (a `type = "go"` sync root, [bootstrap](bootstrap.md)), offline from the Go module cache: this
+   explicit install puts the pinned Go there and downloads the modules first. `--skip-dependency-install` works only
+   once they are there; without them that configuration-only sync skips the component, and brings none of its skill,
+   with one line naming the explicit install. The name is not
    `discord`: the Linux Discord client installs a `discord` executable; a `~/.local/bin/discord` of the former name,
    and the former Python CLI's `~/.local/lib/discord`, stay until removed by hand ([cleanup.md](cleanup.md); the
    former Python launcher at `~/.local/bin/discord-bot` moves into the bootstrap backup when the binary replaces
