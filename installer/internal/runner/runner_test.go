@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -219,5 +221,52 @@ func TestACancelledRunDoesNotReturnBeforeItsGroupIsStopped(t *testing.T) {
 	}
 	if running(t, "sleep 7.419") {
 		t.Fatal("the run returned with its cancelled command's grandchild still running")
+	}
+}
+
+// R1 of PR #321's third review: the delayed SIGKILL of a cancelled command never fires once the run has returned
+// (the command's PID and group may be reused by then).
+func TestACancelledRunSendsNoSignalAfterItReturns(t *testing.T) {
+	t.Cleanup(func() { _ = exec.Command("pkill", "-KILL", "-f", "sleep 7.587").Run() })
+	var returned atomic.Bool
+	var mu sync.Mutex
+	var late []syscall.Signal
+	saved := kill
+	kill = func(pid int, sig syscall.Signal) error {
+		if returned.Load() {
+			mu.Lock()
+			late = append(late, sig)
+			mu.Unlock()
+			return nil
+		}
+		return syscall.Kill(pid, sig)
+	}
+	runner := cancelling(t, false, &bytes.Buffer{})
+	_, err := runner.Run([]string{"sh", "-c", "sleep 7.587"}, Options{Capture: true})
+	returned.Store(true)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	time.Sleep(CancelGrace + 300*time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(late) != 0 {
+		t.Fatalf("signals sent after the run returned: %v", late)
+	}
+	kill = saved // after the grace: a timer the run left (the failing case) has fired by now
+}
+
+// R2 of PR #321's third review: a cancellation while the output of a command that exited normally is still read (a
+// descendant holds it) is returned, not swallowed, and the command's group is stopped as for any cancelled run.
+func TestACancellationWhileReadingTheOutputOfAnExitedCommandIsReturned(t *testing.T) {
+	t.Cleanup(func() { _ = exec.Command("pkill", "-KILL", "-f", "sleep 7.823").Run() })
+	runner := cancelling(t, false, &bytes.Buffer{})
+	started := time.Now()
+	result, err := runner.Run([]string{"sh", "-c", "(sleep 7.823; echo late) & echo early"}, Options{Capture: true})
+	if elapsed := time.Since(started); elapsed > 3*time.Second || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cancellation was swallowed after %v: %+v, %v", elapsed, result, err)
+	}
+	if running(t, "sleep 7.823") {
+		t.Fatal("the exited command's descendant outlived the cancelled run")
 	}
 }

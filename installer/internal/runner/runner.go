@@ -353,15 +353,22 @@ func (r *Runner) run(argv []string, options Options, env []string) (Result, erro
 	}
 	signal := func(sig syscall.Signal) error {
 		if ownGroup {
-			return syscall.Kill(-cmd.Process.Pid, sig)
+			return kill(-cmd.Process.Pid, sig)
 		}
 		return cmd.Process.Signal(sig)
 	}
 	var cancelledAt atomic.Int64 // when the cancellation signalled the command (UnixNano), 0 before
+	var killer delayedKill
 	cmd.Cancel = func() error {
 		cancelledAt.Store(time.Now().UnixNano())
-		time.AfterFunc(CancelGrace, func() { _ = signal(syscall.SIGKILL) })
+		killer.arm(CancelGrace, func() { _ = signal(syscall.SIGKILL) })
 		return signal(syscall.SIGTERM)
+	}
+	// A cancellation once the command has exited, while a descendant still holds its output, stops its group too.
+	exited := func() {
+		if cancelledAt.CompareAndSwap(0, time.Now().UnixNano()) && ownGroup {
+			_ = kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
 	}
 	var stdout, stderr bytes.Buffer
 	var output outputs
@@ -377,14 +384,18 @@ func (r *Runner) run(argv []string, options Options, env []string) (Result, erro
 			output.started()
 			err = cmd.Wait()
 			// A cancelled run waits for the output only CancelGrace: a descendant holding it never hangs the run.
-			output.wait(r.ctx())
+			if output.wait(r.ctx(), exited) && err == nil {
+				err = r.ctx().Err() // cancelled after a normal exit: never a success with the output cut
+			}
 			if at := cancelledAt.Load(); at != 0 && ownGroup {
 				// Its leader is gone: what is left of its group has until the grace, then is killed.
 				stopGroup(cmd.Process.Pid, time.Unix(0, at).Add(CancelGrace))
 			}
+			// The command and its group are reaped: no SIGKILL may reach their IDs any more (they may be reused).
+			killer.stop()
 		} else {
 			output.started()
-			output.wait(nil)
+			output.wait(nil, nil)
 		}
 	}
 	result := Result{Command: argv, Stdout: stdout.String(), Stderr: stderr.String()}
@@ -401,12 +412,47 @@ func (r *Runner) run(argv []string, options Options, env []string) (Result, erro
 	return result, nil
 }
 
+// kill is syscall.Kill, the signals sent to a command's process group (a variable for the tests).
+var kill = syscall.Kill
+
+// delayedKill is the SIGKILL a cancelled command gets past the grace, until the run stops it: once stopped, it is
+// never sent.
+type delayedKill struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	stopped bool
+}
+
+func (d *delayedKill) arm(after time.Duration, send func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped || d.timer != nil {
+		return
+	}
+	d.timer = time.AfterFunc(after, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !d.stopped {
+			send()
+		}
+	})
+}
+
+func (d *delayedKill) stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stopped = true
+	if d.timer != nil {
+		d.timer.Stop()
+	}
+}
+
 // stopGroup waits until deadline for the cancelled process group pgid (sent SIGTERM) to end, then kills what is
 // left of it. Its leader is reaped by then, but a group's ID is not reused while the group has a member.
 func stopGroup(pgid int, deadline time.Time) {
-	for syscall.Kill(-pgid, 0) == nil {
+	for kill(-pgid, 0) == nil {
 		if !time.Now().Before(deadline) {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			_ = kill(-pgid, syscall.SIGKILL)
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -441,7 +487,7 @@ func (o *outputs) pipe(writer io.Writer) (io.Writer, error) {
 	read, write, err := os.Pipe()
 	if err != nil {
 		o.started()
-		o.wait(nil)
+		o.wait(nil, nil)
 		return nil, err
 	}
 	o.readers, o.writers = append(o.readers, read), append(o.writers, write)
@@ -461,30 +507,41 @@ func (o *outputs) started() {
 	o.writers = nil
 }
 
-// wait waits for every output to be copied to the end; once ctx (when not nil) is done, only CancelGrace more
-// (the command is killed by then), then it closes the pipes.
-func (o *outputs) wait(ctx context.Context) {
+// wait waits for every output to be copied to the end; once ctx (when not nil) is done, it calls cancelled (when not
+// nil: the command is stopped by then) and waits only CancelGrace more, then it closes the pipes. It reports ctx was
+// done before the outputs were copied to the end.
+func (o *outputs) wait(ctx context.Context, cancelled func()) bool {
 	done := make(chan struct{})
 	go func() {
 		o.copies.Wait()
 		close(done)
 	}()
-	var cancelled <-chan struct{}
+	var cancel <-chan struct{}
 	if ctx != nil {
-		cancelled = ctx.Done()
+		cancel = ctx.Done()
 	}
+	aborted := false
 	select {
 	case <-done:
-	case <-cancelled:
+	default:
 		select {
 		case <-done:
-		case <-time.After(CancelGrace):
+		case <-cancel:
+			aborted = true
+			if cancelled != nil {
+				cancelled()
+			}
+			select {
+			case <-done:
+			case <-time.After(CancelGrace):
+			}
 		}
 	}
 	for _, read := range o.readers {
 		read.Close()
 	}
 	<-done
+	return aborted
 }
 
 // exitCode is subprocess's returncode: the exit status, or -N for a signal N.
