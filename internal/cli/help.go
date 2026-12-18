@@ -3,12 +3,16 @@ package cli
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"golang.org/x/term"
 )
+
+// longBreak is argparse's HelpFormatter _long_break_matcher.
+var longBreak = regexp.MustCompile(`\n\n\n+`)
 
 // maxHelpPosition is argparse's HelpFormatter max_help_position.
 const maxHelpPosition = 24
@@ -142,6 +146,8 @@ func (p *Parser) positionalParts() []string {
 				parts = append(parts, "["+name+" ...]")
 			case Some:
 				parts = append(parts, name+" ["+name+" ...]")
+			case Remainder:
+				parts = append(parts, "...")
 			}
 		}
 	}
@@ -240,8 +246,14 @@ func (p *Parser) FormatHelp() string {
 
 	var out strings.Builder
 	out.WriteString(p.FormatUsage())
+	text := func(text string) string {
+		if p.RawDescription {
+			return text
+		}
+		return strings.Join(wrap(text, width), "\n")
+	}
 	if p.Description != "" {
-		out.WriteString("\n" + strings.Join(wrap(p.Description, width), "\n") + "\n")
+		out.WriteString("\n" + text(p.Description) + "\n")
 	}
 	section := func(title string, items []helpItem) {
 		if len(items) == 0 {
@@ -270,7 +282,10 @@ func (p *Parser) FormatHelp() string {
 	section("positional arguments", positionals)
 	section("options", optionals)
 	if p.Epilog != "" {
-		out.WriteString("\n" + strings.Join(wrap(p.Epilog, width), "\n") + "\n")
+		out.WriteString("\n" + text(p.Epilog) + "\n")
+	}
+	if p.RawDescription { // argparse collapses the blank lines a raw text adds and ends the help with one newline
+		return strings.TrimRight(longBreak.ReplaceAllString(out.String(), "\n\n"), "\n") + "\n"
 	}
 	return out.String()
 }

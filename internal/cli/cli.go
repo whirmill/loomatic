@@ -15,10 +15,12 @@
 // "not allowed with argument ..." (Exclusive). A subcommand (Command) is a positional like
 // argparse's subparsers (after "--" too): the positionals before it are filled first, it receives every argument after
 // its name, the arguments it does not recognize are reported by the top parser, and the top parser's required
-// arguments are checked after it (its -h wins).
+// arguments are checked after it (its -h wins). A Remainder positional (argparse.REMAINDER) takes the first value and
+// every argument after it as they are, options and "--" included.
 //
 // The usage and help are laid out as argparse lays them out (Python 3.14): the usage wrapped at the terminal width
-// less 2 (COLUMNS, else the terminal of stdout, else 80), the help column at most 24, help text wrapped. Not
+// less 2 (COLUMNS, else the terminal of stdout, else 80), the help column at most 24, help text wrapped (the
+// description and epilog kept as they are with RawDescription, argparse's RawDescriptionHelpFormatter). Not
 // supported: argparse's %(default)s expansion, required mutually exclusive groups, argument groups, prefix_chars
 // other than "-", and its colored output. A port whose usage differs sets Usage.
 package cli
@@ -94,10 +96,11 @@ func (o *Option) Given() bool { return o.given }
 
 // Nargs of a positional.
 const (
-	One      = ""  // exactly one
-	Optional = "?" // zero or one
-	Any      = "*" // zero or more
-	Some     = "+" // one or more
+	One       = ""    // exactly one
+	Optional  = "?"   // zero or one
+	Any       = "*"   // zero or more
+	Some      = "+"   // one or more
+	Remainder = "..." // argparse.REMAINDER: the rest of the command line from the first value on, options and "--" included
 
 	commandNargs = "A..." // argparse's PARSER: the subcommand and everything after it
 )
@@ -129,6 +132,7 @@ type Parser struct {
 	Description    string
 	Epilog         string // printed after the options in the help
 	Usage          string // replaces the generated usage line (after "usage: ") when set
+	RawDescription bool   // the description and epilog printed as they are (argparse's RawDescriptionHelpFormatter)
 	CommandDest    string // the subcommands' name in messages (argparse's dest), default "command"
 	CommandMetavar string // the subcommands' name in the usage and help (argparse's metavar), default "{a,b,...}"
 	Stdout         io.Writer
@@ -218,17 +222,17 @@ func (p *Parser) Exclusive(options ...*Option) {
 // Arg adds a positional taking one value (nargs One or Optional).
 func (p *Parser) Arg(target *string, name, nargs, help string) *Positional {
 	if nargs != One && nargs != Optional {
-		panic("cli: Arg takes One or Optional; Args takes Any or Some")
+		panic("cli: Arg takes One or Optional; Args takes Any, Some or Remainder")
 	}
 	a := &Positional{name: name, help: help, nargs: nargs, text: target}
 	p.actions = append(p.actions, a)
 	return a
 }
 
-// Args adds a positional taking several values (nargs Any or Some).
+// Args adds a positional taking several values (nargs Any, Some or Remainder).
 func (p *Parser) Args(target *[]string, name, nargs, help string) *Positional {
-	if nargs != Any && nargs != Some {
-		panic("cli: Args takes Any or Some; Arg takes One or Optional")
+	if nargs != Any && nargs != Some && nargs != Remainder {
+		panic("cli: Args takes Any, Some or Remainder; Arg takes One or Optional")
 	}
 	a := &Positional{name: name, help: help, nargs: nargs, list: target}
 	p.actions = append(p.actions, a)
@@ -468,6 +472,8 @@ func nargsPattern(nargs string) string {
 		return "(-*A[A-]*)"
 	case commandNargs:
 		return "(-*A[-AO]*)"
+	case Remainder:
+		return "([-AO]*)"
 	}
 	return "(-*A-*)"
 }
@@ -510,7 +516,7 @@ func (p *Parser) consumePositionals(state *parseState, start int) (int, error) {
 			if state.pattern[start] == '-' {
 				values = values[1:]
 			}
-		} else if strings.IndexByte(string(state.pattern[start:start+count]), '-') >= 0 {
+		} else if a.nargs != Remainder && strings.IndexByte(string(state.pattern[start:start+count]), '-') >= 0 {
 			if at := slices.Index(values, "--"); at >= 0 {
 				values = slices.Delete(values, at, at+1)
 			}
