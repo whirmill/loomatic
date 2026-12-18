@@ -7,9 +7,11 @@ root dev group's) and the `uses` CLIs, each with its own `uses` in turn; plus th
 (.python-version, pyproject.toml, uv.lock; package.json, package-lock.json) and the workflow files themselves, without
 a pattern another one covers. A Go unit (the Go port, #303: its kind switches from python to go in one pull request)
 declares its `uses` and `reads` in tools/<unit>/unit.toml; its closure has the Go module's files (go.mod, go.sum,
-the shared packages internal/, the Go test kit tests/gokit) and _go-unit.yml in place of the Python ones.
-nightly.yml runs each Go unit on Ubuntu in a job of its own and every Go unit on macOS in one go-units-macos job,
-whose timeout is the sum of its units' (_go-unit.yml's default each).
+the shared packages internal/, the Go test kit tests/gokit) and _go-unit.yml in place of the Python ones; a Python or
+Node unit whose `uses` reach a Go unit (it runs the Go command) gets go.mod, go.sum and internal/ in its closure and
+the `go` input of its workflow's jobs (the pinned Go and the modules). nightly.yml runs each Go unit on Ubuntu in a
+job of its own and every Go unit on macOS in one go-units-macos job, whose timeout is the sum of its units'
+(_go-unit.yml's default each), and the shared packages and the Go test kit on both in go-core.
 Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one canonical block form the workflows
 use, failing on any other form; no YAML dependency), that closure and the unit's [[expected_jobs]] entry of
 .agents/forge.toml (forge-task finish's expected-jobs check) must be equal, and every unit workflow has an entry. The
@@ -40,6 +42,10 @@ WORKFLOWS = ROOT / ".github/workflows"
 PYTHON_FILES = (".python-version", "pyproject.toml", "uv.lock")
 NODE_FILES = ("package.json", "package-lock.json")
 GO_FILES = ("go.mod", "go.sum", "internal", "tests/gokit")  # the module, its shared packages, the kit
+# What a Python or Node unit running a Go unit's command builds it from: the module and its shared packages.
+GO_BUILD_FILES = ("go.mod", "go.sum", "internal")
+# nightly's job for the shared packages and the Go test kit, on Ubuntu and macOS.
+GO_CORE_JOB, GO_CORE_PACKAGES = "go-core", ["./internal/...", "./tests/gokit/..."]
 PYTHON_UNIT, NODE_UNIT, GO_UNIT = "_python-unit.yml", "_node-unit.yml", "_go-unit.yml"
 REUSABLE = {"python": PYTHON_UNIT, "node": NODE_UNIT, "go": GO_UNIT}
 GO_UNIT_FILE = "unit.toml"  # tools/<unit>/unit.toml: a Go unit's `uses` and `reads`
@@ -148,6 +154,28 @@ def runtime(short: str, found_members: dict[str, Path], seen: frozenset[str] = f
     return found
 
 
+def reaches_go(unit: Unit, root: Path = ROOT) -> bool:
+    """Whether a unit's `uses` (and their own, in turn) reach a Go unit: it runs a Go command."""
+    found_members, go = members(root), {path.relative_to(root).as_posix() for path in go_units(root).values()}
+    return any(runtime(dep, found_members, root=root) & go for dep in unit.deps)
+
+
+def reaches_python(unit: Unit, root: Path = ROOT) -> bool:
+    """Whether a unit's `uses` (and their own, in turn) reach a Python member: it runs a Python CLI."""
+    found_members = members(root)
+    python = {path.relative_to(root).as_posix() for path in python_members(root).values()}
+    return any(runtime(dep, found_members, root=root) & python for dep in unit.deps)
+
+
+def go_input_problems(unit: Unit, called: list[Job], root: Path = ROOT) -> list[str]:
+    """A Python or Node unit whose `uses` reach a Go unit: every job of its workflow sets the `go` input (the pinned
+    Go and the modules go.sum pins, for the Go commands its suites run)."""
+    if unit.kind == "go" or not reaches_go(unit, root):
+        return []
+    return [f"{unit.name} {job.id}: its uses reach a Go unit, so it needs `go: true`" for job in called
+            if job.inputs.get("go") != "true"]
+
+
 def has_python_tests(unit: Unit) -> bool:
     return any((ROOT / unit.directory).rglob("test_*.py"))
 
@@ -161,13 +189,15 @@ def closure(unit: Unit, root: Path = ROOT) -> list[str]:
     paths = {pattern(unit.directory, root), *(pattern(read, root) for read in unit.reads)}
     for dep in unit.deps:
         paths |= {pattern(directory, root) for directory in runtime(dep, found_members, root=root)}
+    if unit.kind != "go" and reaches_go(unit, root):  # the Go command it runs is built from the module
+        paths |= {pattern(item, root) for item in GO_BUILD_FILES}
     if unit.kind == "python":
         paths |= {*PYTHON_FILES, f".github/workflows/{PYTHON_UNIT}"}
     elif unit.kind == "go":
         paths |= {*(pattern(item, root) for item in GO_FILES), f".github/workflows/{GO_UNIT}"}
     else:
         paths |= {*NODE_FILES, f".github/workflows/{NODE_UNIT}"}
-        if unit.deps:  # the pinned Python, as python3 for the CLIs it runs
+        if reaches_python(unit, root):  # the pinned Python, as python3 for the CLIs it runs
             paths.add(".python-version")
         if has_python_tests(unit):  # and its Python-driven tests, on the locked root dev group (the test kit's plugin)
             paths |= set(PYTHON_FILES)
@@ -360,6 +390,7 @@ def test_the_unit_workflow_runs_every_test_of_its_unit_on_ubuntu_for_ready_pull_
         assert job.uses == f"./.github/workflows/{REUSABLE[unit.kind]}", job
         guard = "${{ github.event.pull_request.draft == false }}"
         assert job.condition == guard, f"{file} {job.id}: drafts run nothing"
+    assert go_input_problems(unit, called) == [], file
     if unit.kind == "python":
         run = [path for job in called for path in job.inputs["pytest-paths"].split()]
         tests = [path for root in unit.tests for path in (ROOT / root).rglob("test_*.py")]
@@ -375,7 +406,7 @@ def test_the_unit_workflow_runs_every_test_of_its_unit_on_ubuntu_for_ready_pull_
         assert job.inputs["package"] == unit.directory
         assert (job.inputs.get("node-tests") == "true") == has_node_tests(unit), file
         assert (job.inputs.get("python-tests") == "true") == has_python_tests(unit), file
-        assert (job.inputs.get("python") == "true") == bool(unit.deps), file
+        assert (job.inputs.get("python") == "true") == reaches_python(unit), file
 
 
 def go_packages_missed(unit: Unit, packages: list[str], root: Path = ROOT) -> list[str]:
@@ -480,7 +511,7 @@ def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs
     # Go units' jobs, the Go port's, #303); no ruff.
     go_units = {name: unit for name, unit in UNITS.items() if unit.kind == "go"}
     assert sorted(job.id for job in on["macos-latest"]) == sorted(
-        [*LANE_SHARDS, "mux-tools", "verify", "python-units-macos", "node-units-macos",
+        [*LANE_SHARDS, "mux-tools", "verify", "python-units-macos", "node-units-macos", GO_CORE_JOB,
          *(["go-units-macos"] if go_units else [])])
     assert go_jobs_follow_the_design(go_units, on) == []
     assert [job.id for job in called if job.id == "ruff"] == ["ruff"] and job_oses(
@@ -531,11 +562,16 @@ def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs
 def go_jobs_follow_the_design(go_units: dict[str, Unit], on: dict[str, list[Job]], root: Path = ROOT) -> list[str]:
     """What breaks nightly's Go design: on Ubuntu one _go-unit.yml job per Go unit (id go-<unit>, its own packages);
     on macOS one go-units-macos job running every Go unit's packages, its timeout the sum of its units' (_go-unit.yml's
-    default each); no other job calling _go-unit.yml."""
+    default each); on both, the go-core job running the shared packages and the Go test kit (GO_CORE_PACKAGES); no
+    other job calling _go-unit.yml."""
     problems: list[str] = []
     called = f"./.github/workflows/{GO_UNIT}"
-    ubuntu = {job.id: job for job in on["ubuntu-latest"] if job.uses == called}
-    macos = {job.id: job for job in on["macos-latest"] if job.uses == called}
+    for runner in ("ubuntu-latest", "macos-latest"):
+        core = [job for job in on[runner] if job.id == GO_CORE_JOB and job.uses == called]
+        if [job.inputs.get("packages", "").split() for job in core] != [GO_CORE_PACKAGES]:
+            problems.append(f"{GO_CORE_JOB}: one job on {runner} running {' '.join(GO_CORE_PACKAGES)}")
+    ubuntu = {job.id: job for job in on["ubuntu-latest"] if job.uses == called and job.id != GO_CORE_JOB}
+    macos = {job.id: job for job in on["macos-latest"] if job.uses == called and job.id != GO_CORE_JOB}
     if sorted(ubuntu) != sorted(f"go-{name}" for name in go_units):
         problems.append(f"Ubuntu: one go-<unit> job per Go unit, not {sorted(ubuntu)}")
     for name, unit in go_units.items():
@@ -568,17 +604,47 @@ def test_the_nightly_go_design_on_a_synthetic_unit(tmp_path: Path) -> None:
         inputs = {"packages": packages, "os": os, **({"timeout-minutes": str(minutes)} if minutes else {})}
         return Job(job_id, uses=f"./.github/workflows/{GO_UNIT}", inputs=inputs)
 
-    ubuntu = [job("go-demo", "./tools/demo/..."), job("go-other", "./tools/other/...")]
-    macos = [job("go-units-macos", "./tools/demo/... ./tools/other/...", 2 * timeout, "macos-latest")]
+    core = " ".join(GO_CORE_PACKAGES)
+    ubuntu = [job("go-demo", "./tools/demo/..."), job("go-other", "./tools/other/..."), job(GO_CORE_JOB, core)]
+    macos = [job("go-units-macos", "./tools/demo/... ./tools/other/...", 2 * timeout, "macos-latest"),
+             job(GO_CORE_JOB, core, os="macos-latest")]
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu, "macos-latest": macos}, root) == []
-    short = [job("go-units-macos", "./tools/demo/... ./tools/other/...", timeout, "macos-latest")]
+    short = [job("go-units-macos", "./tools/demo/... ./tools/other/...", timeout, "macos-latest"), macos[1]]
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu, "macos-latest": short}, root) == [
         "go-units-macos: its timeout is not the sum of its units'"]
-    partial = [job("go-units-macos", "./tools/demo/...", 2 * timeout, "macos-latest")]
+    partial = [job("go-units-macos", "./tools/demo/...", 2 * timeout, "macos-latest"), macos[1]]
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu, "macos-latest": partial}, root) == [
         "go-units-macos: other's packages are not all run"]
-    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu[:1], "macos-latest": macos}, root) == [
-        "Ubuntu: one go-<unit> job per Go unit, not ['go-demo']"]
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [ubuntu[0], ubuntu[2]], "macos-latest": macos},
+                                     root) == ["Ubuntu: one go-<unit> job per Go unit, not ['go-demo']"]
+
+
+def test_nightly_runs_the_shared_go_packages_and_the_test_kit_on_ubuntu_and_macos(tmp_path: Path) -> None:
+    # pr-gate runs internal/ and tests/gokit on Ubuntu only: nightly's go-core runs them on both, with or without Go
+    # units (none yet, and the synthetic two).
+    text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
+    on: dict[str, list[Job]] = {"ubuntu-latest": [], "macos-latest": []}
+    for job in jobs(text, "nightly.yml"):
+        for runner in job_oses(job):
+            on[runner].append(job)
+    assert [job.inputs["packages"].split() for job in on["macos-latest"] if job.id == GO_CORE_JOB] == [GO_CORE_PACKAGES]
+    assert go_jobs_follow_the_design({}, on) == []
+    root = synthetic_repo(tmp_path)
+    go_units = {name: unit for name, unit in units(root).items() if unit.kind == "go"}
+    called = f"./.github/workflows/{GO_UNIT}"
+    timeout = reusable_timeout(GO_UNIT)
+    ubuntu = [Job("go-demo", uses=called, inputs={"packages": "./tools/demo/..."}),
+              Job("go-other", uses=called, inputs={"packages": "./tools/other/..."})]
+    macos = [Job("go-units-macos", uses=called, inputs={"packages": "./tools/demo/... ./tools/other/...",
+                                                        "timeout-minutes": str(2 * timeout)})]
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu, "macos-latest": macos}, root) == [
+        "go-core: one job on ubuntu-latest running ./internal/... ./tests/gokit/...",
+        "go-core: one job on macos-latest running ./internal/... ./tests/gokit/..."]
+    partial = Job(GO_CORE_JOB, uses=called, inputs={"packages": "./internal/..."})
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [*ubuntu, partial], "macos-latest": [*macos, partial]},
+                                     root) == [
+        "go-core: one job on ubuntu-latest running ./internal/... ./tests/gokit/...",
+        "go-core: one job on macos-latest running ./internal/... ./tests/gokit/..."]
 
 
 def test_the_doc_read_finder_sees_a_go_suites_reads(tmp_path: Path) -> None:
@@ -738,6 +804,29 @@ def test_a_python_unit_using_a_go_unit_reaches_its_directory(tmp_path: Path) -> 
     (root / "tools/forge/pyproject.toml").write_text(
         '[project]\nname = "loomatic-forge"\n[tool.loomatic]\nuses = ["demo"]\n', encoding="utf-8")
     assert {"tools/demo/**", "tools/other/**", "tools/mux/**"} <= set(closure(units(root)["forge"], root))
+
+
+def test_a_python_or_node_unit_using_a_go_unit_builds_from_the_go_module(tmp_path: Path) -> None:
+    # It runs the Go command, which is built from go.mod, go.sum and the shared packages: a change to them runs its
+    # workflow, whose jobs set up the pinned Go and the modules (the `go` input).
+    root = synthetic_repo(tmp_path)
+    (root / "tools/forge/pyproject.toml").write_text(
+        '[project]\nname = "loomatic-forge"\n[tool.loomatic]\nuses = ["demo"]\n', encoding="utf-8")
+    (root / "pi-packages/pi-demo").mkdir(parents=True)
+    (root / "pi-packages/pi-demo/package.json").write_text('{"loomatic": {"uses": ["other"]}}\n', encoding="utf-8")
+    found = units(root)
+    forge, node = found["forge"], found["pi-demo"]
+    assert {"go.mod", "go.sum", "internal/**"} <= set(closure(forge, root))
+    assert "tests/gokit/**" not in closure(forge, root)
+    assert {"go.mod", "go.sum", "internal/**", ".python-version"} <= set(closure(node, root))  # other uses mux
+    assert reaches_go(forge, root) and reaches_go(node, root) and not reaches_go(found["mux"], root)
+    called = f"./.github/workflows/{PYTHON_UNIT}"
+    assert go_input_problems(forge, [Job("forge", uses=called, inputs={"go": "true"})], root) == []
+    assert go_input_problems(forge, [Job("forge", uses=called, inputs={})], root) == [
+        "forge forge: its uses reach a Go unit, so it needs `go: true`"]
+    # A unit using only Python members keeps its closure and needs no go input.
+    assert not {"go.mod", "go.sum", "internal/**"} & set(closure(found["mux"], root))
+    assert go_input_problems(found["mux"], [Job("mux", uses=called, inputs={})], root) == []
 
 
 def test_a_unit_is_python_or_go_never_both(tmp_path: Path) -> None:

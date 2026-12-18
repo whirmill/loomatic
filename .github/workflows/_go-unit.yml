@@ -1,5 +1,5 @@
 # One Go unit's checks (the Go port, #303/#304): called by the unit-<name>.yml pull request workflows of the units ported
-# to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS). It sets up the Go pinned in installer/mise.toml (the same
+# to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
 # version, which tests/repo/test_go_module.py keeps equal) with its module cache keyed on go.sum, downloads the modules
 # go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
 # test on the unit's package patterns with GOTOOLCHAIN=local (no toolchain download), GOFLAGS=-mod=readonly (go.mod
@@ -12,7 +12,8 @@ on:
     inputs:
       packages:
         description: >-
-          The unit's Go package patterns, space-separated (./tools/<unit>/...): gofmt, go vet and go test run on them
+          The unit's Go package patterns, space-separated (./tools/<unit>/...; nightly's go-core: ./internal/...
+          ./tests/gokit/...): gofmt, go vet and go test run on them
         required: true
         type: string
       timeout-minutes:
