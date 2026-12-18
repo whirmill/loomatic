@@ -326,8 +326,10 @@ func (r *Runner) output(lines int) string {
 	return r.core.Tail(pyjson.Str(found.Value(r.core.paneKey)), lines)
 }
 
+// forward tells the running child signum (child.poll() is None: os.Process.Signal refuses a reaped child itself;
+// its ProcessState is Wait's, never read here).
 func (r *Runner) forward(signum syscall.Signal) {
-	if child := r.child.Load(); child != nil && child.Process != nil && child.ProcessState == nil {
+	if child := r.child.Load(); child != nil && child.Process != nil {
 		child.Process.Signal(signum)
 	}
 }

@@ -423,11 +423,9 @@ func (c *Core) WaitFor(names []string, minutes float64) string {
 			paths = append(paths, filepath.Join(directory, name+".json"))
 		}
 		watcher = shared.NewFileWatcher(paths, os.Getenv(WaitStatPollEnv) == "1")
-		openWatchers.add(watcher)
 	}
 	defer func() {
 		if watcher != nil {
-			openWatchers.remove(watcher)
 			watcher.Close()
 		}
 	}()
@@ -460,7 +458,6 @@ func (c *Core) WaitFor(names []string, minutes float64) string {
 		}
 		if watcher != nil {
 			if watcher.Next(min(left, EventBackstopS)) == shared.WatchBroken {
-				openWatchers.remove(watcher)
 				watcher.Close()
 				watcher = nil
 			}
@@ -512,20 +509,6 @@ func errorText(err error) string {
 	return shared.OSErrorText(err)
 }
 
-type watcherSet struct{ list []*shared.FileWatcher }
-
-func (s *watcherSet) add(w *shared.FileWatcher) { s.list = append(s.list, w) }
-func (s *watcherSet) remove(w *shared.FileWatcher) {
-	for index, item := range s.list {
-		if item == w {
-			s.list = append(s.list[:index], s.list[index+1:]...)
-			return
-		}
-	}
-}
-
-var openWatchers watcherSet
-
 // WaitArgs are `wait`'s arguments.
 type WaitArgs struct {
 	Names       []string
@@ -576,22 +559,30 @@ func (c *Core) Wait(args WaitArgs) (int, error) {
 		fmt.Fprintf(c.Stderr, "%s wait %s: %s\n", Prog, joined, AsyncRefusal)
 		return 1, nil
 	}
-	stopped := func(signals chan os.Signal) {
+	// stopped ends the wait on a signal (Python's EventStream.OPEN closes event children first: the Go watcher has
+	// none, and the exit releases its descriptors, so it is never closed under a Next). Its release, deferred, stops
+	// the goroutine and the signals once the wait returns.
+	stopped := func(signals chan os.Signal) func() {
+		quit := make(chan struct{})
 		go func() {
-			received := <-signals
-			for _, watcher := range append([]*shared.FileWatcher{}, openWatchers.list...) {
-				watcher.Close()
+			select {
+			case received := <-signals:
+				fmt.Fprintf(c.Stdout, "%s wait %s: stopped by %s; the jobs were not touched (%s status).\n", Prog,
+					joined, signalNames[received.(syscall.Signal)], Prog)
+				os.Exit(0)
+			case <-quit:
 			}
-			fmt.Fprintf(c.Stdout, "%s wait %s: stopped by %s; the jobs were not touched (%s status).\n", Prog,
-				joined, signalNames[received.(syscall.Signal)], Prog)
-			os.Exit(0)
 		}()
+		return func() {
+			signal.Stop(signals)
+			close(quit)
+		}
 	}
 	if args.Foreground {
 		syscall.Setpgid(0, 0)
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
-		stopped(signals)
+		defer stopped(signals)()
 		fmt.Fprintln(c.Stdout, c.WaitFor(names, args.TimeoutMin))
 		return 0, nil
 	}
@@ -612,7 +603,7 @@ func (c *Core) Wait(args WaitArgs) (int, error) {
 	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM)
-	stopped(signals)
+	defer stopped(signals)()
 	c.WakeCodex(args.Thread, c.WaitFor(names, args.TimeoutMin))
 	return 0, nil
 }
