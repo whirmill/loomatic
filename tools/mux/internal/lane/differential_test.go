@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
@@ -23,6 +25,12 @@ sys.path.insert(0, sys.argv[1])
 from mux_dispatch.core import run_lane
 sys.exit(run_lane(json.loads(os.environ["DIFF_ARGS"]), os.environ.get("DIFF_BACKEND") or None))
 `
+
+// The parts of an output that depend on the machine or the minute, written alike on both sides.
+var (
+	diffLoad = regexp.MustCompile(`load [0-9.]+ on`)
+	diffIn   = regexp.MustCompile(`\(in [0-9]+h [0-9]+m\)`)
+)
 
 type laneDiffCase struct {
 	name    string
@@ -51,7 +59,11 @@ func runDiff(t *testing.T, argv []string, environ []string, home string) laneDif
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	clean := func(text string) string { return strings.ReplaceAll(text, home, "<HOME>") }
+	clean := func(text string) string {
+		text = strings.ReplaceAll(text, home, "<HOME>")
+		text = diffLoad.ReplaceAllString(text, "load <LOAD> on")
+		return diffIn.ReplaceAllString(text, "(in <LEFT>)")
+	}
 	return laneDiffOutcome{code, clean(out.String()), clean(errOut.String())}
 }
 
@@ -136,7 +148,7 @@ func TestDifferentialAgainstThePythonEngine(t *testing.T) {
 		t.Skip("the Python mux package is absent")
 	}
 	identical := 0
-	cases := laneDiffCases()
+	cases := append(laneDiffCases(), stateDiffCases()...)
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			args := pyjson.Dump(stringsAny(test.args))
@@ -159,7 +171,19 @@ func TestDifferentialAgainstThePythonEngine(t *testing.T) {
 				return
 			}
 			identical++
+			if os.Getenv("LANE_DIFF_SHOW") != "" {
+				t.Logf("%+v", got)
+			}
 		})
 	}
 	t.Logf("%d of %d invocations identical", identical, len(cases))
+}
+
+func mustTime(t *testing.T, text string) time.Time {
+	t.Helper()
+	stamp, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stamp
 }
