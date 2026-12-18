@@ -36,6 +36,9 @@ const (
 
 func TestMain(m *testing.M) {
 	fakecli.Dispatch()
+	if mode := os.Getenv(probeEnv); mode != "" {
+		os.Exit(noticeProbeMain(mode))
+	}
 	if os.Getenv(laneFakeEnv) == "herdr-json" {
 		os.Exit(herdrJSONMain(os.Args[1:]))
 	}

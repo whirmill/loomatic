@@ -346,15 +346,18 @@ func Detach(state *pyjson.Object) (bool, *pyjson.Object, error) {
 	if os.Getenv(shared.DetachedEnv) == "1" {
 		raw := os.Getenv(detachedEnv)
 		os.Unsetenv(detachedEnv)
-		detached, err := shared.Detach(false)
+		detached, err := sharedDetach(false)
 		return detached, pyjson.LoadsObject(raw), err
 	}
 	os.Setenv(detachedEnv, pyjson.Dump(state))
 	defer os.Unsetenv(detachedEnv)
 	name, _ := CurrentName()
-	detached, err := shared.Detach(name == "rex")
+	detached, err := sharedDetach(name == "rex")
 	return detached, nil, err
 }
+
+// sharedDetach is shared.Detach (a seam: the Python tests watch processes.detach remember the terminal first).
+var sharedDetach = shared.Detach
 
 // DetachedState is the state the original handed this detached copy (nil in any other process): read before any
 // side effect, so the copy skips the submission.
