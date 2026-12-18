@@ -16,31 +16,33 @@ dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const installed=path.join(os.homedir(),'.local/share/pi-engram-memory/runtime');
 assert(fs.existsSync(installed),'Install the pinned core once with `agent-memory install`');
+// The installed memory CLI (the engram-memory component's Go command), copied into each disposable HOME: run there,
+// never in the real home.
+const binary=path.join(os.homedir(),'.local/bin/agent-memory');
+const usable=file=>{try{fs.accessSync(file,fs.constants.X_OK);return fs.statSync(file).isFile();}catch{return false;}};
+assert(usable(binary),'Install agent-memory with `python3 installer/sync.py install --yes --components engram-memory`');
 const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
-// The thin package as committed: the extension runs the CLI the engram-memory component installs under
-// ~/.local/share/agent-memory, here a disposable HOME's copy of tools/engram/lib.
+// The thin package as committed: the extension runs the CLI the engram-memory component installs at
+// ~/.local/bin/agent-memory, here a disposable HOME's copy of the installed one.
 const pkg=path.join(base,'package');
 fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true,filter:s=>!s.includes('node_modules')});
-const installCli=home=>{const dir=path.join(home,'.local/share/agent-memory');
- fs.cpSync(path.join(repo,'tools/engram/lib'),dir,{recursive:true,filter:s=>!s.includes('__pycache__')});
- return path.join(dir,'engram_memory.py');};
+const installCli=home=>{const target=path.join(home,'.local/bin/agent-memory');
+ fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(binary,target);fs.chmodSync(target,0o755);
+ return target;};
 const home=path.join(base,'memory');
 const previous=process.env.PI_ENGRAM_HOME;
 process.env.PI_ENGRAM_HOME=home;
-const run=(cwd,args,input)=>JSON.parse(execFileSync('python3',[cli,...args],{cwd,input,encoding:'utf8',env:process.env}));
-// The extension runs the CLI on the interpreter the bootstrap records (~/.local/lib/loomatic/python3, never the
-// link earlier syncs kept at ~/.local/lib/dotfiles/python3): disposable HOMEs holding such links, so the check
-// never depends on the real home's install.
+const run=(cwd,args,input)=>JSON.parse(execFileSync(cli,args,{cwd,input,encoding:'utf8',env:process.env}));
+// The Python era's files, as an earlier sync left them, are never used: here a former CLI and interpreter link that
+// always fail.
 const previousHome=process.env.HOME,linkHome=path.join(base,'home');
-const python=execFileSync('python3',['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim();
+const failing=path.join(base,'failing');
+fs.writeFileSync(failing,'#!/bin/sh\necho wrong program >&2\nexit 1\n',{mode:0o755});
 const link=(home,rel,target)=>{fs.mkdirSync(path.dirname(path.join(home,rel)),{recursive:true});
  fs.symlinkSync(target,path.join(home,rel));};
-link(linkHome,'.local/lib/loomatic/python3',python);
-// The former link is never used, here an interpreter that always fails.
-const failing=path.join(base,'failing-python');
-fs.writeFileSync(failing,'#!/bin/sh\necho wrong interpreter >&2\nexit 1\n',{mode:0o755});
-link(linkHome,'.local/lib/dotfiles/python3',failing);
+link(linkHome,'.local/lib/loomatic/python3',failing);
+link(linkHome,'.local/share/agent-memory/engram_memory.py',failing);
 const cli=installCli(linkHome);
 process.env.HOME=linkHome;
 try {
@@ -76,7 +78,7 @@ try {
 
  // Without the engram-memory component (no installed CLI) the extension is silent: no recall, no warning.
  const bareHome=path.join(base,'bare-home');
- link(bareHome,'.local/lib/loomatic/python3',python);
+ fs.mkdirSync(bareHome);
  process.env.HOME=bareHome;
  assert.equal(await start(enabledRepo),undefined,'no installed CLI: nothing injected');
  assert.deepEqual(notes,[],'no installed CLI: silent');
@@ -99,24 +101,19 @@ try {
  await fire('session_compact',{type:'session_compact',reason:'manual',fromExtension:false,willRetry:false,
   compactionEntry:{type:'compaction',summary,firstKeptEntryId:'x',tokensBefore:1}},ctx(plainRepo));
  assert.equal(fs.readdirSync(path.join(home,'projects')).length,1,'no store created for a disabled repo');
- // With the CLI installed but no usable recorded link (missing, a directory, a dangling link), even beside a usable
- // former one: recall is skipped with the fix (naming the recorded link), not a spawn error.
- for(const unusable of ['missing','directory','dangling link']){
+ // An installed CLI that is not an executable file (a directory, a file without x) is no CLI: silent too.
+ for(const unusable of ['directory','no x']){
   const brokenHome=path.join(base,`broken-home-${unusable.replace(' ','-')}`);
-  link(brokenHome,'.local/lib/dotfiles/python3',python);
-  installCli(brokenHome);
-  const recorded=path.join(brokenHome,'.local/lib/loomatic/python3');
-  fs.mkdirSync(path.dirname(recorded),{recursive:true});
-  if(unusable==='directory')fs.mkdirSync(recorded);
-  else if(unusable==='dangling link')fs.symlinkSync(path.join(base,'no-such-python'),recorded);
+  const target=path.join(brokenHome,'.local/bin/agent-memory');
+  if(unusable==='directory')fs.mkdirSync(target,{recursive:true});
+  else {installCli(brokenHome);fs.chmodSync(target,0o644);}
   process.env.HOME=brokenHome;
   notes.length=0;
-  assert.equal(await start(enabledRepo),undefined,`no recall without a usable interpreter (${unusable})`);
-  const missing=`no Python 3.11+ recorded at ${recorded}`;
-  assert(notes.some(([l,m])=>l==='warning'&&m.includes(missing)),JSON.stringify(notes));
+  assert.equal(await start(enabledRepo),undefined,`no recall without a usable CLI (${unusable})`);
+  assert.deepEqual(notes,[],`no usable CLI (${unusable}): silent`);
  }
  console.log(JSON.stringify({status:'PASS',onByDefault:true,missingCliSilent:true,recallInjected:true,disabledRepoSilent:true,outsideGitSilent:true,checkpointSaved:true,
-  checkpointRecalled:true,secretsRedacted:true,formerLinkIgnored:true,tools:0,networkCalls:0,inferenceCalls:0}));
+  checkpointRecalled:true,secretsRedacted:true,formerPythonIgnored:true,unusableCliSilent:true,tools:0,networkCalls:0,inferenceCalls:0}));
 } finally {
  if(previous===undefined)delete process.env.PI_ENGRAM_HOME;else process.env.PI_ENGRAM_HOME=previous;
  if(previousHome===undefined)delete process.env.HOME;else process.env.HOME=previousHome;

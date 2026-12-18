@@ -171,7 +171,6 @@ paths = [
     "package-lock.json",
     "package.json",
     "pi-packages/pi-engram-memory/**",
-    "tools/engram/bin/pi-memory",
 ]
 
 [[expected_jobs]]
