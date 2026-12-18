@@ -68,7 +68,7 @@ func (d Deps) run(argv []string) (int, error) {
 		if threads == "" {
 			threads = strconv.Itoa(max(1, Cores()/total))
 		}
-		return d.execute(argv, -1, held, 0, "", threads), nil
+		return d.execute(argv, held, 0, threads, nil), nil
 	}
 	threads := strconv.Itoa(max(1, Cores()/total))
 	directory, err := slotDir(true)
@@ -118,11 +118,16 @@ func (d Deps) run(argv []string) (int, error) {
 		unix.Close(fd)
 		return 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
 	}
-	defer func() {
-		os.Remove(info)
-		unix.Close(fd) // releases the slot
-	}()
-	return d.execute(argv, fd, strconv.Itoa(slot), nice, info, threads), nil
+	released := false
+	release := func() { // once: the descriptor's number may be another file's after its close
+		if !released {
+			released = true
+			os.Remove(info) // while still holding the lock, so a new holder's record is never removed
+			closeSlot(fd)   // releases the slot
+		}
+	}
+	defer release()
+	return d.execute(argv, strconv.Itoa(slot), nice, threads, release), nil
 }
 
 // wait waits for a slot with a waiting marker and the queued notice; TERM or HUP ends it (stopped).
@@ -192,7 +197,7 @@ func (d Deps) provider(name string) provider.Provider {
 }
 
 // execute runs the command (niced, TERM and HUP passed on, INT and QUIT left to it) and ends as it did.
-func (d Deps) execute(argv []string, fd int, slot string, nice int, info, threads string) int {
+func (d Deps) execute(argv []string, slot string, nice int, threads string, release func()) int {
 	if nice != 0 {
 		// Linux sets a thread's niceness, and a child inherits its forking thread's: this goroutine keeps the
 		// reniced thread through the start (never unlocked: the thread ends with the goroutine).
@@ -241,9 +246,8 @@ func (d Deps) execute(argv []string, fd int, slot string, nice int, info, thread
 		return child.ProcessState.ExitCode()
 	}
 	signum := status.Signal()
-	if fd >= 0 && info != "" { // release the slot before dying the way the command died
-		os.Remove(info)
-		unix.Close(fd)
+	if release != nil { // release the slot before dying the way the command died
+		release()
 	}
 	if crashSignals[signum] { // the command's crash is reported; lane-heavy does not crash too
 		return 128 + int(signum)
@@ -251,6 +255,9 @@ func (d Deps) execute(argv []string, fd int, slot string, nice int, info, thread
 	dieOf(signum)
 	return 128 + int(signum)
 }
+
+// closeSlot closes a slot's lock descriptor (a test counts its calls).
+var closeSlot = unix.Close
 
 // dieOf ends this process by signum's default action, as os.kill(os.getpid(), signum) does in Python: the Go runtime
 // acts on a signal it no longer relays on another thread, so this waits for it (returning, after a second, only
