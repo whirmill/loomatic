@@ -344,11 +344,12 @@ func TestAMovedHelperCallsForTheRuntimeCheckOfItsComponent(t *testing.T) {
 	expectSelected(t, nil, "tools/helpers/bin/agent-aware-ssh-sign")
 }
 
-// forge-task left skills/forge-pr-workflow/scripts for tools/forge/lib (#174); it still calls for the checks of the
-// harnesses with runtime checks that install the skill, as skills/ did.
-func TestTheMovedForgeScriptsCallForTheRuntimeCheckOfEachHarnessThatInstallsThem(t *testing.T) {
-	expectSelected(t, harnessChecks, "tools/forge/lib/forge_task.py", "tools/forge/lib/forge/finishing.py",
-		"skills/forge-pr-workflow/SKILL.md")
+// forge-task left the forge-pr-workflow skill's scripts (tools/forge/lib, #174) for the git component's go sync root
+// (#307), which has no runtime probe, as agent-aware-ssh-sign; the skill itself still calls for the checks of the
+// harnesses that install it.
+func TestForgeTaskIsTheGitComponentsCommandAndCallsForNoHarnessCheck(t *testing.T) {
+	expectSelected(t, nil, "tools/forge/cmd/forge-task/main.go", "tools/forge/internal/forgetask/watchdog.go")
+	expectSelected(t, harnessChecks, "skills/forge-pr-workflow/SKILL.md")
 }
 
 // The memory CLI, its launchers and hook left engram/ and the Pi package for tools/engram, its skill for

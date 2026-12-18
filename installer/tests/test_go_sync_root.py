@@ -632,6 +632,45 @@ def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launche
     assert "worktrunk" in machine.recorded()
 
 
+def test_the_git_components_forge_task_is_its_go_sync_roots_build_and_its_other_files_sync_without_go(
+        machine: Machine) -> None:
+    # #307: the git component builds ~/.local/bin/forge-task (the forge-pr-workflow skill's command and the remote
+    # post-merge watchdog) beside git-ff-default. Without the pinned Go, its configuration and scripts still sync and it
+    # is recorded (owner decision, #308): only forge-task is skipped, a former file left in place.
+    forge, gitconfig = machine.home / ".local/bin/forge-task", machine.home / ".gitconfig"
+    # The component's own package (git, a distro one) is not under test here: a pacman that has every package.
+    (machine.bin / "pacman").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (machine.bin / "pacman").chmod(0o755)
+    forge.parent.mkdir(parents=True)
+    former = "#!/bin/sh\n# a former forge-task\n"
+    forge.write_text(former, encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install", components="git")
+    assert code == 0, output[-3000:]
+    assert [line for line in output.splitlines() if "git:" in line and "not built" in line] == [
+        f"[bootstrap] Configuration only: git: its Go commands forge-task not built: they build with the pinned "
+        f"Go {GO_PIN} (installer/mise.toml), which is not at "
+        f"{machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; an explicit install puts it there: "
+        "installer/sync.py install --yes --components git"]
+    assert forge.read_text(encoding="utf-8") == former and "git" in machine.recorded()
+    assert gitconfig.read_bytes() == (machine.repo / "dotfiles/git/.gitconfig").read_bytes()
+    for script in ("agent-aware-ssh-sign", "git-ff-default"):
+        assert (machine.home / ".local/bin" / script).is_file(), script
+    # The explicit install brings the pinned Go (the git component's implied go key) and builds forge-task.
+    code, output = machine.install(components="git")
+    assert code == 0, output[-3000:]
+    assert machine.calls("mise install --locked") == ["mise install --locked go"]
+    assert forge.read_text(encoding="utf-8") == "fake binary\n" and not forge.is_symlink()
+    assert stat.S_IMODE(forge.stat().st_mode) == 0o755
+    [args] = [line for line in machine.calls("go-args ") if "forge-task" in line]
+    assert args.endswith(" ./tools/forge/cmd/forge-task")
+    assert [path.read_text(encoding="utf-8") for path in machine.home.rglob("forge-task")
+            if "backups" in str(path)] == [former]
+    # Every later sync rebuilds it (code arrives with every merge).
+    code, output = machine.install("--skip-dependency-install", components="git", FAKE_BUILD="rebuilt binary")
+    assert code == 0, output[-3000:]
+    assert forge.read_text(encoding="utf-8") == "rebuilt binary\n" and "git" in machine.recorded()
+
+
 def add_hello_skill(machine: Machine) -> Path:
     """An optional skill, hello, bound to the gohello component (skills/selection.toml); its Claude copy's path."""
     with (machine.repo / "skills/selection.toml").open("a", encoding="utf-8") as handle:

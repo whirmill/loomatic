@@ -80,7 +80,9 @@ class AntigravityBootstrapTests(unittest.TestCase):
             self.assertEqual((home / ".gemini/GEMINI.md").read_text(), render("antigravity", REPO / "contracts"))
             skill = home / ".gemini/config/skills/engram-memory/SKILL.md"
             self.assertEqual(skill.read_bytes(), (REPO / antigravity_config.SKILL_SOURCE).read_bytes())
-            self.assertEqual((home / ".gemini/config/skills/forge-pr-workflow/scripts/forge_task.py").stat().st_mode & 0o777, 0o755)
+            # forge-pr-workflow is its SKILL.md alone: forge-task is the git component's Go command (#307).
+            forge = home / ".gemini/config/skills/forge-pr-workflow"
+            self.assertEqual(sorted(path.name for path in forge.iterdir()), ["SKILL.md"])
             merged = json.loads(settings.read_text())
             self.assertEqual(merged, {**BASELINE, "colorScheme": "dark", "permissions": {"deny": ["command(sudo)"]}})
             groups = json.loads(hooks.read_text())

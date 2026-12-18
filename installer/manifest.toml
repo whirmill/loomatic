@@ -918,12 +918,13 @@ backup_targets = []
 [components.git]
 kind = "sync"
 group = "core"
-description = "Shared Git base config with a machine-local override layer."
-# git itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command).
+description = "Shared Git base config with a machine-local override layer, and forge-task, the forge-pr-workflow skill's command."
+# git itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command);
+# its go sync root (forge-task) implies the pinned Go and mise on the explicit install.
 packages = { brew = ["git"], distro = ["git"] }
-consequences = ["On an explicit install, git from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of git, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Seeds ~/.gitconfig.local from an existing unmanaged ~/.gitconfig and backs up a conflicting ~/.gitconfig before applying the managed base; ~/.gitconfig.local keeps identity, signing and machine overrides.", "Installs ~/.local/bin/agent-aware-ssh-sign: Codex, Claude Code, Pi and Antigravity sign with their own ~/.ssh/id_ed25519_<harness>_github key, user shells with plain ssh-keygen unless ~/.gitconfig.local opts into another signer (agent-aware-ssh-sign.userProgram, e.g. 1password); keys and allowed signers stay machine-local.", "Installs ~/.local/bin/git-ff-default, which fast-forwards a primary checkout's default branch only when it is checked out and the fast-forward is clean."]
-targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default"]
-backup_targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default"]
+consequences = ["On an explicit install, git from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of git, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Seeds ~/.gitconfig.local from an existing unmanaged ~/.gitconfig and backs up a conflicting ~/.gitconfig before applying the managed base; ~/.gitconfig.local keeps identity, signing and machine overrides.", "Installs ~/.local/bin/agent-aware-ssh-sign: Codex, Claude Code, Pi and Antigravity sign with their own ~/.ssh/id_ed25519_<harness>_github key, user shells with plain ssh-keygen unless ~/.gitconfig.local opts into another signer (agent-aware-ssh-sign.userProgram, e.g. 1password); keys and allowed signers stay machine-local.", "Installs ~/.local/bin/git-ff-default, which fast-forwards a primary checkout's default branch only when it is checked out and the fast-forward is clean.", "Builds ~/.local/bin/forge-task (the forge-pr-workflow skill's issue, pull request and finish command, called by name, and the remote post-merge watchdog finish runs on each saved machine through it) from tools/forge/cmd/forge-task with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as a managed real file (a conflicting copy is backed up); an explicit install also brings mise and that Go. Without the pinned Go or its modules the configuration-only sync still syncs the component's other files and skips only forge-task (its former file stays) with one line naming the explicit install."]
+targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default", "~/.local/bin/forge-task"]
+backup_targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default", "~/.local/bin/forge-task"]
 
 [[components.git.sync_roots]]
 source = "dotfiles/git/.gitconfig"
@@ -942,6 +943,13 @@ source = "tools/mux/bin/git-ff-default"
 target = "~/.local/bin/git-ff-default"
 type = "file"
 backup = true
+
+# forge-task, a Go command (the Go port, #307): built with the pinned Go (docs/bootstrap.md, go sync roots), installed
+# once and called by name; beside git-ff-default, so every machine finish's post-merge loop reaches has its watchdog.
+[[components.git.sync_roots]]
+type = "go"
+source = "tools/forge/cmd/forge-task"
+target = "~/.local/bin/forge-task"
 
 [components.ssh]
 kind = "sync"

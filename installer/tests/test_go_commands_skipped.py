@@ -1,7 +1,7 @@
 """A component whose Go commands this run cannot build (no pinned Go) still syncs its other files (owner decision, #308).
 
 For each component that builds a helper command (the helpers' switchover): rex (macOS), herdr, worktrunk, agent-shell
-and browser-debug. A configuration-only sync into a temporary home without the pinned Go syncs the component's
+and browser-debug; and git, which builds forge-task (the forge switchover, #307). A configuration-only sync into a temporary home without the pinned Go syncs the component's
 configuration, skips its Go commands with one line naming the explicit install, keeps the former command in place, and
 marks and records the component as it would otherwise; an optional skill bound to it stays where the home had the
 component. (A component that is nothing but its Go commands, discord, is stopped whole: test_discord_bot_command.py.)
@@ -114,6 +114,18 @@ class GoCommandsSkippedTests(unittest.TestCase):
             self.assertEqual((home / ".claude/skills/browser-debug/SKILL.md").read_bytes(),
                              (REPO / "skills/browser-debug/SKILL.md").read_bytes())
             self.assertTrue((home / ".local/state/loomatic/browser-debug.installed").is_file())
+
+    def test_git_syncs_its_configuration_and_scripts_and_skips_forge_task(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            command = self.former(home, "forge-task")
+            app, output = self.sync(home, ["git"])
+            self.assert_skipped(app, output, home, "git", command)
+            for source, target in (("dotfiles/git/.gitconfig", ".gitconfig"),
+                                   ("tools/helpers/bin/agent-aware-ssh-sign", ".local/bin/agent-aware-ssh-sign")):
+                self.assertEqual((home / target).read_bytes(), (REPO / source).read_bytes(), target)
+            # git-ff-default (the post-merge loop's other command there), on the hook Python's interpreter line.
+            self.assertTrue((home / ".local/bin/git-ff-default").is_file())
 
     def test_a_home_without_browser_debug_gets_no_skill_without_its_command(self) -> None:
         # No skill without its command: a run that brings browser-debug to a home that did not have it, and cannot build

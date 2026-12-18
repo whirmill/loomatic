@@ -261,6 +261,15 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 			seed: map[string]string{recordPath: `{"format": 1, "components": ["git"], "go_skipped": ["browser-debug"]}`}},
 		// The doctor checks every kind's go sync roots (a dependencies and a custom kind's).
 		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "agent-shell,browser-debug,worktrunk", "--format", "json"}},
+		// #307: the git component's forge-task, a go sync root beside its files: skipped without the pinned Go (a former
+		// file kept, the component recorded and go_skipped), twice; the dry run's build plan; its doctor and preview.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "git"},
+			seed: map[string]string{".local/bin/forge-task": "#!/bin/sh\n# a former forge-task\n"}, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "git,claude"},
+			seed: map[string]string{recordPath: `{"format": 1, "components": ["git"], "go_skipped": ["git"]}`}},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "git"}},
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "git", "--format", "text"}},
+		{code: 0, args: []string{"preview", "--components", "git"}},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))

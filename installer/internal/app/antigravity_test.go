@@ -148,8 +148,10 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 		readFile(t, filepath.Join(repo, "skills/engram-memory/SKILL.md"))) {
 		t.Fatal("the engram skill differs")
 	}
-	if mode(t, filepath.Join(home, ".gemini/config/skills/forge-pr-workflow/scripts/forge_task.py")) != 0o755 {
-		t.Fatal("forge_task.py is not executable")
+	// forge-pr-workflow is its SKILL.md alone: forge-task is the git component's Go command (#307).
+	if entries, err := os.ReadDir(filepath.Join(home, ".gemini/config/skills/forge-pr-workflow")); err != nil ||
+		len(entries) != 1 || entries[0].Name() != "SKILL.md" {
+		t.Fatalf("the forge-pr-workflow skill: %v, %v", entries, err)
 	}
 	want := antigravityBaseline(t, repo).Copy()
 	want.Set("colorScheme", "dark")
