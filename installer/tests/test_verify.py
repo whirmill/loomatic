@@ -189,6 +189,12 @@ def test_selected_includes_harness_config_runtime_checks() -> None:
     assert {"claude", "antigravity", "worktrunk"} <= selected, selected
 
 
+def test_selected_includes_harness_registry_runtime_checks() -> None:
+    # The harness package (the registry, #239) is imported by every harness installer, as harness_config.py is.
+    selected = set(verify.selected({"installer/lib/loomatic_installer/harness/registry.py"}, ""))
+    assert {"pi", "claude", "worktrunk", "herdr", "antigravity", "rex"} <= selected, selected
+
+
 def test_a_skipped_runtime_is_never_passing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(verify, "changed_paths", lambda root, ref: ({"dotfiles/rex/init.lua", "dotfiles/worktrunk/x"}, ""))
     monkeypatch.setattr(verify.shutil, "which", lambda name: "/bin/true" if name == "wt" else None)

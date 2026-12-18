@@ -21,6 +21,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 
 import antigravity_config  # noqa: E402
+import billing_config  # noqa: E402
 import claude_config  # noqa: E402
 from bootstrap import BootstrapApp, BootstrapError  # noqa: E402
 from bootstrap_app.overlay import OVERLAY_MANIFEST, load_overlay  # noqa: E402
@@ -184,6 +185,26 @@ class BillingOverrideTests(unittest.TestCase):
                       "(~/.codex/config.local.toml)", shown.stdout)
         self.assertIn("billing: Codex features.multi_agent = True in ~/.codex/config.local.toml is not applied", shown.stdout)
         self.assertIn("billing: Codex features.multi_agent_v2 = True", shown.stdout)
+
+    def test_codex_root_only_table_is_what_the_render_applies(self) -> None:
+        # One table (billing_config.CODEX_ROOT_ONLY) for the notes and the application: an overlay turning every
+        # root-only leaf on (native subagents, native memories: features, generation and use) keeps each at its
+        # value, and a row added to the table is applied with no other change (#239, stage 15).
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/config.local.toml").write_text(
+            "[features]\nmulti_agent = true\nmulti_agent_v2 = true\nmemories = true\n"
+            "[memories]\ngenerate_memories = true\nuse_memories = true\n")
+        render_codex_config(REPO, self.home)
+        rendered = tomllib.loads((self.home / ".codex/config.toml").read_text())
+        for path, value in billing_config.CODEX_ROOT_ONLY:
+            self.assertIs(rendered[path[0]][path[1]], value, path)
+        extra = (*billing_config.CODEX_ROOT_ONLY, (("features", "loomatic_test_leaf"), False),
+                 (("loomatic_test_table", "leaf"), False))
+        with patch.object(billing_config, "CODEX_ROOT_ONLY", extra):
+            render_codex_config(REPO, self.home)
+        rendered = tomllib.loads((self.home / ".codex/config.toml").read_text())
+        self.assertIs(rendered["features"].get("loomatic_test_leaf"), False)
+        self.assertEqual(rendered.get("loomatic_test_table"), {"leaf": False})
 
     def test_doctor_reports_every_overridden_default(self) -> None:
         self.billing(CLAUDE_OVERRIDE + "\n[antigravity]\nuseG1Credits = true\n")

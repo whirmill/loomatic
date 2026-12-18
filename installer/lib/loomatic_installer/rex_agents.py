@@ -18,14 +18,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from harness.registry import ANTIGRAVITY, CLAUDE, CODEX, HARNESSES
 from harness_config import Write, safe_target
 from loomatic_paths import knob_name
 
-AGENTS = ("claude", "codex", "pi")
+AGENTS = tuple(harness.key for harness in HARNESSES if harness.rex_agent)
 SHIM = ".local/bin/rex"
 # The stub Rex writes for Codex and Pi (and opencode); Claude Code gets the same bytes.
 SHARED_STUB = ".agents/skills/rex/SKILL.md"
-ANTIGRAVITY_STUB = ".gemini/config/skills/rex/SKILL.md"
+ANTIGRAVITY_STUB = f"{ANTIGRAVITY.skills}/rex/SKILL.md"
 STUB_MARKER = b'Installed by "rex skill setup"'
 STUB_LIMIT = 64 * 1024
 # The shim's exit code when no Rex CLI exists (Rex.app not installed).
@@ -51,7 +52,7 @@ def cli(home: Path, environ: Mapping[str, str]) -> Path | None:
 
 
 # What `rex skill setup --agent claude --agent codex --agent pi` writes in the home.
-TARGETS = (".claude/skills/rex/SKILL.md", ".claude/settings.json", ".codex/hooks.json", SHARED_STUB)
+TARGETS = (f"{CLAUDE.skills}/rex/SKILL.md", CLAUDE.hooks, CODEX.hooks, SHARED_STUB)
 
 
 def check_targets(home: Path) -> None:
