@@ -28,9 +28,9 @@ func TestDoctorReportsTheDaemonPackageNextToTheCodexPin(t *testing.T) {
 	home, _ := filepath.EvalSymlinks(raw)
 	release := filepath.Join(home, ".codex/packages/app-server-daemon/releases/0.170.0-aarch64-apple-darwin")
 	for path, text := range map[string]string{
-		filepath.Join(release, "codex-package.json"): `{"version": "0.170.0", "target": "aarch64-apple-darwin"}`,
+		filepath.Join(release, "codex-package.json"):                                 `{"version": "0.170.0", "target": "aarch64-apple-darwin"}`,
 		filepath.Join(home, ".codex/packages/app-server-daemon/auto-update-version"): "0.170.0-aarch64-apple-darwin\n",
-		filepath.Join(home, ".codex/app-server-daemon/daemon-updater.pid"):          "{}"} {
+		filepath.Join(home, ".codex/app-server-daemon/daemon-updater.pid"):           "{}"} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 			t.Fatal(err)
 		}
