@@ -5,12 +5,15 @@ package job
 // updated where it is, a new run is always written under loomux-job, and a name recorded under both is loomux-job's.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
+	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"golang.org/x/sys/unix"
 )
@@ -191,6 +194,48 @@ func TestARunRefusedByAFormerCopyClosesNoPaneOfAnyCopyFirst(t *testing.T) {
 	want(t, r.jobs.Store.ReadRecord("dup").Str("state"), "failed")
 	// cleanup: the running former copy's group (its pane once closed, the fake finds the other job-dup pane by label)
 	r.cli([]string{"stop", "dup"})
+}
+
+// locateFails is the fake whose Locate fails for one pane (a provider that cannot tell it open or closed).
+type locateFails struct {
+	*fakes.Provider
+	pane string
+}
+
+func (p locateFails) Locate(ids provider.IDs, label string) (provider.IDs, error) {
+	if pyjson.Str(ids.Value("pane_id")) == p.pane {
+		return nil, errors.New("fake locate failed")
+	}
+	return p.Provider.Locate(ids, label)
+}
+
+func TestAFormerCopyWhosePaneCannotBeLocatedIsKeptByCleanAndPrune(t *testing.T) {
+	r := newRuns(t)
+	former := filepath.Join(r.home, "state/mux-job/fake")
+	pane := r.provider.AddPane(LabelOf("dup"), "")
+	// the job's own record has no pane, so only the former copy asks the provider
+	r.fabricate("dup", "done", 3*86400)
+	os.MkdirAll(former, 0o700)
+	os.WriteFile(filepath.Join(former, "dup.json"), []byte(`{"backend": "fake", "name": "dup", "state": "done", `+
+		`"token": "t-former", "pane_id": "`+pane+`", "workspace_id": "ws1"}`), 0o600)
+	r.jobs.Provider = locateFails{r.provider, pane}
+	kept := func(what string) {
+		t.Helper()
+		for _, directory := range []string{r.dir, former} {
+			if _, err := os.Stat(filepath.Join(directory, "dup.json")); err != nil {
+				t.Fatalf("%s removed a job whose former pane may be open (%s): %v", what, directory, err)
+			}
+		}
+	}
+	cleaned := r.cli([]string{"clean", "dup"}, "LOOMUX_JOB_AUTO_PRUNE=0")
+	want(t, cleaned.code, 1)
+	contains(t, cleaned.stderr, "fake locate failed")
+	kept("clean")
+	want(t, r.cli([]string{"prune"}).code, 0)
+	kept("prune")
+	if !r.isOpen(pane) {
+		t.Fatal("the former copy's pane closed")
+	}
 }
 
 func TestEveryRecordChangeHoldsTheFormerDirectorysLockToo(t *testing.T) {

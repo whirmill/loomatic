@@ -97,17 +97,26 @@ func (c *Core) liveCopy(records []Record) Record {
 	return nil
 }
 
-// closeCopies closes the open panes of records (a job's former copies): the first still open after, nil for none.
-func (c *Core) closeCopies(records []Record) Record {
+// closeCopies closes the open panes of records (a job's former copies): the first still open after, nil for none;
+// an error when one cannot be told open or closed (the caller keeps the job, as for its own record).
+func (c *Core) closeCopies(records []Record) (Record, error) {
 	for _, data := range records {
-		if open, err := c.IsOpen(data); err == nil && open {
-			c.Close(data)
-			if open, err := c.IsOpen(data); err == nil && open {
-				return data
-			}
+		open, err := c.IsOpen(data)
+		if err != nil {
+			return nil, err
+		}
+		if !open {
+			continue
+		}
+		c.Close(data)
+		if open, err = c.IsOpen(data); err != nil {
+			return nil, err
+		}
+		if open {
+			return data, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Where is the job's pane in words.
@@ -982,7 +991,11 @@ func (c *Core) Clean(names []string, keepFiles bool) (int, error) {
 			failed = 1
 			continue
 		}
-		if still := c.closeCopies(shadowed); still != nil {
+		still, err := c.closeCopies(shadowed)
+		if err != nil {
+			return failed, err
+		}
+		if still != nil {
 			c.say("%s: %s is still open", name, c.Where(still))
 			failed = 1
 			continue
@@ -1139,7 +1152,11 @@ func (c *Core) Prune(dryRun, auto bool) error {
 				continue
 			}
 		}
-		if still := c.closeCopies(c.Store.Shadowed(item.row.name)); still != nil {
+		still, err := c.closeCopies(c.Store.Shadowed(item.row.name))
+		if err != nil {
+			continue
+		}
+		if still != nil {
 			if !auto {
 				c.say("%s; %s is still open: kept", what, c.Where(still))
 			}
