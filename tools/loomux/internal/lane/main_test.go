@@ -82,7 +82,7 @@ func TestMain(m *testing.M) {
 		os.Exit(inPaneMain())
 	}
 	if os.Getenv(laneFakeEnv) == "herdr-server" {
-		os.Exit(herdrServerMain(os.Args[1:]))
+		os.Exit(lockedHerdrServer(os.Args[1:]))
 	}
 	if os.Getenv(laneFakeEnv) == "heavy" {
 		os.Exit(heavyMain())
