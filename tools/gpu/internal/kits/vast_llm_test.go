@@ -2261,7 +2261,7 @@ func TestVastComponentInstallIsFileOnlyIdempotentAndEnablesPi(t *testing.T) {
 		}
 	}
 	// The generic layer's helpers, never another provider's files (no cross-provider reach-over).
-	if !gputest.IsFile(filepath.Join(code, "lib/gpu_common.py")) || gputest.Exists(filepath.Join(code, "lib/colab_profiles.py")) {
+	if !gputest.IsFile(filepath.Join(code, "lib/flow.sh")) || gputest.Exists(filepath.Join(code, "lib/proxy.sh")) {
 		t.Errorf("wrong helpers installed")
 	}
 	for _, name := range install.PackageFiles {
@@ -2668,7 +2668,7 @@ func TestVastGuardStatusFailsForAnotherInstance(t *testing.T) {
 	contains(t, result.Stdout, `"reads_this_instance": false`)
 }
 
-// VastPiExtensionTests: /gpu vast with offline fakes (node runs the real Pi extension; its `python3 -I lib/gpu.py`
+// VastPiExtensionTests: /gpu vast with offline fakes (node runs the real Pi extension; its ~/.local/bin/gpu-provider
 // is the shim, so the Go interface answers it): a reattached job reports without changing the model; only an
 // explicit successful `up` switches to the instance it started.
 
@@ -2746,10 +2746,11 @@ func newPiVast(t *testing.T) *piVastCase {
 	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), fakeMuxJob)
 	c.profiles = filepath.Join(root, "profiles.json")
 	gputest.Write(t, c.profiles, `{"profiles": {"p1": {"model": "m1", "served": "vast-p1"}}}`)
-	// The installed kit /gpu finds: its Python member (the provider interface) next to its receipt.
+	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/gpu-provider.
 	code := filepath.Join(c.home, ".local/share/vast-llm")
-	gputest.Copy(t, gputest.Path("tools/gpu/lib/gpu.py"), filepath.Join(code, "lib/gpu.py"))
+	gputest.Executable(t, filepath.Join(code, "vast-llm"), "#!/bin/sh\nexit 0\n")
 	gputest.Write(t, filepath.Join(code, ".loomatic-managed.json"), "{}")
+	installedCommand(t, c.home, "gpu-provider")
 	c.driver = filepath.Join(root, "drive-vast.mjs")
 	gputest.Write(t, c.driver, piVastDriver)
 	return c

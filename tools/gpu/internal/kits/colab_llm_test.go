@@ -196,10 +196,8 @@ func TestColabTheFormerColabQwenDirectoriesMoveOnceWithTheirKey(t *testing.T) {
 	if !gputest.Exists(filepath.Join(c.home, ".config/colab-llm/profiles.json")) {
 		t.Errorf("profiles.json lost")
 	}
-	installer(t, python, c.componentHome, "install", `["colab-llm"]`)
-	if !gputest.Exists(filepath.Join(c.home, ".local/state/loomatic/colab-llm.installed")) {
-		t.Errorf("the installer's marker is missing")
-	}
+	// The installer's own sync of the moved kit (its marker, its Go commands first) is the installers' tests' since
+	// #309: installer/tests/test_gpu_kits.py and installer/internal/app/gpu_kits_test.go.
 }
 
 func TestColabTheMoveRefusesBothNamesALiveJobAndADryRunMovesNothing(t *testing.T) {
@@ -642,9 +640,10 @@ func TestColabCancelJobStopsTheRecordedMuxJobOnItsBackend(t *testing.T) {
 	state = filepath.Dir(state)
 	record := filepath.Join(state, "job-llm.json")
 	calls := filepath.Join(c.root, "mux-calls")
-	cancel := filepath.Join(c.home, ".local/share/colab-llm/lib/colab_profiles.py")
+	code := filepath.Join(c.home, ".local/share/colab-llm")
 	run := func() gputest.Result {
-		return gputest.Run(t, c.environ(), "", "", 30*time.Second, filepath.Join(c.shim, "python3"), "-I", cancel, "cancel-job", "llm")
+		return gputest.Run(t, c.environ("GPU_KIT_DIR="+code), "", "", 30*time.Second, filepath.Join(c.shim, "colab-profiles"),
+			"cancel-job", "llm")
 	}
 	cancelJob := func(rc int, said string) gputest.Result {
 		c.fake("mux-job", fmt.Sprintf(`echo "$MUX_BACKEND $*" >>%s; %s exit %d`, shellQuote(calls), said, rc))
@@ -818,5 +817,24 @@ func TestColabServeAndSetupDoNotInjectUnquotedEnvIntoRemoteShell(t *testing.T) {
 		if gputest.Exists(marker) {
 			t.Errorf("%s injected command into remote shell: %q", item.name, matched)
 		}
+	}
+}
+
+func TestColabARepositoryTargetUnderASymlinkedRootIsRefusedAsTheRepository(t *testing.T) {
+	// #309: a checkout reached through a symlinked root (macOS /tmp is /private/tmp): a target inside it is refused as
+	// a repository target, the paths compared resolved, not as a symlinked one.
+	c := newColab(t)
+	link := filepath.Join(c.root, "linked-checkout")
+	if err := os.Symlink(gputest.Repo(), link); err != nil {
+		t.Fatal(err)
+	}
+	c.componentHome.environ["PI_CODING_AGENT_DIR"] = filepath.Join(link, "dotfiles/pi/.pi/agent")
+	planner := install.NewPlanner(link, c.home, c.componentHome.environ)
+	if !raisesWith("ValueError", "must not be inside the repository", func() { planner.Plan("colab-llm") }) {
+		t.Errorf("a repository target under a symlinked root was not refused as one")
+	}
+	c.componentHome.environ["PI_CODING_AGENT_DIR"] = filepath.Join(gputest.Repo(), "dotfiles/pi/.pi/agent")
+	if !raisesWith("ValueError", "must not be inside the repository", func() { install.NewPlanner(link, c.home, c.componentHome.environ).Plan("colab-llm") }) {
+		t.Errorf("a resolved repository target was not refused through the linked checkout")
 	}
 }

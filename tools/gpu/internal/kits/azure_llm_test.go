@@ -1588,8 +1588,8 @@ func TestAzureComponentInstallIsFileOnlyIdempotentAndSeedsAnEmptyPin(t *testing.
 		filepath.Join(h.home, ".local/bin/azure-llm"), "profiles")
 	ok(t, result)
 	contains(t, result.Stdout, "qwen4-heretic-fp8-1m-pro6000")
-	ok(t, runLauncher(t, []string{"HOME=" + h.home, "PATH=" + systemPath()}, "", filepath.Join(shim, "python3"), "-I",
-		filepath.Join(code, "lib/azure_profiles.py"), "manifest", "qwen4-heretic-q8-1m-a100"))
+	ok(t, runLauncher(t, []string{"HOME=" + h.home, "PATH=" + systemPath(), "GPU_KIT_DIR=" + code}, "",
+		filepath.Join(shim, "azure-profiles"), "manifest", "qwen4-heretic-q8-1m-a100"))
 }
 
 func TestAzureComponentDefaultPiSyncKeepsTheAzurePackageEnabled(t *testing.T) {
@@ -1685,10 +1685,11 @@ func newPiAzure(t *testing.T) *piAzureCase {
 	gputest.Executable(t, filepath.Join(c.home, ".local/bin/azure-llm"), fakeAzureLauncher)
 	gputest.Executable(t, filepath.Join(c.fakes, "mux"), fakeMux)
 	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), fakeMuxJobBusy)
-	// The installed kit /gpu finds: its Python member (the provider interface) next to its receipt.
+	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/gpu-provider.
 	code := filepath.Join(c.home, ".local/share/azure-llm")
-	gputest.Copy(t, gputest.Path("tools/gpu/lib/gpu.py"), filepath.Join(code, "lib/gpu.py"))
+	gputest.Executable(t, filepath.Join(code, "azure-llm"), "#!/bin/sh\nexit 0\n")
 	gputest.Write(t, filepath.Join(code, ".loomatic-managed.json"), "{}")
+	installedCommand(t, c.home, "gpu-provider")
 	gputest.Write(t, c.driver, piAzureDriver)
 	return c
 }

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Local Pi GPU kits: one /gpu <provider> command (Colab, vast.ai, Azure GPU VMs) over the installed kits, on the Python provider interface, and its mux-job runner",
+  "description": "Local Pi GPU kits: one /gpu <provider> command (Colab, vast.ai, Azure GPU VMs) over the installed kits, on the gpu-provider command, and its mux-job runner",
   "keywords": [
     "pi-package"
   ],
@@ -19,8 +19,7 @@
   },
   "loomatic": {
     "uses": [
-      "installer",
-      "gpu"
+      "mux"
     ]
   }
 }

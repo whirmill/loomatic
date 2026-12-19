@@ -454,11 +454,13 @@ func (p *Planner) Plan(kit string) []Write {
 	before := map[string]string{}
 	paths := p.Paths(kit)
 	for _, path := range paths {
-		common.SafeTarget(path)
-		before[path] = common.Fingerprint(path)
+		// A target inside the repository is refused as such first, also where a symlinked root (macOS /tmp) leads
+		// there: both sides resolved (#309).
 		if within(path, p.Repo) {
 			valueError("%s target must not be inside the repository", name)
 		}
+		common.SafeTarget(path)
+		before[path] = common.Fingerprint(path)
 	}
 	// A dry run before a renamed kit's move (Migrate) reads the receipt where it still is.
 	receiptDir := code

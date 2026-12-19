@@ -264,7 +264,7 @@ import contextlib, io, json, sys, tomllib
 from pathlib import Path
 from unittest.mock import patch
 repo, home, action = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-sys.path[:0] = [str(repo / "installer/lib/loomatic_installer"), str(repo / "tools/gpu/install"), str(repo / "tools/gpu/lib")]
+sys.path[:0] = [str(repo / "installer/lib/loomatic_installer")]
 sys.dont_write_bytecode = True
 from bootstrap import BootstrapApp
 manifest = tomllib.loads((repo / "installer/manifest.toml").read_text())

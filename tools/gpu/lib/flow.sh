@@ -11,7 +11,7 @@ kenv() { local name="${KIT_ENV}_$1"; echo "${!name:-$2}"; }   # kenv NAME DEFAUL
 say() { if [ -n "${T0:-}" ]; then printf '[%s %d:%02d] %s\n' "$KIT" $(( (SECONDS - T0) / 60 )) $(( (SECONDS - T0) % 60 )) "$*"; else echo "[$KIT] $*"; fi; }
 die() { say "$*" >&2; exit 1; }
 gb() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1e9 }'; }
-json() { python3 -I -c "import json,sys; d=json.load(sys.stdin); $1"; }   # json 'PY-EXPR printing a value' < input
+json() { gpu-helper json "$1"; }   # json 'EXPR printing a value' < input (gpu-helper's table of expressions)
 state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null || true; }   # empty without a recorded instance
 state_set() {
   mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
@@ -32,7 +32,7 @@ hours_ok() { [[ "${1:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v h="$1" -v m="$2" '
 idle_label() { local m; m=$(state_get idle); if [ "${m:-0}" = 0 ]; then echo ' or never when idle'; else echo " or after $m min idle"; fi; }
 remaining() { local d; d=$(state_get deadline); echo $(( ${d:-0} - $(date +%s) )); }
 quote_args() { [ $# -eq 0 ] || printf '%q ' "$@"; }   # bare `printf '%q '` would yield '' (an empty argument)
-at() { python3 -I -c 'import sys, time; print(time.strftime("%H:%M %d/%m", time.localtime(int(sys.argv[1]))))' "$1"; }
+at() { gpu-helper at "$1"; }   # HH:MM DD/MM of an epoch, local time
 hm() { local s=$1; [ "$s" -gt 0 ] || { echo 'passed'; return; }; printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60)); }
 
 tunnel_down() { [ -f "$SSHCFG" ] && $(kenv SSH ssh) -F "$SSHCFG" -O exit "$KIT" 2>/dev/null || true; }

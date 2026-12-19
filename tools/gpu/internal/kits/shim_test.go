@@ -1,8 +1,8 @@
-// Package kits holds the GPU kits' launcher suites (the ports of tools/gpu/tests/test_vast_llm.py,
-// test_azure_llm.py, test_colab_llm.py and test_provider_contract.py): the unchanged bash launchers run with their
-// fakes, and every `python3` they start on this machine is this test binary, re-executed as a shim that routes the
-// call to the Go port (the kit's lib/*_profiles.py, lib/hfsize.py, lib/bench.py, lib/gpu.py and the launchers'
-// inline -c snippets). A call it does not know fails loudly (exit 127), so a launcher's Python left unported shows.
+// Package kits holds the GPU kits' launcher suites (ported from tools/gpu/tests/test_vast_llm.py,
+// test_azure_llm.py, test_colab_llm.py and test_provider_contract.py): the bash launchers run with their fakes, and
+// every Go command they start by name (gpu-helper, gpu-provider, gpu-bench, vast-profiles, azure-profiles,
+// colab-profiles: ~/.local/bin once installed) is this test binary, re-executed in that command's role (commandShims).
+// A python3 they start on this machine fails loudly (exit 127): no launcher runs Loomatic Python locally any more.
 // The remote scripts (tools/gpu/remote, the providers' guards) stay Python: their tests run python3 itself and skip
 // where it is absent.
 package kits
@@ -31,12 +31,12 @@ import (
 	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
 
-// shimVariable marks a re-executed test binary as the python3 shim.
-const shimVariable = "GPU_KITS_PYTHON3_SHIM"
+// commandVariable marks a re-executed test binary as the Go command it names (commandShims).
+const commandVariable = "GPU_KITS_COMMAND"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(shimVariable) != "" {
-		os.Exit(python3(os.Args[1:]))
+	if name := os.Getenv(commandVariable); name != "" {
+		os.Exit(command(name, os.Args[1:]))
 	}
 	if name := os.Getenv(fakeVariable); name != "" {
 		os.Exit(runFake(name, os.Args[1:]))
@@ -44,22 +44,13 @@ func TestMain(m *testing.M) {
 	os.Exit(gokit.Main(m))
 }
 
-// The launchers' inline snippets, exactly as they pass them (flow.sh's json() appends its expression to jsonPrefix).
-const (
-	jsonPrefix   = "import json,sys; d=json.load(sys.stdin); "
-	atSnippet    = `import sys, time; print(time.strftime("%H:%M %d/%m", time.localtime(int(sys.argv[1]))))`
-	knownSnippet = `import json,sys; sys.exit(0 if sys.argv[1] in json.load(open(sys.argv[2])) else 1)`
-	// proxy.sh's spelling of the same check.
-	knownSnippetSpaced = `import json, sys; sys.exit(0 if sys.argv[1] in json.load(open(sys.argv[2])) else 1)`
-	tunnelSnippet      = `import json,sys; [print("[colab-llm] tunnel ok:", m["id"], "ctx", m.get("max_model_len")) for m in json.load(sys.stdin)["data"]]`
-	listedSnippet      = "import json, sys\nd = json.load(sys.stdin)\nif not isinstance(d, list): sys.exit(2)\n" +
-		`print("yes" if any(isinstance(r, dict) and str(r.get("id")) == sys.argv[1] for r in d) else "no")`
-	labeledSnippet = "import json, sys\nd = json.load(sys.stdin)\nif not isinstance(d, list): sys.exit(2)\n" +
-		`print(" ".join(str(r.get("id")) for r in d if isinstance(r, dict) and r.get("label") == sys.argv[1]))`
-)
+// commandShims are the kits' Go commands a launcher or Pi's extension runs by name, each routed to its package's
+// Main as its cmd/<name>/main.go does; python3 is the trap for a local Python call left in a launcher.
+var commandShims = []string{"gpu-helper", "gpu-provider", "gpu-bench", "vast-profiles", "azure-profiles",
+	"colab-profiles", "python3"}
 
-// python3 is the shim: `python3 [-I] [-B] SCRIPT ARGS` or `python3 [-I] -c SNIPPET ARGS`, routed to the Go port.
-func python3(args []string) int {
+// command plays the Go command name with args (deps.Kit: the launcher's GPU_KIT_DIR, as the real command reads it).
+func command(name string, args []string) int {
 	deps := kit.Deps{}
 	// Never Hugging Face: a test names its fake hub, else a closed local port (hf-size answers 0, as unknown).
 	hub := os.Getenv("GPU_KITS_HF_BASE")
@@ -67,51 +58,21 @@ func python3(args []string) int {
 		hub = "http://127.0.0.1:9"
 	}
 	helper.HFBase, serving.HFBase = hub, hub
-	original := args
-	for len(args) > 0 && (args[0] == "-I" || args[0] == "-B" || args[0] == "-u" || args[0] == "-IB") {
-		args = args[1:]
+	switch name {
+	case "gpu-helper":
+		return helper.Main(args, deps)
+	case "gpu-provider":
+		return iface.Main(args, deps)
+	case "gpu-bench":
+		return bench.Main(args, deps)
+	case "vast-profiles":
+		return vast.Main(args, deps)
+	case "azure-profiles":
+		return azure.Main(args, deps)
+	case "colab-profiles":
+		return colab.Main(args, deps)
 	}
-	if len(args) >= 2 && args[0] == "-c" {
-		code, rest := args[1], args[2:]
-		switch {
-		case strings.HasPrefix(code, jsonPrefix):
-			return helper.Main(append([]string{"json", strings.TrimPrefix(code, jsonPrefix)}, rest...), deps)
-		case code == atSnippet:
-			return helper.Main(append([]string{"at"}, rest...), deps)
-		case code == knownSnippet || code == knownSnippetSpaced:
-			return helper.Main(append([]string{"session-known"}, rest...), deps)
-		case code == tunnelSnippet:
-			return helper.Main(append([]string{"tunnel-models"}, rest...), deps)
-		case code == listedSnippet:
-			return helper.Main(append([]string{"vast-listed"}, rest...), deps)
-		case code == labeledSnippet:
-			return helper.Main(append([]string{"vast-labeled"}, rest...), deps)
-		}
-	} else if len(args) >= 1 {
-		script, rest := args[0], args[1:]
-		if real, err := filepath.EvalSymlinks(script); err == nil {
-			script = real
-		}
-		if absolute, err := filepath.Abs(script); err == nil {
-			script = absolute
-		}
-		deps.Kit = filepath.Dir(filepath.Dir(script)) // the Python module's KIT: parents[1]
-		switch filepath.Base(script) {
-		case "vast_profiles.py":
-			return vast.Main(rest, deps)
-		case "azure_profiles.py":
-			return azure.Main(rest, deps)
-		case "colab_profiles.py":
-			return colab.Main(rest, deps)
-		case "hfsize.py":
-			return helper.Main(append([]string{"hf-size"}, rest...), deps)
-		case "bench.py":
-			return bench.Main(rest, deps)
-		case "gpu.py":
-			return iface.Main(rest, deps)
-		}
-	}
-	fmt.Fprintf(os.Stderr, "python3 shim: unrouted call python3 %q: port it or route it in tools/gpu/internal/kits\n", original)
+	fmt.Fprintf(os.Stderr, "%s shim: unrouted call %s %q: a launcher ran Python on this machine\n", name, name, args)
 	return 127
 }
 
@@ -207,28 +168,42 @@ func fakeScript(t testing.TB, path, name string) {
 	gputest.Executable(t, path, "#!/bin/sh\n"+fakeVariable+"="+name+" exec "+shellQuote(binary)+" \"$@\"\n")
 }
 
-// shimDir writes a directory holding the python3 shim (this test binary, re-executed) for a launcher's PATH.
+// shimDir writes a directory holding the kits' Go commands (this test binary, re-executed in each one's role:
+// commandShims) for a launcher's PATH.
 func shimDir(t testing.TB, root string) string {
 	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "python-bin")
-	gputest.Executable(t, filepath.Join(dir, "python3"),
-		"#!/bin/sh\n"+shimVariable+"=1 exec "+shellQuote(binary)+" \"$@\"\n")
+	dir := filepath.Join(root, "command-bin")
+	for _, name := range commandShims {
+		gputest.Executable(t, filepath.Join(dir, name),
+			"#!/bin/sh\n"+commandVariable+"="+name+" exec "+shellQuote(binary)+" \"$@\"\n")
+	}
 	return dir
+}
+
+// installedCommand writes the Go command name (this test binary in its role) where the installer puts it:
+// <home>/.local/bin/name. Pi's extension runs ~/.local/bin/gpu-provider by its path.
+func installedCommand(t testing.TB, home, name string) {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gputest.Executable(t, filepath.Join(home, ".local/bin", name),
+		"#!/bin/sh\n"+commandVariable+"="+name+" exec "+shellQuote(binary)+" \"$@\"\n")
 }
 
 func shellQuote(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
 
-// pycacheSnapshot is what the checkout's Python caches hold (the Python suites' bytecode_snapshot): the launchers'
-// helpers are Go here, so none may appear while a test runs.
+// pycacheSnapshot is what the checkout's Python caches hold beside the remote scripts (the Python suites'
+// bytecode_snapshot): the remote scripts a test runs with python3 must leave none in the checkout.
 func pycacheSnapshot(t testing.TB) map[string]int64 {
 	t.Helper()
 	out := map[string]int64{}
-	for _, dir := range []string{"tools/gpu/lib", "tools/gpu/providers/colab/lib", "tools/gpu/providers/vast/lib",
-		"tools/gpu/providers/azure/lib", "tools/gpu/remote"} {
+	for _, dir := range []string{"tools/gpu/remote", "tools/gpu/providers/vast/remote", "tools/gpu/providers/azure/remote"} {
 		entries, _ := filepath.Glob(filepath.Join(gputest.Path(dir), "__pycache__", "*"))
 		for _, entry := range entries {
 			if info, err := os.Stat(entry); err == nil {
