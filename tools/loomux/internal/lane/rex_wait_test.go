@@ -334,6 +334,9 @@ func TestHarnessExitAndClosedBlockEndTheWaitAsGone(t *testing.T) {
 	if !strings.Contains(done.stdout, "its pane exited or was closed") {
 		t.Fatal(done)
 	}
+	// The wait ends on the runner's own line, written before it execs the login shell: the shell's first output can
+	// come later on a loaded machine.
+	waitUntil(30*time.Second, func() bool { return strings.Contains(f.screen(block), "fake shell") })
 	screen := f.screen(block)
 	if !strings.Contains(screen, "fake shell") || !strings.Contains(screen, "\x1b]7501;state=clear") ||
 		!strings.Contains(fileText(f.lanes+"/lane-g/.meta/log"), "exited (0)") {
