@@ -293,14 +293,15 @@ func TestChafaAndYamlToolsAreRetiredWithAOnceOnlyNotice(t *testing.T) {
 	for _, command := range []string{"chafa", "yamllint"} {
 		writeFile(t, filepath.Join(system, command), []byte("#!/bin/sh\n"), 0o755)
 	}
-	userSite := filepath.Join(root, "user-site")
-	os.MkdirAll(filepath.Join(userSite, "yamllint"), 0o777)
+	// pip --user's yamllint under two Pythons' user sites: the newer one is named, found without running a Python.
+	for _, site := range []string{".local/lib/python3.9/site-packages", "Library/Python/3.12/lib/python/site-packages"} {
+		os.MkdirAll(filepath.Join(home, site, "yamllint"), 0o777)
+	}
 	a := newTestApp(t, repo, home, false, nil)
 	writeFile(t, a.InstallRecordPath(), []byte(`{"format": 1, "components": ["zsh"], "dependencies": ["git", "chafa", "yaml-tools"]}`), 0o644)
 	t.Setenv("PATH", system)
-	savedInstallers, savedSite := availableInstallers, userSitePackages
-	t.Cleanup(func() { availableInstallers, userSitePackages = savedInstallers, savedSite })
-	userSitePackages = func(string) (string, string) { return userSite, "python3" }
+	savedInstallers := availableInstallers
+	t.Cleanup(func() { availableInstallers = savedInstallers })
 	notices := func(installers ...string) []string {
 		availableInstallers = func(platforms.Platform) []string { return installers }
 		a.out.Reset()
@@ -315,7 +316,7 @@ func TestChafaAndYamlToolsAreRetiredWithAOnceOnlyNotice(t *testing.T) {
 	}
 	brew := notices("brew")
 	if len(brew) < 2 || brew[0] != "brew uninstall chafa" || !strings.Contains(brew[len(brew)-1],
-		"-m pip uninstall --break-system-packages yamllint PyYAML") {
+		"python3.12 -m pip uninstall --break-system-packages yamllint PyYAML") {
 		t.Fatalf("macOS: %q", brew)
 	}
 	if got := notices("apt-get"); !reflect.DeepEqual(got[:2], []string{"sudo apt-get remove chafa", "sudo apt-get remove yamllint python3-yaml"}) {

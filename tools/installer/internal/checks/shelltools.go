@@ -191,13 +191,8 @@ func AgentShellTools(_ []string, deps Deps) (code int) {
 	check(py.Equal(loads(runChecked([]string{"jq", "-c", "{n: .items | length}", jsonFixture}, 0)),
 		py.NewObject().Set("n", int64(2))), "jq")
 	runChecked([]string{"gh", "--version"}, 0)
-	python := hconfig.BootstrapPython(lastValue(environment, "PATH"))
-	if python == "" {
-		fail("uv venv needs a python3 3.11+ on PATH")
-	}
-	runChecked([]string{"uv", "venv", "--offline", "--no-project", "--python", python, filepath.Join(directory, "venv")}, 0)
-	_, err = os.Lstat(filepath.Join(directory, "venv/bin/python"))
-	check(err == nil, "venv python")
+	// uv answers without running a Python (#311: no Loomatic probe runs one): its tool directory.
+	check(strings.TrimSpace(runChecked([]string{"uv", "tool", "dir", "--offline"}, 0)) != "", "uv tool dir")
 	fixture := filepath.Join(directory, "config.yml")
 	write(fixture, "enabled: true\nname: \"false\"\nitems: [one, two]\n")
 	check(py.Equal(loads(runChecked([]string{"yq", "-o=json", ".", fixture}, 0)),

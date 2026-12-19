@@ -266,7 +266,6 @@ func PrintDoctor(out io.Writer, report *py.Object, format string) {
 		return
 	}
 	fmt.Fprintf(out, "Platform: %s\n", py.Str(report.Value("platform")))
-	fmt.Fprintf(out, "Python: %s\n", py.Str(report.Value("python")))
 	installers, _ := py.StringList(report.Value("available_installers"))
 	shown := strings.Join(installers, ", ")
 	if shown == "" {

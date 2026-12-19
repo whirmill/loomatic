@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,7 +20,6 @@ import (
 	"github.com/whirmill/loomatic/tools/installer/internal/backups"
 	"github.com/whirmill/loomatic/tools/installer/internal/codexcfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/gpukit"
-	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/paths"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
 	"github.com/whirmill/loomatic/tools/installer/internal/runner"
@@ -284,17 +283,34 @@ func (a *App) ReportRetiredElixir() {
 	}
 }
 
-// userSitePackages is the fallback Python's user site directory and its executable's name ("" without one).
-var userSitePackages = func(pathEnv string) (string, string) {
-	python := hconfig.BootstrapPython(pathEnv)
-	if python == "" {
+// userSitePackages is the home's pip --user site directory holding yamllint, and the python3.X that owns it ("" without
+// one): ~/.local/lib/python3.X/site-packages (Linux, a non-framework Python) or ~/Library/Python/3.X/lib/python/
+// site-packages (macOS's framework Pythons), the newest first. Found by name: Loomatic runs no Python (#311).
+var userSitePackages = func(home string) (string, string) {
+	patterns := []string{filepath.Join(home, ".local/lib/python3.*/site-packages"),
+		filepath.Join(home, "Library/Python/3.*/lib/python/site-packages")}
+	version := regexp.MustCompile(`(?:python|Python/)(3\.[0-9]+)`)
+	type found struct {
+		site, python string
+		minor        int
+	}
+	var all []found
+	for _, pattern := range patterns {
+		matches, _ := filepath.Glob(pattern)
+		for _, site := range matches {
+			match := version.FindStringSubmatch(strings.TrimPrefix(site, home))
+			if match == nil || !isDir(filepath.Join(site, "yamllint")) {
+				continue
+			}
+			minor, _ := strconv.Atoi(strings.TrimPrefix(match[1], "3."))
+			all = append(all, found{site, "python" + match[1], minor})
+		}
+	}
+	if len(all) == 0 {
 		return "", ""
 	}
-	output, err := exec.Command(python, "-c", "import site; print(site.getusersitepackages())").Output()
-	if err != nil {
-		return "", ""
-	}
-	return strings.TrimSpace(string(output)), filepath.Base(python)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].minor > all[j].minor })
+	return all[0].site, all[0].python
 }
 
 // ReportRetiredPackages names how to remove chafa's and yaml-tools' packages, once.
@@ -328,7 +344,7 @@ func (a *App) ReportRetiredPackages() {
 			}
 		}
 		if name == "yaml-tools" {
-			if site, executableName := userSitePackages(a.Getenv("PATH")); site != "" && isDir(filepath.Join(site, "yamllint")) {
+			if site, executableName := userSitePackages(a.Home); site != "" && isDir(filepath.Join(site, "yamllint")) {
 				commands = append(commands, executableName+" -m pip uninstall --break-system-packages yamllint PyYAML "+
 					"(keep PyYAML if your own scripts import yaml)")
 			}

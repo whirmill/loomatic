@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/codexcfg"
-	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/manifest"
 	"github.com/whirmill/loomatic/tools/installer/internal/platforms"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -20,11 +19,9 @@ func stringsToAny(items []string) []any {
 	return out
 }
 
-// Doctor is the preflight report: the manifest and package lists, the hooks' interpreter link, and each selected
-// component's sources (and a custom kind's plan). components nil: every component. Its "python" is the version of
-// the fallback interpreter (hconfig.BootstrapPython, the first Python 3.11+ on PATH; the Python installer reported
-// its own: a deliberate difference), "" without one. It never runs ~/.local/lib/loomatic/python3's target: the
-// preflight comes before the pin's checks, and that target may lie through an unsafe pin path (#102).
+// Doctor is the preflight report: the manifest and package lists, and each selected component's sources (and a custom
+// kind's plan). components nil: every component. It runs no Python (#311: the former "python" check, the version of
+// the hooks' interpreter, went with the last Python hook).
 func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 	selected := map[string]bool{}
 	if components == nil {
@@ -39,7 +36,6 @@ func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 		installers = stringsToAny(availableInstallers(a.Platform))
 	}
 	checks := py.NewObject()
-	checks.Set("python", hconfig.PythonVersion(hconfig.BootstrapPython(a.Getenv("PATH"))))
 	checks.Set("platform", a.Platform.Key)
 	checks.Set("available_installers", installers)
 	componentChecks := py.NewObject()
