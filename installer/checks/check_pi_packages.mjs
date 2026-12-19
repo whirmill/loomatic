@@ -147,12 +147,13 @@ esac
  assert(!rexStatus.handlers.has('session_before_compact')&&!rexStatus.handlers.has('context_with_system'),'rex-status.ts must not replace compaction or system context');
  for(const forbidden of ['agent_start','turn_start','tool_execution_start','tool_execution_end','turn_end','agent_end','agent_settled'])assert(!rexStatus.handlers.has(forbidden),`rex-status.ts must leave root status to Pi (registered ${forbidden})`);
  assert.deepEqual([...rexStatus.handlers.keys()].sort(),['session_shutdown','session_start'],'rex-status.ts registers only session_start and session_shutdown');
- // The coordinator waker adds job_wait and lane_wait, the lost-wake guard's two hooks, and runs nothing at startup.
+ // The coordinator waker adds job_wait, job_run (#332) and lane_wait, the lost-wake guard's two hooks, and runs nothing at startup.
  const waker=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/index.ts'));
  assert(waker,'Herdr lane waker must load from local sources');
- assert.deepEqual([...waker.tools.keys()],['job_wait','lane_wait']);
+ assert.deepEqual([...waker.tools.keys()],['job_wait','job_run','lane_wait']);
  assert.equal(tools.filter(n=>n==='lane_wait').length,1);
  assert.equal(tools.filter(n=>n==='job_wait').length,1);
+ assert.equal(tools.filter(n=>n==='job_run').length,1,'job_run starts loomux-job jobs (Pi cannot background bash)');
  assert(waker.handlers.has('message_end')&&waker.handlers.has('agent_settled')&&waker.handlers.has('session_shutdown'));
  assert(!waker.handlers.has('before_agent_start'),'naming is the Herdr autoname plugin, not a Pi hook');
  // The dialog bridge turns Pi's blocking prompts into herdr:blocked for Herdr's Pi integration:
@@ -439,7 +440,7 @@ esac
   const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core',file));
   const laneWaker=extensionAt('index.ts');
   assert(laneWaker,'Herdr lane waker must still load in a lane');
-  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','lane_wait'],'A delegated lane waits on its own loomux-job jobs and on lanes');
+  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','job_run','lane_wait'],'A delegated lane starts and waits on its own loomux-job jobs and waits on lanes');
   assert(laneWaker.handlers.has('session_shutdown')&&laneWaker.handlers.has('agent_settled'),'A lane stops its job waits and guards their wakes');
   const laneBridge=extensionAt('blocked.ts');
   assert(laneBridge?.handlers.has('ui_prompt_start')&&laneBridge.handlers.has('ui_prompt_end'),'Dialog bridge must stay active in a lane');
