@@ -231,14 +231,17 @@ merged = "Done"
 
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of
 # each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
-# no package effect: no package list, pinned CPython or npm ci, each named with the explicit install command
-# that runs it; #171, 8.1; antidote is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
-# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). On each saved machine it runs under
+# no package effect: no package list or npm ci, each named with the explicit install command that runs it; #171,
+# 8.1; antidote is a manual step on every run). Bounded, never fatal. installer/sync (#311) builds the Go installer
+# with the pinned Go offline from the module cache, or reuses its build, and runs it; a machine without the pinned Go
+# fails the sync with one line naming installer/bootstrap. finish reads this command from the merged head, which every
+# fast-forwarded checkout has; an earlier release's command (`"$py" installer/sync.py ...`) keeps working for one
+# release through the forwarding stub installer/sync.py (docs/cleanup.md). On each saved machine it runs under
 # that machine's own forge-task (its hidden post-merge watchdog, #307; the git component installs it, and this sync
 # rebuilds it), or the legacy Python watchdog where forge-task is not installed yet (docs/loomux.md, forge-task and the
 # saved machines).
 [post_merge]
-command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'
+command = "installer/sync install --yes --skip-dependency-install"
 timeout = 900
 
 # After the post-merge loop (stage 8.2, #171; tools/forge/internal/forgetask/packages.go): the [post_merge] sync
@@ -260,7 +263,7 @@ paths = [
     "go.mod",
     "go.sum",
 ]
-command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes'
+command = "installer/sync install --yes"
 
 # A machine whose install record names the access-only profile (stage 8f, #171; docs/bootstrap.md, access-only) is a
 # home-only host without this repository's tools: the post-merge loop skips it by name, before any zsh call (no

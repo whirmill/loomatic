@@ -357,27 +357,21 @@ func TestRepositoryPolicyIsConfigWithoutAMirror(t *testing.T) {
 	equal(t, get(get(data, "status"), "planned"), "Backlog")
 }
 
-func TestRepoPostMergeCommandUsesRecordedPythonWhenPathPython3IsOld(t *testing.T) {
-	// Regression (fable-b #12): .agents/forge.toml's [post_merge].command prefers ~/.local/lib/loomatic/python3 over
-	// an older python3 on PATH, and falls back to PATH's python3 when no recorded interpreter exists.
-	needPython(t)
+func TestRepoPostMergeCommandRunsTheInstallerEntryPointWithoutAnyPython(t *testing.T) {
+	// .agents/forge.toml's [post_merge].command runs installer/sync (#311: the Go installer's entry point) from the
+	// checkout with the configuration-only sync's arguments, under sh and zsh, on a PATH without any python3 (it
+	// replaced the recorded-Python command of fable-b #12, retired with the managed CPython).
 	text, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents/forge.toml"))
 	must(t, err)
 	command := get(get(parsePolicy(t, string(text)), "post_merge"), "command").(string)
 	root := neutralDir(t)
-	repo, home, fakeBin := filepath.Join(root, "repo"), filepath.Join(root, "home"), filepath.Join(root, "bin")
-	marker := filepath.Join(root, "ran.json")
+	repo, home := filepath.Join(root, "repo"), filepath.Join(root, "home")
+	marker := filepath.Join(root, "ran")
 	must(t, os.MkdirAll(filepath.Join(repo, "installer"), 0o755))
-	must(t, os.MkdirAll(fakeBin, 0o755))
-	must(t, os.WriteFile(filepath.Join(repo, "installer/sync.py"), []byte("import json, sys\nfrom pathlib import Path\n"+
-		"Path("+pyStringLiteral(marker)+").write_text(json.dumps({'exe': sys.executable, 'argv': sys.argv[1:]}))\n"), 0o644))
-	recorded := filepath.Join(home, ".local/lib/loomatic/python3")
-	must(t, os.MkdirAll(filepath.Dir(recorded), 0o755))
-	must(t, os.Symlink(remotePython, recorded))
-	old := filepath.Join(fakeBin, "python3")
-	must(t, os.WriteFile(old, []byte("#!/bin/sh\necho 'Python 3.9 lacks tomllib' >&2\nexit 1\n"), 0o755))
-	env := []string{"HOME=" + home, "PATH=" + gokit.SystemPath(fakeBin)}
-	want, _ := filepath.EvalSymlinks(remotePython)
+	must(t, os.MkdirAll(home, 0o755))
+	must(t, os.WriteFile(filepath.Join(repo, "installer/sync"), []byte("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" > "+
+		shellQuote(marker)+"\n"), 0o755))
+	env := []string{"HOME=" + home, "PATH=" + gokit.SystemPath()}
 	for _, shell := range [][]string{{"sh", "-c", command}, {"zsh", "-f", "-c", command}} {
 		if _, err := exec.LookPath(shell[0]); err != nil {
 			continue
@@ -387,31 +381,18 @@ func TestRepoPostMergeCommandUsesRecordedPythonWhenPathPython3IsOld(t *testing.T
 		run.Dir, run.Env = repo, env
 		output, err := run.CombinedOutput()
 		if err != nil {
-			t.Fatalf("[post_merge].command failed under %s with old PATH python3: %v: %s", shell[0], err, output)
-		}
-		var ran struct {
-			Exe  string   `json:"exe"`
-			Argv []string `json:"argv"`
+			t.Fatalf("[post_merge].command failed under %s: %v: %s", shell[0], err, output)
 		}
 		data, err := os.ReadFile(marker)
 		must(t, err)
-		must(t, json.Unmarshal(data, &ran))
-		exe, _ := filepath.EvalSymlinks(ran.Exe)
-		equal(t, exe, want)
-		equal(t, ran.Argv, []string{"install", "--yes", "--skip-dependency-install"})
+		resolved, _ := filepath.EvalSymlinks(repo)
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		if len(lines) == 0 || (lines[0] != repo && lines[0] != resolved) {
+			t.Fatalf("ran in %q", lines)
+		}
+		equal(t, lines[1:], []string{"install", "--yes", "--skip-dependency-install"})
 	}
-	// Fallback when no recorded interpreter exists: python3 on PATH.
-	must(t, os.Remove(recorded))
-	must(t, os.Remove(old))
-	must(t, os.Symlink(remotePython, old))
-	_ = os.Remove(marker)
-	run := exec.Command("sh", "-c", command)
-	run.Dir, run.Env = repo, env
-	output, err := run.CombinedOutput()
-	if err != nil {
-		t.Fatalf("fallback: %v: %s", err, output)
-	}
-	truth(t, fileExists(marker))
+	notContains(t, command, "python")
 }
 
 func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }
