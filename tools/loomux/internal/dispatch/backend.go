@@ -225,7 +225,7 @@ func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if selection != nil && selection.Reason != path {
+	if selection != nil && selection.Reason != target {
 		fmt.Fprintf(out, "here %s still wins (%s); this machine's choice applies outside a Rex or Herdr session and "+
 			"without LOOMUX_BACKEND\n", selection.Backend, selection.Reason)
 	}

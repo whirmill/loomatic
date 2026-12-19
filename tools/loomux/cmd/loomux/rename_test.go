@@ -64,8 +64,8 @@ func TestTheFormerConfigIsReadUntilTheLoomuxOneExistsAndNeverWritten(t *testing.
 		t.Fatalf("only the former config: %d %q %q", code, stdout, stderr)
 	}
 	code, stdout, stderr = l.run("loomux", []string{"backend", "set", "rex"}, "XDG_CONFIG_HOME="+xdg)
-	if code != 0 || !strings.HasPrefix(stdout, "backend = \"rex\" written to "+current+"\n") {
-		t.Fatalf("set: %d %q %q", code, stdout, stderr)
+	if code != 0 || stdout != "backend = \"rex\" written to "+current+"\n" {
+		t.Fatalf("set (no other line: the file just written is the choice): %d %q %q", code, stdout, stderr)
 	}
 	if data, _ := os.ReadFile(former); string(data) != formerText {
 		t.Errorf("the former config changed: %q", data)
@@ -80,7 +80,7 @@ func TestTheFormerConfigIsReadUntilTheLoomuxOneExistsAndNeverWritten(t *testing.
 	// The same choice again with only the former config: it is still copied to the loomux directory.
 	os.Remove(current)
 	code, stdout, _ = l.run("loomux", []string{"backend", "set", "herdr"}, "XDG_CONFIG_HOME="+xdg)
-	if code != 0 || !strings.HasPrefix(stdout, "backend = \"herdr\" written to "+current+"\n") {
+	if code != 0 || stdout != "backend = \"herdr\" written to "+current+"\n" {
 		t.Fatalf("an unchanged choice from the former config: %d %q", code, stdout)
 	}
 }
