@@ -88,3 +88,35 @@ func TestFreshInstallSeedsNoPlatformSshConfig(t *testing.T) {
 		})
 	}
 }
+
+// A local template is created only where nothing is: a link to nothing there (~/.config/zsh/secrets.zsh pointing
+// outside the home) is left alone with a line, never written through (#331 review: the shell path refuses it).
+func TestALocalTemplateIsNeverCreatedThroughALinkToNothing(t *testing.T) {
+	home := tempHome(t)
+	outside := tempHome(t) // exists: a write through a link would succeed
+	for _, target := range []string{".config/zsh/secrets.zsh", ".gitconfig.local", ".ssh/config.local"} {
+		link := filepath.Join(home, target)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(outside, filepath.Base(target)), link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := newTestApp(t, fixtureRepo(t), home, false, nil)
+	if err := a.EnsureLocalTemplates([]string{"zsh", "git", "ssh"}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("a template was written through a link: %v %v", entries, err)
+	}
+	for _, target := range []string{".config/zsh/secrets.zsh", ".gitconfig.local", ".ssh/config.local"} {
+		link := filepath.Join(home, target)
+		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("%s: not left alone: %v", link, err)
+		}
+		if !bytes.Contains(a.out.Bytes(), []byte("Not creating local template "+link+": it is a symbolic link")) {
+			t.Fatalf("no line for %s:\n%s", link, a.out)
+		}
+	}
+}

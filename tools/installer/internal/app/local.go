@@ -294,6 +294,12 @@ func (a *App) EnsureLocalTemplates(selected []string) error {
 		if !slices.Contains(selected, template.component) || exists(target) {
 			continue
 		}
+		// A link to nothing: a copy would create its target, wherever it points (outside the home too).
+		if isLink(target) {
+			a.Runner.Logf("Not creating local template %s: it is a symbolic link to nothing; remove it or create "+
+				"what it points to", target)
+			continue
+		}
 		a.Runner.Logf("Creating local template %s", target)
 		if a.Runner.DryRun {
 			continue
