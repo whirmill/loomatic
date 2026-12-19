@@ -308,8 +308,8 @@ done
 `~/.local/bin/agent-memory`, its `pi-memory` alias and `~/.local/bin/agent-memory-hook` on the first sync that has the
 pinned Go and its modules, and its hook lines run that hook. The former Python CLI an earlier sync copied into
 `~/.local/share/agent-memory` (`engram_memory.py`, the `engram_app` package, the Python `agent-memory-hook` and their
-`__pycache__`) stays, and nothing runs it once the Go commands are built (until then the former launchers and the
-kept Python hook lines still do).
+`__pycache__`) stays, and nothing runs it once the Go commands are built (until then only the former launchers do: the
+hook lines run the Go hook since the #311 cutover, which names the explicit install while it is not built).
 It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
 Remove it once `agent-memory-hook` is installed:
 
@@ -388,8 +388,9 @@ fi
 
 ### The hooks' former interpreter link
 
-The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`), removed
-only while it is a link to the same interpreter as that one (anything else there is not the installer's: read it, and
+The link earlier syncs kept at the path before the rename (the former hooks ran on `~/.local/lib/loomatic/python3`,
+itself retired: [Installer switchover](#installer-switchover-311)), removed only while it is a link to the same
+interpreter as that one, so run this before removing that one (anything else there is not the installer's: read it, and
 remove it yourself once nothing of yours uses it):
 
 ```sh
@@ -425,9 +426,10 @@ rm -r -- "$HOME/.tmux"                   # TPM and its plugins, never managed
 ## loomux switchover (#310)
 
 The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). A sync with the
-pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it changes nothing, so a
-machine keeps mux's Python until a sync with Go. Its former names work for one release: the release after it stops
-reading and installing them. On each machine:
+pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it builds nothing, so the
+`~/.local/bin` launchers and `~/.local/lib/mux` stay mux's Python until a sync with Go, while the hook lines, Codex's
+`notify`, Pi's root notifier and the Herdr plugins already run loomux, or nothing while it is not built (#311 cutover).
+Its former names work for one release: the release after it stops reading and installing them. On each machine:
 
 - mux's Python library, `~/.local/lib/mux` (its modules, the lane authority guard's always-allow stub, the lane session
   hook, the notifier and their bytecode), once loomux is installed and `lane` links to it, so no hook or launcher still
@@ -480,12 +482,12 @@ it installs needs one. On each machine, once every one of its syncs runs the Go 
   ```
 
 - The Python era's files the cutover replaced or no longer runs, never deleted by an install: the former Python hooks
-  and notifier (`~/.local/lib/mux/`, `~/.local/share/agent-memory/agent-memory-hook` and the former CLI beside it),
-  the mux-era Python launchers a sync without the pinned Go left in `~/.local/bin` (`lane`, `mux-job`, `mux`,
-  `herdr-job`, `git-ff-default` while they are files, not links to `loomux`), a Herdr plugin's former Python script
-  (moved to a run's backup when the plugin syncs), and a GPU kit's Python-era helpers (`~/.local/share/<kit>/lib/*.py`)
-  until its next sync with the pinned Go replaces the kit. Remove them once `~/.local/bin/loomux` and the components'
-  Go commands exist:
+  and notifier (`~/.local/lib/mux/`, `~/.local/share/agent-memory/agent-memory-hook` and the former CLI beside it), the
+  mux-era Python launchers a sync without the pinned Go left in `~/.local/bin` (`lane`, `lane-heavy`, `mux`, `mux-job`,
+  `mux-service`, `herdr-job`, `herdr-service`, `git-ff-default` while they are files, not links to `loomux`), a Herdr
+  plugin's former Python script (moved to a run's backup when the plugin syncs), and a GPU kit's Python-era helpers
+  (`~/.local/share/<kit>/lib/*.py`) until its next sync with the pinned Go replaces the kit. Remove them once
+  `~/.local/bin/loomux` and the components' Go commands exist:
 
   ```sh
   [ -x "$HOME/.local/bin/loomux" ] && rm -r -- "$HOME/.local/lib/mux"

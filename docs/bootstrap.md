@@ -24,15 +24,23 @@ names](#retired-dependency-names). Other knobs: `LOOMATIC_INSTALL_LOCK_TIMEOUT`,
 `install --deps-only`, `--changed-since` and `pins` are retired; `mise outdated` and uv report the pins.
 
 The installer is Go (#311): `installer/sync`, a POSIX shell wrapper, finds the Go `installer/mise.toml` pins (mise's
-install of it, `<MISE_DATA_DIR>/installs/go/<version>`, else a `go` on `PATH` of exactly that version), builds
-`tools/installer/cmd/loomatic-sync` once per source hash into `~/.cache/loomatic/installer/<hash>/` (removing the
-earlier builds there) and runs it with the same arguments, every command, flag, output and exit status of the former
-`sync.py`. The build is offline (`GOPROXY=off`) from the module cache; only an explicit install (`install` without
-`--skip-dependency-install` or `--dry-run`) downloads a module `go.sum` pins that the cache lacks. Without the pinned
-Go it changes nothing and exits 69 naming `installer/bootstrap`, which installs mise (`brew install mise` on macOS;
-the distribution's package on Linux, named when missing) and the pinned Go (`mise install --locked go`), then runs
-the explicit install with its arguments. The `access-only` profile takes a pure-shell path instead (below, in
-[Profiles](#profiles)). The former entry point `installer/sync.py` is gone: run `installer/sync`.
+install of it, `<MISE_DATA_DIR>/installs/go/<version>`; for any command but `install`, else a `go` on `PATH` of
+exactly that version), builds `tools/installer/cmd/loomatic-sync` once per source hash into
+`~/.cache/loomatic/installer/<hash>/` and runs it with the same arguments, every command, flag, output and exit status
+of the former `sync.py`; no command at all (or only `--`) is `install`, as the installer's parser takes it. An install
+needs mise's Go: the components' Go commands build with it alone, so with only a `go` on `PATH` an install changes
+nothing and exits 69 like a machine without Go (never a sync that switches hooks to commands it could not build).
+Every run holds a shared `flock` on `~/.cache/loomatic/installer.lock` (`flock(1)` or `perl`) until the installer
+exits, and a build removes the other builds only while it can hold that lock exclusively, so syncs of different
+checkouts at once never remove a build another one runs; a broken entry (a directory or an empty file) is rebuilt. The
+build is offline (`GOPROXY=off`) from the module cache; only an explicit install (`install` without
+`--skip-dependency-install`, `--dry-run` or `--help`) downloads a module `go.sum` pins that the cache lacks. Without
+the pinned Go it changes nothing and exits 69 naming `installer/bootstrap`, which installs mise (`brew install mise`
+on macOS, `HOMEBREW_NO_ASK=1`; the distribution's package on Linux, named when missing) and the pinned Go (`mise
+install --locked go`), then runs the explicit install with its arguments; it reads `--help`, `--dry-run` (it names
+what it would install) and `--skip-dependency-install` (exit 69 while mise or the pinned Go is missing) before it
+changes anything. The `access-only` profile takes a pure-shell path instead (below, in [Profiles](#profiles)). The
+former entry point `installer/sync.py` is gone: run `installer/sync`.
 
 ### Configuration-only sync
 
@@ -69,8 +77,10 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
   pinned Go is missing, `installer/sync install` under this profile (`--profile access-only`, or a record naming it and
   no `--profile`) runs `installer/bootstrap`'s pure-shell path (owner, #311): no mise, Go or download; the same files,
   backups, record and manual steps as the Go installer (`tools/installer/internal/syncmain`'s comparison test), `--yes`,
-  `--profile` and `--skip-dependency-install` (a no-op there) only, and a symlink on a target's way refused rather
-  than reconciled.
+  `--profile` and `--skip-dependency-install` (a no-op there) only (not `--home`: it installs into `$HOME`), the
+  home's install lock held as the Go installer holds it, and a symbolic link at any path it would write or on the way
+  there from the home (a link to nothing too; the state, backup and lock paths included) refused before it writes
+  anything, rather than reconciled, so it never writes outside the home.
   `forge-task finish` skips the machine, with that reason (`[post_merge.skip]`): update it by hand (`git pull`, then
   the same install).
 
@@ -128,7 +138,8 @@ probes: it is not an isolation boundary.
   `~/.zsh_plugins.txt` (copied with the checkout's modification time; antidote rebuilds only from a newer list), it
   moves `~/.zsh_plugins.zsh` and its `.zwc` into the backup, and antidote rebuilds the bundle at the next shell.
 - **One install per home.** A real run holds `~/.local/state/loomatic/install.lock`; a second one waits up to 300 s
-  (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), saying so, then fails. `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
+  (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), saying so, then fails (the access-only shell path holds the same lock).
+  `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
   SIGHUP removes the staging directories, releases the lock and exits 128 + the signal (143, 129).
 - **No rollback.** A failed or stopped install keeps what it synced (each file is written in one rename); its last line
   names the backup directory holding what it replaced, removed or retired, and the next install syncs the rest. A
@@ -651,7 +662,8 @@ Details, setup and troubleshooting: [GitHub keys](github-keys.md).
 ## Validation
 
 The commands are in [AGENTS.md](../AGENTS.md#commands) and [CONTRIBUTING](../CONTRIBUTING.md#running-the-gate): a unit's
-tests (`uv run pytest tools/<unit>`, `installer`, `tests/dotfiles`; `-n auto` for the whole unit), the repository tests
+tests (`go test ./tools/<unit>/...` for a Go unit, the installer's included; `uv run pytest tests/dotfiles`, `-n auto`
+for the whole unit), the repository tests
 (`uv run pytest tests/repo`; bare `uv run pytest` adds `tests/testkit`), a Pi package's `node --test`, `uv run ruff
 check`, and `installer/sync verify [--changed [REF]]`, the installed-runtime probes. Run the focused tests of
 the area you changed; the runbooks list them. How pull requests are gated (feature pull requests into `develop` on the

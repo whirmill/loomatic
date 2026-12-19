@@ -322,7 +322,7 @@ macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 
 ### Full profile, Arch-family Linux
 
-1. The distro packages, by hand with `sudo`: `sudo pacman -S --needed git python mise`, then the rest of
+1. The distro packages, by hand with `sudo`: `sudo pacman -S --needed git mise`, then the rest of
    `installer/linux-packages.txt`. The installer checks that list and prints the exact `sudo pacman -S` for what is
    missing. mise may also come from its documented installer; uv comes from mise (F12), not from the distro.
 2. herdr-core (F3), only with the herdr-app component: Herdr's documented herdr-core install, checked against the

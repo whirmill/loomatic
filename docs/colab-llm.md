@@ -17,7 +17,7 @@ GPU; the start commands of section 4, however, are paid.
 
 ## 1. Prerequisites
 
-- Python **3.11+** for the bootstrap (standard library only).
+- The pinned Go for the install (`installer/bootstrap` installs it with mise); the installer needs no Python.
 - Bash (macOS's Bash 3.2 works too), an OpenSSH client with `ssh`, `scp`,
   `ssh-keygen` and ControlMaster, `curl`, `tar` and common Unix tools.
 - Pi, Node.js and npm at the repository's pins ([Pi harness](pi-harness.md), `installer/manifest.toml`).

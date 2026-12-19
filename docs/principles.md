@@ -165,8 +165,8 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   package lists and installs them with a harness, and `tools/installer/internal/app/claude_test.go`,
   `tools/installer/internal/bootstrap/minimal_defaults_test.go`, `tools/installer/internal/app/antigravity_test.go` and
   `tools/installer/internal/app/pi_test.go` check the implication.
-- `installer/checks/check_agent_shell_tools.py`: an offline smoke of every toolbelt tool on fixtures, with its own
-  version floors (the Linux mise pins sit at them).
+- `installer/sync check check_agent_shell_tools.py` (`tools/installer/internal/checks/shelltools.go`): an offline smoke
+  of every toolbelt tool on fixtures, with its own version floors (the Linux mise pins sit at them).
 - `tools/installer/internal/bootstrap/minimal_defaults_test.go`: the minimal defaults, the implied `agent-shell`, the opt-in `nvim` and
   `ssh` components (kept where a home has them), the retired `full` and `base` names and the `toolkit` component its
   former names select ([retired.dependencies]; `tools/installer/internal/bootstrap/package_steps_test.go` holds its packages).

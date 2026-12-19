@@ -202,7 +202,8 @@ where the install record lists the mux component; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
 is a warning. `installer/sync verify --changed` runs it for changes under `dotfiles/rex/`, `tools/loomux/`'s binary and packages,
-`scripts/rex_*` and the check itself, and reports it as skipped without `rex`
+`tools/helpers/bin/rex`, `tools/helpers/cmd/rex-app-settings/` and its package, the installer's `rexagents` and the
+check itself (`checks/rex.go`), and reports it as skipped without `rex`
 on PATH. Tests: `tools/installer/internal/checks/rex_test.go` (a
 fake rex).
 
