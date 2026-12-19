@@ -141,9 +141,13 @@ probes: it is not an isolation boundary.
   `~/.zsh_plugins.txt` (copied with the checkout's modification time; antidote rebuilds only from a newer list), it
   moves `~/.zsh_plugins.zsh` and its `.zwc` into the backup, and antidote rebuilds the bundle at the next shell.
 - **One install per home.** A real run holds `~/.local/state/loomatic/install.lock`; a second one waits up to 300 s
-  (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), saying so, then fails (the access-only shell path holds the same lock).
-  `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
-  SIGHUP removes the staging directories, releases the lock and exits 128 + the signal (143, 129).
+  (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), saying so, then fails (the access-only shell path holds the same lock); every
+  retry of the lock is paused and ends at that timeout. A symbolic link at `~/.local`, `~/.local/state` or
+  `~/.local/state/loomatic` (a link to nothing, to a file or to a real directory, as the access-only shell path
+  refuses one), or a file or FIFO there, fails at once naming it, before the lock is created or opened; so does a home
+  that is a link to nothing. `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
+  SIGHUP removes the staging directories, releases the lock and exits 128 + the signal (143, 129), during the wait for
+  the lock too.
 - **No rollback.** A failed or stopped install keeps what it synced (each file is written in one rename); its last line
   names the backup directory holding what it replaced, removed or retired, and the next install syncs the rest. A
   `~/.bootstrap-config-journal-*` an earlier Loomatic left is no longer read: restore what you need by hand (its

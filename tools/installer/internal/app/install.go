@@ -65,15 +65,84 @@ type HeldLock struct {
 	created []string
 }
 
-// AcquireInstallLock holds the home's advisory install lock (flock on ~/.local/state/loomatic/install.lock). A second
-// install waits up to timeout seconds, saying so, then fails. The holder unlinks the file before releasing it, and a
-// waiter keeps only a lock on the inode still at the path, so no two runs ever hold it at once.
+// lockRetryPause is the pause before a lock attempt is retried after a directory on its path vanished or its holder
+// unlinked the inode just locked: brief, never a spin.
+const lockRetryPause = 25 * time.Millisecond
+
+// lockOpen and lockStillAtPath are the lock's open and its check that the locked inode is still the one at the path
+// (seams for the bounded-retry tests).
+var (
+	lockOpen        = syscall.Open
+	lockStillAtPath = func(fd int, path string) bool {
+		var held, current syscall.Stat_t
+		return syscall.Fstat(fd, &held) == nil && syscall.Lstat(path, &current) == nil && held.Dev == current.Dev &&
+			held.Ino == current.Ino
+	}
+)
+
+// AcquireInstallLock is AcquireInstallLockUntil with no termination check.
 func AcquireInstallLock(home string, log func(string), timeout float64) (*HeldLock, error) {
+	return AcquireInstallLockUntil(home, log, timeout, nil)
+}
+
+// refuseLockAncestors refuses a directory between the home and the lock (~/.local, ~/.local/state,
+// ~/.local/state/loomatic) that exists but is no real directory: a symbolic link (to nothing, to a file or to a
+// directory, as the access-only shell path's refuse_links), a regular file, a FIFO. An absent one is created.
+func refuseLockAncestors(home, path string) error {
+	home = filepath.Clean(home)
+	var ancestors []string
+	for directory := filepath.Dir(path); directory != home && directory != filepath.Dir(directory); directory =
+		filepath.Dir(directory) {
+		ancestors = append(ancestors, directory)
+	}
+	for index := len(ancestors) - 1; index >= 0; index-- {
+		directory := ancestors[index]
+		info, err := os.Lstat(directory)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return nil // it and those below it are created
+		case err != nil:
+			return err
+		case info.Mode()&os.ModeSymlink != 0:
+			return runner.Errorf("%s is a symbolic link: the install lock %s is never taken through one; replace it "+
+				"with a real directory", directory, path)
+		case !info.IsDir():
+			return runner.Errorf("%s is not a directory: the install lock %s needs one there; remove it", directory,
+				path)
+		}
+	}
+	return nil
+}
+
+// AcquireInstallLockUntil holds the home's advisory install lock (flock on ~/.local/state/loomatic/install.lock). A
+// second install waits up to timeout seconds, saying so, then fails. The holder unlinks the file before releasing it,
+// and a waiter keeps only a lock on the inode still at the path, so no two runs ever hold it at once. Every retry is
+// bounded by the timeout and paused, a directory between the home and the lock that is no real directory is refused
+// before anything is created or opened, and a non-nil error from stopped (a received SIGTERM or SIGHUP) ends the wait.
+func AcquireInstallLockUntil(home string, log func(string), timeout float64, stopped func() error) (*HeldLock, error) {
 	path := filepath.Join(home, InstallLock)
 	deadline := time.Now().Add(time.Duration(timeout * float64(time.Second)))
 	var created []string
 	announced := false
+	// retry pauses before the next attempt, or fails with reason once the deadline has passed.
+	retry := func(pause time.Duration, reason string) error {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return runner.Errorf("%s in %s (lock %s); gave up after %ss. Retry when it has finished.", reason, home,
+				path, runner.FormatG(timeout))
+		}
+		time.Sleep(min(pause, remaining))
+		return nil
+	}
 	for {
+		if stopped != nil {
+			if err := stopped(); err != nil {
+				return nil, err
+			}
+		}
+		if err := refuseLockAncestors(home, path); err != nil {
+			return nil, err
+		}
 		var missing []string
 		for directory := filepath.Dir(path); ; directory = filepath.Dir(directory) {
 			missing = append(missing, directory)
@@ -87,16 +156,25 @@ func AcquireInstallLock(home string, log func(string), timeout float64) (*HeldLo
 				continue
 			}
 			if err := os.Mkdir(directory, 0o777); err != nil {
+				if errors.Is(err, os.ErrExist) && exists(directory) {
+					continue // created meanwhile
+				}
 				if errors.Is(err, os.ErrExist) {
-					continue
+					// The home or a directory above it is a link to nothing (those below it were refused).
+					return nil, runner.Errorf("%s is a symbolic link to nothing: the install lock %s cannot be created "+
+						"under it; create what it points to", directory, path)
 				}
 				return nil, err
 			}
 			created = append(created, directory)
 		}
-		fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+		fd, err := lockOpen(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 		if errors.Is(err, syscall.ENOENT) {
-			continue // a releasing holder removed a directory it had created; recreate it
+			// A releasing holder removed a directory it had created: recreate it.
+			if err := retry(lockRetryPause, "A directory of the install lock kept disappearing"); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if err != nil {
 			return nil, &os.PathError{Op: "open", Path: path, Err: err}
@@ -106,25 +184,23 @@ func AcquireInstallLock(home string, log func(string), timeout float64) (*HeldLo
 			if !errors.Is(err, syscall.EWOULDBLOCK) {
 				return nil, err
 			}
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				return nil, runner.Errorf("Another bootstrap install is running in %s (lock %s); gave up after %ss. "+
-					"Retry when it has finished.", home, path, runner.FormatG(timeout))
-			}
-			if !announced {
+			if !announced && time.Until(deadline) > 0 {
 				log(fmt.Sprintf("Another bootstrap install is running in %s; waiting up to %ss for %s", home,
 					runner.FormatG(timeout), path))
 				announced = true
 			}
-			time.Sleep(min(200*time.Millisecond, remaining))
+			if err := retry(200*time.Millisecond, "Another bootstrap install is running"); err != nil {
+				return nil, err
+			}
 			continue
 		}
-		var held, current syscall.Stat_t
-		if syscall.Fstat(fd, &held) == nil && syscall.Lstat(path, &current) == nil && held.Dev == current.Dev &&
-			held.Ino == current.Ino {
+		if lockStillAtPath(fd, path) {
 			return &HeldLock{path, fd, created}, nil
 		}
 		syscall.Close(fd) // locked an inode its holder had just unlinked: take the one at the path
+		if err := retry(lockRetryPause, "Another bootstrap install kept replacing the install lock"); err != nil {
+			return nil, err
+		}
 	}
 }
 
@@ -512,7 +588,7 @@ func (a *App) applyInstallRun(components []string, skipDependencyInstall, withSk
 	timeout, err := LockTimeout(a.Lookup)
 	if err == nil {
 		var lock *HeldLock
-		if lock, err = AcquireInstallLock(a.Home, a.Runner.Log, timeout); err == nil {
+		if lock, err = AcquireInstallLockUntil(a.Home, a.Runner.Log, timeout, a.checkTerminated); err == nil {
 			err = a.lockedApplyInstall(components, skipDependencyInstall, withSkillDependents)
 			lock.Release()
 		}

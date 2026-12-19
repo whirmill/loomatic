@@ -44,6 +44,9 @@ func runChild(kind string, args []string) int {
 	if kind == "fakerex" {
 		return fakeRexMain(args)
 	}
+	if kind == "lockwait" {
+		return lockWaitChild(args)
+	}
 	repo, home, marker := args[0], args[1], args[2]
 	manifestData := py.NewObject("components", py.NewObject(
 		"first", py.NewObject("kind", "sync", "sync_roots", []any{py.NewObject("source", "first", "target", "~/.first",
