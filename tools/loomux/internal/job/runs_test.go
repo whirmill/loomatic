@@ -1084,6 +1084,27 @@ func TestTheRunnerOfAMovedPaneClosesItWhereItIs(t *testing.T) {
 	want(t, closes[0][1], moved)
 }
 
+// a run again whose previous pane moved records the move inside its own lock, never waiting on that lock (flock is per
+// open file: a second one blocks this process for ever); a separate process, killed after its timeout
+func TestARunAgainOverAMovedPaneNeverWaitsOnItsOwnLock(t *testing.T) {
+	r := newRuns(t)
+	r.runJob("roam", []string{"sh", "-c", "exit 3"}, []string{"--keep-open"})
+	pane := r.record("roam").Str("pane_id")
+	contains(t, r.wait("roam"), "RESULT: BLOCKED exit 3")
+	r.waitFor("the login shell", func() bool { return strings.Contains(r.output(pane), "fake shell idle") })
+	moved := r.provider.Move(pane)
+	again := r.process([]string{"run", "roam", "--cwd", r.cwd, "--", "sh", "-c", "echo second"}, 20*time.Second)
+	if again.code != 0 {
+		t.Fatalf("run again over a moved pane (-1: killed, still waiting after 20 s): %d %s%s", again.code,
+			again.stdout, again.stderr)
+	}
+	contains(t, again.stdout, "(closed the pane of its previous run, failed)")
+	if r.isOpen(moved) {
+		t.Fatal("the moved previous pane is open")
+	}
+	contains(t, r.wait("roam"), "  second\nRESULT: done")
+}
+
 func relabel(r *runs, pane, label string) {
 	r.provider.Synced(func() { r.provider.Panes[pane].Label = label })
 }

@@ -46,7 +46,10 @@ func (c *Core) say(format string, args ...any) { fmt.Fprintf(c.Stdout, format+"\
 func (c *Core) Handle(data Record) string { return data.Str(c.Provider.IDKeys()[0]) }
 
 // Locate is the job's window or tab where it is now (a moved one followed and its new IDs recorded); nil when gone.
-func (c *Core) Locate(data Record) (provider.IDs, error) {
+func (c *Core) Locate(data Record) (provider.IDs, error) { return c.locate(data, false) }
+
+// locate is Locate; held: the caller is inside Store.Locked, so a move is recorded without taking the lock again.
+func (c *Core) locate(data Record, held bool) (provider.IDs, error) {
 	if c.Handle(data) == "" {
 		return nil, nil
 	}
@@ -61,7 +64,9 @@ func (c *Core) Locate(data Record) (provider.IDs, error) {
 		}
 	}
 	if len(moved) > 0 {
-		if data.Truthy("token") {
+		if data.Truthy("token") && held {
+			c.Store.UpdateHeld(data.Str("name"), data.Str("token"), moved...)
+		} else if data.Truthy("token") {
 			c.Store.Update(data.Str("name"), data.Str("token"), moved...)
 		}
 		for index := 0; index < len(moved); index += 2 {
@@ -72,8 +77,11 @@ func (c *Core) Locate(data Record) (provider.IDs, error) {
 }
 
 // Close closes the job's window or tab when open; never fails the caller.
-func (c *Core) Close(data Record) {
-	found, err := c.Locate(data)
+func (c *Core) Close(data Record) { c.close(data, false) }
+
+// close is Close; held as in locate.
+func (c *Core) close(data Record, held bool) {
+	found, err := c.locate(data, held)
 	if err == nil && found != nil {
 		c.Provider.ClosePane(found.Str(c.Provider.IDKeys()[0]))
 	}
@@ -123,17 +131,23 @@ func (c *Core) Stray(workspace, name string) (string, error) {
 }
 
 // IsOpen is whether the job's pane is open.
-func (c *Core) IsOpen(data Record) (bool, error) {
-	found, err := c.Locate(data)
+func (c *Core) IsOpen(data Record) (bool, error) { return c.isOpen(data, false) }
+
+// isOpen is IsOpen; held as in locate.
+func (c *Core) isOpen(data Record, held bool) (bool, error) {
+	found, err := c.locate(data, held)
 	return found != nil, err
 }
 
 // WindowGone is a job that never got a runner and whose window or tab closed.
-func (c *Core) WindowGone(data Record) bool {
+func (c *Core) WindowGone(data Record) bool { return c.windowGone(data, false) }
+
+// windowGone is WindowGone; held as in locate.
+func (c *Core) windowGone(data Record, held bool) bool {
 	if data.Truthy("runner_pid") || c.Handle(data) == "" {
 		return false
 	}
-	open, err := c.IsOpen(data)
+	open, err := c.isOpen(data, held)
 	return err == nil && !open
 }
 
@@ -296,9 +310,11 @@ func (c *Core) Run(args RunArgs) error {
 		if old := c.Store.ReadRecord(name); old != nil {
 			olds = append(olds, old)
 		}
+		// this lock is held, so the provider calls record a moved pane without taking it again (a second flock blocks
+		// this process)
 		for _, old := range append(olds, c.Store.Shadowed(name)...) {
 			state := StateOf(old, true)
-			if !Final[state] && !c.WindowGone(old) {
+			if !Final[state] && !c.windowGone(old, true) {
 				return fail("%s is still %s (%s); wait for it (%s wait %s) or stop it (%s stop %s)", name, state,
 					c.Where(old), Prog, name, Prog, name)
 			}
@@ -311,12 +327,12 @@ func (c *Core) Run(args RunArgs) error {
 					"lane's evidence, so this run does not replace them. Use a different name, for example %s", name,
 					shown, owner, c.FreeName(name))
 			}
-			open, err := c.IsOpen(old)
+			open, err := c.isOpen(old, true)
 			if err != nil {
 				return err
 			}
 			if open {
-				c.Close(old)
+				c.close(old, true)
 				if replaced == "" {
 					replaced = fmt.Sprintf(" (closed the %s of its previous run, %s)", c.Provider.Place(), state)
 				}

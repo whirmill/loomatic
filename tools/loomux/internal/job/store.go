@@ -444,15 +444,22 @@ type Changes []any
 func (s *Store) Update(name, token string, changes ...any) (Record, error) {
 	var data Record
 	err := s.Locked(func() error {
-		data = s.ReadRecord(name)
-		if data == nil || data.Value("token") != token {
-			data = nil
-			return nil
-		}
-		apply(data, changes...)
-		return s.WriteRecord(name, data)
+		var err error
+		data, err = s.UpdateHeld(name, token, changes...)
+		return err
 	})
 	return data, err
+}
+
+// UpdateHeld is Update for a caller already inside Locked: a lock is never taken twice (flock is per open file, so
+// a second one blocks this very process).
+func (s *Store) UpdateHeld(name, token string, changes ...any) (Record, error) {
+	data := s.ReadRecord(name)
+	if data == nil || data.Value("token") != token {
+		return nil, nil
+	}
+	apply(data, changes...)
+	return data, s.WriteRecord(name, data)
 }
 
 func apply(data Record, changes ...any) {
