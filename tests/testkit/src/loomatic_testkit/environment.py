@@ -22,16 +22,18 @@ def source_environment(environ: Mapping[str, str]) -> dict[str, str]:
     env["LOOMATIC_REX_AGENT_SETUP"] = "0"
     # Nor the real Herdr CLI: it skips herdr integration install too (herdr_agents.py).
     env["LOOMATIC_HERDR_AGENT_SETUP"] = "0"
-    # No Rex notice on the terminal the gate runs in (mux_shared.terminal_notice): a test opts in with its own pty.
+    # No Rex notice on the terminal the gate runs in (loomux's shared.NoticeTerminal): a test opts in with its own pty.
+    # Both names: loomux reads LOOMUX_NOTICE_TTY, and its former name MUX_NOTICE_TTY for one release (#310).
+    env["LOOMUX_NOTICE_TTY"] = "none"
     env["MUX_NOTICE_TTY"] = "none"
     return env
 
 
-HEAVY_PREFIX = "LANE_HEAVY_"  # lane-heavy's variables (mux_heavy.ENV_PREFIX, SLOT_ENV, THREADS_ENV)
+HEAVY_PREFIX = "LANE_HEAVY_"  # lane-heavy's variables (loomux's heavy package: its prefix, slot and threads)
 # The caller's multiplexer session and harness homes, never inherited by the source checks.
 CALLER_VARIABLES = ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
-                    "REX_BIN_DIR", "REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
-                    "PI_ENGRAM_HOME")
+                    "REX_BIN_DIR", "REX_APP", "LOOMUX_BACKEND", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR",
+                    "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME")
 
 
 def hermetic_env(env: dict[str, str]) -> dict[str, str]:

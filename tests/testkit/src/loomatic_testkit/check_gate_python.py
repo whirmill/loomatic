@@ -28,8 +28,9 @@ ROOT = Path(__file__).resolve().parents[4]
 TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo", "tests/dotfiles", "installer/tests")
 MEMBER_TESTS = "tools/*/tests"  # each member's, as it moves in (#174)
 PACKAGE_TESTS = "pi-packages/*/test"  # pi-gpu's job-shell and one-kit-home suites
-SHARED = ("tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/fakes/fake_mux_fixtures.py",
-          "tools/engram/tests/engram_fixture.py")
+# The helper modules outside the test roots the suites share: none since their units became Go (Engram's fixture,
+# #306; mux's fakes, #310). A new one is listed here at its path.
+SHARED: tuple[str, ...] = ()
 SYSTEM_DIR = re.compile(r"/usr/bin(?![\w./-])")
 EXEMPT = re.compile(r"#\s*gate-python:\s*\S")
 PROBE = '''import os

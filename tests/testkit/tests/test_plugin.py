@@ -16,7 +16,8 @@ def test_the_hermetic_environment() -> None:
     env = hermetic_env(source_environment({
         "PATH": "/bin", "XDG_CONFIG_HOME": "/home/x/.config", "LANE_HEAVY_DIR": "/shared", "LOOMATIC_LANE": "l"}))
     assert env == {"PATH": "/bin", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
-                   "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0", "MUX_NOTICE_TTY": "none"}
+                   "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0",
+                   "LOOMUX_NOTICE_TTY": "none", "MUX_NOTICE_TTY": "none"}
 
 
 def test_the_run_points_lane_heavy_at_its_temporary_home() -> None:
@@ -52,6 +53,7 @@ def test_hermetic_env_strips_multiplexer_and_harness_variables() -> None:
         "REX_SERVER": "box",
         "REX_BIN_DIR": "/opt/rex",
         "REX_APP": "/Applications/Rex.app",
+        "LOOMUX_BACKEND": "rex",
         "MUX_BACKEND": "rex",
         "CODEX_HOME": "/real/codex",
         "CLAUDE_CONFIG_DIR": "/real/claude",
@@ -73,8 +75,8 @@ def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path:
     out_file = tmp_path / "observed.json"
     probe_vars = (
         "HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER",
-        "REX_BIN_DIR", "REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
-        "PI_ENGRAM_HOME",
+        "REX_BIN_DIR", "REX_APP", "LOOMUX_BACKEND", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR",
+        "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
     )
     (tmp_path / "test_probe.py").write_text(
         "import json, os\n"
@@ -101,6 +103,7 @@ def test_conftest_isolates_home_and_strips_caller_mux_and_harness_vars(tmp_path:
         "REX_SERVER": "box",
         "REX_BIN_DIR": "/opt/rex",
         "REX_APP": "/Applications/Rex.app",
+        "LOOMUX_BACKEND": "rex",
         "MUX_BACKEND": "rex",
         "CODEX_HOME": str(caller_home / ".codex"),
         "CLAUDE_CONFIG_DIR": str(caller_home / ".claude"),

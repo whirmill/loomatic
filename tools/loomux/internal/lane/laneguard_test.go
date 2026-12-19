@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -135,7 +136,7 @@ func digestOf(t *testing.T, path string) string {
 }
 
 func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
-	// The manifest's commands still run laneguard.py until the switchover (PR B) names `mux --as=herdr_laneguard`.
+	// Since the switchover (#310) every command runs the loomux binary's laneguard entry, and nothing without it.
 	var manifest struct {
 		ID     string `toml:"id"`
 		Events []struct {
@@ -146,8 +147,7 @@ func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
 	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/loomux/herdr-plugins/laneguard/herdr-plugin.toml"), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	launcher := `py="$HOME/.local/lib/loomatic/python3"; [ -f "$py" ] && [ -x "$py" ] || py=python3; ` +
-		`exec "$py" "$HERDR_PLUGIN_ROOT/laneguard.py"`
+	launcher := `b="$HOME/.local/bin/loomux"; [ -f "$b" ] && [ -x "$b" ] || exit 0; exec "$b" --as=` + LaneguardEntry
 	var on []string
 	for _, event := range manifest.Events {
 		on = append(on, event.On)
@@ -314,5 +314,45 @@ func TestFailuresAndAMissingLibraryAreSilent(t *testing.T) {
 	}
 	if done := h.run("HERDR_PLUGIN_EVENT_JSON=not json"); done.code != 0 || done.stdout != "" || done.stderr != "" {
 		t.Error(done)
+	}
+}
+
+// The plugin's command, as Herdr runs it: the installed loomux binary's laneguard entry with the event on stdin, and a
+// silent success while loomux is not installed (a Go-less home keeps the plugin linked, #308) or is no executable file.
+func TestThePluginCommandRunsTheInstalledLoomuxOrNothing(t *testing.T) {
+	var manifest struct {
+		Events []struct {
+			Command []string `toml:"command"`
+		} `toml:"events"`
+	}
+	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/loomux/herdr-plugins/laneguard/herdr-plugin.toml"), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	run := func() (string, error) {
+		command := exec.Command(manifest.Events[0].Command[0], manifest.Events[0].Command[1:]...)
+		command.Env = gokit.Env(t, "HOME="+home, "PATH="+gokit.SystemPath())
+		command.Stdin = strings.NewReader(`{"event": "pane.closed"}`)
+		out, err := command.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(); err != nil || out != "" {
+		t.Fatalf("without loomux: %q %v", out, err)
+	}
+	binary := filepath.Join(home, ".local/bin/loomux")
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s|' \"$@\"; cat\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil || out != "" {
+		t.Fatalf("a loomux that is no executable: %q %v", out, err)
+	}
+	if err := os.Chmod(binary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil || out != "--as="+LaneguardEntry+`|{"event": "pane.closed"}` {
+		t.Fatalf("with loomux: %q %v", out, err)
 	}
 }

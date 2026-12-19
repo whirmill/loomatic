@@ -69,7 +69,8 @@ def test_every_test_file_runs(checkout: None) -> None:
     files = sorted(path for root in PYTHON_TEST_ROOTS for directory in ROOT.glob(root)
                    for path in directory.rglob("test_*.py"))
     assert ROOT / "tests/repo/test_test_files.py" in files
-    assert ROOT / "tools/mux/tests/lane/test_lane_core.py" in files
+    # A globbed root's files are found too (tools/*/tests held mux's Python suites until the loomux switchover, #310).
+    assert ROOT / "pi-packages/pi-gpu/test/test_gpu_job_shell.py" in files
     assert [str(path.relative_to(ROOT)) for path in files if not has_tests(path)] == [], \
         "pytest finds no test in these files"
 

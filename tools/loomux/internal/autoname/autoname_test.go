@@ -175,7 +175,7 @@ func label(state fakeState, kind string) any {
 	return state.Panes[0]["label"]
 }
 
-// test_manifest_subscribes_one_event_and_runs_the_script (the command line it runs is PR B's: the Go entry)
+// test_manifest_subscribes_one_event_and_runs_the_script (its command runs the loomux binary's entry, #310)
 func TestManifestSubscribesOneEvent(t *testing.T) {
 	var manifest struct {
 		ID     string `toml:"id"`
@@ -189,6 +189,11 @@ func TestManifestSubscribesOneEvent(t *testing.T) {
 	}
 	if manifest.ID != "loomatic.autoname" || len(manifest.Events) != 1 || manifest.Events[0].On != "pane.agent_status_changed" {
 		t.Fatalf("%+v", manifest)
+	}
+	// It runs the installed loomux binary's autoname entry, and nothing while loomux is not installed (#310).
+	launcher := `b="$HOME/.local/bin/loomux"; [ -f "$b" ] && [ -x "$b" ] || exit 0; exec "$b" --as=` + Entry
+	if got := manifest.Events[0].Command; len(got) != 3 || got[0] != "/bin/sh" || got[1] != "-c" || got[2] != launcher {
+		t.Fatalf("command %q", got)
 	}
 }
 

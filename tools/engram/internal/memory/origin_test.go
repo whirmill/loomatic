@@ -1,8 +1,8 @@
 package memory
 
 // normalize_remote: the cases of tests/repo/test_origin_normalization.py's EXPECTED, plus edge forms, recorded from
-// the former Python engram_app.base (Python 3.14, before its removal, #306). That test checks mux_shared's Python copy
-// gives the same results and that this table holds each URL ("" where the Python gives None), as for forge-task's.
+// the former Python engram_app.base (Python 3.14, before its removal, #306). That test checks this table holds each URL
+// ("" where the Python gave None) with the same result as loomux's and forge-task's.
 
 import "testing"
 
