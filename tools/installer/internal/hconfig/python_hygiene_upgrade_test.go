@@ -225,7 +225,7 @@ func TestAHomeSyncedBeforeTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 	syncTwice(t, home, "claude", "orchestration", "engram-memory")
 	notify := must(hconfig.NotifyHooks(home))
 	if got := commands(t, settings); !reflect.DeepEqual(got, map[string][]string{
-		"PreToolUse":   {"local-hook", firstCommand(notify, "PreToolUse")},
+		"PreToolUse":   {"local-hook", firstCommand(notify, "PreToolUse"), must(hconfig.BgGuardCommand(home))},
 		"Notification": {firstCommand(notify, "Notification")},
 		"SessionStart": {engram, "local-hook"}, "PostCompact": {engram}}) {
 		t.Errorf("claude %v", got)
@@ -274,7 +274,7 @@ func TestAHomeSyncedBeforeTheGuardFailedClosedEndsWithOneManagedGroupPerEvent(t 
 	syncTwice(t, home, "claude", "orchestration")
 	notify := must(hconfig.NotifyHooks(home))
 	got := commands(t, settings)
-	if want := []string{"local-hook", firstCommand(notify, "PreToolUse")}; !reflect.DeepEqual(got["PreToolUse"], want) {
+	if want := []string{"local-hook", firstCommand(notify, "PreToolUse"), must(hconfig.BgGuardCommand(home))}; !reflect.DeepEqual(got["PreToolUse"], want) {
 		t.Errorf("PreToolUse %v", got["PreToolUse"])
 	}
 	if want := []string{firstCommand(notify, "Notification")}; !reflect.DeepEqual(got["Notification"], want) {
@@ -348,7 +348,7 @@ func TestAHomeSyncedDuringTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 		"SessionStart", []any{old["codex_session"]})))
 	syncTwice(t, home, "claude", "orchestration")
 	got := commands(t, settings)
-	if want := []string{"local-hook", firstCommand(notify, "PreToolUse")}; !reflect.DeepEqual(got["PreToolUse"], want) {
+	if want := []string{"local-hook", firstCommand(notify, "PreToolUse"), must(hconfig.BgGuardCommand(home))}; !reflect.DeepEqual(got["PreToolUse"], want) {
 		t.Errorf("PreToolUse %v", got["PreToolUse"])
 	}
 	if want := []string{firstCommand(notify, "Notification")}; !reflect.DeepEqual(got["Notification"], want) {

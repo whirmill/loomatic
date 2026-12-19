@@ -620,8 +620,9 @@ Three tiers, in every harness and lane: (1) **foreground** for short commands (u
 auto-yield rescues a slow one); (2) **`loomux-job`** for long one-shot jobs (builds, full suites, benchmarks, CI watches,
 downloads): `loomux-job run <name> -- <command>` returns at once, waited on per harness like a lane ([loomux-job](loomux.md#loomux-job)),
 taking no lane budget; (3) **`loomux-service`** for servers and watchers ([loomux-service](loomux.md#rex-service),
-[on Herdr](herdr.md#persistent-services)), Docker for databases. Native background tasks host these waits. **Never
-background a command with `&`.**
+[on Herdr](herdr.md#persistent-services)), Docker for databases. Native background tasks host only these waits: inside Rex or
+Herdr Claude Code's `bg-guard` hook denies any other background launch
+([background launches](loomux.md#background-launches)). **Never background a command with `&`.**
 
 ## 11. Settings and state
 

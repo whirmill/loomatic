@@ -161,8 +161,21 @@ func quotedPaths(home string, relative ...string) ([]string, error) {
 	return out, nil
 }
 
-// Hooks is managed hook groups: event -> one matcher group (an *Object with hooks), in order.
+// Hooks is managed hook groups: event -> one matcher group (an *Object with hooks) or a list of them ([]any of
+// *Object, several matchers on one event), in order. A managed group is known by its first hook's command.
 type Hooks = *py.Object
+
+// Groups is the matcher groups of one managed event (Hooks' value).
+func Groups(value any) []*py.Object {
+	if group, ok := value.(*py.Object); ok {
+		return []*py.Object{group}
+	}
+	var out []*py.Object
+	for _, item := range py.Iter(value) {
+		out = append(out, item.(*py.Object))
+	}
+	return out
+}
 
 func hook(command string) *py.Object {
 	return py.NewObject("type", "command", "command", command, "timeout", int64(10))
@@ -207,6 +220,38 @@ func NotifyHooks(home string) (Hooks, error) {
 	return py.NewObject(
 		"PreToolUse", py.NewObject("matcher", "^AskUserQuestion$", "hooks", []any{hook(command)}),
 		"Notification", py.NewObject("matcher", "permission_prompt", "hooks", []any{hook(command)})), nil
+}
+
+// BgGuardCommand is Claude Code's background-launch guard (PreToolUse on Bash, #332): a POSIX sh prefilter returns
+// at once, spawning nothing, when LOOMUX_BG_GUARD=0, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the
+// loomux binary, or when the payload asks for no background run; otherwise `loomux --as=bg-guard` judges it on the
+// payload and prints a denial. It always exits 0: a failing guard never blocks a call.
+func BgGuardCommand(home string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	loomux := paths[0]
+	return `[ "${LOOMUX_BG_GUARD:-}" != 0 ] && { [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` +
+		executable(loomux) + ` || exit 0; i=$(cat); case $i in *'"run_in_background"'*true*) ;; *) exit 0;; esac; ` +
+		`printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
+}
+
+// LoomuxHooks is Claude Code's loomux groups, owned together so that no sync of one drops the other (DropHookMatching
+// keeps only the commands it is given): the root notifier's (NotifyHooks) and the background-launch guard, PreToolUse
+// on Bash, beside the notifier's PreToolUse group.
+func LoomuxHooks(home string) (Hooks, error) {
+	notify, err := NotifyHooks(home)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := BgGuardCommand(home)
+	if err != nil {
+		return nil, err
+	}
+	return py.NewObject(
+		"PreToolUse", []any{notify.Value("PreToolUse"), py.NewObject("matcher", "^Bash$", "hooks", []any{hook(guard)})},
+		"Notification", notify.Value("Notification")), nil
 }
 
 // SafeTarget refuses symlinks on the way to path; allowedLink ("" for none) admits links resolving inside it.
@@ -344,8 +389,10 @@ func ManagedCommands(managed ...Hooks) map[string]bool {
 	out := map[string]bool{}
 	for _, groups := range managed {
 		for _, event := range groups.Keys() {
-			for _, item := range py.Iter(py.Get(groups.Value(event), "hooks")) {
-				out[py.Text(py.Get(item, "command"))] = true
+			for _, group := range Groups(groups.Value(event)) {
+				for _, item := range py.Iter(py.Get(group, "hooks")) {
+					out[py.Text(py.Get(item, "command"))] = true
+				}
 			}
 		}
 	}
@@ -441,7 +488,8 @@ func asDictOrNil(value any) any {
 	return nil
 }
 
-// MergeHooks adds or updates only groups running the managed command; it keeps the rest.
+// MergeHooks adds or updates only groups running a managed command (each of an event's managed groups in turn, its
+// first hook's command); it keeps the rest.
 func MergeHooks(current any, managed Hooks, label string) (*py.Object, error) {
 	if current == nil {
 		current = py.NewObject()
@@ -452,7 +500,6 @@ func MergeHooks(current any, managed Hooks, label string) (*py.Object, error) {
 	}
 	result := py.DeepCopy(object).(*py.Object)
 	for _, event := range managed.Keys() {
-		group := managed.Value(event).(*py.Object)
 		value := result.SetDefault(event, []any{})
 		groups, isList := value.([]any)
 		allObjects := isList
@@ -464,31 +511,39 @@ func MergeHooks(current any, managed Hooks, label string) (*py.Object, error) {
 		if !allObjects {
 			return nil, fmt.Errorf("%s hooks.%s must be an array of objects", label, event)
 		}
-		command := py.Get(py.Get(group, "hooks").([]any)[0], "command")
-		var owned []int
-		for index, item := range groups {
-			hooks, ok := py.Get(item, "hooks").([]any)
-			if !ok {
-				continue
-			}
-			for _, entry := range hooks {
-				if entryObject, ok := py.AsDict(entry); ok && py.Equal(entryObject.Value("command"), command) {
-					owned = append(owned, index)
-					break
-				}
-			}
-		}
-		if len(owned) > 0 {
-			groups[owned[0]] = py.DeepCopy(group)
-			for index := len(owned) - 1; index >= 1; index-- {
-				groups = slices.Delete(groups, owned[index], owned[index]+1)
-			}
-		} else {
-			groups = append(groups, py.DeepCopy(group))
+		for _, group := range Groups(managed.Value(event)) {
+			groups = mergeGroup(groups, group)
 		}
 		result.Set(event, groups)
 	}
 	return result, nil
+}
+
+// mergeGroup is groups with the managed group in place of the first one running its command (the later ones
+// removed), else appended.
+func mergeGroup(groups []any, group *py.Object) []any {
+	command := py.Get(py.Get(group, "hooks").([]any)[0], "command")
+	var owned []int
+	for index, item := range groups {
+		hooks, ok := py.Get(item, "hooks").([]any)
+		if !ok {
+			continue
+		}
+		for _, entry := range hooks {
+			if entryObject, ok := py.AsDict(entry); ok && py.Equal(entryObject.Value("command"), command) {
+				owned = append(owned, index)
+				break
+			}
+		}
+	}
+	if len(owned) == 0 {
+		return append(groups, py.DeepCopy(group))
+	}
+	groups[owned[0]] = py.DeepCopy(group)
+	for index := len(owned) - 1; index >= 1; index-- {
+		groups = slices.Delete(groups, owned[index], owned[index]+1)
+	}
+	return groups
 }
 
 // hookFileLabels is a JSON hook file's labels by the harness whose hooks it holds: its reader's label and shape, and
