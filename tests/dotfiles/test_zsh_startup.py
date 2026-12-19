@@ -2,6 +2,7 @@
 """Exercise managed zsh startup in an isolated HOME without real secrets."""
 from __future__ import annotations
 
+import atexit
 import os
 import pty
 import re
@@ -158,6 +159,32 @@ def run_tty_session(env: dict[str, str], cwd: Path, lines: list[str]) -> str:
             os.close(slave)
 
 
+_GIT_FF_DEFAULT: list[Path] = []
+
+
+def git_ff_default() -> Path:
+    """The real git-ff-default: the loomux binary of this checkout (#310), built once with the `go` on PATH (CI's
+    pinned one) and linked under that name, which picks the command. Without a go: a failure in CI, else a skip."""
+    if _GIT_FF_DEFAULT:
+        return _GIT_FF_DEFAULT[0]
+    go = shutil.which("go")
+    if go is None:
+        if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+            raise AssertionError("no go on PATH to build git-ff-default (the loomux binary)")
+        raise unittest.SkipTest("no go on PATH to build git-ff-default (the loomux binary)")
+    directory = Path(tempfile.mkdtemp(prefix="git-ff-default-"))
+    atexit.register(shutil.rmtree, directory, True)
+    binary = directory / "loomux"
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("GO", "CGO_"))
+           or key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
+    env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly", GOWORK="off", CGO_ENABLED="0", GOENV="off")
+    subprocess.run([go, "build", "-trimpath", "-buildvcs=false", "-o", str(binary), "./tools/loomux/cmd/loomux"],
+                   cwd=ROOT, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+    (directory / "git-ff-default").symlink_to("loomux")
+    _GIT_FF_DEFAULT.append(directory / "git-ff-default")
+    return _GIT_FF_DEFAULT[0]
+
+
 def ff_fixture(home: Path) -> tuple[dict[str, str], Path, Path, Path]:
     """The hook on, git-ff-default (the real one, logging its calls) on PATH, and a clone of a bare origin."""
     env = fixture(home)
@@ -170,7 +197,7 @@ def ff_fixture(home: Path) -> tuple[dict[str, str], Path, Path, Path]:
                 "GIT_COMMITTER_EMAIL": "t@example.invalid"})
     wrapper = home / ".local/bin/git-ff-default"
     wrapper.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/ff-calls"\n'
-                       f'exec "{sys.executable}" "{ROOT / "tools/mux/bin/git-ff-default"}" "$@"\n', encoding="utf-8")
+                       f'exec "{git_ff_default()}" "$@"\n', encoding="utf-8")
     wrapper.chmod(0o755)
     origin, upstream, clone = home / "origin.git", home / "upstream", home / "Sources/o/r"
 

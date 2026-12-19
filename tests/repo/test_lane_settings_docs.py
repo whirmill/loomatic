@@ -1,6 +1,6 @@
 """No document names a lane setting that became a module constant with #234 (stage 13c, P3), nor the test kit's seam
 for module constants (LOOMATIC_TEST_CONSTANTS, loomatic_testkit.constants): what a user reads names only the
-settings the lane tools read (tools/mux/tests/tools/test_lane_settings.py)."""
+settings the lane tools read (tools/loomux/internal/lane/settings_test.go)."""
 from __future__ import annotations
 
 import re
@@ -29,7 +29,8 @@ def documents() -> list[Path]:
     paths = [*(ROOT / "docs").rglob("*.md"), *(ROOT / "skills").rglob("*.md"), *(ROOT / "contracts").rglob("*"),
              *(ROOT / "pi-packages").glob("*/README.md"), *(ROOT / "tools").glob("*/README.md"),
              ROOT / "README.md", ROOT / "AGENTS.md", ROOT / "CLAUDE.md", ROOT / "GEMINI.md",
-             ROOT / "tools/mux/lib/mux_lane/texts.py"]
+             ROOT / "tools/loomux/internal/lane/texts.go"]
+    assert (ROOT / "tools/loomux/internal/lane/texts.go").is_file(), "the lane help texts moved"
     return sorted(path for path in paths if path.is_file())
 
 
