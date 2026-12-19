@@ -168,6 +168,31 @@ func TestARunningCopyUnderTheFormerDirectoryIsStoppedAndNeverReplacedOrCleanedAw
 	want(t, len(r.names()), 0)
 }
 
+func TestARunRefusedByAFormerCopyClosesNoPaneOfAnyCopyFirst(t *testing.T) {
+	r := newRuns(t)
+	former := filepath.Join(r.home, "state/mux-job/fake")
+	r.runJob("dup", []string{"sh", "-c", "sleep 600"}, nil)
+	r.started("dup")
+	os.MkdirAll(filepath.Dir(former), 0o755)
+	if err := os.Rename(r.dir, former); err != nil {
+		t.Fatal(err)
+	}
+	// the job's own record (checked first): a finished --keep-open run whose pane is still open
+	kept := r.provider.AddPane(LabelOf("dup"), "")
+	r.fabricate("dup", "failed", 5, "keep_open", true, "pane_id", kept, "workspace_id", "ws1")
+	refused := r.cli([]string{"run", "dup", "--cwd", r.cwd, "--", "sh", "-c", "echo new"})
+	if refused.code == 0 {
+		t.Fatalf("a run replaced a running former copy: %s", refused.stdout)
+	}
+	contains(t, refused.stderr, "dup is still running")
+	if !r.isOpen(kept) || len(r.calls("close_pane")) != 0 {
+		t.Fatal("a refused run closed the finished copy's pane before the running copy refused it")
+	}
+	want(t, r.jobs.Store.ReadRecord("dup").Str("state"), "failed")
+	// cleanup: the running former copy's group (its pane once closed, the fake finds the other job-dup pane by label)
+	r.cli([]string{"stop", "dup"})
+}
+
 func TestEveryRecordChangeHoldsTheFormerDirectorysLockToo(t *testing.T) {
 	home(t)
 	store := &Store{Backend: "fake"}

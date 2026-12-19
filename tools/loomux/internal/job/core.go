@@ -310,9 +310,11 @@ func (c *Core) Run(args RunArgs) error {
 		if old := c.Store.ReadRecord(name); old != nil {
 			olds = append(olds, old)
 		}
-		// this lock is held, so the provider calls record a moved pane without taking it again (a second flock blocks
-		// this process)
-		for _, old := range append(olds, c.Store.Shadowed(name)...) {
+		// every copy is checked before any pane closes, so a refused run changes nothing; this lock is held, so the
+		// provider calls record a moved pane without taking it again (a second flock blocks this process)
+		copies := append(olds, c.Store.Shadowed(name)...)
+		opens := make([]bool, len(copies))
+		for index, old := range copies {
 			state := StateOf(old, true)
 			if !Final[state] && !c.windowGone(old, true) {
 				return fail("%s is still %s (%s); wait for it (%s wait %s) or stop it (%s stop %s)", name, state,
@@ -331,10 +333,14 @@ func (c *Core) Run(args RunArgs) error {
 			if err != nil {
 				return err
 			}
-			if open {
+			opens[index] = open
+		}
+		for index, old := range copies {
+			if opens[index] {
 				c.close(old, true)
 				if replaced == "" {
-					replaced = fmt.Sprintf(" (closed the %s of its previous run, %s)", c.Provider.Place(), state)
+					replaced = fmt.Sprintf(" (closed the %s of its previous run, %s)", c.Provider.Place(),
+						StateOf(old, true))
 				}
 			}
 		}
