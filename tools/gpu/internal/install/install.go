@@ -743,6 +743,8 @@ func LoadSecrets(environ map[string]string, home string, names []string, label s
 		}
 		script := `unset ZSH_SECRETS_CONFIG_LOADED; source "$1" >/dev/null 2>&1 || exit 1; printf "` +
 			strings.Repeat(`%s\0`, len(names)) + `" ` + strings.Join(quoted, " ")
+		// The script is built only from names checked above as UPPER_CASE identifiers; the secrets file is $1.
+		// nosemgrep: subprocess-shell-true-go
 		command := exec.Command(shell, "-fc", script, "pi-bootstrap", secrets)
 		command.Env = envList(environ)
 		var stdout bytes.Buffer

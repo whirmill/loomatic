@@ -187,6 +187,8 @@ const DevNull = "\x00devnull"
 func Bash(t testing.TB, script string, args ...string) Result {
 	t.Helper()
 	environ := gokit.Env(t, "PATH="+gokit.SystemPath())
+	// The test kit's helper: script is the calling test's own fixture.
+	// nosemgrep: subprocess-shell-true-go
 	return Run(t, environ, DevNull, "", 30*time.Second, append([]string{"bash", "-c", script, "-"}, args...)...)
 }
 

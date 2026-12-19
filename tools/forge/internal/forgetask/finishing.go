@@ -249,6 +249,8 @@ func (a *app) removeWorktree(repo *Repo, branch, head, path, defaultPath string,
 	// One push that deletes the remote branch only while it is still at --head (the lease); a push landing on it in
 	// the meantime keeps it. The lease guards this deletion alone; nothing is forced.
 	ref := "refs/heads/" + branch
+	// Deliberate: only with --delete-branches, after the merge is verified, leased to --head.
+	// nosemgrep: irreversible-git-in-code-go
 	pushed, err := a.run(defaultPath, false, "git", "push", "--force-with-lease="+ref+":"+head, repo.Remote, ":"+ref)
 	if err != nil {
 		return nil, err
