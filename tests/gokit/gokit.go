@@ -9,7 +9,9 @@
 // multiplexer session or harness home of the caller, no test constants, no credential; the source settings set) and
 // points HOME at a temporary directory for the package's run, removed at its end (LOOMATIC_TEST_HOME names it,
 // LANE_HEAVY_DIR is inside it); Go's build and module caches stay the caller's (GOCACHE, GOMODCACHE: a go build a test
-// starts finds the modules offline). A test that needs a home of its own takes Home(t); a process it starts gets
+// starts finds the modules offline) and its telemetry is off (GoTelemetryDir: a real go writes none into a test's home,
+// #340; an environment built from scratch adds GoTelemetry). A test that needs a home of its own takes Home(t); a
+// process it starts gets
 // Env(t) (immutable, safe with t.Parallel()), its PATH built with SystemPath, and Constants for the test constants
 // seam. ReadTOML reads a TOML file with github.com/BurntSushi/toml.
 package gokit
@@ -376,22 +378,75 @@ func goCaches(environ []string, goos string) []string {
 	return entries
 }
 
-// Main runs a package's tests in the hermetic environment: the process environment scrubbed (Scrub), HOME,
-// LOOMATIC_TEST_HOME and LANE_HEAVY_DIR in a temporary home made for the run and removed after it, Go's caches the
-// caller's (goCaches). It returns the exit code for os.Exit.
-func Main(m *testing.M) int {
-	home, err := os.MkdirTemp("", "loomatic-test-home-")
-	if err == nil {
-		home, err = filepath.EvalSymlinks(home)
+// GoTelemetryDir is the go command's telemetry directory for tests (TEST_TELEMETRY_DIR: cmd/go, compile, link, vet
+// and asm read it through cmd/internal/telemetry in place of the user configuration directory's go/telemetry). Main
+// points it at a directory of the run, outside every home, whose mode file says off: a real go a test starts then
+// writes no telemetry and starts no telemetry child. Otherwise every go command but `go telemetry off` writes under
+// $HOME/.config/go/telemetry and leaves a detached child writing there after it exits, which races the removal of a
+// temporary home ("directory not empty", #340).
+const GoTelemetryDir = "TEST_TELEMETRY_DIR"
+
+// GoTelemetry is the run's GoTelemetryDir entry (KEY=VALUE), for an environment a test builds from scratch to start a
+// real go: Env and this process's environment already carry it.
+func GoTelemetry() string {
+	return GoTelemetryDir + "=" + os.Getenv(GoTelemetryDir)
+}
+
+// GoTelemetryIn returns the go telemetry directories a go started with HOME at home would write without
+// GoTelemetryDir (the user configuration directory's go/telemetry: ~/.config on Linux, ~/Library/Application Support
+// on darwin) that exist.
+func GoTelemetryIn(home string) []string {
+	var found []string
+	for _, config := range []string{".config", "Library/Application Support"} {
+		dir := filepath.Join(home, config, "go/telemetry")
+		if _, err := os.Lstat(dir); err == nil {
+			found = append(found, dir)
+		}
 	}
+	return found
+}
+
+// NoGoTelemetry fails the test when a go it started with HOME at home wrote telemetry there (GoTelemetryIn): the
+// telemetry child that goes with it would race the home's removal.
+func NoGoTelemetry(t testing.TB, home string) {
+	t.Helper()
+	if found := GoTelemetryIn(home); len(found) > 0 {
+		t.Errorf("a go wrote telemetry into the test home: %s", strings.Join(found, ", "))
+	}
+}
+
+// tempDir is a new owner-only directory of the system's temporary directory, its symbolic links resolved.
+func tempDir(pattern string) (string, error) {
+	dir, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// Main runs a package's tests in the hermetic environment: the process environment scrubbed (Scrub), HOME,
+// LOOMATIC_TEST_HOME and LANE_HEAVY_DIR in a temporary home made for the run and removed after it, the go telemetry
+// off in a directory of the run (GoTelemetryDir), Go's caches the caller's (goCaches). It returns the exit code for
+// os.Exit.
+func Main(m *testing.M) int {
+	home, err := tempDir("loomatic-test-home-")
 	if err != nil {
 		os.Stderr.WriteString("gokit: cannot make the temporary home: " + err.Error() + "\n")
 		return 1
 	}
 	defer os.RemoveAll(home)
+	telemetry, err := tempDir("loomatic-go-telemetry-")
+	if err == nil {
+		defer os.RemoveAll(telemetry)
+		err = os.WriteFile(filepath.Join(telemetry, "mode"), []byte("off"), 0o600)
+	}
+	if err != nil {
+		os.Stderr.WriteString("gokit: cannot turn the go telemetry off: " + err.Error() + "\n")
+		return 1
+	}
 	caches := goCaches(os.Environ(), runtime.GOOS)
 	if err := apply(With(Scrub(os.Environ()), append(caches, "HOME="+home, TestHome+"="+home,
-		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"))...)); err != nil {
+		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"), GoTelemetryDir+"="+telemetry)...)); err != nil {
 		os.Stderr.WriteString("gokit: cannot set the hermetic environment: " + err.Error() + "\n")
 		return 1
 	}

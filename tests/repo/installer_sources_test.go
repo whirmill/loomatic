@@ -349,6 +349,7 @@ func TestThePinnedGoReachesATestHomeWithItsModuleCache(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Errorf("an offline build with the home's Go: %v\n%s", err, output)
 	}
+	gokit.NoGoTelemetry(t, os.Getenv("HOME")) // the run's home, which gokit.Main removes (#340)
 }
 
 func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t *testing.T) {
@@ -382,6 +383,7 @@ func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t
 	if result.code != 0 {
 		t.Fatalf("install: exit %d:\n%s%s", result.code, tail(result.stdout, 3000), tail(result.stderr, 3000))
 	}
+	gokit.NoGoTelemetry(t, home) // its builds ran the pinned Go with HOME there (#340)
 	// Every Python launcher went with its unit's Go port: a launcher left is a shell script, which keeps every byte
 	// of its repository copy and runs no Python (the hooks' Python, the managed CPython, is no longer installed: #311).
 	if len(manifest.launchers) == 0 {

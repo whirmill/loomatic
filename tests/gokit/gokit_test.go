@@ -161,6 +161,58 @@ func TestMainIsolatesThePackagesRun(t *testing.T) {
 	}
 }
 
+// A real go a test starts, with Env's home or a from-scratch environment with GoTelemetry, writes no telemetry into
+// the home (its telemetry child would race the home's removal, #340) nor into the run's telemetry directory.
+func TestARealGoWritesNoTelemetryIntoATestHome(t *testing.T) {
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		goBinary = filepath.Join(runtime.GOROOT(), "bin", "go")
+	}
+	telemetry := os.Getenv(GoTelemetryDir)
+	if telemetry == "" || strings.HasPrefix(telemetry, os.Getenv("HOME")+string(filepath.Separator)) {
+		t.Fatalf("%s %q is not a directory of the run outside its home", GoTelemetryDir, telemetry)
+	}
+	if mode, err := os.ReadFile(filepath.Join(telemetry, "mode")); err != nil || string(mode) != "off" {
+		t.Fatalf("the run's go telemetry mode: %q %v", mode, err)
+	}
+	scratch := Home(t)
+	for name, env := range map[string][]string{
+		"Env":          Env(t, "PATH="+SystemPath()),
+		"from scratch": {"HOME=" + scratch, "PATH=" + SystemPath(), "GOTOOLCHAIN=local", GoTelemetry()},
+	} {
+		home, _ := Lookup(env, "HOME")
+		command := exec.Command(goBinary, "env", "GOVERSION")
+		command.Env, command.Dir = env, home
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%s: go env: %v\n%s", name, err, output)
+		}
+		if found := GoTelemetryIn(home); len(found) > 0 {
+			t.Errorf("%s: a real go wrote telemetry into the test home: %v", name, found)
+		}
+	}
+	if entries, err := os.ReadDir(telemetry); err != nil || len(entries) != 1 || entries[0].Name() != "mode" {
+		t.Errorf("the run's telemetry directory holds more than its mode: %v %v", entries, err)
+	}
+}
+
+func TestGoTelemetryInFindsTheUserConfigurationDirectorysTelemetry(t *testing.T) {
+	home := Home(t)
+	if found := GoTelemetryIn(home); found != nil {
+		t.Fatalf("an empty home: %v", found)
+	}
+	var want []string
+	for _, config := range []string{".config", "Library/Application Support"} {
+		dir := filepath.Join(home, config, "go/telemetry")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, dir)
+		if found := GoTelemetryIn(home); !slices.Equal(found, want) {
+			t.Fatalf("found %v, want %v", found, want)
+		}
+	}
+}
+
 func TestEnvGivesAStartedProcessItsOwnHome(t *testing.T) {
 	t.Setenv("REX_BLOCK", "block:caller")
 	env := Env(t, "EXTRA=1", "PATH="+SystemPath())
