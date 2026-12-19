@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 type herdrServer struct {
@@ -17,9 +18,30 @@ type herdrServer struct {
 	args  []string
 }
 
+// save replaces the state whole (a sibling file renamed over it): a concurrent reader never sees it truncated.
 func (s *herdrServer) save() {
 	data, _ := json.Marshal(s.state)
-	os.WriteFile(s.path, data, 0o644)
+	scratch := fmt.Sprintf("%s.%d.tmp", s.path, os.Getpid())
+	if os.WriteFile(scratch, data, 0o644) == nil {
+		os.Rename(scratch, s.path)
+	}
+}
+
+// lockedHerdrServer is herdrServerMain under the state's lock (<state>.lock beside it): each call reads, changes and
+// saves the state with no other call in between, so concurrent calls (a watch's polls beside the test's own) never
+// read a half-written state or save over each other's changes.
+func lockedHerdrServer(args []string) int {
+	state := os.Getenv("FAKE_STATE")
+	if state == "" {
+		return herdrServerMain(args)
+	}
+	lock, err := os.OpenFile(strings.TrimSuffix(state, filepath.Ext(state))+".lock", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		panic(err)
+	}
+	defer lock.Close()
+	syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	return herdrServerMain(args)
 }
 
 func (s *herdrServer) out(result any) int {
