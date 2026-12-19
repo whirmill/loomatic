@@ -103,7 +103,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                               "remembered overlay's mux config, else the existing file, says which; with none, the "
                               "interactive selector asks, and --yes installs no backend and says how to choose. On "
                               "Linux, Herdr is the local terminal UI and Rex a server. Same file as `mux backend set` "
-                              "(docs/mux.md, Backend choice).")
+                              "(docs/loomux.md, Backend choice).")
 
     doctor = subparsers.add_parser("doctor", help="Validate manifest and platform state.")
     doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")

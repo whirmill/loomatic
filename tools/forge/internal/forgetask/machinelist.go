@@ -2,7 +2,7 @@ package forgetask
 
 // The saved machines, whichever multiplexer saved them: Rex hosts and Herdr machines, this machine's backend first (the
 // former Python's forge/machine_list.py, removed by #307). They come from the machine registry, `mux hosts --json
-// --timeout=S` (docs/mux.md); mux is checked at this boundary, not trusted: an exit status it never documents, output
+// --timeout=S` (docs/loomux.md); loomux is checked at this boundary, not trusted: an exit status it never documents, output
 // that is not its schema-1 JSON or over maxRegistryBytes is no registry; a host's ssh_target passes usableTarget and
 // its enabled must be a boolean, else the host is listed skipped with the reason. Both sources: one entry per SSH
 // target (resolved with `ssh -G`, which never connects); the entry of this machine's backend wins.

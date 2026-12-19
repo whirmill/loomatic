@@ -127,7 +127,7 @@ rules:
   - id: shell-background-ampersand
     languages: [bash]
     severity: WARNING
-    message: A command backgrounded with & outlives its caller unowned; use mux-job or mux-service, or wait for it.
+    message: A command backgrounded with & outlives its caller unowned; use loomux-job or loomux-service, or wait for it.
     patterns:
       - pattern: ... &
       # Waited for at once (its pid taken first, or not): the caller owns it.

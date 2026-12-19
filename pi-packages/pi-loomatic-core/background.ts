@@ -498,7 +498,7 @@ export function createBackground(deps: Deps) {
 				let name = words[0];
 				const all = names();
 				if (!name) {
-					if (!all.length) return ctx.ui.notify("No background jobs. Ctrl+B moves a running bash command here; mux-job runs long ones in their own pane.", "info");
+					if (!all.length) return ctx.ui.notify("No background jobs. Ctrl+B moves a running bash command here; loomux-job runs long ones in their own pane.", "info");
 					const labels = all.map((entry) => describe(entry)?.label ?? entry);
 					if (!ctx.hasUI) return ctx.ui.notify(labels.join("\n"), "info");
 					const picked = await ctx.ui.select("Background jobs", labels);

@@ -39,7 +39,7 @@ if ! command -v bat >/dev/null 2>&1 && command -v batcat >/dev/null 2>&1; then
   alias bat='batcat'
 fi
 
-# Root agy sessions skip permission prompts like lanes (mux_lane ACCESS) and Claude roots (managed
+# Root agy sessions skip permission prompts like lanes (lane's Access) and Claude roots (managed
 # defaultMode bypassPermissions): agy has no setting for it, only --dangerously-skip-permissions, which still
 # blocks agy's system command denylist. Interactive shells only; never inside a lane (it passes its own flags);
 # LOOMATIC_AGY_PROMPTS=1 keeps the prompts; `command agy` bypasses this function.
