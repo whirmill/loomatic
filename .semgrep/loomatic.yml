@@ -2,8 +2,10 @@
 # Scan: semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]
 # Test, one fixture per run (semgrep --test takes one target, and finds no tests in a dot directory given alone):
 #   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.py
-#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.sh A deliberate site carries
-# "# nosemgrep: <rule-id>" with its reason on the line before.
+#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.sh
+#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.go
+# A deliberate site carries "# nosemgrep: <rule-id>" ("// nosemgrep: <rule-id>" in Go) with its reason on the line
+# before.
 rules:
   - id: subprocess-shell-true
     languages: [python]
@@ -137,3 +139,115 @@ rules:
     paths:
       # Remote GPU hosts have no mux: their setup scripts own their background jobs with pid files.
       exclude: ["tools/gpu/**/remote/**"]
+  # Go equivalents (#312): the same intents for the Go port; the generic rules above (semgrep-remote-config,
+  # pipe-to-shell, tls-verify-disabled-shell) already scan Go files line by line.
+  - id: subprocess-shell-true-go
+    languages: [go]
+    severity: ERROR
+    message: >-
+      A shell runs a non-constant string with -c (the Go form of shell=True and os.system); pass an argv list,
+      or justify a trusted command string with a nosemgrep comment.
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command($SH, ..., $C, $CMD, ...)
+          - pattern: exec.CommandContext($CTX, $SH, ..., $C, $CMD, ...)
+          - pattern: '[]string{$SH, ..., $C, $CMD, ...}'
+      - metavariable-regex:
+          metavariable: $SH
+          regex: ^"(?:/\S*/)?(?:ba|z|da|k)?sh"$
+      - metavariable-regex:
+          metavariable: $C
+          regex: ^"-[a-zA-Z]*c"$
+      # A constant command string is the code's own.
+      - metavariable-pattern:
+          metavariable: $CMD
+          patterns:
+            - pattern-not: '"..."'
+    paths:
+      # A test runs its own shell fixtures (the Python rule never matched an ["sh", "-c", x] list either).
+      exclude: ["*_test.go"]
+  - id: semgrep-remote-config-go
+    languages: [go]
+    severity: ERROR
+    message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
+    # The generic semgrep-remote-config sees one line; this one sees an argv split over lines.
+    patterns:
+      - pattern-either:
+          - pattern: $F(..., $S, ..., $V, ...)
+          - pattern: '[]string{..., $S, ..., $V, ...}'
+      - metavariable-regex:
+          metavariable: $S
+          regex: ^"(?:\S*/)?semgrep"$
+      - metavariable-regex:
+          metavariable: $V
+          # --config auto and -c p/x are two arguments, --config=auto one; login is the subcommand.
+          regex: ^"(?:(?:--config=|-c=?)?(?:auto|[prs]/.*|https?://.*)|login)"$
+  - id: secret-value-printed-go
+    languages: [go]
+    severity: WARNING
+    message: A value named as a secret is printed or logged; report its presence or a masked form.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: fmt.$P(..., <... $X ...>, ...)
+              - metavariable-regex:
+                  metavariable: $P
+                  regex: ^(Print|Println|Printf|Fprint|Fprintln|Fprintf)$
+          - patterns:
+              - pattern: $LOG.$M(..., <... $X ...>, ...)
+              - metavariable-regex:
+                  metavariable: $M
+                  regex: ^(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln|Debug|Info|Warn|Error|Log|DebugContext|InfoContext|WarnContext|ErrorContext|LogAttrs)$
+          - pattern: $W.WriteString(<... $X ...>)
+          - pattern: $W.Write([]byte(<... $X ...>))
+      - pattern-either:
+          # A name or field that carries a secret: apiKey, authToken, githubToken, cfg.Password, client_secret;
+          # hasSecret, maskedPassword, tokenPath, secretFile, maxTokens and the like only describe one.
+          - patterns:
+              - pattern: $X
+              - metavariable-regex:
+                  metavariable: $X
+                  regex: ^(?:\w+\.)*(?!(?i:has|is|no|redacted|masked|empty|missing)(?:_|[A-Z]))\w*?(?:(?i:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer)|_[Tt]oken|[a-z0-9]Token|_TOKEN)(?!(?:s|S)?_?(?i:path|file|name|names|len|count|present|exists|env|var|ref|id|kind|type|limit)(?:_|[A-Z0-9]|\b))(?!s\b)\w*$
+          # The value of an environment variable named as a secret: os.Getenv("GITHUB_TOKEN").
+          - patterns:
+              - pattern-either:
+                  - pattern: os.Getenv($K)
+                  - pattern: os.LookupEnv($K)
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: (?i)^"\w*?(?:secret|passw(?:or)?d|api_?key|private_?key|credential|token|bearer)\w*"$
+  - id: irreversible-git-in-code-go
+    languages: [go]
+    severity: WARNING
+    message: >-
+      Code runs an irreversible Git operation (force push, remote branch deletion, hard reset, branch -D,
+      clean -f); it needs separate authority and an explicit, tested guard.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: '[]string{..., "push", ..., $A, ...}'
+              - pattern: $F(..., "push", ..., $A, ...)
+          # The argument's source text, so a built one counts too ("--force-with-lease="+ref, ":"+ref).
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^"(?:-f"|--force(?:-with-lease|-if-includes)?(?:"|=)|--delete"|-d"|--mirror"|--prune"|:|\+)
+      - pattern: '[]string{..., "reset", ..., "--hard", ...}'
+      - pattern: $F(..., "reset", ..., "--hard", ...)
+      - pattern: '[]string{..., "branch", ..., "-D", ...}'
+      - pattern: $F(..., "branch", ..., "-D", ...)
+      - patterns:
+          - pattern-either:
+              - pattern: '[]string{..., "clean", ..., $A, ...}'
+              - pattern: $F(..., "clean", ..., $A, ...)
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^"(?:-[a-zA-Z]*f[a-zA-Z]*|--force)"$
+    paths:
+      exclude: ["**/tests/**", "*_test.go", "tests/gokit/**"]
+  - id: tls-verify-disabled-go
+    languages: [go]
+    severity: ERROR
+    message: TLS verification disabled; keep the default configuration and fix the trust store instead.
+    pattern-either:
+      - pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+      - pattern: $CFG.InsecureSkipVerify = true
