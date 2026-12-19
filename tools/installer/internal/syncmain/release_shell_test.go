@@ -12,6 +12,8 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +52,9 @@ func newReleaseShell(t *testing.T) *releaseShell {
 	for _, name := range []string{"installer/sync", "installer/bootstrap", "installer/mise.toml",
 		"installer/release-source.sh"} {
 		data, err := os.ReadFile(gokit.RepoPath(t, name))
+		if errors.Is(err, fs.ErrNotExist) && name == "installer/release-source.sh" {
+			continue // a checkout before #330 has none: its scripts then fail the assertions, not the setup
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
