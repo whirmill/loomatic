@@ -1195,6 +1195,51 @@ func TestVastDownDestroysRecordedInstanceAndReadsBack(t *testing.T) {
 	}
 }
 
+// PR #326 review #1: whatever the caller's PATH (system directories only: cron, `ssh host ~/.local/bin/vast-llm down`),
+// the launcher finds its Go commands in ~/.local/bin, so down destroys, reads back and clears the record, as the
+// Python era's helpers by absolute path did.
+func TestVastDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
+	c := newVast(t)
+	c.initKey()
+	ok(t, c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"))
+	for _, name := range []string{"gpu-helper", "gpu-bench", "vast-profiles"} {
+		installedCommand(t, c.home, name)
+	}
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	c.respond("instances.json", `[{"id": 5}]`)
+	result := c.run("down", "--yes")
+	ok(t, result)
+	contains(t, c.log("vastai.log"), "destroy instance 777 -y --raw")
+	lacks(t, result.Stderr, "command not found")
+	if len(c.state()) != 0 {
+		t.Errorf("state %v", c.state())
+	}
+}
+
+// A missing Go command stops the launcher loudly before anything runs: up rents nothing, down keeps the record.
+func TestVastWithoutItsGoCommandsStopsBeforeRentingAndKeepsTheRecord(t *testing.T) {
+	c := newVast(t)
+	c.initKey()
+	shims := c.env
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	result := c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes")
+	failed(t, result)
+	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper gpu-bench vast-profiles")
+	contains(t, result.Stderr, "install --yes --components vast-llm")
+	lacks(t, c.log("vastai.log"), "create instance")
+	c.env = shims
+	ok(t, c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"))
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	installedCommand(t, c.home, "gpu-helper")
+	result = c.run("down", "--yes")
+	failed(t, result)
+	contains(t, result.Stderr, "missing the kit's Go commands: gpu-bench vast-profiles")
+	lacks(t, c.log("vastai.log"), "destroy instance")
+	if c.state()["id"] != "777" {
+		t.Errorf("state %v", c.state())
+	}
+}
+
 func TestVastDownWithoutInstanceOrConfirmationDoesNothing(t *testing.T) {
 	c := newVast(t)
 	failed(t, c.run("down", "--yes"))

@@ -33,8 +33,9 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); Azure resources may s
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-# The kit's Go commands (gpu-helper, gpu-bench and its profiles command, installed into ~/.local/bin by the
-# bootstrap) run by name; its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
+# The kit's Go commands (gpu-helper, gpu-bench, azure-profiles: installed into ~/.local/bin by the bootstrap,
+# which flow.sh adds to PATH) run by name, checked before anything runs (need_commands); its profiles command reads
+# this kit's profiles and catalog (the checkout's from a checkout).
 export GPU_KIT_DIR="$DIR"
 # The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib, tools/gpu/remote).
@@ -43,6 +44,7 @@ if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
 KIT=azure-llm KIT_ENV=AZURE_LLM RETRY_HINT='run azure-llm up again (another VM may get a faster link)'
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
+case "${1:-help}" in help|-h|--help) ;; *) need_commands gpu-helper gpu-bench azure-profiles ;; esac
 STATE_DIR="$HOME/.local/state/azure-llm"
 STATE="$STATE_DIR/session"
 SSHDIR="$STATE_DIR/ssh"

@@ -10,6 +10,20 @@
 kenv() { local name="${KIT_ENV}_$1"; echo "${!name:-$2}"; }   # kenv NAME DEFAULT: $<KIT_ENV>_NAME or DEFAULT
 say() { if [ -n "${T0:-}" ]; then printf '[%s %d:%02d] %s\n' "$KIT" $(( (SECONDS - T0) / 60 )) $(( (SECONDS - T0) % 60 )) "$*"; else echo "[$KIT] $*"; fi; }
 die() { say "$*" >&2; exit 1; }
+
+# The kit's Go commands run by name from ~/.local/bin, where the bootstrap installs them, whatever the caller's PATH
+# (cron, launchd, `ssh host ~/.local/bin/vast-llm down`): appended when absent, so a PATH that names them earlier keeps
+# its order. need_commands NAME...: every one resolves, else the launcher stops before it does anything.
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin" ;; esac
+export PATH
+need_commands() {
+  local name missing=()
+  for name in "$@"; do command -v "$name" >/dev/null 2>&1 || missing+=("$name"); done
+  [ ${#missing[@]} -eq 0 ] && return 0
+  die "missing the kit's Go commands: ${missing[*]} (not on PATH nor in ~/.local/bin); nothing was done." \
+    "Install them: python3 installer/sync.py install --yes --components $KIT. A machine already rented keeps billing" \
+    "until $KIT can stop it or you delete it in the provider's console."
+}
 gb() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1e9 }'; }
 json() { gpu-helper json "$1"; }   # json 'EXPR printing a value' < input (gpu-helper's table of expressions)
 state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null || true; }   # empty without a recorded instance

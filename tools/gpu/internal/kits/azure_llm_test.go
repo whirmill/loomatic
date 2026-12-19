@@ -1128,6 +1128,50 @@ func TestAzureDownDeletesTheGroupAndReadsBackNothingIsLeft(t *testing.T) {
 	}
 }
 
+// PR #326 review #1: whatever the caller's PATH (system directories only), the launcher finds its Go commands in
+// ~/.local/bin, so down checks the pinned subscription, deletes the group and reads back that nothing is left.
+func TestAzureDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
+	c := newAzure(t)
+	c.record()
+	group := c.state()["id"]
+	for _, name := range []string{"gpu-helper", "gpu-bench", "azure-profiles"} {
+		installedCommand(t, c.home, name)
+	}
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	result := c.kit("down", "--yes")
+	ok(t, result)
+	lacks(t, result.Stderr, "command not found")
+	if calls := c.azCalls("group delete"); len(calls) != 1 || !strings.Contains(calls[0], "-n "+group+" ") {
+		t.Errorf("group delete calls %v", calls)
+	}
+	if len(c.state()) != 0 {
+		t.Errorf("state %v", c.state())
+	}
+}
+
+// A missing Go command stops the launcher loudly before anything runs: up creates nothing, down keeps the record.
+func TestAzureWithoutItsGoCommandsStopsBeforeCreatingAndKeepsTheRecord(t *testing.T) {
+	c := newAzure(t)
+	c.initKey()
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	result := c.up(nil)
+	failed(t, result)
+	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper gpu-bench azure-profiles")
+	contains(t, result.Stderr, "install --yes --components azure-llm")
+	if c.log("az.log") != "" {
+		t.Errorf("az ran: %s", c.log("az.log"))
+	}
+	c.record()
+	installedCommand(t, c.home, "gpu-helper")
+	installedCommand(t, c.home, "gpu-bench")
+	result = c.kit("down", "--yes")
+	failed(t, result)
+	contains(t, result.Stderr, "missing the kit's Go commands: azure-profiles")
+	if len(c.azCalls("group delete")) != 0 || c.state()["id"] != azureSessionID {
+		t.Errorf("deleted %v, state %v", c.azCalls("group delete"), c.state())
+	}
+}
+
 func TestAzureDownKeepsTheRecordWhenSomethingIsLeft(t *testing.T) {
 	c := newAzure(t)
 	c.record()
