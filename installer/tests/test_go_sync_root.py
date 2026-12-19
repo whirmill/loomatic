@@ -727,6 +727,11 @@ type = "go"
 source = "tools/hello/cmd/hello"
 target = "~/.local/bin/hello"
 links = ["~/.local/bin/hi", "~/.local/bin/hey"]
+
+[[components.golinked.sync_roots]]
+type = "file"
+source = "tools/hello/README"
+target = "~/.local/share/hello/README"
 """
 
 
@@ -744,9 +749,12 @@ def test_a_go_sync_roots_links_are_managed_symlinks_made_only_once_its_binary_is
     code, output = machine.install("--skip-dependency-install", components="golinked")
     assert code == 0, output[-3000:]
     assert [line for line in output.splitlines() if "not synced" in line or "not built" in line] == [
-        f"[bootstrap] Configuration only: golinked not synced: its Go commands build with the pinned Go {GO_PIN} "
-        f"(installer/mise.toml), which is not at {machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
+        f"[bootstrap] Configuration only: golinked: its Go commands hello, hi, hey not built: they build with the "
+        f"pinned Go {GO_PIN} (installer/mise.toml), which is not at "
+        f"{machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
         "an explicit install puts it there: installer/sync.py install --yes --components golinked"]
+    # Its other files sync (like the mux component's): only the binary and its links wait for the Go.
+    assert (machine.home / ".local/share/hello/README").is_file()
     assert {name: (bin_dir / name).read_text(encoding="utf-8") for name in former} == former
     assert not any((bin_dir / name).is_symlink() for name in former) and not (bin_dir / "hello").exists()
     # The explicit install builds the binary once, then links each name to it; the former launchers go to the backup.

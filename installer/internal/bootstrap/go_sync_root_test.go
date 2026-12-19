@@ -895,6 +895,11 @@ type = "go"
 source = "tools/hello/cmd/hello"
 target = "~/.local/bin/hello"
 links = ["~/.local/bin/hi", "~/.local/bin/hey"]
+
+[[components.golinked.sync_roots]]
+type = "file"
+source = "tools/hello/README"
+target = "~/.local/share/hello/README"
 `
 
 // test_go_sync_root.py::test_a_go_sync_roots_links_are_managed_symlinks_made_only_once_its_binary_is_built (#310, the
@@ -918,11 +923,15 @@ func TestAGoSyncRootsLinksAreManagedSymlinksMadeOnlyOnceItsBinaryIsBuilt(t *test
 			skipped = append(skipped, line)
 		}
 	}
-	if !reflect.DeepEqual(skipped, []string{"[bootstrap] Configuration only: golinked not synced: its Go commands build " +
-		"with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
+	if !reflect.DeepEqual(skipped, []string{"[bootstrap] Configuration only: golinked: its Go commands hello, hi, hey " +
+		"not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
 		filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it there: " +
 		"installer/sync.py install --yes --components golinked"}) {
 		t.Fatalf("%q", skipped)
+	}
+	// Its other files sync (like the mux component's): only the binary and its links wait for the Go.
+	if _, err := os.Stat(filepath.Join(m.home, ".local/share/hello/README")); err != nil {
+		t.Fatal(err)
 	}
 	for name, text := range former {
 		if path := filepath.Join(bin, name); readText(t, path) != text || isLinkPath(path) {
