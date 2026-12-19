@@ -1,20 +1,18 @@
 # The repository's Python tooling: the test runner (pytest + pytest-xdist), the lint rules (ruff) and the uv workspace
-# root. Not a package itself: nothing is built or installed from here; the bootstrap and every script stay
-# standard-library only. The workspace members (stage 7 layout, #174): installer, tools/* and tests/testkit; the
+# root. Not a package itself: nothing is built or installed from here; every script stays standard-library only. The workspace members (stage 7 layout, #174): tools/* (the Python units left) and tests/testkit; the
 # literal and the glob may match nothing yet. Only the test kit is a built package (its pytest plugin's entry point);
 # the other members are `package = false` and their tests use `pythonpath = ["lib"]`.
 [project]
 name = "loomatic"
 version = "0"
 description = "Loomatic bootstrap and its validation gate"
-# The test suite's floor: the tests pin behaviour of newer releases (CI: 3.14). The bootstrap itself runs on 3.11+
-# (ruff's target-version below).
-requires-python = ">=3.14"
+# The test suite's floor: the tests pin behaviour of newer releases (.python-version, CI and the workstations: 3.15).
+# Loomatic's own code runs on no Python since #311; ruff's target-version below is the remote GPU scripts' floor.
+requires-python = ">=3.15"
 dependencies = []
 
 [dependency-groups]
 dev = [
-    "loomatic-installer",
     "loomatic-testkit",
     "pytest==9.2.0",
     "pytest-xdist==3.8.0",
@@ -29,22 +27,23 @@ exclude-newer = "2026-12-01T00:00:00Z"
 exclude-newer-package = { ruff = "2026-12-11T00:00:00Z" }
 
 [tool.uv.workspace]
-members = ["installer", "tools/*", "tests/testkit"]
+members = ["tools/*", "tests/testkit"]
 # The units ported to Go (the Go port, #303: a tools/<unit>/unit.toml, no pyproject.toml), each excluded by its
-# switchover: uv refuses a member glob match without a pyproject.toml.
-exclude = ["tools/discord", "tools/engram", "tools/forge", "tools/gpu", "tools/helpers", "tools/loomux"]
+# switchover: uv refuses a member glob match without a pyproject.toml. The installer left the workspace with its
+# Python (#311).
+exclude = ["tools/discord", "tools/engram", "tools/forge", "tools/gpu", "tools/helpers", "tools/installer",
+           "tools/loomux"]
 
 [tool.uv.sources]
 # `uv sync --locked` installs the test kit (and its pytest plugin) with the dev group: no --all-packages.
 loomatic-testkit = { workspace = true }
-loomatic-installer = { workspace = true }
 
 [tool.pytest.ini_options]
 minversion = "9.0"
 # The root suites (pr-gate): the repository-level tests and the test kit's own. Each unit runs its own tests with its
-# own configuration (`uv run pytest tools/<unit>`, `installer`; the unit-*.yml workflows); the paths without one use
-# this one (`uv run pytest tests/dotfiles`, `tests/pi-testkit`, `pi-packages/pi-gpu/test`). No pythonpath: the engine's
-# modules and the test kit's come from the workspace's editable installs (the dev group), a test's own directory from
+# own configuration (`uv run pytest tools/<unit>`; the unit-*.yml workflows); the paths without one use
+# this one (`uv run pytest tests/dotfiles`, `tests/pi-testkit`, `pi-packages/pi-gpu/test`). No pythonpath: the test
+# kit's modules come from the workspace's editable installs (the dev group), a test's own directory from
 # pytest's prepend import mode.
 testpaths = ["tests/repo", "tests/testkit"]
 # The unittest suites and the pytest-style tests; the source gates run as tests (test_codex_*.py and the rest), and the
@@ -56,17 +55,20 @@ xfail_strict = true
 
 [tool.loomatic.dotfiles]
 # The dotfiles unit (unit-dotfiles.yml): the configuration behavior tests of tests/dotfiles, on this configuration and the
-# dev group (the installer's engine and the test kit). Its declarations, as each workspace member's [tool.loomatic]
-# (tests/repo/test_ci_paths.py): uses, the Loomatic CLIs its configuration runs (the zsh startup runs
-# git-ff-default, a loomux command); reads, what its suites read in place (the configuration trees under dotfiles/).
+# dev group (the test kit). Its declarations, as each workspace member's [tool.loomatic] (tests/repo/test_ci_paths.py):
+# uses, the Loomatic CLIs its suites and configuration run (the installer, Go since #311, installs the trees they check;
+# the zsh startup runs git-ff-default, a loomux command); reads, what its suites read in place (the configuration trees
+# under dotfiles/, the installer's manifest and pins).
 tests = "tests/dotfiles"
-uses = ["loomux"]
-reads = ["dotfiles"]
+uses = ["installer", "loomux"]
+reads = ["dotfiles", "installer"]
 
 [tool.ruff]
 # `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/uv-tools.toml [tools.ruff]). Lint only:
 # no formatter is enforced.
-target-version = "py311"  # the bootstrap's floor (docs/bootstrap.md)
+# The floor of the Python the repository's own scripts meet outside the tests: the remote GPU scripts run on the rented
+# machine's python3 (tools/gpu/remote, tools/gpu/providers/*/remote).
+target-version = "py311"
 line-length = 120
 
 [tool.ruff.lint]
@@ -74,7 +76,3 @@ line-length = 120
 # called within the iteration) nor B905 (zip() without strict=: style).
 select = ["F", "E9", "B"]
 ignore = ["B023", "B905"]
-
-[tool.ruff.lint.per-file-ignores]
-# Re-export modules: the names they import are their interface.
-"installer/lib/loomatic_installer/bootstrap.py" = ["F401"]

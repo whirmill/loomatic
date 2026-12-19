@@ -13,7 +13,7 @@ running in Docker on 127.0.0.1:
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components lazydocker,harlequin
+installer/sync install --yes --components lazydocker,harlequin
 ```
 
 Neither is a platform default. Both install from the
@@ -53,7 +53,7 @@ lazydocker                    # the local daemon (DOCKER_HOST, else the default 
 ```
 
 Beside it, the opt-in `dive` component (dive 0.13.1 from `installer/mise.toml`,
-locked in `installer/mise.lock`, `python3 installer/sync.py install --yes --components dive`)
+locked in `installer/mise.lock`, `installer/sync install --yes --components dive`)
 explores an image's layers and wasted space: `dive <image>`.
 
 No managed config: its colors follow the terminal's palette (Dracula in Rex
@@ -144,7 +144,7 @@ which ship with Harlequin itself; `harlequin --version` lists them. To add one
 list in `installer/uv-tools.toml` (`with = ["harlequin-postgres==1.6.0",
 "harlequin-mysql==<version>"]`), check that it resolves with wheels under the
 same cutoff on macOS and Linux, extend the table of
-`installer/tests/test_package_lists.py`, and reinstall with `--components
+`tools/installer/internal/pkglists/table_test.go`, and reinstall with `--components
 harlequin`. Adding an adapter only on one machine
 (`uv tool install --with ...`) is overwritten by the next pinned install.
 

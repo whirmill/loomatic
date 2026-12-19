@@ -1,7 +1,7 @@
 # nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on
-# demand: the repository tests and test kits, each Python unit's suites (the installer, the dotfiles)
+# demand: the repository tests and test kits, each Python unit's suites (the dotfiles)
 # and each Node unit, through the same reusable workflows the pull request workflows call, with macOS's Homebrew bash,
-# coreutils and `timeout` link for the kits' flows; ruff (Ubuntu); and `installer/sync.py verify` on a fixture home. It
+# coreutils and `timeout` link for the kits' flows; ruff (Ubuntu); and `installer/sync verify` on a fixture home. It
 # catches drift in runner images and upstream tools, and the macOS parity the pull request workflows (Ubuntu only) do
 # not run. Ubuntu runs one job per unit; macOS, whose hosted runners are scarce (stage 17, #240: jobs not acquired after
 # multiple attempts), runs verify as its own job, the small Python units in one job (one pytest
@@ -32,15 +32,13 @@ jobs:
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: |
-        installer
         tests/dotfiles
         tests/repo tests/testkit tests/pi-testkit
       os: macos-latest
       zsh: true
-      # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them, and the
-      # installer's Go build test uses a real toolchain where there is one.
+      # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them.
       go: true
-      timeout-minutes: 135
+      timeout-minutes: 90
 
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
   # minutes each.
@@ -58,20 +56,6 @@ jobs:
       python: true
       go: true
       timeout-minutes: 150
-
-  installer:
-    name: installer (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "installer"
-      os: ${{ matrix.os }}
-      zsh: true
-      # The pinned Go and its modules, as unit-installer.yml: the installer's Go build test uses a real toolchain.
-      go: true
 
   dotfiles:
     name: dotfiles (${{ matrix.os }})
@@ -224,6 +208,18 @@ jobs:
       os: ${{ matrix.os }}
       zsh: true
 
+  go-installer:
+    name: go-installer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./tools/installer/..."
+      os: ${{ matrix.os }}
+      zsh: true
+
   go-helpers:
     name: go-helpers (${{ matrix.os }})
     strategy:
@@ -304,11 +300,11 @@ jobs:
     with:
       packages: >-
         ./tools/discord/... ./tools/engram/... ./tools/forge/... ./tools/gpu/... ./tools/helpers/...
-        ./tools/loomux/...
+        ./tools/installer/... ./tools/loomux/...
       os: macos-latest
       node: true
       test-timeout: "25m"
-      timeout-minutes: 180
+      timeout-minutes: 210
 
   # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
   # uv.lock pin), and macOS runners are scarce (stage 17, #240).
@@ -349,14 +345,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
-          enable-cache: false
-      - name: Install the pinned Python (.python-version) as python3
-        run: |
-          uv python install --default
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # No Python: installer/sync and its probes run none (#311), so none is installed here to hide a regression.
       # The pinned Go (installer/mise.toml go), linked where the installer resolves it in the fixture home
       # (<MISE_DATA_DIR>/installs/go/<version>): the configuration-only sync builds a component's go sync roots with it.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -392,9 +381,9 @@ jobs:
         run: |
           home="$RUNNER_TEMP/fixture-home"
           mkdir -p "$home"
-          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" python3 installer/sync.py install --yes \
+          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" installer/sync install --yes \
             --skip-dependency-install --home "$home"
       - name: Verify the fixture home
         run: |
           home="$RUNNER_TEMP/fixture-home"
-          HOME="$home" PATH="$home/.local/bin:$PATH" python3 installer/sync.py verify
+          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" PATH="$home/.local/bin:$PATH" installer/sync verify

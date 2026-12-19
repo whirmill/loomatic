@@ -32,10 +32,6 @@ const (
 
 var fakeNames = []string{"gh", "wt", "ssh", "mux", "mux-job", "loomux-job", "git-ff-default"}
 
-// remotePython is a python3 of at least 3.11 on the caller's PATH (the remote post-merge watchdog is Python, shipped
-// as the Python forge-task ships it); "" when there is none.
-var remotePython string
-
 func TestMain(m *testing.M) {
 	if os.Getenv(fakesVariable) == "1" {
 		name := filepath.Base(os.Args[0])
@@ -54,31 +50,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == watchdogCommand {
 		os.Exit(Main(os.Args[1:], Deps{}))
 	}
-	remotePython = findPython()
 	os.Exit(gokit.Main(m))
-}
-
-func findPython() string {
-	for _, candidate := range []string{os.Getenv("FORGE_TASK_TEST_PYTHON"), "python3"} {
-		if candidate == "" {
-			continue
-		}
-		path, err := exec.LookPath(candidate)
-		if err != nil {
-			continue
-		}
-		if exec.Command(path, "-I", "-c", "import sys; sys.exit(sys.version_info < (3, 11))").Run() == nil {
-			return path
-		}
-	}
-	return ""
-}
-
-func needPython(t *testing.T) {
-	t.Helper()
-	if remotePython == "" {
-		t.Skip("no python3 >= 3.11: the remote post-merge watchdog forge-task ships is Python")
-	}
 }
 
 func runFake(name string, args []string) int {
@@ -717,9 +689,6 @@ func newFixture(t *testing.T) *fixture {
 		must(t, os.Symlink(self, filepath.Join(f.bin, name)))
 	}
 	front := []string{f.bin}
-	if remotePython != "" {
-		front = append(front, pythonDir(t))
-	}
 	must(t, os.MkdirAll(filepath.Join(base, "tmp"), 0o755))
 	f.env = []string{"PATH=" + gokit.SystemPath(front...), "HOME=" + base, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t",
@@ -779,14 +748,6 @@ func project() jsonMap {
 		options = append(options, jsonMap{"id": pair[0], "name": pair[1]})
 	}
 	return jsonMap{"id": "PVT_1", "title": "Work", "field": jsonMap{"id": "F_1", "options": options}}
-}
-
-// pythonDir is a directory holding only python3, a link to remotePython (the Python suite's gate_python links).
-func pythonDir(t *testing.T) string {
-	dir := filepath.Join(gokit.Home(t), "python")
-	must(t, os.MkdirAll(dir, 0o755))
-	must(t, os.Symlink(remotePython, filepath.Join(dir, "python3")))
-	return dir
 }
 
 func must(t *testing.T, err error) {
@@ -984,9 +945,6 @@ func (f *fixture) machines(specs []machineSpec, sourcesRoot map[string]string) s
 		must(f.t, os.Symlink(self, filepath.Join(ffBin, "forge-task")))
 	}
 	var front []string
-	if remotePython != "" {
-		front = append(front, pythonDir(f.t))
-	}
 	hosts := jsonMap{}
 	rows := []any{}
 	for _, spec := range specs {

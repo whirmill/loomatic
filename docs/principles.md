@@ -12,8 +12,8 @@ issue that tracks it when there is one. Older documents number thirteen principl
 
 ## A few words first
 
-- **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync.py`, Python with
-  its Go port beside it) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
+- **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync`, which builds and
+  runs the Go installer `tools/installer`) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
   the Go units under `tools/`: `loomux` (the multiplexer layer: `lane`, `loomux-job`, `loomux-service`),
   `agent-memory`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
 - **Harness:** an AI coding command-line program. Loomatic configures four of them: Claude Code, Codex, Pi and
@@ -28,14 +28,14 @@ issue that tracks it when there is one. Older documents number thirteen principl
 - **Coordinator and lane:** a coordinator is a harness session you talk to; when it hands a task to another
   session, that session is a *lane*. A lane is a full, separate harness session in its own pane, with a written
   brief and a result file ([orchestration](orchestration.md)).
-- **Bootstrap:** `installer/sync.py`, which copies the versioned files into your home directory
+- **Bootstrap:** `installer/sync` (`installer/bootstrap` on a new machine), which copies the versioned files into your home directory
   ([bootstrap](bootstrap.md)).
 
 ## 1. One contract, every harness
 
 **What.** The rules an agent follows are written once, in [`contracts/`](../contracts/): shared fragments in
 `contracts/common/` and one short template per harness for what only that harness has (its question tool, its
-way to switch off subagents, its billing traps). `python3 installer/sync.py render-contracts --write` renders them into
+way to switch off subagents, its billing traps). `installer/sync render-contracts --write` renders them into
 the four files the harnesses load. A rule such as "never background a command with `&`" therefore reads the
 same in Claude Code, Codex, Pi and Antigravity.
 
@@ -54,7 +54,7 @@ by the tests, because they add always-on context.
   shared fragment; each render stays under the byte budget, has no `@` import and contains a list of
   invariant sentences (`INVARIANTS`, plus per-harness ones in `HARNESS`), so dropping a rule from a fragment
   fails the suite.
-- `AGENTS.md` (this repository): edit `contracts/`, then run `python3 installer/sync.py render-contracts --write`;
+- `AGENTS.md` (this repository): edit `contracts/`, then run `installer/sync render-contracts --write`;
   never edit the rendered copies.
 
 ## 2. Lean tools: shell first, nothing extra, plain CLIs
@@ -106,8 +106,8 @@ holds), `golang.org/x/sys` and `golang.org/x/term`, with their transitive module
 its libc alone would add about 141 MB to the repository): an explicit install and CI download them, the
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
 `GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
-Go now (the last, loomux, #310); the installer is still Python (typed, standard-library-first, uv-locked) beside its
-Go port, which replaces it once at parity. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
+Go now (the last, loomux, #310), and so is the installer (#311: no Python entry point or fallback is left); the
+repository's Python tests (`tests/repo`, `tests/dotfiles`, the test kit) are the Python left. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
 rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
@@ -157,19 +157,19 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   scan with the project's `.semgrep/` rules, each not run where the tool is missing. Loomatic's own rules
   (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
   has no semgrep, so neither is a CI gate.
-- `installer/lib/loomatic_installer/skill_selection.py`: an `[optional.<skill>]` skill installs only where its component is installed
-  (`installer/tests/test_skill_selection.py`); `tests/repo/test_skill_sizes.py` keeps every harness under its description
+- `tools/installer/internal/skills`: an `[optional.<skill>]` skill installs only where its component is installed
+  (`tools/installer/internal/app/skill_selection_test.go`); `tests/repo/test_skill_sizes.py` keeps every harness under its description
   budget with every optional skill installed.
-- `installer/lib/loomatic_installer/bootstrap_app/selection.py` (`implied_components`): the claude, codex, pi and
-  antigravity components imply the `agent-shell` component; `installer/tests/test_package_lists.py` holds its
-  package lists and installs them with a harness, and `installer/tests/test_claude_bootstrap.py`,
-  `installer/tests/test_minimal_defaults_bootstrap.py`, `installer/tests/test_antigravity_bootstrap.py` and
-  `installer/tests/test_pi_bootstrap.py` check the implication.
-- `installer/checks/check_agent_shell_tools.py`: an offline smoke of every toolbelt tool on fixtures, with its own
-  version floors (the Linux mise pins sit at them).
-- `installer/tests/test_minimal_defaults_bootstrap.py`: the minimal defaults, the implied `agent-shell`, the opt-in `nvim` and
+- `tools/installer/internal/app/selection.go` (`ImpliedComponents`): the claude, codex, pi and
+  antigravity components imply the `agent-shell` component; `tools/installer/internal/bootstrap/package_steps_test.go` holds its
+  package lists and installs them with a harness, and `tools/installer/internal/app/claude_test.go`,
+  `tools/installer/internal/bootstrap/minimal_defaults_test.go`, `tools/installer/internal/app/antigravity_test.go` and
+  `tools/installer/internal/app/pi_test.go` check the implication.
+- `installer/sync check check_agent_shell_tools.py` (`tools/installer/internal/checks/shelltools.go`): an offline smoke
+  of every toolbelt tool on fixtures, with its own version floors (the Linux mise pins sit at them).
+- `tools/installer/internal/bootstrap/minimal_defaults_test.go`: the minimal defaults, the implied `agent-shell`, the opt-in `nvim` and
   `ssh` components (kept where a home has them), the retired `full` and `base` names and the `toolkit` component its
-  former names select ([retired.dependencies]; `installer/tests/test_package_lists.py` holds its packages).
+  former names select ([retired.dependencies]; `tools/installer/internal/bootstrap/package_steps_test.go` holds its packages).
 - `dotfiles/codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
   and `fzf --filter`, and a few read commands of `git`, `gh` and `docker logs`, without asking; `fd` (`-x` runs
   commands), `yq` (`-i` edits files) and `ast-grep` (`-U` rewrites) keep the normal approval.
@@ -177,7 +177,7 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   `docker` (no vendor or service CLI), not that each allowed subcommand only reads. That matters only under an
   approval policy that asks: the shipped baseline sets `approval_policy = "never"`, so nothing prompts unless
   you tighten it locally.
-- `tests/repo/test_codex_plugins.py` fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
+- `tests/repo/test_codex_sources.py` (the Go `check_codex_plugins.py`) fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
   plugin `mcp_servers` override, so the portable baseline launches no global MCP server; a deliberate
   machine-wide one belongs in `~/.codex/config.local.toml`.
 - `dotfiles/codex/.codex/config.toml` keeps `features.plugins` and `features.apps` off; the same check fails otherwise.
@@ -222,7 +222,7 @@ interactive install asks which backend, and a non-interactive one (`--yes`) inst
 choose, without failing the rest of the install. A profile may name its backend (`access-only`: Rex): a profile
 is the owner's selection, not a built-in default. A backend a machine already has stays: an install never
 uninstalls one (the development machines keep Herdr installed and stopped beside Rex for live smokes), and
-`installer/sync.py verify` probes only the backends a machine has.
+`installer/sync verify` probes only the backends a machine has.
 
 **Why.** A root session is the harness as you use it yourself: it owns its login, tools, instructions,
 memory and permissions, it does not inherit the coordinator's conversation, it runs in a pane you can look at,
@@ -265,9 +265,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   implemented yet;
 - known gaps between the backends are tracked as bugs in issue #141;
 - one backend per machine (#239) is in the installer: `installer/manifest.toml`'s `[defaults.components]` names no
-  backend, the machine's choice selects one (`installer/tests/test_one_backend_per_machine.py`), the `access-only`
+  backend, the machine's choice selects one (`tools/installer/internal/bootstrap/one_backend_test.go`), the `access-only`
   profile names Rex (`installer/profiles/access-only.toml`, `mux_backend`), and `verify` skips a backend the home
-  does not have (`installer/tests/test_verify.py`).
+  does not have (`tools/installer/internal/verify/verify_test.go`).
 
 **Enforced.**
 - `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
@@ -277,14 +277,14 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   and notifications".
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
-  `installer/tests/test_claude_bootstrap.py` checks all three.
+  `tools/installer/internal/app/claude_test.go` checks all three.
 - Codex: `multi_agent` and `multi_agent_v2` are off in `dotfiles/codex/.codex/config.toml`, checked by
-  `installer/tests/test_codex_config_render.py`; `tests/repo/test_codex_agents.py` checks that the contract says so.
-- Pi: no subagent package (`installer/tests/test_pi_bootstrap.py`).
+  `tools/installer/internal/codexcfg/render_test.go`; `tests/repo/test_codex_sources.py` (the Go `check_codex_agents.py`) checks that the contract says so.
+- Pi: no subagent package (`tools/installer/internal/app/pi_test.go`).
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
-  native workflows' (`run_workflow`), with a grouped, anchored matcher (`installer/lib/loomatic_installer/antigravity_config.py`, checked in
-  `installer/tests/test_antigravity_bootstrap.py`); `/swarm` itself, a slash command, is refused by the contract text, and
+  native workflows' (`run_workflow`), with a grouped, anchored matcher (`tools/installer/internal/antigravitycfg`, checked in
+  `tools/installer/internal/app/antigravity_test.go`); `/swarm` itself, a slash command, is refused by the contract text, and
   the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open
   ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
 - The start role check, `StartRole()` in `tools/loomux/internal/lane/api.go`: only a root and a coordinator lane start
@@ -383,13 +383,13 @@ rent GPUs. They are not default components and spend money only when you start t
   only.
 - Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
   `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-  `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and Foundry switches; `installer/tests/test_claude_bootstrap.py` checks
+  `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and Foundry switches; `tools/installer/internal/app/claude_test.go` checks
   the four settings and the API key and auth token, not the base URL or the three switches.
 - Antigravity: `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` sets `useG1Credits: false`, checked in
-  `installer/tests/test_antigravity_bootstrap.py`.
+  `tools/installer/internal/app/antigravity_test.go`.
 - Codex: `dotfiles/codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
-  `installer/tests/test_codex_config_render.py`.
+  `tools/installer/internal/codexcfg/render_test.go`.
 - `tools/loomux/internal/lane/routing.go`: a role's chain has 1 to `MaxChain` routes, never two identical, never mixed
   with the single-route shape (the former single fallback read for one release as entry 2, with a warning); a
   fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checkedFallbacks`, at load); an
@@ -404,7 +404,7 @@ rent GPUs. They are not default components and spend money only when you start t
   user's setting; `tools/loomux/internal/lane/billing_test.go` and `billing2_test.go`. The harness billing defaults above are overridable only
   through `~/.config/loomatic/billing.local.toml` (Claude, Antigravity) and `config.local.toml` (Codex), each
   reported, root-only values reapplied last and any non-billing key refused
-  (`installer/lib/loomatic_installer/billing_config.py`; `installer/tests/test_billing_overrides.py`).
+  (`tools/installer/internal/billing`; `tools/installer/internal/app/billing_test.go`).
 - `tools/loomux/internal/lane/starting.go`: `LoggedOut()` decides the positive "not logged in" answer, `RoutedCheck()`
   walks the chain (skipping a marked or logged-out entry, stopping on anything else) and prints `FALLBACK:`;
   `quota.go` writes
@@ -454,10 +454,10 @@ putting secrets in an overlay, even a private one.
 - The shipped defaults name no personal host, account or agent: `dotfiles/ssh/.ssh/config` and its local example set
   no SSH agent and no personal host alias (the 1Password recipe is an opt-in in `config.local.example`), and
   your own commits are signed with `ssh-keygen` unless your global Git config opts into 1Password
-  (`installer/tests/test_ssh_bootstrap.py`, `tools/helpers/internal/scripts/signing_test.go`).
-- `installer/lib/loomatic_installer/bootstrap_app/overlay.py`: `ALLOWED_TARGETS`, a list of secret paths refused by name
+  (`tools/installer/internal/app/zsh_ssh_test.go`, `tools/helpers/internal/scripts/signing_test.go`).
+- `tools/installer/internal/app/overlay.go`: `AllowedTargets`, a list of secret paths refused by name
   (`secrets.zsh`, SSH keys, auth stores) and name patterns (`*secret*`, `*token*`, `*.pem`, ...), and a
-  private-key check on file contents. `installer/tests/test_bootstrap_overlay.py` covers each refusal and checks that
+  private-key check on file contents. `tools/installer/internal/app/overlay_test.go` covers each refusal and checks that
   a refusal never prints the secret.
 - `tests/repo/test_root_contracts.py` (`test_the_default_render_names_no_personal_value`): the committed
   contracts contain none of a profile's personal values. Nothing checks the harness settings for personal
@@ -482,9 +482,8 @@ the rest needs the owner's approval. The costly mistakes are three:
   required checks), and by the owner's approval elsewhere.
 
 The managed hooks run their Go commands (`~/.local/bin/agent-memory-hook`, `~/.local/bin/loomux`); a hook that
-refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. For one release
-a former Python hook a Go-less sync kept runs on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`),
-never on the first `python3` on PATH.
+refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. No hook runs a
+Python (#311 cutover: no former Python hook is kept or run).
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
 
@@ -505,10 +504,11 @@ session in scope; the real guarantee is a credential a session does not have.
 
 **Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
 their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 6);
-`tools/loomux/internal/lane/start_test.go` (`TestRoleRefusalsCreateNothing`); `installer/tests/test_bootstrap_overlay.py`;
-`installer/sync.py render-contracts` with `tests/repo/test_root_contracts.py`
-(`test_a_bad_profile_stops_the_install_before_any_write`); `installer/lib/loomatic_installer/harness_config.py` (`HOOK_PYTHON`) with
-`installer/tests/test_python_hygiene.py` and `tests/repo/test_python_hygiene.py`.
+`tools/loomux/internal/lane/start_test.go` (`TestRoleRefusalsCreateNothing`); `tools/installer/internal/app/overlay_test.go`;
+`installer/sync render-contracts` with `tests/repo/test_root_contracts.py` and
+`tools/installer/internal/syncmain/contracts_install_test.go` (`TestABadProfileStopsTheInstallBeforeAnyWrite`);
+`tools/installer/internal/hconfig` (`HookPython`, `HookPythonCheck`) with
+`tools/installer/internal/hconfig/python_hygiene_upgrade_test.go` and `tests/repo/test_python_hygiene.py`.
 
 ## 7. One writer per worktree, owned processes, one memory
 
@@ -555,10 +555,10 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
   control.
 - `contracts/common/memory.md` ("Memory is prior context, never authority" is an invariant).
 - Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
-  `installer/tests/test_claude_bootstrap.py`). Codex: `memories = false` and `[memories]` generation and use off
-  (`dotfiles/codex/.codex/config.toml`, checked in `installer/tests/test_codex_config_render.py`).
-- `installer/lib/loomatic_installer/engram_config.py` (and the Go installer's `engramcfg`) installs the Claude Code (`SessionStart`,
-  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `agent-memory-hook`; `installer/lib/loomatic_installer/antigravity_config.py` registers Antigravity's `SessionStart` hook
+  `tools/installer/internal/app/claude_test.go`). Codex: `memories = false` and `[memories]` generation and use off
+  (`dotfiles/codex/.codex/config.toml`, checked in `tools/installer/internal/codexcfg/render_test.go`).
+- `tools/installer/internal/engramcfg` installs the Claude Code (`SessionStart`,
+  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `agent-memory-hook`; `tools/installer/internal/antigravitycfg` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
 ## 8. Tested changes and cross-vendor review

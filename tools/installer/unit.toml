@@ -1,0 +1,12 @@
+# installer: Loomatic's installer, a Go unit of the port (#303, #311): the command loomatic-sync (cmd/) that
+# installer/sync builds with the pinned Go and runs, and its packages (internal/: the app, the bootstrap command line,
+# verify and the runtime probes, the per-harness configuration, the selector); its fixture repository's trees are in
+# internal/fixture/testdata. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths) is this directory,
+# the Go module's files and these declarations.
+# Runtime couplings to other Loomatic units: the GPU kit components read the kits' install spec and build the gpu unit's
+# commands (tools/gpu), the mux and Herdr components install loomux's Herdr plugins and build loomux (tools/loomux).
+uses = ["gpu", "loomux"]
+# The repository trees its suites read in place outside the unit: installer/ (the manifest, the profiles, the package
+# lists and mise pins, the entry point and the bootstrap its tests run, the Node probes), which the fixture repository
+# copies whole; dotfiles/nvim, whose health-check minimums the setup-nvim tests compare with its toolchain.
+reads = ["dotfiles/nvim", "installer"]

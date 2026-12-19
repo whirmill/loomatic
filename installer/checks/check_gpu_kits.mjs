@@ -34,7 +34,7 @@ for (const dir of kitPath.split(path.delimiter)) for (const name of MUX_NAMES)
 // The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
 // else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
 // GOPATH's first entry or ~/go), read before any HOME changes. Without them, an error naming the explicit install.
-const EXPLICIT_INSTALL = 'python3 installer/sync.py install --yes --components vast-llm';
+const EXPLICIT_INSTALL = 'installer/sync install --yes --components vast-llm';
 const userGo = (() => {
   const home = os.homedir();
   const version = /^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo, 'installer/mise.toml'), 'utf8'))?.[1];
@@ -76,7 +76,7 @@ async function oneKitHome(component, provider, env, fakes) {
   fs.symlinkSync(userGo.go, pinned);
   const goEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GO') && !key.startsWith('CGO_')));
   try {
-    execFileSync('python3', [path.join(repo, 'installer/sync.py'), 'install', '--yes', '--home', home, '--packages', component,
+    execFileSync(path.join(repo, 'installer/sync'), ['install', '--yes', '--home', home, '--packages', component,
       '--dependencies', 'none', '--skip-dependency-install'], {env: {...goEnv, UV_PYTHON_DOWNLOADS: 'never',
       GOMODCACHE: userGo.modCache, GOCACHE: goCache}, stdio: ['ignore', 'pipe', 'pipe']});
   } catch (error) {

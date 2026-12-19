@@ -9,7 +9,7 @@ Issues are welcome: bug reports, Linux or macOS breakage, unclear documentation
 and ideas. A useful report says:
 
 - the platform (macOS or Linux distribution and version) and the Python version;
-- the command you ran (for example `python3 installer/sync.py install --yes`)
+- the command you ran (for example `installer/sync install --yes`)
   and what you expected;
 - the relevant output, with secrets, tokens, host names and paths you consider
   private removed.
@@ -25,22 +25,23 @@ for a pull request or make the change.
 
 ## Running the gate
 
-The scripts are standard-library Python; the tests run under pytest (`pyproject.toml`'s `dev` group, `uv.lock`).
-The bootstrap runs on Python 3.11+, but the tests pin behaviour of newer
-releases: run them on Python 3.14 with a recent SQLite (uv's managed CPython
-has both, as in CI), with Node 24, a current Git and zsh installed:
+The installer and the products are Go (`go test`, the pinned Go of `installer/mise.toml`); the remaining Python tests
+run under pytest (`pyproject.toml`'s `dev` group, `uv.lock`). They pin behaviour of newer releases: run them on
+Python 3.15 (`.python-version`) with a recent SQLite (uv's managed CPython has both, as in CI), with Node 24, a current Git and zsh
+installed:
 
 ```sh
-uv run pytest tools/<unit> -n auto           # one unit's tests (installer, tests/dotfiles ...), in temporary homes
+go test ./tools/<unit>/...                    # a Go unit's tests (installer, loomux ...), in temporary homes
+uv run pytest tests/dotfiles -n auto          # a Python unit's tests, in temporary homes
 uv run pytest <unit>/tests/<test_file>.py     # one focused test file (-k, ::Class::test as usual)
 uv run pytest tests/repo -n auto              # the repository-level tests and source checks
 node --test pi-packages/<name>/test/test_*.mjs  # a Pi package's hermetic tests
 uv run ruff check                             # lint (pyproject.toml [tool.ruff])
-python3 installer/sync.py verify --changed    # on an installed workstation: the runtime probes your change needs
+installer/sync verify --changed    # on an installed workstation: the runtime probes your change needs
 ```
 
-The tests never install dependencies, log in or call a model. New tests go in their unit (`tools/<unit>/tests`,
-`installer/tests`, `pi-packages/<name>/test` for a Pi package's `test_*.mjs`) or under `tests/` (`tests/repo` for a
+The tests never install dependencies, log in or call a model. New tests go in their unit (`*_test.go` beside a Go
+unit's package, `pi-packages/<name>/test` for a Pi package's `test_*.mjs`) or under `tests/` (`tests/repo` for a
 repository-level check), hermetic (a temporary home, never your real one), unittest or pytest style.
 Feature pull requests target `develop` and run no CI: the focused tests, the tests of each unit the change reaches,
 `tests/repo` and the review gate them. A `develop -> main` promotion pull request (one per plan stage) runs `pr-gate`

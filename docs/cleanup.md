@@ -308,8 +308,8 @@ done
 `~/.local/bin/agent-memory`, its `pi-memory` alias and `~/.local/bin/agent-memory-hook` on the first sync that has the
 pinned Go and its modules, and its hook lines run that hook. The former Python CLI an earlier sync copied into
 `~/.local/share/agent-memory` (`engram_memory.py`, the `engram_app` package, the Python `agent-memory-hook` and their
-`__pycache__`) stays, and nothing runs it once the Go commands are built (until then the former launchers and the
-kept Python hook lines still do).
+`__pycache__`) stays, and nothing runs it once the Go commands are built (until then only the former launchers do: the
+hook lines run the Go hook since the #311 cutover, which names the explicit install while it is not built).
 It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
 Remove it once `agent-memory-hook` is installed:
 
@@ -388,8 +388,9 @@ fi
 
 ### The hooks' former interpreter link
 
-The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`), removed
-only while it is a link to the same interpreter as that one (anything else there is not the installer's: read it, and
+The link earlier syncs kept at the path before the rename (the former hooks ran on `~/.local/lib/loomatic/python3`,
+itself retired: [Installer switchover](#installer-switchover-311)), removed only while it is a link to the same
+interpreter as that one, so run this before removing that one (anything else there is not the installer's: read it, and
 remove it yourself once nothing of yours uses it):
 
 ```sh
@@ -425,9 +426,10 @@ rm -r -- "$HOME/.tmux"                   # TPM and its plugins, never managed
 ## loomux switchover (#310)
 
 The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). A sync with the
-pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it changes nothing, so a
-machine keeps mux's Python until a sync with Go. Its former names work for one release: the release after it stops
-reading and installing them. On each machine:
+pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it builds nothing, so the
+`~/.local/bin` launchers and `~/.local/lib/mux` stay mux's Python until a sync with Go, while the hook lines, Codex's
+`notify`, Pi's root notifier and the Herdr plugins already run loomux, or nothing while it is not built (#311 cutover).
+Its former names work for one release: the release after it stops reading and installing them. On each machine:
 
 - mux's Python library, `~/.local/lib/mux` (its modules, the lane authority guard's always-allow stub, the lane session
   hook, the notifier and their bytecode), once loomux is installed and `lane` links to it, so no hook or launcher still
@@ -461,10 +463,45 @@ fi
 The code that reads the former names, removed in that release: `shared.AdoptLegacyEnv` and the former paths of
 `shared.StateDirs` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
 `cmd/loomux/main.go`, the remote call's former names (`internal/service`), the `mux`, `mux-job` and `mux-service` links
-of `installer/manifest.toml`, the overlay's former targets (both installers), the hook lines' former Python notifier
-and lane session fallbacks (both installers, `dotfiles/codex/.codex/config.toml`, pi-loomatic-core's `root-notify.ts`),
-and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
+of `installer/manifest.toml`, the overlay's former targets, and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
 sources `loomatic:mux-job` and `loomatic:mux-service` stay: they are names Rex shows, not commands.
+
+## Installer switchover (#311)
+
+The installer became Go (`tools/installer`, built and run by `installer/sync`). A sync with it installs no Python
+(the former explicit install's `uv python install` and the configuration sync's interpreter link are gone), and nothing
+it installs needs one. On each machine, once every one of its syncs runs the Go installer:
+
+- The managed CPython and its link, which no install updates any more: `~/.local/share/loomatic/python` and
+  `~/.local/lib/loomatic/python3`. Nothing runs them since the cutover (the hook lines, Codex's `notify` and Pi's
+  root notifier run loomux or nothing; the user's Python is mise's `python`, [bootstrap](bootstrap.md)):
+
+  ```sh
+  rm -- "$HOME/.local/lib/loomatic/python3" 2>/dev/null; rmdir -- "$HOME/.local/lib/loomatic" 2>/dev/null
+  rm -r -- "$HOME/.local/share/loomatic/python"
+  ```
+
+- The Python era's files the cutover replaced or no longer runs, never deleted by an install: the former Python hooks
+  and notifier (`~/.local/lib/mux/`, `~/.local/share/agent-memory/agent-memory-hook` and the former CLI beside it), the
+  mux-era Python launchers a sync without the pinned Go left in `~/.local/bin` (`lane`, `lane-heavy`, `mux`, `mux-job`,
+  `mux-service`, `herdr-job`, `herdr-service`, `git-ff-default` while they are files, not links to `loomux`), a Herdr
+  plugin's former Python script (moved to a run's backup when the plugin syncs), and a GPU kit's Python-era helpers
+  (`~/.local/share/<kit>/lib/*.py`) until its next sync with the pinned Go replaces the kit. Remove them once
+  `~/.local/bin/loomux` and the components' Go commands exist:
+
+  ```sh
+  [ -x "$HOME/.local/bin/loomux" ] && rm -r -- "$HOME/.local/lib/mux"
+  ```
+
+- The installer's builds, `~/.cache/loomatic/installer/<source hash>/`: `installer/sync` keeps the current one and
+  removes the others itself; the whole directory may go at any time (the next run builds again, offline).
+
+`installer/sync.py`, the former entry point, is gone with the cutover (no forwarding stub), and nothing in the
+repository runs it. `forge-task finish` reads `[post_merge]` from the default branch as it was before the merge: the
+promotion that brings this change to main is finished with `--config-from-head`, so its post-merge runs the new
+`installer/sync` command rather than main's former `"$py" installer/sync.py ...` (a machine where that ran anyway
+reports a failed post-merge; `installer/sync install --yes --skip-dependency-install` there catches it up). A command
+you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...`.
 
 ## Settings entries and registrations
 
@@ -482,7 +519,7 @@ The hook entries of the retired scripts (the foreground advice, the lane authori
 `~/.local/lib/dotfiles/python3`. The command drops those hook
 entries, then any matcher group and event they leave empty; every other hook (a prompt or agent hook included), group
 and event stays, and a file without a hooks object stays as it is. Then run a configuration sync
-(`installer/sync.py install --yes --skip-dependency-install`), which writes the current form of each managed hook.
+(`installer/sync install --yes --skip-dependency-install`), which writes the current form of each managed hook.
 
 ```sh
 for file in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
@@ -533,7 +570,7 @@ jqi 'if (.packages | type) == "array" then
 
 The baseline lists `./packages/pi-loomatic-core` and `./packages/pi-engram-memory` in their place, and the next sync
 adds them. A GPU kit that was active (its plain `./packages/pi-<kit>` entry) loads now through the one `pi-gpu`
-package: install its component again (`installer/sync.py install --yes --components colab-llm`, `vast-llm` or
+package: install its component again (`installer/sync install --yes --components colab-llm`, `vast-llm` or
 `azure-llm`), which adds the package's one extension, `index.ts` (`/gpu <provider>`, #227), to the
 `./packages/pi-gpu` entry's `extensions` filter; the same sync drops the per-kit `colab/index.ts`, `vast/index.ts` and
 `azure/index.ts` of before #227 from that filter and removes their unmodified installed files, so nothing is left to

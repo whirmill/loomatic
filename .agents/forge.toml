@@ -51,6 +51,7 @@ paths = [
     "tests/dotfiles/**",
     "tests/testkit/**",
     "tools/gpu/**",
+    "tools/installer/**",
     "tools/loomux/**",
     "uv.lock",
 ]
@@ -94,7 +95,7 @@ paths = [
     "dotfiles/pi/**",
     "go.mod",
     "go.sum",
-    "installer/**",
+    "installer/manifest.toml",
     "internal/**",
     "pi-packages/pi-gpu/**",
     "tests/gokit/**",
@@ -112,7 +113,6 @@ paths = [
     "dotfiles/rex/**",
     "go.mod",
     "go.sum",
-    "installer/checks/check_browser_runtime.py",
     "installer/mise.toml",
     "internal/**",
     "package-lock.json",
@@ -121,28 +121,27 @@ paths = [
     "skills/browser-debug/**",
     "tests/gokit/**",
     "tools/helpers/**",
+    "tools/installer/internal/checks/browser.go",
     "tools/loomux/**",
     "uv.lock",
 ]
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-installer.yml"
-jobs = ["installer / pytest"]
+jobs = ["installer / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
     ".github/workflows/unit-installer.yml",
-    ".python-version",
+    "dotfiles/nvim/**",
     "go.mod",
     "go.sum",
     "installer/**",
     "internal/**",
-    "pyproject.toml",
-    "tests/testkit/**",
+    "tests/gokit/**",
     "tools/gpu/**",
+    "tools/installer/**",
     "tools/loomux/**",
-    "uv.lock",
 ]
-
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-loomux.yml"
@@ -182,14 +181,12 @@ paths = [
     ".python-version",
     "go.mod",
     "go.sum",
-    "installer/**",
     "internal/**",
     "package-lock.json",
     "package.json",
     "pi-packages/pi-gpu/**",
     "pyproject.toml",
     "tests/testkit/**",
-    "tools/gpu/**",
     "tools/loomux/**",
     "uv.lock",
 ]
@@ -231,14 +228,16 @@ merged = "Done"
 
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of
 # each machine's recorded selection (its installed components and opt-ins, pinned selection and remembered overlay;
-# no package effect: no package list, pinned CPython or npm ci, each named with the explicit install command
-# that runs it; #171, 8.1; antidote is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
-# (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). On each saved machine it runs under
-# that machine's own forge-task (its hidden post-merge watchdog, #307; the git component installs it, and this sync
-# rebuilds it), or the legacy Python watchdog where forge-task is not installed yet (docs/loomux.md, forge-task and the
-# saved machines).
+# no package effect: no package list or npm ci, each named with the explicit install command that runs it; #171,
+# 8.1; antidote is a manual step on every run). Bounded, never fatal. installer/sync (#311) builds the Go installer
+# with the pinned Go offline from the module cache, or reuses its build, and runs it; a machine without the pinned Go
+# fails the sync with one line naming installer/bootstrap. finish reads this command from the default branch (the PR
+# that changes it is finished with --config-from-head; the former installer/sync.py is gone, docs/cleanup.md). On each
+# saved machine it runs under that machine's own forge-task (its hidden post-merge watchdog, #307; the git component
+# installs it, and this sync rebuilds it); a machine without it is reported, not synced (docs/loomux.md, forge-task
+# and the saved machines).
 [post_merge]
-command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'
+command = "installer/sync install --yes --skip-dependency-install"
 timeout = 900
 
 # After the post-merge loop (stage 8.2, #171; tools/forge/internal/forgetask/packages.go): the [post_merge] sync
@@ -260,7 +259,7 @@ paths = [
     "go.mod",
     "go.sum",
 ]
-command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes'
+command = "installer/sync install --yes"
 
 # A machine whose install record names the access-only profile (stage 8f, #171; docs/bootstrap.md, access-only) is a
 # home-only host without this repository's tools: the post-merge loop skips it by name, before any zsh call (no

@@ -1,6 +1,6 @@
 # Linux bootstrap runbook
 
-[`installer/sync.py`](../installer/sync.py) is the reproducible path for a
+[`installer/sync`](../installer/sync) (with [`installer/bootstrap`](../installer/bootstrap) first) is the reproducible path for a
 fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
 they are observed. CI's pull request workflows run on Linux (`pr-gate` and the
 unit workflows), and the `nightly` one on macOS and Linux. Run the workstation gate on the Linux machine itself after a
@@ -131,19 +131,23 @@ Pins and commands: [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in
 
 ```sh
 cd ~/Sources/loomatic
-python3 ./installer/sync.py
+./installer/bootstrap        # mise (the distribution's package) and the pinned Go, then the install
 ```
+
+`installer/bootstrap` runs no `sudo`: install mise from the distribution first (it names the package when missing),
+then it runs `mise install --locked go` and the explicit install with its arguments; afterwards use `installer/sync`.
+The `access-only` profile needs neither ([access-only](package-sources.md#access-only-a-no-root-linux-host)).
 
 On a headless host, skip GUI-oriented components:
 
 ```sh
-LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes
+LOOMATIC_PACKAGES="zsh nvim codex git ssh" installer/sync install --yes
 ```
 
 With the toolchain already installed, sync the configuration only (no package step):
 
 ```sh
-python3 installer/sync.py install --yes --skip-dependency-install
+installer/sync install --yes --skip-dependency-install
 ```
 
 The installer never runs sudo or a package manager's install: an explicit install
@@ -169,12 +173,12 @@ See [Lanes on other machines](orchestration.md#9-lanes-on-other-machines).
 ## Neovim only
 
 ```sh
-python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim
-python3 installer/lib/loomatic_installer/setup_nvim.py
+installer/sync install --yes --components nvim --dependencies none
+installer/sync doctor --components nvim
+installer/sync setup-nvim
 ```
 
-`setup_nvim.py` runs Lazy sync, missing Mason tools, Treesitter parsers, health
+`installer/sync setup-nvim` runs Lazy sync, missing Mason tools, Treesitter parsers, health
 and two startup smokes in a temporary HOME/XDG tree. Use `--xdg-root <dir>` to
 keep the evidence and `--live` only after the isolated run passes. See the [Treesitter notes](nvim-treesitter-bootstrap-notes.md).
 
@@ -211,8 +215,8 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
 
 ```sh
 uv run pytest tests/repo -n auto                                  # the source checks and the bootstrap dry run
-uv run pytest installer/tests/test_bootstrap_symlink_safety.py   # a focused area
-python3 installer/sync.py verify --changed                        # the installed-runtime probes a change calls for
+go test ./tools/installer/internal/syncmain -run Symlink        # a focused area of the installer (Go env: AGENTS.md)
+installer/sync verify --changed                        # the installed-runtime probes a change calls for
 ```
 
 `tests/repo` validates sources and dry-runs bootstrap with a temporary home; it

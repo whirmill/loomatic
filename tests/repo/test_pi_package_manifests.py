@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pi_config import PACKAGE_FILES, package_identity, source_roots
+from loomatic_testkit import go_installer
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = ROOT / "pi-packages"
@@ -25,8 +25,11 @@ def present(folder: str, item: str) -> bool:
 
 
 def npm_name(source: str) -> str:
-    """The package name of an npm:<name>[@version] source, as bootstrap identifies it."""
-    return package_identity(source).removeprefix("npm:")
+    """The package name of an npm:<name>[@version] source, as the installer identifies it (picfg.PackageIdentity:
+    the text before the last @ after the first character, a scoped name's own @ kept)."""
+    name = source.removeprefix("npm:")
+    index = name.rfind("@")
+    return name[:index] if index > 0 else name
 
 
 class PackageManifestTests(unittest.TestCase):
@@ -101,7 +104,7 @@ class PackageManifestTests(unittest.TestCase):
         self.assertEqual(info["pi"], {"extensions": ["./index.ts"]})
         self.assertEqual({path.relative_to(common).as_posix() for path in common.rglob("*")
                           if path.is_file() and path.relative_to(common).parts[0] != "test"},
-                         set(PACKAGE_FILES["pi-gpu"]))
+                         set(go_installer.tables()["pi"]["package_files"]["pi-gpu"]))
         source = (common / "gpu-job.ts").read_text()
         imports = re.findall(r'^import (type )?.* from "([^"]+)";$', source, re.MULTILINE)
         # Pi loads .ts directly: Node built-ins only, plus Pi's own types (erased at load).
@@ -121,8 +124,9 @@ class PackageManifestTests(unittest.TestCase):
         self.assertIn('"plan"', index)
         # The Pi baseline syncs the runner with the kits it serves.
         with tempfile.TemporaryDirectory() as home:
-            targets = {target for _, target, _ in source_roots(ROOT, Path(home), optional=())}
-            for name in PACKAGE_FILES["pi-gpu"]:
+            installed = go_installer.tables(Path(home), optional=[])
+            targets = {Path(target) for _, target, _ in installed["pi_source_roots"]}
+            for name in installed["pi"]["package_files"]["pi-gpu"]:
                 self.assertIn(Path(home) / ".pi/agent/packages/pi-gpu" / name, targets)
 
     def test_native_delegation_is_off(self):

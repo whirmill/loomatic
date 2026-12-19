@@ -20,7 +20,7 @@ assert(fs.existsSync(installed),'Install the pinned core once with `agent-memory
 // else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
 // GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
 // own. Without them, an error naming the explicit install that puts them there.
-const EXPLICIT_INSTALL='python3 installer/sync.py install --yes --components engram-memory';
+const EXPLICIT_INSTALL='installer/sync install --yes --components engram-memory';
 const userGo=repo=>{
  const home=os.homedir();
  const version=/^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo,'installer/mise.toml'),'utf8'))?.[1];

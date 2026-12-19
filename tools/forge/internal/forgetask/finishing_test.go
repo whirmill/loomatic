@@ -178,29 +178,11 @@ func (f *fixture) app() *app {
 	return a
 }
 
-// eachWatchdog runs body against the target's Go watchdog (its installed forge-task), then against the legacy Python
-// watchdog a target without forge-task falls back to, where a python3 of at least 3.11 can run it; prefix is what the
-// legacy machine's line starts with.
-func eachWatchdog(t *testing.T, body func(t *testing.T, f *fixture, home, prefix string)) {
-	for _, legacy := range []bool{false, true} {
-		name := "go"
-		if legacy {
-			name = "legacy"
-		}
-		t.Run(name, func(t *testing.T) {
-			if legacy {
-				needPython(t)
-			}
-			f := newFixture(t)
-			home := filepath.Join(f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil), "home-m1")
-			prefix := ""
-			if legacy {
-				f.withoutForgeTask()
-				prefix = legacyWatchdog + "forge-task not installed there); "
-			}
-			body(t, f, home, prefix)
-		})
-	}
+// eachWatchdog runs body against the target's Go watchdog (its installed forge-task).
+func eachWatchdog(t *testing.T, body func(t *testing.T, f *fixture, home string)) {
+	f := newFixture(t)
+	home := filepath.Join(f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil), "home-m1")
+	body(t, f, home)
 }
 
 // withoutForgeTask makes the fixture's machines Loomatic machines from before forge-task was installed: git-ff-default
@@ -211,7 +193,7 @@ func (f *fixture) withoutForgeTask() {
 }
 
 func TestRemotePostMergeSelectsFirstPinnedCheckoutAndKeepsOutputInLog(t *testing.T) {
-	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
 		folder := "Sources/o/checkout's name $(false)"
 		first, later := filepath.Join(home, folder), filepath.Join(home, "later")
 		f.git(f.base, "clone", "-q", f.origin, first)
@@ -220,7 +202,7 @@ func TestRemotePostMergeSelectsFirstPinnedCheckoutAndKeepsOutputInLog(t *testing
 		command := "pwd > \"$HOME/remote-cwd\"\nprintf '%s\\n' 'private command output'; printf '%s\\n' 'private stderr' >&2"
 		a := f.app()
 		ran := a.machinePostMerge("user@m1", []string{f.feat, first, later}, f.initial, PostMerge{command, 10})
-		equal(t, ran, prefix+"post-merge ok; log "+log)
+		equal(t, ran, "post-merge ok; log "+log)
 		equal(t, strings.TrimSpace(f.read(filepath.Join(home, "remote-cwd"))), first)
 		// The log holds this run's output only, then the status footer, and only its owner reads it.
 		equal(t, f.read(filepath.Join(home, log[2:])), "private command output\nprivate stderr\n\n[forge-task] exit 0\n")
@@ -229,66 +211,30 @@ func TestRemotePostMergeSelectsFirstPinnedCheckoutAndKeepsOutputInLog(t *testing
 		equal(t, info.Mode().Perm(), os.FileMode(0o600))
 		// A later run at the same merge starts the log afresh.
 		equal(t, a.machinePostMerge("user@m1", []string{first}, f.initial, PostMerge{"echo again", 10}),
-			prefix+"post-merge ok; log "+log)
+			"post-merge ok; log "+log)
 		equal(t, f.read(filepath.Join(home, log[2:])), "again\n\n[forge-task] exit 0\n")
 		equal(t, a.machinePostMerge("user@m1", []string{f.feat}, f.initial, PostMerge{"false", 10}),
-			prefix+"post-merge skipped (no checkout there is at the merge)")
+			"post-merge skipped (no checkout there is at the merge)")
 		equal(t, a.machinePostMerge("user@m1", []string{first}, f.initial, PostMerge{"bad\x00cmd", 10}),
-			prefix+"post-merge skipped (invalid supervisor input)")
+			"post-merge skipped (invalid supervisor input)")
 	})
 }
 
 func TestRemotePostMergeSkipsWithoutAUsablePSSnapshot(t *testing.T) {
-	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
 		ps := filepath.Join(f.base, "remote-bin/ps")
 		f.write(ps, "#!/bin/sh\n: > \"$HOME/ps-probed\"\nprintf 'private unusable snapshot\\n'\n")
 		must(t, os.Chmod(ps, 0o755))
 		line := f.app().machinePostMerge("user@m1", []string{filepath.Join(home, "Sources/o/r")}, f.initial,
 			PostMerge{`touch "$HOME/post-merge-ran"`, 900})
 		truth(t, f.exists(filepath.Join(home, "ps-probed")), "the remote supervisor did not invoke the fixture ps")
-		equal(t, line, prefix+"post-merge skipped (process observation via ps unavailable)")
+		equal(t, line, "post-merge skipped (process observation via ps unavailable)")
 		truth(t, !f.exists(filepath.Join(home, "post-merge-ran")))
 	})
 }
 
-func TestRemotePostMergeUsesRecordedPythonWhenPathPython3IsOld(t *testing.T) {
-	// Regression (fable-b #12), the legacy Python watchdog only: when a target's login-shell python3 is older than
-	// 3.11, the remote launcher tries ~/.local/lib/loomatic/python3 first.
-	needPython(t)
-	f := newFixture(t)
-	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
-	f.withoutForgeTask()
-	home := filepath.Join(base, "home-m1")
-	recorded := filepath.Join(home, ".local/lib/loomatic/python3")
-	must(t, os.MkdirAll(filepath.Dir(recorded), 0o755))
-	must(t, os.Symlink(remotePython, recorded))
-	old := filepath.Join(base, "remote-bin/python3")
-	f.write(old, "#!"+remotePython+`
-from collections import namedtuple
-import sys
-args = list(sys.argv[1:])
-while args and args[0] in ('-I', '-B', '-S', '-u', '-E', '-s'):
-    args.pop(0)
-if len(args) >= 2 and args[0] == '-c':
-    code, rest = args[1], args[2:]
-    sys.argv = ['-c', *rest]
-    sys.executable = __file__
-    sys.version_info = namedtuple('version_info', 'major minor micro releaselevel serial')(3, 9, 6, 'final', 0)
-    exec(compile(code, '<string>', 'exec'), {'__name__': '__main__'})
-    sys.exit(0)
-sys.stderr.write('fake system python 3.9\n')
-sys.exit(1)
-`)
-	must(t, os.Chmod(old, 0o755))
-	log := fmt.Sprintf(postMergeLog, f.initial[:12])
-	line := f.app().machinePostMerge("user@m1", []string{filepath.Join(home, "Sources/o/r")}, f.initial,
-		PostMerge{`touch "$HOME/post-merge-ran"`, 30})
-	equal(t, line, legacyWatchdog+"forge-task not installed there); post-merge ok; log "+log)
-	truth(t, f.exists(filepath.Join(home, "post-merge-ran")), "remote post-merge command did not run")
-}
-
 func TestRemotePostMergeGivesTermHandlerTimeToRollBack(t *testing.T) {
-	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
 		// The command ends only through its handler: foreground sleeps (each dies of the group's SIGTERM, then the
 		// handler runs), never `sleep & wait`, whose wait can end with the killed sleep and let the shell exit before
 		// it runs its handler; bounded at 120 s, past any timeout here, should the watchdog never signal it.
@@ -302,14 +248,14 @@ func TestRemotePostMergeGivesTermHandlerTimeToRollBack(t *testing.T) {
 			removeAll(t, filepath.Join(checkout, "rolled-back"))
 			return a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, float64(timeout)})
 		})
-		equal(t, line, fmt.Sprintf("%spost-merge timed out after %d s and was stopped (SIGTERM); log %s", prefix,
+		equal(t, line, fmt.Sprintf("post-merge timed out after %d s and was stopped (SIGTERM); log %s",
 			timeout, fmt.Sprintf(postMergeLog, f.initial[:12])))
 		equal(t, strings.TrimSpace(f.read(filepath.Join(checkout, "rolled-back"))), "restored")
 	})
 }
 
 func TestRemotePostMergeKillsDescendantEvenAfterCommandLeaderExits(t *testing.T) {
-	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
 		checkout := filepath.Join(home, "Sources/o/r")
 		// The descendant ignores SIGTERM and outlives the command's leader, which exits at once.
 		command := `sh -c 'trap "" TERM; echo $$ > descendant; exec sleep 60' & ` +
@@ -321,8 +267,8 @@ func TestRemotePostMergeKillsDescendantEvenAfterCommandLeaderExits(t *testing.T)
 			return a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, float64(timeout)})
 		})
 		truth(t, f.exists(filepath.Join(checkout, "leader-exited")))
-		contains(t, line, fmt.Sprintf("%spost-merge timed out after %d s and was killed (SIGKILL after 1 s of SIGTERM "+
-			"grace)", prefix, timeout))
+		contains(t, line, fmt.Sprintf("post-merge timed out after %d s and was killed (SIGKILL after 1 s of SIGTERM "+
+			"grace)", timeout))
 		pid := strings.TrimSpace(f.read(filepath.Join(checkout, "descendant")))
 		state, _ := exec.Command("ps", "-p", pid, "-o", "state=").Output()
 		text := strings.TrimSpace(string(state))
@@ -355,7 +301,7 @@ func removeAll(t *testing.T, path string) {
 }
 
 func TestRemotePostMergeSSHBudgetAndWatchdogSurvivesLauncherHUP(t *testing.T) {
-	eachWatchdog(t, func(t *testing.T, f *fixture, home, prefix string) {
+	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
 		// The handler waits for the test's disconnect, so the watchdog (draining the group within its grace) is still
 		// at work when the launcher gets its SIGHUP; the drain ends as soon as the handler exits. The command ends only
 		// through its handler (foreground sleeps, never `sleep & wait`: see the rollback test).
@@ -373,9 +319,6 @@ func TestRemotePostMergeSSHBudgetAndWatchdogSurvivesLauncherHUP(t *testing.T) {
 			var budgets []float64
 			a.sshHook = func(target, s string, timeout float64) (*result, error) {
 				targets, scripts, budgets = append(targets, target), append(scripts, s), append(budgets, timeout)
-				if prefix != "" && len(scripts) == 1 { // a target without forge-task
-					return &result{127, "", ""}, nil
-				}
 				return nil, stopf("private transport diagnostics")
 			}
 			line := a.machinePostMerge("user@m1", []string{f.main}, f.initial, PostMerge{command, float64(timeout)})
@@ -383,11 +326,11 @@ func TestRemotePostMergeSSHBudgetAndWatchdogSurvivesLauncherHUP(t *testing.T) {
 				equal(t, target, "user@m1")
 				truth(t, budgets[index] >= float64(timeout)+2*a.postMergeGrace+30, budgets[index])
 			}
-			equal(t, line, prefix+"post-merge unconfirmed (SSH failed or timed out; log "+
+			equal(t, line, "post-merge unconfirmed (SSH failed or timed out; log "+
 				fmt.Sprintf(postMergeLog, f.initial[:12])+")")
 			notContains(t, line, "private transport diagnostics")
 			// Simulate loss of the channel-side shell and launcher, without SSH or host login rc files: the machine's
-			// PATH (its forge-task, or for the legacy watchdog its python3).
+			// PATH (its forge-task).
 			removeAll(t, ready)
 			launcher = exec.Command("zsh", "-flc", scripts[len(scripts)-1])
 			launcher.Env = gokitWith(f.env, "PATH="+gokit.SystemPath(append([]string{filepath.Join(f.base, "remote-bin")},

@@ -35,7 +35,7 @@ const Pin = "0.1.25"
 const DefaultIdleTimeoutMS = 600000
 
 // OwnedBrowserConfig is the session's configuration (owned-browser.json beside this file; the runtime probe,
-// installer/checks/check_browser_runtime.py, checks the same file).
+// `installer/sync check check_browser_runtime.py`, tools/installer/internal/checks/browser.go, checks the same file).
 //
 //go:embed owned-browser.json
 var OwnedBrowserConfig []byte

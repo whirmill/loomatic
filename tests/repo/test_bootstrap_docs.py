@@ -3,25 +3,19 @@ until #256), which the installer prints when ~/.antidote is not antidote at its 
 section the profile's manual steps point at. A repository-level test: the installer's own suites read no doc."""
 from __future__ import annotations
 
-import os
 import re
-import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
+from loomatic_testkit import go_installer
+
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SOURCES_DOC = ROOT / "docs/package-sources.md"
-LIB = ROOT / "installer/lib/loomatic_installer"
 
 
 def antidote_command() -> str:
-    code = "from bootstrap_app.local import antidote_command; print(antidote_command())"
-    env = os.environ | {"PYTHONPATH": str(LIB), "PYTHONDONTWRITEBYTECODE": "1"}
-    done = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, check=False,
-                          timeout=60)
-    assert done.returncode == 0, done.stderr
-    return done.stdout.strip()
+    """The command the installer names (app.AntidoteCommand, through `installer/sync __tables`; #311)."""
+    return go_installer.tables()["antidote_command"]
 
 
 def documented_section(doc: Path, heading: str) -> str:

@@ -10,14 +10,14 @@ Source: `tools/discord`, a Go unit (the Go port, #303/#305): the command `cmd/di
 `skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
 only where this component is installed.
 Test: `go test ./tools/discord/...` (hermetic through `tests/gokit`, a fake Discord on loopback HTTP); the install:
-`installer/tests/test_discord_bot_command.py`.
+`tools/installer/internal/bootstrap/discord_test.go`.
 
 ## Setup
 
 1. Install the opt-in component on the machine that drives the bot:
 
    ```sh
-   python3 installer/sync.py install --yes --components discord,pi,claude,codex,antigravity
+   installer/sync install --yes --components discord,pi,claude,codex,antigravity
    ```
 
    It builds `~/.local/bin/discord-bot` from `tools/discord/cmd/discord-bot` with the Go pinned in
