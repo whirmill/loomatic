@@ -5,15 +5,20 @@
 # exit status is the installer's (`installer/sync --help`).
 #
 # The pinned Go: mise's install of installer/mise.toml's `go` (MISE_DATA_DIR, else $XDG_DATA_HOME/mise, else
-# ~/.local/share/mise), else a `go` on PATH that is exactly that version (CI's). The build is offline (GOPROXY=off)
-# from the module cache; only an explicit install (`install` without --skip-dependency-install or --dry-run) fills a
-# missing cache first (`go mod download`, checked against go.sum). Without the pinned Go, or with modules missing on
-# any other run, it changes nothing and exits 69 naming the step that provides them (installer/bootstrap, or the
-# explicit install). A failed build exits 70.
+# ~/.local/share/mise); for any command but install, else a `go` on PATH that is exactly that version (CI's). An install
+# needs mise's: the installer builds the components' Go commands with it alone, so a go on PATH would leave them
+# unbuilt while their hooks switch to them. The build is offline (GOPROXY=off) from the module cache; only an explicit
+# install (`install`, or no command at all, without --skip-dependency-install, --dry-run or --help) fills a missing
+# cache first (`go mod download`, checked against go.sum). Without the pinned Go, or with modules missing on any other
+# run, it changes nothing and exits 69 naming the step that provides them (installer/bootstrap, or the explicit
+# install). A failed build exits 70.
 #
-# The cache: ${XDG_CACHE_HOME:-~/.cache}/loomatic/installer/<hash>/loomatic-sync; a build replaces the other entries.
-# The installer gets its program name (LOOMATIC_SYNC_PROG: this script's name) and the checkout (LOOMATIC_SYNC_ROOT),
-# and removes both from its environment.
+# The cache: ${XDG_CACHE_HOME:-~/.cache}/loomatic/installer/<hash>/loomatic-sync, one directory per source hash, each
+# binary placed by a rename. Every run holds a shared flock(2) on installer.lock beside it (flock(1) or perl; without
+# either nothing is pruned) from its lookup until the installer exits; a build removes the other entries only when it
+# can hold that lock exclusively, so never one a running sync uses. The installer gets its program name
+# (LOOMATIC_SYNC_PROG: this script's name), the checkout (LOOMATIC_SYNC_ROOT) and the lock's descriptor
+# (LOOMATIC_SYNC_LOCK_FD, kept from what it runs), and removes them from its environment.
 set -u
 
 fail() {
@@ -36,46 +41,72 @@ version=$(sed -n 's/^go = "\([0-9][0-9.]*\)"[[:space:]]*$/\1/p' "$installer/mise
 [ -n "$version" ] || fail 70 "installer/mise.toml pins no go"
 
 : "${HOME:?HOME is not set}"
-data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
-go=$data/installs/go/$version/bin/go
-if ! [ -f "$go" ] || ! [ -x "$go" ]; then
-	go=$(command -v go 2>/dev/null) || go=''
-	if [ -n "$go" ] && [ "$(GOTOOLCHAIN=local GOENV=off "$go" env GOVERSION 2>/dev/null)" != "go$version" ]; then
-		go=''
-	fi
-fi
 
-# Whether this run is an explicit install: the install command without --skip-dependency-install or --dry-run (or an
-# abbreviation argparse would accept).
-explicit=no
+# abbreviates ARGUMENT FLAG SHORTEST: ARGUMENT (before any =VALUE) is FLAG or an abbreviation argparse would accept,
+# at least SHORTEST characters long.
+abbreviates() {
+	abbreviation=${1%%=*}
+	[ ${#abbreviation} -ge "$3" ] && case $2 in "$abbreviation"*) true ;; *) false ;; esac
+}
+
+# The command (no command at all, or only `--`, is install, as the installer's parser takes it), and its flags up to
+# `--`: whether it is an explicit install, asks for help, names another home or a profile.
 command=''
+explicit=no
+help=no
+home_given=no
+profile=''
+previous=''
+scanning=yes
 for argument in "$@"; do
+	[ "$scanning" = yes ] || break
+	if [ "$previous" = --profile ]; then
+		profile=$argument
+		previous=''
+		continue
+	fi
+	previous=$argument
 	case $argument in
-	--) break ;;
+	--) scanning=no ;;
+	-h) help=yes ;;
 	--*)
-		case $argument in --s* | --dr*)
-			for flag in --skip-dependency-install --dry-run; do
-				case $flag in "$argument"*) explicit=never ;; esac
-			done
-			;;
-		esac
+		abbreviates "$argument" --help 4 && help=yes
+		abbreviates "$argument" --home 4 && home_given=yes
+		abbreviates "$argument" --skip-dependency-install 3 && explicit=never
+		abbreviates "$argument" --dry-run 4 && explicit=never
+		case $argument in --profile=*) profile=${argument#--profile=} ;; esac
 		;;
 	-*) ;;
 	*) [ -n "$command" ] || command=$argument ;;
 	esac
 done
+if [ -z "$command" ]; then
+	command=install
+	for argument in "$@"; do
+		[ "$argument" = -- ] || command=''
+	done
+fi
+[ "$help" = yes ] && explicit=never
 [ "$command" = install ] && [ "$explicit" = no ] && explicit=yes
 
+data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+go=$data/installs/go/$version/bin/go
+path_go=''
+if ! [ -f "$go" ] || ! [ -x "$go" ]; then
+	go=$(command -v go 2>/dev/null) || go=''
+	if [ -n "$go" ] && [ "$(GOTOOLCHAIN=local GOENV=off "$go" env GOVERSION 2>/dev/null)" != "go$version" ]; then
+		go=''
+	fi
+	# An install (but its help) takes mise's alone.
+	if [ -n "$go" ] && [ "$command" = install ] && [ "$help" = no ]; then
+		path_go=$go
+		go=''
+	fi
+fi
+
 # Without the pinned Go an install of the access-only profile (--profile access-only, or the install record names it
-# and no --profile is given) takes installer/bootstrap's pure-shell path.
-if [ -z "$go" ] && [ "$command" = install ]; then
-	profile=''
-	previous=''
-	for argument in "$@"; do
-		case $previous in --profile) profile=$argument ;; esac
-		case $argument in --profile=*) profile=${argument#--profile=} ;; esac
-		previous=$argument
-	done
+# and no --profile is given) takes installer/bootstrap's pure-shell path, which installs into $HOME only.
+if [ -z "$go" ] && [ "$command" = install ] && [ "$home_given" = no ]; then
 	record=$HOME/.local/state/loomatic/installed.json
 	if [ "$profile" = access-only ] || { [ -z "$profile" ] && [ -f "$record" ] &&
 		grep -q '^  "profile": "access-only",\{0,1\}$' "$record"; }; then
@@ -83,8 +114,13 @@ if [ -z "$go" ] && [ "$command" = install ]; then
 	fi
 fi
 
-[ -n "$go" ] || fail 69 "the pinned Go (go $version, installer/mise.toml) is not installed: run $installer/bootstrap" \
-	"(it installs mise and the pinned Go, then the explicit install)"
+if [ -z "$go" ]; then
+	[ -z "$path_go" ] ||
+		printf 'sync: %s is go %s, but an install builds the Go commands with mise'"'"'s pinned Go only\n' \
+			"$path_go" "$version" >&2
+	fail 69 "the pinned Go (go $version, installer/mise.toml) is not installed: run $installer/bootstrap" \
+		"(it installs mise and the pinned Go, then the explicit install)"
+fi
 
 [ -f "$root/go.mod" ] && [ -d "$root/tools/installer/cmd/loomatic-sync" ] ||
 	fail 70 "$root is not a Loomatic checkout (go.mod, tools/installer)"
@@ -100,19 +136,23 @@ hash_stdin() {
 }
 
 # The installer's sources: the Go files it builds from (its unit and the shared packages, tests excluded), go.mod,
-# go.sum, and the toolchain.
-sources() {
-	(cd "$root" && find tools/installer internal -type f -name '*.go' ! -name '*_test.go' ! -path '*/testdata/*' |
-		LC_ALL=C sort)
-}
-key=$(
-	{
-		printf 'go%s %s\n' "$version" "$go"
-		cd "$root" || exit 1
-		sources
-		sources | tr '\n' '\000' | xargs -0 cat go.mod go.sum
-	} | hash_stdin
-) || fail 70 "cannot hash the installer's sources"
+# go.sum, and the toolchain; hashed from a file, so a failure to list or read one fails the run.
+sources=$(cd "$root" &&
+	find tools/installer internal -type f -name '*.go' ! -name '*_test.go' ! -path '*/testdata/*') &&
+	[ -n "$sources" ] || fail 70 "cannot list the installer's sources"
+sources=$(printf '%s\n' "$sources" | LC_ALL=C sort)
+digest=$(mktemp "${TMPDIR:-/tmp}/loomatic-sync-sources.XXXXXX") || fail 70 "cannot create a temporary file"
+if (
+	cd "$root" || exit 1
+	printf 'go%s %s\n%s\n' "$version" "$go" "$sources"
+	printf '%s\n' "$sources" | tr '\n' '\000' | xargs -0 cat go.mod go.sum
+) >"$digest"; then
+	key=$(hash_stdin <"$digest")
+else
+	key=''
+fi
+rm -f -- "$digest"
+case $key in *[!0-9a-f]* | '') key='' ;; esac
 [ ${#key} -eq 64 ] || fail 70 "cannot hash the installer's sources"
 
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/loomatic/installer
@@ -127,32 +167,79 @@ go_env() {
 	)
 }
 
-if ! [ -f "$binary" ] || ! [ -x "$binary" ]; then
-	if ! go_env env GOPROXY=off "$go" mod download >/dev/null 2>&1; then
-		[ "$explicit" = yes ] ||
-			fail 69 "the Go modules go.sum pins are not in the module cache: run $installer/sync install --yes" \
-				"(the explicit install downloads them)"
-		go_env "$go" mod download || fail 69 "go mod download failed: the Go modules go.sum pins are not available"
+# lock FD MODE: flock(2) on the file open at descriptor FD, exclusive without waiting (MODE x) or shared, waiting
+# (MODE s); status 1 when it is not taken, 2 without flock(1) or perl.
+lock() {
+	if command -v flock >/dev/null 2>&1; then
+		if [ "$2" = x ]; then flock -n -x "$1"; else flock -s "$1"; fi
+	elif command -v perl >/dev/null 2>&1; then
+		perl -MFcntl=:flock -e 'open(my $f, "<&=", $ARGV[0]) or exit 2;
+			flock($f, $ARGV[1] eq "x" ? LOCK_EX | LOCK_NB : LOCK_SH) or exit 1' "$1" "$2"
+	else
+		return 2
 	fi
-	mkdir -p "$cache/$key" || fail 70 "cannot create $cache/$key"
+}
+
+# A usable build: a non-empty executable file (a directory or an empty file there is a broken entry, rebuilt).
+built() { [ -f "$binary" ] && [ -x "$binary" ] && [ -s "$binary" ] && ! [ -L "$binary" ]; }
+
+if ! built && ! go_env env GOPROXY=off "$go" mod download >/dev/null 2>&1; then
+	[ "$explicit" = yes ] ||
+		fail 69 "the Go modules go.sum pins are not in the module cache: run $installer/sync install --yes" \
+			"(the explicit install downloads them)"
+	go_env "$go" mod download || fail 69 "go mod download failed: the Go modules go.sum pins are not available"
+fi
+
+mkdir -p -- "$cache" || fail 70 "cannot create $cache"
+locks=$cache.lock
+{ [ -f "$locks" ] && ! [ -L "$locks" ]; } || : >>"$locks" || fail 70 "cannot create $locks"
+[ -f "$locks" ] && ! [ -L "$locks" ] && [ -r "$locks" ] || fail 70 "$locks is not a readable file"
+
+if ! built; then
+	# The other entries are former builds: removed only while no sync runs (this one holds the lock exclusively);
+	# only directories named by a hash, each renamed away first, so a reader never sees a partial one.
+	exec 8<"$locks"
+	if lock 8 x; then
+		for entry in "$cache"/* "$cache"/.removing.*; do
+			name=${entry##*/}
+			[ -d "$entry" ] && [ ! -L "$entry" ] && [ "$name" != "$key" ] || continue
+			case $name in
+			.removing.*) rm -rf -- "$entry" ;;
+			*[!0-9a-f]*) ;;
+			*) [ ${#name} -eq 64 ] && mv -- "$entry" "$cache/.removing.$name.$$" && rm -rf -- "$cache/.removing.$name.$$" ;;
+			esac
+		done
+	fi
+	exec 8<&-
+fi
+
+# From here until the installer exits: the shared lock, so no build removes this entry.
+exec 9<"$locks"
+lock_fd=9
+lock 9 s || {
+	exec 9<&-
+	lock_fd=''
+}
+
+if ! built; then
+	mkdir -p -- "$cache/$key" || fail 70 "cannot create $cache/$key"
 	staged=$(mktemp "$cache/$key/.loomatic-sync.XXXXXX") || fail 70 "cannot create a file in $cache/$key"
 	if ! go_env env GOPROXY=off "$go" build -trimpath -buildvcs=false -o "$staged" ./tools/installer/cmd/loomatic-sync; then
 		rm -f -- "$staged"
 		fail 70 "building the installer with go $version failed"
 	fi
-	mv -f -- "$staged" "$binary" || {
+	# A broken entry (a directory, a link) is replaced, never built into.
+	if { [ -e "$binary" ] || [ -L "$binary" ]; } && ! built; then
+		rm -rf -- "$binary"
+	fi
+	if ! mv -f -- "$staged" "$binary" || ! built; then
 		rm -f -- "$staged"
 		fail 70 "cannot place $binary"
-	}
-	# The other entries are former builds: only directories named by a hash are removed.
-	for entry in "$cache"/*; do
-		name=${entry##*/}
-		[ "$name" != "$key" ] && [ -d "$entry" ] && [ ! -L "$entry" ] && [ ${#name} -eq 64 ] &&
-			case $name in *[!0-9a-f]*) false ;; *) true ;; esac && rm -rf -- "$entry"
-	done
+	fi
 fi
 
 LOOMATIC_SYNC_PROG=${0##*/}
 LOOMATIC_SYNC_ROOT=$root
-export LOOMATIC_SYNC_PROG LOOMATIC_SYNC_ROOT
+LOOMATIC_SYNC_LOCK_FD=$lock_fd
+export LOOMATIC_SYNC_PROG LOOMATIC_SYNC_ROOT LOOMATIC_SYNC_LOCK_FD
 exec "$binary" "$@"

@@ -7,12 +7,16 @@ package syncmain
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
@@ -290,5 +294,240 @@ func TestChangedSourcesRebuildAndReplaceOnlyFormerBuilds(t *testing.T) {
 		if name == first[0] {
 			t.Fatalf("the former build was kept: %v", got)
 		}
+	}
+}
+
+// pinnedGoOnPath is a directory holding only a link to the pinned Go, for a PATH.
+func pinnedGoOnPath(t *testing.T) string {
+	t.Helper()
+	_, goBinary := pinnedGo(t)
+	bin := t.TempDir()
+	if err := os.Symlink(goBinary, filepath.Join(bin, "go")); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// No command is install, as the installer's parser takes it: the explicit one fetches missing modules, and help is
+// no install at all (#331 review).
+func TestABareSyncIsAnInstallAndHelpNone(t *testing.T) {
+	h := newWrapperHome(t, true)
+	checkout := gokit.RepoPath(t, ".")
+	env := gokit.With(h.env, "GOMODCACHE="+filepath.Join(h.home, "empty-module-cache"),
+		"GOPROXY=file://"+filepath.Join(h.home, "no-proxy"), "GOSUMDB=off")
+	for _, args := range [][]string{{}, {"--"}} {
+		result := runWrapper(t, checkout, env, args...)
+		if result.code != 69 || !strings.Contains(result.stderr, "go mod download failed") {
+			t.Fatalf("%q: not the explicit install: %d\n%s", args, result.code, result.stderr)
+		}
+	}
+	for _, args := range [][]string{{"install", "--help"}, {"install", "-h"}, {"install", "--he"}} {
+		result := runWrapper(t, checkout, env, args...)
+		if result.code != 69 || !strings.Contains(result.stderr, "not in the module cache") {
+			t.Fatalf("%q fetched: %d\n%s", args, result.code, result.stderr)
+		}
+	}
+	if entries := cacheEntries(t, h.cache); entries != nil {
+		t.Fatalf("cache written: %v", entries)
+	}
+}
+
+// Without the Go, a bare sync of an access-only home takes the shell path; an install for another home (--home) does
+// not (the shell path installs into $HOME only) and names the bootstrap.
+func TestABareSyncOfAnAccessOnlyHomeTakesTheShellPath(t *testing.T) {
+	repo := fixtureRepo(t)
+	_, home, homeEnv := accessOnlyHomes(t)
+	env := gokit.With(homeEnv(home), "MISE_DATA_DIR="+filepath.Join(home, "no-mise"))
+	sync := func(args ...string) syncResult { return runWrapper(t, repo, env, args...) }
+	if result := sync("install", "--yes", "--profile", "access-only"); result.code != 0 {
+		t.Fatalf("first install: %d\n%s", result.code, result.stderr)
+	}
+	if result := sync(); result.code != 0 || !strings.Contains(result.stdout, "Profile: access-only (the install record") {
+		t.Fatalf("bare: %d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	for _, args := range [][]string{{"install", "--yes", "--home", other}, {"install", "--yes", "--home=" + other},
+		{"install", "--yes", "--ho", other}} {
+		result := sync(args...)
+		if result.code != 69 || !strings.Contains(result.stderr, "run "+filepath.Join(repo, "installer/bootstrap")) {
+			t.Fatalf("%q: %d\n%s%s", args, result.code, result.stdout, result.stderr)
+		}
+	}
+	if _, err := os.Lstat(other); !os.IsNotExist(err) {
+		t.Fatalf("the other home was written: %v", err)
+	}
+}
+
+// An install builds the components' Go commands with mise's pinned Go alone, so the same version on PATH is refused
+// before anything is written (never a sync whose hooks switch to commands it could not build); any other command
+// still runs with it.
+func TestAnInstallNeedsMisesPinnedGoNotOneOnPath(t *testing.T) {
+	h := newWrapperHome(t, false)
+	checkout := gokit.RepoPath(t, ".")
+	env := gokit.With(h.env, "PATH="+gokit.SystemPath(pinnedGoOnPath(t)))
+	target := filepath.Join(h.home, "target")
+	for _, args := range [][]string{{"install", "--yes", "--skip-dependency-install", "--home", target},
+		{"install", "--yes", "--home", target}, {}} {
+		result := runWrapper(t, checkout, env, args...)
+		if result.code != 69 || result.stdout != "" ||
+			!strings.Contains(result.stderr, "mise's pinned Go only") ||
+			!strings.Contains(result.stderr, "is not installed: run "+filepath.Join(checkout, "installer/bootstrap")) {
+			t.Fatalf("%q: %d\n%s\n%s", args, result.code, result.stdout, result.stderr)
+		}
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("the home was written: %v", err)
+	}
+	if entries := cacheEntries(t, h.cache); entries != nil {
+		t.Fatalf("cache written: %v", entries)
+	}
+	if result := runWrapper(t, checkout, env, "list"); result.code != 0 || !strings.HasPrefix(result.stdout, "Components\n") {
+		t.Fatalf("list with the pinned Go on PATH: %d\n%s", result.code, result.stderr)
+	}
+	if result := runWrapper(t, checkout, env, "install", "--help"); result.code != 0 {
+		t.Fatalf("install --help with the pinned Go on PATH: %d\n%s", result.code, result.stderr)
+	}
+}
+
+// appendComment changes checkout's installer sources (a new build).
+func appendComment(t *testing.T, checkout, text string) {
+	t.Helper()
+	main := filepath.Join(checkout, "tools/installer/cmd/loomatic-sync/main.go")
+	data, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(main, append(data, []byte("\n// "+text+"\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A build removes another entry only when no sync runs: one that runs (it holds the cache lock shared until its
+// installer exits) keeps its entry, and syncs of different sources running at once all succeed.
+func TestSyncsOfDifferentSourcesNeverRemoveAnEntryInUse(t *testing.T) {
+	h := newWrapperHome(t, true)
+	first, second := copyInstallerSources(t), copyInstallerSources(t)
+	appendComment(t, second, "second")
+	if result := runWrapper(t, first, h.env, "--help"); result.code != 0 {
+		t.Fatalf("first: %d\n%s", result.code, result.stderr)
+	}
+	used := cacheEntries(t, h.cache)
+	// A running sync of the first checkout: the shared lock its installer holds.
+	held, err := os.OpenFile(h.cache+".lock", os.O_RDONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	if result := runWrapper(t, second, h.env, "--help"); result.code != 0 {
+		t.Fatalf("second: %d\n%s", result.code, result.stderr)
+	}
+	if got := cacheEntries(t, h.cache); len(got) != 2 || !slices.Contains(got, used[0]) {
+		t.Fatalf("the running sync's entry was removed: %v (it used %v)", got, used)
+	}
+	held.Close()
+	appendComment(t, second, "third")
+	if result := runWrapper(t, second, h.env, "--help"); result.code != 0 {
+		t.Fatalf("third: %d\n%s", result.code, result.stderr)
+	}
+	if got := cacheEntries(t, h.cache); len(got) != 1 || slices.Contains(got, used[0]) {
+		t.Fatalf("an idle cache keeps former builds: %v", got)
+	}
+	for round := range 3 {
+		var wait sync.WaitGroup
+		results := make([]syncResult, 2)
+		for index, checkout := range []string{first, second} {
+			appendComment(t, checkout, fmt.Sprintf("round %d", round))
+			wait.Add(1)
+			go func() {
+				defer wait.Done()
+				results[index] = runWrapper(t, checkout, h.env, "--help")
+			}()
+		}
+		wait.Wait()
+		for index, result := range results {
+			if result.code != 0 {
+				t.Fatalf("round %d, checkout %d: %d\n%s", round, index, result.code, result.stderr)
+			}
+		}
+	}
+}
+
+// A broken entry (a directory or an empty file where the binary goes) is rebuilt, never built into.
+func TestABrokenCacheEntryIsRebuilt(t *testing.T) {
+	h := newWrapperHome(t, true)
+	checkout := gokit.RepoPath(t, ".")
+	if result := runWrapper(t, checkout, h.env, "--help"); result.code != 0 {
+		t.Fatalf("build: %d\n%s", result.code, result.stderr)
+	}
+	binary := filepath.Join(h.cache, cacheEntries(t, h.cache)[0], "loomatic-sync")
+	for _, broken := range []string{"directory", "empty"} {
+		if err := os.Remove(binary); err != nil {
+			t.Fatal(err)
+		}
+		if broken == "directory" {
+			err := os.MkdirAll(filepath.Join(binary, "inside"), 0o755)
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(binary, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if result := runWrapper(t, checkout, h.env, "--help"); result.code != 0 ||
+			!strings.Contains(result.stdout, "usage: sync") {
+			t.Fatalf("%s: %d\n%s", broken, result.code, result.stderr)
+		}
+		if info, err := os.Lstat(binary); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			t.Fatalf("%s: not rebuilt: %v %v", broken, info, err)
+		}
+	}
+}
+
+// A source it cannot read fails the hash, never a hash of part of the sources.
+func TestAnUnreadableSourceFailsTheHash(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	h := newWrapperHome(t, true)
+	checkout := copyInstallerSources(t)
+	source := filepath.Join(checkout, "tools/installer/cmd/loomatic-sync/main.go")
+	if err := os.Chmod(source, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(source, 0o644) })
+	result := runWrapper(t, checkout, h.env, "--help")
+	if result.code != 70 || !strings.Contains(result.stderr, "cannot hash the installer's sources") {
+		t.Fatalf("%d\n%s", result.code, result.stderr)
+	}
+	if entries := cacheEntries(t, h.cache); entries != nil {
+		t.Fatalf("cache written: %v", entries)
+	}
+}
+
+// The installer keeps installer/sync's cache lock for itself: what it runs (a service an install starts) does not
+// inherit the descriptor, so it never holds the cache's entries for its whole life.
+func TestTheInstallerKeepsTheCacheLockFromWhatItRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "installer.lock")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY, 0) // inherited, as installer/sync's descriptor is
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fd)
+	inherits := func() bool {
+		return exec.Command("/bin/sh", "-c", fmt.Sprintf("[ -e /dev/fd/%d ]", fd)).Run() == nil
+	}
+	if !inherits() {
+		t.Skip("a child does not see an inherited descriptor in /dev/fd here")
+	}
+	KeepLock(fmt.Sprint(fd))
+	if inherits() {
+		t.Fatal("a command the installer runs inherits the cache lock")
+	}
+	for _, value := range []string{"", "x", "2"} {
+		KeepLock(value) // no descriptor, or a standard one: nothing
 	}
 }

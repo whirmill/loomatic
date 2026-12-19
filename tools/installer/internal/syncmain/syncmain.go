@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/app"
 	"github.com/whirmill/loomatic/tools/installer/internal/bootstrap"
@@ -29,7 +31,19 @@ const (
 	// ProgVariable and RootVariable are what installer/sync hands the binary: its program name and the checkout.
 	ProgVariable = "LOOMATIC_SYNC_PROG"
 	RootVariable = "LOOMATIC_SYNC_ROOT"
+	// LockFDVariable is the descriptor of installer/sync's shared lock on its build cache, held while this runs.
+	LockFDVariable = "LOOMATIC_SYNC_LOCK_FD"
 )
+
+// KeepLock keeps installer/sync's cache lock (the descriptor value names, inherited) for this process alone: what it
+// runs does not inherit it, so a service an install starts never holds the cache's entries for its whole life.
+func KeepLock(value string) {
+	fd, err := strconv.Atoi(value)
+	if err != nil || fd < 3 {
+		return
+	}
+	syscall.CloseOnExec(fd)
+}
 
 // Deps is what a run reads from its process.
 type Deps struct {

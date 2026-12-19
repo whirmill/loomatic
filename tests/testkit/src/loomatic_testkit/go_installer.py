@@ -9,6 +9,7 @@ the installer is skipped (never passing).
 """
 from __future__ import annotations
 
+import atexit
 import functools
 import json
 import os
@@ -109,11 +110,25 @@ def tables(home: Path | None = None, optional: list[str] | None = None) -> dict:
     return json.loads(run(*args).stdout)
 
 
+@functools.cache
+def mise_data() -> Path:
+    """A mise data directory whose installs hold the pinned Go (a link to its GOROOT, as CI's fixture home does), for
+    the session: an install builds with mise's pinned Go only (installer/sync)."""
+    toolchain = require_go()
+    directory = Path(tempfile.mkdtemp(prefix="loomatic-mise-"))
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    installs = directory / "installs/go"
+    installs.mkdir(parents=True)
+    (installs / GO_PIN).symlink_to(toolchain.goroot, target_is_directory=True)
+    return directory
+
+
 def wrapper_env(env: dict[str, str]) -> dict[str, str]:
-    """env for installer/sync (the checked-in wrapper) with a temporary HOME: the pinned Go first on PATH and the
-    user's module and build caches, so it builds the installer offline into that HOME's cache."""
+    """env for installer/sync (the checked-in wrapper) with a temporary HOME: the pinned Go first on PATH and in a
+    mise data directory of the session (MISE_DATA_DIR), and the user's module and build caches, so it builds the
+    installer offline into that HOME's cache."""
     toolchain = require_go()
     environ = {key: value for key, value in env.items() if not key.startswith(("GO", "CGO_"))}
     path = environ.get("PATH", "")
     return environ | {"PATH": f"{toolchain.go.parent}{os.pathsep}{path}", "GOMODCACHE": str(toolchain.module_cache),
-                      "GOCACHE": str(toolchain.build_cache)}
+                      "GOCACHE": str(toolchain.build_cache), "MISE_DATA_DIR": str(mise_data())}
