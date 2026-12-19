@@ -26,6 +26,7 @@ const aiStub = ` + "`" + `
 export const Type = {
   Object: (p) => p,
   Array: (i, o) => ({ i, o }),
+  Union: (xs, o) => ({ xs, o }),
   String: (o) => o,
   Number: (o) => o,
   Boolean: (o) => o,
