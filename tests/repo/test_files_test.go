@@ -1,28 +1,27 @@
 package repo
 
-// test_test_files.py's twin: where the repository's tests live. Every test file sits in its unit's test directory or
-// under tests/ (a Go test beside its package: in its unit, the installer, internal/, the Go test kit or the Go
-// repository tests), and no Python bytecode is tracked. (Its check that pytest finds a test in every test_*.py
-// retires with the Python suites.)
+// The port of test_test_files.py (#312): where the repository's tests live and that each one runs. Every test file sits
+// in its unit's test directory or under tests/ (a Go test beside its package: in its unit, internal/, the Go test kit
+// or the Go repository tests), pytest finds a test in every test_*.py (a file without one would pass silently), and no
+// Python bytecode is tracked.
 
 import (
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
 var (
-	// The test roots, as globs: the repository-level suites and kits (pr-gate), each unit's tests (its workflow) and
-	// the dotfiles' configuration tests (unit-dotfiles).
-	pythonTestRoots = []string{"tests/repo", "tests/testkit/tests", "tests/pi-testkit", "tests/dotfiles", "installer/tests",
-		"tools/*/tests", "pi-packages/*/test"}
-	nodeTestRoots = []string{"tests/pi-testkit", "pi-packages/*/test"}
-	// Go tests sit beside their package, as Go requires (the Go port, #303): in a unit's directory, the installer, the
-	// shared packages (internal/), the Go test kit, and the Go repository tests (tests/repo, tests/dotfiles,
-	// tests/pi-testkit: pr-gate's Go step).
-	goTestRoots = []string{"tools/*", "installer", "internal", "tests/gokit", "tests/repo", "tests/dotfiles",
-		"tests/pi-testkit"}
+	// The Python test roots, as globs: the repository-level tests the Python test kit still runs (pr-gate: the staged
+	// homes comparison and the gate-python scan) and the test kit's own. Every other suite is Go since #312.
+	pythonTestRoots = []string{"tests/repo", "tests/testkit/tests"}
+	nodeTestRoots   = []string{"tests/pi-testkit", "pi-packages/*/test"}
+	// Go tests sit beside their package, as Go requires (the Go port, #303): in a unit's directory (the installer's
+	// too, tools/installer since #311), the shared packages (internal/), the Go test kit, and the Go repository tests
+	// (tests/repo, tests/dotfiles, tests/pi-testkit: pr-gate's Go step).
+	goTestRoots = []string{"tools/*", "internal", "tests/gokit", "tests/repo", "tests/dotfiles", "tests/pi-testkit"}
 )
 
 // underRoots reports whether the repository-relative path sits in (or below) a directory a root glob matches.
@@ -60,7 +59,7 @@ func TestEveryTestFileSitsInATestRoot(t *testing.T) {
 		roots   []string
 		known   []string
 	}{
-		{"*test_*.py", pythonTestRoots, []string{"tests/repo/test_test_files.py"}},
+		{"*test_*.py", pythonTestRoots, []string{"tests/repo/test_compare_staged_homes.py"}},
 		{"*test_*.mjs", nodeTestRoots, []string{"tests/pi-testkit/test_lane_markers.mjs"}},
 		{"*_test.go", goTestRoots, []string{"tests/gokit/gokit_test.go", "internal/cli/cli_test.go", "tests/repo/test_files_test.go"}},
 	} {
@@ -77,6 +76,33 @@ func TestEveryTestFileSitsInATestRoot(t *testing.T) {
 			if !underRoots(t, file, kind.roots) {
 				t.Errorf("%s sits in no test root", file)
 			}
+		}
+	}
+}
+
+// pytestCollects matches what pytest collects at a Python file's top level: a test function (def or async def
+// test*), a Test* class, or a unittest TestCase subclass.
+var pytestCollects = regexp.MustCompile(`(?m)^(?:(?:async\s+)?def\s+test\w*\s*\(|class\s+Test\w*\s*[(:]|class\s+\w+\s*\([^)]*TestCase\s*\)\s*:)`)
+
+func TestEveryTestFileRuns(t *testing.T) {
+	// pytest finds tests in every test_*.py of the Python test roots.
+	checkoutOnly(t)
+	root := repoRoot(t)
+	var files []string
+	for _, pattern := range pythonTestRoots {
+		for _, directory := range glob(t, root, pattern) {
+			files = append(files, walkFiles(t, directory, func(path string) bool {
+				name := filepath.Base(path)
+				return strings.HasPrefix(name, "test_") && strings.HasSuffix(name, ".py")
+			})...)
+		}
+	}
+	if !slices.Contains(files, filepath.Join(root, "tests/repo/test_compare_staged_homes.py")) {
+		t.Fatalf("the Python test roots hold no test_compare_staged_homes.py: %v", files)
+	}
+	for _, file := range files {
+		if !pytestCollects.MatchString(readFile(t, file)) {
+			t.Errorf("pytest finds no test in %s", rel(t, root, file))
 		}
 	}
 }

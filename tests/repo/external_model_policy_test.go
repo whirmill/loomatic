@@ -1,7 +1,7 @@
 package repo
 
-// test_external_model_policy.py's twin: Codex's skill selection enables no Claude, Anthropic, Gemini or Antigravity
-// integration, and zsh has no tmux-agent wrappers. Claude Code itself is a first-class harness with its own
+// The port of test_external_model_policy.py (#312): Codex's skill selection enables no Claude, Anthropic, Gemini or
+// Antigravity integration, and zsh has no tmux-agent wrappers. Claude Code itself is a first-class harness with its own
 // component; this only keeps other providers' integrations out of the Codex baseline.
 
 import (

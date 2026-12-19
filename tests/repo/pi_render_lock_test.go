@@ -1,9 +1,9 @@
 package repo
 
-// test_pi_render_lock.py's twin: pi-render's standalone lockfile and the repository's root workspace lock pin the
-// same tree (#174). The bootstrap runs `npm ci` on pi-render's own package-lock.json in the installed package; the
-// root package-lock.json (the npm workspace of pi-packages/* and tests/pi-testkit) locks the same dependencies for the
-// checkout.
+// The port of test_pi_render_lock.py (#312): pi-render's standalone lockfile and the repository's root workspace lock
+// pin the same tree (#174). The bootstrap runs `npm ci` on pi-render's own package-lock.json in the installed package;
+// the root package-lock.json (the npm workspace of pi-packages/* and tests/pi-testkit) locks the same dependencies for
+// the checkout.
 
 import (
 	"encoding/json"

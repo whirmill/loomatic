@@ -1,7 +1,7 @@
 package repo
 
-// test_skill_frontmatter.py's twin: every shipped SKILL.md has strict single-line YAML frontmatter that every
-// harness parses identically.
+// The port of test_skill_frontmatter.py (#312): every shipped SKILL.md has strict single-line YAML frontmatter that
+// every harness parses identically.
 
 import (
 	"fmt"

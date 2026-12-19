@@ -36,27 +36,6 @@ paths = [
 ]
 
 [[expected_jobs]]
-workflow = ".github/workflows/unit-dotfiles.yml"
-jobs = ["dotfiles / pytest"]
-paths = [
-    ".github/workflows/_python-unit.yml",
-    ".github/workflows/unit-dotfiles.yml",
-    ".python-version",
-    "dotfiles/**",
-    "go.mod",
-    "go.sum",
-    "installer/**",
-    "internal/**",
-    "pyproject.toml",
-    "tests/dotfiles/**",
-    "tests/testkit/**",
-    "tools/gpu/**",
-    "tools/installer/**",
-    "tools/loomux/**",
-    "uv.lock",
-]
-
-[[expected_jobs]]
 workflow = ".github/workflows/unit-engram.yml"
 jobs = ["engram / go"]
 paths = [
@@ -178,17 +157,13 @@ jobs = ["pi-gpu / node"]
 paths = [
     ".github/workflows/_node-unit.yml",
     ".github/workflows/unit-pi-gpu.yml",
-    ".python-version",
     "go.mod",
     "go.sum",
     "internal/**",
     "package-lock.json",
     "package.json",
     "pi-packages/pi-gpu/**",
-    "pyproject.toml",
-    "tests/testkit/**",
     "tools/loomux/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]

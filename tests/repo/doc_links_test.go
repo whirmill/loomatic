@@ -1,6 +1,7 @@
 package repo
 
-// test_doc_links.py's twin: repository Markdown links stay valid without depending on a renderer or network.
+// The port of test_doc_links.py (#312): repository Markdown links stay valid without depending on a renderer or
+// network.
 //
 // The checker reads the Markdown sources (docs, the root documents, skills, tool and Pi package READMEs) and checks
 // every inline link or image ([text](dest), ![alt](dest)) and every reference definition ([label]: dest) whose

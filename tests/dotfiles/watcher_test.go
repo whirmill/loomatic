@@ -1,10 +1,10 @@
 package dotfiles
 
-// test_detached_shells.py's twin: the suite's interactive shells never take the terminal the gate runs in (#241).
-// An interactive zsh or bash that shares the caller's controlling terminal makes itself the terminal's foreground
-// process group; under a parallel run in a terminal the other tests' interactive shells then stop with SIGTTIN and
-// the run hangs. Here a watcher that owns a pty (its session leader and foreground group, the way a pane runs the
-// gate: this test binary again, LOOMATIC_DOTFILES_WATCHER set) runs one real test per helper that starts an
+// The port of test_detached_shells.py (#312): the suite's interactive shells never take the terminal the gate runs in
+// (#241). An interactive zsh or bash that shares the caller's controlling terminal makes itself the terminal's
+// foreground process group; under a parallel run in a terminal the other tests' interactive shells then stop with
+// SIGTTIN and the run hangs. Here a watcher that owns a pty (its session leader and foreground group, the way a pane
+// runs the gate: this test binary again, LOOMATIC_DOTFILES_WATCHER set) runs one real test per helper that starts an
 // interactive shell, with the pty as stdin and controlling terminal, and watches the pty's foreground group the whole
 // time: it must stay the watcher's (runDetached).
 

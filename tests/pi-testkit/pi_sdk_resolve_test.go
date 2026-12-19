@@ -1,7 +1,7 @@
 package pitestkit
 
-// test_pi_sdk_resolve.py's twin: pi_sdk.mjs follows the Pi launcher's exec line however its paths are quoted; fake
-// shims and SDK in a temporary directory.
+// The port of test_pi_sdk_resolve.py (#312): pi_sdk.mjs follows the Pi launcher's exec line however its paths are
+// quoted; fake shims and SDK in a temporary directory.
 
 import (
 	"encoding/json"

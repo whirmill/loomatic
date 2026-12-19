@@ -1,8 +1,10 @@
 package dotfiles
 
-// test_nvim_bootstrap.py's twin: the Neovim component and its setup (the Go installer's `setup-nvim` and install
-// commands, run from the checkout), the managed config's namespace, IDE flag, language servers and lock contract.
-// The tests that run Neovim itself skip without an nvim on PATH, as the Python's did.
+// The port of test_nvim_bootstrap.py (#312): the Neovim component and its setup (the Go installer's `doctor`,
+// `setup-nvim` and install commands, run from the checkout), the managed config's namespace, IDE flag, language servers
+// and lock contract. setup-nvim's own units (the version comparison, the command sequence and its isolated tree, the
+// commands' processes and failures, the toolchain minimums) are tools/installer/internal/setupnvim/setupnvim_test.go's
+// (#311). The tests that run Neovim itself skip without an nvim on PATH, as the Python's did.
 
 import (
 	"encoding/json"
@@ -22,10 +24,9 @@ import (
 
 const nvimConfig = "dotfiles/nvim/.config/nvim"
 
-// isolatedNvim is the setup's isolated environment (setupnvim.IsolatedEnvironment): the config copied into
-// root/config/nvim, HOME and the XDG directories under root.
-func isolatedNvim(t *testing.T, root, source string, environ []string) []string {
-	copyTree(t, source, filepath.Join(root, "config/nvim"))
+// isolatedNvim is a headless Neovim's environment with HOME and every XDG directory under root (no user config or
+// state).
+func isolatedNvim(t *testing.T, root string, environ []string) []string {
 	if err := os.MkdirAll(filepath.Join(root, "home"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestSetupNvimChecksTheToolchainOnPathAndNamesTheComponentInstall(t *testing
 		t.Fatal(err)
 	}
 	done := setupNvim(t, home, tools, nil, "--dry-run")
-	want := "setup_nvim.py: Neovim toolchain is incomplete: neovim 0.11.5 (needs 0.12.0+), curl. Run: python3 installer/sync.py " +
+	want := "sync setup-nvim: Neovim toolchain is incomplete: neovim 0.11.5 (needs 0.12.0+), curl. Run: installer/sync " +
 		"install --yes --components nvim (on Linux it names the distribution packages to install with sudo; on macOS the C " +
 		"compiler is xcode-select --install)"
 	if done.code != 1 || done.stdout != "" || strings.TrimSpace(done.stderr) != want {
@@ -114,110 +115,6 @@ func TestSetupNvimChecksTheToolchainOnPathAndNamesTheComponentInstall(t *testing
 	}
 }
 
-func TestSetupCommandAssemblyAndIsolation(t *testing.T) {
-	// The setup's commands (Lazy sync, the tooling and treesitter sync, the health check and smoke, the runtime
-	// smoke) in its isolated XDG tree, which holds a copy of the config and its own HOME.
-	root := tempRoot(t)
-	home, xdg := filepath.Join(root, "home"), filepath.Join(root, "xdg")
-	tools := fakeToolchain(t, filepath.Join(root, "tools"), "NVIM v0.12.6", "tree-sitter 0.27.2", true)
-	done := setupNvim(t, home, tools, nil, "--dry-run", "--xdg-root", xdg)
-	if done.code != 0 {
-		t.Fatalf("exit %d: %s", done.code, done.stderr)
-	}
-	var commands []string
-	for _, line := range lines(done.stdout) {
-		if strings.HasPrefix(line, "[setup-nvim] $ ") {
-			commands = append(commands, line)
-		}
-	}
-	joined := strings.Join(commands, "\n")
-	if len(commands) != 4 || !strings.Contains(joined, "Lazy! sync") || !strings.Contains(joined, "loomatic.tooling") ||
-		!strings.Contains(joined, "loomatic.treesitter") || !strings.Contains(joined, "checkhealth loomatic") ||
-		!strings.Contains(commands[len(commands)-1], "nvim_runtime_smoke.lua") {
-		t.Errorf("commands:\n%s", joined)
-	}
-	if readFile(t, filepath.Join(xdg, "config/nvim/init.lua")) != readFile(t, repoPath(t, nvimConfig+"/init.lua")) {
-		t.Error("the config was not copied into the isolated XDG root")
-	}
-	if !exists(filepath.Join(xdg, "home")) {
-		t.Error("the isolated setup has no HOME of its own")
-	}
-}
-
-const setupFixtureInit = `
-local function log(stage)
-  local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'a'))
-  file:write(stage .. '\n')
-  file:close()
-  assert(vim.env.LOOMATIC_TEST_FAIL ~= stage, stage .. ' failed')
-end
-log('init')
-vim.api.nvim_create_user_command('Lazy', function() log('lazy') end, {bang = true, nargs = '*'})
-package.preload['loomatic.tooling'] = function() return {sync = function() log('tooling'); vim.g.fixture_setup_seen = true end} end
-package.preload['loomatic.treesitter'] = function() return {sync = function() log('treesitter') end} end
-package.preload['loomatic'] = function()
-  for _, name in ipairs({'Ide','IdeLazygit','IdeCodex','IdeToggleMinimap'}) do
-    vim.api.nvim_create_user_command(name, function() end, {})
-  end
-  log('smoke')
-  return {}
-end
-`
-
-func TestSetupCommandsExecuteAndStopOnFailure(t *testing.T) {
-	nvim, err := exec.LookPath("nvim")
-	if err != nil {
-		t.Skip("Neovim executable absent; command integration check skipped")
-	}
-	// A repository root whose config is the fixture and whose runtime smoke sits behind a path that needs quoting.
-	root := tempRoot(t)
-	repo := filepath.Join(root, "repo]] x")
-	writeFile(t, filepath.Join(repo, nvimConfig, "init.lua"), setupFixtureInit, 0o644)
-	writeFile(t, filepath.Join(repo, nvimConfig, "lua/loomatic/health.lua"),
-		"return {check = function() vim.health.start('fixture'); vim.health.ok('ready') end}\n", 0o644)
-	writeFile(t, filepath.Join(repo, "tests/dotfiles/nvim_runtime_smoke.lua"),
-		"assert(vim.g.fixture_setup_seen == nil, 'runtime smoke reused setup process'); "+
-			"local f = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'a')); f:write('runtime\\n'); f:close()\n", 0o644)
-	tools := fakeToolchain(t, filepath.Join(root, "tools"), "", "tree-sitter 0.27.2", true)
-	path := tools + string(os.PathListSeparator) + filepath.Dir(nvim)
-	log := filepath.Join(root, "events.txt")
-	run := func(fail string) result {
-		xdg := filepath.Join(root, "xdg with space "+fail)
-		command := exec.Command(loomaticSync(t), "setup-nvim", "--repo-root", repo, "--home", filepath.Join(root, "home"), "--xdg-root", xdg)
-		command.Env = gokit.Env(t, "PATH="+path, "LOOMATIC_TEST_LOG="+log, "LOOMATIC_TEST_FAIL="+fail)
-		output, err := command.CombinedOutput()
-		code := 0
-		if exit, ok := err.(*exec.ExitError); ok {
-			code = exit.ExitCode()
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		if fail == "" && !exists(filepath.Join(xdg, "loomatic-health.txt")) {
-			t.Error("the health report was not written to a path with spaces")
-		}
-		return result{code: code, stdout: string(output)}
-	}
-	if done := run(""); done.code != 0 {
-		t.Fatalf("setup: exit %d: %s", done.code, done.stdout)
-	}
-	if events := lines(readFile(t, log)); !slices.Equal(events, []string{"init", "lazy", "init", "tooling", "treesitter", "init", "smoke", "init", "runtime"}) {
-		t.Errorf("wrong process or order: %v", events)
-	}
-	for _, check := range []struct {
-		stage    string
-		expected []string
-	}{{"lazy", []string{"init", "lazy"}}, {"treesitter", []string{"init", "lazy", "init", "tooling", "treesitter"}}} {
-		_ = os.Remove(log)
-		done := run(check.stage)
-		if done.code == 0 || !strings.Contains(done.stdout, "Neovim setup command failed") {
-			t.Errorf("%s: exit %d: %s", check.stage, done.code, done.stdout)
-		}
-		if events := lines(readFile(t, log)); !slices.Equal(events, check.expected) {
-			t.Errorf("%s: steps continued after the failure: %v", check.stage, events)
-		}
-	}
-}
-
 var retiredNamespacePath = regexp.MustCompile(`\b(?:tests/)?dotfiles/(nvim/|nvim_runtime_smoke\.lua)`)
 
 func TestNamespaceIsLoomatic(t *testing.T) {
@@ -232,7 +129,7 @@ func TestNamespaceIsLoomatic(t *testing.T) {
 		}
 		return err
 	})
-	sources = append(sources, repoPath(t, "installer/internal/setupnvim/setupnvim.go"), repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
+	sources = append(sources, repoPath(t, "tools/installer/internal/setupnvim/setupnvim.go"), repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
 	var leftovers []string
 	for _, path := range sources {
 		for _, line := range strings.Split(readFile(t, path), "\n") {
@@ -303,10 +200,7 @@ func TestIdeAcceptsCurrentAndTransitionFlags(t *testing.T) {
 	}
 	root := tempRoot(t)
 	script := writeFile(t, filepath.Join(root, "fixture.lua"), ideFixture, 0o644)
-	if err := os.Mkdir(filepath.Join(root, "empty-config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	env := isolatedNvim(t, filepath.Join(root, "xdg"), filepath.Join(root, "empty-config"), gokit.Env(t))
+	env := isolatedNvim(t, filepath.Join(root, "xdg"), gokit.Env(t))
 	for _, check := range []struct {
 		flag     string
 		expected []string
@@ -377,10 +271,7 @@ func TestLanguageServersEnableOnlyWithTheirExecutables(t *testing.T) {
 	optIn := []string{"gopls", "postgres_lsp", "rust_analyzer", "tailwindcss", "terraformls"}
 	root := tempRoot(t)
 	script := writeFile(t, filepath.Join(root, "fixture.lua"), lspFixture, 0o644)
-	if err := os.Mkdir(filepath.Join(root, "empty-config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	env := isolatedNvim(t, filepath.Join(root, "xdg"), filepath.Join(root, "empty-config"), gokit.Env(t))
+	env := isolatedNvim(t, filepath.Join(root, "xdg"), gokit.Env(t))
 	bin := filepath.Join(root, "bin")
 	// Two opt-in servers and two default ones are installed; Mason's bin is empty.
 	for _, name := range []string{"gopls", "terraform-ls", "basedpyright-langserver", "taplo"} {
@@ -467,132 +358,6 @@ func TestLanguageServersEnableOnlyWithTheirExecutables(t *testing.T) {
 	compose := "yaml.docker-compose"
 	if !slices.Equal(found.Filetypes, []string{compose, compose, compose, compose, "yaml", "terraform", "terraform-vars"}) {
 		t.Errorf("filetypes: %v", found.Filetypes)
-	}
-}
-
-// toolchainMinimums reads setupnvim.Toolchain's entries (name -> minimum, "" for none) from the Go installer's source.
-func toolchainMinimums(t *testing.T) map[string]string {
-	text := readFile(t, repoPath(t, "installer/internal/setupnvim/setupnvim.go"))
-	start := strings.Index(text, "var Toolchain = []Tool{")
-	if start < 0 {
-		t.Fatal("setupnvim.Toolchain moved")
-	}
-	body := text[start:]
-	body = body[:strings.Index(body, "\n}\n")]
-	found := map[string]string{}
-	for _, match := range regexp.MustCompile(`\{"([a-z-]+)", \[\]string\{[^}]*\}, "([0-9.]*)"`).FindAllStringSubmatch(body, -1) {
-		found[match[1]] = match[2]
-	}
-	return found
-}
-
-// versionAtLeast compares dotted numeric versions, the shorter padded with zeros.
-func versionAtLeast(version, minimum string) bool {
-	parse := func(text string) []int {
-		var parts []int
-		for _, part := range strings.Split(text, ".") {
-			number := 0
-			for _, char := range part {
-				if char < '0' || char > '9' {
-					break
-				}
-				number = number*10 + int(char-'0')
-			}
-			parts = append(parts, number)
-		}
-		return parts
-	}
-	a, b := parse(version), parse(minimum)
-	for len(a) < len(b) {
-		a = append(a, 0)
-	}
-	for len(b) < len(a) {
-		b = append(b, 0)
-	}
-	return slices.Compare(a, b) >= 0
-}
-
-func TestTheToolchainMinimumsMatchTheHealthCheckAndComeWithTheNvimComponent(t *testing.T) {
-	config := readFile(t, repoPath(t, nvimConfig+"/lua/loomatic/config.lua"))
-	toolchain := toolchainMinimums(t)
-	for _, check := range [][2]string{{"neovim", "minimum_nvim"}, {"tree-sitter", "minimum_tree_sitter_cli"}} {
-		minimum := regexp.MustCompile(`M\.` + check[1] + ` = \{ ([0-9]+), ([0-9]+), ([0-9]+) \}`).FindStringSubmatch(config)
-		if minimum == nil || toolchain[check[0]] != strings.Join(minimum[1:], ".") {
-			t.Errorf("%s minimum drifted from config.lua: %v", check[0], minimum)
-		}
-	}
-	if toolchain["neovim"] != "0.12.0" || toolchain["tree-sitter"] != "0.26.1" {
-		t.Errorf("toolchain minimums drifted: %v", toolchain)
-	}
-	var manifest map[string]any
-	if _, err := toml.DecodeFile(repoPath(t, "installer/manifest.toml"), &manifest); err != nil {
-		t.Fatal(err)
-	}
-	nvim := manifest["components"].(map[string]any)["nvim"].(map[string]any)
-	packages := nvim["packages"].(map[string]any)
-	mise := map[string]string{"neovim": "aqua:neovim/neovim", "tree-sitter": "aqua:tree-sitter/tree-sitter"}
-	brew := map[string]string{"make": "make", "unzip": "unzip", "tar": "gnu-tar", "curl": "curl"}
-	distro := map[string]string{"make": "make", "unzip": "unzip", "tar": "tar", "curl": "curl", "c-compiler": "base-devel"}
-	var names []string
-	for name := range distro {
-		names = append(names, name)
-	}
-	for name := range mise {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	var entries []string
-	for name := range toolchain {
-		entries = append(entries, name)
-	}
-	slices.Sort(entries)
-	if !slices.Equal(names, entries) {
-		t.Errorf("toolchain entries %v", entries)
-	}
-	has := func(list any, items map[string]string) bool {
-		values := []string{}
-		for _, item := range list.([]any) {
-			values = append(values, item.(string))
-		}
-		for _, item := range items {
-			if !slices.Contains(values, item) {
-				return false
-			}
-		}
-		return true
-	}
-	if !has(packages["mise"], mise) || !has(packages["brew"], brew) || !has(packages["distro"], distro) {
-		t.Errorf("the nvim component's package lists: %v", packages)
-	}
-	var pins struct {
-		Tools map[string]any `toml:"tools"`
-	}
-	if _, err := toml.DecodeFile(repoPath(t, "installer/mise.toml"), &pins); err != nil {
-		t.Fatal(err)
-	}
-	for name, key := range mise {
-		if pin, _ := pins.Tools[key].(string); !versionAtLeast(pin, toolchain[name]) {
-			t.Errorf("%s %s is below %s", key, pin, toolchain[name])
-		}
-	}
-	retired := manifest["retired"].(map[string]any)["dependencies"].(map[string]any)
-	for name := range toolchain { // curl too, since nvm retired; no dependency table is left
-		if value, _ := retired[name].([]any); len(value) != 1 || value[0] != "nvim" {
-			t.Errorf("%s does not select nvim", name)
-		}
-	}
-	// Its consequences name the package-list tools with the explicit install, not as dependencies.
-	if _, ok := nvim["dependencies"]; ok {
-		t.Error("nvim takes a manifest dependency again")
-	}
-	consequence := nvim["consequences"].([]any)[0].(string)
-	if !strings.HasPrefix(consequence, "On an explicit install, ") || strings.Contains(consequence, "unless dependency installation is skipped") {
-		t.Errorf("nvim's consequences name a dependency step: %s", consequence)
-	}
-	for _, name := range []string{"ripgrep", "fd", "uv", "Node"} {
-		if !regexp.MustCompile(`\b` + name + `\b`).MatchString(consequence) {
-			t.Errorf("%s is not named with the explicit install", name)
-		}
 	}
 }
 

@@ -1,8 +1,8 @@
 package repo
 
-// test_go_module.py's twin: the Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the approved
-// dependencies, offline builds. The Go of installer/mise.toml is the one CI sets up (actions/setup-go, pinned by
-// commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml and, behind their `go` input,
+// The port of test_go_module.py (#312): the Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the
+// approved dependencies, offline builds. The Go of installer/mise.toml is the one CI sets up (actions/setup-go, pinned
+// by commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml and, behind their `go` input,
 // _python-unit.yml and _node-unit.yml); go.mod's `go` directive is the pin's language version; it requires directly
 // only the dependencies the owner approved, go.sum pins every one, no Loomatic Go file imports another module, none is
 // vendored, every Go command of the workflows runs offline, and every Go test package runs under the Go test kit.
@@ -125,7 +125,8 @@ func TestThePythonAndNodeUnitsSetUpGoBehindTheirGoInput(t *testing.T) {
 
 func TestTheNightlyVerifyJobExposesThePinnedGoWhereTheInstallerResolvesIt(t *testing.T) {
 	// The configuration-only sync into its fixture home builds a default component's go sync roots: the installer
-	// resolves the pinned Go at <MISE_DATA_DIR>/installs/go/<version>/bin/go.
+	// resolves the pinned Go at <MISE_DATA_DIR>/installs/go/<version>/bin/go (the wrapper installer/sync, to build
+	// itself, and the installer's mise Go for the sync roots).
 	text := workflow(t, "nightly.yml")
 	start := strings.Index(text, "\n  verify:\n")
 	if start < 0 {
@@ -138,7 +139,7 @@ func TestTheNightlyVerifyJobExposesThePinnedGoWhereTheInstallerResolvesIt(t *tes
 	home := `"$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"`
 	for _, part := range []string{"installs=" + home,
 		`ln -s "$(go env GOROOT)" "$installs/` + pinnedGo(t) + `" # installer/mise.toml go`,
-		`MISE_DATA_DIR="$home/.local/share/mise" python3 installer/sync.py install --yes`} {
+		`MISE_DATA_DIR="$home/.local/share/mise" installer/sync install --yes`} {
 		if !strings.Contains(verify, part) {
 			t.Errorf("the verify job lacks %s", part)
 		}
@@ -212,7 +213,7 @@ func TestAMergeChangingTheGoModulePrintsTheExplicitInstall(t *testing.T) {
 	if !slices.Contains(paths, "go.mod") || !slices.Contains(paths, "go.sum") {
 		t.Errorf("[post_merge.packages] paths: %v", paths)
 	}
-	if command, _ := packages["command"].(string); !strings.HasSuffix(command, "installer/sync.py install --yes") {
+	if command, _ := packages["command"].(string); command != "installer/sync install --yes" {
 		t.Errorf("[post_merge.packages] command: %q", command)
 	}
 }

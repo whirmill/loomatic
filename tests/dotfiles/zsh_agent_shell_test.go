@@ -1,7 +1,7 @@
 package dotfiles
 
-// test_zsh_agent_shell.py's twin: bash-compatible agent zsh guards, .zshrc neutralisation, quoting and env.zsh
-// isolation.
+// The port of test_zsh_agent_shell.py (#312): bash-compatible agent zsh guards, .zshrc neutralisation, quoting and
+// env.zsh isolation.
 
 import (
 	"os"

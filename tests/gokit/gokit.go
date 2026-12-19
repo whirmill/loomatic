@@ -2,7 +2,7 @@
 // suites' kit) while both exist: a hermetic environment, a temporary home and a PATH with only the system
 // directories.
 //
-// Every Go test package opts in (tests/repo/test_go_module.py checks it) with a TestMain:
+// Every Go test package opts in (tests/repo/go_module_test.go checks it) with a TestMain:
 //
 //	func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
 //
@@ -431,7 +431,7 @@ const Module = "github.com/whirmill/loomatic"
 
 // RepoPath returns the absolute path of rel (slash-separated, relative to the repository root) in the checkout the
 // test runs from: the nearest directory above the working directory (a package's, under go test) whose go.mod
-// declares Module. It is the one way a Go suite reads a file of the repository in place, so tests/repo/test_ci_paths.py
+// declares Module. It is the one way a Go suite reads a file of the repository in place, so tests/repo/ci_paths_test.go
 // (GO_DOC_READ) sees a suite's doc reads and puts the docs in its unit's CI closure: write rel as one literal.
 func RepoPath(t testing.TB, rel string) string {
 	t.Helper()

@@ -1,9 +1,9 @@
 package dotfiles
 
-// test_bash_login.py's twin: dotfiles/bash/.bash_profile (the bash-login component, the access-only profile's): a
-// login bash reads ~/.profile, then an interactive one becomes zsh (~/.local/bin/zsh first, else zsh on PATH) when that
-// zsh starts; non-interactive logins, a zsh that fails to start and a host without zsh stay bash. Hermetic: a
-// temporary home with the managed file and fake zsh binaries that record how they were started.
+// The port of test_bash_login.py (#312): dotfiles/bash/.bash_profile (the bash-login component, the access-only
+// profile's): a login bash reads ~/.profile, then an interactive one becomes zsh (~/.local/bin/zsh first, else zsh on
+// PATH) when that zsh starts; non-interactive logins, a zsh that fails to start and a host without zsh stay bash.
+// Hermetic: a temporary home with the managed file and fake zsh binaries that record how they were started.
 
 import (
 	"os"

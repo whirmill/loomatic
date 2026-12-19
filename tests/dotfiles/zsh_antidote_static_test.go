@@ -1,8 +1,8 @@
 package dotfiles
 
-// test_zsh_antidote_static.py's twin: antidote's static bundle refresh during the zsh component's install (#49,
-// antidote since #256). `antidote load` rebuilds ~/.zsh_plugins.zsh only when ~/.zsh_plugins.txt is newer, and the
-// sync copies the list with its checkout's mtime. So when the zsh component's sync changes (or creates)
+// The port of test_zsh_antidote_static.py (#312): antidote's static bundle refresh during the zsh component's install
+// (#49, antidote since #256). `antidote load` rebuilds ~/.zsh_plugins.zsh only when ~/.zsh_plugins.txt is newer, and
+// the sync copies the list with its checkout's mtime. So when the zsh component's sync changes (or creates)
 // ~/.zsh_plugins.txt, the install moves ~/.zsh_plugins.zsh and ~/.zsh_plugins.zsh.zwc into the run's backup directory
 // and antidote rebuilds the bundle at the next shell. An unchanged list leaves it, a dry run touches nothing, and
 // another component leaves it. The install is the Go installer's.

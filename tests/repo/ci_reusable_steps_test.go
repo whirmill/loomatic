@@ -1,11 +1,11 @@
 package repo
 
-// test_ci_reusable_steps.py's twin: the reusable unit workflows' multi-unit steps (stage 17, #240): the macOS nightly
-// runs several units in one job. _python-unit.yml's Tests step runs one pytest invocation per line of
-// `pytest-paths`; _node-unit.yml's Manifest, Node tests and Python tests steps take one package per line of
-// `package`, with its own `node-tests`/`python-tests` words. Every line runs even when an earlier one failed, and the
-// step fails if any did. Each step's `run:` script is run as GitHub runs it (`bash --noprofile --norc -eo pipefail`)
-// against fake uv, node and npm that log their arguments and fail for a path named `broken`.
+// The port of test_ci_reusable_steps.py (#312): the reusable unit workflows' multi-unit steps (stage 17, #240): the
+// macOS nightly runs several units in one job. _python-unit.yml's Tests step runs one pytest invocation per line of
+// `pytest-paths`; _node-unit.yml's Manifest, Node tests and Python tests steps take one package per line of `package`,
+// with its own `node-tests`/`python-tests` words. Every line runs even when an earlier one failed, and the step fails
+// if any did. Each step's `run:` script is run as GitHub runs it (`bash --noprofile --norc -eo pipefail`) against fake
+// uv, node and npm that log their arguments and fail for a path named `broken`.
 
 import (
 	"os"

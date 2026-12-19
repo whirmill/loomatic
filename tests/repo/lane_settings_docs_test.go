@@ -1,7 +1,7 @@
 package repo
 
-// test_lane_settings_docs.py's twin: no document names a lane setting that became a module constant with #234
-// (stage 13c, P3), nor the test kit's seam for module constants (LOOMATIC_TEST_CONSTANTS): what a user reads names
+// The port of test_lane_settings_docs.py (#312): no document names a lane setting that became a module constant with
+// #234 (stage 13c, P3), nor the test kit's seam for module constants (LOOMATIC_TEST_CONSTANTS): what a user reads names
 // only the settings the lane tools read (tools/loomux/internal/lane/settings_test.go).
 
 import (

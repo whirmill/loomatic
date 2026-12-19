@@ -1,10 +1,10 @@
 package repo
 
-// A reader of the Go installer's tables from their source (installer/internal: Go's internal rule keeps tests/ from
-// importing them): a package's package-level constants and variables, evaluated when they are literals, string
+// A reader of the Go installer's tables from their source (tools/installer/internal: Go's internal rule keeps tests/
+// from importing them): a package's package-level constants and variables, evaluated when they are literals, string
 // concatenations, composite literals (a keyed one as a map of its fields, an unkeyed one as a list) and references to
-// others, its own or an imported Loomatic package's. Anything else fails the test, never a silent guess: the
-// repository tests that read the installer's tables (the Python's import of its engine) read them this way.
+// others, its own or an imported Loomatic package's. Anything else fails the test, never a silent guess: the repository
+// tests that read the installer's tables (the Python's import of its engine) read them this way.
 
 import (
 	"fmt"

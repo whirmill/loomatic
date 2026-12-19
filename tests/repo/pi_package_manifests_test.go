@@ -1,7 +1,7 @@
 package repo
 
-// test_pi_package_manifests.py's twin: the local Pi packages' contracts, no registry access. The installer's table
-// of each package's installed files (picfg.PackageFiles) is read from its Go source.
+// The port of test_pi_package_manifests.py (#312): the local Pi packages' contracts, no registry access. The
+// installer's table of each package's installed files (picfg.PackageFiles) is read from its Go source.
 
 import (
 	"encoding/json"
@@ -57,7 +57,7 @@ func packageIdentity(source string) string {
 // piPackageFiles is picfg.PackageFiles: package name -> its installed files.
 func piPackageFiles(t *testing.T) map[string][]string {
 	found := map[string][]string{}
-	for _, item := range goList(t, loadGoPackage(t, "installer/internal/picfg").value(t, "PackageFiles")) {
+	for _, item := range goList(t, loadGoPackage(t, "tools/installer/internal/picfg").value(t, "PackageFiles")) {
 		fields := goList(t, item)
 		found[fields[0].(string)] = stringList(t, fields[1])
 	}
@@ -261,7 +261,7 @@ func TestGPUKitsShareOneUnpackagedDependencyFreeRunner(t *testing.T) {
 	}
 	// The Pi baseline syncs the runner with the kits it serves: picfg.SourceRoots installs every file of
 	// PackageFiles under .pi/agent/packages/<package>.
-	roots := readRepo(t, "installer/internal/picfg/picfg.go")
+	roots := readRepo(t, "tools/installer/internal/picfg/picfg.go")
 	if !strings.Contains(roots, "for _, pkg := range PackageFiles {") ||
 		!strings.Contains(roots, `filepath.Join(target, "packages", pkg.Name, name)`) {
 		t.Error("picfg.SourceRoots does not install PackageFiles under .pi/agent/packages")

@@ -1,6 +1,6 @@
 # unit-forge: forge-task (tools/forge), a Go unit (the Go port, #303/#307); zsh for its remote-command fakes.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
-# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
+# tests/repo/ci_paths_test.go keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
 # tools/forge/unit.toml, the members it `uses`, the Go module's files, its shared packages and the Go test kit) and to
 # the unit's [[expected_jobs]] entry of .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts
 # run nothing.

@@ -1,8 +1,8 @@
 package repo
 
-// test_codex_rules_seed.py's twin: the Codex rules seed (~/.codex/rules/default.rules, written only when missing)
-// allows read-mostly commands of the toolbelt and the forge only, no rule for one vendor account or service CLI a
-// public user may not have.
+// The port of test_codex_rules_seed.py (#312): the Codex rules seed (~/.codex/rules/default.rules, written only when
+// missing) allows read-mostly commands of the toolbelt and the forge only, no rule for one vendor account or service
+// CLI a public user may not have.
 
 import (
 	"encoding/json"

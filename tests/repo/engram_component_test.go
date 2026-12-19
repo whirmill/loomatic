@@ -1,7 +1,7 @@
 package repo
 
-// test_engram_component.py's twin: the engram-memory component's real sources, what the installer's suites (on a
-// fixture repository) cannot check on stand-ins. The component is a default on every platform, its go sync roots
+// The port of test_engram_component.py (#312): the engram-memory component's real sources, what the installer's suites
+// (on a fixture repository) cannot check on stand-ins. The component is a default on every platform, its go sync roots
 // name the checkout's Go command packages, and every harness gets the one engram-memory skill, which names the
 // agent-memory command and its pi-memory alias. The installer's tables (engramcfg.Files, antigravitycfg.ExtraSkills)
 // are read from their Go source.
@@ -21,7 +21,7 @@ func TestEngramComponentIsDefaultAndSourcesExist(t *testing.T) {
 		}
 	}
 	root := repoRoot(t)
-	for _, file := range goList(t, loadGoPackage(t, "installer/internal/engramcfg").value(t, "Files")) {
+	for _, file := range goList(t, loadGoPackage(t, "tools/installer/internal/engramcfg").value(t, "Files")) {
 		source := goList(t, file)[0].(string)
 		if !isFile(filepath.Join(root, source)) {
 			t.Errorf("%s is missing", source)
@@ -47,7 +47,7 @@ func TestEngramComponentIsDefaultAndSourcesExist(t *testing.T) {
 
 func TestOneEngramSkillSourceForEveryHarness(t *testing.T) {
 	// Every harness gets the same global skill; the thin Pi package does not copy one into itself.
-	engram := loadGoPackage(t, "installer/internal/engramcfg")
+	engram := loadGoPackage(t, "tools/installer/internal/engramcfg")
 	source := goString(t, engram, "SkillSource")
 	text := readRepo(t, source)
 	if !strings.HasPrefix(text, "---\nname: engram-memory\n") {
@@ -77,7 +77,7 @@ func TestOneEngramSkillSourceForEveryHarness(t *testing.T) {
 		t.Error("Pi does not get the skill at .pi/agent/skills/engram-memory/SKILL.md, mode 0644")
 	}
 	extra := false
-	for _, item := range goList(t, loadGoPackage(t, "installer/internal/antigravitycfg").value(t, "ExtraSkills")) {
+	for _, item := range goList(t, loadGoPackage(t, "tools/installer/internal/antigravitycfg").value(t, "ExtraSkills")) {
 		fields := goFields(t, item)
 		extra = extra || (fields["Source"] == source && fields["Name"] == "engram-memory")
 	}

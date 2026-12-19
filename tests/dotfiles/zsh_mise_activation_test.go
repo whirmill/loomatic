@@ -1,8 +1,8 @@
 package dotfiles
 
-// test_zsh_mise_activation.py's twin: mise activation in every kind of managed zsh (#171, F7): a fake mise on PATH
-// answers `mise activate zsh` with a hook that puts a tool directory first on PATH, as mise does for the user's own
-// configuration.
+// The port of test_zsh_mise_activation.py (#312): mise activation in every kind of managed zsh (#171, F7): a fake mise
+// on PATH answers `mise activate zsh` with a hook that puts a tool directory first on PATH, as mise does for the user's
+// own configuration.
 
 import (
 	"os"

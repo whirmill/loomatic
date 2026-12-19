@@ -1,13 +1,13 @@
-# nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on
-# demand: the repository tests and test kits, each Python unit's suites (the dotfiles)
-# and each Node unit, through the same reusable workflows the pull request workflows call, with macOS's Homebrew bash,
-# coreutils and `timeout` link for the kits' flows; ruff (Ubuntu); and `installer/sync verify` on a fixture home. It
-# catches drift in runner images and upstream tools, and the macOS parity the pull request workflows (Ubuntu only) do
-# not run. Ubuntu runs one job per unit; macOS, whose hosted runners are scarce (stage 17, #240: jobs not acquired after
-# multiple attempts), runs verify as its own job, the small Python units in one job (one pytest
-# invocation per unit, each with its own configuration) and the Node packages in one job, each job's timeout the sum of
-# its parts'; the Go module's shared packages and test kit run on both (go-core), and the Go units one job each on Ubuntu
-# (go-<unit>; loomux in its two shards and its lane package under -race too) and together on macOS (go-units-macos).
+# nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on demand:
+# the repository tests and test kits (the Python ones left on the Python test kit; the Go ones, tests/dotfiles'
+# configuration tests too, in go-core) and each Node unit, through the same reusable workflows the pull request
+# workflows call, with macOS's Homebrew bash, coreutils and `timeout` link for the kits' flows; ruff (Ubuntu); and
+# `installer/sync verify` on a fixture home. It catches drift in runner images and upstream tools, and the macOS parity
+# the pull request workflows (Ubuntu only) do not run. Ubuntu runs one job per unit; macOS, whose hosted runners are
+# scarce (stage 17, #240: jobs not acquired after multiple attempts), runs verify as its own job, the Python tests left
+# in one job and the Node packages in one job, each job's timeout the sum of its parts'; the Go module's shared packages
+# and test kit run on both (go-core), and the Go units one job each on Ubuntu (go-<unit>; loomux in its two shards and
+# its lane package under -race too) and together on macOS (go-units-macos).
 # nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
 # No secret, login or model call.
 name: nightly
@@ -25,20 +25,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # macOS: the small Python units in one job, one pytest invocation (line) per unit as its own Ubuntu job runs it; every
-  # line runs and the job fails if any did. Timeout: the units' 45 minutes each.
+  # macOS: the Python tests left (the repository's, on the Python test kit, and the kit's own) in one job, one pytest
+  # invocation (line) per unit as its own Ubuntu job runs it; every line runs and the job fails if any did. Timeout: the
+  # units' 45 minutes each.
   python-units-macos:
     name: python-units (macos-latest)
     uses: ./.github/workflows/_python-unit.yml
     with:
       pytest-paths: |
-        tests/dotfiles
-        tests/repo tests/testkit tests/pi-testkit
+        tests/repo tests/testkit
       os: macos-latest
-      zsh: true
-      # The pinned Go and its modules: tests/repo's launcher test builds the manifest's Go commands with them.
-      go: true
-      timeout-minutes: 90
+      timeout-minutes: 45
 
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
   # minutes each.
@@ -48,7 +45,7 @@ jobs:
     with:
       package: |
         pi-packages/pi-engram-memory node-tests
-        pi-packages/pi-gpu python-tests
+        pi-packages/pi-gpu
         pi-packages/pi-loomatic-core node-tests
         pi-packages/pi-render node-tests
         tests/pi-testkit node-tests
@@ -56,20 +53,6 @@ jobs:
       python: true
       go: true
       timeout-minutes: 150
-
-  dotfiles:
-    name: dotfiles (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "tests/dotfiles"
-      os: ${{ matrix.os }}
-      zsh: true
-      # The pinned Go and its modules, as unit-dotfiles.yml: the zsh startup test builds git-ff-default (loomux).
-      go: true
 
   repo:
     name: repo (${{ matrix.os }})
@@ -79,10 +62,8 @@ jobs:
         os: [ubuntu-latest]
     uses: ./.github/workflows/_python-unit.yml
     with:
-      pytest-paths: "tests/repo tests/testkit tests/pi-testkit"
+      pytest-paths: "tests/repo tests/testkit"
       os: ${{ matrix.os }}
-      # The pinned Go and its modules: the launcher test builds the manifest's Go commands with them.
-      go: true
 
   pi-engram-memory:
     name: pi-engram-memory (${{ matrix.os }})
@@ -106,7 +87,6 @@ jobs:
     with:
       package: "pi-packages/pi-gpu"
       os: ${{ matrix.os }}
-      python-tests: true
       go: true
 
   pi-loomatic-core:
@@ -234,7 +214,7 @@ jobs:
       packages: "./tools/helpers/..."
       os: ${{ matrix.os }}
 
-  # loomux's shards, as unit-loomux.yml runs them (tests/repo/test_ci_paths.py): the lane package, then every other.
+  # loomux's shards, as unit-loomux.yml runs them (tests/repo/ci_paths_test.go): the lane package, then every other.
   go-loomux-lane:
     name: go-loomux-lane (${{ matrix.os }})
     strategy:

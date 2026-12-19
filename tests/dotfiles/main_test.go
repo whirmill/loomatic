@@ -1,7 +1,7 @@
-// Package dotfiles holds the configuration behavior tests in Go (the Go port's stage 8, #312): the Go twins of
-// tests/dotfiles' Python suites (zsh, bash login, Git and SSH precedence, Neovim), one *_test.go per Python file,
-// named after it without its test_ prefix. pr-gate runs them on every pull request (its Go step, with zsh) and
-// nightly's go-core on Ubuntu and macOS. Hermetic through tests/gokit: temporary homes only, the scrubbed
+// Package dotfiles holds the configuration behavior tests in Go (the Go port's stage 8, #312): the ports of
+// tests/dotfiles' Python suites, which they replaced (zsh, bash login, Git and SSH precedence, Neovim), one *_test.go
+// per Python file, named after it without its test_ prefix. pr-gate runs them on every pull request (its Go step, with
+// zsh) and nightly's go-core on Ubuntu and macOS. Hermetic through tests/gokit: temporary homes only, the scrubbed
 // environment; every shell a test starts runs detached from the terminal the gate runs in (runDetached).
 package dotfiles
 

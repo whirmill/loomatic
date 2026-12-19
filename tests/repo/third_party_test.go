@@ -1,8 +1,8 @@
 package repo
 
-// test_third_party.py's twin: every piece of third-party material carries its licence and notice. The shared skills
-// adapted from upstream need their licence and NOTICE files and a THIRD_PARTY_NOTICES.md row; every file modified
-// from an Apache-2.0 upstream carries a change notice in the file itself (section 4(b)).
+// The port of test_third_party.py (#312): every piece of third-party material carries its licence and notice. The
+// shared skills adapted from upstream need their licence and NOTICE files and a THIRD_PARTY_NOTICES.md row; every file
+// modified from an Apache-2.0 upstream carries a change notice in the file itself (section 4(b)).
 
 import (
 	"os"

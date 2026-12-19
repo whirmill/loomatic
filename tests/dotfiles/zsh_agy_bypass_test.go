@@ -1,8 +1,8 @@
 package dotfiles
 
-// test_zsh_agy_bypass.py's twin: an interactive root `agy` skips permission prompts unless opted out or bypassed
-// (#76). The fake agy is a /bin/sh script logging each call's arguments (unit-separator separated, one call per line)
-// where the Python's was a Python script.
+// The port of test_zsh_agy_bypass.py (#312): an interactive root `agy` skips permission prompts unless opted out or
+// bypassed (#76). The fake agy is a /bin/sh script logging each call's arguments (unit-separator separated, one call
+// per line) where the Python's was a Python script.
 
 import (
 	"os"

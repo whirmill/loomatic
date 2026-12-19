@@ -1,9 +1,9 @@
 # unit-loomux: the multiplexer layer (tools/loomux: the one loomux binary, its packages and the Herdr plugins' manifests),
 # a Go unit (the Go port, #303/#310), sharded by Go package: the lane package, the largest suite, in loomux-lane and
-# every other package in loomux-tools (tests/repo/test_ci_paths.py keeps every package of the unit in exactly one
+# every other package in loomux-tools (tests/repo/ci_paths_test.go keeps every package of the unit in exactly one
 # shard, the same in nightly.yml); zsh for the lane suites that run it.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
-# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
+# tests/repo/ci_paths_test.go keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
 # tools/loomux/unit.toml, the Go module's files, its shared packages and the Go test kit) and to the unit's
 # [[expected_jobs]] entry of .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform, and the lane
 # package with the race detector. Drafts run nothing.

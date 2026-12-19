@@ -2,7 +2,7 @@
 (loomux's Go constants, formerly mux_shared.constant), and only a test changes one, through LOOMATIC_TEST_CONSTANTS:
 a JSON object of
 "<module>.<CONSTANT>" overrides, read only while the plugin's marker (plugin.TEST_HOME) is set. Never a setting:
-no document names it (tests/repo/test_lane_settings_docs.py).
+no document names it (tests/repo/lane_settings_docs_test.go).
 """
 from __future__ import annotations
 

@@ -1,9 +1,9 @@
 package repo
 
-// The Go installer's command line (installer/cmd/loomatic-sync, the port of installer/sync.py), built once per test
-// binary from the checkout: the repository tests that drove the Python installer's engine in-process (its modules are
-// out of reach of tests/: Go's internal rule) run the command instead, in the hermetic environment, against
-// temporary homes only. And test_real_manifest.py's and test_installer_real_trees.py's twins.
+// The Go installer's command line (tools/installer/cmd/loomatic-sync, which installer/sync builds and runs), built once
+// per test binary from the checkout: the repository tests run the command (Go's internal rule keeps its packages out of
+// reach of tests/), in the hermetic environment, against temporary homes only. And the ports of test_real_manifest.py
+// and test_installer_real_trees.py (#312).
 
 import (
 	"maps"
@@ -33,7 +33,8 @@ func goEnviron(extra ...string) []string {
 		"CGO_ENABLED=0"}, extra...)...)
 }
 
-// loomaticSync is the Go installer built from the checkout (into the run's temporary home, which gokit.Main removes).
+// loomaticSync is the Go installer built from the checkout (into the run's temporary home, which gokit.Main removes),
+// named sync: the program name installer/sync, the wrapper that builds and runs it, gives it.
 func loomaticSync(t testing.TB) string {
 	t.Helper()
 	syncOnce.Do(func() {
@@ -42,11 +43,11 @@ func loomaticSync(t testing.TB) string {
 			syncError = err.Error()
 			return
 		}
-		binary := filepath.Join(dir, "loomatic-sync")
-		command := exec.Command("go", "build", "-o", binary, "./installer/cmd/loomatic-sync")
+		binary := filepath.Join(dir, "sync")
+		command := exec.Command("go", "build", "-o", binary, "./tools/installer/cmd/loomatic-sync")
 		command.Dir, command.Env = repoRoot(t), goEnviron()
 		if output, err := command.CombinedOutput(); err != nil {
-			syncError = "go build ./installer/cmd/loomatic-sync: " + err.Error() + "\n" + string(output)
+			syncError = "go build ./tools/installer/cmd/loomatic-sync: " + err.Error() + "\n" + string(output)
 			return
 		}
 		syncBinary = binary
@@ -77,7 +78,7 @@ func runSync(t testing.TB, home string, extra []string, args ...string) commandR
 	if exit, ok := err.(*exec.ExitError); ok {
 		code = exit.ExitCode()
 	} else if err != nil {
-		t.Fatalf("loomatic-sync %s: %v", strings.Join(args, " "), err)
+		t.Fatalf("sync %s: %v", strings.Join(args, " "), err)
 	}
 	return commandResult{code, stdout.String(), stderr.String()}
 }
@@ -89,7 +90,7 @@ func tail(text string, size int) string {
 	return text
 }
 
-// test_real_manifest.py's twin: the bootstrap dry run of the real manifest plans every default component of
+// The port of test_real_manifest.py (#312): the bootstrap dry run of the real manifest plans every default component of
 // installer/manifest.toml into a temporary home without writing it.
 func TestBootstrapDryRun(t *testing.T) {
 	home := filepath.Join(gokit.Home(t), "home")
@@ -108,22 +109,22 @@ func TestBootstrapDryRun(t *testing.T) {
 // the suites whose assertions hold for the real trees and check their content, rerun with
 // LOOMATIC_INSTALLER_TREES=checkout (fixture.FixtureRepo is then the checkout itself).
 var realTreeSuites = map[string][]string{
-	"test_antigravity_bootstrap.py":       {"installer/internal/app/antigravity_test.go", "installer/internal/checks/antigravity_test.go"},
-	"test_billing_overrides.py":           {"installer/internal/app/billing_test.go"},
-	"test_claude_bootstrap.py":            {"installer/internal/app/claude_test.go"},
-	"test_codex_config_render.py":         {"installer/internal/codexcfg/render_test.go"},
-	"test_codex_daemon.py":                {"installer/internal/app/codex_daemon_test.go", "installer/internal/bootstrap/doctor_test.go"},
-	"test_codex_integrity_regressions.py": {"installer/internal/app/codex_integrity_test.go"},
-	"test_harness_lane_marker.py":         {"installer/internal/hconfig/lane_marker_test.go"},
-	"test_harness_registry.py":            {"installer/internal/harness/registry_test.go"},
-	"test_herdr_agent_setup.py":           {"installer/internal/app/herdr_agents_test.go"},
-	"test_herdr_bootstrap.py":             {"installer/internal/app/herdr_bootstrap_test.go"},
-	"test_orchestration.py":               {"installer/internal/app/orchestration_test.go"},
-	"test_pi_bootstrap.py":                {"installer/internal/app/pi_test.go"},
-	"test_rex_agent_setup.py":             {"installer/internal/app/rex_agents_test.go"},
-	"test_skill_selection.py":             {"installer/internal/app/skill_selection_test.go"},
-	"test_worktrunk_bootstrap.py":         {"installer/internal/app/worktrunk_test.go"},
-	"test_zsh_bootstrap.py":               {"installer/internal/app/zsh_ssh_test.go"},
+	"test_antigravity_bootstrap.py":       {"tools/installer/internal/app/antigravity_test.go", "tools/installer/internal/checks/antigravity_test.go"},
+	"test_billing_overrides.py":           {"tools/installer/internal/app/billing_test.go"},
+	"test_claude_bootstrap.py":            {"tools/installer/internal/app/claude_test.go"},
+	"test_codex_config_render.py":         {"tools/installer/internal/codexcfg/render_test.go"},
+	"test_codex_daemon.py":                {"tools/installer/internal/app/codex_daemon_test.go", "tools/installer/internal/bootstrap/doctor_test.go"},
+	"test_codex_integrity_regressions.py": {"tools/installer/internal/app/codex_integrity_test.go"},
+	"test_harness_lane_marker.py":         {"tools/installer/internal/hconfig/lane_marker_test.go"},
+	"test_harness_registry.py":            {"tools/installer/internal/harness/registry_test.go"},
+	"test_herdr_agent_setup.py":           {"tools/installer/internal/app/herdr_agents_test.go"},
+	"test_herdr_bootstrap.py":             {"tools/installer/internal/app/herdr_bootstrap_test.go"},
+	"test_orchestration.py":               {"tools/installer/internal/app/orchestration_test.go"},
+	"test_pi_bootstrap.py":                {"tools/installer/internal/app/pi_test.go"},
+	"test_rex_agent_setup.py":             {"tools/installer/internal/app/rex_agents_test.go"},
+	"test_skill_selection.py":             {"tools/installer/internal/app/skill_selection_test.go"},
+	"test_worktrunk_bootstrap.py":         {"tools/installer/internal/app/worktrunk_test.go"},
+	"test_zsh_bootstrap.py":               {"tools/installer/internal/app/zsh_ssh_test.go"},
 }
 
 var goTestFunc = regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`)

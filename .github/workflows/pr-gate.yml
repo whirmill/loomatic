@@ -1,8 +1,10 @@
 # pr-gate: the repository-level gate of every ready pull request into main (stage 7f, #174), with no path filter: it
-# always runs. Ruff, the lock checks (uv.lock and package-lock.json), the repository tests and the test kits' own
-# (tests/repo: the root contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI path
-# closures of tests/repo/test_ci_paths.py; tests/testkit; tests/pi-testkit's Python and Node tests) and the Go step
-# (go mod download and verify, gofmt, go vet, the shared packages, tests/gokit and the Go repository tests). Each unit's suites run in its unit-<name>.yml workflow when a change
+# always runs. Ruff, the lock checks (uv.lock and package-lock.json), the Python test kit and the Python tests left on it
+# (tests/testkit; tests/repo's staged-homes comparison and gate-python scan), the Node test kit (tests/pi-testkit) and
+# the Go step (go mod download and verify, gofmt, go vet, the shared packages, tests/gokit and the repository tests, Go
+# since #312: tests/repo, the root contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI
+# path closures of ci_paths_test.go; tests/dotfiles, the configuration behavior tests; tests/pi-testkit's Go side).
+# Each unit's suites run in its unit-<name>.yml workflow when a change
 # reaches the unit (all of them on a promotion pull request, which changes everything); forge-task finish requires those
 # through .agents/forge.toml's [[expected_jobs]]. The job name `pr-gate` is the check the main ruleset and
 # .agents/forge.toml's required_checks require: keep it. Feature pull requests target `develop` and run no CI
@@ -50,7 +52,7 @@ jobs:
         with:
           node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
 
-      # The Go of installer/mise.toml (tests/repo/test_go_module.py keeps the two equal) for the Go step below.
+      # The Go of installer/mise.toml (tests/repo/go_module_test.go keeps the two equal) for the Go step below.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5" # installer/mise.toml go
@@ -79,9 +81,9 @@ jobs:
           uv lock --check
           npm ci --dry-run --no-audit --no-fund
 
-      # The modules go.sum pins, before the repository tests: the launcher test builds the manifest's Go commands
-      # offline from this cache (tests/repo/test_installer_sources.py). go mod download checks each against go.sum and
-      # the checksum database, go mod verify that the cached modules are unchanged since.
+      # The modules go.sum pins, before the Go step: the launcher test builds the manifest's Go commands offline from
+      # this cache (tests/repo/installer_sources_test.go). go mod download checks each against go.sum and the checksum
+      # database, go mod verify that the cached modules are unchanged since.
       - name: Go modules
         env:
           GOTOOLCHAIN: local
@@ -92,7 +94,7 @@ jobs:
           go mod verify
 
       - name: Repository tests and test kits
-        run: uv run --locked pytest tests/repo tests/testkit tests/pi-testkit -n auto --dist=worksteal -ra
+        run: uv run --locked pytest tests/repo tests/testkit -n auto --dist=worksteal -ra
 
       - name: Node test kit
         run: node --test tests/pi-testkit/test_*.mjs
@@ -106,7 +108,7 @@ jobs:
       # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
       # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,
       # go vet, the shared packages', the Go test kit's and the Go repository tests (tests/repo, tests/dotfiles,
-      # tests/pi-testkit: the Go twins of the Python repository suites, #312); each unit's run in its unit-<name>.yml.
+      # tests/pi-testkit: the repository suites, Go since #312); each unit's run in its unit-<name>.yml.
       - name: Go
         env:
           GOTOOLCHAIN: local

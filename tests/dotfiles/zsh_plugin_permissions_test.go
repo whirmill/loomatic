@@ -1,9 +1,9 @@
 package dotfiles
 
-// test_zsh_plugin_permissions.py's twin: the zsh plugin directories' permissions under umask 002 (#54): antidote
-// (#256), the pinned checkout ~/.antidote or mise's install behind ~/.local/share/antidote (#262). The installs are
-// the Go installer's, run under umask 002; any web request it would make fails (a closed local proxy), where the
-// Python patched urlopen.
+// The port of test_zsh_plugin_permissions.py (#312): the zsh plugin directories' permissions under umask 002 (#54):
+// antidote (#256), the pinned checkout ~/.antidote or mise's install behind ~/.local/share/antidote (#262). The
+// installs are the Go installer's, run under umask 002 with no network (noNetwork: a closed local proxy, git limited to
+// local repositories), and download nothing.
 
 import (
 	"os"
@@ -118,6 +118,9 @@ func zshSync(t *testing.T, home string, dryRun, explicit, accessOnly bool) strin
 	done := runSyncUmask(t, home, "002", args...)
 	if done.code != 0 {
 		t.Fatalf("install %v: exit %d: %s%s", args, done.code, done.stdout, done.stderr)
+	}
+	if strings.Contains(done.stdout, "Downloading") {
+		t.Fatalf("install %v downloaded: %s", args, done.stdout)
 	}
 	return done.stdout + done.stderr
 }

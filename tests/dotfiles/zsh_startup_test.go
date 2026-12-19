@@ -1,6 +1,6 @@
 package dotfiles
 
-// test_zsh_startup.py's twin: the managed zsh startup in an isolated HOME without real secrets.
+// The port of test_zsh_startup.py (#312): the managed zsh startup in an isolated HOME without real secrets.
 
 import (
 	"fmt"

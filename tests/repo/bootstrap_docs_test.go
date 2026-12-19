@@ -1,9 +1,9 @@
 package repo
 
-// test_bootstrap_docs.py's twin: the package-sources document and the installer name the same manual steps (stage
-// 8f, #171): antidote's command, which the installer prints when ~/.antidote is not antidote at its pinned commit
-// (app.AntidoteCommand, read from the Go installer's source), and the access-only section the profile's manual steps
-// point at. A repository-level test: the installer's own suites read no doc.
+// The port of test_bootstrap_docs.py (#312): the package-sources document and the installer name the same manual steps
+// (stage 8f, #171): antidote's command, which the installer prints when ~/.antidote is not antidote at its pinned
+// commit (app.AntidoteCommand, read from the Go installer's source), and the access-only section the profile's manual
+// steps point at. A repository-level test: the installer's own suites read no doc.
 
 import (
 	"path/filepath"
@@ -31,7 +31,7 @@ func documentedSection(t *testing.T, doc, heading string) string {
 
 func TestTheAntidoteSectionDocumentsTheCommandTheInstallerNames(t *testing.T) {
 	doc := filepath.Join(repoRoot(t), "docs/package-sources.md")
-	command, ok := loadGoPackage(t, "installer/internal/app").returned(t, "AntidoteCommand").(string)
+	command, ok := loadGoPackage(t, "tools/installer/internal/app").returned(t, "AntidoteCommand").(string)
 	if !ok || command == "" {
 		t.Fatal("app.AntidoteCommand returns no string")
 	}

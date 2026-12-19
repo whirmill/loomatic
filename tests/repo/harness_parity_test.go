@@ -1,9 +1,9 @@
 package repo
 
-// test_harness_parity.py's twin: the installer's harness registry (installer/internal/harness, read from its source)
-// and loomux's per-kind tables agree (#239, stage 15; owner decision HR-2). tools/loomux keeps its own tables (it
-// never imports the installer), so a harness added on one side only would install without a lane kind, or start lanes
-// the installer never configures. loomux's tables are read from their Go source (the composite literal of a
+// The port of test_harness_parity.py (#312): the installer's harness registry (tools/installer/internal/harness, read
+// from its source) and loomux's per-kind tables agree (#239, stage 15; owner decision HR-2). tools/loomux keeps its own
+// tables (it never imports the installer), so a harness added on one side only would install without a lane kind, or
+// start lanes the installer never configures. loomux's tables are read from their Go source (the composite literal of a
 // package-level map variable: its literal keys and their first string), never built or run here.
 
 import (
@@ -22,7 +22,7 @@ var goStringLiteral = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
 func registryHarnesses(t *testing.T) []map[string]any {
 	t.Helper()
 	var found []map[string]any
-	for _, item := range goList(t, loadGoPackage(t, "installer/internal/harness").value(t, "Harnesses")) {
+	for _, item := range goList(t, loadGoPackage(t, "tools/installer/internal/harness").value(t, "Harnesses")) {
 		found = append(found, goFields(t, item))
 	}
 	if len(found) == 0 {

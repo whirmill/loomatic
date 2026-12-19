@@ -1,6 +1,6 @@
 package dotfiles
 
-// test_config_precedence.py's twin: portable Git and SSH precedence in isolated fixtures.
+// The port of test_config_precedence.py (#312): portable Git and SSH precedence in isolated fixtures.
 
 import (
 	"os/exec"

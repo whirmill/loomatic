@@ -1,8 +1,8 @@
 package repo
 
-// test_installer_sources.py's twin: the real trees the installer installs from. The installer's own suites run on a
-// fixture repository, so what they asserted about the checkout's real dotfiles, skills, contracts, tools and Pi
-// packages is checked here, on every pull request. Each test names the Python class it came from; the installs are
+// The port of test_installer_sources.py (#312): the real trees the installer installs from. The installer's own suites
+// run on a fixture repository, so what they asserted about the checkout's real dotfiles, skills, contracts, tools and
+// Pi packages is checked here, on every pull request. Each test names the Python class it came from; the installs are
 // the Go installer's, into temporary homes.
 
 import (
@@ -22,9 +22,6 @@ import (
 
 	"github.com/whirmill/loomatic/tests/gokit"
 )
-
-// hookPython is the hooks' Python, as the installer records it (harness_config.HOOK_PYTHON).
-const hookPython = ".local/lib/loomatic/python3"
 
 func activeLines(t *testing.T, path string) []string {
 	var found []string
@@ -180,22 +177,19 @@ func TestRetiredOpencodeTreesAreAbsentAndFffNvimStays(t *testing.T) {
 	}
 }
 
-// SyncEntrySourcesTests: the checkout around the installer's entry point.
+// SyncEntrySourcesTests (from installer/tests/test_sync_entry.py, tools/installer/internal/syncmain/sync_entry_test.go
+// since #311): the checkout around installer/sync.
 
 var retiredStub = regexp.MustCompile(`scripts/(bootstrap|render_contracts)\.py`)
 
 // stubHistory is the files that may still name the removed stubs: the docs' history of their retirement and the
 // frozen hook lines earlier installs wrote (with the pattern a line must match, "" for any).
 var stubHistory = map[string]string{
-	"docs/bootstrap.md":                                         "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
-	"installer/tests/hook_fixtures.py":                          "",
-	"installer/internal/hconfig/hookfixtures_test.go":           "",
-	"installer/internal/hconfig/python_hygiene_upgrade_test.go": "",
-	"installer/tests/test_python_hygiene.py":                    "",
-	"installer/tests/test_sync_entry.py":                        "",
-	"tests/repo/compare_staged_homes.py":                        "",
-	"tests/repo/test_installer_sources.py":                      "",
-	"tests/repo/installer_sources_test.go":                      "", // this table
+	"docs/bootstrap.md": "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
+	"tools/installer/internal/hconfig/hookfixtures_test.go":           "", // the frozen hook lines
+	"tools/installer/internal/hconfig/python_hygiene_upgrade_test.go": "", // an upgraded home's former stubs
+	"tests/repo/compare_staged_homes.py":                              "",
+	"tests/repo/installer_sources_test.go":                            "", // this table
 }
 
 func TestNothingRunsTheRemovedForwardingStubs(t *testing.T) {
@@ -214,7 +208,7 @@ func TestNothingRunsTheRemovedForwardingStubs(t *testing.T) {
 		_, text, _ := strings.Cut(rest, ":")
 		history, known := stubHistory[path]
 		if !known || (history != "" && !regexp.MustCompile(history).MatchString(text)) {
-			t.Errorf("a live reference to a removed forwarding stub (name installer/sync.py): %s", line)
+			t.Errorf("a live reference to a removed forwarding stub (name installer/sync): %s", line)
 		}
 	}
 }
@@ -250,19 +244,15 @@ func TestThePiSDKProbesImportFilesThatExist(t *testing.T) {
 }
 
 func TestThePolicyPostMergeIsTheConfigurationOnlySync(t *testing.T) {
-	// forge-task finish runs the configuration-only sync: the command is the one the installer's sync-entry suite
-	// runs (installer/tests/test_sync_entry.py's POST_MERGE, adjacent string literals).
-	suite := readRepo(t, "installer/tests/test_sync_entry.py")
-	assignment := regexp.MustCompile(`(?ms)^POST_MERGE = \((.*?)\)\n`).FindStringSubmatch(suite)
-	if assignment == nil {
-		t.Fatal("installer/tests/test_sync_entry.py has no POST_MERGE")
+	// forge-task finish runs the configuration-only sync, through installer/sync since #311 (no Python). Its arguments
+	// are the ones the installer's suite runs (tools/installer/internal/syncmain/sync_entry_test.go's postMerge).
+	suite := readRepo(t, "tools/installer/internal/syncmain/sync_entry_test.go")
+	found := regexp.MustCompile(`postMerge := "\{self\} ([^"]+)"`).FindAllStringSubmatch(suite, -1)
+	if len(found) != 1 {
+		t.Fatalf("sync_entry_test.go's postMerge: %v", found)
 	}
-	var expected strings.Builder
-	for _, literal := range regexp.MustCompile(`'((?:[^'\\]|\\.)*)'`).FindAllStringSubmatch(assignment[1], -1) {
-		expected.WriteString(literal[1])
-	}
-	if command, _ := table(tomlMap(t, ".agents/forge.toml"), "post_merge")["command"].(string); command != expected.String() {
-		t.Errorf("post_merge %q, the suite's %q", command, expected.String())
+	if command, _ := table(tomlMap(t, ".agents/forge.toml"), "post_merge")["command"].(string); command != "installer/sync "+found[0][1] {
+		t.Errorf("post_merge %q, the suite's %q", command, "installer/sync "+found[0][1])
 	}
 }
 
@@ -382,7 +372,7 @@ func TestThePinnedGoReachesATestHomeWithItsModuleCache(t *testing.T) {
 	if info, err := os.Stat(goBinary); err != nil || info.Mode()&0o111 == 0 {
 		t.Fatalf("no pinned Go at %s", goBinary)
 	}
-	command := exec.Command(goBinary, "build", "-o", os.DevNull, "./installer/cmd/loomatic-sync")
+	command := exec.Command(goBinary, "build", "-o", os.DevNull, "./tools/installer/cmd/loomatic-sync")
 	command.Dir, command.Env = repoRoot(t), goEnviron("GOPROXY=off")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Errorf("an offline build with the home's Go: %v\n%s", err, output)
@@ -421,7 +411,7 @@ func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t
 		t.Fatalf("install: exit %d:\n%s%s", result.code, tail(result.stdout, 3000), tail(result.stderr, 3000))
 	}
 	// Every Python launcher went with its unit's Go port: a launcher left is a shell script, which keeps every byte
-	// of its repository copy and, when it runs Python, names the hooks' Python.
+	// of its repository copy and runs no Python (the hooks' Python, the managed CPython, is no longer installed: #311).
 	if len(manifest.launchers) == 0 {
 		t.Fatal("no shell launcher found")
 	}
@@ -447,8 +437,8 @@ func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t
 				code = append(code, line)
 			}
 		}
-		if joined := strings.Join(code, "\n"); strings.Contains(joined, "python") && !strings.Contains(joined, hookPython) {
-			t.Errorf("the installed %s must run on %s", name, hookPython)
+		if strings.Contains(strings.Join(code, "\n"), "python") {
+			t.Errorf("the installed %s runs Python, which no install provides", name)
 		}
 	}
 	// A Go command is a binary built with the pinned Go: an executable regular file, never a script.
@@ -478,7 +468,7 @@ func TestSelfUpdateOptOutIsExportedByTheManagedShellEnv(t *testing.T) {
 	if !strings.Contains(readRepo(t, "dotfiles/zsh/.config/zsh/env.zsh"), "\nexport AGY_CLI_DISABLE_AUTO_UPDATE=true\n") {
 		t.Error("env.zsh does not export AGY_CLI_DISABLE_AUTO_UPDATE=true")
 	}
-	source := goString(t, loadGoPackage(t, "installer/internal/antigravitycfg"), "SettingsSource")
+	source := goString(t, loadGoPackage(t, "tools/installer/internal/antigravitycfg"), "SettingsSource")
 	if strings.Contains(readRepo(t, source), "autoUpdate") {
 		t.Error("the Antigravity baseline names autoUpdate")
 	}
@@ -569,16 +559,20 @@ func TestWhitelistAndPins(t *testing.T) {
 	for _, retired := range []string{"./packages/herdr-lane-wait", "./packages/pi-rex-status"} {
 		checks["no "+retired] = !slices.Contains(packages, any(retired))
 	}
-	// Pi's settings merge sets the cursor and keeps the intro shown over a home's own settings (a Pi install into a
-	// home whose settings.json says radiusIntroShown false).
-	home := gokit.Home(t)
-	writeFile(t, filepath.Join(home, ".pi/agent/settings.json"), "{\"radiusIntroShown\": false}\n")
-	if result := runSync(t, home, nil, "install", "--yes", "--skip-dependency-install", "--components", "pi", "--home", home); result.code != 0 {
-		t.Fatalf("install: exit %d: %s", result.code, tail(result.stderr, 2000))
+	// The installer's merge keeps both owned keys over a home's own value and sets them on a fresh home (a Pi install
+	// into a home without settings.json, and into one whose settings.json says radiusIntroShown false).
+	for _, current := range []string{"", "{\"radiusIntroShown\": false}\n"} {
+		home := gokit.Home(t)
+		if current != "" {
+			writeFile(t, filepath.Join(home, ".pi/agent/settings.json"), current)
+		}
+		if result := runSync(t, home, nil, "install", "--yes", "--skip-dependency-install", "--components", "pi", "--home", home); result.code != 0 {
+			t.Fatalf("install: exit %d: %s", result.code, tail(result.stderr, 2000))
+		}
+		merged := readJSONFile(t, filepath.Join(home, ".pi/agent/settings.json"))
+		checks["merged showHardwareCursor into "+current] = merged["showHardwareCursor"] == true
+		checks["merged radiusIntroShown into "+current] = merged["radiusIntroShown"] == true
 	}
-	merged := readJSONFile(t, filepath.Join(home, ".pi/agent/settings.json"))
-	checks["merged showHardwareCursor"] = merged["showHardwareCursor"] == true
-	checks["merged radiusIntroShown"] = merged["radiusIntroShown"] == true
 	manifest := tomlMap(t, "installer/manifest.toml")
 	for _, platform := range []string{"darwin", "linux", "default"} {
 		checks["pi default on "+platform] = slices.Contains(stringList(t, table(manifest, "defaults", "components")[platform]), "pi")

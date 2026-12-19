@@ -1,8 +1,8 @@
 package job
 
-// pi-packages/pi-gpu/test/test_gpu_job_shell.py's pipe cases and test_gpu_job_backend.py, in Go (#312): the GPU kits'
-// job shell (gpu-job.ts's SCRIPT) under each bash with a fake launcher, its output on a pipe (the window), and the
-// runner's muxBackend() asking loomux for the backend. The same shell under this runner's terminal is
+// The port of pi-gpu's test_gpu_job_shell.py pipe cases and test_gpu_job_backend.py, which it replaced (#312): the GPU
+// kits' job shell (gpu-job.ts's SCRIPT) under each bash with a fake launcher, its output on a pipe (the window), and
+// the runner's muxBackend() asking loomux for the backend. The same shell under this runner's terminal is
 // gpujobshell_test.go's. No network, Azure, Vast, Colab, Rex, Herdr, real loomux or real launcher: fakes only.
 
 import (

@@ -1,20 +1,19 @@
 package repo
 
-// test_ci_paths.py's twin: the per-unit CI's path filters (stage 7f, #174): each unit workflow runs exactly when a
-// change reaches its closure.
+// The port of test_ci_paths.py (#312): the per-unit CI's path filters (stage 7f, #174): each unit workflow runs exactly
+// when a change reaches its closure.
 //
 // A unit's closure comes from the manifests: its own directory; the `reads` of its declaration (a Python member's
-// [tool.loomatic], a Node package's "loomatic", a Go unit's tools/<unit>/unit.toml, the dotfiles unit's
-// [tool.loomatic.dotfiles]); the runtime code of every member it depends on (its dev group's workspace members and
-// its `uses`, each with its own `uses` in turn); the files its workflow installs from (.python-version,
-// pyproject.toml, uv.lock; package.json, package-lock.json; a Go unit's go.mod, go.sum, internal/ and tests/gokit) and
-// the workflow files, without a pattern another one covers. A Python or Node unit whose `uses` reach a Go unit gets
-// go.mod, go.sum and internal/ and the `go` input. Each unit workflow's on.pull_request.paths (read by a narrow reader
-// of the one canonical block form, failing on any other), that closure and the unit's [[expected_jobs]] entry of
-// .agents/forge.toml must be equal. The workflows run every test of their unit, pr-gate always runs (the Go
-// repository tests included: tests/repo, tests/dotfiles and tests/pi-testkit in its Go step), a change to a doc no
-// unit reads runs no unit, no pull request workflow names macOS, and nightly.yml runs every unit on Ubuntu and macOS
-// (go-core: the shared packages, the Go test kit and the Go repository tests, on both).
+// [tool.loomatic], a Node package's "loomatic", a Go unit's tools/<unit>/unit.toml); the runtime code of every member
+// it depends on (its dev group's workspace members and its `uses`, each with its own `uses` in turn); the files its
+// workflow installs from (.python-version, pyproject.toml, uv.lock; package.json, package-lock.json; a Go unit's
+// go.mod, go.sum, internal/ and tests/gokit) and the workflow files, without a pattern another one covers. A Python or
+// Node unit whose `uses` reach a Go unit gets go.mod, go.sum and internal/ and the `go` input. Each unit workflow's
+// on.pull_request.paths (read by a narrow reader of the one canonical block form, failing on any other), that closure
+// and the unit's [[expected_jobs]] entry of .agents/forge.toml must be equal. The workflows run every test of their
+// unit, pr-gate always runs (the Go repository tests included: tests/repo, tests/dotfiles and tests/pi-testkit in its
+// Go step), a change to a doc no unit reads runs no unit, no pull request workflow names macOS, and nightly.yml runs
+// every unit on Ubuntu and macOS (go-core: the shared packages, the Go test kit and the Go repository tests, on both).
 
 import (
 	"encoding/json"
@@ -155,14 +154,6 @@ func (r ciRepo) units() (map[string]ciUnit, error) {
 		found[short] = ciUnit{short, "go", relative, []string{relative}, stringList(r.t, declared["uses"]),
 			stringList(r.t, declared["reads"])}
 	}
-	root := r.toml("pyproject.toml")
-	dotfiles := table(root, "tool", "loomatic", "dotfiles")
-	tests, _ := dotfiles["tests"].(string)
-	if tests == "" {
-		tests = "tests/dotfiles"
-	}
-	found["dotfiles"] = ciUnit{"dotfiles", "python", tests, []string{tests},
-		append(workspaceDevDeps(r.t, root, names), stringList(r.t, dotfiles["uses"])...), stringList(r.t, dotfiles["reads"])}
 	for _, manifest := range glob(r.t, r.root, "pi-packages/*/package.json") {
 		var data struct {
 			Loomatic struct {
@@ -560,13 +551,15 @@ func ciMatches(path string, patterns []string) bool {
 
 func checkoutCI(t *testing.T) ciRepo { return ciRepo{t, repoRoot(t)} }
 
-func TestTheTwelveUnitsAndEighteenWorkflowFiles(t *testing.T) {
+func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 	r := checkoutCI(t)
-	if tests := table(r.toml("pyproject.toml"), "tool", "loomatic", "dotfiles")["tests"]; tests != "tests/dotfiles" {
-		t.Errorf("the dotfiles unit's tests: %v", tests)
+	// The dotfiles' configuration tests (tests/dotfiles) are Go since #312, no unit of their own: pr-gate's Go step
+	// runs them on every pull request, nightly's go-core on Ubuntu and macOS (goCorePackages).
+	if _, found := table(r.toml("pyproject.toml"), "tool", "loomatic")["dotfiles"]; found || !slices.Contains(goCorePackages, "./tests/dotfiles/...") {
+		t.Error("the dotfiles' configuration tests: a unit of their own again, or not in go-core")
 	}
 	units := slices.Sorted(maps.Keys(r.mustUnits()))
-	want := []string{"discord", "dotfiles", "engram", "forge", "gpu", "helpers", "installer", "loomux",
+	want := []string{"discord", "engram", "forge", "gpu", "helpers", "installer", "loomux",
 		"pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"}
 	if !slices.Equal(units, want) {
 		t.Errorf("units: %v", units)
@@ -577,7 +570,7 @@ func TestTheTwelveUnitsAndEighteenWorkflowFiles(t *testing.T) {
 		expected = append(expected, "unit-"+name+".yml")
 	}
 	slices.Sort(expected)
-	if !slices.Equal(files, expected) || len(files) != 18 {
+	if !slices.Equal(files, expected) || len(files) != 17 {
 		t.Errorf("workflow files: %v", files)
 	}
 }
@@ -802,7 +795,7 @@ func TestPRGateAlwaysRunsOnReadyPullRequestsIntoMain(t *testing.T) {
 		t.Errorf("required_checks: %v", checks)
 	}
 	for _, step := range []string{"uv run --locked ruff check", "uv lock --check", "npm ci --dry-run",
-		"uv run --locked pytest tests/repo tests/testkit tests/pi-testkit", "node --test",
+		"uv run --locked pytest tests/repo tests/testkit -n auto", "node --test",
 		// The Go step: the modules go.sum pins downloaded and verified, then the whole module and the Go repository
 		// tests (zsh for tests/dotfiles').
 		"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`,
@@ -1027,7 +1020,8 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 			}
 		}
 		if !slices.ContainsFunc(invocations, func(paths []string) bool {
-			return slices.Equal(paths, []string{"tests/repo", "tests/testkit", "tests/pi-testkit"})
+			// The Python tests left on the Python test kit (tests/pi-testkit's Python side is Go since #312).
+			return slices.Equal(paths, []string{"tests/repo", "tests/testkit"})
 		}) {
 			t.Errorf("%s: no repository suites' invocation", runner)
 		}
@@ -1102,8 +1096,10 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 	if minutes, _ := strconv.Atoi(nodeGroup.inputs["timeout-minutes"]); minutes != len(nodeGroupChecks)*reusableTimeout(t, "_node-unit.yml") {
 		t.Error("node-units-macos: its timeout is not the sum of its parts'")
 	}
-	if pythonGroup.inputs["zsh"] != "true" {
-		t.Error("python-units-macos lacks zsh")
+	// No Python test left runs zsh: tests/dotfiles' configuration tests are Go since #312 (go-core, with zsh).
+	if goCore := slices.IndexFunc(on["macos-latest"], func(job ciJob) bool { return job.id == goCoreJob }); goCore < 0 ||
+		on["macos-latest"][goCore].inputs["zsh"] != "true" {
+		t.Error("go-core on macOS lacks zsh")
 	}
 	var steps []string
 	for _, line := range strings.Split(text, "\n") {
@@ -1112,7 +1108,7 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 		}
 	}
 	joined := strings.Join(steps, "\n")
-	if !strings.Contains(joined, "python3 installer/sync.py verify") || !strings.Contains(joined, "uv run --locked ruff check") {
+	if !strings.Contains(joined, "installer/sync verify") || strings.Contains(joined, "sync.py") || !strings.Contains(joined, "uv run --locked ruff check") {
 		t.Error("nightly does not verify or lint")
 	}
 }
@@ -1480,15 +1476,24 @@ func TestTheClosuresFollowTheDeclarations(t *testing.T) {
 		}
 	}
 	has := func(name, item string) bool { return slices.Contains(closures[name], item) }
-	if !has("pi-gpu", "tests/testkit/**") || !has("forge", "tools/loomux/**") || !has("pi-gpu", "tools/loomux/**") {
+	if !has("forge", "tools/loomux/**") || !has("pi-gpu", "tools/loomux/**") {
 		t.Error("pi-gpu or forge lost a closure path")
+	}
+	// pi-gpu's Python-driven tests are loomux's Go tests since #312: the Python test kit no longer reaches it.
+	if has("pi-gpu", "tests/testkit/**") || has("pi-gpu", "uv.lock") {
+		t.Error("pi-gpu's closure has the Python test kit's files")
 	}
 	// loomux reads the installer manifest in place, not the engine.
 	if !has("loomux", "installer/manifest.toml") || has("loomux", "installer/**") || has("discord", "installer/**") {
 		t.Error("loomux or discord: the installer in the closure")
 	}
-	if len(units["installer"].reads) > 0 || !has("installer", "tools/gpu/**") || !has("installer", "tools/loomux/**") {
-		t.Error("the installer's closure")
+	// The installer (a Go unit since #311) reads installer/ in place (its fixture repository copies it whole) and
+	// installs from a fixture repository's trees (#228): its closure has installer/ and the members it runs (the GPU
+	// kits' install spec and commands, loomux), and the trees it installs from are pr-gate's (tests/repo).
+	// dotfiles/nvim: the setup-nvim tests compare its toolchain minimums with the health check's.
+	if units["installer"].kind != "go" || !slices.Equal(units["installer"].reads, []string{"dotfiles/nvim", "installer"}) ||
+		!has("installer", "tools/gpu/**") || !has("installer", "tools/loomux/**") {
+		t.Errorf("the installer's closure: %s, reads %v", units["installer"].kind, units["installer"].reads)
 	}
 	for _, item := range []string{"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**", ".agents/forge.toml", ".github/workflows/**"} {
 		if has("installer", item) {

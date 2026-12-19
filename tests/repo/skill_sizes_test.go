@@ -1,9 +1,9 @@
 package repo
 
-// test_skill_sizes.py's twin: every managed skill stays under one shared size tripwire, and each harness under a
-// description budget. The installed skills are what the Go installer installs into a temporary home (the harness
-// components, engram-memory and orchestration; with the opt-in components that carry a skill for the worst case),
-// read from each harness's native skill roots.
+// The port of test_skill_sizes.py (#312): every managed skill stays under one shared size tripwire, and each harness
+// under a description budget. The installed skills are what the Go installer installs into a temporary home (the
+// harness components, engram-memory and orchestration; with the opt-in components that carry a skill for the worst
+// case), read from each harness's native skill roots.
 
 import (
 	"errors"
@@ -211,6 +211,39 @@ func TestEachHarnessDescriptionSumIsUnderItsBudget(t *testing.T) {
 		if failure := budgetFailure(harness, descriptionSizes(t, skills[harness]), budget); failure != "" {
 			t.Error(failure)
 		}
+	}
+}
+
+// TestTheDescriptionSumsPerHarness reports the current sums (test_skill_sizes.py's --report): `go test -v -run
+// TestTheDescriptionSumsPerHarness ./tests/repo` logs each harness's default sum against its budget, the sum with every
+// optional skill, and each description's size, largest first. Its budgets are the tests above's.
+func TestTheDescriptionSumsPerHarness(t *testing.T) {
+	optional := loadSkillSelection(t, repoRoot(t)).optional
+	defaults, every := installedSkills(t, skillHome(t, false)), installedSkills(t, skillHome(t, true))
+	for _, harness := range slices.Sorted(maps.Keys(descriptionBudgets)) {
+		sizes, all := descriptionSizes(t, defaults[harness]), descriptionSizes(t, every[harness])
+		sum := func(sizes map[string]int) (total int) {
+			for _, size := range sizes {
+				total += size
+			}
+			return total
+		}
+		report := []string{fmt.Sprintf("%s: %d skills, %d B (budget %d B); with every optional skill %d B", harness,
+			len(sizes), sum(sizes), descriptionBudgets[harness], sum(all))}
+		names := slices.SortedFunc(maps.Keys(all), func(a, b string) int {
+			if all[a] != all[b] {
+				return all[b] - all[a]
+			}
+			return strings.Compare(a, b)
+		})
+		for _, name := range names {
+			suffix := ""
+			if slices.Contains(optional, name) {
+				suffix = " (optional)"
+			}
+			report = append(report, fmt.Sprintf("  %5d %s%s", all[name], name, suffix))
+		}
+		t.Log("\n" + strings.Join(report, "\n"))
 	}
 }
 

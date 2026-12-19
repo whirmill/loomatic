@@ -1,7 +1,7 @@
 # unit-engram: the shared Engram memory (tools/engram: agent-memory and agent-memory-hook), a Go unit (the Go port,
 # #303/#306).
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
-# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
+# tests/repo/ci_paths_test.go keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
 # tools/engram/unit.toml, the members it depends on, the Go module's files, its shared packages and the Go test kit) and
 # to the unit's [[expected_jobs]] entry of .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts
 # run nothing.

@@ -1,9 +1,9 @@
 package repo
 
-// test_cleanup_doc.py's twin: docs/cleanup.md's commands, run as written (each `sh` block of the page, found by a
-// marker it holds) by `sh` in a temporary home: the removals of what the retired installer code would have retired
-// (stage 8c, #171) take only what they name, keep what is not theirs and never break a settings file. And no runbook
-// or manifest still says the installer retires what no code retires since.
+// The port of test_cleanup_doc.py (#312): docs/cleanup.md's commands, run as written (each `sh` block of the page,
+// found by a marker it holds) by `sh` in a temporary home: the removals of what the retired installer code would have
+// retired (stage 8c, #171) take only what they name, keep what is not theirs and never break a settings file. And no
+// runbook or manifest still says the installer retires what no code retires since.
 
 import (
 	"encoding/json"
@@ -622,7 +622,7 @@ var retiredClaims = [][2]string{
 	{"docs/codex.md", "leave `~/.codex/hooks.json` at the next sync"},
 	{"docs/discord.md", "an unedited `~/.local/bin/discord` of the former name moves into the bootstrap backup"},
 	{"docs/antigravity.md", "with no retired group"},
-	{"installer/checks/check_antigravity_runtime.py", "and no retired group"},
+	{"tools/installer/internal/checks/antigravity.go", "and no retired group"},
 	{"docs/bootstrap.md", "Retirement tests that rebuild formerly installed files from pre-snapshot Git history"},
 }
 

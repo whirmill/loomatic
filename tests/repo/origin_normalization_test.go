@@ -1,6 +1,6 @@
 package repo
 
-// test_origin_normalization.py's twin: remote normalization agrees across its copies, loomux's
+// The port of test_origin_normalization.py (#312): remote normalization agrees across its copies, loomux's
 // (shared.NormalizeRemote, which the lane engine uses) and Engram's and forge-task's mirrors, each installed on its
 // own. Each one's table test pins the same results, which this test checks are the expected ones ("" where a remote
 // has no network form), and the lane engine keeps no copy of its own.

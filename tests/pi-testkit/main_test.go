@@ -1,5 +1,6 @@
-// Package pitestkit holds the Go tests of the Pi test kit's Node helpers (pi_sdk.mjs, lane_markers.mjs): the Python
-// twins' (test_pi_sdk_resolve.py, and test_lane_markers.mjs's comparison with tests/testkit's lane_markers.py).
+// Package pitestkit holds the Go tests of the Pi test kit's Node helpers (pi_sdk.mjs, lane_markers.mjs): the port of
+// test_pi_sdk_resolve.py, which it replaced (#312), and the Go side of test_lane_markers.mjs's comparison with
+// tests/testkit's lane_markers.py.
 package pitestkit
 
 import (

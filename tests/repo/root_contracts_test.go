@@ -1,11 +1,12 @@
 package repo
 
-// test_root_contracts.py's twin: the root contracts are rendered from contracts/ and a user profile, stay within
-// budget and keep the authority invariants, with and without a profile. The renders, the profile's checks and the
-// install are the Go installer's (loomatic-sync render-contracts --print/--installed and install).
+// The port of test_root_contracts.py (#312): the root contracts are rendered from contracts/ and a user profile, stay
+// within budget and keep the authority invariants, with and without a profile. The renders are the Go installer's
+// (render-contracts --print); the render's and the profile's mechanics (unknown values and includes, every refusal) are
+// tools/installer/internal/contracts' tests, the install's render with the home's profile and a bad profile stopping it
+// tools/installer/internal/syncmain/contracts_install_test.go's (#311).
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,6 +78,14 @@ var (
 	bilingualValues = []string{"example-model/medium", "example-provider/example-model / medium", "(Example Plan", "French"}
 )
 
+// runtimeDefaults are the runtime defaults a partial profile keeps (contracts.Defaults), as a profile states them.
+const runtimeDefaults = `
+[runtime]
+claude = "model and effort from settings.json"
+pi = "the model and thinking level in settings.json"
+antigravity = "with the model in its settings.json"
+`
+
 // contractTargets is the registry's committed render of each harness (harness.Harnesses' Contract), by key, and
 // where the installer installs it (InstalledContract).
 func contractTargets(t *testing.T) (map[string]string, map[string]string) {
@@ -112,7 +121,7 @@ func mustRender(t *testing.T, harness, profile string) string {
 
 func TestCommittedContractsAreTheRender(t *testing.T) {
 	if result := runSync(t, gokit.Home(t), nil, "render-contracts"); result.code != 0 {
-		t.Errorf("render-contracts: exit %d: %s%s (edit contracts/ and run python3 installer/sync.py render-contracts --write)",
+		t.Errorf("render-contracts: exit %d: %s%s (edit contracts/ and run installer/sync render-contracts --write)",
 			result.code, result.stdout, result.stderr)
 	}
 	committed, _ := contractTargets(t)
@@ -203,121 +212,35 @@ func TestALongLanguageNameStaysWithinBudget(t *testing.T) {
 }
 
 func TestProfileDefaultsPartialValuesAndTheExample(t *testing.T) {
-	// The documented example states exactly the defaults: its render is the one without a profile, as is that of an
-	// empty profile; a partial profile keeps the other defaults.
-	example := readRepo(t, "contracts/profile.example.toml")
-	committed, _ := contractTargets(t)
-	for harness := range committed {
-		if mustRender(t, harness, example) != mustRender(t, harness, "") {
-			t.Errorf("%s: the example's render is not the defaults'", harness)
-		}
-	}
-	partial := mustRender(t, "codex", "[language]\nuser = \"French\"\n")
-	if !strings.Contains(flat(partial), "quoted copy for French readers") || !strings.Contains(flat(partial), "Coordinator-lane traffic is English only") {
+	// A partial profile keeps the other defaults (the Go contracts package's tests check the parse itself): its
+	// render is that of the same profile stating the runtime defaults, and the lane language stays English. The
+	// documented example states exactly the defaults: its render is the committed one.
+	partial := "[language]\nuser = \"French\"\n"
+	if text := flat(mustRender(t, "codex", partial)); !strings.Contains(text, "quoted copy for French readers") ||
+		!strings.Contains(text, "Coordinator-lane traffic is English only") {
 		t.Error("a partial profile: the user's language or the lane default is missing")
 	}
-	for _, harness := range []string{"claude", "pi", "antigravity"} {
-		withLanguage := mustRender(t, harness, "[language]\nuser = \"French\"\n")
-		full := mustRender(t, harness, "[language]\nuser = \"French\"\nlane = \"English\"\n")
-		if withLanguage != full {
-			t.Errorf("%s: a partial profile does not keep the default lane language", harness)
+	example := readRepo(t, "contracts/profile.example.toml")
+	committed, _ := contractTargets(t)
+	for harness, target := range committed {
+		if mustRender(t, harness, partial) != mustRender(t, harness, partial+runtimeDefaults) {
+			t.Errorf("%s: a partial profile does not keep the runtime defaults", harness)
+		}
+		if mustRender(t, harness, example) != readRepo(t, target) {
+			t.Errorf("%s: the example's render is not the committed one", harness)
 		}
 	}
 }
 
 func TestABadProfileIsRefused(t *testing.T) {
+	// Every refusal's wording: tools/installer/internal/contracts/render_test.go's TestABadProfileIsRefused; here the
+	// command's exit.
 	for _, check := range [][2]string{
-		{"[colour]\nx = 'y'\n", "unknown table [colour]"},
 		{"[language]\nuser = 'French'\nreply = 'x'\n", "unknown key language.reply"},
-		{"[language]\nuser = ''\n", "language.user must be a non-empty string"},
-		{"[runtime]\nclaude = 3\n", "runtime.claude must be a non-empty string"},
-		{"[runtime]\npi = '{{runtime.claude}}'\n", "runtime.pi must be"},
-		{"language = 'French'\n", "unknown table [language]"},
 		{"[language\n", "invalid TOML"},
 	} {
-		if result := render(t, "codex", check[0]); result.code == 0 || !strings.Contains(result.stderr, check[1]) {
+		if result := render(t, "claude", check[0]); result.code == 0 || !strings.Contains(result.stderr, check[1]) {
 			t.Errorf("%q: exit %d, %s", check[0], result.code, result.stderr)
 		}
-	}
-}
-
-// fakeContractRepo is a repository root holding only contracts/ with codex.md's text (and an empty common/).
-func fakeContractRepo(t *testing.T, codex string) string {
-	root := gokit.Home(t)
-	writeFile(t, filepath.Join(root, "contracts/codex.md"), codex)
-	if err := os.MkdirAll(filepath.Join(root, "contracts/common"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
-func TestAnUnknownProfileValueInATemplateFails(t *testing.T) {
-	root := fakeContractRepo(t, "# X\nreply in {{language.reply}}\n")
-	result := runSync(t, gokit.Home(t), []string{"LOOMATIC_REPO=" + root}, "render-contracts", "--print", "codex",
-		"--profile", profileFile(t, ""))
-	if result.code == 0 || !strings.Contains(result.stderr, "unknown profile value") {
-		t.Errorf("exit %d: %s", result.code, result.stderr)
-	}
-}
-
-func TestAnUnknownIncludeFails(t *testing.T) {
-	root := fakeContractRepo(t, "# X\n{{common/missing.md}}\n")
-	result := runSync(t, gokit.Home(t), []string{"LOOMATIC_REPO=" + root}, "render-contracts", "--print", "codex",
-		"--profile", profileFile(t, ""))
-	if result.code == 0 || !strings.Contains(result.stderr, "missing.md") {
-		t.Errorf("exit %d: %s", result.code, result.stderr)
-	}
-}
-
-const contractProfile = ".config/loomatic/profile.toml" // relative to the home
-
-func TestBootstrapInstallsTheRenderWithTheHomeProfile(t *testing.T) {
-	_, installed := contractTargets(t)
-	for _, profile := range []string{"", bilingualProfile} {
-		home := gokit.Home(t)
-		if profile != "" {
-			writeFile(t, filepath.Join(home, contractProfile), profile)
-		}
-		result := runSync(t, home, nil, "install", "--yes", "--skip-dependency-install", "--components",
-			"pi,codex,claude,antigravity", "--home", home)
-		if result.code != 0 {
-			t.Fatalf("install: exit %d:\n%s%s", result.code, tail(result.stdout, 3000), tail(result.stderr, 3000))
-		}
-		for harness, relative := range installed {
-			if readFile(t, filepath.Join(home, relative)) != mustRender(t, harness, profile) {
-				t.Errorf("%s: the installed contract is not the render of the home's profile", relative)
-			}
-		}
-		if check := runSync(t, home, nil, "render-contracts", "--installed", "--home", home); check.code != 0 {
-			t.Errorf("render-contracts --installed: exit %d: %s%s", check.code, check.stdout, check.stderr)
-		}
-		if profile != "" {
-			// A changed profile is drift until the next install renders it.
-			writeFile(t, filepath.Join(home, contractProfile), "[language]\nuser = \"German\"\n")
-			check := runSync(t, home, nil, "render-contracts", "--installed", "--home", home)
-			for _, relative := range installed {
-				if check.code == 0 || !strings.Contains(check.stdout+check.stderr, relative) {
-					t.Errorf("a changed profile: %s is not reported (exit %d: %s%s)", relative, check.code, check.stdout, check.stderr)
-				}
-			}
-		}
-	}
-}
-
-func TestABadProfileStopsTheInstallBeforeAnyWrite(t *testing.T) {
-	home := gokit.Home(t)
-	writeFile(t, filepath.Join(home, contractProfile), "[language]\nreply = 'x'\n")
-	for _, component := range []string{"pi", "codex", "claude", "antigravity"} {
-		result := runSync(t, home, nil, "install", "--yes", "--skip-dependency-install", "--components", component, "--home", home)
-		if result.code == 0 || !strings.Contains(result.stdout+result.stderr, "unknown key language.reply") {
-			t.Errorf("%s: exit %d: %s%s", component, result.code, tail(result.stdout, 2000), tail(result.stderr, 2000))
-		}
-	}
-	var files []string
-	for _, path := range walkFiles(t, home, nil) {
-		files = append(files, rel(t, home, path))
-	}
-	if !slices.Equal(files, []string{contractProfile}) {
-		t.Errorf("the home holds %v", files)
 	}
 }
