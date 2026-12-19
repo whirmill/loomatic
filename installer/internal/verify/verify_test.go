@@ -430,6 +430,16 @@ func TestAMovedInstallerSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) 
 	expectSelected(t, nil, "installer/sync.py", "installer/tests/test_sync_entry.py", "installer/pyproject.toml")
 }
 
+// test_the_provider_smokes_checkout_loomux_calls_for_its_runtime_and_live_probes: check_provider_smoke.py imports
+// checkout_loomux.py (#310): a change to it alone calls for the Herdr runtime probe and both backends' live smokes.
+func TestTheProviderSmokesCheckoutLoomuxCallsForItsRuntimeAndLiveProbes(t *testing.T) {
+	path := "installer/checks/checkout_loomux.py"
+	expectSelected(t, []string{"herdr"}, path)
+	if got := Selected(&Changes{Paths: []string{path}}, LiveTable()); !slices.Equal(got, []string{"herdr", "rex"}) {
+		t.Errorf("live: %v", got)
+	}
+}
+
 // fable-b #14: substring matching must not select rex/herdr for unrelated words containing them.
 func TestSelectedUsesWordBoundariesForManifestDiff(t *testing.T) {
 	for diff, want := range map[string][]string{"+package = 'rexml'\n+description = 'superherdr'\n": nil,

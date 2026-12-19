@@ -106,7 +106,8 @@ var Runtime = []Entry{
 		"tools/helpers/internal/wthydrate/"},
 		harnessConfig), []string{"worktrunk"}},
 	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/loomux/herdr-plugins/",
-		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py"},
+		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py",
+		checksDir + "checkout_loomux.py"},
 		harnessConfig), []string{"herdr"}},
 	{"antigravity", join([]string{"dotfiles/antigravity/", "skills/", engine + "antigravity_config.py",
 		engine + "skill_selection.py", checksDir + "check_antigravity_runtime.py"}, harnessConfig),
@@ -134,8 +135,9 @@ var Live = []struct {
 	{"rex", [][]string{{"check_provider_smoke.py", "--provider", "rex", "--write"}}},
 }
 
+// livePaths: check_provider_smoke.py imports checkout_loomux.py (the loomux binary built from the checkout).
 var livePaths = map[string][]string{"claude": {checksDir + "check_claude_auth.py"},
-	"rex": {checksDir + "check_provider_smoke.py"}}
+	"rex": {checksDir + "check_provider_smoke.py", checksDir + "checkout_loomux.py"}}
 
 // Backends is the multiplexer backends' probes.
 var Backends = []string{"rex", "herdr"}

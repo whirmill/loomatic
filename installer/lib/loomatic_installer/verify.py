@@ -148,7 +148,8 @@ RUNTIME = {
     # before #174).
     "herdr": (("dotfiles/herdr/", *MUX, "tools/loomux/herdr-plugins/",
                "tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/",
-               f"{CHECKS}check_herdr_runtime.py", f"{CHECKS}check_provider_smoke.py", *HARNESS_CONFIG),
+               f"{CHECKS}check_herdr_runtime.py", f"{CHECKS}check_provider_smoke.py", f"{CHECKS}checkout_loomux.py",
+               *HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",
@@ -177,7 +178,9 @@ LIVE = {
     "rex": (("check_provider_smoke.py", "--provider", "rex", "--write"),),
 }
 # component -> the paths that call for its live probes besides its RUNTIME (or LIVE_ONLY) entry: their own programs.
-LIVE_PATHS = {"claude": (f"{CHECKS}check_claude_auth.py",), "rex": (f"{CHECKS}check_provider_smoke.py",)}
+# check_provider_smoke.py imports checkout_loomux.py (the loomux binary built from the checkout).
+LIVE_PATHS = {"claude": (f"{CHECKS}check_claude_auth.py",),
+              "rex": (f"{CHECKS}check_provider_smoke.py", f"{CHECKS}checkout_loomux.py")}
 CI_REFUSAL = 3
 
 

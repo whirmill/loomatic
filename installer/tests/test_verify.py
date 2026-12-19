@@ -259,6 +259,14 @@ def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -
         assert verify.selected({path}, "") == [], path
 
 
+def test_the_provider_smokes_checkout_loomux_calls_for_its_runtime_and_live_probes() -> None:
+    # check_provider_smoke.py imports checkout_loomux.py (#310): a change to it alone calls for the Herdr runtime probe
+    # and both backends' live smokes.
+    path = "installer/checks/checkout_loomux.py"
+    assert verify.selected({path}, "") == ["herdr"]
+    assert verify.selected({path}, "", verify.live_table()) == ["herdr", "rex"]
+
+
 def test_selected_uses_word_boundaries_for_manifest_diff() -> None:
     # fable-b #14: substring matching must not select rex/herdr for unrelated words containing them.
     assert verify.selected(set(), "+package = 'rexml'\n+description = 'superherdr'\n") == []
