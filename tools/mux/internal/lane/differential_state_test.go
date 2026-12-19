@@ -95,6 +95,9 @@ func stateDiffCases() []laneDiffCase {
 	add("close-unreachable", "", lanes, "close", "alpha")
 	add("read-unreachable", "", lanes, "read", "alpha")
 	add("start-taken-name", "herdr", lanes, "start", "alpha", "--kind", "claude", "--cwd", "/tmp")
+	// An --effort given empty is refused by the billing check on a role's route too (re-review #1).
+	add("start-role-empty-effort", "herdr", routing, "start", "gamma", "--role", "writer", "--effort", "", "--cwd", "/tmp")
+	add("start-chain-empty-effort", "herdr", routing, "start", "gamma", "--role", "review", "--effort", "", "--cwd", "/tmp")
 	add("quota-markers", "", quota, "quota")
 	add("quota-markers-json", "", quota, "quota", "list", "--json")
 	add("quota-clear-one", "", quota, "quota", "clear", "codex/gpt-5")

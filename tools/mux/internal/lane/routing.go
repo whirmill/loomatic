@@ -66,8 +66,12 @@ func (b Billing) lists(entry Listed) bool {
 	return false
 }
 
-// Route is one route of a role's chain ("" for a missing model or effort).
-type Route struct{ Role, Kind, Model, Effort string }
+// Route is one route of a role's chain ("" for a missing model or effort). EmptyEffort: an explicit --effort given
+// empty (Python's "" against None), which CheckBilling refuses as an unknown effort; a table's effort is never empty.
+type Route struct {
+	Role, Kind, Model, Effort string
+	EmptyEffort               bool
+}
 
 // Same is whether two routes are the same harness, model and effort.
 func (r Route) Same(other Route) bool {
@@ -167,7 +171,7 @@ func checkedRoute(where, role string, entry *pyjson.Object, keys []string, maxEf
 				"there is the user's decision)", where, effort, maxEffort)
 		}
 	}
-	return Route{role, kind, model, effort}, nil
+	return Route{Role: role, Kind: kind, Model: model, Effort: effort}, nil
 }
 
 // warned is the (path, role) pairs whose deprecated shape was warned about in this process.

@@ -132,12 +132,12 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return nil, Fail("--kind %s differs from role %s's kind %s in %s: its model and effort belong to that kind; "+
 			"drop --role and pass --kind/--model/--effort instead", args.Kind, role, first.Kind, path)
 	}
-	primary := Route{role, first.Kind, first.Model, first.Effort}
+	primary := Route{Role: role, Kind: first.Kind, Model: first.Model, Effort: first.Effort}
 	if args.HasModel {
 		primary.Model = args.Model
 	}
 	if args.HasEffort {
-		primary.Effort = args.Effort
+		primary.Effort, primary.EmptyEffort = args.Effort, args.Effort == ""
 	}
 	off := ""
 	switch {
@@ -206,14 +206,15 @@ func explicitPlan(args *RoleArgs, role, path string) (*RoutePlan, error) {
 	} else if args.Resume != nil {
 		off = "--resume keeps its harness"
 	}
-	return &RoutePlan{Role: role, Routes: []Route{{role, args.Kind, args.Model, args.Effort}},
+	return &RoutePlan{Role: role, Routes: []Route{{Role: role, Kind: args.Kind, Model: args.Model, Effort: args.Effort}},
 		Explicit: append([]string{}, routeFields...), Path: path, Mode: "off", OffReason: off, Routed: false}, nil
 }
 
-// Take starts on route: its kind, model and effort become the start's.
+// Take starts on route: its kind, model and effort become the start's; an effort given empty stays given, so
+// CheckBilling refuses it here and a forwarded start passes it on (Python's take keeps "" apart from None).
 func Take(args *RoleArgs, route Route) {
 	args.Kind, args.Model, args.Effort = route.Kind, route.Model, route.Effort
-	args.HasKind, args.HasModel, args.HasEffort = true, route.Model != "", route.Effort != ""
+	args.HasKind, args.HasModel, args.HasEffort = true, route.Model != "", route.Effort != "" || route.EmptyEffort
 }
 
 // PiRoute is a Pi --model as provider, model and thinking suffix.
@@ -266,7 +267,7 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 		}
 		billing = &loaded
 	}
-	route := Route{"", args.Kind, args.Model, args.Effort}
+	route := Route{Kind: args.Kind, Model: args.Model, Effort: args.Effort}
 	shown := route.Shown()
 	var pi *PiRoute
 	if args.Kind == "pi" {

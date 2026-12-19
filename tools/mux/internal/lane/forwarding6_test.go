@@ -104,6 +104,18 @@ func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 	}
 }
 
+// An --effort given empty on a role's route goes over SSH as given, and the billing check there refuses it as Python
+// does (re-review #1): never a start on the harness's default effort.
+func TestARoleStartWithAnEmptyEffortIsForwardedAndRefusedThere(t *testing.T) {
+	f := newForward(t)
+	f.tables(forwardRoutes+forwardListed, forwardRoutes+forwardListed)
+	refused := f.lane([]string{"start", "fix-x", "--role", "review", "--effort", "", "--cwd", f.worktree, "--machine", "box2"}, f.peerConfig())
+	if refused.code != 1 || !strings.Contains(refused.stderr, "route pi / openrouter/vendor/model-a: unknown effort  (known: ") ||
+		exists(f.base+"/pi.log") || !f.noTabThere() || exists(f.lanes+"/fix-x/.meta/forward.json") || exists(f.peer+"/fix-x/.meta/lane.json") {
+		t.Error(refused)
+	}
+}
+
 func TestALoginRefusedThereMovesTheRoleToItsNextEntryHere(t *testing.T) {
 	f := newForward(t)
 	f.tables(fallbackRoutes, peerRoutes)

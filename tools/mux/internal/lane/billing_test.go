@@ -114,6 +114,10 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 		l.refusedBefore(t, l.billingStart("lane-z", "", false, test.flags...), test.words, "lane-z")
 		l.refusedBefore(t, l.billingStart("lane-z", billingRoutes, true, test.flags...), test.words, "lane-z")
 	}
+	// On a role's route too: Take keeps the --effort given empty, so the check refuses it (re-review #1).
+	for _, role := range []string{"writer", "ops"} {
+		l.refusedBefore(t, l.billingStart("lane-z", billingRoutes, true, "--role", role, "--effort", ""), "unknown effort  (known: ", "lane-z")
+	}
 	raised := "[billing]\nmax_effort = \"xhigh\"\n" + billingRoutes + "\n[roles.coordinator]\nkind = \"claude\"\neffort = \"xhigh\"\n"
 	for _, test := range []struct {
 		name  string
