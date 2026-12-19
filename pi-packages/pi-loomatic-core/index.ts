@@ -117,18 +117,28 @@ export default function (pi: ExtensionAPI) {
 			if (!JOB_NAME.test(name)) throw new Error(`not a loomux-job name: ${name} (lowercase kebab, at most 28 characters)`);
 			const command = params.command;
 			const argv = typeof command === "string" ? ["sh", "-c", command] : command;
-			if (typeof command === "string" ? !command.trim() : !Array.isArray(command) || !command.length) throw new Error("command is empty");
+			const empty = typeof command === "string" ? !command.trim()
+				: !Array.isArray(command) || !command.length || typeof command[0] !== "string" || !command[0].trim();
+			if (empty) throw new Error("command is empty");
 			const args = ["run", name, ...(params.cwd !== undefined ? ["--cwd", params.cwd] : []), "--", ...argv];
-			const started = await new Promise<{ code: number | null; output: string }>((resolve) => {
+			const own = session; // a session_shutdown while loomux-job run starts must not arm a wait in the next session
+			const started = await new Promise<{ code: number | null; stopped: string | null; failure: string; output: string }>((resolve) => {
 				const child = spawn(jobCommand(), args, { cwd: ctx?.cwd || process.cwd(), stdio: ["ignore", "pipe", "pipe"], signal });
 				let output = "";
+				let failure = "";
 				child.stdout?.on("data", (chunk) => (output += chunk));
 				child.stderr?.on("data", (chunk) => (output += chunk));
-				child.on("error", (error) => (output += error.message));
-				child.on("close", (code) => resolve({ code, output: output.trim() }));
+				child.on("error", (error) => (failure = error.message));
+				child.on("close", (code, stopped) => resolve({ code, stopped, failure, output: output.trim() }));
 			});
-			if (started.code !== 0) throw new Error(`loomux-job run ${name} failed (exit ${started.code})${started.output ? `: ${started.output}` : ""}`);
+			if (signal?.aborted) throw new Error(`job_run ${name} cancelled; job_wait ${name} or loomux-job status ${name} says whether it started`);
+			if (started.code !== 0) {
+				const how = started.stopped ? `stopped by ${started.stopped}` : `exit ${started.code}`;
+				const said = [started.output, started.failure].filter(Boolean).join("\n");
+				throw new Error(`loomux-job run ${name} failed (${how})${said ? `: ${said}` : ""}`);
+			}
 			const next = params.wait === false ? `Not waited on: job_wait ${name} gets its outcome.`
+				: session !== own ? `Not waited on: the session ended while it started; job_wait ${name} gets its outcome.`
 				: `${armJobWait(name, 60) ? "Waiting for" : "Already waiting for"} ${name} (up to 60 min); its outcome arrives as a message. Keep working; do not poll.`;
 			return { content: [{ type: "text", text: [started.output, next].filter(Boolean).join("\n") }], details: undefined };
 		},

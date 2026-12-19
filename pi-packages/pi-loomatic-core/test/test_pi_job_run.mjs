@@ -62,10 +62,12 @@ if (args[0] === "run") {
 		process.stderr.write("loomux-job: job-" + args[1] + " is already running\\n");
 		process.exit(Number(readFileSync(exitFile, "utf8")));
 	}
-	process.stdout.write(args[1] + ": started in Rex window job-" + args[1] + "\\n");
-	process.exit(0);
-}
-if (args[0] === "wait") {
+	const hold = path.join(ctrl, "run-hold");
+	const finish = () => { process.stdout.write(args[1] + ": started in Rex window job-" + args[1] + "\\n"); process.exit(0); };
+	if (!existsSync(hold)) finish();
+	const guard = setTimeout(() => process.exit(98), 30_000);
+	setInterval(() => { if (existsSync(path.join(ctrl, "run-go"))) { clearTimeout(guard); finish(); } }, 15);
+} else if (args[0] === "wait") {
 	const release = path.join(ctrl, "release-" + args[1]);
 	const guard = setTimeout(() => process.exit(99), 30_000);
 	const poll = setInterval(() => {
@@ -129,7 +131,7 @@ function makeInstance() {
 		sent,
 		waitEvents,
 		shutdown: async () => { for (const fn of handlers.get("session_shutdown") ?? []) await fn({ type: "session_shutdown" }, ctx); },
-		jobRun: (params) => tools.get("job_run").execute("call", params, undefined, undefined, ctx),
+		jobRun: (params, signal) => tools.get("job_run").execute("call", params, signal, undefined, ctx),
 		jobWait: (params) => tools.get("job_wait").execute("call", params, undefined, undefined, ctx),
 	};
 }
@@ -138,7 +140,7 @@ const instances = [];
 const results = [];
 async function runCase(name, env, fn) {
 	rmSync(callLog, { force: true });
-	rmSync(path.join(ctrl, "run-exit"), { force: true });
+	for (const file of ["run-exit", "run-hold", "run-go"]) rmSync(path.join(ctrl, file), { force: true });
 	for (const key of ["REX_BLOCK", "HERDR_ENV"]) delete process.env[key];
 	Object.assign(process.env, env);
 	try {
@@ -215,11 +217,37 @@ try {
 		for (const name of ["Build", "-x", "1st", "a b", "x".repeat(29), "job_1", ""]) {
 			await assert.rejects(inst.jobRun({ name, command: "make" }), /not a loomux-job name/, name);
 		}
-		for (const command of ["", "  ", []]) {
+		for (const command of ["", "  ", [], [""], ["  "]]) {
 			await assert.rejects(inst.jobRun({ name: "build", command }), /command is empty/, JSON.stringify(command));
 		}
 		assert.deepEqual(calls(), [], "nothing runs");
 		assert.deepEqual(inst.waitEvents, []);
+	});
+
+	await runCase("Esc while loomux-job run starts cancels it and arms no wait", REX, async (track) => {
+		const inst = track();
+		writeFileSync(path.join(ctrl, "run-hold"), "");
+		const abort = new AbortController();
+		const running = inst.jobRun({ name: "build", command: "make" }, abort.signal);
+		for (let i = 0; i < 200 && calls().length === 0; i++) await sleep(10);
+		abort.abort();
+		await assert.rejects(running, /job_run build cancelled/);
+		await sleep(100);
+		assert.equal(waitCalls().length, 0);
+		assert.deepEqual(inst.waitEvents, []);
+	});
+
+	await runCase("a session that ends while loomux-job run starts arms no wait in the next one", REX, async (track) => {
+		const inst = track();
+		writeFileSync(path.join(ctrl, "run-hold"), "");
+		const running = inst.jobRun({ name: "build", command: "make" });
+		for (let i = 0; i < 200 && calls().length === 0; i++) await sleep(10);
+		await inst.shutdown();
+		writeFileSync(path.join(ctrl, "run-go"), "");
+		const result = await running;
+		assert.match(result.content[0].text, /Not waited on: the session ended while it started/);
+		await sleep(100);
+		assert.equal(waitCalls().length, 0);
 	});
 
 	await runCase("a failed loomux-job run is an error and arms no wait", REX, async (track) => {
