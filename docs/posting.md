@@ -10,7 +10,7 @@ a request file, with secrets only as variables.
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components posting
+installer/sync install --yes --components posting
 ```
 
 The component brings uv (if missing) and installs Posting from the package list

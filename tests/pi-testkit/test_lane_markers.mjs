@@ -78,7 +78,9 @@ try {
 	const source = (name, directory = checks) => readFileSync(path.join(directory, name), "utf8");
 	for (const name of ["check_pi_packages.mjs", "check_pi_engram_extension.mjs"])
 		assert.match(source(name), /^dropLaneMarkers\(\);$/m, `${name} drops the lane markers`);
-	assert.match(source("check_worktrunk_runtime.py"), /env = without_lane_markers\(os\.environ\) \|/);
+	// check_worktrunk_runtime.py is the installer's Go probe since #311 (its WithoutLaneMarkers, tested in Go).
+	assert.match(source("worktrunk.go", path.join(root, "tools/installer/internal/checks")),
+		/env := append\(WithoutLaneMarkers\(deps\.environ\(\)\),/);
 	assert.match(source("environment.py", path.join(testkit, "loomatic_testkit")), /env = without_lane_markers\(env\)/,
 		"hermetic_env reuses the helper");
 } finally {

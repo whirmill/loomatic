@@ -88,8 +88,9 @@ func TestOwnedEnvironmentAndIsolatedConfig(t *testing.T) {
 	if !reflect.DeepEqual(env, []string{"KEEP=1", "PWTEST_CLI_GLOBAL_CONFIG=/isolated"}) {
 		t.Errorf("owned environment %q", env)
 	}
-	// The embedded configuration is the one the runtime probe checks (installer/checks/check_browser_runtime.py reads
-	// this package's owned-browser.json), the skill's former scripts/owned-browser.json.
+	// The embedded configuration is the one the runtime probe checks (`installer/sync check check_browser_runtime.py`,
+	// tools/installer/internal/checks/browser.go, reads this package's owned-browser.json), the skill's former
+	// scripts/owned-browser.json.
 	var embedded any
 	if err := json.Unmarshal(OwnedBrowserConfig, &embedded); err != nil {
 		t.Fatalf("read the configuration: %v", err)
@@ -98,8 +99,8 @@ func TestOwnedEnvironmentAndIsolatedConfig(t *testing.T) {
 	if !reflect.DeepEqual(embedded, want) {
 		t.Errorf("configuration %v, want %v", embedded, want)
 	}
-	probe, _ := os.ReadFile(filepath.Join(root, "installer/checks/check_browser_runtime.py"))
-	if !strings.Contains(string(probe), "'tools/helpers/internal/browsersession/owned-browser.json'") {
+	probe, _ := os.ReadFile(filepath.Join(root, "tools/installer/internal/checks/browser.go"))
+	if !strings.Contains(string(probe), `"tools/helpers/internal/browsersession/owned-browser.json"`) {
 		t.Error("the runtime probe does not check the embedded configuration")
 	}
 	skill, _ := os.ReadFile(filepath.Join(root, "skills/browser-debug/SKILL.md"))
@@ -121,12 +122,12 @@ func TestExactVersionPin(t *testing.T) {
 	if pin != Pin {
 		t.Fatalf("installer/mise.toml pins playwright-cli %q, this helper %q: verify the adapter before moving it", pin, Pin)
 	}
-	probe, err := os.ReadFile(filepath.Join(root, "installer/checks/check_browser_runtime.py"))
+	probe, err := os.ReadFile(filepath.Join(root, "tools/installer/internal/checks/browser.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(probe), "=='"+pin+"'") {
-		t.Errorf("check_browser_runtime.py does not check the pinned %s", pin)
+	if !strings.Contains(string(probe), `PlaywrightCLIVersion = "`+pin+`"`) {
+		t.Errorf("the browser runtime probe does not check the pinned %s", pin)
 	}
 	versions := regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`)
 	for _, name := range []string{"skills/browser-debug/SKILL.md", "tools/helpers/internal/browsersession/browsersession.go"} {

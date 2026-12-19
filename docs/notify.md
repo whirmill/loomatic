@@ -11,8 +11,7 @@ ntfy server and client that you control; any ntfy server works.
 
 The notifier is the loomux binary's (`~/.local/bin/loomux`, mux component, source
 `tools/loomux/internal/notify`); its commands are `loomux notify ...`, and the harness hooks run
-`loomux --as=loomux-notify hook <harness>` (on a home not yet synced with the pinned Go, the former Python notifier
-`~/.local/lib/mux/mux_notify.py` where it is, else nothing).
+`loomux --as=loomux-notify hook <harness>`, and nothing while it is not built (never the former Python notifier, #311).
 
 ## Switch on and off
 
@@ -72,12 +71,8 @@ a detached sender and returns: the harness never waits on the network. The sende
 posts once with a 5 s timeout; a failure is written to
 `${XDG_STATE_HOME:-~/.local/state}/loomux-notify/errors.log` (the former `mux-notify/` where only that exists) once per distinct error
 (until a send succeeds) and never shown in the session. A `notify` set in
-`~/.codex/config.local.toml` replaces Codex's. The hooks start the notifier on
-the interpreter the bootstrap records for every managed hook
-(`~/.local/lib/loomatic/python3`), never the first `python3` on `PATH` (macOS's
-`/usr/bin/python3` is 3.9, without the `tomllib` the notifier needs). Without a
-usable one nothing is sent and nothing is logged: rerun the bootstrap install to
-record it.
+`~/.codex/config.local.toml` replaces Codex's. Without the loomux binary nothing is sent and nothing is logged: run a
+sync with the pinned Go, which builds loomux.
 
 ## No fallback for prompts without a hook
 

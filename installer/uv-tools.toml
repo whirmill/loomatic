@@ -1,6 +1,6 @@
 # Loomatic's Python tools (docs/package-sources.md, "Package sources"): one table per tool, its exact pin, the Python it
 # runs on, the resolution cutoff (exclude-newer, so every machine resolves the same transitive set) and any extra
-# exact pins (with). An explicit `installer/sync.py install` runs `uv tool install` for the tools its selected
+# exact pins (with). An explicit `installer/sync install` runs `uv tool install` for the tools its selected
 # components name (a component's `packages.uv` in installer/manifest.toml) into ~/.local/share/uv/tools, linked
 # from ~/.local/bin; the configuration-only sync never does. Moving a pin is a repository change.
 

@@ -1,4 +1,5 @@
-"""The installer's harness registry and loomux's per-kind tables agree (#239, stage 15; owner decision HR-2).
+"""The installer's harness registry (tools/installer/internal/harness, read through `installer/sync __tables`) and
+loomux's per-kind tables agree (#239, stage 15; owner decision HR-2).
 
 tools/loomux keeps its own tables (it never imports the installer: `uses = []`, and it runs as the installed loomux
 binary), so a harness added on one side only would install without a lane kind, or start lanes the installer never
@@ -11,12 +12,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from harness.registry import HARNESSES
+from loomatic_testkit import go_installer
 
 ROOT = Path(__file__).resolve().parents[2]
 LOOMUX = ROOT / "tools/loomux/internal"
-KINDS = {harness.lane_kind for harness in HARNESSES}
-LABELS = {harness.lane_kind: harness.label for harness in HARNESSES}
+HARNESSES = go_installer.tables()["harnesses"]
+KINDS = {harness["lane_kind"] for harness in HARNESSES}
+LABELS = {harness["lane_kind"]: harness["label"] for harness in HARNESSES}
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
@@ -97,4 +99,4 @@ def test_the_table_reader_reads_keys_and_values_at_the_top_level(tmp_path: Path,
 
 def test_antigravity_is_agy_to_loomux() -> None:
     # Owner decision HR-4: the installer key stays antigravity, loomux's kind agy.
-    assert {harness.key: harness.lane_kind for harness in HARNESSES}["antigravity"] == "agy"
+    assert {harness["key"]: harness["lane_kind"] for harness in HARNESSES}["antigravity"] == "agy"

@@ -36,8 +36,8 @@ not only `cd` in a tab. Change preferences in Herdr and explicitly import the
 reviewed config back into Loomatic; there is no live symlink or automatic capture.
 
 ```sh
-python3 installer/sync.py install --yes --packages herdr --dependencies none
-python3 installer/sync.py install --yes --packages herdr --skip-dependency-install
+installer/sync install --yes --packages herdr --dependencies none
+installer/sync install --yes --packages herdr --skip-dependency-install
 herdr config check
 herdr server reload-config
 ```
@@ -76,9 +76,8 @@ The herdr component also installs two Herdr plugins: `autoname`
 ([naming](#naming-every-root-session)) and `laneguard`
 ([lanes nobody waits on](orchestration.md#lane-on-herdr)),
 and the optional `via-egress` helper ([borrowed network egress](orchestration.md#borrowed-network-egress)).
-Both plugins run `~/.local/bin/loomux`: while a sync cannot build it (no pinned Go), a plugin directory the home has
-stays as it is, so a mux-era plugin (its Python script and manifest) keeps working until a sync with Go replaces it
-([runs_go](bootstrap.md#go-commands)).
+Both plugins run `~/.local/bin/loomux`, and nothing while it is not built; every sync installs their current files,
+a mux-era plugin's Python script moving to the run's backup (#311: never kept).
 
 ### Naming every root session
 
@@ -290,28 +289,28 @@ component installs the desktop app on macOS, apart from the `herdr` component (t
 Neither platform starts a core server; the first `hc` command does.
 
 ```sh
-python3 installer/sync.py install --yes --components herdr-app --dependencies none
+installer/sync install --yes --components herdr-app --dependencies none
 ```
 
 An explicit install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with
 `--skip-dependency-install`), so the post-merge configuration-only sync keeps the component where it is installed.
 Rex.app comes from its `rex-app` cask with `--adopt` too, but with the `rex` component (a machine's backend)
 ([rex.md](rex.md#install), [same result, different mechanism](loomux.md#same-result-different-mechanism)).
-Hermetic tests: `installer/tests/test_package_lists.py`.
+Hermetic tests: `tools/installer/internal/pkglists/table_test.go`.
 
 ## Verification
 
-Run them with `uv run --locked pytest <files>`. `installer/tests/test_herdr_bootstrap.py`
+Run them with `go test` (Go env: AGENTS.md). `tools/installer/internal/app/herdr_bootstrap_test.go`
 covers preferences, the native keys, backup, dry-run and runtime preservation without
-a live server or sound; `tools/loomux/internal/lane`'s tests cover `lane`; `installer/tests/test_orchestration.py`
+a live server or sound; `tools/loomux/internal/lane`'s tests cover `lane`; `tools/installer/internal/app/orchestration_test.go`
 the orchestration skill and the Codex lane hooks; `tools/loomux/internal/autoname` and
 `tools/loomux/internal/lane/laneguard_test.go` the two plugins (their manifests' commands run loomux, or nothing without
 it; laneguard's handler in `guard*_test.go`) and `herdr-service` on the panes an older one started (the generic service
 in `tools/loomux/internal/service`); `tools/loomux/internal/job` `herdr-job`'s core and
 `tools/loomux/internal/provider/contract_*_test.go` the Herdr provider's primitives;
-`installer/tests/test_herdr_agent_setup.py` the agent-integration step; and `tools/loomux/internal/heavy` the
-heavy-command slots, waits and the Spotlight check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
-provider's live smoke, #211; `installer/sync.py verify --live` runs it with `--write`, bare `verify` only its offline
+`tools/installer/internal/app/herdr_agents_test.go` the agent-integration step; and `tools/loomux/internal/heavy` the
+heavy-command slots, waits and the Spotlight check. After a Herdr bump, `installer/sync check check_provider_smoke.py --provider herdr` (the Herdr
+provider's live smoke, #211; `installer/sync verify --live` runs it with `--write`, bare `verify` only its offline
 part, `check_herdr_runtime.py`: CLI help, config check and installed helpers, no server) checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, the plugins, agy lanes, the machine, status and
@@ -322,7 +321,7 @@ Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a
 Rex-only machine; it never starts a server), with the Herdr provider's read-only primitives there.
-`installer/tests/test_check_provider_smoke.py` covers the three cases and the offline check with a fake herdr and
+`tools/installer/internal/checks/provider_test.go` covers the three cases and the offline check with a fake herdr and
 socket; the provider
 contract suite (`tools/loomux/internal/provider/contract_*_test.go`) what each primitive does, and its provider calls
 run in a loomux built from the checkout (`loomux --as=provider-smoke`).

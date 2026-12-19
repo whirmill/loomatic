@@ -23,7 +23,7 @@ need_commands() {
   for name in "$@"; do command -v "$name" >/dev/null 2>&1 || missing+=("$name"); done
   [ ${#missing[@]} -eq 0 ] && return 0
   die "missing the kit's Go commands: ${missing[*]} (not on PATH nor in ~/.local/bin); nothing was done." \
-    "Install them: python3 installer/sync.py install --yes --components $KIT. A machine already rented keeps billing" \
+    "Install them: installer/sync install --yes --components $KIT. A machine already rented keeps billing" \
     "until $KIT can stop it or you delete it in the provider's console."
 }
 gb() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1e9 }'; }

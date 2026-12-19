@@ -22,6 +22,7 @@ on:
       - "tests/dotfiles/**"
       - "tests/testkit/**"
       - "tools/gpu/**"
+      - "tools/installer/**"
       - "tools/loomux/**"
       - "uv.lock"
 
@@ -40,5 +41,6 @@ jobs:
     with:
       pytest-paths: "tests/dotfiles"
       zsh: true
-      # The pinned Go: the GPU kit components build the gpu unit's commands (#309).
+      # The pinned Go: the suites run installer/sync (the Go installer, #311), and the GPU kit components build the
+      # gpu unit's commands (#309).
       go: true

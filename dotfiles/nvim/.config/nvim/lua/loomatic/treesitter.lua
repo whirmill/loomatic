@@ -50,7 +50,7 @@ function M.setup()
       local language = config.parser_for_filetype[vim.bo[event.buf].filetype]
       if not parser_installed(language) then
         vim.schedule(function()
-          vim.notify_once(('Treesitter parser %q is missing; run :TSInstall %s or scripts/setup_nvim.py'):format(language, language), vim.log.levels.WARN)
+          vim.notify_once(('Treesitter parser %q is missing; run :TSInstall %s, or installer/sync setup-nvim from the Loomatic checkout'):format(language, language), vim.log.levels.WARN)
         end)
         return
       end

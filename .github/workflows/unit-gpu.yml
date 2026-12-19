@@ -18,7 +18,7 @@ on:
       - "dotfiles/pi/**"
       - "go.mod"
       - "go.sum"
-      - "installer/**"
+      - "installer/manifest.toml"
       - "internal/**"
       - "pi-packages/pi-gpu/**"
       - "tests/gokit/**"

@@ -112,10 +112,8 @@ assert(!loader.getExtensions().extensions.some(e=>e.path.includes('pi-subagent')
 assert(skillNames.includes('orchestration'),'Shared orchestration skill must be natively discovered');
 assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'skills/engram-memory/SKILL.md'));
 // The shared skills skills/selection.toml selects for this home (an optional one only where its component is installed).
-const whitelist=JSON.parse(execFileSync('python3',['-B','-c',
- 'import json,sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]+"/installer/lib/loomatic_installer");import skill_selection;'+
- 'print(json.dumps([name for name,_ in skill_selection.selected(Path(sys.argv[1]),Path(sys.argv[2]))]))',
- repo,os.homedir()],{encoding:'utf8'}));
+const whitelist=JSON.parse(execFileSync(path.join(repo,'installer/sync'),['codex-source-inventory','--home',os.homedir()],
+ {encoding:'utf8'})).runtime_skills;
 for(const name of whitelist){
  assert(skillNames.includes(name),name);
  const body=fs.readFileSync(path.join(root,'skills',name,'SKILL.md'),'utf8');

@@ -323,12 +323,11 @@ func TestLoomaticsPackagesTableAndTheManifestsCoarseTrigger(t *testing.T) {
 	data := parsePolicy(t, string(text))
 	truth(t, get(get(data, "post_merge"), "packages") != nil)
 	notice := makeRepoOK(t, data).Packages
-	equal(t, notice.Command, `py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; `+
-		`"$py" installer/sync.py install --yes`)
+	equal(t, notice.Command, "installer/sync install --yes")
 	listed := []string{"installer/Brewfile", "installer/Brewfile.optional", "installer/mise.toml",
 		"installer/uv-tools.toml", "installer/linux-packages.txt", "pi-packages/pi-render/package-lock.json",
 		"pi-packages/pi-gpu/package-lock.json", "installer/manifest.toml"}
-	others := []string{"package-lock.json", "pi-packages/pi-render/package.json", "installer/sync.py",
+	others := []string{"package-lock.json", "pi-packages/pi-render/package.json", "installer/sync.py", "installer/sync",
 		"installer/lib/loomatic_installer/install.py", "installer/Brewfile.lock.json", "tools/forge/x.py"}
 	rules := matcher(notice.Paths)
 	var matched []string

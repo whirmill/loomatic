@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
+"""The Neovim configuration and its setup (the nvim component). The installer parts run the Go installer from the
+checkout (#311: loomatic_testkit.go_installer; skipped without the pinned Go); setup-nvim's own units (the version
+comparison, the command sequence and its isolated tree, the commands' processes and failures, the toolchain minimums)
+are Go tests in tools/installer/internal/setupnvim/setupnvim_test.go."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import re
@@ -11,15 +13,10 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-import setup_nvim
-
-from bootstrap import BootstrapApp, load_manifest, parse_version, version_at_least
-from bootstrap_sync import apply_directory_sync_plan, plan_directory_sync
 from detached import run_detached
 from gate_python import system_path
-from setup_nvim import build_nvim_commands, isolated_environment, run_commands
+from loomatic_testkit import go_installer
 
 
 def ensure(condition: bool, message: str) -> None:
@@ -27,103 +24,22 @@ def ensure(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-class NvimBootstrapTests(unittest.TestCase):
-    def test_numeric_version_parsing_and_comparison(self) -> None:
-        ensure(parse_version("0.12.4") == (0, 12, 4), "version parser changed numeric components")
-        ensure(version_at_least("0.12.0", "0.12"), "equal padded versions did not compare")
-        ensure(version_at_least("0.26.8", "0.26.1"), "newer tree-sitter was rejected")
-        ensure(not version_at_least("0.11.5", "0.12.0"), "old Neovim was accepted")
+def isolated_environment(root: Path) -> dict[str, str]:
+    """A headless Neovim's environment with HOME and every XDG directory inside root (no user config or state)."""
+    env = os.environ | {"HOME": str(root / "home")}
+    for name in ("CONFIG", "DATA", "STATE", "CACHE"):
+        env[f"XDG_{name}_HOME"] = str(root / name.lower())
+    (root / "home").mkdir(parents=True, exist_ok=True)
+    return env
 
+
+class NvimBootstrapTests(unittest.TestCase):
     def test_doctor_filters_components(self) -> None:
         # The dependency filter retired with the dependency engine (#239).
-        manifest = {
-            "components": {"nvim": {"kind": "sync", "sync_roots": []}, "git": {"kind": "sync", "sync_roots": []}},
-        }
-        app = BootstrapApp(repo_root=Path("/repo"), home=Path("/home"), manifest=manifest, dry_run=True)
-        report = app.doctor(components=["nvim"])
+        with tempfile.TemporaryDirectory(prefix="nvim-doctor-") as raw:
+            done = go_installer.run("doctor", "--home", raw, "--components", "nvim", "--format", "json")
+        report = json.loads(done.stdout)
         ensure(set(report["components"]) == {"nvim"}, "doctor ignored component filter")
-
-    def test_setup_command_assembly_and_isolation(self) -> None:
-        commands = build_nvim_commands("/test/nvim", Path("/tmp/health.txt"))
-        joined = [" ".join(command) for command in commands]
-        ensure(len(commands) == 3, "base setup command sequence changed")
-        ensure(any("Lazy! sync" in command for command in joined), "Lazy sync is missing")
-        ensure(any("loomatic.tooling" in command for command in joined), "Mason/tooling sync hook is missing")
-        ensure(any("loomatic.treesitter" in command for command in joined), "Treesitter sync hook is missing")
-        ensure(any("checkhealth loomatic" in command for command in joined), "loomatic health check is missing")
-        smoke_commands = build_nvim_commands("/test/nvim", Path("/tmp/health.txt"), Path("/repo/scripts/nvim_runtime_smoke.lua"))
-        ensure(len(smoke_commands) == 4 and "nvim_runtime_smoke.lua" in " ".join(smoke_commands[-1]), "runtime smoke is missing")
-
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            source = root / "source"
-            source.mkdir()
-            (source / "init.lua").write_text("return true\n", encoding="utf-8")
-            xdg = root / "xdg"
-            env = isolated_environment(xdg, source)
-            ensure(Path(env["XDG_CONFIG_HOME"]) / "nvim/init.lua" == xdg / "config/nvim/init.lua", "wrong isolated config path")
-            ensure((xdg / "config/nvim/init.lua").is_file(), "config was not copied into isolated XDG root")
-            ensure(Path(env["HOME"]).is_relative_to(xdg), "isolated setup retained the real HOME")
-
-    def test_setup_commands_execute_and_stop_on_failure(self) -> None:
-        nvim = shutil.which("nvim")
-        if not nvim:
-            print("Neovim executable absent; command integration check skipped")
-            return
-        with tempfile.TemporaryDirectory(prefix="nvim-setup-fixture-") as raw:
-            root = Path(raw)
-            source = root / "source"
-            health = source / "lua/loomatic/health.lua"
-            health.parent.mkdir(parents=True)
-            (source / "init.lua").write_text(
-                """
-local function log(stage)
-  local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'a'))
-  file:write(stage .. '\\n')
-  file:close()
-  assert(vim.env.LOOMATIC_TEST_FAIL ~= stage, stage .. ' failed')
-end
-log('init')
-vim.api.nvim_create_user_command('Lazy', function() log('lazy') end, {bang = true, nargs = '*'})
-package.preload['loomatic.tooling'] = function() return {sync = function() log('tooling'); vim.g.fixture_setup_seen = true end} end
-package.preload['loomatic.treesitter'] = function() return {sync = function() log('treesitter') end} end
-package.preload['loomatic'] = function()
-  for _, name in ipairs({'Ide','IdeLazygit','IdeCodex','IdeToggleMinimap'}) do
-    vim.api.nvim_create_user_command(name, function() end, {})
-  end
-  log('smoke')
-  return {}
-end
-""",
-                encoding="utf-8",
-            )
-            health.write_text("return {check = function() vim.health.start('fixture'); vim.health.ok('ready') end}\n", encoding="utf-8")
-            smoke = root / "runtime]] smoke.lua"
-            smoke.write_text(
-                "assert(vim.g.fixture_setup_seen == nil, 'runtime smoke reused setup process'); "
-            "local f = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'a')); f:write('runtime\\n'); f:close()\n",
-                encoding="utf-8",
-            )
-            env = isolated_environment(root / "xdg", source)
-            log_path = root / "events.txt"
-            env.update({"LOOMATIC_TEST_LOG": str(log_path), "LOOMATIC_TEST_FAIL": ""})
-            report = root / "health report.txt"
-            commands = build_nvim_commands(nvim, report, smoke)
-            run_commands(commands, env=env, dry_run=False)
-            events = log_path.read_text(encoding="utf-8").splitlines()
-            ensure(events == ["init", "lazy", "init", "tooling", "treesitter", "init", "smoke", "init", "runtime"], f"wrong process/order: {events}")
-            ensure(report.is_file(), "health report was not written to path with spaces")
-
-            for failing_stage, expected in (("lazy", ["init", "lazy"]), ("treesitter", ["init", "lazy", "init", "tooling", "treesitter"])):
-                log_path.unlink()
-                failed_env = env | {"LOOMATIC_TEST_FAIL": failing_stage}
-                try:
-                    run_commands(commands, env=failed_env, dry_run=False)
-                except Exception as error:
-                    ensure("Neovim setup command failed" in str(error), f"unclear {failing_stage} failure: {error}")
-                else:
-                    raise AssertionError(f"{failing_stage} failure was ignored")
-                ensure(log_path.read_text(encoding="utf-8").splitlines() == expected, f"steps continued after {failing_stage} failure")
 
     def test_namespace_is_loomatic(self) -> None:
         root = Path(__file__).resolve().parents[2]
@@ -132,7 +48,8 @@ end
         ensure((config_root / "lua/loomatic/init.lua").is_file(), "the lua/loomatic namespace is missing")
 
         leftovers = []
-        sources = sorted(config_root.rglob("*")) + [root / "installer/lib/loomatic_installer/setup_nvim.py", root / "tests/dotfiles/nvim_runtime_smoke.lua"]
+        sources = sorted(config_root.rglob("*")) + [root / "tools/installer/internal/setupnvim/setupnvim.go",
+                                                root / "tests/dotfiles/nvim_runtime_smoke.lua"]
         for path in sources:
             if not path.is_file() or path.name == "lazy-lock.json":
                 continue
@@ -146,7 +63,7 @@ end
 
     def test_sync_removes_an_installed_dotfiles_namespace(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        manifest = load_manifest(root / "installer/manifest.toml")
+        manifest = tomllib.loads((root / "installer/manifest.toml").read_text(encoding="utf-8"))
         [sync_root] = [item for item in manifest["components"]["nvim"]["sync_roots"] if item["target"] == "~/.config/nvim"]
         ensure(sync_root["type"] == "dir", "the nvim sync root is no longer a directory sync")
         with tempfile.TemporaryDirectory(prefix="nvim-namespace-sync-") as raw:
@@ -154,10 +71,8 @@ end
             old_module = target / "lua/dotfiles/ide.lua"
             old_module.parent.mkdir(parents=True)
             old_module.write_text("vim.g.dotfiles_ide = 1\n", encoding="utf-8")
-            plan = plan_directory_sync(
-                root / sync_root["source"], target, delete=bool(sync_root.get("delete")), exclude=sync_root.get("exclude", [])
-            )
-            apply_directory_sync_plan(plan)
+            go_installer.run("install", "--yes", "--skip-dependency-install", "--home", str(Path(raw) / "home"),
+                             "--components", "nvim")
             ensure(not (target / "lua/dotfiles").exists(), "syncing nvim left the installed lua/dotfiles tree behind")
             ensure((target / "lua/loomatic/ide.lua").is_file(), "syncing nvim did not install lua/loomatic")
 
@@ -199,8 +114,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
             root = Path(raw)
             script = root / "fixture.lua"
             script.write_text(fixture, encoding="utf-8")
-            (root / "empty-config").mkdir()
-            env = isolated_environment(root / "xdg", root / "empty-config")
+            env = isolated_environment(root / "xdg")
             for flag, expected in cases.items():
                 log_path = root / "events.txt"
                 log_path.unlink(missing_ok=True)
@@ -267,8 +181,7 @@ vim.cmd 'qall!'
             root = Path(raw)
             script = root / "fixture.lua"
             script.write_text(fixture, encoding="utf-8")
-            (root / "empty-config").mkdir()
-            env = isolated_environment(root / "xdg", root / "empty-config")
+            env = isolated_environment(root / "xdg")
             bin_dir = root / "bin"
             bin_dir.mkdir()
             # Two opt-in servers and two default ones are installed; Mason's bin is empty.
@@ -304,12 +217,12 @@ vim.cmd 'qall!'
                f"filetypes the servers attach to: {result['filetypes']}")
 
     def test_setup_nvim_checks_the_toolchain_on_path_and_names_the_component_install(self) -> None:
-        # The toolchain comes from the nvim component's package lists (#171, 8a), not manifest dependencies: setup_nvim
+        # The toolchain comes from the nvim component's package lists (#171, 8a), not manifest dependencies: setup-nvim
         # checks it on PATH (the home's ~/.local/bin first), Neovim and the tree-sitter CLI at their minimums, and
         # names the component install for what is missing or too old.
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as raw:
-            # Resolved: setup_nvim prints the resolved home (macOS's temporary directory is behind /var -> /private/var).
+            # Resolved: setup-nvim prints the resolved home (macOS's temporary directory is behind /var -> /private/var).
             tools, home = Path(raw).resolve() / "tools", Path(raw).resolve() / "home"
             tools.mkdir()
             (home / ".local/bin").mkdir(parents=True)
@@ -324,16 +237,14 @@ vim.cmd 'qall!'
             tool("tree-sitter", "tree-sitter 0.27.2 (abc)")
 
             def setup(*argv: str) -> tuple[int, str, str]:
-                out, err = io.StringIO(), io.StringIO()
-                with patch.dict(os.environ, {"PATH": str(tools)}), contextlib.redirect_stdout(out), \
-                        contextlib.redirect_stderr(err):
-                    code = setup_nvim.main(["--repo-root", str(root), "--home", str(home), "--dry-run", *argv])
-                return code, out.getvalue(), err.getvalue()
+                done = go_installer.run("setup-nvim", "--repo-root", str(root), "--home", str(home), "--dry-run", *argv,
+                                        env=os.environ | {"PATH": str(tools)}, check=False)
+                return done.returncode, done.stdout, done.stderr
 
             code, out, err = setup()
             self.assertEqual((code, out), (1, ""), err)
-            self.assertEqual(err.strip(), "setup_nvim.py: Neovim toolchain is incomplete: neovim 0.11.5 (needs 0.12.0+), "
-                             "curl. Run: python3 installer/sync.py install --yes --components nvim (on Linux it names the "
+            self.assertEqual(err.strip(), "sync setup-nvim: Neovim toolchain is incomplete: neovim 0.11.5 (needs 0.12.0+), "
+                             "curl. Run: installer/sync install --yes --components nvim (on Linux it names the "
                              "distribution packages to install with sudo; on macOS the C compiler is xcode-select "
                              "--install)")
             # The home's ~/.local/bin comes first: a newer Neovim there passes; curl from PATH completes the toolchain.
@@ -347,41 +258,6 @@ vim.cmd 'qall!'
             code, out, err = setup()
             self.assertEqual(code, 1)
             self.assertIn("incomplete: tree-sitter 0.25.0 (needs 0.26.1+). Run:", err)
-
-    def test_the_toolchain_minimums_match_the_health_check_and_come_with_the_nvim_component(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        config = (root / "dotfiles/nvim/.config/nvim/lua/loomatic/config.lua").read_text(encoding="utf-8")
-        toolchain = setup_nvim.TOOLCHAIN
-        for name, key in (("neovim", "minimum_nvim"), ("tree-sitter", "minimum_tree_sitter_cli")):
-            minimum = re.search(rf"M\.{key} = {{ ([0-9]+), ([0-9]+), ([0-9]+) }}", config)
-            ensure(minimum is not None, f"config.lua has no {key}")
-            ensure(toolchain[name][1] == ".".join(minimum.groups()), f"{name} minimum drifted from config.lua")
-        ensure((toolchain["neovim"][1], toolchain["tree-sitter"][1]) == ("0.12.0", "0.26.1"), "toolchain minimums drifted")
-        # Each toolchain entry is one of the nvim component's package-list entries on both platforms (the macOS C
-        # compiler is the Xcode Command Line Tools, a manual step): Neovim and the tree-sitter CLI are mise keys on both
-        # (#249), pinned at or above the minimums, the rest Brewfile.optional and distro entries.
-        manifest = tomllib.loads((root / "installer/manifest.toml").read_text())
-        packages = manifest["components"]["nvim"]["packages"]
-        mise = {"neovim": "aqua:neovim/neovim", "tree-sitter": "aqua:tree-sitter/tree-sitter"}
-        brew = {"make": "make", "unzip": "unzip", "tar": "gnu-tar", "curl": "curl"}
-        distro = {**brew, "tar": "tar", "c-compiler": "base-devel"}
-        ensure(set(distro) | set(mise) == set(toolchain), f"toolchain entries: {sorted(toolchain)}")
-        ensure(set(mise.values()) <= set(packages["mise"]), f"mise: {packages['mise']}")
-        ensure(set(brew.values()) <= set(packages["brew"]), f"brew: {packages['brew']}")
-        ensure(set(distro.values()) <= set(packages["distro"]), f"distro: {packages['distro']}")
-        pins = tomllib.loads((root / "installer/mise.toml").read_text())["tools"]
-        for name, key in mise.items():
-            ensure(version_at_least(pins[key], toolchain[name][1]), f"{key} {pins[key]} is below {toolchain[name][1]}")
-        for name in toolchain:  # curl too, since nvm (its last other reason) retired; no dependency table is left
-            ensure(manifest["retired"]["dependencies"].get(name) == ["nvim"], f"{name} does not select nvim")
-        # Its consequences name the package-list tools with the explicit install, not as dependencies the
-        # configuration-only sync would skip: it has none since nvm retired (Node is a package-list entry too).
-        consequence = manifest["components"]["nvim"]["consequences"][0]
-        ensure("dependencies" not in manifest["components"]["nvim"], "nvim takes a manifest dependency again")
-        ensure(consequence.startswith("On an explicit install, ") and "unless dependency installation is skipped"
-               not in consequence, f"nvim's consequences name a dependency step: {consequence}")
-        for name in ("ripgrep", "fd", "uv", "Node"):
-            ensure(re.search(rf"\b{name}\b", consequence) is not None, f"{name} is not named with the explicit install")
 
     def test_neovim_source_and_lock_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]

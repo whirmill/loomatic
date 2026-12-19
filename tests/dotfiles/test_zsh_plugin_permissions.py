@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Hermetic tests for the zsh plugin directories' permissions under umask 002 (issue #54): antidote (#256), the pinned
-checkout ~/.antidote or mise's install behind ~/.local/share/antidote (#262)."""
+checkout ~/.antidote or mise's install behind ~/.local/share/antidote (#262). Each sync is the Go installer's, from the
+checkout (#311: loomatic_testkit.go_installer; skipped without the pinned Go), with no network (NO_NETWORK)."""
 from __future__ import annotations
 
 import contextlib
-import io
 import os
 import shutil
 import stat
@@ -14,13 +14,16 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import patch
 
-from bootstrap import BootstrapApp, load_manifest
-from bootstrap_app.profiles import load_profile
+from loomatic_testkit import go_installer
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = load_manifest(ROOT / "installer/manifest.toml")
+# Every sync runs with no route to the network: a proxy on a closed local port for HTTP(S), and git limited to local
+# repositories, so a fetch fails instead of reaching a server (the installer never fetches antidote: a manual step on
+# access-only, mise's on an explicit full install).
+NO_NETWORK = {"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9",
+              "http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "NO_PROXY": "",
+              "GIT_ALLOW_PROTOCOL": "file"}
 GROUP_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
 ANTIDOTE_COMMIT = "db7fc72fe4def06248893584f43857c0858a7a3e"  # v2.4.0 (docs/bootstrap.md, antidote)
 
@@ -86,18 +89,13 @@ def run_zsh_sync(home: Path, *, dry_run: bool = False, explicit: bool = False, a
     antidote with mise, #262: only a dry run here, never the host's mise); `access_only` as `install --profile
     access-only` runs it (no package step: antidote is a manual prerequisite, as antigen was, F5, #171, #256)."""
     assert not (explicit and not dry_run and not access_only), "an explicit full install would run the host's mise"
-    app = BootstrapApp(repo_root=ROOT, home=home, manifest=MANIFEST, dry_run=dry_run)
-    if access_only:
-        app.profile = load_profile(ROOT, "access-only", MANIFEST)
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        app.apply_install(
-            components=["zsh"],
-            dependencies=[],
-            skip_dependency_install=access_only or not explicit,
-            deps_only=False,
-        )
-    return output.getvalue()
+    args = ["install", "--yes", "--home", str(home), "--components", "zsh"]
+    args += ["--profile", "access-only"] if access_only else []
+    args += [] if explicit else ["--skip-dependency-install"]
+    args += ["--dry-run"] if dry_run else []
+    output = go_installer.run(*args, env={**os.environ, **NO_NETWORK}).stdout
+    assert "Downloading" not in output, output
+    return output
 
 
 def clean_cli_env(home: Path) -> dict[str, str]:
@@ -109,8 +107,7 @@ def clean_cli_env(home: Path) -> dict[str, str]:
     }
     env["HOME"] = str(home)
     env["LOOMATIC_REX_AGENT_SETUP"] = "0"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return env
+    return env | NO_NETWORK
 
 
 def run_compaudit(directories: list[Path]) -> subprocess.CompletedProcess[str]:
@@ -126,6 +123,10 @@ def run_compaudit(directories: list[Path]) -> subprocess.CompletedProcess[str]:
 
 
 class ZshPluginPermissionsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        go_installer.require_go()
+
     def assert_not_group_or_other_writable(self, path: Path) -> None:
         mode = mode_of(path)
         self.assertEqual(
@@ -158,12 +159,9 @@ class ZshPluginPermissionsTests(unittest.TestCase):
             private_cache = make_dir(bundles / "private-cache", 0o700)
             unrelated = make_dir(home / "unrelated-dir", 0o775)
 
-            # The installer never fetches antidote (a manual step, as antigen was, #171 8f): any URL opened during the
-            # sync fails the test.
-            with process_umask(0o002), patch(
-                "urllib.request.urlopen",
-                side_effect=AssertionError("the zsh sync opened a URL"),
-            ):
+            # The installer never fetches antidote (a manual step, as antigen was, #171 8f): the sync runs with no
+            # network (NO_NETWORK) and downloads nothing.
+            with process_umask(0o002):
                 run_zsh_sync(home)
 
             dirs = real_directories_under(antidote) + real_directories_under(bundles)
@@ -421,8 +419,7 @@ class ZshPluginPermissionsTests(unittest.TestCase):
                 )
 
             base_cmd = [
-                sys.executable,
-                str(ROOT / "installer/sync.py"),
+                str(ROOT / "installer/sync"),
                 "install",
                 "--yes",
                 "--skip-dependency-install",
@@ -431,7 +428,7 @@ class ZshPluginPermissionsTests(unittest.TestCase):
                 "--home",
                 str(home),
             ]
-            env = clean_cli_env(home)
+            env = go_installer.wrapper_env(clean_cli_env(home))
 
             dry = subprocess.run(
                 [*base_cmd, "--dry-run"],

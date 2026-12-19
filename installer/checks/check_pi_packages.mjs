@@ -17,7 +17,7 @@ assert.equal(process.argv.length,2,'No flags supported; this check never accesse
 // else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
 // GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
 // own. Without them, an error naming the explicit install that puts them there.
-const EXPLICIT_INSTALL='python3 installer/sync.py install --yes --components engram-memory';
+const EXPLICIT_INSTALL='installer/sync install --yes --components engram-memory';
 const userGo=repo=>{
  const home=os.homedir();
  const version=/^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo,'installer/mise.toml'),'utf8'))?.[1];
@@ -55,7 +55,7 @@ try {
  const agent=path.join(home,'.pi/agent');
  const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never', // never the real Herdr CLI's integrations, never a CPython download
   MISE_DATA_DIR:user.miseData,GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')};
- execFileSync('python3',[path.join(repo,'installer/sync.py'),'install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
+ execFileSync(path.join(repo,'installer/sync'),['install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
  for(const name of ['agent-memory','pi-memory','agent-memory-hook']){
   const built=path.join(home,'.local/bin',name);

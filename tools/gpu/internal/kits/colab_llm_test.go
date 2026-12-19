@@ -168,13 +168,11 @@ func inode(t *testing.T, path string) uint64 {
 }
 
 func TestColabTheFormerColabQwenDirectoriesMoveOnceWithTheirKey(t *testing.T) {
-	python := realPython(t) // the installer's install record and markers are its Python engine's (stage 7)
+	// That the former marker selects colab-llm is the installer's (tools/installer/internal/app/gpu_kits_test.go,
+	// since #311 in Go).
 	c := newColab(t)
 	keyBefore, launcher := c.formerInstall()
 	node := inode(t, keyBefore)
-	if !strings.Contains(installer(t, python, c.componentHome, "opt-in"), `"colab-llm"`) { // by its former marker
-		t.Errorf("the former marker does not select colab-llm")
-	}
 	output := c.install(false, "colab-llm")
 	for _, name := range []string{".local/share/colab-qwen", ".local/state/colab-qwen", ".config/colab-qwen"} {
 		if gputest.Exists(filepath.Join(c.home, name)) {
@@ -197,7 +195,7 @@ func TestColabTheFormerColabQwenDirectoriesMoveOnceWithTheirKey(t *testing.T) {
 		t.Errorf("profiles.json lost")
 	}
 	// The installer's own sync of the moved kit (its marker, its Go commands first) is the installers' tests' since
-	// #309: installer/tests/test_gpu_kits.py and installer/internal/app/gpu_kits_test.go.
+	// #309: tools/installer/internal/app/gpu_kits_test.go.
 }
 
 func TestColabTheMoveRefusesBothNamesALiveJobAndADryRunMovesNothing(t *testing.T) {
@@ -227,19 +225,8 @@ func TestColabTheMoveRefusesBothNamesALiveJobAndADryRunMovesNothing(t *testing.T
 	}
 }
 
-func TestColabTheInstallRecordMapsTheFormerName(t *testing.T) {
-	python := realPython(t) // the installer's own engine (stage 7)
-	c := newColab(t)
-	record := filepath.Join(c.home, ".local/state/loomatic/installed.json")
-	gputest.Write(t, record, `{"format": 1, "commit": null, "components": ["colab-qwen", "zsh"], "dependencies": []}`)
-	if !strings.Contains(installer(t, python, c.componentHome, "opt-in"), `"colab-llm"`) {
-		t.Errorf("the former record does not select colab-llm")
-	}
-	installer(t, python, c.componentHome, "record", `["git"]`)
-	if got := py.Get(gputest.LoadFile(t, record), "components"); !py.Eq(got, []any{"colab-llm", "git", "zsh"}) {
-		t.Errorf("components %v", got)
-	}
-}
+// TestColabTheInstallRecordMapsTheFormerName is the installer's since #311 (it drove the Python engine):
+// tools/installer/internal/app/gpu_kits_test.go.
 
 func modTimes(t *testing.T, home string, names map[string]string) map[string]int64 {
 	out := map[string]int64{}

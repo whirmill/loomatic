@@ -7,7 +7,7 @@ import string
 import unittest
 from pathlib import Path
 
-import skill_selection
+import skill_sources as skill_selection
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL_GLOBS = (

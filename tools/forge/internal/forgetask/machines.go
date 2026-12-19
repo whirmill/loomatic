@@ -23,11 +23,9 @@ import (
 
 const (
 	postMergeLog       = "~/.cache/forge-task/post-merge-%s.log"
-	postMergePending   = 75 // EX_TEMPFAIL: synced what it could, steps left for an interactive run
-	postMergeTransport = 30 // seconds, including the bounded checkout probes on the target
-	// recordedPython is the interpreter a Loomatic bootstrap records for its hooks, as a shell word.
-	recordedPython = `"$HOME/.local/lib/loomatic/python3"`
-	skipReadBytes  = 65536 // of the machine's record: enough for a JSON object of a few keys
+	postMergePending   = 75    // EX_TEMPFAIL: synced what it could, steps left for an interactive run
+	postMergeTransport = 30    // seconds, including the bounded checkout probes on the target
+	skipReadBytes      = 65536 // of the machine's record: enough for a JSON object of a few keys
 )
 
 // decodeError is the UnicodeDecodeError of ssh output that is not UTF-8 (strict decoding).
@@ -186,8 +184,8 @@ var shaPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // machinePostMerge runs the [post_merge] command on target, in the first of its checkouts at the merge, through the
 // target's own forge-task (`forge-task __post-merge-watchdog --protocol 1 PAYLOAD`, watchdog.go): only that command
 // line and the bounded payload go over SSH. A target without forge-task (exit 127) or with one that lacks the
-// subcommand (exit 2) gets the legacy Python watchdog instead, on a second connection, its line saying so (until
-// stages 7+8 of the Go port retire it, #307).
+// subcommand (exit 2) is reported, not synced: its line names the explicit install that brings the watchdog (#311
+// cutover: the legacy Python watchdog is gone).
 func (a *app) machinePostMerge(target string, paths []string, merged string, postMerge PostMerge) string {
 	command, timeout, grace := postMerge.Command, postMerge.Timeout, a.postMergeGrace
 	if !shaPattern.MatchString(merged) || !(timeout > 0 && timeout <= 3600 && grace > 0 && grace <= 3600) {
@@ -214,27 +212,13 @@ func (a *app) machinePostMerge(target string, paths []string, merged string, pos
 		if res.code == 2 {
 			why = "forge-task there has no watchdog"
 		}
-		note := legacyWatchdog + why + "); "
-		// The Python the target's bootstrap recorded (3.11+) before python3 on its PATH, often the system 3.9 on a Mac.
-		legacy := fmt.Sprintf(`py=%s; [ -x "$py" ] || py=python3; exec "$py" `, recordedPython) +
-			shellJoin([]string{"-I", "-c", remotePostMergeLauncher, remotePostMerge, string(payload)})
-		res, err = a.sshCall(target, legacy, budget)
-		if err != nil {
-			return note + fmt.Sprintf("post-merge unconfirmed (SSH failed or timed out; log %s)", log)
-		}
-		return note + postMergeOutcome(res, log, timeout, grace)
+		return "post-merge not run (" + why + ": an explicit install of the git component there installs it)"
 	}
 	return postMergeOutcome(res, log, timeout, grace)
 }
 
-// legacyWatchdog starts the note of a post-merge line the legacy Python watchdog ran.
-const legacyWatchdog = "post-merge via the legacy Python watchdog ("
-
-// postMergeSkipped is whether a machine's post-merge line (after any legacy watchdog note) says it was skipped.
+// postMergeSkipped is whether a machine's post-merge line says it was skipped.
 func postMergeSkipped(ran string) bool {
-	if strings.HasPrefix(ran, legacyWatchdog) {
-		_, ran, _ = strings.Cut(ran, "); ")
-	}
 	return strings.HasPrefix(ran, "post-merge skipped")
 }
 
