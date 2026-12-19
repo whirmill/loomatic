@@ -226,6 +226,11 @@ type = "file"
 backup = true
 
 # The Go command (the Go port, #308): built with the pinned Go (docs/bootstrap.md, go sync roots).
+# Every go sync root, this first one and all below: where the machine's binary source is release (install
+# --binary-source release, the install record's binary_source), its command is instead installed from the verified
+# release of the checkout's own commit (docs/bootstrap.md, "Binary source"). Each consequence below saying a command is
+# "built from tools/... with the Go pinned" (or "with the pinned Go") means "or installed from the verified release when
+# binary_source = release": one statement here, no per-component setting.
 [[components.rex.sync_roots]]
 type = "go"
 source = "tools/helpers/cmd/rex-app-settings"

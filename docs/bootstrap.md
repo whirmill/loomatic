@@ -40,8 +40,9 @@ the pinned Go it changes nothing and exits 69 naming `installer/bootstrap`, whic
 on macOS, `HOMEBREW_NO_ASK=1`; the distribution's package on Linux, named when missing) and the pinned Go (`mise
 install --locked go`), then runs the explicit install with its arguments; it reads `--help`, `--dry-run` (it names
 what it would install) and `--skip-dependency-install` (exit 69 while mise or the pinned Go is missing) before it
-changes anything. The `access-only` profile takes a pure-shell path instead (below, in [Profiles](#profiles)). The
-former entry point `installer/sync.py` is gone: run `installer/sync`.
+changes anything. The `access-only` profile takes a pure-shell path instead (below, in [Profiles](#profiles)), and
+the release binary source needs no Go at a release tag ([Binary source](#binary-source)). The former entry point
+`installer/sync.py` is gone: run `installer/sync`.
 
 ### Configuration-only sync
 
@@ -55,7 +56,7 @@ A dependencies-kind component the home lacks is neither marked, recorded nor ena
 need an explicit install.
 
 The install record, `~/.local/state/loomatic/installed.json`, is the machine's selection: installed components and
-opt-ins, pinned selection, remembered overlay and [profile](#profiles). Every install syncs its whole selection. The
+opt-ins, pinned selection, remembered overlay, [profile](#profiles) and [binary source](#binary-source). Every install syncs its whole selection. The
 first run migrates a record an earlier Loomatic wrote in place, dropping its commit and dependencies (a component
 adopting them, `adopts_dependencies`, is recorded by name).
 
@@ -217,6 +218,64 @@ install where it is not built, #306).
   whether or not it can build the commands: their commands do nothing until it is built (#311: a former Python
   version is never kept; `delete = true` moves its files to the run's backup).
 
+### Binary source
+
+Where the Go commands of the [go sync roots](#go-commands) come from (#330): `install --binary-source source|release`,
+recorded in the install record (`binary_source`, written only for `release`) so later installs, the
+configuration-only sync included, reapply it; `--binary-source source` returns to the default and forgets it. The
+`access-only` profile, which builds nothing, refuses the flag. The one place that installs a go sync root's command
+(`InstallGoBinary`, `tools/installer/internal/app/gobuild.go`) takes it from the chosen source, so every component
+whose consequences say its command is built with the pinned Go gets it from the release instead, with no
+per-component setting (`tools/installer/internal/app/release.go`). Every consequence in `installer/manifest.toml` that
+says a command is "built from tools/... with the Go pinned in installer/mise.toml" (or "with the pinned Go") means "or
+installed from the verified release when `binary_source = release`" (the comment above the manifest's first go sync
+root says so once).
+
+- **`source`** (the default, unchanged): built from the checkout with the pinned Go, as [above](#go-commands).
+- **`release`** (opt-in): the [release](#releases) whose tag is exactly the checkout's commit. The checkout must be a
+  release tag's commit: `HEAD` carries one `vX.Y.Z` tag and the Go sources (`go.mod`, `go.sum`, `internal/`, `tools/`,
+  untracked files included) have no local change; a release of another commit is never mixed in. An explicit install
+  then, in its package step: fetches the release's `SHA256SUMS` with curl (HTTPS only, at most 30 s and 65536 bytes per
+  request, at most 3 redirects, each only to an HTTPS URL on `github.com`, `objects.githubusercontent.com` or
+  `release-assets.githubusercontent.com`; curl follows none itself), takes this platform's archive line (every line
+  `<sha256>  <file>`, each file once, this platform's present); writes a machine-local `mise.toml` and `mise.lock` in a
+  scratch directory (lockfile format 4: the archive's url, `checksum = "sha256:<SHA256SUMS' digest>"` and `provenance =
+  "github-attestations"`; the checkout cannot carry them, since its archives are built after its commit); and runs
+  `mise install --locked github:whirmill/loomatic` with `MISE_GITHUB_ATTESTATIONS` and
+  `MISE_GITHUB_GITHUB_ATTESTATIONS` forced to `true`. mise refuses an archive whose digest is not `SHA256SUMS`' and one
+  whose GitHub build provenance attestation it cannot verify, and a lock that requires provenance while the
+  verification is off (a downgrade); a mise older than 2026.11.8 (the oldest one known to enforce that) is refused
+  before it runs. The installer then writes the receipt `~/.local/state/loomatic/release-install` (`<tag> <platform>
+  <sha256> <mise install directory>`) and places each command from the release's `bin/` like a built one (an unchanged
+  file is left as it is, anything else goes to the run's backup). The implied `go` key is not installed: a component
+  that names it itself (`agent-shell`, which every harness implies, and `lsp-extra` for gopls) still installs the
+  pinned Go, so on most machines `release` saves the module download and the builds, not the Go.
+- **When the release is not used.** A checkout that is no release tag's commit, an unpublished release (`SHA256SUMS`
+  not found) or one curl cannot reach: the commands are built from the checkout with the pinned Go where it is (one
+  `Binary source release: <why>` line), and without it the explicit install stops before any configuration with exit
+  69 saying why (it never installs the Go for this). A release that fails a check (`SHA256SUMS` malformed, oversized,
+  redirected off GitHub's hosts, missing or duplicating this platform's line; a digest or attestation mise refuses; a
+  mise too old) is refused, exit 1: never installed and never replaced by a local build. `gh attestation verify`
+  would check the signer workflow and the source commit too, but needs a GitHub login, so the non-interactive check is
+  mise's (the archive's attestation for `whirmill/loomatic`); check a release by hand as in [Releases](#releases).
+- **The configuration-only sync** downloads nothing: it takes the commands from the installed release only where the
+  receipt names the checkout's tag, this platform and mise's install directory of it; otherwise it builds them with the
+  pinned Go where it is, else skips them with the usual `Configuration only:` line, saying why the release is not used
+  (exit 0, owner decision #308). After a promotion merges, a machine's post-merge sync finds the new merge commit
+  untagged until the release workflow has tagged it and the tag is fetched: until then it builds or skips as above.
+- **Without the pinned Go** (bootstrap without Go): `installer/bootstrap --binary-source release` (or a home whose
+  record names it) at a release tag installs mise, then the release exactly as above (`installer/release-source.sh`,
+  the same checks in shell) instead of the Go, and runs `installer/sync install` with its arguments; `installer/sync`,
+  finding no pinned Go, runs the release's own `loomatic-sync` (built from the same commit) instead of building the
+  installer, but only from the install directory the receipt names for the tag at `HEAD` and this platform (a real
+  directory with a real executable `loomatic-sync`; another version's, another path's or a link is never run, and
+  anything else exits 69 saying why). Its `--dry-run` names what it would install; `--skip-dependency-install` runs
+  only an already verified release, else exits 69. **What still needs Go:** a checkout that is not exactly a release
+  tag's commit (a branch, a later commit, local changes), a release not published yet, `--home` for another home (the
+  wrapper reads the release only for `$HOME`), the components that name the `go` key themselves (`agent-shell`,
+  `lsp-extra`: their mise `go:` tools build with it), and `installer/sync verify`'s provider probes, which build
+  `loomux` from the checkout. A release covers darwin-arm64, linux-amd64 and linux-arm64 only.
+
 ### Pinned selection
 
 A machine that should not carry the defaults (a server without harnesses, a box that only needs zsh, git and the mux
@@ -239,7 +298,8 @@ valid list again or passes `--unpin-selection`.
 
 ### State
 
-State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup runs, install lock). The
+State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup runs, install lock, the verified
+release's receipt `release-install`). The
 bootstrap's ownership receipts are `.loomatic-managed.json` (`~/.codex/skills/`, the GPU kits under `~/.local/share/`)
 and a local Pi package's `node_modules/.loomatic-lock-sha256`; an overwrite guard takes as its own only a file with the
 managed header ("Managed by loomatic bootstrap" in `~/.codex/config.toml`, "Managed Pi CLI shim by loomatic bootstrap"
@@ -777,8 +837,10 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
   A different tar or gzip can change the archive's bytes but not the binaries': compare those (`bin/`) when only the
   archive differs.
 
-Machines still build the binaries from source with the pinned Go ([Go commands](#go-commands)); installing a release
-instead (`release`, opt-in, through mise's `github:` backend) is the installer's part of #330, not done yet.
+Machines build the binaries from source with the pinned Go by default ([Go commands](#go-commands)); `install
+--binary-source release` installs the release of the checkout's own commit instead, through mise's `github:` backend
+([Binary source](#binary-source)). Only a real release proves the parts the tests fake: the asset layout mise extracts,
+GitHub's redirect host for release downloads, and mise's attestation verification of a real archive.
 
 ## Shell, editor and terminal notes
 
