@@ -20,7 +20,7 @@ on:
       - "pyproject.toml"
       - "tests/testkit/**"
       - "tools/gpu/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
       - "uv.lock"
 
 permissions:

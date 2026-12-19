@@ -2,8 +2,8 @@
 # to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
 # version, which tests/repo/test_go_module.py keeps equal) with its module cache keyed on go.sum, downloads the modules
 # go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
-# test on the unit's package patterns with GOTOOLCHAIN=local (no toolchain download), GOFLAGS=-mod=readonly (go.mod
-# and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
+# test (with -race when asked: cgo on for that step only) on the unit's package patterns with GOTOOLCHAIN=local (no
+# toolchain download), GOFLAGS=-mod=readonly (go.mod and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
 # commit is checked out (not the merge ref); a scheduled run checks out the default branch.
 name: _go-unit
 
@@ -28,6 +28,17 @@ on:
         default: ubuntu-latest
       zsh:
         description: "Install zsh (Linux): a unit whose tests run zsh (forge's remote-command fakes)"
+        required: false
+        type: boolean
+        default: false
+      test-timeout:
+        description: "go test's -timeout per package (a Go duration; Go's own default 10m): a package whose suite runs longer"
+        required: false
+        type: string
+        default: "10m"
+      race:
+        description: >-
+          Run go test with the race detector (-race, with cgo on, which it needs on Linux; nightly's loomux-lane-race)
         required: false
         type: boolean
         default: false
@@ -96,6 +107,12 @@ jobs:
       - name: go test
         env:
           PACKAGES: ${{ inputs.packages }}
+          TEST_TIMEOUT: ${{ inputs.test-timeout }}
+          RACE: ${{ inputs.race }}
         run: |
           read -r -a patterns <<< "$PACKAGES"
-          go test -count=1 "${patterns[@]}"
+          if [ "$RACE" = "true" ]; then
+            CGO_ENABLED=1 go test -race -count=1 -timeout "$TEST_TIMEOUT" "${patterns[@]}"
+          else
+            go test -count=1 -timeout "$TEST_TIMEOUT" "${patterns[@]}"
+          fi

@@ -3,9 +3,9 @@
 # and installed once into ~/.local/bin; its hidden __post-merge-watchdog is the remote post-merge watchdog finish runs
 # through each saved machine's own forge-task. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths)
 # is this directory, the Go module's files and these declarations.
-# Runtime couplings to other Loomatic CLIs: finish lists the saved machines with `mux hosts --json` (the machine
-# registry) and fast-forwards them through git-ff-default (tools/mux); its tests use fakes of both.
-uses = ["mux"]
+# Runtime couplings to other Loomatic CLIs: finish lists the saved machines with `loomux hosts --json` (the machine
+# registry) and fast-forwards them through git-ff-default (tools/loomux); its tests use fakes of both.
+uses = ["loomux"]
 # The repository trees and files its suites read in place outside the unit: the repository's forge policy (its
 # expected_jobs table, matched against every tracked file as the closures do) and the two skills that call forge-task.
 reads = [".agents/forge.toml", "skills/finish-pr", "skills/forge-pr-workflow"]

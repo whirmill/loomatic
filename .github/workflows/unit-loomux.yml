@@ -1,36 +1,31 @@
-# unit-mux: the orchestration tools (tools/mux), in three shards: tools/mux/tests/lane split in two (lane-a, lane-b: explicit
-# file lists balanced by the measured per-file times of stage 17, #240; tests/repo/test_ci_paths.py keeps every
-# tools/mux/tests/lane/test_*.py in exactly one of them) and tools/mux/tests/tools; zsh and, for the tools shard,
-# basedpyright and check_lane_types.py.
+# unit-loomux: the multiplexer layer (tools/loomux: the one loomux binary, its packages and the Herdr plugins' manifests),
+# a Go unit (the Go port, #303/#310), sharded by Go package: the lane package, the largest suite, in loomux-lane and
+# every other package in loomux-tools (tests/repo/test_ci_paths.py keeps every package of the unit in exactly one
+# shard, the same in nightly.yml); zsh for the lane suites that run it.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
-# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
-# members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
-# .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts run nothing.
-name: unit-mux
+# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
+# tools/loomux/unit.toml, the Go module's files, its shared packages and the Go test kit) and to the unit's
+# [[expected_jobs]] entry of .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform, and the lane
+# package with the race detector. Drafts run nothing.
+name: unit-loomux
 
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - ".github/workflows/_python-unit.yml"
-      - ".github/workflows/unit-mux.yml"
-      - ".python-version"
-      - "docs/mux.md"
+      - ".github/workflows/_go-unit.yml"
+      - ".github/workflows/unit-loomux.yml"
+      - "docs/loomux.md"
       - "docs/orchestration.md"
-      - "dotfiles/codex/**"
       - "go.mod"
       - "go.sum"
-      - "installer/**"
+      - "installer/manifest.toml"
       - "internal/**"
+      - "pi-packages/pi-gpu/**"
       - "pi-packages/pi-loomatic-core/**"
-      - "pyproject.toml"
-      - "skills/orchestration/**"
-      - "tests/testkit/**"
-      - "tools/gpu/**"
-      - "tools/helpers/**"
-      - "tools/mux/**"
-      - "uv.lock"
+      - "tests/gokit/**"
+      - "tools/loomux/**"
 
 permissions:
   contents: read
@@ -40,73 +35,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mux-lane-a:
-    name: mux-lane-a
+  loomux-lane:
+    name: loomux-lane
     if: ${{ github.event.pull_request.draft == false }}
-    uses: ./.github/workflows/_python-unit.yml
+    uses: ./.github/workflows/_go-unit.yml
     with:
-      pytest-paths: >-
-        tools/mux/tests/lane/test_lane_close.py
-        tools/mux/tests/lane/test_lane_coordination.py
-        tools/mux/tests/lane/test_lane_forwarding.py
-        tools/mux/tests/lane/test_lane_sub_coordinator.py
-        tools/mux/tests/lane/test_lane_sub_coordinator_tree.py
-        tools/mux/tests/lane/test_lane_watch_wakes.py
+      packages: "./tools/loomux/internal/lane"
       zsh: true
-      # The pinned Go: the installer its suites run builds the GPU kits' Go commands (#309).
-      go: true
+      test-timeout: "25m"
 
-  mux-lane-b:
-    name: mux-lane-b
+  loomux-tools:
+    name: loomux-tools
     if: ${{ github.event.pull_request.draft == false }}
-    uses: ./.github/workflows/_python-unit.yml
+    uses: ./.github/workflows/_go-unit.yml
     with:
-      pytest-paths: >-
-        tools/mux/tests/lane/test_lane_assignments.py
-        tools/mux/tests/lane/test_lane_billing.py
-        tools/mux/tests/lane/test_lane_codex_wake.py
-        tools/mux/tests/lane/test_lane_coordinator_routing.py
-        tools/mux/tests/lane/test_lane_core.py
-        tools/mux/tests/lane/test_lane_engine.py
-        tools/mux/tests/lane/test_lane_fallback.py
-        tools/mux/tests/lane/test_lane_generic.py
-        tools/mux/tests/lane/test_lane_guard.py
-        tools/mux/tests/lane/test_lane_heavy.py
-        tools/mux/tests/lane/test_lane_heavy_only.py
-        tools/mux/tests/lane/test_lane_only_engine.py
-        tools/mux/tests/lane/test_lane_prune.py
-        tools/mux/tests/lane/test_lane_quota.py
-        tools/mux/tests/lane/test_lane_reroute.py
-        tools/mux/tests/lane/test_lane_rex.py
-        tools/mux/tests/lane/test_lane_rex_calls.py
-        tools/mux/tests/lane/test_lane_rex_close.py
-        tools/mux/tests/lane/test_lane_rex_dialogs.py
-        tools/mux/tests/lane/test_lane_rex_lock.py
-        tools/mux/tests/lane/test_lane_rex_notice.py
-        tools/mux/tests/lane/test_lane_rex_runner.py
-        tools/mux/tests/lane/test_lane_rex_send.py
-        tools/mux/tests/lane/test_lane_rex_status.py
-        tools/mux/tests/lane/test_lane_rex_stream.py
-        tools/mux/tests/lane/test_lane_rex_wait.py
-        tools/mux/tests/lane/test_lane_start.py
-        tools/mux/tests/lane/test_lane_start_admission.py
-        tools/mux/tests/lane/test_lane_state.py
-        tools/mux/tests/lane/test_lane_state_dir_and_wakes.py
-        tools/mux/tests/lane/test_lane_status.py
-        tools/mux/tests/lane/test_lane_trust.py
-        tools/mux/tests/lane/test_lane_wait_record.py
-        tools/mux/tests/lane/test_lane_watch.py
+      packages: >-
+        ./tools/loomux/cmd/loomux
+        ./tools/loomux/internal/autoname
+        ./tools/loomux/internal/dispatch
+        ./tools/loomux/internal/entries
+        ./tools/loomux/internal/fakecli
+        ./tools/loomux/internal/fakes
+        ./tools/loomux/internal/gitff
+        ./tools/loomux/internal/heavy
+        ./tools/loomux/internal/job
+        ./tools/loomux/internal/lanesession
+        ./tools/loomux/internal/notify
+        ./tools/loomux/internal/provider
+        ./tools/loomux/internal/pty
+        ./tools/loomux/internal/pyjson
+        ./tools/loomux/internal/service
+        ./tools/loomux/internal/shared
+        ./tools/loomux/internal/smoke
       zsh: true
-      # The pinned Go: the installer its suites run builds the GPU kits' Go commands (#309).
-      go: true
-
-  mux-tools:
-    name: mux-tools
-    if: ${{ github.event.pull_request.draft == false }}
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "tools/mux/tests/tools"
-      zsh: true
-      basedpyright: true
-      # The pinned Go: the installer its suites run builds the GPU kits' Go commands (#309).
-      go: true

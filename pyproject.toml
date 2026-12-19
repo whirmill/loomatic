@@ -57,10 +57,10 @@ xfail_strict = true
 [tool.loomatic.dotfiles]
 # The dotfiles unit (unit-dotfiles.yml): the configuration behavior tests of tests/dotfiles, on this configuration and the
 # dev group (the installer's engine and the test kit). Its declarations, as each workspace member's [tool.loomatic]
-# (tests/repo/test_ci_paths.py): uses, the Loomatic CLIs its configuration runs (the zsh startup runs mux's
-# git-ff-default); reads, what its suites read in place (the configuration trees under dotfiles/).
+# (tests/repo/test_ci_paths.py): uses, the Loomatic CLIs its configuration runs (the zsh startup runs
+# git-ff-default, a loomux command); reads, what its suites read in place (the configuration trees under dotfiles/).
 tests = "tests/dotfiles"
-uses = ["mux"]
+uses = ["loomux"]
 reads = ["dotfiles"]
 
 [tool.ruff]

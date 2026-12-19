@@ -5,8 +5,8 @@
 # its components name with the pinned Go (installer/manifest.toml go sync roots) and copies the shell ones;
 # nightly-rerun.yml builds nightly-rerun. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths) is this
 # directory, the Go module's files and these declarations.
-# Runtime couplings to other Loomatic CLIs: wt-hydrate re-runs itself through lane-heavy (tools/mux).
-uses = ["mux"]
+# Runtime couplings to other Loomatic CLIs: wt-hydrate re-runs itself through lane-heavy (tools/loomux).
+uses = ["loomux"]
 # The repository trees and files its suites read in place outside the unit: the managed Rex app settings
 # (rex-app-settings), the Playwright CLI pin, its runtime probe and the browser-debug skill (browser-session), the
 # repository root's workspaces (wt-hydrate's own-repository plan) and the nightly-rerun workflow.

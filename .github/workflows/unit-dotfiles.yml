@@ -22,7 +22,7 @@ on:
       - "tests/dotfiles/**"
       - "tests/testkit/**"
       - "tools/gpu/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
       - "uv.lock"
 
 permissions:
