@@ -1,11 +1,11 @@
 # Discord bot CLI
 
 Agent sessions drive a configured Discord bot, in the servers it belongs to,
-with the `discord-bot` CLI and the shared `discord` skill. Nothing keeps a
+with the `loomcord` CLI (formerly `discord-bot`, #334) and the shared `discord` skill. Nothing keeps a
 connection open: every command is one or a few REST API v10 calls, and `wait`
 polls.
 
-Source: `tools/discord`, a Go unit (the Go port, #303/#305): the command `cmd/discord-bot`, its packages in `internal/`
+Source: `tools/discord`, a Go unit (the Go port, #303/#305): the command `cmd/loomcord`, its packages in `internal/`
 (standard library Go and the repository's shared `internal/cli`, `internal/jsonout` and `internal/jsonvalue`). Skill:
 `skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
 only where this component is installed.
@@ -20,15 +20,18 @@ Test: `go test ./tools/discord/...` (hermetic through `tests/gokit`, a fake Disc
    installer/sync install --yes --components discord,pi,claude,codex,antigravity
    ```
 
-   It builds `~/.local/bin/discord-bot` from `tools/discord/cmd/discord-bot` with the Go pinned in
+   It builds `~/.local/bin/loomcord` from `tools/discord/cmd/loomcord` with the Go pinned in
    `installer/mise.toml` (a `type = "go"` sync root, [bootstrap](bootstrap.md)), offline from the Go module cache: this
    explicit install puts the pinned Go there and downloads the modules first. `--skip-dependency-install` works only
    once they are there; without them that configuration-only sync skips the component, and brings none of its skill,
-   with one line naming the explicit install. The name is not
-   `discord`: the Linux Discord client installs a `discord` executable; a `~/.local/bin/discord` of the former name,
+   with one line naming the explicit install. Its former name `~/.local/bin/discord-bot` is a link to it for one
+   compatibility release (#334): the same CLI, which shows the name it ran as in its usage, version line and messages;
+   scripts calling `discord-bot` keep working until the link goes ([former command
+   names](cleanup.md#former-command-names)). The token variable, configuration and state paths did not move. The name is
+   not `discord`: the Linux Discord client installs a `discord` executable; a `~/.local/bin/discord` of an older name,
    and the former Python CLI's `~/.local/lib/discord`, stay until removed by hand ([cleanup.md](cleanup.md); the
-   former Python launcher at `~/.local/bin/discord-bot` moves into the bootstrap backup when the binary replaces
-   it). The harnesses synced in the same
+   former Python launcher or Go command at `~/.local/bin/discord-bot` moves into the bootstrap backup when the link
+   replaces it). The harnesses synced in the same
    run get the `discord` skill. A harness synced later gets it too while
    the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
    keeps it current in the later configuration-only syncs (the post-merge one); machines without it never get it. Once the
@@ -208,43 +211,43 @@ A 403 names the missing permission or intent.
 ## Examples
 
 ```sh
-discord-bot guilds
-discord-bot channels --guild MyServer
-discord-bot read '#general' --guild MyServer --limit 10
+loomcord guilds
+loomcord channels --guild MyServer
+loomcord read '#general' --guild MyServer --limit 10
 
 # Ask and collect replies: capture the last id first, then wait after it.
-last=$(discord-bot --json read '#general' --guild MyServer --limit 1 | jq -r '.[-1].id')
-discord-bot send '#general' --guild MyServer 'Deploy done, anything broken?'
-discord-bot --json wait '#general' --guild MyServer --after "$last" --timeout 15m
+last=$(loomcord --json read '#general' --guild MyServer --limit 1 | jq -r '.[-1].id')
+loomcord send '#general' --guild MyServer 'Deploy done, anything broken?'
+loomcord --json wait '#general' --guild MyServer --after "$last" --timeout 15m
 
-discord-bot send '#general' --guild MyServer --reply-to 1234567890123456789 --file notes.md
-discord-bot --dry-run send '#general' --guild MyServer 'Q3 report' --attach report.pdf --attach report.docx
-discord-bot channel-perms '#ops' --guild MyServer --show
-discord-bot --dry-run channel-perms '#ops' --guild MyServer @everyone --deny send_messages
-discord-bot channel-perms '#ops' --guild MyServer @everyone --deny send_messages --yes --reason 'freeze'
-discord-bot role-create helpers --guild MyServer --color '#5865f2' --mentionable
-discord-bot role-edit helpers --guild MyServer --grant manage_messages --yes --reason 'moderation'
-discord-bot --dry-run role-edit helpers --guild MyServer --above Mod
-discord-bot role-add someuser helpers --guild MyServer --yes
-discord-bot --json threads '#general' --guild MyServer          # find e.g. the standup thread
-discord-bot thread-create '#general' --guild MyServer 'Follow-up' --message 1234567890123456789
-discord-bot send 1575000000000000000 'Posted in the thread'        # a thread id is a channel target
-discord-bot react '#general' --guild MyServer 1234567890123456789 👀      # working on a reply
-discord-bot typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with loomux-job
-discord-bot send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
-discord-bot unreact '#general' --guild MyServer 1234567890123456789 👀
-discord-bot --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'
-discord-bot channel-move '#📦server-ad' --guild MyServer --category '🗄 archive' --sync-perms --yes --reason 'archive'
-discord-bot channel-move '🛡️ staff' --guild MyServer --last
-discord-bot layout --guild MyServer > layout.json      # edit the order, then preview and apply it
-discord-bot --dry-run layout-apply layout.json
-discord-bot layout-apply layout.json --yes --reason 'reorganize channels'
-discord-bot webhooks --guild MyServer
-discord-bot webhook-create '#🧾logs' --guild MyServer deploy-alerts --show-url   # prints the secret URL once
-discord-bot webhook-delete deploy-alerts --guild MyServer --yes --reason 'rotated'
-discord-bot timeout someuser --guild MyServer --duration 1h --yes --reason 'spam'
-discord-bot --dry-run attachments '#general' --guild MyServer 1234567890123456789
-discord-bot --json attachments '#general' --guild MyServer 1234567890123456789 --out "$TMPDIR/discord-files" --type 'image/*'
+loomcord send '#general' --guild MyServer --reply-to 1234567890123456789 --file notes.md
+loomcord --dry-run send '#general' --guild MyServer 'Q3 report' --attach report.pdf --attach report.docx
+loomcord channel-perms '#ops' --guild MyServer --show
+loomcord --dry-run channel-perms '#ops' --guild MyServer @everyone --deny send_messages
+loomcord channel-perms '#ops' --guild MyServer @everyone --deny send_messages --yes --reason 'freeze'
+loomcord role-create helpers --guild MyServer --color '#5865f2' --mentionable
+loomcord role-edit helpers --guild MyServer --grant manage_messages --yes --reason 'moderation'
+loomcord --dry-run role-edit helpers --guild MyServer --above Mod
+loomcord role-add someuser helpers --guild MyServer --yes
+loomcord --json threads '#general' --guild MyServer          # find e.g. the standup thread
+loomcord thread-create '#general' --guild MyServer 'Follow-up' --message 1234567890123456789
+loomcord send 1575000000000000000 'Posted in the thread'        # a thread id is a channel target
+loomcord react '#general' --guild MyServer 1234567890123456789 👀      # working on a reply
+loomcord typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with loomux-job
+loomcord send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
+loomcord unreact '#general' --guild MyServer 1234567890123456789 👀
+loomcord --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'
+loomcord channel-move '#📦server-ad' --guild MyServer --category '🗄 archive' --sync-perms --yes --reason 'archive'
+loomcord channel-move '🛡️ staff' --guild MyServer --last
+loomcord layout --guild MyServer > layout.json      # edit the order, then preview and apply it
+loomcord --dry-run layout-apply layout.json
+loomcord layout-apply layout.json --yes --reason 'reorganize channels'
+loomcord webhooks --guild MyServer
+loomcord webhook-create '#🧾logs' --guild MyServer deploy-alerts --show-url   # prints the secret URL once
+loomcord webhook-delete deploy-alerts --guild MyServer --yes --reason 'rotated'
+loomcord timeout someuser --guild MyServer --duration 1h --yes --reason 'spam'
+loomcord --dry-run attachments '#general' --guild MyServer 1234567890123456789
+loomcord --json attachments '#general' --guild MyServer 1234567890123456789 --out "$TMPDIR/discord-files" --type 'image/*'
 ```
 
 Agents follow the skill: write only when asked, preview admin and destructive

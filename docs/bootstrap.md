@@ -177,8 +177,8 @@ applies (the manifest check refuses one). A `sync` component's go sync roots sit
 only files (on every sync where the home has the component; a configuration-only sync of a home without it builds
 nothing), a custom kind after its own files (`tools/installer/internal/app/gobuild.go`).
 Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
-far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress`
-(`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
+far: `loomcord` (`discord`, #305 and #334: its former name `discord-bot` linked to it for one release);
+`wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress` (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
 `browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
 #307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary, its former
@@ -350,8 +350,8 @@ and else nothing (they only notify or record; #311: never the former Python hook
 Go command itself (#306, `loomem` since #334): the hook command fails closed with one line naming the explicit
 install when `loomem` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
-names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`,
-`wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem` and its former names
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `loomcord` and its former
+name `discord-bot`, a link to it; `via-egress`, `wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem` and its former names
 `agent-memory`, `pi-memory`, `agent-memory-hook`, links to it) or shell scripts, copied byte for byte. Nothing writes
 bytecode, and the install compiles nothing but the Go commands.
 

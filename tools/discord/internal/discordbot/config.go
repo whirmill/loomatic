@@ -4,10 +4,14 @@ import "regexp"
 
 // Constants of the Python CLI's config module (discord_cli/config.py, removed by #305).
 const (
-	Version   = "1.4.0"
-	API       = "https://discord.com/api/v10"
-	UserAgent = "DiscordBot (https://discord.com/developers/docs, " + Version + ")" // Discord's bot form, nothing personal
-	TokenEnv  = "DISCORD_BOT_TOKEN"
+	// Name is the command (#334); FormerName its former name, a link to it for one compatibility release
+	// (installer/manifest.toml's former_links, docs/cleanup.md).
+	Name       = "loomcord"
+	FormerName = "discord-bot"
+	Version    = "1.4.0"
+	API        = "https://discord.com/api/v10"
+	UserAgent  = "DiscordBot (https://discord.com/developers/docs, " + Version + ")" // Discord's bot form, nothing personal
+	TokenEnv   = "DISCORD_BOT_TOKEN"
 
 	maxRateLimitRetries = 5
 	maxRateLimitWait    = 60.0

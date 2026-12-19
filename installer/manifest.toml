@@ -621,16 +621,21 @@ group = "ai"
 label = "Discord bot CLI"
 # Opt-in: its install writes this state file, so the configuration-only sync keeps it current where installed.
 installed_marker = "~/.local/state/loomatic/discord.installed"
-description = "Opt-in discord-bot CLI that agent sessions use to drive the user's Discord bot over the REST API v10 (a Go command built with the pinned Go, no gateway or daemon); pairs with the shared discord skill."
-consequences = ["Builds ~/.local/bin/discord-bot from tools/discord/cmd/discord-bot with the Go pinned in installer/mise.toml (offline, from the module cache an explicit install fills) and installs it as a managed real file (a conflicting copy, the former Python launcher included, is backed up); the former ~/.local/lib/discord stays until removed by hand (docs/cleanup.md). It reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
-targets = ["~/.local/bin/discord-bot"]
-backup_targets = ["~/.local/bin/discord-bot"]
+description = "Opt-in loomcord CLI (formerly discord-bot) that agent sessions use to drive the user's Discord bot over the REST API v10 (a Go command built with the pinned Go, no gateway or daemon); pairs with the shared discord skill."
+consequences = ["Builds ~/.local/bin/loomcord from tools/discord/cmd/loomcord with the Go pinned in installer/mise.toml (offline, from the module cache an explicit install fills) and installs it as a managed real file (a conflicting copy is backed up), and links its former name discord-bot to it for one release (a managed symlink in ~/.local/bin; the same CLI under either name, showing the name it ran as; the former Go command or Python launcher at that path moves to the run's backup). Without that Go or its modules the configuration-only sync builds and links nothing (the former command stays, no link is left dangling) with one line naming the explicit install. The former ~/.local/lib/discord stays until removed by hand (docs/cleanup.md). It reads the token from DISCORD_BOT_TOKEN or a literal export line of secrets.zsh at run time and never stores, prints or logs it; the rename moves no variable, configuration or state path.", "Enables the shared discord skill in the harness syncs while it is installed; once it is not, their next sync retires an unedited copy.", "Contacts Discord only when a command runs: destructive commands need --yes, --dry-run sends nothing, and attachments download only from Discord's CDN into a new or empty --out (docs/discord.md)."]
+targets = ["~/.local/bin/loomcord", "~/.local/bin/discord-bot"]
+backup_targets = ["~/.local/bin/loomcord", "~/.local/bin/discord-bot"]
 
-# The Go command (the Go port, #305): its install builds it with the pinned Go (docs/bootstrap.md, go sync roots).
+# The Go command (the Go port, #305; loomcord since #334): its install builds it with the pinned Go (docs/bootstrap.md,
+# go sync roots) and links its former name discord-bot to it; without that Go nothing is built or linked (the former
+# command stays). discord-bot is a former_links entry: kept for one compatibility release, removed in the next
+# (docs/cleanup.md; nothing removes it automatically).
 [[components.discord.sync_roots]]
 type = "go"
-source = "tools/discord/cmd/discord-bot"
-target = "~/.local/bin/discord-bot"
+source = "tools/discord/cmd/loomcord"
+target = "~/.local/bin/loomcord"
+links = ["~/.local/bin/discord-bot"]
+former_links = ["~/.local/bin/discord-bot"]
 
 [components.browser-debug]
 kind = "dependencies"

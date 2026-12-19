@@ -308,7 +308,7 @@ func TestASkippedDependencyInstallNeitherEnablesNorRecordsADependenciesComponent
 // harness is pulled into the sync for it (SkillDependents).
 func TestAComponentItsGoCannotBuildNeitherEnablesNorRecordsItself(t *testing.T) {
 	home := tempHome(t)
-	marker, binary := filepath.Join(home, ".local/state/loomatic/discord.installed"), filepath.Join(home, ".local/bin/discord-bot")
+	marker, binary := filepath.Join(home, ".local/state/loomatic/discord.installed"), filepath.Join(home, ".local/bin/loomcord")
 	recorded := func() []string {
 		names, _ := py.StringList(py.Dict(readJSON(t, filepath.Join(home, paths.InstallRecord))).Value("components"))
 		return names
@@ -541,7 +541,7 @@ func TestAnExternalSourceIsInstalledAtItsPathInsideTheSkill(t *testing.T) {
 // decision of the first (no pinned Go then) does not stop discord once the pinned Go is there.
 func TestAReusedAppDecidesGoReadinessAgainForEachInstall(t *testing.T) {
 	home := tempHome(t)
-	binary := filepath.Join(home, ".local/bin/discord-bot")
+	binary := filepath.Join(home, ".local/bin/loomcord")
 	a := newTestApp(t, fixtureRepo(t), home, false, nil)
 	if err := a.ApplyInstall([]string{"discord"}, true); err != nil {
 		t.Fatalf("%v\n%s", err, a.out)

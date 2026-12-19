@@ -5,7 +5,7 @@
 Loomatic is an installer, a suite of products and configuration. The installer: a Go unit (`tools/installer`, built and run by
 `installer/sync`) that syncs the configuration into `$HOME` and builds the products; the products: Go units under `tools/`
 (`loomux`, the multiplexer layer: `lane`, `loomux-job`, `loomux-service`; `engram`: `loomem`; `forge`:
-`forge-task`; `discord`: `discord-bot`; `gpu`: the GPU kits; `helpers`); the configuration: trees in
+`forge-task`; `discord`: `loomcord`; `gpu`: the GPU kits; `helpers`); the configuration: trees in
 `dotfiles/<tool>/`. `docs/repository-map.md` maps every directory and concern. Shared method skills: `skills/` (selected for every
 harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 `installer/sync render-contracts --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
