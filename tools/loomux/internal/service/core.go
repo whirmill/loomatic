@@ -596,13 +596,14 @@ func (c *Core) machineRoute(label string) (string, []string, error) {
 		}
 		return "", nil, fail("the %s %s %s: %s --machine runs over SSH", kind, host.Name, detail, c.Prog)
 	}
-	// The former names (#310), for the compatibility release: a machine not yet synced runs the Python mux-service,
-	// which reads only them; a synced one takes them for its loomux names.
+	// Both names (#310), for the compatibility release: a machine not yet synced runs the Python mux-service, which
+	// reads only the former ones; a synced one reads the loomux ones, which win over a LOOMUX_* its login shell exports.
 	var env []string
 	if c.Entry.RemoteBackend {
-		env = append(env, shared.LegacyEnvPrefix+"BACKEND="+c.Provider.Name())
+		env = append(env, shared.EnvPrefix+"BACKEND="+c.Provider.Name(), shared.LegacyEnvPrefix+"BACKEND="+c.Provider.Name())
 	}
-	return *host.SSHTarget, append(env, shared.LegacyEnvPrefix+"SERVICE_MACHINE="+host.Name), nil
+	env = append(env, shared.EnvPrefix+"SERVICE_MACHINE="+host.Name, shared.LegacyEnvPrefix+"SERVICE_MACHINE="+host.Name)
+	return *host.SSHTarget, env, nil
 }
 
 // remoteProg is the command a machine runs for this one: the former mux-service for loomux-service during the

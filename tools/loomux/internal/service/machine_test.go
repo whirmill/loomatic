@@ -25,7 +25,7 @@ func TestMachineRoutesThroughTheProvidersSavedMachines(t *testing.T) {
 		host("fake", "off", "h2", false, ptr("me@off"), nil),
 		host("fake", "lan", "h3", true, nil, ptr("no ssh:// endpoint to drive it over SSH (endpoints: tcp://10.0.0.2:7000)"))}
 	target, env, err := svc.machineRoute("box2")
-	want(t, []any{target, env, err}, []any{"me@box", []string{"MUX_SERVICE_MACHINE=Box2"}, nil})
+	want(t, []any{target, env, err}, []any{"me@box", []string{"LOOMUX_SERVICE_MACHINE=Box2", "MUX_SERVICE_MACHINE=Box2"}, nil})
 	target, _, _ = svc.machineRoute("h1")
 	want(t, target, "me@box")
 	_, _, err = svc.machineRoute("nowhere")
@@ -40,7 +40,8 @@ func TestMachineRoutesThroughTheProvidersSavedMachines(t *testing.T) {
 	remote := New(fake, entry)
 	_, env, _ = remote.machineRoute("box2")
 	// The former names during the compatibility release (#310): a machine of either release reads them.
-	want(t, env, []string{"MUX_BACKEND=fake", "MUX_SERVICE_MACHINE=Box2"})
+	want(t, env, []string{"LOOMUX_BACKEND=fake", "MUX_BACKEND=fake", "LOOMUX_SERVICE_MACHINE=Box2",
+		"MUX_SERVICE_MACHINE=Box2"})
 }
 
 const fakeSSH = "#!/bin/sh\nfor last; do :; done\necho \"ssh $*\" >> \"$FAKE_SSH_LOG\"\n" +
@@ -63,9 +64,9 @@ func TestMachineRunsTheWholeCommandThereOverSSH(t *testing.T) {
 			svc, fake, out := serviceOf(t, entry)
 			fake.Hosts = []shared.Host{host("fake", "Box2", "h1", true, ptr("me@box"), nil)}
 			calls := len(fake.calls())
-			env := "env MUX_SERVICE_MACHINE=Box2"
+			env := "env LOOMUX_SERVICE_MACHINE=Box2 MUX_SERVICE_MACHINE=Box2"
 			if remoteBackend {
-				env = "env MUX_BACKEND=fake MUX_SERVICE_MACHINE=Box2"
+				env = "env LOOMUX_BACKEND=fake MUX_BACKEND=fake LOOMUX_SERVICE_MACHINE=Box2 MUX_SERVICE_MACHINE=Box2"
 			}
 			remote := func(argv ...string) string {
 				t.Helper()
