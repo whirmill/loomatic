@@ -2,8 +2,8 @@ package fakecli
 
 // test_fake_rex_hygiene.py: the guard of a long-lived fake (`rex events`: registered, gone with its state file, its
 // parent, its owner, or on EPIPE) and the strict session scoping of the fake rex. Every process here is started by
-// the test and ended by it. The janitor and the orphan check (the Python test kit's registry sweep after a SIGKILLed
-// suite) are not ported: a Go fake ends with its parent, which the guard cases test.
+// the test and ended by it. The janitor and the orphan check (a registry sweep after a SIGKILLed suite, retired with
+// the Python test kit, #312) are not ported: a Go fake ends with its parent, which the guard cases test.
 
 import (
 	"bufio"

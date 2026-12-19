@@ -174,8 +174,8 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
 - `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. The Go test kit
   (`tests/gokit`, its source settings) sets it for the source checks, and so do the tests that install the default components, so no
   check runs the real Rex CLI.
-- `bootstrap.py install --dry-run` runs `rex skill setup --dry-run`, which writes nothing.
-  `bootstrap.py preview` names the step in the component description.
+- `installer/sync install --dry-run` runs `rex skill setup --dry-run`, which writes nothing.
+  `installer/sync preview` names the step in the component description.
 - These are Rex's own writes; the install's backups do not hold them.
   `rex skill status --json` reports their state, and `rex skill remove` removes them.
 - Session naming stays off (`--session-naming=false`).

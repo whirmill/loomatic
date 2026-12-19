@@ -257,7 +257,7 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 **Status (Rex and Herdr).** The rule and the table of capability differences are in
 [`docs/loomux.md`](loomux.md#parity-between-rex-and-herdr). Until the tracking issues close:
 - there is no built-in default backend: when nothing selects one (no session, no `LOOMUX_BACKEND`,
-  no machine choice from `loomux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
+  no machine choice from `loomux backend set`, `installer/sync install --mux-backend` or the overlay), the commands
   that create something (`lane start`, `loomux-job run`, `loomux-service start`) exit 2 naming
   `loomux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
   backend;
@@ -438,7 +438,7 @@ harness settings are not neutral: they ship the author's default models (listed 
 [README](../README.md#default-models)), which you change in your copy.
 
 If you want those files versioned, keep them in a **private overlay**: a repository of your own, outside
-Loomatic, with a `loomatic-overlay.toml` listing them. `bootstrap.py install --overlay <path>` copies them in,
+Loomatic, with a `loomatic-overlay.toml` listing them. `installer/sync install --overlay <path>` copies them in,
 replacing the installed copies with backups, but only to an allow-list of machine-local targets, and it
 refuses secrets outright: secrets and logins stay in local files only.
 

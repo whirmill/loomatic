@@ -178,7 +178,7 @@ The first match wins:
 4. `backend = "rex"` or `"herdr"` in `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml` (for one release, the former
    `mux/config.toml` while the loomux one is absent: [renamed from mux](#renamed-from-mux)): this machine's choice.
    The file is machine-local; set it with `loomux backend set rex|herdr` (an atomic write that keeps the file's
-   other keys and comments), `bootstrap.py install --mux-backend rex|herdr` (or the interactive selector's `m`
+   other keys and comments), `installer/sync install --mux-backend rex|herdr` (or the interactive selector's `m`
    while nothing tells the machine one), or the [overlay](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own)
    (`~/.config/loomux/config.toml` is an allowed target, checked for a valid `backend`). The bootstrap writes it
    only when asked, and its default selection installs that backend's component only

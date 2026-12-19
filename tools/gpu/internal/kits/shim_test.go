@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/azure"
 	"github.com/whirmill/loomatic/tools/gpu/internal/bench"
@@ -26,7 +27,6 @@ import (
 	"github.com/whirmill/loomatic/tools/gpu/internal/iface"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
 	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
@@ -122,7 +122,7 @@ func runFake(name string, args []string) int {
 		}
 		return 0
 	case "aztsv": // the fake az's tsv output of one JSON value: Python's str(), booleans lowercased
-		value, err := pyjson.Loads(args[0])
+		value, err := jsonvalue.Loads(args[0])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -135,7 +135,7 @@ func runFake(name string, args []string) int {
 		return 0
 	case "azskus": // az vm list-skus without --all: the rows of stdin without a Location restriction
 		data, _ := io.ReadAll(os.Stdin)
-		value, err := pyjson.Loads(string(data))
+		value, err := jsonvalue.Loads(string(data))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -150,7 +150,7 @@ func runFake(name string, args []string) int {
 				kept = append(kept, row)
 			}
 		}
-		text, _ := pyjson.Dumps(kept, jsonout.Options{})
+		text, _ := jsonvalue.Dumps(kept, jsonout.Options{})
 		fmt.Println(text)
 		return 0
 	}
@@ -206,8 +206,8 @@ func uninstalledCommand(t testing.TB, home, name string) {
 
 func shellQuote(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
 
-// pycacheSnapshot is what the checkout's Python caches hold beside the remote scripts (the Python suites'
-// bytecode_snapshot): the remote scripts a test runs with python3 must leave none in the checkout.
+// pycacheSnapshot is what the checkout's Python caches hold beside the remote scripts: the remote scripts a test runs
+// with python3 must leave no bytecode in the checkout.
 func pycacheSnapshot(t testing.TB) map[string]int64 {
 	t.Helper()
 	out := map[string]int64{}
