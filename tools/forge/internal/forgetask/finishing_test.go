@@ -349,7 +349,8 @@ func TestRemotePostMergeSSHBudgetAndWatchdogSurvivesLauncherHUP(t *testing.T) {
 				case <-time.After(10 * time.Millisecond):
 				}
 			}
-			if f.exists(ready) || timeout >= 32 {
+			// A launcher still running after 60 s without the marker is judged now, never overlapped by a retry.
+			if f.exists(ready) || !gone || timeout >= 32 {
 				break
 			}
 			t.Logf("the command did not reach its ready marker within its %d s timeout; again with a longer one", timeout)

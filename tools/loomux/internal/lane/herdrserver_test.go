@@ -20,6 +20,9 @@ type herdrServer struct {
 
 // save replaces the state whole (a sibling file renamed over it): a concurrent reader never sees it truncated.
 func (s *herdrServer) save() {
+	if s.path == "" {
+		return // no state file: nothing to save, and no scratch file left in the working directory
+	}
 	data, _ := json.Marshal(s.state)
 	scratch := fmt.Sprintf("%s.%d.tmp", s.path, os.Getpid())
 	if os.WriteFile(scratch, data, 0o644) == nil {
