@@ -430,3 +430,195 @@ func TestTheAccessOnlyShellPathCountsTheBackupRunsItRemoved(t *testing.T) {
 		t.Fatalf("%d\n%s\n%s", result.code, result.stdout, result.stderr)
 	}
 }
+
+// systemCommand is name's path in the system directories, or "".
+func systemCommand(name string) string {
+	for _, directory := range gokit.SystemDirs {
+		path := filepath.Join(directory, name)
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return path
+		}
+	}
+	return ""
+}
+
+// lockPath is a PATH directory with the system directories' commands but perl, flock and stat; flock is flock(1) when
+// withFlock (the system's, else a flock(2) by perl's path), and stat is: "gnu" GNU stat (the system's when it takes
+// -c, else one by perl's path), "probe" that GNU stat for two calls (lock_tool's probe) then failing, "bsd" a stat
+// without -c. So the shell path takes its flock(1) branch on macOS too.
+func lockPath(t *testing.T, withFlock bool, stat string) string {
+	t.Helper()
+	directory, stubs := t.TempDir(), t.TempDir()
+	perl := systemCommand("perl")
+	for _, system := range gokit.SystemDirs {
+		entries, err := os.ReadDir(system)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, "perl") || name == "flock" || name == "stat" {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(directory, name)); err == nil {
+				continue
+			}
+			if err := os.Symlink(filepath.Join(system, name), filepath.Join(directory, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	needPerl := func(what string) {
+		if perl == "" {
+			t.Skipf("no %s and no perl to stand in for it", what)
+		}
+	}
+	if withFlock {
+		if system := systemCommand("flock"); system != "" {
+			if err := os.Symlink(system, filepath.Join(directory, "flock")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			needPerl("flock(1)")
+			write(filepath.Join(directory, "flock"), "#!/bin/sh\n[ \"$1 $2\" = '-n -x' ] || exit 64\nexec "+perl+
+				` -MFcntl=:flock -e 'open(my $f, "<&=", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1' "$3"`+
+				"\n")
+		}
+	}
+	gnu := systemCommand("stat")
+	if gnu == "" || exec.Command(gnu, "-L", "-c", "%d %i", "/").Run() != nil {
+		needPerl("GNU stat")
+		gnu = filepath.Join(stubs, "stat")
+		write(gnu, "#!/bin/sh\nfollow=no\nwhile :; do\n\tcase $1 in -L) follow=yes; shift ;; -c) shift 2 ;; "+
+			"--) shift; break ;; *) break ;; esac\ndone\nexec "+perl+` -e 'my ($follow, $path) = @ARGV; my @s;
+if ($path =~ m{^/dev/fd/(\d+)$}) { open(my $f, "<&=", $1) or exit 1; @s = stat($f) }
+else { @s = $follow eq "yes" ? stat($path) : lstat($path) }
+@s or exit 1; print "$s[0] $s[1]\n"' "$follow" "$1"`+"\n")
+	}
+	switch stat {
+	case "gnu":
+		if err := os.Symlink(gnu, filepath.Join(directory, "stat")); err != nil {
+			t.Fatal(err)
+		}
+	case "probe":
+		count := filepath.Join(stubs, "count")
+		write(filepath.Join(directory, "stat"), "#!/bin/sh\ncount=$(cat '"+count+"' 2>/dev/null || echo 0)\n"+
+			"echo $((count + 1)) >'"+count+"'\n[ \"$count\" -lt 2 ] || exit 1\nexec '"+gnu+"' \"$@\"\n")
+	case "bsd":
+		write(filepath.Join(directory, "stat"), "#!/bin/sh\necho 'stat: illegal option -- c' >&2\nexit 1\n")
+	}
+	return directory
+}
+
+// Without perl the shell path holds the install lock with flock(1) and GNU stat: it waits on the Go installer's lock,
+// then installs what the perl path installs and releases the lock (#331 re-review: the flock(1) path tested).
+func TestTheAccessOnlyShellPathHoldsTheLockWithFlockAlone(t *testing.T) {
+	repo := fixtureRepo(t)
+	perlHome, home, env := accessOnlyHomes(t)
+	path := lockPath(t, true, "gnu")
+	held, err := app.AcquireInstallLock(home, func(string) {}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(home, ".local/state/loomatic/install.lock")
+	result := shellInstall(t, repo, gokit.With(env(home), "PATH="+path, "LOOMATIC_INSTALL_LOCK_TIMEOUT=0.5"),
+		"install", "--yes", "--profile", "access-only")
+	held.Release()
+	if result.code != 1 || !strings.Contains(result.stderr, "Another bootstrap install is running in "+home+
+		" (lock "+lock+"); gave up after 0.5s") {
+		t.Fatalf("while held: %d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
+		t.Fatalf("written while the lock was held: %v", err)
+	}
+	if result := shellInstall(t, repo, gokit.With(env(home), "PATH="+path), "install", "--yes", "--profile",
+		"access-only"); result.code != 0 {
+		t.Fatalf("flock: %d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+	if result := shellInstall(t, repo, env(perlHome), "install", "--yes", "--profile", "access-only"); result.code != 0 {
+		t.Fatalf("perl: %d\n%s", result.code, result.stderr)
+	}
+	if flock, perl := homeTree(t, home), homeTree(t, perlHome); !slices.Equal(flock, perl) {
+		t.Fatalf("flock and perl install differently:\nflock %q\nperl  %q", flock, perl)
+	}
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatalf("the lock was not released: %v", err)
+	}
+}
+
+// With no way to take the lock and check it is the file at its path (neither flock(1) nor perl; flock(1) with a stat
+// that has no -c, or that fails once the lock is taken), the shell path fails without installing; before it locks,
+// it creates nothing (#331 re-review N3, N4).
+func TestTheAccessOnlyShellPathNeverTakesTheLockUnchecked(t *testing.T) {
+	repo := fixtureRepo(t)
+	for _, test := range []struct {
+		name, stat, want string
+		flock, untouched bool
+	}{
+		{"neither", "gnu", "cannot take the install lock: neither flock nor perl is installed", false, true},
+		{"bsd_stat", "bsd", "cannot take the install lock with flock: it needs GNU stat (stat -c) and /dev/fd", true,
+			true},
+		{"stat_fails_locked", "probe", "cannot take and check the install lock: it needs perl, or flock with GNU stat",
+			true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, home, env := accessOnlyHomes(t)
+			path := lockPath(t, test.flock, test.stat)
+			result := shellInstall(t, repo, gokit.With(env(home), "PATH="+path, "LOOMATIC_INSTALL_LOCK_TIMEOUT=1"),
+				"install", "--yes", "--profile", "access-only")
+			if result.code != 1 || !strings.Contains(result.stderr, "bootstrap error: "+test.want) {
+				t.Fatalf("%d\n%s\n%s", result.code, result.stdout, result.stderr)
+			}
+			if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
+				t.Fatalf("installed: %v", err)
+			}
+			if entries, err := os.ReadDir(home); test.untouched && (err != nil || len(entries) != 0) {
+				t.Fatalf("the home changed: %v %v", entries, err)
+			}
+		})
+	}
+}
+
+// A directory at the lock's path, or a file there it cannot open, is no lock another run holds: the shell path fails
+// at once, as the Go installer does, never waiting out the timeout (#331 re-review N4).
+func TestTheAccessOnlyShellPathFailsAtOnceOnALockItCannotOpen(t *testing.T) {
+	repo := fixtureRepo(t)
+	for _, test := range []struct{ name, want string }{
+		{"directory", " is not a regular file: remove it"},
+		{"read_only", " (not readable and writable)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.name == "read_only" && os.Geteuid() == 0 {
+				t.Skip("root opens any file")
+			}
+			_, home, env := accessOnlyHomes(t)
+			lock := filepath.Join(home, ".local/state/loomatic/install.lock")
+			if test.name == "directory" {
+				if err := os.MkdirAll(lock, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(lock, nil, 0o400); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := shellInstall(t, repo, gokit.With(env(home), "LOOMATIC_INSTALL_LOCK_TIMEOUT=2"), "install",
+				"--yes", "--profile", "access-only")
+			if result.code != 1 || !strings.Contains(result.stderr, lock+test.want) ||
+				strings.Contains(result.stdout+result.stderr, "Another bootstrap install is running") {
+				t.Fatalf("%d\n%s\n%s", result.code, result.stdout, result.stderr)
+			}
+			if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
+				t.Fatalf("installed: %v", err)
+			}
+		})
+	}
+}

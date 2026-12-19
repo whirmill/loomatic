@@ -156,3 +156,24 @@ func TestBootstrapWithItsDependenciesHandsEveryFlagToTheInstall(t *testing.T) {
 		}
 	}
 }
+
+// --profile takes the next argument as its value, never as a flag: one that looks like a flag (or none) is argparse's
+// usage error, before anything changes; a profile's value read, the flags after it still are (#331 re-review N5).
+func TestBootstrapReadsTheProfilesValueNeverAsAFlag(t *testing.T) {
+	m := newBootstrapMachine(t, false)
+	for _, args := range [][]string{{"--profile", "--dry-run"}, {"install", "--profile", "--help"},
+		{"--yes", "--profile", "-h"}, {"--yes", "--profile"}} {
+		result, log := m.run(t, args...)
+		if result.code != 2 || result.stderr != "bootstrap error: argument --profile: expected one argument\n" ||
+			result.stdout != "" || log != "" {
+			t.Fatalf("%q: %d\n%s%s\nran: %s", args, result.code, result.stdout, result.stderr, log)
+		}
+	}
+	result, log := m.run(t, "--profile", "full", "--dry-run")
+	if result.code != 0 || !strings.Contains(result.stdout, "Would install the pinned Go") || log != "" {
+		t.Fatalf("--profile full --dry-run: %d\n%s%s\nran: %s", result.code, result.stdout, result.stderr, log)
+	}
+	if entries, _ := os.ReadDir(m.home); len(entries) != 0 {
+		t.Fatalf("the home changed: %v", entries)
+	}
+}
