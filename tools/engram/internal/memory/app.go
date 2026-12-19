@@ -1,5 +1,5 @@
-// Package memory is agent-memory, the shared Engram memory CLI for Pi, Codex and Claude Code (the port of
-// tools/engram/lib/engram_memory.py and its engram_app package): one isolated Engram store per repository (keyed by
+// Package memory is loomem (formerly agent-memory), the shared Engram memory CLI for Pi, Codex and Claude Code (the
+// port of tools/engram/lib/engram_memory.py and its engram_app package): one isolated Engram store per repository (keyed by
 // its origin remote) and a personal store, recall at session start, curated saves, checkpoints, sync through a
 // private Git repository, backups, rekey and a read-only doctor. The Engram core is the pinned, hash-checked binary
 // it runs; nothing here talks to a server, a cloud or a model.
@@ -32,7 +32,7 @@ type Deps struct {
 	Executable      string                                        // what a background sync starts (os.Executable())
 	Download        func(url string, limit int64) ([]byte, error) // the release archive (HTTPS, 60 s)
 	Hostname        func() string                                 // os.Hostname
-	Prog            string                                        // the name in usage messages ("agent-memory")
+	Prog            string                                        // the name in usage messages ("loomem")
 
 	seams *seams // in-package tests only
 }
@@ -130,7 +130,7 @@ func newApp(deps Deps) *app {
 		}
 	}
 	if a.prog == "" {
-		a.prog = "agent-memory"
+		a.prog = "loomem"
 	}
 	if a.seams == nil {
 		a.seams = &seams{}
@@ -165,7 +165,7 @@ func (a *app) home() string {
 	return home
 }
 
-// Main runs agent-memory with argv (without the program name): 0 on success, 2 for a usage error or an incomplete
+// Main runs loomem with argv (without the program name): 0 on success, 2 for a usage error or an incomplete
 // outcome (a rekey whose copy did not sync), 1 for an error ({"error": ...} on stderr; details of anything but the
 // CLI's own validation suppressed).
 func Main(argv []string, deps Deps) (code int) {

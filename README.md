@@ -8,7 +8,7 @@ Loomatic is three things:
 - **an installer** (`installer/`, entry point `installer/sync`: the Go installer `tools/installer`, built with a pinned
   Go) that syncs versioned sources into `$HOME` as real files and builds its Go commands;
 - **a suite of products**, each a Go unit under `tools/`: [loomux](tools/loomux/README.md) (the multiplexer layer:
-  lanes, jobs and services on Rex and Herdr), `agent-memory` (one shared Engram memory per repository, `tools/engram`),
+  lanes, jobs and services on Rex and Herdr), `loomem` (one shared Engram memory per repository, `tools/engram`),
   `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `discord-bot` (`tools/discord`), the GPU
   kits (Colab, Vast.ai and Azure serving models for Pi, `tools/gpu`) and the helpers (`tools/helpers`: `via-egress`,
   `wt-hydrate`, `browser-session`, `focused-checks`, ...);

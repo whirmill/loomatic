@@ -15,7 +15,7 @@ issue that tracks it when there is one. Older documents number thirteen principl
 - **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync`, which builds and
   runs the Go installer `tools/installer`) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
   the Go units under `tools/`: `loomux` (the multiplexer layer: `lane`, `loomux-job`, `loomux-service`),
-  `agent-memory`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
+  `loomem`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
 - **Harness:** an AI coding command-line program. Loomatic configures four of them: Claude Code, Codex, Pi and
   Antigravity CLI (`agy`).
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from
@@ -484,7 +484,7 @@ the rest needs the owner's approval. The costly mistakes are three:
   need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
   required checks), and by the owner's approval elsewhere.
 
-The managed hooks run their Go commands (`~/.local/bin/agent-memory-hook`, `~/.local/bin/loomux`); a hook that
+The managed hooks run their Go commands (`~/.local/bin/loomem hook`, `~/.local/bin/loomux`); a hook that
 refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. No hook runs a
 Python (#311 cutover: no former Python hook is kept or run).
 
@@ -530,7 +530,7 @@ pane for it, the harness's background mode may launch. Databases run only in Doc
 kills shared sessions or processes by name and never attaches to, types into or closes a terminal it does not own,
 yours included.
 
-*One shared memory.* Project memory is Engram (`agent-memory`), one store per Git repository shared by every
+*One shared memory.* Project memory is Engram (`loomem`), one store per Git repository shared by every
 harness; a session-start hook injects it. The harnesses' native memories are off. Memory is prior context, never
 authority.
 
@@ -573,7 +573,7 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
   `tools/installer/internal/app/claude_test.go`). Codex: `memories = false` and `[memories]` generation and use off
   (`dotfiles/codex/.codex/config.toml`, checked in `tools/installer/internal/codexcfg/render_test.go`).
 - `tools/installer/internal/engramcfg` installs the Claude Code (`SessionStart`,
-  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `agent-memory-hook`; `tools/installer/internal/antigravitycfg` registers Antigravity's `SessionStart` hook
+  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `loomem hook <harness>` (formerly `agent-memory-hook`); `tools/installer/internal/antigravitycfg` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
 ## 8. Tested changes and cross-vendor review

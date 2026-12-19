@@ -2,8 +2,8 @@ package repo
 
 // The port of test_engram_component.py (#312): the engram-memory component's real sources, what the installer's suites
 // (on a fixture repository) cannot check on stand-ins. The component is a default on every platform, its go sync roots
-// name the checkout's Go command packages, and every harness gets the one engram-memory skill, which names the
-// agent-memory command and its pi-memory alias. The installer's tables (engramcfg.Files, antigravitycfg.ExtraSkills)
+// name the checkout's Go command package (loomem, #334), and every harness gets the one engram-memory skill, which
+// names the loomem command and its former names agent-memory and pi-memory. The installer's tables (engramcfg.Files, antigravitycfg.ExtraSkills)
 // are read from their Go source.
 
 import (
@@ -33,8 +33,8 @@ func TestEngramComponentIsDefaultAndSourcesExist(t *testing.T) {
 		sources = append(sources, entry["source"].(string))
 	}
 	slices.Sort(sources)
-	sources = slices.Compact(sources) // a set: agent-memory is installed twice, as itself and its pi-memory alias
-	if !slices.Equal(sources, []string{"tools/engram/cmd/agent-memory", "tools/engram/cmd/agent-memory-hook"}) {
+	sources = slices.Compact(sources) // a set
+	if !slices.Equal(sources, []string{"tools/engram/cmd/loomem"}) {
 		t.Fatalf("the sync roots: %v", sources)
 	}
 	for _, source := range sources {
@@ -53,8 +53,8 @@ func TestOneEngramSkillSourceForEveryHarness(t *testing.T) {
 	if !strings.HasPrefix(text, "---\nname: engram-memory\n") {
 		t.Error("engram-memory lost its front matter")
 	}
-	if !strings.Contains(text, "`agent-memory` (alias `pi-memory`)") {
-		t.Error("the skill does not name agent-memory and its pi-memory alias")
+	if !strings.Contains(text, "The CLI is `loomem` (its former names `agent-memory` and `pi-memory`") {
+		t.Error("the skill does not name loomem and its former names")
 	}
 	if committed := strings.Fields(gitOutput(t, "-C", repoRoot(t), "ls-files", "*/engram-memory/SKILL.md")); !slices.Equal(committed, []string{source}) {
 		t.Errorf("committed copies: %v", committed)

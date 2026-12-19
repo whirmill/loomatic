@@ -303,6 +303,7 @@ func manifestLaunchers(t *testing.T) manifestBin {
 						t.Errorf("%s: a link outside ~/.local/bin: %s", name, link)
 					}
 					found.goLinks[strings.TrimPrefix(link, localBin)] = strings.TrimPrefix(target, localBin)
+					goTargets = append(goTargets, link) // a name of the Go command, no launcher
 				}
 				installs = true
 			}

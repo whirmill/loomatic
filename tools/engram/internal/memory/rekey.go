@@ -351,7 +351,7 @@ func (a *app) rekey(root, source, target string, lock *os.File, confirm bool) (o
 	}
 	if !exists(old.Dir) {
 		return merge(newObject("rekeyed", false), plan).Set("reason", "no store for --from on this machine (a "+
-			"path-keyed store: agent-memory migrate --confirm in its checkout first; notes from another machine: sync "+
+			"path-keyed store: loomem migrate --confirm in its checkout first; notes from another machine: sync "+
 			"there first)"), nil
 	}
 	if _, err := recoverAside(old); err != nil {
@@ -416,7 +416,7 @@ func (a *app) copyStore(root string, old, store *Store, plan object, existed boo
 			"until one note is gone"}, ""))
 	}
 	if !confirm {
-		return merge(newObject("dry_run", true), plan).Set("next", "agent-memory rekey --from "+old.Origin+" --to "+
+		return merge(newObject("dry_run", true), plan).Set("next", "loomem rekey --from "+old.Origin+" --to "+
 			store.Origin+" --confirm"), nil
 	}
 	var saved object

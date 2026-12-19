@@ -513,6 +513,13 @@ until removed by hand. Each link and the binary it runs:
 
 - `~/.local/bin/mux` → `loomux`, `~/.local/bin/mux-job` → `loomux`, `~/.local/bin/mux-service` → `loomux` (#310):
   [the loomux switchover](#loomux-switchover-310) says when they go.
+- `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): after the
+  compatibility release, once no script, alias or note of yours runs them (the skill, the contracts and the
+  SessionStart recall name `loomem`; the Pi extension falls back to `agent-memory` only while `loomem` is missing).
+- `~/.local/bin/agent-memory-hook` → `loomem` (#334, the hook): after the compatibility release, and only once
+  `installer/sync verify` reports `Engram hook lines: rewritten` on that machine: a sync rewrites the Claude Code,
+  Codex and Antigravity hook lines to `loomem hook <harness>`, and a line still naming the removed hook would inject no
+  recall, only a line saying it is missing.
 
 Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:
 
@@ -525,6 +532,9 @@ done <<'FORMER'
 mux loomux
 mux-job loomux
 mux-service loomux
+agent-memory loomem
+pi-memory loomem
+agent-memory-hook loomem
 FORMER
 ```
 

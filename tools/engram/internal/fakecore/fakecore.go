@@ -5,7 +5,7 @@
 // "fixture" speaks save, import, delete, export, search, context and obsidian-export over its SQLite file (stamps
 // fixture-NNN; data/fail-delete makes delete fail, data/skip-import makes import report success and write nothing,
 // data/other-project makes an empty export name another project).
-// "sync" speaks the save/export/import/sync subset agent-memory's sync uses, as core 3.4.0 does: chunks of sessions,
+// "sync" speaks the save/export/import/sync subset loomem's sync uses, as core 3.4.0 does: chunks of sessions,
 // observations, prompts and mutations, a manifest, tombstones exported once by chunk presence, the export rule by
 // sync id or by a second-precision time later than the newest chunk. "failing-import" writes the first row of an
 // import, then exits 3; "partial-import" writes only the first row and reports success.
@@ -566,7 +566,7 @@ func (c *core) export() {
 	fmt.Fprintln(c.stdout, "Created chunk "+chunk)
 }
 
-// Install makes root a memory home (as agent-memory's initialize does) whose verified core is script, for the pin
+// Install makes root a memory home (as loomem's initialize does) whose verified core is script, for the pin
 // memory.Pin names: the receipt records the script's hash.
 func Install(root string, script []byte, version, platform, sha string) error {
 	if _, err := os.Stat(root); err != nil {

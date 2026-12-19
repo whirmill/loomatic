@@ -28,4 +28,4 @@ wait --foreground`; lane waits only notify).
 ## Memory
 
 {{common/memory.md}}
-Before ending long work, pipe a summary to `agent-memory checkpoint`.
+Before ending long work, pipe a summary to `loomem checkpoint`.

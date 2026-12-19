@@ -309,7 +309,7 @@ func TestRecallAndSaveStartABackgroundSyncAtMostOnceAMinutePerProject(t *testing
 	root, app := s.machines["mac"].root, s.machines["mac"].repo
 	other := s.checkout("other", "git@github.com:acme/other.git")
 	local, scratch := s.checkout("local", ""), s.checkout("scratch", "")
-	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/agent-memory"})
+	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/loomem"})
 	started := spawns(a)
 	start := func(cwd string) {
 		repo, _ := a.repository(cwd, false)
@@ -379,7 +379,7 @@ func TestABusySyncLockWaitsThenLeavesTheRetryToTheNextTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer holder.Close()
-	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/agent-memory"})
+	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/loomem"})
 	a.seams.syncLockWait = 300 * time.Millisecond
 	started := spawns(a)
 	a.startBackgroundSync(root, app, repo)

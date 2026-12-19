@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/installer/internal/engramcfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
 )
 
@@ -351,10 +352,10 @@ func TestForgeTaskIsTheGitComponentsCommandAndCallsForNoHarnessCheck(t *testing.
 }
 
 // The memory CLI and its hook left engram/ for tools/engram (#174), then became Go commands (#306): their commands and
-// packages call for the checks the Python CLI, launchers and hook did; the skill for the harnesses' that copy it; the
-// fake core of the tests and the bench for none.
+// packages (one command, loomem, since #334) call for the checks the Python CLI, launchers and hook did; the skill for
+// the harnesses' that copy it; the fake core of the tests and the bench for none.
 func TestAMovedEngramSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
-	expectSelected(t, []string{"pi"}, "tools/engram/cmd/agent-memory/main.go", "tools/engram/cmd/agent-memory-hook/main.go",
+	expectSelected(t, []string{"pi"}, "tools/engram/cmd/loomem/main.go",
 		"tools/engram/internal/memory/store.go", "tools/engram/internal/hook/hook.go")
 	expectSelected(t, harnessChecks, "skills/engram-memory/SKILL.md")
 	expectSelected(t, nil, "tools/engram/internal/fakecore/fakecore.go", "tools/engram/unit.toml",
@@ -473,5 +474,56 @@ func TestSelectedIncludesHarnessConfigAndRegistryRuntimeChecks(t *testing.T) {
 	if got := selected([]string{"tools/installer/internal/harness/registry.go"}, ""); !superset(got,
 		"pi", "claude", "worktrunk", "herdr", "antigravity", "rex") {
 		t.Errorf("registry: %v", got)
+	}
+}
+
+// #334: verify reports the Engram hook lines still running agent-memory-hook (the condition for removing its link),
+// else, on a home that has the engram-memory component, that they are rewritten; on any other home nothing.
+func TestVerifyReportsWhetherTheEngramHookLinesAreRewritten(t *testing.T) {
+	v := newVerifyRun(t, "/repo")
+	v.deps.PinnedClaude = func() (bool, string) { return false, "absent" }
+	report := func() []string {
+		_, out := runMain(v.deps)
+		var found []string
+		for _, line := range lines(out) {
+			if strings.Contains(line, "Engram hook lines") {
+				found = append(found, line)
+			}
+		}
+		return found
+	}
+	if got := report(); len(got) != 0 {
+		t.Fatalf("a home without the component: %q", got)
+	}
+	hook := filepath.Join(v.home, ".local/bin/agent-memory-hook")
+	former := py.NewObject("hooks", py.NewObject("SessionStart", []any{py.NewObject("hooks", []any{py.NewObject(
+		"type", "command", "command", "[ -x '"+hook+"' ] || exit 2; '"+hook+"' codex", "timeout", int64(30))})}))
+	path := filepath.Join(v.home, ".codex/hooks.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(py.MustDumps(former, py.DumpOptions{})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); len(got) != 1 || !strings.HasPrefix(got[0],
+		"[verify] Engram hook lines still running agent-memory-hook: Codex (") {
+		t.Fatalf("a former line: %q", got)
+	}
+	command, err := engramcfg.HookCommand(v.home, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := py.NewObject("hooks", py.NewObject("SessionStart", []any{py.NewObject("hooks", []any{py.NewObject(
+		"type", "command", "command", command, "timeout", int64(30))})}))
+	if err := os.WriteFile(path, []byte(py.MustDumps(current, py.DumpOptions{})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); len(got) != 0 {
+		t.Fatalf("rewritten, no record: %q", got)
+	}
+	v.record(components("engram-memory"))
+	if got := report(); !slices.Equal(got, []string{"[verify] Engram hook lines: rewritten, none runs " +
+		"agent-memory-hook (they run `loomem hook <harness>`)"}) {
+		t.Fatalf("rewritten: %q", got)
 	}
 }

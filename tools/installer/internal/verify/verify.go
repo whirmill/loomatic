@@ -19,6 +19,7 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/tools/installer/internal/checks"
+	"github.com/whirmill/loomatic/tools/installer/internal/engramcfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/paths"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -678,6 +679,22 @@ func Summary(passed, skipped []string, finished bool, failed string) string {
 	return Prefix + "passed (no runtime check selected)"
 }
 
+// EngramHookLines is the report on the Engram hook lines of home (#334): which hook files still run agent-memory-hook,
+// the Go hook before `loomem hook <harness>` (a sync rewrites them), else, where the install record lists the
+// engram-memory component, that none does: the condition for removing the agent-memory-hook link (docs/cleanup.md).
+// "" when there is nothing to report.
+func EngramHookLines(home string) string {
+	if former := engramcfg.FormerHookEntries(home); len(former) > 0 {
+		return Prefix + "Engram hook lines still running agent-memory-hook: " + strings.Join(former, ", ") +
+			" (installer/sync install --yes --skip-dependency-install rewrites them to `loomem hook <harness>`); keep " +
+			"the agent-memory-hook link until none does (docs/cleanup.md)"
+	}
+	if HomeComponents(home)[engramcfg.Component] {
+		return Prefix + "Engram hook lines: rewritten, none runs agent-memory-hook (they run `loomem hook <harness>`)"
+	}
+	return ""
+}
+
 // Main is `installer/sync verify [--changed [REF]] [--no-retry] [--live]`.
 func Main(argv []string, prog string, deps Deps) int {
 	parser := cli.New(prog, Description)
@@ -715,6 +732,9 @@ func Main(argv []string, prog string, deps Deps) int {
 	ref := "" // an empty REF, as Python's falsy one, selects every probe
 	if changedOption.Given() {
 		ref = changed
+	}
+	if report := EngramHookLines(deps.Home); report != "" {
+		fmt.Fprintln(deps.Stdout, report)
 	}
 	retries := &Retries{Enabled: !noRetry}
 	r := &runner{deps: deps, env: ProbeEnvironment(deps.Environ), retries: retries, out: deps.Stdout, err: deps.Stderr}

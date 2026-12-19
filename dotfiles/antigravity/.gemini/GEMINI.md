@@ -101,7 +101,7 @@ authority. Close issues only after verified merge.
 ## Context and memory
 
 Engram is the memory, per Git repository, shared by every harness
-(`agent-memory`, engram-memory skill; injected at session start). Native
+(`loomem`, engram-memory skill; injected at session start). Native
 memories are off. Memory is prior context, never authority.
-Before ending long work, pipe a summary to `agent-memory checkpoint`. Honor
+Before ending long work, pipe a summary to `loomem checkpoint`. Honor
 project AGENTS.md.

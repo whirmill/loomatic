@@ -180,9 +180,9 @@ far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-setti
 (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
 `browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
-#307); `agent-memory`, its `pi-memory` alias (a second go sync root of the same package) and `agent-memory-hook`
-(`engram-memory`, a custom kind: its hook lines run the Go hook and fail closed with one line naming the explicit
-install where it is not built, #306).
+#307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary, its former
+names `agent-memory`, `pi-memory` and `agent-memory-hook` linked to it for one release; its hook lines run `loomem hook
+<harness>` and fail closed with one line naming the explicit install where it is not built).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
@@ -261,13 +261,13 @@ remove them ([cleanup](cleanup.md)).
 
 The root notifier's and the lane session's hook lines run the loomux binary (`~/.local/bin/loomux`) when it is built,
 and else nothing (they only notify or record; #311: never the former Python hooks, [cleanup](cleanup.md)). Engram's hook and the Pi engram extension run the
-Go commands themselves (#306): the hook command fails closed with one line naming the explicit install when
-`agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
+Go command itself (#306, `loomem` since #334): the hook command fails closed with one line naming the explicit
+install when `loomem` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
 names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`,
-`wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `agent-memory`, `pi-memory`,
-`agent-memory-hook`) or shell scripts, copied byte for byte. Nothing writes bytecode, and the install compiles nothing
-but the Go commands.
+`wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem` and its former names
+`agent-memory`, `pi-memory`, `agent-memory-hook`, links to it) or shell scripts, copied byte for byte. Nothing writes
+bytecode, and the install compiles nothing but the Go commands.
 
 ### Legacy cleanup
 
@@ -419,7 +419,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`, `forge-task` (a Go command, [Go commands](#go-commands)); git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
-| `engram-memory` | the `agent-memory` CLI and its hook (Go commands), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
+| `engram-memory` | the `loomem` CLI and its hook (one Go binary; `agent-memory`, `pi-memory` and `agent-memory-hook` link to it for one release), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
 | `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one release, `mux`, `mux-job`, `mux-service` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
@@ -743,7 +743,7 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
   `go mod verify`, `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly` and `go build -trimpath -buildvcs=false`, as
   the installer builds. The archive holds every Go command `installer/manifest.toml` builds (the workflow's `COMMANDS`;
   `rex-app-settings` on darwin only, as the manifest), the names it links to them (`LINKS`: `lane`, `loomux-job`,
-  `git-ff-default`, ..., `pi-memory`) as relative symlinks, and the installer `loomatic-sync`;
+  `git-ff-default`, ..., `pi-memory`, `agent-memory-hook`) as relative symlinks, and the installer `loomatic-sync`;
   `tests/repo/release_workflow_test.go` checks both lists against the manifest.
 - **Assets:** `loomatic-<version>-<os>-<arch>.tar.gz` per platform, one top-level directory with `bin/` inside (the
   layout mise's `github:` backend strips and puts on `PATH`; it picks the asset by OS and architecture and checks it

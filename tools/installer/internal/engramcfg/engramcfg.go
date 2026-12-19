@@ -1,9 +1,10 @@
 // Package engramcfg installs the shared Engram memory for Pi, Codex and Claude Code: the skill copies and hook
-// registration (the Python's engram_config.py). The memory CLI and its hook are Go commands (#306): the engram-memory
-// component's go sync roots build agent-memory, its pi-memory alias and agent-memory-hook into ~/.local/bin. Hook
-// entries are merged idempotently and never replace unrelated hooks; they run the installed hook and fail closed with
-// one line naming the explicit install where it is not there, and sync drops every earlier sync's form of them (the
-// Python hook on the recorded interpreter, the former bare python3).
+// registration (the Python's engram_config.py). The memory CLI and its hook are one Go binary, loomem (#334; Go commands
+// since #306): the engram-memory component's go sync root builds ~/.local/bin/loomem and links its former names
+// agent-memory, pi-memory and agent-memory-hook to it. Hook entries are merged idempotently and never replace unrelated
+// hooks; they run `loomem hook <harness>` and fail closed with one line naming the explicit install where loomem is not
+// there, and sync drops every earlier sync's form of them (the Go agent-memory-hook, the Python hook on the recorded
+// interpreter, the former bare python3). FormerHookEntries says which hook files still run agent-memory-hook (verify).
 package engramcfg
 
 import (
@@ -21,8 +22,12 @@ import (
 
 const (
 	SkillSource = "skills/engram-memory/SKILL.md"
-	// HookTarget is the Go hook, built by the component's go sync root (tools/engram/cmd/agent-memory-hook).
-	HookTarget = ".local/bin/agent-memory-hook"
+	// HookTarget is loomem, built by the component's go sync root (tools/engram/cmd/loomem); the hook is its `hook`
+	// command.
+	HookTarget = ".local/bin/loomem"
+	// GoHookTarget is the Go hook every sync from #306 to #334 ran (agent-memory-hook, a link to loomem for one
+	// release): its hook lines are earlier syncs' forms, dropped.
+	GoHookTarget = ".local/bin/agent-memory-hook"
 	// FormerHookTarget is the Python hook every sync before the Go port installed: its hook lines are earlier
 	// syncs' forms, dropped; the file itself is left behind (docs/cleanup.md).
 	FormerHookTarget = ".local/share/agent-memory/agent-memory-hook"
@@ -51,12 +56,12 @@ var (
 // HookMissing is the one line the hook command prints when the installed hook is not there (or not an executable
 // file).
 func HookMissing(home string) string {
-	return "Loomatic: no agent-memory-hook at " + filepath.Join(home, HookTarget) + " (a Go command of the " +
+	return "Loomatic: no loomem at " + filepath.Join(home, HookTarget) + " (the Go command of the " +
 		Component + " component, built with the pinned Go): run installer/sync install --yes --components " +
 		Component + " from the Loomatic checkout"
 }
 
-// HookCommand is shell: run the installed hook for kind; without it (missing, a directory, not executable), one line
+// HookCommand is shell: run the installed loomem's hook for kind (`loomem hook <kind>`); without it (missing, a directory, not executable), one line
 // on stderr and exit 2. Antigravity gets the line on stderr and as an injected system message, exit 0.
 func HookCommand(home, kind string) (string, error) {
 	target := filepath.Join(home, HookTarget)
@@ -72,7 +77,7 @@ func HookCommand(home, kind string) (string, error) {
 	} else {
 		answer += "exit 2"
 	}
-	return "[ -f '" + target + "' ] && [ -x '" + target + "' ] || { " + answer + "; }; '" + target + "' " + kind, nil
+	return "[ -f '" + target + "' ] && [ -x '" + target + "' ] || { " + answer + "; }; '" + target + "' hook " + kind, nil
 }
 
 // FormerHookCommand is the command before the recorded interpreter (a bare python3).
@@ -138,7 +143,7 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 		desired = append(desired, hconfig.Write{Path: filepath.Join(home, file.Target), Content: data, Mode: file.Mode})
 	}
 	// Every earlier sync's form of the hook goes (replaced, never doubled): the Python hook's included.
-	scripts := []string{filepath.Join(home, HookTarget), filepath.Join(home, FormerHookTarget)}
+	scripts := Scripts(home)
 	for _, entry := range []struct{ relative, kind, label string }{{ClaudeSettings, "claude", "Claude"},
 		{CodexHooks, "codex", "Codex"}} {
 		managed, err := ManagedHooks(home, entry.kind)
@@ -152,4 +157,66 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 		desired = append(desired, write)
 	}
 	return hconfig.Pending(desired), nil
+}
+
+// Scripts are every form of the hook a sync wrote (absolute paths in home): loomem's, agent-memory-hook's and the
+// Python hook's; a sync drops all but the current one.
+func Scripts(home string) []string {
+	return []string{filepath.Join(home, HookTarget), filepath.Join(home, GoHookTarget),
+		filepath.Join(home, FormerHookTarget)}
+}
+
+// HookFile is a hook file that registers the Engram hook: its label and home-relative path.
+type HookFile struct{ Label, Relative string }
+
+// HookFiles are the hook files the Engram hook lines are in: Claude Code's and Codex's (this component) and
+// Antigravity's (its component).
+var HookFiles = []HookFile{{"Claude Code", ClaudeSettings}, {"Codex", CodexHooks},
+	{"Antigravity", harness.Antigravity.Hooks}}
+
+// FormerHookEntries is the labels of home's hook files that still have a hook line running agent-memory-hook (the Go
+// hook before loomem, #334), in HookFiles' order; a missing or unreadable file has none. None left is the condition for
+// removing the agent-memory-hook link (docs/cleanup.md): a hook line naming a missing file fails silently.
+func FormerHookEntries(home string) []string {
+	former := filepath.Join(home, GoHookTarget)
+	var out []string
+	for _, file := range HookFiles {
+		data, err := os.ReadFile(filepath.Join(home, file.Relative))
+		if err != nil {
+			continue
+		}
+		value, err := py.Loads(string(data))
+		if err != nil {
+			continue
+		}
+		if runsHook(value, former) {
+			out = append(out, file.Label)
+		}
+	}
+	return out
+}
+
+// runsHook is whether a hook file's JSON value has a command naming script, anywhere in it (Claude Code's and Codex's
+// hooks object, Antigravity's named groups).
+func runsHook(value any, script string) bool {
+	mention := hconfig.ScriptMention(script)
+	switch typed := value.(type) {
+	case *py.Object:
+		for _, key := range typed.Keys() {
+			item := typed.Value(key)
+			if text, ok := item.(string); ok && key == "command" && strings.Contains(text, mention) {
+				return true
+			}
+			if runsHook(item, script) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if runsHook(item, script) {
+				return true
+			}
+		}
+	}
+	return false
 }

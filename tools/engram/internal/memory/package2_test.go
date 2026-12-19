@@ -33,7 +33,7 @@ func TestRecallIsBoundedAndPrefersBranchCheckpoint(t *testing.T) {
 	}
 	// A fresh start gets the checkpoint by reference: its first line and the read command, no body.
 	if !strings.HasPrefix(text, "Last checkpoint for this branch (project:") ||
-		!strings.Contains(text, "): branch goal marker\nFull text: `agent-memory read project:") || strings.Contains(text, "excerpt marker") {
+		!strings.Contains(text, "): branch goal marker\nFull text: `loomem read project:") || strings.Contains(text, "excerpt marker") {
 		t.Fatalf("pointer: %q", text)
 	}
 	resumed := p.invoke(p.a, "", true, "recall", "--source", "resume")["text"].(string)
@@ -49,7 +49,7 @@ func TestRecallIsBoundedAndPrefersBranchCheckpoint(t *testing.T) {
 		t.Fatalf("ages: %q", ages)
 	}
 	compacted := p.invoke(p.a, "", true, "recall", "--source", "compact")["text"].(string)
-	if strings.Contains(compacted, "branch goal marker") || !strings.Contains(compacted, "Full text: `agent-memory read project:") {
+	if strings.Contains(compacted, "branch goal marker") || !strings.Contains(compacted, "Full text: `loomem read project:") {
 		t.Fatalf("compacted: %q", compacted)
 	}
 	if !strings.Contains(text, "decision 59 (project:") || strings.Contains(text, "second line") {
@@ -228,7 +228,7 @@ func TestBackupRestoreIsConsistentScopedAndNonOverwriting(t *testing.T) {
 }
 
 // test_portable_copy_and_no_credentials_forwarded: the CLI forwards no foreign Engram endpoint or credential to the
-// core (the fixture core asserts it). The installed binary's own layout: cmd/agent-memory's test.
+// core (the fixture core asserts it). The installed binary's own layout: cmd/loomem's test.
 func TestPortableCopyAndNoCredentialsForwarded(t *testing.T) {
 	p := newPkg(t)
 	p.installFixture()

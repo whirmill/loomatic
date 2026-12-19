@@ -1,6 +1,6 @@
 package memory
 
-// tools/engram/tests/test_engram_delete.py: `agent-memory delete`, black box over the fixture core.
+// tools/engram/tests/test_engram_delete.py: `loomem delete`, black box over the fixture core.
 
 import (
 	"os"

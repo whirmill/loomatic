@@ -27,5 +27,5 @@ with `--foreground` in an async run_command.
 ## Context and memory
 
 {{common/memory.md}}
-Before ending long work, pipe a summary to `agent-memory checkpoint`. Honor
+Before ending long work, pipe a summary to `loomem checkpoint`. Honor
 project AGENTS.md.

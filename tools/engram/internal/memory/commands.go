@@ -99,7 +99,7 @@ func (a *app) execute(args *arguments) (any, error) {
 		}
 	}
 	if !exists(root) || !exists(runtime) {
-		return nil, valueError("Engram core not installed; run `agent-memory install` once")
+		return nil, valueError("Engram core not installed; run `loomem install` once")
 	}
 	if args.command == "rekey" {
 		return a.rekeyCommand(args, root, repo)
@@ -236,7 +236,7 @@ func (a *app) rekeyCommand(args *arguments, root string, repo *Repo) (object, er
 		return result, nil
 	}
 	switchMachines := "point each machine's checkout at " + to + " (git remote set-url origin <url>) and run " +
-		"`agent-memory sync` there; `agent-memory doctor` in it lists cited paths and commits to review"
+		"`loomem sync` there; `loomem doctor` in it lists cited paths and commits to review"
 	if !configured {
 		if truthy(get(result, "rekeyed")) {
 			result.Set("next", switchMachines)
@@ -263,7 +263,7 @@ func (a *app) rekeyCommand(args *arguments, root string, repo *Repo) (object, er
 	}
 	result.Set("incomplete", "sync")
 	result.Set("next", "the copy under "+to+" is local to this machine only: push it before switching other machines, "+
-		"by running `agent-memory rekey --from "+str(get(result, "from"))+" --to "+to+" --confirm` again here once the "+
+		"by running `loomem rekey --from "+str(get(result, "from"))+" --to "+to+" --confirm` again here once the "+
 		"sync can run (it then only syncs); then "+switchMachines)
 	return result, nil
 }
@@ -283,7 +283,7 @@ func (a *app) lockedCommand(args *arguments, root string, repo *Repo, changed []
 		return nil, err
 	}
 	if !on {
-		return nil, valueError("Memory is disabled for this repository (`agent-memory enable --confirm` re-enables it)")
+		return nil, valueError("Memory is disabled for this repository (`loomem enable --confirm` re-enables it)")
 	}
 	if args.command == "migrate" {
 		return a.migrate(root, repo, lock, args.confirm)
@@ -417,7 +417,7 @@ func (a *app) read(args *arguments, root string, repo *Repo, lock *os.File) (obj
 	row := findRow(rows, match[2])
 	if row == nil {
 		return nil, valueError("No active note %s: refs change when a note is replaced; read it by topic "+
-			"(`agent-memory read --topic KEY`) or search again", args.ref)
+			"(`loomem read --topic KEY`) or search again", args.ref)
 	}
 	return publicRecord(row, match[1]), nil
 }

@@ -232,7 +232,7 @@ func (a *app) migrate(root string, repo *Repo, lock *os.File, confirm bool) (obj
 	count := len(rows)
 	plan := newObject("origin", repo.Origin, "from", old.Project, "to", target.Project, "notes", count)
 	if !confirm {
-		return merge(newObject("dry_run", true), plan).Set("next", "agent-memory migrate --confirm"), nil
+		return merge(newObject("dry_run", true), plan).Set("next", "loomem migrate --confirm"), nil
 	}
 	var saved object
 	if exists(filepath.Join(old.Dir, "data/engram.db")) {

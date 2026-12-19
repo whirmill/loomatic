@@ -60,6 +60,7 @@ function setup(env = HERDR_ENV) {
     ["bash", { command: "redis-cli -a hunter2 ping" }, "Running redis-cli"],
     ["bash", { command: "docker login -p hunter2 registry" }, "Running docker login"],
     ["bash", { command: "timeout 30 make check" }, "Running make check"],
+    ["bash", { command: "loomem search \"secret terms\"" }, "Running loomem search"],
     ["bash", { command: "# comment\nnice -n 5 python3 bench.py" }, "Running python3"],
     ["web_search", { query: "secret thing" }, "Searching the web"],
     ["lane_wait", { lane: "herdr-parity", prompt: "go" }, "Sending to lane herdr-parity"],
