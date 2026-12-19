@@ -42,7 +42,7 @@ func TestHeavyReportAndHermeticGuardUseLaneHeavyEnvOnly(t *testing.T) {
 
 func TestLaneTextsAndHelpContainNoLegacyHeavyNames(t *testing.T) {
 	l := newLifecycle(t)
-	for _, backend := range []string{"MUX_BACKEND=herdr", "MUX_BACKEND=rex", "MUX_BACKEND="} {
+	for _, backend := range []string{"LOOMUX_BACKEND=herdr", "LOOMUX_BACKEND=rex", "LOOMUX_BACKEND="} {
 		shown := l.lane([]string{"help", "all"}, backend)
 		if shown.code != 0 || legacyHeavyIn(shown.stdout) != "" {
 			t.Error(backend, shown.code, legacyHeavyIn(shown.stdout))

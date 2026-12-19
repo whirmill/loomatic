@@ -54,7 +54,7 @@ func runRunner(svc *Core, name, runToken string, command ...string) int {
 
 func runnerLines(t *testing.T, out *captured, name, runToken string) []string {
 	stdout, _ := out.take()
-	prefix := fmt.Sprintf("mux-service %s (%s): ", name, runToken)
+	prefix := fmt.Sprintf("loomux-service %s (%s): ", name, runToken)
 	var lines []string
 	for _, line := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
 		if !strings.HasPrefix(line, prefix) {
@@ -77,9 +77,9 @@ func TestTheRunnerPrintsAHeaderAndAnExitLineAndLeavesALoginShell(t *testing.T) {
 		t.Fatal(lines[0])
 	}
 	want(t, lines[1:], []string{"command: sh -c 'exit 3'",
-		"restart policy: runs once, no respawn (start it again: mux-service restart once)",
-		"stop: mux-service stop once",
-		"exited with code 3; not run again (no --respawn; start it again: mux-service restart once)"})
+		"restart policy: runs once, no respawn (start it again: loomux-service restart once)",
+		"stop: loomux-service stop once",
+		"exited with code 3; not run again (no --respawn; start it again: loomux-service restart once)"})
 	record := svc.Store.Read("once")
 	want(t, []string{pyjson.Str(record.Object("exit").Value("code")), record.Str("health"),
 		pyjson.Str(record.Value("shell_pid"))}, []string{"3", "down", fmt.Sprint(os.Getpid())})
@@ -189,7 +189,7 @@ func TestExitsAreToldByTheProgramStatusCapability(t *testing.T) {
 	sidebar := fake.sidebar()
 	last := sidebar[len(sidebar)-1]
 	if last.State != "error" || !strings.HasPrefix(last.Text, "api exited with code 3 at ") || !strings.HasSuffix(
-		last.Text, ". Last output: Traceback: port 8000 already in use. Restart: mux-service restart api") {
+		last.Text, ". Last output: Traceback: port 8000 already in use. Restart: loomux-service restart api") {
 		t.Fatalf("%+v", last)
 	}
 	notices := fake.notices()
@@ -215,7 +215,7 @@ func TestWithoutProgramStatusEachTransitionIsANotification(t *testing.T) {
 	want(t, []any{notice.Title, notice.Sound, notice.Here, notice.Whole, len(fake.sidebar())},
 		[]any{"Service tunnel exited", "request", false, true, 0})
 	if !strings.HasPrefix(notice.Body, "Exit code 3 at ") || !strings.HasSuffix(notice.Body, fmt.Sprintf("; pane %s "+
-		"is idle. Last output: Traceback: port 8000 already in use Restart: mux-service restart tunnel", pane)) {
+		"is idle. Last output: Traceback: port 8000 already in use Restart: loomux-service restart tunnel", pane)) {
 		t.Fatal(notice.Body)
 	}
 }
@@ -225,7 +225,7 @@ func TestRespawnBacksOffTellsOnceAndNeverGivesUp(t *testing.T) {
 	for _, status := range []bool{true, false} {
 		t.Run(map[bool]string{true: "program-status", false: "without"}[status], func(t *testing.T) {
 			root := home(t)
-			os.Setenv("MUX_SERVICE_BACKOFF_MAX_S", "0.4")
+			os.Setenv("LOOMUX_SERVICE_BACKOFF_MAX_S", "0.4")
 			var capabilities []shared.Capability
 			if status {
 				capabilities = append(capabilities, shared.ProgramStatus)
@@ -273,7 +273,7 @@ func TestRespawnBacksOffTellsOnceAndNeverGivesUp(t *testing.T) {
 			want(t, downs, []string{"Service tunnel is down; restarting in 0.1 s"})
 			contains(t, body, "(exit 1).")
 			contains(t, body, "It keeps respawning (backoff up to 0.4 s) and tells once it is back up. Stop it: "+
-				"mux-service stop tunnel")
+				"loomux-service stop tunnel")
 		})
 	}
 }

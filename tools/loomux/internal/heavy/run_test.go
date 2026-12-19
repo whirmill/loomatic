@@ -97,7 +97,7 @@ func TestOnRexAQueuedCommandIsAChildRecordAndItsBlockHoldsTheSlot(t *testing.T) 
 	}
 	defer master.Close()
 	defer slave.Close()
-	done := h.run([]string{"--wait-min", "0.005", "true"}, append(rex, "MUX_NOTICE_TTY="+slave.Name())...)
+	done := h.run([]string{"--wait-min", "0.005", "true"}, append(rex, "LOOMUX_NOTICE_TTY="+slave.Name())...)
 	want(t, done.code, 75)
 	var written []byte
 	chunks := make(chan []byte, 16)

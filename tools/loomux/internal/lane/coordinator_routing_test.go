@@ -84,7 +84,7 @@ func TestCoordinatorWithRouteUnchangedAndMismatchedKindOnlyAllowedWithoutRoute(t
 	withRoute := l.routing(coordinatorRoutes, true)
 	routed := l.start("sub-routed", []string{"--role", "coordinator", "--cwd", l.cwd}, withRoute)
 	if routed.code != 0 || !strings.Contains(routed.stdout, "role coordinator: claude / claude-opus-5-5 / high (from "+
-		strings.TrimPrefix(withRoute, "XDG_CONFIG_HOME=")+"/mux/routing.toml)") || !sameAny(grant(l.record("sub-routed")),
+		strings.TrimPrefix(withRoute, "XDG_CONFIG_HOME=")+"/loomux/routing.toml)") || !sameAny(grant(l.record("sub-routed")),
 		"coordinator", true, 1, "claude", "claude-opus-5-5", "high") ||
 		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "--model claude-opus-5-5 --effort high") {
 		t.Fatal(routed)
@@ -193,8 +193,8 @@ func TestExplicitPlanRefusesEmptyOrWhitespaceKindModelOrEffort(t *testing.T) {
 func TestRexCoordinatorWithoutRouteExplicitFlagsAndRefusals(t *testing.T) {
 	f := newRexFixture(t)
 	config := f.tmp + "/config"
-	os.MkdirAll(config+"/mux", 0o755)
-	os.WriteFile(config+"/mux/routing.toml", []byte(reviewOnlyRoutes), 0o644)
+	os.MkdirAll(config+"/loomux", 0o755)
+	os.WriteFile(config+"/loomux/routing.toml", []byte(reviewOnlyRoutes), 0o644)
 	refused := f.lane([]string{"start", "writer-rex", "--role", "writer", "--kind", "claude", "--model", "claude-opus-5-5",
 		"--effort", "high", "--cwd", f.cwd}, "XDG_CONFIG_HOME="+config)
 	if refused.code == 0 || !strings.Contains(refused.stderr, "has no [roles.writer]") || exists(f.lanes+"/writer-rex/.meta/lane.json") {

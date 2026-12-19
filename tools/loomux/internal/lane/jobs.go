@@ -172,7 +172,7 @@ func JobIn(listing string, root int) *Job {
 	return nil
 }
 
-// OwnMuxJob is the target's own running mux-job on this machine, filtered to its instance.
+// OwnMuxJob is the target's own running loomux-job on this machine, filtered to its instance.
 func OwnMuxJob(target, pane string, since float64) *Job {
 	if since == 0 || target == "" {
 		return nil
@@ -209,10 +209,10 @@ func OwnMuxJob(target, pane string, since float64) *Job {
 		if number, ok := pyjson.Int(row.Value("pid")); ok {
 			pid = int(number)
 		}
-		return &Job{pid, "mux-job", orDefault(row.Str("name"), "?"), floatOf(row.Value("duration_s"))}
+		return &Job{pid, "loomux-job", orDefault(row.Str("name"), "?"), floatOf(row.Value("duration_s"))}
 	}
 	return nil
 }
 
-// muxJobRows is JobRows as a lane's own mux-job lookup calls it (a seam: the Python test patches checkouts.job_rows).
+// muxJobRows is JobRows as a lane's own loomux-job lookup calls it (a seam: the Python test patches checkouts.job_rows).
 var muxJobRows = JobRows

@@ -105,7 +105,7 @@ func TestTheHerdrServerIsTheDefaultSocketWithoutTheEventModule(t *testing.T) {
 	t.Setenv("HERDR_SOCKET_PATH", "")
 	os.Unsetenv("HERDR_SOCKET_PATH")
 	t.Setenv("HOME", home)
-	p := provider.New("herdr", "mux-job")
+	p := provider.New("herdr", "loomux-job")
 	_, err := p.ServerID()
 	errorWith(t, err, "HERDR_SOCKET_PATH is unset and there is no ~/.config/herdr/herdr.sock")
 	socket := filepath.Join(home, ".config/herdr/herdr.sock")
@@ -373,7 +373,7 @@ func TestTheHerdrServerSocketExpandsOnlyThisHomesTilde(t *testing.T) {
 	t.Setenv("HOME", home)
 	cwd, _ := os.Getwd()
 	cwd, _ = filepath.EvalSymlinks(cwd)
-	p := provider.New("herdr", "mux-job")
+	p := provider.New("herdr", "loomux-job")
 	for socket, expected := range map[string]string{
 		"~/herdr.sock":                      filepath.Join(home, "herdr.sock"),
 		"~no-such-user-loomatic/herdr.sock": filepath.Join(cwd, "~no-such-user-loomatic", "herdr.sock"),

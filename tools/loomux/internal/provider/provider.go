@@ -1,6 +1,6 @@
 // Package provider is what the generic mux tools ask of a terminal multiplexer (the Python's mux_provider,
-// docs/mux.md, Providers): Rex and Herdr are two providers of one interface, Provider, thin adapters over their CLIs
-// (rex.go, herdr.go). The generic logic of mux-job, mux-service, lane-heavy's sidebar status, the notifier and the
+// docs/loomux.md, Providers): Rex and Herdr are two providers of one interface, Provider, thin adapters over their CLIs
+// (rex.go, herdr.go). The generic logic of loomux-job, loomux-service, lane-heavy's sidebar status, the notifier and the
 // lane guard calls only its members; the lane engine adds its own (its LaneProvider) on top of these.
 //
 // Every failure a member returns is an *Error with the multiplexer's code where it has one (CodeOf); the members
@@ -136,7 +136,7 @@ type EventStream interface {
 	Close()
 }
 
-// Provider is what the generic mux tools ask of a multiplexer (see the package comment and docs/mux.md).
+// Provider is what the generic mux tools ask of a multiplexer (see the package comment and docs/loomux.md).
 type Provider interface {
 	Name() string             // "rex" | "herdr"
 	Label() string            // "Rex" | "Herdr"

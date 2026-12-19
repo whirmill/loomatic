@@ -37,7 +37,7 @@ func TestForwardBesideTheChildsWaitIsNoRace(t *testing.T) {
 	}
 }
 
-// A set event is set at any timeout, zero included (MUX_SERVICE_FAST_S=0 with a command already ended): never the
+// A set event is set at any timeout, zero included (LOOMUX_SERVICE_FAST_S=0 with a command already ended): never the
 // timeout's pseudo-random pick (review A9 of PR #323).
 func TestASetEventWinsOverAZeroTimeout(t *testing.T) {
 	done := newEvent()

@@ -19,7 +19,7 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-const heavyTool = "MUX_HEAVY_TEST_TOOL"
+const heavyTool = "LOOMUX_HEAVY_TEST_TOOL"
 
 // realDefault is the machine's real slot directory, which no test may use (tests/heavy_guard.py's GUARD).
 func realDefault() string { return filepath.Join("/tmp", fmt.Sprintf("lane-heavy-%d", os.Getuid())) }

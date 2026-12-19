@@ -20,7 +20,7 @@ func TestServiceMachineEnvListAndStartNeutralOnly(t *testing.T) {
 	n := newNeutral(t)
 	installFake(t, n.bin, "rex", "rex-service")
 	installFake(t, n.bin, "herdr", "herdr-service")
-	n.write(n.state("mux-service/rex/web.json"), obj{"cwd": n.work, "command": []any{"sleep", "9"}, "ready": nil,
+	n.write(n.state("loomux-service/rex/web.json"), obj{"cwd": n.work, "command": []any{"sleep", "9"}, "ready": nil,
 		"timeout_s": 60, "respawn": nil, "session_id": "s:1", "window_id": "w:1", "block_id": "b:1", "token": "tok-r",
 		"started_at": now(), "run_started_at": now(), "health": "up"})
 	web := herdrRecord(n, []any{"sleep", "9"}, false)
@@ -35,7 +35,7 @@ func TestServiceMachineEnvListAndStartNeutralOnly(t *testing.T) {
 		json.Unmarshal(data, &record)
 		return record["machine"]
 	}
-	code, out, stderr, _ := n.run("herdr-service", start, append(base, "MUX_SERVICE_MACHINE=box2")...)
+	code, out, stderr, _ := n.run("herdr-service", start, append(base, "LOOMUX_SERVICE_MACHINE=box2")...)
 	if code != 0 || !strings.Contains(out, "--machine box2") || machineOf() != "box2" {
 		t.Fatalf("neutral start: %d %q %q %v", code, out, stderr, machineOf())
 	}
@@ -51,9 +51,9 @@ func TestServiceMachineEnvListAndStartNeutralOnly(t *testing.T) {
 	for _, c := range append([]struct {
 		label, tool string
 		extra       []string
-	}{{"mux-service(rex)", "mux-service", []string{"MUX_BACKEND=rex"}}}, herdrTools...) {
+	}{{"loomux-service(rex)", "loomux-service", []string{"LOOMUX_BACKEND=rex"}}}, herdrTools...) {
 		env := append(append([]string{}, base...), c.extra...)
-		if code, out, stderr, _ := n.run(c.tool, []string{"list"}, append(env, "MUX_SERVICE_MACHINE=box2")...); code != 0 ||
+		if code, out, stderr, _ := n.run(c.tool, []string{"list"}, append(env, "LOOMUX_SERVICE_MACHINE=box2")...); code != 0 ||
 			!strings.Contains(out, "--machine box2") {
 			t.Fatalf("%s neutral list: %d %q %q", c.label, code, out, stderr)
 		}
@@ -72,7 +72,7 @@ func TestServiceMachineSSHForwardingNeutralOnly(t *testing.T) {
 	base := []string{"FAKE_HERDR_STATE=" + herdrState(n, obj{})}
 	for _, c := range herdrTools {
 		code, out, stderr, _ := n.run(c.tool, []string{"list", "--machine", "box2"}, append(base, c.extra...)...)
-		if code != 0 || !strings.Contains(out, "MUX_SERVICE_MACHINE=box2") || strings.Contains(out, "HERDR_SERVICE_MACHINE") {
+		if code != 0 || !strings.Contains(out, " MUX_SERVICE_MACHINE=box2") || strings.Contains(out, "HERDR_SERVICE_MACHINE") {
 			t.Fatalf("%s: %d %q %q", c.label, code, out, stderr)
 		}
 	}
@@ -102,7 +102,7 @@ func typedRun(t *testing.T, log string) []string {
 var jobTools = []struct {
 	label, tool string
 	extra       []string
-}{{"mux-job(herdr)", "mux-job", []string{"MUX_BACKEND=herdr"}}, {"herdr-job(direct)", "herdr-job", nil}}
+}{{"loomux-job(herdr)", "loomux-job", []string{"LOOMUX_BACKEND=herdr"}}, {"herdr-job(direct)", "herdr-job", nil}}
 
 // test_job_knobs_run_prune_and_core_neutral_only
 func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {
@@ -111,16 +111,16 @@ func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {
 	installFake(t, n.bin, "rex", "rex-service")
 	log := filepath.Join(n.root, "herdr.log")
 	base := []string{"HERDR_PANE_ID=w1:p0", "FAKE_HERDR_LOG=" + log}
-	jobs := n.state("mux-job/herdr")
+	jobs := n.state("loomux-job/herdr")
 	for _, c := range jobTools {
 		env := append(append([]string{}, base...), c.extra...)
 		os.WriteFile(log, nil, 0o644)
 		if code, _, stderr, _ := n.run(c.tool, []string{"run", "neutral-k", "--cwd", n.work, "--", "true"},
-			append(env, "MUX_JOB_POLL_S=0.25", "MUX_JOB_STOP_S=2")...); code != 0 {
+			append(env, "LOOMUX_JOB_POLL_S=0.25", "LOOMUX_JOB_STOP_S=2")...); code != 0 {
 			t.Fatalf("%s neutral run: %q", c.label, stderr)
 		}
-		if words := typedRun(t, log); !slices.Contains(words, "MUX_JOB_POLL_S=0.25") ||
-			!slices.Contains(words, "MUX_JOB_STOP_S=2") {
+		if words := typedRun(t, log); !slices.Contains(words, "LOOMUX_JOB_POLL_S=0.25") ||
+			!slices.Contains(words, "LOOMUX_JOB_STOP_S=2") {
 			t.Fatalf("%s: knobs missing from the runner: %v", c.label, words)
 		}
 		os.WriteFile(log, nil, 0o644)
@@ -129,7 +129,7 @@ func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {
 			t.Fatalf("%s legacy run: %q", c.label, stderr)
 		}
 		for _, word := range typedRun(t, log) {
-			if strings.HasPrefix(word, "MUX_JOB_POLL_S=") || strings.HasPrefix(word, "MUX_JOB_STOP_S=") ||
+			if strings.HasPrefix(word, "LOOMUX_JOB_POLL_S=") || strings.HasPrefix(word, "LOOMUX_JOB_STOP_S=") ||
 				strings.HasPrefix(word, "HERDR_JOB_") {
 				t.Fatalf("%s: HERDR_JOB_* leaked into the runner: %s", c.label, word)
 			}
@@ -142,15 +142,15 @@ func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {
 	for _, c := range append([]struct {
 		label, tool string
 		extra       []string
-	}{{"mux-job(rex)", "mux-job", []string{"MUX_BACKEND=rex"}}}, jobTools...) {
+	}{{"loomux-job(rex)", "loomux-job", []string{"LOOMUX_BACKEND=rex"}}}, jobTools...) {
 		dir := jobs
-		if c.label == "mux-job(rex)" {
-			dir = n.state("mux-job/rex")
+		if c.label == "loomux-job(rex)" {
+			dir = n.state("loomux-job/rex")
 		}
 		recent := filepath.Join(dir, "recent.json")
 		n.write(recent, obj{"name": "recent", "token": "t", "state": "done", "ended_at": now() - 7200, "summary": "true"})
 		env := append(append([]string{}, base...), c.extra...)
-		if code, out, stderr, _ := n.run(c.tool, []string{"prune", "--dry-run"}, append(env, "MUX_JOB_PRUNE_DONE_H=1")...); code != 0 ||
+		if code, out, stderr, _ := n.run(c.tool, []string{"prune", "--dry-run"}, append(env, "LOOMUX_JOB_PRUNE_DONE_H=1")...); code != 0 ||
 			!strings.Contains(out, "recent:") || !strings.Contains(out, "(expired)") {
 			t.Fatalf("%s neutral prune: %d %q %q", c.label, code, out, stderr)
 		}
@@ -165,9 +165,9 @@ func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {
 		stale := filepath.Join(jobs, "stale.json")
 		os.Remove(filepath.Join(jobs, ".pruned"))
 		n.write(stale, obj{"name": "stale", "token": "t", "state": "failed", "ended_at": now() - 9*86400, "summary": "false"})
-		n.run(c.tool, []string{"clean", "nope"}, append(env, "MUX_JOB_AUTO_PRUNE=0")...)
+		n.run(c.tool, []string{"clean", "nope"}, append(env, "LOOMUX_JOB_AUTO_PRUNE=0")...)
 		if _, err := os.Stat(stale); err != nil {
-			t.Fatalf("%s: MUX_JOB_AUTO_PRUNE=0 did not suppress the auto-prune", c.label)
+			t.Fatalf("%s: LOOMUX_JOB_AUTO_PRUNE=0 did not suppress the auto-prune", c.label)
 		}
 		os.Remove(filepath.Join(jobs, ".pruned"))
 		n.run(c.tool, []string{"clean", "nope"}, append(env, "HERDR_JOB_AUTO_PRUNE=0")...)
@@ -190,13 +190,13 @@ func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {
 	names := []string{"POLL_S", "STOP_S", "LOG_MAX_BYTES", "CLOSE_DELAY_S", "PRUNE_DONE_H"}
 	values := []string{"0.25", "3", "8192", "0.1", "2"}
 	for index, name := range names {
-		t.Setenv("MUX_JOB_"+name, values[index])
+		t.Setenv("LOOMUX_JOB_"+name, values[index])
 	}
 	if got := knobs(); got != "0.25 3 8192 0.1 2" {
 		t.Fatalf("neutral job knobs %s", got)
 	}
 	for index, name := range names {
-		t.Setenv("MUX_JOB_"+name, "")
+		t.Setenv("LOOMUX_JOB_"+name, "")
 		t.Setenv("HERDR_JOB_"+name, values[index])
 	}
 	if got := knobs(); got != "1 10 6.7108864e+07 0.5 24" {
@@ -218,7 +218,7 @@ func TestJobHerdrCLIEnvNeutralOnly(t *testing.T) {
 		return strings.Join(slices.Compact(lines), ",")
 	}
 	clear := func() {
-		matches, _ := filepath.Glob(n.state("mux-job/herdr/*.json"))
+		matches, _ := filepath.Glob(n.state("loomux-job/herdr/*.json"))
 		for _, path := range matches {
 			os.Remove(path)
 		}
@@ -228,8 +228,8 @@ func TestJobHerdrCLIEnvNeutralOnly(t *testing.T) {
 		env := append(append([]string{}, base...), c.extra...)
 		clear()
 		if code, _, stderr, _ := n.run(c.tool, []string{"run", "cli-n", "--cwd", n.work, "--", "true"},
-			append(env, "MUX_JOB_HERDR="+custom)...); code != 0 || used() != "custom-herdr" {
-			t.Fatalf("%s: MUX_JOB_HERDR not used: %q %s", c.label, stderr, used())
+			append(env, "LOOMUX_JOB_HERDR="+custom)...); code != 0 || used() != "custom-herdr" {
+			t.Fatalf("%s: LOOMUX_JOB_HERDR not used: %q %s", c.label, stderr, used())
 		}
 		clear()
 		if code, _, stderr, _ := n.run(c.tool, []string{"run", "cli-l", "--cwd", n.work, "--", "true"},
@@ -244,22 +244,22 @@ func TestJobHerdrCLIEnvNeutralOnly(t *testing.T) {
 			t.Fatalf("%s: HERDR_JOB_HERDR alone supplied the CLI: %d %q", c.label, code, stderr)
 		}
 	}
-	if cli := shared.Seams["mux-job"]["herdr"].CLIEnv; !slices.Equal(cli, []string{"MUX_JOB_HERDR"}) {
-		t.Fatalf("mux-job's Herdr CLI variables %v", cli)
+	if cli := shared.Seams["loomux-job"]["herdr"].CLIEnv; !slices.Equal(cli, []string{"LOOMUX_JOB_HERDR"}) {
+		t.Fatalf("loomux-job's Herdr CLI variables %v", cli)
 	}
 }
 
 // test_call_timeout_helpers_and_help_neutral_only (its `lane help all` half is the lane engine's)
 func TestCallTimeoutHelpersNeutralOnly(t *testing.T) {
-	if !slices.Equal(shared.CallSNames, []string{"LANE_CALL_S", "MUX_CALL_S"}) {
+	if !slices.Equal(shared.CallSNames, []string{"LANE_CALL_S", "LOOMUX_CALL_S"}) {
 		t.Fatalf("CallSNames %v", shared.CallSNames)
 	}
 	for _, c := range []struct {
 		env  shared.Env
 		want string
 	}{
-		{shared.Env{"LANE_CALL_S": "2", "MUX_CALL_S": "4", "HERDR_CALL_S": "8"}, "2"},
-		{shared.Env{"MUX_CALL_S": "4", "HERDR_CALL_S": "8"}, "4"},
+		{shared.Env{"LANE_CALL_S": "2", "LOOMUX_CALL_S": "4", "HERDR_CALL_S": "8"}, "2"},
+		{shared.Env{"LOOMUX_CALL_S": "4", "HERDR_CALL_S": "8"}, "4"},
 		{shared.Env{"HERDR_CALL_S": "4"}, ""}, // ignored: Python's None
 	} {
 		if got := shared.CallSEnv(c.env); got != c.want {
@@ -281,7 +281,7 @@ func TestLauncherPassesEnvUnchangedWithoutMappingOrOverrideNotes(t *testing.T) {
 	launchers := filepath.Join(n.root, "launchers")
 	os.MkdirAll(launchers, 0o755)
 	self, _ := os.Executable()
-	for _, name := range []string{"mux-service", "mux-job"} {
+	for _, name := range []string{"loomux-service", "loomux-job"} {
 		os.Symlink(self, filepath.Join(launchers, name))
 	}
 	received := func(launcher string, vars []string) (string, map[string]string) {
@@ -302,9 +302,9 @@ func TestLauncherPassesEnvUnchangedWithoutMappingOrOverrideNotes(t *testing.T) {
 		}
 		return lines[0], got
 	}
-	neutralVars := []string{"MUX_BACKEND=herdr", "MUX_SERVICE_STOP_S=3", "MUX_SERVICE_MACHINE=box2", "MUX_JOB_STOP_S=2",
-		"MUX_JOB_POLL_S=0.5", "MUX_CALL_S=4"}
-	for launcher, tool := range map[string]string{"mux-service": "herdr-service", "mux-job": "herdr-job"} {
+	neutralVars := []string{"LOOMUX_BACKEND=herdr", "LOOMUX_SERVICE_STOP_S=3", "LOOMUX_SERVICE_MACHINE=box2", "LOOMUX_JOB_STOP_S=2",
+		"LOOMUX_JOB_POLL_S=0.5", "LOOMUX_CALL_S=4"}
+	for launcher, tool := range map[string]string{"loomux-service": "herdr-service", "loomux-job": "herdr-job"} {
 		first, got := received(launcher, neutralVars)
 		if first != "tool="+tool {
 			t.Fatalf("%s ran %q", launcher, first)
@@ -322,9 +322,9 @@ func TestLauncherPassesEnvUnchangedWithoutMappingOrOverrideNotes(t *testing.T) {
 			}
 		}
 	}
-	conflicting := []string{"MUX_BACKEND=herdr", "MUX_SERVICE_STOP_S=3", "HERDR_SERVICE_STOP_S=7", "MUX_JOB_STOP_S=3",
-		"HERDR_JOB_STOP_S=2", "MUX_CALL_S=5", "HERDR_CALL_S=9"}
-	for _, launcher := range []string{"mux-service", "mux-job"} {
+	conflicting := []string{"LOOMUX_BACKEND=herdr", "LOOMUX_SERVICE_STOP_S=3", "HERDR_SERVICE_STOP_S=7", "LOOMUX_JOB_STOP_S=3",
+		"HERDR_JOB_STOP_S=2", "LOOMUX_CALL_S=5", "HERDR_CALL_S=9"}
+	for _, launcher := range []string{"loomux-service", "loomux-job"} {
 		_, got := received(launcher, conflicting)
 		for _, entry := range conflicting {
 			key, value, _ := strings.Cut(entry, "=")

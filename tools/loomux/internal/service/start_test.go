@@ -32,10 +32,10 @@ func TestStartOpensTheServicesWorkspaceOnceRecordsThePaneAndRefusesADuplicate(t 
 	}
 	var opened *fakes.Pane
 	fake.do(func() { opened = fake.Panes[pane] })
-	want(t, opened.Argv, []string{"/lib/mux-service-runner", "run", "web", "--token", record.Str("token"), "--", "npm",
+	want(t, opened.Argv, []string{"/lib/loomux-service-runner", "run", "web", "--token", record.Str("token"), "--", "npm",
 		"run", "dev"})
 	want(t, opened.Env, map[string]string{"FAKE_CLI": "/fake/cli", "XDG_STATE_HOME": filepath.Join(root, "state"),
-		"MUX_SERVICE_STOP_S": "2", "MUX_SERVICE_POLL_S": "0.02"})
+		"LOOMUX_SERVICE_STOP_S": "2", "LOOMUX_SERVICE_POLL_S": "0.02"})
 	want(t, []any{record.Value("pane_id"), record.Value("health"), record.Value("backend"),
 		record.Value("session_label")}, []any{pane, "up", "fake", "services"})
 	project, _ := filepath.EvalSymlinks(filepath.Join(root, "project"))
@@ -46,25 +46,25 @@ func TestStartOpensTheServicesWorkspaceOnceRecordsThePaneAndRefusesADuplicate(t 
 		t.Fatal("pinned")
 	}
 	stdout, _ := out.take()
-	want(t, stdout, fmt.Sprintf("started web: workspace %s, pane %s; stop with: mux-service stop web\n", workspace,
+	want(t, stdout, fmt.Sprintf("started web: workspace %s, pane %s; stop with: loomux-service stop web\n", workspace,
 		pane))
 	mustStart(t, svc, root, "api", []string{"true"}, startOptions{})
 	want(t, svc.Store.Read("api").Value("workspace_id"), workspace)
 	want(t, len(fake.named("open_workspace")), 1)
 	_, err := start(svc, root, "web", []string{"true"}, startOptions{})
-	refused(t, err, regexp.QuoteMeta(fmt.Sprintf("web already has pane %s (running); restart it: mux-service restart "+
-		"web, or stop it: mux-service stop web", pane)))
+	refused(t, err, regexp.QuoteMeta(fmt.Sprintf("web already has pane %s (running); restart it: loomux-service restart "+
+		"web, or stop it: loomux-service stop web", pane)))
 	want(t, len(fake.panes("svc-web")), 1)
 }
 
 // test_start_says_its_respawn_and_a_machine_names_itself_in_the_hints
 func TestStartSaysItsRespawnAndAMachineNamesItselfInTheHints(t *testing.T) {
 	root := home(t)
-	os.Setenv("MUX_SERVICE_MACHINE", "box2")
+	os.Setenv("LOOMUX_SERVICE_MACHINE", "box2")
 	svc, _, out := service(t)
 	mustStart(t, svc, root, "tunnel", []string{"ssh", "-N", "box"}, startOptions{respawn: 0.5})
 	stdout, _ := out.take()
-	if !strings.HasSuffix(stdout, "; stop with: mux-service stop tunnel --machine box2; respawns 0.5 s after each "+
+	if !strings.HasSuffix(stdout, "; stop with: loomux-service stop tunnel --machine box2; respawns 0.5 s after each "+
 		"exit\n") {
 		t.Fatal(stdout)
 	}
@@ -136,7 +136,7 @@ func TestWithoutReadyStartWaitsForTheRunnerAndFailsWhenItNeverBegins(t *testing.
 	if err == nil || !strings.HasPrefix(err.Error(), "web: its runner did not begin within 0.3 s. web: workspace ") {
 		t.Fatal(err)
 	}
-	contains(t, err.Error(), fmt.Sprintf("pane %s; stop with: mux-service stop web", panes[0]))
+	contains(t, err.Error(), fmt.Sprintf("pane %s; stop with: loomux-service stop web", panes[0]))
 }
 
 // test_not_ready_says_its_last_output_and_leaves_the_service_up

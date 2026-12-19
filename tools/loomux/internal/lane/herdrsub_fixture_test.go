@@ -141,8 +141,8 @@ func newHerdrSub(t *testing.T) *herdrSub {
 	writeScript(t, l.bin+"/herdr", fakeWrapper("herdr-pids"))
 	l.dropped = []string{"LOOMATIC_LANE", "DOTFILES_LANE", "GIT_CONFIG_", "LANE_MAX_DEPTH"}
 	l.fixed = []string{"FAKE_PANE_PIDS=" + s.panePids, "XDG_CONFIG_HOME=" + s.configHome}
-	os.MkdirAll(s.configHome+"/mux", 0o755)
-	os.WriteFile(s.configHome+"/mux/routing.toml", []byte(coordinatorRoutes), 0o644)
+	os.MkdirAll(s.configHome+"/loomux", 0o755)
+	os.WriteFile(s.configHome+"/loomux/routing.toml", []byte(coordinatorRoutes), 0o644)
 	state := map[string]any{}
 	json.Unmarshal([]byte(fileText(l.state)), &state)
 	state["panes"] = append(anyList(state["panes"]), map[string]any{"pane_id": otherHerdrPane, "tab_id": "w1:t99",

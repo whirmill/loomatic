@@ -24,12 +24,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const childMode = "MUX_JOB_TEST_CHILD"
+const childMode = "LOOMUX_JOB_TEST_CHILD"
 
 var isBSD = runtime.GOOS == "darwin" || strings.HasSuffix(runtime.GOOS, "bsd")
 
 // child runs this test binary as a helper: "execute LOG PGIDFILE COMMAND..." (the runner's execute over records that
-// go nowhere), "quick DIR N" (N quick jobs on a loaded machine), "runner ARGS..." (mux-job over the running fake).
+// go nowhere), "quick DIR N" (N quick jobs on a loaded machine), "runner ARGS..." (loomux-job over the running fake).
 func child(mode string, args []string) int {
 	switch mode {
 	case "execute":
@@ -256,7 +256,7 @@ func TestAFastLeftoverWriterDoesNotHangTheRunner(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(4 * time.Second):
-		t.Fatal("mux-job runner hung draining a fast leftover writer (yes &)")
+		t.Fatal("loomux-job runner hung draining a fast leftover writer (yes &)")
 	}
 	data, err := os.ReadFile(pgidFile)
 	if err != nil {

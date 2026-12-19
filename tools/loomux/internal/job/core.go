@@ -21,7 +21,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// Core is mux-job over one provider: an entry runs Core{Provider, Doc, RunnerArgv}.Main(argv).
+// Core is loomux-job over one provider: an entry runs Core{Provider, Doc, RunnerArgv}.Main(argv).
 type Core struct {
 	Provider provider.Provider
 	Doc      string
@@ -1087,7 +1087,7 @@ func (c *Core) Prune(dryRun, auto bool) error {
 	return nil
 }
 
-// AutoPrune is run's and clean's prune: at most every PruneEveryS, off with MUX_JOB_AUTO_PRUNE=0; never fails.
+// AutoPrune is run's and clean's prune: at most every PruneEveryS, off with LOOMUX_JOB_AUTO_PRUNE=0; never fails.
 func (c *Core) AutoPrune() {
 	if Switch("AUTO_PRUNE") == "0" {
 		return

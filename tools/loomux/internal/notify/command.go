@@ -15,8 +15,8 @@ import (
 )
 
 // Entry is the multi-call binary's entry name for the notifier itself (mux_notify.py's main: hook, send and the
-// command): `mux --as=mux-notify hook claude`, the detached sender `mux --as=mux-notify send`.
-const Entry = "mux-notify"
+// command): `mux --as=loomux-notify hook claude`, the detached sender `mux --as=loomux-notify send`.
+const Entry = "loomux-notify"
 
 // Deps are the notifier's seams; the zero value is the process's own.
 type Deps struct {
@@ -24,7 +24,7 @@ type Deps struct {
 	Stdout, Stderr io.Writer
 	// Env is the environment (nil: the process's).
 	Env shared.Env
-	// Self is the argv prefix that runs this notifier's entry (nil: this executable with --as=mux-notify); the
+	// Self is the argv prefix that runs this notifier's entry (nil: this executable with --as=loomux-notify); the
 	// detached sender is Self + "send".
 	Self []string
 }
@@ -122,7 +122,7 @@ func hook(harness, raw string, d Deps) int {
 		return 0
 	}
 	if len(config.problems()) > 0 {
-		logError("notify is on but its config is incomplete: mux notify status", env)
+		logError("notify is on but its config is incomplete: loomux notify status", env)
 		return 0
 	}
 	var payload any = pyjson.NewObject()
@@ -187,7 +187,7 @@ func statusReport(config Config, env shared.Env) *pyjson.Object {
 	return report
 }
 
-// Command is `mux notify on|off|status|test`.
+// Command is `loomux notify on|off|status|test`.
 func Command(argv []string, d Deps) int {
 	stdout, stderr, env := d.stdout(), d.stderr(), d.Env
 	parser := cli.New(prog, "Forward root-session questions to ntfy (docs/notify.md).")
@@ -239,7 +239,7 @@ func Command(argv []string, d Deps) int {
 			fmt.Fprintf(stderr, "%s: not switched on: %s\n", prog, strings.Join(problems, "; "))
 			return 2
 		}
-		if err := saveConfig(config, configPath(env)); err != nil {
+		if err := saveConfig(config, configWritePath(env)); err != nil {
 			return crash(stderr, err)
 		}
 		if scheme, host := splitURL(config.Server); scheme == "http" && host != "127.0.0.1" && host != "localhost" &&
@@ -260,7 +260,7 @@ func Command(argv []string, d Deps) int {
 			return 0
 		}
 		config.Enabled = false
-		if err := saveConfig(config, configPath(env)); err != nil {
+		if err := saveConfig(config, configWritePath(env)); err != nil {
 			return crash(stderr, err)
 		}
 		fmt.Fprintf(stdout, "%s: off\n", prog)
@@ -280,7 +280,7 @@ func Command(argv []string, d Deps) int {
 			line += fmt.Sprintf(", server %s, topic %s, token %s (%s), priority %d", report.Str("server_host"),
 				report.Str("topic"), report.Str("token"), config.TokenEnv, config.Priority)
 		} else {
-			line += " (not configured: mux notify on --server URL --topic NAME)"
+			line += " (not configured: loomux notify on --server URL --topic NAME)"
 		}
 		fmt.Fprintln(stdout, line)
 		for _, problem := range report.Value("problems").([]any) {
@@ -297,7 +297,7 @@ func Command(argv []string, d Deps) int {
 		fmt.Fprintf(stderr, "%s: cannot test: %s\n", prog, strings.Join(problems, "; "))
 		return 2
 	}
-	err = post(config, message{title: "mux notify test",
+	err = post(config, message{title: "loomux notify test",
 		body: "Test from " + hostname() + ": root-session questions reach this topic.",
 		tags: []string{"white_check_mark"}, priority: 3}, env)
 	if err != nil {

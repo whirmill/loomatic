@@ -31,8 +31,8 @@ func chainOf(routes ...string) string {
 
 func (f *forward) tables(here, there string) {
 	for _, root := range [][2]string{{f.base + "/config", here}, {f.base + "/peer-config", there}} {
-		os.MkdirAll(root[0]+"/mux", 0o755)
-		os.WriteFile(root[0]+"/mux/routing.toml", []byte(root[1]), 0o644)
+		os.MkdirAll(root[0]+"/loomux", 0o755)
+		os.WriteFile(root[0]+"/loomux/routing.toml", []byte(root[1]), 0o644)
 	}
 }
 
@@ -65,7 +65,7 @@ func TestBillingListedHereButNotThereIsRefusedThereWithNothingMade(t *testing.T)
 	f := newForward(t)
 	f.tables(forwardRoutes+forwardListed, peerRoutes+forwardDenied)
 	refused := f.roleStartThere()
-	if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/mux/routing.toml") ||
+	if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") ||
 		exists(f.base+"/pi.log") || !f.noTabThere() || exists(f.lanes+"/fix-x/.meta/forward.json") {
 		t.Error(refused)
 	}
@@ -95,7 +95,7 @@ func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 			why = "it was started without --role"
 		}
 		if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, why) ||
-			!strings.Contains(refused.stderr, f.base+"/peer-config/mux/routing.toml") {
+			!strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") {
 			t.Error(extra, refused)
 		}
 	}
@@ -300,7 +300,7 @@ func TestAListedMeteredEntryReachedOverMachineIsBilledThere(t *testing.T) {
 	f.tables(here, peerRoutes+forwardDenied)
 	refused := f.roleStartThere("FAKE_PEER_LOGGED_OUT=1")
 	if refused.code != 1 || !strings.Contains(refused.stderr, "role review: skipped claude / claude-a (login check failed: box2: claude is not logged in") ||
-		!strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/mux/routing.toml") ||
+		!strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") ||
 		strings.Contains(refused.stdout, "FALLBACK") || exists(f.base+"/pi.log") || exists(f.lanes+"/fix-x/.meta/forward.json") {
 		t.Fatal(refused)
 	}

@@ -29,14 +29,14 @@ func captured(fn func()) string {
 	return out.String()
 }
 
-// terminal is a pseudo-terminal named by MUX_NOTICE_TTY, and what it received within wait.
+// terminal is a pseudo-terminal named by LOOMUX_NOTICE_TTY, and what it received within wait.
 func terminal(t *testing.T) func(wait time.Duration) string {
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { master.Close(); slave.Close() })
-	t.Setenv("MUX_NOTICE_TTY", slave.Name())
+	t.Setenv("LOOMUX_NOTICE_TTY", slave.Name())
 	chunks := make(chan string, 16)
 	go func() {
 		buffer := make([]byte, 4096)
@@ -81,14 +81,14 @@ func TestNotifyReachesTheUser(t *testing.T) {
 			out := captured(func() { h.p.Notify("Job x done", "x: finished", "done", true, false) })
 			want(t, out, "\x1b]9;x: finished\x07")
 			read := terminal(t)
-			h.p.Notify("mux-job wait", "first\nlast", "request", false, false)
-			want(t, read(5*time.Second), "\x1b]9;mux-job wait: first last\x07")
+			h.p.Notify("loomux-job wait", "first\nlast", "request", false, false)
+			want(t, read(5*time.Second), "\x1b]9;loomux-job wait: first last\x07")
 			return
 		}
 		h.p.Notify("Job x done", "x: finished", "done", true, false)
-		h.p.Notify("mux-job wait", "first\nmiddle\nlast", "request", false, false)
+		h.p.Notify("loomux-job wait", "first\nmiddle\nlast", "request", false, false)
 		want(t, h.load()["notices"], []any{[]any{"Job x done", "x: finished", "done"},
-			[]any{"mux-job wait", "first … last", "request"}})
+			[]any{"loomux-job wait", "first … last", "request"}})
 	})
 }
 
@@ -183,8 +183,8 @@ func TestSidebarStatusNeverFailsItsCaller(t *testing.T) {
 			provider.StatusOptions{Record: "r1", Badge: "b"})
 		h.p.SidebarStatus(pyjson.NewObject(key, h.gonePane, "pane_pid", int64(1)), "job-x", "loomatic:mux-job",
 			"clear", "", provider.StatusOptions{})
-		t.Setenv("MUX_JOB_HERDR", filepath.Join(h.base, "no-such-herdr"))
-		t.Setenv("MUX_JOB_REX", filepath.Join(h.base, "no-such-rex"))
+		t.Setenv("LOOMUX_JOB_HERDR", filepath.Join(h.base, "no-such-herdr"))
+		t.Setenv("LOOMUX_JOB_REX", filepath.Join(h.base, "no-such-rex"))
 		h.p.SidebarStatus(pyjson.NewObject(key, h.caller), "", "lane-heavy", "working", "queued",
 			provider.StatusOptions{Record: "r1", Badge: "b"})
 	})
@@ -193,19 +193,19 @@ func TestSidebarStatusNeverFailsItsCaller(t *testing.T) {
 // test_prepare_notify_keeps_what_a_later_notice_needs
 func TestPrepareNotifyKeepsWhatALaterNoticeNeeds(t *testing.T) {
 	each(t, real, func(t *testing.T, h *harness) {
-		os.Unsetenv("MUX_NOTICE_TTY")
+		os.Unsetenv("LOOMUX_NOTICE_TTY")
 		h.p.PrepareNotify()
 		if h.name == "rex" {
-			if os.Getenv("MUX_NOTICE_TTY") == "" {
+			if os.Getenv("LOOMUX_NOTICE_TTY") == "" {
 				t.Fatal("no terminal remembered")
 			}
-			t.Setenv("MUX_NOTICE_TTY", "/dev/pts/chosen")
+			t.Setenv("LOOMUX_NOTICE_TTY", "/dev/pts/chosen")
 			h.p.PrepareNotify()
-			want(t, os.Getenv("MUX_NOTICE_TTY"), "/dev/pts/chosen")
+			want(t, os.Getenv("LOOMUX_NOTICE_TTY"), "/dev/pts/chosen")
 			return
 		}
-		_, chosen := os.LookupEnv("MUX_NOTICE_TTY")
-		_, anchored := os.LookupEnv("MUX_NOTICE_TTY_ANCHOR")
+		_, chosen := os.LookupEnv("LOOMUX_NOTICE_TTY")
+		_, anchored := os.LookupEnv("LOOMUX_NOTICE_TTY_ANCHOR")
 		if chosen || anchored {
 			t.Fatal("a Herdr notice remembered a terminal")
 		}
@@ -256,7 +256,7 @@ func TestChildEnvNamesTheSeamsCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		variable := map[string]string{"rex": "MUX_JOB_REX", "herdr": "MUX_JOB_HERDR"}[h.name]
+		variable := map[string]string{"rex": "LOOMUX_JOB_REX", "herdr": "LOOMUX_JOB_HERDR"}[h.name]
 		want(t, env, []provider.KV{{Key: variable, Value: filepath.Join(h.bin, h.name)}})
 	})
 }

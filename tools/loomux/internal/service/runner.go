@@ -1,6 +1,6 @@
 package service
 
-// mux-service's runner, inside the service's pane, the same on every provider (mux_service/runner.py): it records its
+// loomux-service's runner, inside the service's pane, the same on every provider (mux_service/runner.py): it records its
 // PID and pane, then runs the command until it ends for good (a header before each run, one line after each exit, the
 // --ready line watched on every run, the respawn backoff, a Ctrl-C by hand that stops it for good); then it execs your
 // login shell (with a lane's markers for a lane's service), ends quietly on a deliberate stop, or records gone_at and
@@ -25,7 +25,8 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// Source is who reports a service's status (Rex's program status app: mux-service).
+// Source is who reports a service's status (Rex's program status app); its former mux name is kept: a runner of
+// either release reports and clears the same status.
 const Source = "loomatic:mux-service"
 
 // HangupGraceS is how long the runner waits for its own SIGHUP after the command died of one.

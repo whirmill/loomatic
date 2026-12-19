@@ -115,13 +115,13 @@ func TestSubDriveNeverDetachesOrRedepthsChildAcrossBackends(t *testing.T) {
 	_, rexEnv := s.rexBesideHerdr()
 	sub, subEnv := s.startSub("sub-a", nil)
 	s.startChild(subEnv, "child-1", nil)
-	cross := joined(rexEnv, subEnv, []string{"MUX_BACKEND=rex", "REX_BLOCK=" + rexCaller})
+	cross := joined(rexEnv, subEnv, []string{"LOOMUX_BACKEND=rex", "REX_BLOCK=" + rexCaller})
 	for _, argv := range [][]string{{"send", "child-1", "hi", "--no-wait"}, {"brief", "child-1", "--task", s.task, "--read-only"},
 		{"put", "child-1", s.payload, "--name", "to.txt"}} {
 		s.runInPane(sub["pane_id"].(string), argv, cross...)
 		after := s.record("child-1")
 		if !sameAny([]any{after["coordinator"], after["parent"], after["depth"]}, sub["pane_id"], "sub-a", 2) {
-			t.Fatalf("sub %s under MUX_BACKEND=rex detached or re-depthed child-1: %v", argv[0], after)
+			t.Fatalf("sub %s under LOOMUX_BACKEND=rex detached or re-depthed child-1: %v", argv[0], after)
 		}
 	}
 	refusedClean(t, s.lane([]string{"close", "sub-a"}, rexEnv...), "plain close sub-a must still refuse while child-1 lives")
@@ -131,7 +131,7 @@ func TestSubCrossMuxStartPinsCoordinatorAndSubtreeOwnership(t *testing.T) {
 	s := newHerdrSub(t)
 	_, rexEnv := s.rexBesideHerdr()
 	sub, subEnv := s.startSub("sub-a", nil)
-	cross := joined(rexEnv, subEnv, []string{"MUX_BACKEND=rex", "REX_BLOCK=" + rexCaller})
+	cross := joined(rexEnv, subEnv, []string{"LOOMUX_BACKEND=rex", "REX_BLOCK=" + rexCaller})
 	for _, test := range []struct {
 		name string
 		env  []string

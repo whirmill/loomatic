@@ -156,12 +156,11 @@ func TestLaneguardHintsNameLaneWatchAndWait(t *testing.T) {
 	}
 }
 
-// repoGuardAllowlist is the Python test's REPO_GUARD_ALLOWLIST (mux-go's Go paths included).
+// repoGuardAllowlist is the Python test's REPO_GUARD_ALLOWLIST, its Go paths (the Python files it named went with
+// the switchover, #310).
 var repoGuardAllowlist = map[string]bool{
-	"docs/cleanup.md": true, "tools/mux/tests/lane/test_lane_only_engine.py": true,
-	"tools/mux/tests/lane/test_lane_state_dir_and_wakes.py": true, "tools/mux/tests/lane/test_lane_heavy_only.py": true,
-	"tools/mux/tests/tools/test_mux_neutral_env.py": true, "tools/mux/internal/heavy/only_test.go": true,
-	"tools/mux/cmd/mux/neutral_test.go": true, "tools/mux/cmd/mux/neutral_jobs_test.go": true,
+	"docs/cleanup.md": true, "tools/loomux/internal/heavy/only_test.go": true,
+	"tools/loomux/cmd/loomux/neutral_test.go": true, "tools/loomux/cmd/loomux/neutral_jobs_test.go": true,
 }
 
 // legacyName is the Python test's LEGACY_LANE_RE (Go's regexp has no lookahead: the excluded continuations are

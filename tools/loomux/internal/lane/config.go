@@ -41,7 +41,7 @@ var (
 	JobMinS             float64
 	JobNoticeS          float64 // LANE_JOB_NOTICE_S (1200)
 	HarnessGraceS       float64
-	CallS               float64 // LANE_CALL_S, else MUX_CALL_S (60)
+	CallS               float64 // LANE_CALL_S, else LOOMUX_CALL_S (60)
 	LockTimeoutS        float64
 	CodexQueueTimeoutS  float64
 	PruneDays           float64 // LANE_PRUNE_DAYS (14)

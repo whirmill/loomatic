@@ -168,11 +168,11 @@ func TestMain(m *testing.M) {
 			if backend, chosen := os.LookupEnv(backendEnv); chosen {
 				os.Exit(Main(os.Args[1:], backend))
 			}
-			// The launcher's choice, as cmd/mux makes it (MUX_BACKEND, a Herdr pane, a Rex terminal, the config).
+			// The launcher's choice, as cmd/loomux makes it (LOOMUX_BACKEND, a Herdr pane, a Rex terminal, the config).
 			os.Exit(dispatch.Main("lane", os.Args[1:], dispatch.Deps{Lane: Main}))
 		case "lane-runner":
 			os.Exit(RunnerMain(os.Args[1:]))
-		case "lane-heavy": // cmd/mux's lane-heavy entry: the in-process live count from this engine
+		case "lane-heavy": // cmd/loomux's lane-heavy entry: the in-process live count from this engine
 			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: HeavyLive}))
 		}
 	}

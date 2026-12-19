@@ -199,7 +199,7 @@ func or(a, b any) any {
 	return b
 }
 
-// users is who else uses a checkout: live lane records (Herdr's and Rex's), herdr-service and Rex mux-service
+// users is who else uses a checkout: live lane records (Herdr's and Rex's), herdr-service and Rex loomux-service
 // records, Herdr panes and Rex blocks, never the caller. A record is live while its pane or block is, or while its
 // backend does not answer. note is why Rex blocks were not counted, once the run asked Rex and it did not answer.
 type users struct {
@@ -328,7 +328,7 @@ func contains(values []any, value any) bool {
 type recordFolder struct{ kind, folder, pattern, label string }
 
 var recordFolders = []recordFolder{{"lane", "lane", "*/.meta/lane.json", "%s"},
-	{"service", "herdr-service", "*.json", "svc-%s"}, {"service", "mux-service/rex", "*.json", ""}}
+	{"service", "herdr-service", "*.json", "svc-%s"}, {"service", "loomux-service/rex", "*.json", ""}}
 
 // of is who uses the checkout at top (a realpath), never the caller (its pane ownPane, its $REX_BLOCK).
 func (u *users) of(top, ownPane string) []string {
@@ -348,7 +348,7 @@ func (u *users) of(top, ownPane string) []string {
 		state = filepath.Join(home(), ".local/state")
 	}
 	for _, kind := range recordFolders {
-		records, _ := filepath.Glob(filepath.Join(globEscape(filepath.Join(state, kind.folder)), kind.pattern))
+		records, _ := filepath.Glob(filepath.Join(globEscape(shared.StatePath(state, strings.Split(kind.folder, "/")...)), kind.pattern))
 		for _, record := range records {
 			stem := strings.TrimSuffix(filepath.Base(record), ".json")
 			if kind.kind == "lane" {
@@ -377,7 +377,7 @@ func (u *users) of(top, ownPane string) []string {
 			if !inside(data.Value("cwd"), top) {
 				continue
 			}
-			if kind.folder == "mux-service/rex" || (kind.kind == "lane" && data.Value("backend") == "rex") {
+			if kind.folder == "loomux-service/rex" || (kind.kind == "lane" && data.Value("backend") == "rex") {
 				id := data.Value("pane_id")
 				if kind.kind == "service" {
 					id = data.Value("block_id")

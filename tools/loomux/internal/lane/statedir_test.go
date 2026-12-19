@@ -97,7 +97,7 @@ func readerGitFF(t *testing.T, folder string, flat bool) bool {
 		key, value, _ := strings.Cut(entry, "=")
 		t.Setenv(key, value)
 	}
-	for _, key := range []string{"HERDR_PANE_ID", "REX_BLOCK", "MUX_BACKEND", "HERDR_ENV"} {
+	for _, key := range []string{"HERDR_PANE_ID", "REX_BLOCK", "LOOMUX_BACKEND", "HERDR_ENV"} {
 		unsetenv(t, key)
 	}
 	origin, upstream, clone := root+"/origin.git", root+"/upstream", root+"/clone"

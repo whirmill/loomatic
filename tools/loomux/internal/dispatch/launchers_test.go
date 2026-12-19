@@ -1,9 +1,9 @@
 package dispatch
 
 // tools/mux/tests/tools/test_mux_launchers.py: the launchers as processes (this test binary run again as the launcher
-// named by MUX_LAUNCHER_TEST_TOOL), against fake herdr-job and herdr-service on PATH. Its Rex job and service print
+// named by LOOMUX_LAUNCHER_TEST_TOOL), against fake herdr-job and herdr-service on PATH. Its Rex job and service print
 // their arguments (the Python test's rex_tree); lane and lane-heavy print theirs (the lane engine's and mux_heavy's
-// own launcher cases are ported with them, in cmd/mux).
+// own launcher cases are ported with them, in cmd/loomux).
 
 import (
 	"bytes"
@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	launcherTool = "MUX_LAUNCHER_TEST_TOOL"
-	launcherHere = "MUX_LAUNCHER_TEST_HERE"
+	launcherTool = "LOOMUX_LAUNCHER_TEST_TOOL"
+	launcherHere = "LOOMUX_LAUNCHER_TEST_HERE"
 )
 
 // launcher runs dispatch.Main as the named launcher.
@@ -51,7 +51,7 @@ func anys(values []string) []any {
 const fakeHerdrTool = `#!/bin/sh
 echo "tool=$(basename "$0")"
 for a in "$@"; do echo "arg=$a"; done
-env | grep -E '^(HERDR|MUX)_(LANE|HEAVY|SERVICE|JOB|CALL)_' | sort | sed 's/^/env=/'
+env | grep -E '^(HERDR|LOOMUX|MUX)_(LANE|HEAVY|SERVICE|JOB|CALL)_' | sort | sed 's/^/env=/'
 if [ -n "${FAKE_STDIN:-}" ]; then echo "stdin=$(cat)"; fi
 exit "${FAKE_STATUS:-0}"
 `
@@ -94,7 +94,7 @@ func (l *launchers) run(tool string, args []string, here, stdin string, env ...s
 
 func (l *launchers) backend(env ...string) map[string]any {
 	l.t.Helper()
-	done := l.run("mux", []string{"backend", "--json"}, "", "", env...)
+	done := l.run("loomux", []string{"backend", "--json"}, "", "", env...)
 	if done.code != 0 {
 		l.t.Fatal(done.stderr)
 	}
@@ -103,7 +103,7 @@ func (l *launchers) backend(env ...string) map[string]any {
 	return out
 }
 
-func (l *launchers) config() string { return filepath.Join(l.home, ".config/mux/config.toml") }
+func (l *launchers) config() string { return filepath.Join(l.home, ".config/loomux/config.toml") }
 
 func (l *launchers) record(parts ...string) {
 	directory := filepath.Join(append([]string{l.home, ".local/state"}, parts[:len(parts)-1]...)...)
@@ -120,34 +120,34 @@ func TestSelectionOrder(t *testing.T) {
 	want(t, l.backend(), obj{"backend": nil, "reason": nil, "config": config})
 	want(t, l.backend("REX_BLOCK=block:1")["backend"], "rex")
 	want(t, l.backend("REX_BLOCK=block:1", "HERDR_ENV=1")["backend"], "herdr")
-	want(t, l.backend("REX_BLOCK=block:1", "HERDR_ENV=1", "MUX_BACKEND=rex")["reason"], "MUX_BACKEND")
+	want(t, l.backend("REX_BLOCK=block:1", "HERDR_ENV=1", "LOOMUX_BACKEND=rex")["reason"], "LOOMUX_BACKEND")
 	os.MkdirAll(filepath.Dir(config), 0o755)
 	os.WriteFile(config, []byte("backend = \"rex\"\n"), 0o644)
 	want(t, l.backend(), obj{"backend": "rex", "reason": config, "config": config})
 	want(t, l.backend("HERDR_ENV=1")["backend"], "herdr")
 	xdg := filepath.Join(l.tmp, "xdg")
-	os.MkdirAll(filepath.Join(xdg, "mux"), 0o755)
-	os.WriteFile(filepath.Join(xdg, "mux/config.toml"), []byte("backend = \"herdr\"\n"), 0o644)
-	want(t, l.backend("XDG_CONFIG_HOME=" + xdg)["reason"], filepath.Join(xdg, "mux/config.toml"))
-	want(t, l.run("mux", []string{"backend"}, "", "").stdout, fmt.Sprintf("rex (%s)\n", config))
+	os.MkdirAll(filepath.Join(xdg, "loomux"), 0o755)
+	os.WriteFile(filepath.Join(xdg, "loomux/config.toml"), []byte("backend = \"herdr\"\n"), 0o644)
+	want(t, l.backend("XDG_CONFIG_HOME=" + xdg)["reason"], filepath.Join(xdg, "loomux/config.toml"))
+	want(t, l.run("loomux", []string{"backend"}, "", "").stdout, fmt.Sprintf("rex (%s)\n", config))
 }
 
 // test_invalid_choices_fail
 func TestInvalidChoicesFail(t *testing.T) {
 	l := newLaunchers(t)
-	done := l.run("lane", []string{"status"}, "", "", "MUX_BACKEND=tmux")
+	done := l.run("lane", []string{"status"}, "", "", "LOOMUX_BACKEND=tmux")
 	want(t, []any{done.code, done.stdout}, []any{2, ""})
-	has(t, done.stderr, "MUX_BACKEND='tmux' is not one of rex, herdr")
+	has(t, done.stderr, "LOOMUX_BACKEND='tmux' is not one of rex, herdr")
 	os.MkdirAll(filepath.Dir(l.config()), 0o755)
 	for text, message := range map[string]string{"backend = \"zellij\"\n": "is not one of",
 		"backend = \n": "cannot read"} {
 		os.WriteFile(l.config(), []byte(text), 0o644)
-		done := l.run("mux", []string{"backend"}, "", "")
+		done := l.run("loomux", []string{"backend"}, "", "")
 		want(t, done.code, 2)
 		has(t, done.stderr, message)
 	}
-	want(t, l.run("mux", []string{"frontend"}, "", "").code, 2)
-	want(t, l.run("mux", []string{"--help"}, "", "").code, 0)
+	want(t, l.run("loomux", []string{"frontend"}, "", "").code, 2)
+	want(t, l.run("loomux", []string{"--help"}, "", "").code, 0)
 }
 
 // test_backend_set_writes_this_machines_choice
@@ -156,27 +156,27 @@ func TestBackendSetWritesThisMachinesChoice(t *testing.T) {
 	config := l.config()
 	read := func() string { data, _ := os.ReadFile(config); return string(data) }
 	mode := func() os.FileMode { info, _ := os.Stat(config); return info.Mode().Perm() }
-	done := l.run("mux", []string{"backend", "set", "herdr"}, "", "")
+	done := l.run("loomux", []string{"backend", "set", "herdr"}, "", "")
 	want(t, []any{done.code, done.stderr, done.stdout}, []any{0, "", fmt.Sprintf("backend = \"herdr\" written to %s\n",
 		config)})
 	want(t, []any{read(), mode()}, []any{"backend = \"herdr\"\n", os.FileMode(0o644)})
 	want(t, l.backend(), obj{"backend": "herdr", "reason": config, "config": config})
 	os.WriteFile(config, []byte("# mine\nfoo = 1 # kept\nbackend = \"herdr\"\n\n[table]\nbackend = \"other\"\n"), 0o644)
 	os.Chmod(config, 0o600)
-	want(t, l.run("mux", []string{"backend", "set", "rex"}, "", "").code, 0)
+	want(t, l.run("loomux", []string{"backend", "set", "rex"}, "", "").code, 0)
 	want(t, read(), "# mine\nfoo = 1 # kept\nbackend = \"rex\"\n\n[table]\nbackend = \"other\"\n")
 	want(t, mode(), os.FileMode(0o600))
 	os.WriteFile(config, []byte("foo = \"bar\"\n[table]\nx = 1"), 0o644)
-	want(t, l.run("mux", []string{"backend", "set", "herdr"}, "", "").code, 0)
+	want(t, l.run("loomux", []string{"backend", "set", "herdr"}, "", "").code, 0)
 	want(t, read(), "foo = \"bar\"\nbackend = \"herdr\"\n[table]\nx = 1\n")
-	want(t, l.run("mux", []string{"backend", "set", "herdr"}, "", "").stdout,
+	want(t, l.run("loomux", []string{"backend", "set", "herdr"}, "", "").stdout,
 		fmt.Sprintf("backend = \"herdr\" already in %s\n", config))
 	entries, _ := os.ReadDir(filepath.Dir(config))
 	want(t, len(entries), 1)
 	xdg := filepath.Join(l.tmp, "xdg")
-	done = l.run("mux", []string{"backend", "set", "rex"}, "", "", "XDG_CONFIG_HOME="+xdg, "HERDR_ENV=1")
+	done = l.run("loomux", []string{"backend", "set", "rex"}, "", "", "XDG_CONFIG_HOME="+xdg, "HERDR_ENV=1")
 	want(t, done.code, 0)
-	data, _ := os.ReadFile(filepath.Join(xdg, "mux/config.toml"))
+	data, _ := os.ReadFile(filepath.Join(xdg, "loomux/config.toml"))
 	want(t, string(data), "backend = \"rex\"\n")
 	has(t, done.stdout, "here herdr still wins (inside a Herdr pane (HERDR_ENV=1))")
 }
@@ -186,18 +186,18 @@ func TestBackendSetRefusesWithoutWriting(t *testing.T) {
 	l := newLaunchers(t)
 	config := l.config()
 	for _, args := range [][]string{{"set", "tmux"}, {"set"}, {"set", "rex", "herdr"}} {
-		want(t, l.run("mux", append([]string{"backend"}, args...), "", "").code, 2)
+		want(t, l.run("loomux", append([]string{"backend"}, args...), "", "").code, 2)
 		if _, err := os.Stat(config); err == nil {
 			t.Fatal("written")
 		}
 	}
-	has(t, l.run("mux", []string{"backend", "set", "tmux"}, "", "").stderr,
-		"backend 'tmux' is not one of rex, herdr (usage: mux backend set rex|herdr)")
+	has(t, l.run("loomux", []string{"backend", "set", "tmux"}, "", "").stderr,
+		"backend 'tmux' is not one of rex, herdr (usage: loomux backend set rex|herdr)")
 	os.MkdirAll(filepath.Dir(config), 0o755)
 	for _, test := range [][2]string{{"backend = \n", "cannot read"}, {"x = [\n[1],\n]\n", "cannot set backend in"},
 		{"\"backend\" = \"rex\"\n", "cannot set backend in"}} {
 		os.WriteFile(config, []byte(test[0]), 0o644)
-		done := l.run("mux", []string{"backend", "set", "herdr"}, "", "")
+		done := l.run("loomux", []string{"backend", "set", "herdr"}, "", "")
 		want(t, done.code, 2)
 		has(t, done.stderr, test[1])
 		data, _ := os.ReadFile(config)
@@ -207,7 +207,7 @@ func TestBackendSetRefusesWithoutWriting(t *testing.T) {
 	target := filepath.Join(l.tmp, "elsewhere.toml")
 	os.WriteFile(target, []byte("backend = \"rex\"\n"), 0o644)
 	os.Symlink(target, config)
-	done := l.run("mux", []string{"backend", "set", "herdr"}, "", "")
+	done := l.run("loomux", []string{"backend", "set", "herdr"}, "", "")
 	want(t, done.code, 2)
 	has(t, done.stderr, "is a symlink")
 	data, _ := os.ReadFile(target)

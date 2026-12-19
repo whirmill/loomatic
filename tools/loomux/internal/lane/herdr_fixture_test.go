@@ -36,7 +36,7 @@ func newHerdrCLIFixture(t *testing.T) *herdrCLIFixture {
 }
 
 func (f *herdrCLIFixture) env(extra ...string) []string {
-	base := []string{"MUX_BACKEND=herdr", "PATH=" + gokit.SystemPath(f.bin), "FAKE_LOG=" + f.calls, "XDG_STATE_HOME=" + f.state,
+	base := []string{"LOOMUX_BACKEND=herdr", "PATH=" + gokit.SystemPath(f.bin), "FAKE_LOG=" + f.calls, "XDG_STATE_HOME=" + f.state,
 		"FAKE_WAIT=done", "CODEX_HOME=" + f.base + "/codex-home", "HERDR_SOCKET_PATH=" + f.base + "/no-herdr.sock",
 		"HERDR_PANE_ID=w9:p9", fmt.Sprintf("FAKE_SHELL_PID=%d", shellStandIn()), fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()),
 		testChildEnv + "=1"}

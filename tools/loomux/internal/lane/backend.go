@@ -7,7 +7,6 @@ package lane
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
@@ -57,14 +56,10 @@ var LauncherLabels = shared.BackendLabels
 
 // NoChoice is the refusal of a call that needs the launcher's backend when `lane` has none (exit 2).
 func NoChoice() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		base = filepath.Join(userHome(), ".config")
-	}
-	config := filepath.Join(base, "mux", "config.toml")
-	return fmt.Sprintf("no backend chosen (not inside Rex or Herdr, no MUX_BACKEND, no backend in %s) and no lane "+
-		"record names one; there is no built-in one: run `mux backend set rex|herdr` on this machine, or set "+
-		"MUX_BACKEND=rex|herdr", config)
+	config := shared.ConfigFile(nil, "config.toml")
+	return fmt.Sprintf("no backend chosen (not inside Rex or Herdr, no LOOMUX_BACKEND, no backend in %s) and no lane "+
+		"record names one; there is no built-in one: run `loomux backend set rex|herdr` on this machine, or set "+
+		"LOOMUX_BACKEND=rex|herdr", config)
 }
 
 // userHome is Path.home().

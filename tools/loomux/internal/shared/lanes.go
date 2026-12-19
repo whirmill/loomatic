@@ -17,7 +17,7 @@ import (
 const LanePrefix = "LANE_"
 
 // CallSNames are the bound of one multiplexer call: the first set wins.
-var CallSNames = []string{"LANE_CALL_S", "MUX_CALL_S"}
+var CallSNames = []string{"LANE_CALL_S", "LOOMUX_CALL_S"}
 
 // FirstEnv is the value of the first of names set to a non-empty value, else fallback.
 func FirstEnv(names []string, fallback string, env Env) string {
@@ -357,7 +357,7 @@ func ServiceLane(given *pyjson.Object, env Env) *pyjson.Object {
 	return pyjson.NewObject("name", name)
 }
 
-// CallSEnv is the raw call bound: LANE_CALL_S, else MUX_CALL_S, else "".
+// CallSEnv is the raw call bound: LANE_CALL_S, else LOOMUX_CALL_S, else "".
 func CallSEnv(env Env) string { return FirstEnv(CallSNames, "", env) }
 
 var (

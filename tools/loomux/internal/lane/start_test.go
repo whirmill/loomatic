@@ -168,7 +168,7 @@ func TestARoleTakesItsRouteFromTheRoutingTable(t *testing.T) {
 	start := lastOf(l.callsOf("agent start"))
 	record := l.record("lane-w")
 	if done.code != 0 || !strings.Contains(done.stdout, "role writer: claude / claude-opus-5-5 / high (from "+
-		strings.TrimPrefix(env, "XDG_CONFIG_HOME=")+"/mux/routing.toml)") || !strings.Contains(start, "--kind claude") ||
+		strings.TrimPrefix(env, "XDG_CONFIG_HOME=")+"/loomux/routing.toml)") || !strings.Contains(start, "--kind claude") ||
 		!strings.HasSuffix(start, "--model claude-opus-5-5 --effort high") || record["kind"] != "claude" ||
 		record["model"] != "claude-opus-5-5" || record["effort"] != "high" || record["role"] != "writer" {
 		t.Fatal(done)
@@ -248,15 +248,15 @@ func TestARetiredRoleSectionIsRefusedNamingIt(t *testing.T) {
 func TestTheMissingTableRefusalNamesTheExampleWhereTheCheckoutHoldsIt(t *testing.T) {
 	l := newLifecycle(t)
 	done := l.start("lane-z", []string{"--role", "writer", "--cwd", l.cwd}, l.routing("", false))
-	if _, err := os.Stat(gokit.RepoPath(t, "tools/mux/routing.example.toml")); done.code == 0 || err != nil ||
-		!strings.Contains(done.stderr, "copy tools/mux/routing.example.toml from the Loomatic repository") ||
-		RoutingExample != "tools/mux/routing.example.toml" {
+	if _, err := os.Stat(gokit.RepoPath(t, "tools/loomux/routing.example.toml")); done.code == 0 || err != nil ||
+		!strings.Contains(done.stderr, "copy tools/loomux/routing.example.toml from the Loomatic repository") ||
+		RoutingExample != "tools/loomux/routing.example.toml" {
 		t.Error(done)
 	}
 }
 
 func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
-	example := gokit.RepoPath(t, "tools/mux/routing.example.toml")
+	example := gokit.RepoPath(t, "tools/loomux/routing.example.toml")
 	chains, err := LoadTable(example)
 	if err != nil {
 		t.Fatal(err)
@@ -320,11 +320,11 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 	t.Setenv("HOME", "/h")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	os.Unsetenv("XDG_CONFIG_HOME")
-	if TablePath() != "/h/.config/mux/routing.toml" {
+	if TablePath() != "/h/.config/loomux/routing.toml" {
 		t.Error(TablePath())
 	}
 	t.Setenv("XDG_CONFIG_HOME", "/x")
-	if TablePath() != "/x/mux/routing.toml" {
+	if TablePath() != "/x/loomux/routing.toml" {
 		t.Error(TablePath())
 	}
 }

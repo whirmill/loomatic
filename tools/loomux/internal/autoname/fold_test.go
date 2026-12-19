@@ -24,10 +24,10 @@ for c in range(0x80, 0x110000):
         print("%x %s" % (c, re.sub(r"[^A-Za-z0-9]", "_", a)))
 `
 
-// python is the interpreter for the differential checks: MUX_TEST_PYTHON, else the repository's uv environment, else
+// python is the interpreter for the differential checks: LOOMUX_TEST_PYTHON, else the repository's uv environment, else
 // python3 on PATH; "" when none is there.
 func python(t *testing.T) string {
-	if found := os.Getenv("MUX_TEST_PYTHON"); found != "" {
+	if found := os.Getenv("LOOMUX_TEST_PYTHON"); found != "" {
 		return found
 	}
 	if venv := gokit.RepoPath(t, ".venv/bin/python"); exists(venv) {

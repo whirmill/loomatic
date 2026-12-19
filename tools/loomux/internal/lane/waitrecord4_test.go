@@ -1,7 +1,7 @@
 package lane
 
 // tools/mux/tests/lane/test_lane_wait_record.py, part 4: a result or checkpoint before the lane exits, bare panes'
-// own mux-jobs, the fan-out's re-arm, the delivery row, a forwarded watch's replacement marker and late commits.
+// own loomux-jobs, the fan-out's re-arm, the delivery row, a forwarded watch's replacement marker and late commits.
 
 import (
 	"encoding/json"

@@ -19,11 +19,11 @@ import (
 	"golang.org/x/term"
 )
 
-// Notices on the caller's terminal (Rex: no notification call): MUX_NOTICE_TTY names the terminal ("none": no
-// notice), MUX_NOTICE_TTY_ANCHOR "<pid> <start time>" the process a remembered one is bound to.
+// Notices on the caller's terminal (Rex: no notification call): LOOMUX_NOTICE_TTY names the terminal ("none": no
+// notice), LOOMUX_NOTICE_TTY_ANCHOR "<pid> <start time>" the process a remembered one is bound to.
 const (
-	NoticeTTY    = "MUX_NOTICE_TTY"
-	NoticeAnchor = "MUX_NOTICE_TTY_ANCHOR"
+	NoticeTTY    = "LOOMUX_NOTICE_TTY"
+	NoticeAnchor = "LOOMUX_NOTICE_TTY_ANCHOR"
 	NoticeMax    = 400
 	NoticeWriteS = 1.0
 	RexProcessS  = 3.0
@@ -259,7 +259,7 @@ func BlockTerminal(table map[int]Process) (string, int, bool) {
 	return TerminalAnchor(os.Getpid(), table, root)
 }
 
-// NoticeTerminal is where a notice goes: MUX_NOTICE_TTY, else on a Rex terminal the block's terminal; "" for none.
+// NoticeTerminal is where a notice goes: LOOMUX_NOTICE_TTY, else on a Rex terminal the block's terminal; "" for none.
 func NoticeTerminal() string {
 	if chosen := os.Getenv(NoticeTTY); chosen != "" {
 		if chosen == "none" {

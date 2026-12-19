@@ -75,7 +75,7 @@ func TestRexStatusTreeCascadeCloseAndAnotherRoot(t *testing.T) {
 		state["blocks"].(map[string]any)[otherRexBlock] = map[string]any{"window_id": "window:99", "session": state["session"],
 			"label": "root2"}
 	})
-	os.WriteFile(s.configHome+"/mux/config.toml", []byte("backend = \"rex\"\n"), 0o644)
+	os.WriteFile(s.configHome+"/loomux/config.toml", []byte("backend = \"rex\"\n"), 0o644)
 	subA, subB := s.startSubLane("sub-a"), s.startSubLane("sub-b")
 	subAEnv, subBEnv := rexSubEnv("sub-a", subA), rexSubEnv("sub-b", subB)
 	s.startChildIn(subA, subAEnv, "child-a")
@@ -116,13 +116,13 @@ func TestRexSubDriveNeverDetachesOrRedepthsChildAcrossBackends(t *testing.T) {
 	sub := s.startSubLane("sub-a")
 	subEnv := rexSubEnv("sub-a", sub)
 	s.startChildIn(sub, subEnv, "child-1")
-	cross := joined(herdrEnv, subEnv, []string{"MUX_BACKEND=herdr", "HERDR_PANE_ID=w1:p1", "CLAUDE_CODE_SESSION_ID=own-session"})
+	cross := joined(herdrEnv, subEnv, []string{"LOOMUX_BACKEND=herdr", "HERDR_PANE_ID=w1:p1", "CLAUDE_CODE_SESSION_ID=own-session"})
 	for _, argv := range [][]string{{"send", "child-1", "hi", "--no-wait"}, {"brief", "child-1", "--task", s.task, "--read-only"},
 		{"put", "child-1", s.payload, "--name", "to.txt"}} {
 		s.inBlock(sub["pane_id"].(string), argv, cross...)
 		after := s.record("child-1")
 		if !sameAny([]any{after["coordinator"], after["parent"], after["depth"]}, sub["pane_id"], "sub-a", 2) {
-			t.Fatalf("rex sub %s under MUX_BACKEND=herdr detached or re-depthed child-1: %v", argv[0], after)
+			t.Fatalf("rex sub %s under LOOMUX_BACKEND=herdr detached or re-depthed child-1: %v", argv[0], after)
 		}
 	}
 	refusedClean(t, s.lane([]string{"close", "sub-a"}, herdrEnv...), "plain close sub-a must still refuse while child-1 lives")
@@ -133,7 +133,7 @@ func TestRexSubCrossMuxStartPinsCoordinatorAndSubtreeOwnership(t *testing.T) {
 	herdrEnv := s.herdrBesideRex()
 	sub := s.startSubLane("sub-a")
 	subEnv := rexSubEnv("sub-a", sub)
-	cross := joined(herdrEnv, subEnv, []string{"MUX_BACKEND=herdr", "HERDR_PANE_ID=w1:p1", "CLAUDE_CODE_SESSION_ID=own-session"})
+	cross := joined(herdrEnv, subEnv, []string{"LOOMUX_BACKEND=herdr", "HERDR_PANE_ID=w1:p1", "CLAUDE_CODE_SESSION_ID=own-session"})
 	for _, test := range []struct {
 		name string
 		env  []string

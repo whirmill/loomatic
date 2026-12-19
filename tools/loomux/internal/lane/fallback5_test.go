@@ -20,8 +20,8 @@ const quotaKey = "pi/google-ai-ultra/gemini-4-neon"
 
 func newQuotaWaitRex(t *testing.T) *rexFixture {
 	f := newRexFixture(t)
-	os.MkdirAll(f.home+"/.config/mux", 0o755)
-	os.WriteFile(f.home+"/.config/mux/routing.toml", []byte(reviewChain2), 0o644)
+	os.MkdirAll(f.home+"/.config/loomux", 0o755)
+	os.WriteFile(f.home+"/.config/loomux/routing.toml", []byte(reviewChain2), 0o644)
 	return f
 }
 

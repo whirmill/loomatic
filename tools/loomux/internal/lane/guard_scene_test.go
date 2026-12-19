@@ -75,13 +75,13 @@ type guardScene struct {
 func newGuardScene(t *testing.T) *guardScene {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	s := &guardScene{t: t, base: base, state: base + "/state", lanes: base + "/state/lane", services: base + "/state/herdr-service",
-		log: base + "/service.log", serviceBn: base + "/mux-service"}
+		log: base + "/service.log", serviceBn: base + "/loomux-service"}
 	os.MkdirAll(s.lanes, 0o755)
 	os.MkdirAll(s.services, 0o755)
 	t.Setenv("XDG_STATE_HOME", s.state)
 	t.Setenv("LANE_GUARD_SETTLE_S", "0")
 	t.Setenv("FAKE_LOG", s.log)
-	writeScript(t, s.serviceBn, "#!/bin/sh\necho \"$* MUX_BACKEND=${MUX_BACKEND:-} PATH=${PATH%%:*}\" >> \"$FAKE_LOG\"\n")
+	writeScript(t, s.serviceBn, "#!/bin/sh\necho \"$* LOOMUX_BACKEND=${LOOMUX_BACKEND:-} PATH=${PATH%%:*}\" >> \"$FAKE_LOG\"\n")
 	setConstants(t, map[string]any{"mux_lane.guard.SERVICE_BIN": s.serviceBn})
 	resetCtx()
 	loadConfig()

@@ -15,7 +15,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-const childMarker = "MUX_ENTRIES_TEST_CHILD"
+const childMarker = "LOOMUX_ENTRIES_TEST_CHILD"
 
 func TestMain(m *testing.M) {
 	if backend := os.Getenv(childMarker); backend != "" {
@@ -87,7 +87,7 @@ func newRemote(t *testing.T) *remote {
 		}
 	}
 	executable(t, filepath.Join(r.withZsh, "zsh"), "#!/bin/sh\n[ \"$1\" = \"-lc\" ] && exec sh -c \"$2\"\nexit 2\n")
-	for _, tool := range []string{"lane", "mux-service", "herdr-service"} {
+	for _, tool := range []string{"lane", "loomux-service", "mux-service", "herdr-service"} {
 		executable(t, filepath.Join(r.cli, tool), "#!/bin/sh\necho \""+tool+" $*\" >> "+shared.Quote(r.marker)+
 			"\nprintf '{\"ok\":true}\\n'\n")
 	}
@@ -106,9 +106,9 @@ func (r *remote) run(backend string, zsh, cli, down bool) (int, string) {
 	}
 	remotePath = append(remotePath, r.noZsh)
 	extra := []string{"PATH=" + r.bin + ":" + r.noZsh, "HOME=" + r.home, "XDG_STATE_HOME=" + r.state,
-		"XDG_CONFIG_HOME=" + filepath.Join(r.base, "config"), "MUX_BACKEND=" + backend, "MUX_NOTICE_TTY=none",
+		"XDG_CONFIG_HOME=" + filepath.Join(r.base, "config"), "LOOMUX_BACKEND=" + backend, "LOOMUX_NOTICE_TTY=none",
 		"FAKE_REMOTE_PATH=" + strings.Join(remotePath, ":"), "LANE_REX=" + filepath.Join(r.bin, "rex"),
-		"MUX_SERVICE_REX=" + filepath.Join(r.bin, "rex"), childMarker + "=" + backend}
+		"LOOMUX_SERVICE_REX=" + filepath.Join(r.bin, "rex"), childMarker + "=" + backend}
 	if down {
 		extra = append(extra, "FAKE_SSH_DOWN=1")
 	}
@@ -128,7 +128,7 @@ func (r *remote) run(backend string, zsh, cli, down bool) (int, string) {
 	return code, string(out)
 }
 
-// test_remote_services_missing_zsh_fail_clearly_without_fallback (mux-service on Rex, herdr-service on Herdr)
+// test_remote_services_missing_zsh_fail_clearly_without_fallback (loomux-service on Rex, herdr-service on Herdr)
 func TestRemoteServicesMissingZshFailClearlyWithoutFallback(t *testing.T) {
 	r := newRemote(t)
 	for _, backend := range []string{"rex", "herdr"} {

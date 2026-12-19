@@ -104,7 +104,7 @@ func TestLaneReadsOnlyTheDocumentedSettings(t *testing.T) {
 	if len(documentedSettings) != 10 || len(heavySettings) != 3 {
 		t.Fatal("ten LANE_* and three LANE_HEAVY_* settings")
 	}
-	root := filepath.Dir(gokit.RepoPath(t, "tools/mux/internal/lane/cli.go"))
+	root := filepath.Dir(gokit.RepoPath(t, "tools/loomux/internal/lane/cli.go"))
 	internal := filepath.Dir(root)
 	read := map[string][]string{}
 	filepath.WalkDir(internal, func(path string, entry fs.DirEntry, err error) error {
@@ -279,18 +279,18 @@ func TestTheCallBoundIsOneSettingUnderTwoNames(t *testing.T) {
 		want      float64
 	}{{"3", "", 3}, {"", "3", 3}, {"1", "2", 1}, {"", "2", 2}, {"", "", 60}} {
 		os.Unsetenv("LANE_CALL_S")
-		os.Unsetenv("MUX_CALL_S")
+		os.Unsetenv("LOOMUX_CALL_S")
 		if test.lane != "" {
 			t.Setenv("LANE_CALL_S", test.lane)
 		}
 		if test.mux != "" {
-			t.Setenv("MUX_CALL_S", test.mux)
+			t.Setenv("LOOMUX_CALL_S", test.mux)
 		}
 		if err := loadConfig(); err != nil || CallS != test.want {
 			t.Errorf("%+v: %v %v", test, err, CallS)
 		}
 		os.Unsetenv("LANE_CALL_S")
-		os.Unsetenv("MUX_CALL_S")
+		os.Unsetenv("LOOMUX_CALL_S")
 	}
 }
 
@@ -321,10 +321,10 @@ func TestAWedgedHerdrIsBoundedByEachCallName(t *testing.T) {
 	slow := t.TempDir()
 	os.WriteFile(filepath.Join(slow, "herdr"), []byte("#!/bin/sh\nexec sleep 20\n"), 0o755)
 	t.Setenv("PATH", slow+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, env := range []map[string]string{{"LANE_CALL_S": "0.5"}, {"MUX_CALL_S": "0.5"},
-		{"LANE_CALL_S": "0.5", "MUX_CALL_S": "60"}} {
+	for _, env := range []map[string]string{{"LANE_CALL_S": "0.5"}, {"LOOMUX_CALL_S": "0.5"},
+		{"LANE_CALL_S": "0.5", "LOOMUX_CALL_S": "60"}} {
 		os.Unsetenv("LANE_CALL_S")
-		os.Unsetenv("MUX_CALL_S")
+		os.Unsetenv("LOOMUX_CALL_S")
 		for key, value := range env {
 			t.Setenv(key, value)
 		}

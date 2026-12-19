@@ -132,7 +132,7 @@ func TestRouteShowsEachChainAndTheEntryAStartTakesNowReadOnly(t *testing.T) {
 	for _, role := range [][]string{nil, {"review"}} {
 		none := c.lane(append([]string{"route"}, role...), c.routing("", false))
 		if none.code != 1 || !strings.Contains(none.stderr, "lane route: no routing table on this machine to show: ") ||
-			!strings.Contains(none.stderr, "does not exist: copy tools/mux/routing.example.toml") || strings.Contains(none.stderr, "--role needs") {
+			!strings.Contains(none.stderr, "does not exist: copy tools/loomux/routing.example.toml") || strings.Contains(none.stderr, "--role needs") {
 			t.Error(role, none)
 		}
 	}

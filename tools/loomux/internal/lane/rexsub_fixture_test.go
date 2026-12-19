@@ -81,8 +81,8 @@ func newRexSub(t *testing.T) *rexSub {
 	s := &rexSub{rexFixture: f, configHome: f.tmp + "/config", task: f.tmp + "/task.md", payload: f.tmp + "/note.txt"}
 	self, _ := os.Executable()
 	writeScript(t, f.bin+"/rex", "#!/bin/sh\n"+laneFakeEnv+"=rex-route REX_ROUTE_STATE='"+f.state+"' exec '"+self+"' \"$@\"\n")
-	os.MkdirAll(s.configHome+"/mux", 0o755)
-	os.WriteFile(s.configHome+"/mux/routing.toml", []byte(coordinatorRoutes), 0o644)
+	os.MkdirAll(s.configHome+"/loomux", 0o755)
+	os.WriteFile(s.configHome+"/loomux/routing.toml", []byte(coordinatorRoutes), 0o644)
 	os.WriteFile(s.task, []byte("## Objective\nDo work.\n\n## Acceptance\nTests pass.\n"), 0o644)
 	os.WriteFile(s.payload, []byte("payload\n"), 0o644)
 	f.fixed = []string{"XDG_CONFIG_HOME=" + s.configHome}

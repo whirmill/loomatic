@@ -100,7 +100,7 @@ func newRexCalls(t *testing.T) *rexCalls {
 	t.Setenv("FAKE_REX_LOG", c.log)
 	t.Setenv("REX_BLOCK", "block:01-caller")
 	t.Setenv("REX_SESSION", "session:01")
-	for _, key := range []string{"FAKE_REX_MODE", "FAKE_REX_OUT", "MUX_SERVICE_REX"} {
+	for _, key := range []string{"FAKE_REX_MODE", "FAKE_REX_OUT", "LOOMUX_SERVICE_REX"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}

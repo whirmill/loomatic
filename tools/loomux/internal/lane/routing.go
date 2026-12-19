@@ -6,13 +6,13 @@ package lane
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/BurntSushi/toml"
 	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	billingKey       = "billing"
 	DefaultMetered   = "deny"
 	DefaultMaxEffort = "high"
-	RoutingExample   = "tools/mux/routing.example.toml"
+	RoutingExample   = "tools/loomux/routing.example.toml"
 )
 
 var (
@@ -100,14 +100,9 @@ func (r Route) Fields() *pyjson.Object {
 	return out
 }
 
-// TablePath is ${XDG_CONFIG_HOME:-$HOME/.config}/mux/routing.toml.
-func TablePath() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		base = filepath.Join(userHome(), ".config")
-	}
-	return filepath.Join(base, "mux/routing.toml")
-}
+// TablePath is ${XDG_CONFIG_HOME:-$HOME/.config}/loomux/routing.toml, else for one release the former
+// mux/routing.toml while only that one exists (shared.ConfigFile).
+func TablePath() string { return shared.ConfigFile(nil, "routing.toml") }
 
 // effortRank is an effort's rank; ok false for an unknown one.
 func effortRank(effort string) (int, bool) {

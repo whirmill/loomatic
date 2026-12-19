@@ -1,7 +1,7 @@
 package job
 
 // tools/mux/tests/tools/test_mux_job_generic.py, end to end: the CLI in this process (Core.Main) over the running
-// fake (internal/fakes: state in one file), whose panes run the runner (this test binary in its "runner" mode: mux-job
+// fake (internal/fakes: state in one file), whose panes run the runner (this test binary in its "runner" mode: loomux-job
 // over the same fake) in their own session, as a multiplexer runs a window's command.
 
 import (
@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	runningDoc = "mux-job over the running fake.\n\nIts tests."
+	runningDoc = "loomux-job over the running fake.\n\nIts tests."
 	fakeShell  = "#!/bin/sh\necho 'fake shell idle'\nexec sleep 600\n"
 	fakeCodex  = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_CODEX_OUT.tmp\" && mv \"$FAKE_CODEX_OUT.tmp\" \"$FAKE_CODEX_OUT\"\n"
 	hour       = 3600.0
@@ -56,10 +56,10 @@ func newRuns(t *testing.T, capabilities ...shared.Capability) *runs {
 	os.Mkdir(r.bin, 0o755)
 	os.WriteFile(filepath.Join(r.bin, "fake-shell"), []byte(fakeShell), 0o755)
 	os.WriteFile(filepath.Join(r.bin, "codex"), []byte(fakeCodex), 0o755)
-	os.Unsetenv("MUX_JOB_STOP_RECORD_S")
-	os.Unsetenv("MUX_JOB_AUTO_PRUNE")
-	t.Setenv("MUX_JOB_POLL_S", "0.05")
-	t.Setenv("MUX_JOB_STOP_S", "0.5")
+	os.Unsetenv("LOOMUX_JOB_STOP_RECORD_S")
+	os.Unsetenv("LOOMUX_JOB_AUTO_PRUNE")
+	t.Setenv("LOOMUX_JOB_POLL_S", "0.05")
+	t.Setenv("LOOMUX_JOB_STOP_S", "0.5")
 	t.Setenv("SHELL", filepath.Join(r.bin, "fake-shell"))
 	t.Setenv("PATH", r.bin+":"+os.Getenv("PATH"))
 	t.Setenv("FAKE_CODEX_OUT", filepath.Join(root, "codex.out"))
@@ -77,14 +77,14 @@ func newRuns(t *testing.T, capabilities ...shared.Capability) *runs {
 	self, _ := os.Executable()
 	r.self = self
 	r.jobs = New(r.provider, runningDoc, []string{self})
-	r.dir = filepath.Join(root, "state/mux-job/fake")
+	r.dir = filepath.Join(root, "state/loomux-job/fake")
 	// The panes run this binary as the runner (childMode=runner), with the environment the test set.
 	t.Setenv(childMode, "runner")
 	t.Cleanup(r.cleanup)
 	return r
 }
 
-// cli is mux-job in this process (env: what the call adds; "" unsets).
+// cli is loomux-job in this process (env: what the call adds; "" unsets).
 func (r *runs) cli(args []string, env ...string) done {
 	restore := map[string]*string{}
 	for _, pair := range env {
@@ -118,7 +118,7 @@ func (r *runs) cli(args []string, env ...string) done {
 	return done{code, out.String(), errs.String()}
 }
 
-// process is mux-job as its own process (this binary in its runner mode).
+// process is loomux-job as its own process (this binary in its runner mode).
 func (r *runs) process(args []string, timeout time.Duration, env ...string) done {
 	command := exec.Command(r.self, args...)
 	command.Env = gokit.With(os.Environ(), env...)
@@ -298,8 +298,8 @@ func TestAJobRecordsItsResultAndItsRunnerClosesItsPane(t *testing.T) {
 	launched := r.provider.Refresh().Launched
 	want(t, len(launched), 1)
 	want(t, launched[0].Argv, []string{r.self, "runner", "build", "--token", token})
-	want(t, []string{launched[0].Env["XDG_STATE_HOME"], launched[0].Env["MUX_JOB_POLL_S"],
-		launched[0].Env["MUX_JOB_CLOSE_DELAY_S"]}, []string{filepath.Join(r.home, "state"), "0.05", "0"})
+	want(t, []string{launched[0].Env["XDG_STATE_HOME"], launched[0].Env["LOOMUX_JOB_POLL_S"],
+		launched[0].Env["LOOMUX_JOB_CLOSE_DELAY_S"]}, []string{filepath.Join(r.home, "state"), "0.05", "0"})
 	encoded, _ := json.Marshal(launched[0])
 	if strings.Contains(string(encoded), "hunter2") {
 		t.Fatal("the command reached the launch")
@@ -309,7 +309,7 @@ func TestAJobRecordsItsResultAndItsRunnerClosesItsPane(t *testing.T) {
 	waited := r.wait("build")
 	text := r.read("build", ".result")
 	want(t, strings.TrimRight(waited, "\n"), strings.TrimRight(text, "\n"))
-	match(t, `^mux-job build: exit 0 after \d+\.\d s \(sh\)\n`, text)
+	match(t, `^loomux-job build: exit 0 after \d+\.\d s \(sh\)\n`, text)
 	contains(t, text, "last 3 lines of output:\n  compiling\n  secret=hunter2\n  ok\nRESULT: done\n")
 	want(t, r.read("build", ".log"), "compiling\nsecret=hunter2\nok\n")
 	want(t, mode(r.dir), os.FileMode(0o700))
@@ -341,7 +341,7 @@ func TestAJobRecordsItsResultAndItsRunnerClosesItsPane(t *testing.T) {
 	want(t, len(r.calls("events")), 0)
 	listing := r.cli([]string{"status"})
 	match(t, `^build\tdone \(exit 0, \d+\.\d s\)\tsh\tpane closed\towner `+regexp.QuoteMeta(r.caller)+
-		`\tlog: mux-job log build\n$`, listing.stdout)
+		`\tlog: loomux-job log build\n$`, listing.stdout)
 	want(t, []any{record.Value("owner_pane"), record.Has("owner_lane")}, []any{r.caller, false})
 	var rows struct{ Jobs []map[string]any }
 	json.Unmarshal([]byte(r.cli([]string{"status", "build", "--json"}).stdout), &rows)
@@ -362,7 +362,7 @@ func TestAFailedJobReportsThenClosesItsPane(t *testing.T) {
 			r.runJob("tests", []string{"sh", "-c", "echo 'FAILED 2 tests'; exit 3"}, extra)
 			pane := r.record("tests").Str("pane_id")
 			waited := r.wait("tests")
-			contains(t, waited, "mux-job tests: exit 3 after")
+			contains(t, waited, "loomux-job tests: exit 3 after")
 			if !strings.HasSuffix(waited, "  FAILED 2 tests\nRESULT: BLOCKED exit 3\n") {
 				t.Fatal(waited)
 			}
@@ -386,7 +386,7 @@ func TestAFailedJobReportsThenClosesItsPane(t *testing.T) {
 			notice := r.provider.Notices[0]
 			want(t, []string{notice.Title, notice.Sound}, []string{"Job tests failed", "request"})
 			out := r.output(pane)
-			contains(t, out, "closing this pane (the log and result stay: mux-job log tests)")
+			contains(t, out, "closing this pane (the log and result stay: loomux-job log tests)")
 			if strings.Contains(out, "fake shell idle") {
 				t.Fatal("a shell ran")
 			}
@@ -409,7 +409,7 @@ func TestKeepOpenKeepsAFailedPaneUntilClean(t *testing.T) {
 	if !r.isOpen(pane) || len(r.calls("close_pane")) != 0 {
 		t.Fatal("the pane closed")
 	}
-	contains(t, r.output(pane), "this pane stays open (--keep-open; close it: mux-job clean tests)")
+	contains(t, r.output(pane), "this pane stays open (--keep-open; close it: loomux-job clean tests)")
 	match(t, `^tests\tfailed \(exit 3, .*\)\tsh\tpane open\t`, r.cli([]string{"status", "tests"}).stdout)
 	want(t, r.cli([]string{"clean", "tests"}).stdout,
 		"tests: failed; pane closed; removed tests.log, tests.result, tests.json\n")
@@ -441,7 +441,7 @@ func TestARunningJobIsRefusedAndAFinishedOneReplaced(t *testing.T) {
 	again := r.cli([]string{"run", "api", "--", "true"})
 	want(t, again.code, 1)
 	contains(t, again.stderr, "api is still")
-	contains(t, again.stderr, "mux-job stop api")
+	contains(t, again.stderr, "loomux-job stop api")
 	os.WriteFile(gate, nil, 0o644)
 	r.wait("api")
 	r.waitFor("the login shell", func() bool { return strings.Contains(r.output(first), "fake shell idle") })
@@ -468,13 +468,13 @@ func TestWaitOnSeveralReportsTheFirstAndTheRest(t *testing.T) {
 	r.runJob("fast", []string{"sh", "-c", "echo quick"}, nil)
 	r.runJob("slow", []string{"sh", "-c", fmt.Sprintf("until [ -e %s ]; do sleep 0.05; done", quote(gate))}, nil)
 	waited := r.wait("fast", "slow")
-	contains(t, waited, "mux-job fast: exit 0")
-	if !strings.HasSuffix(waited, "Still running: slow; wait on them: mux-job wait slow\n") {
+	contains(t, waited, "loomux-job fast: exit 0")
+	if !strings.HasSuffix(waited, "Still running: slow; wait on them: loomux-job wait slow\n") {
 		t.Fatal(waited)
 	}
-	contains(t, r.jobs.WaitFor([]string{"slow"}, 0.005), "mux-job wait: slow still running after 0.005 min.")
+	contains(t, r.jobs.WaitFor([]string{"slow"}, 0.005), "loomux-job wait: slow still running after 0.005 min.")
 	os.WriteFile(gate, nil, 0o644)
-	contains(t, r.wait("slow"), "mux-job slow: exit 0")
+	contains(t, r.wait("slow"), "loomux-job slow: exit 0")
 }
 
 // test_a_wait_watches_the_records_with_no_child_and_wakes_at_once
@@ -485,9 +485,9 @@ func TestAWaitWatchesTheRecordsWithNoChildAndWakesAtOnce(t *testing.T) {
 			gate := filepath.Join(r.home, "gate")
 			r.runJob("ev", []string{"sh", "-c", fmt.Sprintf("until [ -e %s ]; do sleep 0.05; done", quote(gate))},
 				[]string{"--keep-open"})
-			extra := []string{"MUX_JOB_POLL_S=30"}
+			extra := []string{"LOOMUX_JOB_POLL_S=30"}
 			if poll == "stat-poll" {
-				extra = append(extra, "MUX_JOB_WAIT_STAT_POLL=1")
+				extra = append(extra, "LOOMUX_JOB_WAIT_STAT_POLL=1")
 			}
 			for _, round := range []string{"the end", "a rewrite"} {
 				waiter := exec.Command(r.self, "wait", "ev", "--foreground")
@@ -499,7 +499,7 @@ func TestAWaitWatchesTheRecordsWithNoChildAndWakesAtOnce(t *testing.T) {
 				time.Sleep(800 * time.Millisecond)
 				if kids := childrenOf(waiter.Process.Pid); len(kids) > 0 {
 					syscall.Kill(-waiter.Process.Pid, syscall.SIGKILL)
-					t.Fatalf("mux-job wait spawned %v", kids)
+					t.Fatalf("loomux-job wait spawned %v", kids)
 				}
 				began := time.Now()
 				if round == "the end" {
@@ -522,7 +522,7 @@ func TestAWaitWatchesTheRecordsWithNoChildAndWakesAtOnce(t *testing.T) {
 				if time.Since(began) >= 3*time.Second {
 					t.Fatalf("%s: woken by the backstop", round)
 				}
-				contains(t, out.String(), "mux-job ev: exit 0")
+				contains(t, out.String(), "loomux-job ev: exit 0")
 			}
 			want(t, len(r.calls("events")), 0)
 		})
@@ -567,7 +567,7 @@ func TestWaitModesTheAsyncRefusalAndACodexThread(t *testing.T) {
 	contains(t, unknown.stderr, "no job named nope")
 	armed := r.process([]string{"wait", "unit", "--thread", "thread-9"}, time.Minute)
 	want(t, armed.code, 0)
-	contains(t, armed.stdout, "armed: mux-job wait unit wakes Codex thread thread-9")
+	contains(t, armed.stdout, "armed: loomux-job wait unit wakes Codex thread thread-9")
 	out := filepath.Join(r.home, "codex.out")
 	r.waitFor("codex queue", func() bool { _, err := os.Stat(out); return err == nil })
 	data, _ := os.ReadFile(out)
@@ -583,7 +583,7 @@ func TestAForegroundWaitEndsCleanlyOnASignalAndLeavesTheJob(t *testing.T) {
 			r.runJob("long", []string{"sleep", "600"}, nil)
 			r.started("long")
 			waiter := exec.Command(r.self, "wait", "long", "--foreground")
-			waiter.Env = gokit.With(os.Environ(), "MUX_JOB_POLL_S=30")
+			waiter.Env = gokit.With(os.Environ(), "LOOMUX_JOB_POLL_S=30")
 			var out, errs bytes.Buffer
 			waiter.Stdout, waiter.Stderr = &out, &errs
 			waiter.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -752,7 +752,7 @@ func TestStopKillsAGrandchildThatIgnoresSIGTERM(t *testing.T) {
 		t.Fatalf("grandchild group %d, job group %d", group, pgid)
 	}
 	time.Sleep(300 * time.Millisecond)
-	want(t, r.cli([]string{"stop", "stubborn"}, "MUX_JOB_STOP_S=0.3").code, 0)
+	want(t, r.cli([]string{"stop", "stubborn"}, "LOOMUX_JOB_STOP_S=0.3").code, 0)
 	if !fakes.WaitFor(5*time.Second, func() bool { return !alive(grandchild) }) {
 		t.Fatal("SIGKILL did not reach the grandchild")
 	}
@@ -819,7 +819,7 @@ func TestStopEscalatesOnAGroupTheRunnerNamesAfterTheStopReadTheRecord(t *testing
 		}
 		named <- false
 	}()
-	stopped := r.cli([]string{"stop", "race"}, "MUX_JOB_STOP_S=0.3")
+	stopped := r.cli([]string{"stop", "race"}, "LOOMUX_JOB_STOP_S=0.3")
 	if !<-named {
 		t.Fatal("never named")
 	}
@@ -852,7 +852,7 @@ func TestAStopBeforeTheRunnerStartsRunsNothingAndALateRunnerHonorsIt(t *testing.
 	match(t, `^early\tstopped \(exit 143, \d+\.\d s\)`, r.cli([]string{"status", "early"}).stdout)
 	late := r.process([]string{"runner", "early", "--token", token}, time.Minute, "FAKE_PANE_ID=")
 	want(t, late.code, 143)
-	contains(t, late.stdout, "stopped by mux-job stop before it started; not running it")
+	contains(t, late.stdout, "stopped by loomux-job stop before it started; not running it")
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("it ran")
 	}
@@ -947,7 +947,7 @@ func TestAReusedRunnerPIDIsGoneAndStopNeverSignalsAnUnrelatedGroup(t *testing.T)
 	want(t, rows.Jobs[0]["state"], "gone")
 	want(t, r.cli([]string{"stop", "stale"}).code, 0)
 	if !running() {
-		t.Fatal("mux-job stop killed an unrelated process group via a reused PID")
+		t.Fatal("loomux-job stop killed an unrelated process group via a reused PID")
 	}
 	pruned := r.cli([]string{"prune", "--dry-run"})
 	contains(t, pruned.stdout, "stale: gone")
@@ -972,7 +972,7 @@ func TestCtrlCReachesTheJob(t *testing.T) {
 func TestTheLogRotatesAtItsCapAndItsTailReadsTheLastLines(t *testing.T) {
 	r := newRuns(t)
 	script := `i=0; while [ $i -lt 400 ]; do echo "line $i $(printf '%040d' 0)"; i=$((i+1)); done`
-	r.runJob("big", []string{"sh", "-c", script}, nil, "MUX_JOB_LOG_MAX_BYTES=8192")
+	r.runJob("big", []string{"sh", "-c", script}, nil, "LOOMUX_JOB_LOG_MAX_BYTES=8192")
 	r.wait("big")
 	log, older := r.files("big", ".log"), r.files("big", ".log.1")
 	logInfo, err1 := os.Stat(log)
@@ -981,7 +981,7 @@ func TestTheLogRotatesAtItsCapAndItsTailReadsTheLastLines(t *testing.T) {
 		t.Fatal("not rotated within the cap")
 	}
 	want(t, []os.FileMode{mode(log), mode(older)}, []os.FileMode{0o600, 0o600})
-	if !strings.HasPrefix(r.read("big", ".log"), "[mux-job: earlier output is in big.log.1; older output was dropped]\n") {
+	if !strings.HasPrefix(r.read("big", ".log"), "[loomux-job: earlier output is in big.log.1; older output was dropped]\n") {
 		t.Fatal(r.read("big", ".log")[:80])
 	}
 	var numbers []string
@@ -998,11 +998,11 @@ func TestTailsReachIntoTheRotatedLog(t *testing.T) {
 	script := `i=0; out=""; while [ $i -lt 100 ]; do out="${out}$(printf 'line %03d %030d' $i 0)
 "; i=$((i+1)); done; printf '%s' "$out"; n=0; until grep -q 'line 099 ' "$1" 2>/dev/null; do sleep 0.01; ` +
 		`n=$((n+1)); [ $n -gt 1000 ] && exit 3; done; printf 'tail %055d\ntail %055d\n' 1 2`
-	r.runJob("rot", []string{"sh", "-c", script, "sh", r.files("rot", ".log")}, nil, "MUX_JOB_LOG_MAX_BYTES=8192")
+	r.runJob("rot", []string{"sh", "-c", script, "sh", r.files("rot", ".log")}, nil, "LOOMUX_JOB_LOG_MAX_BYTES=8192")
 	r.wait("rot")
 	log := strings.Split(strings.TrimRight(r.read("rot", ".log"), "\n"), "\n")
 	want(t, len(log), 3)
-	if !strings.HasPrefix(log[0], "[mux-job: earlier output is in rot.log.1") {
+	if !strings.HasPrefix(log[0], "[loomux-job: earlier output is in rot.log.1") {
 		t.Fatal(log[0])
 	}
 	result := r.read("rot", ".result")
@@ -1188,7 +1188,7 @@ func TestTheOwnerIsRecordedAndShownTagged(t *testing.T) {
 // test_a_bare_clean_inside_a_lane_touches_only_its_own_jobs
 func TestABareCleanInsideALaneTouchesOnlyItsOwnJobs(t *testing.T) {
 	r := newRuns(t)
-	t.Setenv("MUX_JOB_AUTO_PRUNE", "0")
+	t.Setenv("LOOMUX_JOB_AUTO_PRUNE", "0")
 	r.openLane("lane-a", "g1")
 	r.openLane("lane-b", "g1")
 	r.runJob("job-a", []string{"sh", "-c", "exit 2"}, nil, "LOOMATIC_LANE=lane-a")
@@ -1202,7 +1202,7 @@ func TestABareCleanInsideALaneTouchesOnlyItsOwnJobs(t *testing.T) {
 	want(t, inLane.code, 0)
 	want(t, strings.Split(strings.TrimRight(inLane.stdout, "\n"), "\n"), []string{
 		"job-a: failed; no pane; removed job-a.log, job-a.result, job-a.json",
-		"left 3 jobs of other owners alone (inside lane lane-a a bare clean touches only its own; mux-job status " +
+		"left 3 jobs of other owners alone (inside lane lane-a a bare clean touches only its own; loomux-job status " +
 			"lists them)"})
 	want(t, r.names(), []string{"job-b", "job-c", "job-old"})
 	other := strings.Split(strings.TrimRight(r.cli([]string{"clean"}, "LOOMATIC_LANE=lane-z").stdout, "\n"), "\n")
@@ -1229,7 +1229,7 @@ func TestRunRefusesToReplaceAnotherLiveLanesJobAndAllowsItsOwner(t *testing.T) {
 	for _, env := range [][]string{{"LOOMATIC_LANE=lane-a"}, {}} {
 		result := r.cli([]string{"run", "shared", "--cwd", r.cwd, "--", "true"}, env...)
 		want(t, result.code, 1)
-		contains(t, result.stderr, "mux-job run: shared is a finished job (failed) of lane lane-b, which is still "+
+		contains(t, result.stderr, "loomux-job run: shared is a finished job (failed) of lane lane-b, which is still "+
 			"open: its log and result are that lane's evidence, so this run does not replace them. Use a different "+
 			"name, for example shared-3")
 		contains(t, r.read("shared", ".log"), "evidence")
@@ -1255,7 +1255,7 @@ func TestRunRefusesToReplaceAnotherLiveLanesJobAndAllowsItsOwner(t *testing.T) {
 // test_a_former_lane_variable_owns_nothing
 func TestAFormerLaneVariableOwnsNothing(t *testing.T) {
 	r := newRuns(t)
-	t.Setenv("MUX_JOB_AUTO_PRUNE", "0")
+	t.Setenv("LOOMUX_JOB_AUTO_PRUNE", "0")
 	r.openLane("lane-a", "g1")
 	r.openLane("lane-b", "g1")
 	r.runJob("beside", []string{"true"}, nil, "LOOMATIC_LANE=lane-a", "DOTFILES_LANE=lane-b",
@@ -1389,12 +1389,12 @@ func TestPruneCapsCountAndSizeDoneFirst(t *testing.T) {
 		}
 		return out
 	}
-	capped := r.cli([]string{"prune", "--dry-run"}, "MUX_JOB_PRUNE_MAX_JOBS=3")
+	capped := r.cli([]string{"prune", "--dry-run"}, "LOOMUX_JOB_PRUNE_MAX_JOBS=3")
 	want(t, first(capped.stdout), []string{"done-old", "done-new"})
 	contains(t, capped.stdout, "(over the cap); would remove")
-	want(t, first(r.cli([]string{"prune", "--dry-run"}, "MUX_JOB_PRUNE_MAX_JOBS=2").stdout),
+	want(t, first(r.cli([]string{"prune", "--dry-run"}, "LOOMUX_JOB_PRUNE_MAX_JOBS=2").stdout),
 		[]string{"done-old", "done-new", "failed-oldest"})
-	sized := r.cli([]string{"prune"}, "MUX_JOB_PRUNE_MAX_BYTES=1")
+	sized := r.cli([]string{"prune"}, "LOOMUX_JOB_PRUNE_MAX_BYTES=1")
 	want(t, first(sized.stdout), []string{"done-old", "done-new", "failed-oldest", "failed-old"})
 	want(t, r.names(), []string{"running"})
 }
@@ -1411,16 +1411,16 @@ func TestTheAutomaticPruneIsThrottledAndCanBeTurnedOff(t *testing.T) {
 	if exists(stamp) {
 		t.Fatal("stamped by status or log")
 	}
-	r.runJob("first", []string{"true"}, nil, "MUX_JOB_AUTO_PRUNE=0")
+	r.runJob("first", []string{"true"}, nil, "LOOMUX_JOB_AUTO_PRUNE=0")
 	r.wait("first")
-	r.cli([]string{"clean", "first"}, "MUX_JOB_AUTO_PRUNE=0")
-	r.cli([]string{"clean", "nope"}, "MUX_JOB_AUTO_PRUNE=0")
+	r.cli([]string{"clean", "first"}, "LOOMUX_JOB_AUTO_PRUNE=0")
+	r.cli([]string{"clean", "nope"}, "LOOMUX_JOB_AUTO_PRUNE=0")
 	want(t, r.names(), []string{"expired"})
 	if exists(stamp) {
 		t.Fatal("stamped with the prune off")
 	}
 	started := r.runJob("second", []string{"true"}, nil)
-	contains(t, started.stderr, "mux-job: pruned 1 expired job (expired; mux-job prune --dry-run shows what is next)")
+	contains(t, started.stderr, "loomux-job: pruned 1 expired job (expired; loomux-job prune --dry-run shows what is next)")
 	want(t, r.names(), []string{"second"})
 	if !exists(stamp) {
 		t.Fatal("not stamped")
@@ -1433,7 +1433,7 @@ func TestTheAutomaticPruneIsThrottledAndCanBeTurnedOff(t *testing.T) {
 	old := time.Now().Add(-2 * time.Hour)
 	os.Chtimes(stamp, old, old)
 	cleaned = r.cli([]string{"clean"})
-	contains(t, cleaned.stderr, "mux-job: pruned 1 expired job")
+	contains(t, cleaned.stderr, "loomux-job: pruned 1 expired job")
 	want(t, len(r.names()), 0)
 	info, _ := os.Stat(stamp)
 	if time.Since(info.ModTime()) > time.Minute {

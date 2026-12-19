@@ -29,7 +29,7 @@ type parsed struct {
 	threadOption                                            *cli.Option
 }
 
-// Parser is mux-job's command line (its help is the entry's doc: the first paragraph, then the rest).
+// Parser is loomux-job's command line (its help is the entry's doc: the first paragraph, then the rest).
 func (c *Core) Parser() *parsed {
 	p := &parsed{timeoutMin: 60, lines: 80}
 	description, epilog, _ := strings.Cut(c.Doc, "\n\n")
@@ -72,7 +72,7 @@ func (c *Core) Parser() *parsed {
 	return p
 }
 
-// Main is mux-job's command line on this provider: the exit status.
+// Main is loomux-job's command line on this provider: the exit status.
 func (c *Core) Main(argv []string) (code int) {
 	p := c.Parser()
 	split := len(argv)

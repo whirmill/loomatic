@@ -25,7 +25,7 @@ func inProcess(t *testing.T) *herdrWatchWake {
 		key, value, _ := strings.Cut(entry, "=")
 		t.Setenv(key, value)
 	}
-	for _, key := range []string{"CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE", "REX_BLOCK", "MUX_BACKEND"} {
+	for _, key := range []string{"CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "LOOMATIC_LANE", "REX_BLOCK", "LOOMUX_BACKEND"} {
 		unsetenv(t, key)
 	}
 	setConstants(t, map[string]any{"mux_lane.config.WATCH_POLL_S": 0.1})

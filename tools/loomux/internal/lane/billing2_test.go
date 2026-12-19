@@ -182,7 +182,7 @@ func TestABadBillingTableIsRefused(t *testing.T) {
 
 func TestTheExampleTableShipsThePrudentDefaults(t *testing.T) {
 	data := map[string]any{}
-	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/mux/routing.example.toml"), &data); err != nil {
+	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/loomux/routing.example.toml"), &data); err != nil {
 		t.Fatal(err)
 	}
 	billing, _ := data["billing"].(map[string]any)

@@ -56,13 +56,13 @@ func newHarness(t *testing.T, name string) *harness {
 		log: filepath.Join(base, "calls.jsonl")}
 	os.WriteFile(h.log, nil, 0o644)
 	for _, key := range []string{"REX_BLOCK", "REX_SESSION", "HERDR_PANE_ID", "HERDR_ENV", "HERDR_SOCKET_PATH",
-		"MUX_BACKEND", "MUX_NOTICE_TTY", "MUX_NOTICE_TTY_ANCHOR"} {
+		"LOOMUX_BACKEND", "LOOMUX_NOTICE_TTY", "LOOMUX_NOTICE_TTY_ANCHOR"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
 	t.Setenv("FAKE_REX_OWNER", fmt.Sprint(os.Getpid()))
 	t.Setenv("FAKE_REX_STRICT_SESSION", "1")
-	t.Setenv("MUX_NOTICE_TTY", "none")
+	t.Setenv("LOOMUX_NOTICE_TTY", "none")
 	switch name {
 	case "rex":
 		fakecli.Install(h.bin, "rex")
@@ -73,7 +73,7 @@ func newHarness(t *testing.T, name string) *harness {
 				"label": "coord"}}})
 		t.Setenv("FAKE_REX_STATE", h.state)
 		t.Setenv("REX_BLOCK", rexCaller)
-		t.Setenv("MUX_JOB_REX", filepath.Join(h.bin, "rex"))
+		t.Setenv("LOOMUX_JOB_REX", filepath.Join(h.bin, "rex"))
 		t.Setenv("FAKE_REX_HOSTS", `[{"id": "host:1", "label": "box2", "endpoints": ["ssh://me@box2.lan"]}, `+
 			`{"id": "host:2", "label": "web", "endpoints": ["https://web"]}]`)
 	case "herdr":
@@ -87,7 +87,7 @@ func newHarness(t *testing.T, name string) *harness {
 				map[string]any{"id": "m3", "label": "local"}}})
 		t.Setenv("FAKE_HERDR_STATE", h.state)
 		t.Setenv("HERDR_PANE_ID", herdrCaller)
-		t.Setenv("MUX_JOB_HERDR", filepath.Join(h.bin, "herdr"))
+		t.Setenv("LOOMUX_JOB_HERDR", filepath.Join(h.bin, "herdr"))
 	}
 	t.Setenv("PATH", h.bin+":"+os.Getenv("PATH"))
 	h.caller, h.workspace, h.otherWS, h.gonePane = "w1:p1", "w1", "w2", "w9:p9"
@@ -99,10 +99,10 @@ func newHarness(t *testing.T, name string) *harness {
 		h.fake.Own = h.fake.AddPane("coord", "w1")
 		h.p = h.fake
 	case "rex":
-		h.p = provider.New("rex", "mux-job")
+		h.p = provider.New("rex", "loomux-job")
 		h.caller, h.workspace, h.otherWS, h.gonePane = rexCaller, session, otherSession, "block:99"
 	default:
-		h.p = provider.New("herdr", "mux-job")
+		h.p = provider.New("herdr", "loomux-job")
 		h.caller = herdrCaller
 	}
 	t.Cleanup(h.cleanup)

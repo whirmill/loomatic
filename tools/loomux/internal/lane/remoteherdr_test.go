@@ -46,8 +46,8 @@ func newRemoteHerdr(t *testing.T) *remoteHerdr {
 	writeScript(t, f.bin+"/ssh", sshStripLaneEnv)
 	writeScript(t, f.bin+"/zsh", machineZsh)
 	writeScript(t, f.bin+"/claude", "#!/bin/sh\necho '{\"loggedIn\": true}'\n")
-	os.MkdirAll(f.base+"/config/mux", 0o755)
-	os.WriteFile(f.base+"/config/mux/routing.toml", []byte(coordinatorRoutes), 0o644)
+	os.MkdirAll(f.base+"/config/loomux", 0o755)
+	os.WriteFile(f.base+"/config/loomux/routing.toml", []byte(coordinatorRoutes), 0o644)
 	return r
 }
 

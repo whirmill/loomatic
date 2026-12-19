@@ -71,7 +71,7 @@ func TestLocalHerdrSubStartingRemoteRexChildPinsCoordinator(t *testing.T) {
 	r := newRemoteRex(t)
 	dual := r.herdrBesideRex()
 	panePids := r.tmp + "/herdr-srv-pids.json"
-	herdrRoot := append(append([]string{}, dual...), "MUX_BACKEND=herdr", "HERDR_PANE_ID=w1:p1", "CLAUDE_CODE_SESSION_ID=own-session")
+	herdrRoot := append(append([]string{}, dual...), "LOOMUX_BACKEND=herdr", "HERDR_PANE_ID=w1:p1", "CLAUDE_CODE_SESSION_ID=own-session")
 	if sub := r.lane([]string{"start", "sub-h", "--role", "coordinator", "--cwd", r.cwd, "--force"}, herdrRoot...); sub.code != 0 {
 		t.Fatal(sub)
 	}
@@ -84,7 +84,7 @@ func TestLocalHerdrSubStartingRemoteRexChildPinsCoordinator(t *testing.T) {
 			gokit.With(r.env(append(append([]string{}, subH...), extra...)...), laneFakeEnv+"=in-herdr-pane"))
 	}
 	for _, test := range [][2]string{{"child-rem-rex", rexCaller}, {"child-rem-rex2", ""}} {
-		started := inPane([]string{"start", test[0], "--kind", "claude", "--machine", "box2", "--cwd", r.cwd, "--force"}, "MUX_BACKEND=rex", "REX_BLOCK="+test[1],
+		started := inPane([]string{"start", test[0], "--kind", "claude", "--machine", "box2", "--cwd", r.cwd, "--force"}, "LOOMUX_BACKEND=rex", "REX_BLOCK="+test[1],
 			"FAKE_AGENT_MODE=idle")
 		if started.code != 0 {
 			t.Fatal(test[0], started)
@@ -94,10 +94,10 @@ func TestLocalHerdrSubStartingRemoteRexChildPinsCoordinator(t *testing.T) {
 			t.Fatal(test[0], "must pin coordinator to sub-h's Herdr pane:", pointer)
 		}
 	}
-	if sent := inPane([]string{"send", "child-rem-rex", "hi", "--no-wait"}, "MUX_BACKEND=herdr"); sent.code != 0 {
+	if sent := inPane([]string{"send", "child-rem-rex", "hi", "--no-wait"}, "LOOMUX_BACKEND=herdr"); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	status := inPane([]string{"status", "--json"}, "MUX_BACKEND=herdr")
+	status := inPane([]string{"status", "--json"}, "LOOMUX_BACKEND=herdr")
 	rows := rowsByLane(t, status.stdout)
 	if status.code != 0 || rows["sub-h"] == nil || rows["child-rem-rex"] == nil || rows["child-rem-rex2"] == nil || rows["child-rem-rex"]["parent"] != "sub-h" {
 		t.Fatal(status)

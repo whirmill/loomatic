@@ -104,19 +104,19 @@ func TestTheControlPathFitsASocketAddressForALongHome(t *testing.T) {
 		return paths[0]
 	}
 	fallback := controlPath("")
-	if fallback != fmt.Sprintf("%s/mux-ssh-%d/%%C", shortRoot, os.Getuid()) {
+	if fallback != fmt.Sprintf("%s/loomux-ssh-%d/%%C", shortRoot, os.Getuid()) {
 		t.Fatal(fallback)
 	}
 	if len(strings.Replace(fallback, "%C", strings.Repeat("0", 40), 1))+len(".0123456789abcdef") >= 104 {
 		t.Fatal("too long", fallback)
 	}
-	if _, err := os.Stat(filepath.Join(longHome, ".local/state/mux-ssh")); err == nil {
+	if _, err := os.Stat(filepath.Join(longHome, ".local/state/loomux-ssh")); err == nil {
 		t.Fatal("made under the long home")
 	}
-	if got := controlPath(shortRoot + "/s"); got != shortRoot+"/s/mux-ssh/%C" {
+	if got := controlPath(shortRoot + "/s"); got != shortRoot+"/s/loomux-ssh/%C" {
 		t.Fatal(got)
 	}
-	os.Chmod(filepath.Join(shortRoot, fmt.Sprintf("mux-ssh-%d", os.Getuid())), 0o755)
+	os.Chmod(filepath.Join(shortRoot, fmt.Sprintf("loomux-ssh-%d", os.Getuid())), 0o755)
 	if got := controlPath(""); got != "none" {
 		t.Fatal("a shared /tmp fallback kept multiplexing:", got)
 	}

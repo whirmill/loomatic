@@ -1,6 +1,6 @@
 package lane
 
-// tools/mux/tests/lane/test_lane_rex_close.py: `lane close` on Rex, its wording and a Rex lane's mux-jobs.
+// tools/mux/tests/lane/test_lane_rex_close.py: `lane close` on Rex, its wording and a Rex lane's loomux-jobs.
 
 import (
 	"os"
@@ -167,7 +167,7 @@ func TestRexPathsNameLaneAndRexNeverHerdr(t *testing.T) {
 			t.Errorf("Herdr wording: %s", output)
 		}
 	}
-	herdr := f.lane([]string{"--help"}, "MUX_BACKEND=herdr")
+	herdr := f.lane([]string{"--help"}, "LOOMUX_BACKEND=herdr")
 	if !strings.HasPrefix(herdr.stdout, "usage: lane ") || !strings.Contains(herdr.stdout, "delegated Herdr lanes") {
 		t.Error(herdr)
 	}
@@ -180,13 +180,13 @@ func TestCloseListsItsRunningJobWithTheRexStopCommandAndLeavesItRunning(t *testi
 	writeJob(t, f.stateHome, "build", "lane-j", "running", "rex", pid, "", 60, map[string]any{"summary": "pnpm test"})
 	writeJob(t, f.stateHome, "lint", "lane-j", "failed", "rex", 0, "", 60, nil)
 	done := f.lane([]string{"close", "lane-j"})
-	if done.code != 0 || !strings.Contains(done.stdout, "closed and released; its mux-job left running: build (running ") ||
-		!strings.Contains(done.stdout, ", pnpm test; stop: MUX_BACKEND=rex mux-job stop build)") ||
+	if done.code != 0 || !strings.Contains(done.stdout, "closed and released; its loomux-job left running: build (running ") ||
+		!strings.Contains(done.stdout, ", pnpm test; stop: LOOMUX_BACKEND=rex loomux-job stop build)") ||
 		f.hasBlock(record["pane_id"].(string)) || !processAlive(pid) {
 		t.Fatal(done)
 	}
 	for _, name := range []string{"build", "lint"} {
-		if _, err := os.Stat(f.stateHome + "/mux-job/rex/" + name + ".json"); err != nil {
+		if _, err := os.Stat(f.stateHome + "/loomux-job/rex/" + name + ".json"); err != nil {
 			t.Error(err)
 		}
 	}

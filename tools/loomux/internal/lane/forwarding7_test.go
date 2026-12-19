@@ -52,8 +52,8 @@ func (f *forward) startArgv(extra ...string) []string {
 
 func TestARoleWithoutTheRoutedFieldIsAnUnroutedOneForBilling(t *testing.T) {
 	f := newForward(t)
-	os.MkdirAll(f.base+"/peer-config/mux", 0o755)
-	os.WriteFile(f.base+"/peer-config/mux/routing.toml", []byte(peerRoutes+forwardListed), 0o644)
+	os.MkdirAll(f.base+"/peer-config/loomux", 0o755)
+	os.WriteFile(f.base+"/peer-config/loomux/routing.toml", []byte(peerRoutes+forwardListed), 0o644)
 	out := f.forwardedThere([]string{"start", "fix-x", "--kind", "pi", "--model", "openrouter/vendor/model-a", "--cwd", f.worktree},
 		map[string]any{"role": "review", "explicit": []any{}}, nil)
 	f.nothingStarted(out, "role review has no table route")

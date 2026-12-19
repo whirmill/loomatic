@@ -100,7 +100,7 @@ func TestStatusReadOwnPaneAndCheckpoint(t *testing.T) {
 func TestLaneDrivesARexLaneByItsRecord(t *testing.T) {
 	f := newRexFixture(t)
 	f.start("lane-h", "claude", "idle")
-	done := f.lane([]string{"read", "lane-h"}, "MUX_BACKEND=herdr", "REX_BLOCK=", "HERDR_ENV=1")
+	done := f.lane([]string{"read", "lane-h"}, "LOOMUX_BACKEND=herdr", "REX_BLOCK=", "HERDR_ENV=1")
 	if done.code != 0 || !strings.Contains(done.stdout, "fake agent ready") {
 		t.Error(done)
 	}
@@ -130,7 +130,7 @@ func TestAnExitedBlockRexKeepsOpenHasNoAgent(t *testing.T) {
 func TestLaneStatusJudgesARexLaneOnRex(t *testing.T) {
 	f := newRexFixture(t)
 	f.start("lane-h", "claude", "idle")
-	herdrLaunch := []string{"MUX_BACKEND=herdr", "REX_BLOCK=", "HERDR_ENV=1"}
+	herdrLaunch := []string{"LOOMUX_BACKEND=herdr", "REX_BLOCK=", "HERDR_ENV=1"}
 	rows := jsonRows(t, f.lane([]string{"status", "--all", "--json"}, herdrLaunch...).stdout)
 	if len(rows) != 1 || rows[0]["lane"] != "lane-h" || rows[0]["state"] != "idle" || rows[0]["orphaned"] != false {
 		t.Fatalf("rows %v", rows)
@@ -138,7 +138,7 @@ func TestLaneStatusJudgesARexLaneOnRex(t *testing.T) {
 	if sent := f.lane([]string{"send", "lane-h", "exit", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	herdr := append(f.withHerdr(true), "MUX_BACKEND=herdr", "REX_BLOCK=", "HERDR_PANE_ID="+herdrCoordinator)
+	herdr := append(f.withHerdr(true), "LOOMUX_BACKEND=herdr", "REX_BLOCK=", "HERDR_PANE_ID="+herdrCoordinator)
 	rows = jsonRows(t, f.lane([]string{"status", "--all", "--json"}, herdr...).stdout)
 	if len(rows) != 1 || rows[0]["state"] != "no agent" || rows[0]["orphaned"] != false {
 		t.Fatalf("rows %v", rows)
@@ -172,7 +172,7 @@ func TestWithNoBackendChosenRecordKeyedCommandsFollowTheirRecords(t *testing.T) 
 	record := f.start("lane-r", "claude", "idle")
 	f.herdrLaneRecord("herdr-x", "w1:p2", herdrCoordinator)
 	none := append(f.withHerdr(true, "herdr-x"), "REX_BLOCK=")
-	if exists(f.home + "/.config/mux/config.toml") {
+	if exists(f.home + "/.config/loomux/config.toml") {
 		t.Fatal("a config")
 	}
 	var seen []string
@@ -205,13 +205,13 @@ func TestWithNoBackendChosenRecordKeyedCommandsFollowTheirRecords(t *testing.T) 
 	before := len(f.calls())
 	refused := f.lane([]string{"start", "lane-new", "--kind", "claude", "--cwd", f.cwd}, none...)
 	if refused.code != 2 || refused.stdout != "" || !strings.Contains(refused.stderr, "lane start: no backend chosen") ||
-		!strings.Contains(refused.stderr, "run `mux backend set rex|herdr`") || len(f.calls()) != before {
+		!strings.Contains(refused.stderr, "run `loomux backend set rex|herdr`") || len(f.calls()) != before {
 		t.Error(refused)
 	}
 	listed := f.lane([]string{"status"}, none...)
 	first := strings.SplitN(listed.stdout, "\n", 2)[0]
 	if listed.code != 0 || !strings.HasPrefix(first, "own pane: unknown (no backend chosen") ||
-		!strings.Contains(first, "run `mux backend set rex|herdr`") || exists(f.lanes+"/lane-new/.meta/lane.json") {
+		!strings.Contains(first, "run `loomux backend set rex|herdr`") || exists(f.lanes+"/lane-new/.meta/lane.json") {
 		t.Error(listed)
 	}
 	if refused := f.lane([]string{"read", "lane-none"}, none...); refused.code != 2 ||
@@ -249,7 +249,7 @@ func TestCloseFromRexClosesALiveHerdrCoordinatorsLane(t *testing.T) {
 func TestLaneCloseFromHerdrClosesALiveRexCoordinatorsLane(t *testing.T) {
 	f := newRexFixture(t)
 	block := f.start("lane-h", "claude", "idle")["pane_id"].(string)
-	done := f.lane([]string{"close", "lane-h"}, append(f.withHerdr(true), "MUX_BACKEND=herdr", "REX_BLOCK=",
+	done := f.lane([]string{"close", "lane-h"}, append(f.withHerdr(true), "LOOMUX_BACKEND=herdr", "REX_BLOCK=",
 		"HERDR_PANE_ID="+herdrCoordinator)...)
 	if done.code != 0 || f.hasBlock(block) {
 		t.Error(done)
@@ -259,14 +259,14 @@ func TestLaneCloseFromHerdrClosesALiveRexCoordinatorsLane(t *testing.T) {
 func TestALaneWithoutItsMarkerCannotStartLanesThroughTheOtherLauncher(t *testing.T) {
 	f := newRexFixture(t)
 	block := f.start("lane-m", "claude", "idle")["pane_id"].(string)
-	nested := f.lane([]string{"start", "nested-1", "--kind", "claude", "--cwd", f.cwd}, "MUX_BACKEND=herdr",
+	nested := f.lane([]string{"start", "nested-1", "--kind", "claude", "--cwd", f.cwd}, "LOOMUX_BACKEND=herdr",
 		"REX_BLOCK="+block, "CLAUDE_CODE_SESSION_ID=lane-session")
 	if nested.code == 0 || !strings.Contains(nested.stderr, "refused inside lane lane-m") {
 		t.Error(nested)
 	}
 	f.herdrLaneRecord("herdr-x", "w1:p2", herdrCoordinator)
 	nested = f.lane([]string{"start", "nested-2", "--kind", "claude", "--cwd", f.cwd}, append(f.withHerdr(true, "herdr-x"),
-		"REX_BLOCK=", "HERDR_PANE_ID=w1:p2", "MUX_BACKEND=rex", "CLAUDE_CODE_SESSION_ID=lane-session")...)
+		"REX_BLOCK=", "HERDR_PANE_ID=w1:p2", "LOOMUX_BACKEND=rex", "CLAUDE_CODE_SESSION_ID=lane-session")...)
 	if nested.code == 0 || !strings.Contains(nested.stderr, "refused inside lane herdr-x") ||
 		exists(f.lanes+"/nested-1/.meta/lane.json") || exists(f.lanes+"/nested-2/.meta/lane.json") {
 		t.Error(nested)

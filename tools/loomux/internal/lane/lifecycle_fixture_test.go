@@ -65,7 +65,7 @@ func newLifecycle(t *testing.T) *lifecycle {
 
 func (l *lifecycle) env(extra ...string) []string {
 	environ := gokit.With(withoutKeys(gokit.Env(l.t), "CODEX_THREAD_ID", "LOOMATIC_LANE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"),
-		"MUX_BACKEND=herdr", "PATH="+gokit.SystemPath(l.bin), "FAKE_LOG="+l.calls, "FAKE_STATE="+l.state,
+		"LOOMUX_BACKEND=herdr", "PATH="+gokit.SystemPath(l.bin), "FAKE_LOG="+l.calls, "FAKE_STATE="+l.state,
 		"XDG_STATE_HOME="+l.base+"/xdg", "HOME="+l.base+"/home", "CLAUDE_CODE_SESSION_ID=own-session",
 		"HERDR_PANE_ID=w9:p9", "HERDR_SOCKET_PATH="+l.base+"/no-herdr.sock", "LANE_HEAVY_DIR="+l.base+"/heavy",
 		fmt.Sprintf("FAKE_SHELL_PID=%d", shellStandIn()), fmt.Sprintf("FAKE_REX_OWNER=%d", os.Getpid()), testChildEnv+"=1")
@@ -133,7 +133,7 @@ func (l *lifecycle) paneIDs() []string {
 // routing is an environment entry whose routing table holds text ("" for none: no table).
 func (l *lifecycle) routing(text string, present bool) string {
 	config := l.base + "/config"
-	table := config + "/mux/routing.toml"
+	table := config + "/loomux/routing.toml"
 	os.MkdirAll(filepath.Dir(table), 0o755)
 	os.Remove(table)
 	if present {

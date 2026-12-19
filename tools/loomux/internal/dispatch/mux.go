@@ -12,27 +12,27 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// Usage is `mux`'s help.
-const Usage = `usage: mux backend [--json]
-       mux backend set rex|herdr
-       mux hosts [--json] [--timeout SECONDS]
-       mux notify on|off|status|test
+// Usage is `loomux`'s help.
+const Usage = `usage: loomux backend [--json]
+       loomux backend set rex|herdr
+       loomux hosts [--json] [--timeout SECONDS]
+       loomux notify on|off|status|test
 
 Subcommands:
   backend [--json]          Print the multiplexer backend (rex or herdr) and its source:
-                            MUX_BACKEND, else HERDR_ENV=1, else REX_BLOCK,
-                            else ` + "`backend`" + ` in ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml (this machine's
+                            LOOMUX_BACKEND, else HERDR_ENV=1, else REX_BLOCK,
+                            else ` + "`backend`" + ` in ${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml (this machine's
                             choice), else none: there is no built-in backend (` + "`none`" + `, exit 0; with --json
-                            "backend": null). Without one, lane start, mux-job run and mux-service start
+                            "backend": null). Without one, lane start, loomux-job run and loomux-service start
                             exit 2 with the fix; commands on existing lanes, jobs and services run on their
                             records' backend.
   backend set rex|herdr     Record this machine's choice in that config.toml (atomic; other keys and comments
                             are kept). It applies outside a Rex or Herdr session: inside one, the session decides.
   hosts [--json]            List the saved machines of every backend (Rex hosts, Herdr machines) without
-                            connecting to any; needs no backend choice (docs/mux.md, Machine registry;
-                            ` + "`mux hosts --help`" + `).
+                            connecting to any; needs no backend choice (docs/loomux.md, Machine registry;
+                            ` + "`loomux hosts --help`" + `).
   notify on|off|status|test Forward root-session questions to an ntfy server (off by default; never from a
-                            lane; docs/notify.md; ` + "`mux notify --help`" + `).`
+                            lane; docs/notify.md; ` + "`loomux notify --help`" + `).`
 
 func (d Deps) muxCommand(argv []string, env shared.Env) (int, error) {
 	if len(argv) == 1 && (argv[0] == "-h" || argv[0] == "--help") {
@@ -72,16 +72,16 @@ func (d Deps) muxCommand(argv []string, env shared.Env) (int, error) {
 	return 0, nil
 }
 
-// mux hosts ---------------------------------------------------------------------------------------------------------
+// loomux hosts ---------------------------------------------------------------------------------------------------------
 
 const (
 	hostsSchema      = 1
 	defaultTimeoutS  = 30.0
 	maxTimeoutS      = 86400.0
-	hostsTool        = "mux-hosts"
+	hostsTool        = "loomux-hosts"
 	exUnavailable    = shared.ExUnavailable
 	hostsDescription = "List the saved machines of every backend (Rex hosts, Herdr machines) without connecting to " +
-		"any; docs/mux.md, Machine registry."
+		"any; docs/loomux.md, Machine registry."
 )
 
 func positive(value string) (float64, error) {
@@ -106,7 +106,7 @@ func (d Deps) listHosts(backend string, env shared.Env, timeout float64) shared.
 func (d Deps) hosts(argv []string, env shared.Env) int {
 	var asJSON bool
 	timeout := defaultTimeoutS
-	parser := cli.New("mux hosts", hostsDescription)
+	parser := cli.New("loomux hosts", hostsDescription)
 	parser.Stdout, parser.Stderr = d.Stdout, d.Stderr
 	parser.Flag(&asJSON, "print the registry as JSON (schema 1)", "--json")
 	cli.Func(parser, &timeout, positive, fmt.Sprintf("bound each backend's listing (default %s)",
@@ -135,7 +135,7 @@ func (d Deps) hosts(argv []string, env shared.Env) int {
 		lines = append(lines, warning)
 	}
 	for _, line := range append(lines, problems(backend, listings)...) {
-		fmt.Fprintf(d.Stderr, "mux hosts: %s\n", line)
+		fmt.Fprintf(d.Stderr, "loomux hosts: %s\n", line)
 	}
 	if asJSON {
 		fmt.Fprintln(d.Stdout, pyjson.DumpIndent(document(backend, listings), 2, false))

@@ -272,7 +272,7 @@ func whereOf(name, handle string) (session, label string) {
 			session, label = "", ""
 		}
 	}()
-	session, label = newProvider(name, "mux-notify").Describe(handle)
+	session, label = newProvider(name, "loomux-notify").Describe(handle)
 	return clean(session, 60), clean(label, 60)
 }
 

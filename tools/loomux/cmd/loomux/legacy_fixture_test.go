@@ -54,7 +54,7 @@ func newLegacy(t *testing.T) *legacy {
 	os.Symlink(self, l.tool)
 	os.WriteFile(l.state, []byte(`{"panes": {}, "created": []}`), 0o644)
 	l.env = gokit.Env(t, "PATH="+gokit.SystemPath(l.bin), "FAKE_STATE="+l.state, "FAKE_LOG="+l.log,
-		"FAKE_SERVICE_TOOL="+l.tool, "XDG_STATE_HOME="+l.xdg, "MUX_SERVICE_MACHINE=", "SHELL="+filepath.Join(l.bin, "login-shell"),
+		"FAKE_SERVICE_TOOL="+l.tool, "XDG_STATE_HOME="+l.xdg, "LOOMUX_SERVICE_MACHINE=", "SHELL="+filepath.Join(l.bin, "login-shell"),
 		"HERDR_SOCKET_PATH="+filepath.Join(base, "no-herdr.sock"), childMarker+"=1")
 	return l
 }

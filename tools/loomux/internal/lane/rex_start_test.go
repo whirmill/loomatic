@@ -286,7 +286,7 @@ func TestAFailedScreenReadIsUnreadable(t *testing.T) {
 func TestARoleAndAWtBranchStartOnRex(t *testing.T) {
 	f := newRexFixture(t)
 	config := f.tmp + "/config"
-	seed(t, config, map[string]string{"mux/routing.toml": "[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n" +
+	seed(t, config, map[string]string{"loomux/routing.toml": "[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n" +
 		"effort = \"high\"\n"})
 	done := f.lane([]string{"start", "lane-w", "--role", "writer", "--cwd", f.cwd}, "FAKE_AGENT_MODE=idle",
 		"XDG_CONFIG_HOME="+config)
@@ -328,7 +328,7 @@ func TestOptionHelpNamesEachLaunchersOwnMultiplexer(t *testing.T) {
 	if !strings.Contains(rex, "--machine MACHINE a Rex host (rex hosts)") || strings.Contains(rex, "Herdr machine") {
 		t.Error(rex)
 	}
-	herdr := flat(f.lane([]string{"start", "--help"}, "MUX_BACKEND=herdr").stdout)
+	herdr := flat(f.lane([]string{"start", "--help"}, "LOOMUX_BACKEND=herdr").stdout)
 	if !strings.Contains(herdr, "--machine MACHINE a saved Herdr machine (herdr machine list)") {
 		t.Error(herdr)
 	}
@@ -348,7 +348,7 @@ func TestLaneGuardIsRetiredAndNamesHowToStopALeftover(t *testing.T) {
 	for _, extra := range [][]string{nil, {"--status"}} {
 		done := f.lane(append([]string{"guard"}, extra...))
 		if done.code != 2 || !strings.Contains(done.stderr, "`lane guard` is retired") ||
-			!strings.Contains(done.stderr, "mux-service stop lane-guard") || strings.Contains(done.stderr, "panic") {
+			!strings.Contains(done.stderr, "loomux-service stop lane-guard") || strings.Contains(done.stderr, "panic") {
 			t.Error(done)
 		}
 	}

@@ -24,7 +24,7 @@ func TestNoChoiceLaneStartStopsAndHelpNeedsNone(t *testing.T) {
 	if data, err := os.ReadFile(l.log); err == nil && len(data) > 0 {
 		t.Fatalf("lane started %q", data)
 	}
-	if _, err := os.Stat(filepath.Join(l.home, ".config/mux/config.toml")); err == nil {
+	if _, err := os.Stat(filepath.Join(l.home, ".config/loomux/config.toml")); err == nil {
 		t.Fatal("a backend was chosen")
 	}
 }
@@ -37,7 +37,7 @@ func TestLaneOnRexRunsTheLaneToolWithRexAsItsBackend(t *testing.T) {
 		t.Fatalf("help: %d %q", code, stderr)
 	}
 	for _, test := range []struct{ env, why string }{{"REX_BLOCK=block:1", "REX_BLOCK=block:1 (rex not found"},
-		{"MUX_BACKEND=rex", "REX_BLOCK is unset"}} {
+		{"LOOMUX_BACKEND=rex", "REX_BLOCK is unset"}} {
 		code, stdout, stderr := l.run("lane", []string{"status"}, test.env)
 		own := strings.SplitN(stdout, "\n", 2)[0]
 		if code != 0 || !strings.HasPrefix(own, "own pane: unknown (cannot find your own Rex block") ||
@@ -51,12 +51,12 @@ func TestLaneOnRexRunsTheLaneToolWithRexAsItsBackend(t *testing.T) {
 // is silent on an event it cannot read.
 func TestTheLaneEntriesRunTheirCommands(t *testing.T) {
 	l := newLaunchers(t)
-	code, _, stderr := l.run("mux", []string{"--as=lane-runner", "lane-z", "--generation", "abc", "--", "true"},
+	code, _, stderr := l.run("loomux", []string{"--as=lane-runner", "lane-z", "--generation", "abc", "--", "true"},
 		"REX_BLOCK=block:9", "XDG_STATE_HOME="+filepath.Join(l.tmp, "state"))
 	if code != 1 || !strings.Contains(stderr, "no start record of this lane") {
 		t.Errorf("runner: %d %q", code, stderr)
 	}
-	code, stdout, stderr := l.run("mux", []string{"--as=herdr_laneguard"}, "HERDR_PLUGIN_EVENT_JSON=not json")
+	code, stdout, stderr := l.run("loomux", []string{"--as=herdr_laneguard"}, "HERDR_PLUGIN_EVENT_JSON=not json")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Errorf("laneguard: %d %q %q", code, stdout, stderr)
 	}

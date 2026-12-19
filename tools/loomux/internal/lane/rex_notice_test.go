@@ -92,7 +92,7 @@ func TestACheckpointIsAnOsc9NotificationOnTheCallersTerminalAndIsNotSpooled(t *t
 	block := f.start("lane-n", "claude", "idle")["pane_id"].(string)
 	terminal := newTerminal(t)
 	noted := f.lane([]string{"checkpoint", "need a decision"}, "REX_BLOCK="+block, "LOOMATIC_LANE=lane-n",
-		"CLAUDE_CODE_SESSION_ID=lane-session", "MUX_NOTICE_TTY="+terminal.path)
+		"CLAUDE_CODE_SESSION_ID=lane-session", "LOOMUX_NOTICE_TTY="+terminal.path)
 	if noted.code != 0 || !bytes.Contains(terminal.shown(5*time.Second), []byte("\x1b]9;Lane lane-n: checkpoint: need a decision\x07")) ||
 		!strings.Contains(noted.stderr, "notice: Lane lane-n: checkpoint: need a decision") || exists(f.lanes+"/notices.jsonl") {
 		t.Error(noted)
@@ -103,17 +103,17 @@ func TestWithNoTerminalNothingIsSpooledEvenWithALeftoverGuardLock(t *testing.T) 
 	f := newRexFixture(t)
 	block := f.start("lane-g", "claude", "idle")["pane_id"].(string)
 	env := []string{"REX_BLOCK=" + block, "LOOMATIC_LANE=lane-g", "CLAUDE_CODE_SESSION_ID=lane-session"}
-	alone := f.lane([]string{"checkpoint", "nobody reads a spool"}, append(env, "MUX_NOTICE_TTY=none")...)
+	alone := f.lane([]string{"checkpoint", "nobody reads a spool"}, append(env, "LOOMUX_NOTICE_TTY=none")...)
 	if alone.code != 0 || !strings.Contains(alone.stderr, "notice: Lane lane-g: checkpoint: nobody reads a spool") ||
 		exists(f.lanes+"/notices.jsonl") {
 		t.Error(alone)
 	}
-	gone := f.lane([]string{"checkpoint", "a vanished terminal"}, append(env, "MUX_NOTICE_TTY="+f.tmp+"/no-such-tty")...)
+	gone := f.lane([]string{"checkpoint", "a vanished terminal"}, append(env, "LOOMUX_NOTICE_TTY="+f.tmp+"/no-such-tty")...)
 	if gone.code != 0 || exists(f.lanes+"/notices.jsonl") {
 		t.Error(gone)
 	}
 	f.holdGuardLock()
-	held := f.lane([]string{"checkpoint", "no guard relays this"}, append(env, "MUX_NOTICE_TTY=none")...)
+	held := f.lane([]string{"checkpoint", "no guard relays this"}, append(env, "LOOMUX_NOTICE_TTY=none")...)
 	if held.code != 0 || !strings.Contains(held.stderr, "notice: Lane lane-g: checkpoint: no guard relays this") ||
 		exists(f.lanes+"/notices.jsonl") {
 		t.Error(held)
@@ -126,7 +126,7 @@ func TestANoticeShownOnTheTerminalIsNotSpooledEvenWithALeftoverGuardLock(t *test
 	f.holdGuardLock()
 	terminal := newTerminal(t)
 	noted := f.lane([]string{"checkpoint", "once is enough"}, "REX_BLOCK="+block, "LOOMATIC_LANE=lane-t",
-		"CLAUDE_CODE_SESSION_ID=lane-session", "MUX_NOTICE_TTY="+terminal.path)
+		"CLAUDE_CODE_SESSION_ID=lane-session", "LOOMUX_NOTICE_TTY="+terminal.path)
 	if noted.code != 0 || !bytes.Contains(terminal.shown(5*time.Second), []byte("\x1b]9;Lane lane-t: checkpoint: once is enough\x07")) ||
 		exists(f.lanes+"/notices.jsonl") {
 		t.Error(noted)
@@ -145,7 +145,7 @@ func TestACodexWakeThatFailsFallsBackToTheCallersTerminal(t *testing.T) {
 	writeScript(t, failing+"/codex", "#!/bin/sh\necho 'no app-server' >&2\nexit 1\n")
 	f.nameResult("lane-cq", path)
 	done := f.lane([]string{"wait", "lane-cq", "--thread", "thread-cq", "--no-detach"},
-		"PATH="+gokit.SystemPath(failing, f.bin), "CLAUDE_CODE_SESSION_ID=", "MUX_NOTICE_TTY="+terminal.path)
+		"PATH="+gokit.SystemPath(failing, f.bin), "CLAUDE_CODE_SESSION_ID=", "LOOMUX_NOTICE_TTY="+terminal.path)
 	if done.code != 0 || !bytes.Contains(terminal.shown(5*time.Second), []byte("\x1b]9;Lane lane-cq needs its coordinator")) ||
 		exists(f.lanes+"/notices.jsonl") || !strings.Contains(fileText(f.lanes+"/lane-cq/.meta/log"),
 		"fell back to a Rex notification") {
@@ -192,9 +192,9 @@ func TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt(t *testing.T) {
 		}
 	}
 	syscall.Close(filler)
-	t.Setenv("MUX_NOTICE_TTY", slave.Name())
-	t.Setenv("MUX_NOTICE_TTY_ANCHOR", "")
-	os.Unsetenv("MUX_NOTICE_TTY_ANCHOR")
+	t.Setenv("LOOMUX_NOTICE_TTY", slave.Name())
+	t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", "")
+	os.Unsetenv("LOOMUX_NOTICE_TTY_ANCHOR")
 	var got bytes.Buffer
 	read := make(chan struct{})
 	go func() {
@@ -303,7 +303,7 @@ func TestRexNamesTheBlocksProgramOrNothing(t *testing.T) {
 
 // noticeEnv clears the variables the notice reads and sets extra.
 func noticeEnv(t *testing.T, extra map[string]string) {
-	for _, key := range []string{"MUX_NOTICE_TTY", "MUX_NOTICE_TTY_ANCHOR", "REX_BLOCK", "HERDR_ENV", "HERDR_PANE_ID",
+	for _, key := range []string{"LOOMUX_NOTICE_TTY", "LOOMUX_NOTICE_TTY_ANCHOR", "REX_BLOCK", "HERDR_ENV", "HERDR_PANE_ID",
 		"TMUX", "STY", "ZELLIJ", "TERM_PROGRAM", "SSH_TTY", "SSH_CONNECTION"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
@@ -344,8 +344,8 @@ func TestOnlyARexTerminalCallerGetsATerminalNotice(t *testing.T) {
 			t.Errorf("%v: a terminal", extra)
 		}
 		shared.RememberTerminal()
-		if os.Getenv("MUX_NOTICE_TTY") != "none" || os.Getenv("MUX_NOTICE_TTY_ANCHOR") != "" || exists(tmp+"/rex.args") {
-			t.Errorf("%v: remembered %q %q, rex %q", extra, os.Getenv("MUX_NOTICE_TTY"), os.Getenv("MUX_NOTICE_TTY_ANCHOR"),
+		if os.Getenv("LOOMUX_NOTICE_TTY") != "none" || os.Getenv("LOOMUX_NOTICE_TTY_ANCHOR") != "" || exists(tmp+"/rex.args") {
+			t.Errorf("%v: remembered %q %q, rex %q", extra, os.Getenv("LOOMUX_NOTICE_TTY"), os.Getenv("LOOMUX_NOTICE_TTY_ANCHOR"),
 				fileText(tmp+"/rex.args"))
 		}
 	}
@@ -382,8 +382,8 @@ func TestARememberedTerminalWhoseAnchorIsGoneOrElsewhereGetsNothing(t *testing.T
 	started := strings.TrimSpace(mine.stdout)
 	for _, anchor := range []string{strings.TrimSpace(gone.stdout) + " " + started, fmt.Sprintf("%d %s", os.Getpid(), started),
 		fmt.Sprintf("%d Mon Jan  1 00:00:00 2001", os.Getpid()), "garbage", fmt.Sprint(os.Getpid())} {
-		t.Setenv("MUX_NOTICE_TTY", terminal.path)
-		t.Setenv("MUX_NOTICE_TTY_ANCHOR", anchor)
+		t.Setenv("LOOMUX_NOTICE_TTY", terminal.path)
+		t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", anchor)
 		if shared.TerminalNotice("to a stranger") {
 			t.Errorf("%q: shown", anchor)
 		}
@@ -401,8 +401,8 @@ func TestARememberedTerminalWhoseAnchorStartedAtAnotherTimeGetsNothing(t *testin
 	writeScript(t, fake+"/ps", "#!/bin/sh\necho '"+strings.TrimPrefix(terminal.path, "/dev/")+" "+started+"'\n")
 	t.Setenv("PATH", fake+":"+os.Getenv("PATH"))
 	for _, anchor := range []string{"4242 Mon Jan  1 00:00:00 2001", "4242 Mon Dec  7 09:00:01 2026"} {
-		t.Setenv("MUX_NOTICE_TTY", terminal.path)
-		t.Setenv("MUX_NOTICE_TTY_ANCHOR", anchor)
+		t.Setenv("LOOMUX_NOTICE_TTY", terminal.path)
+		t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", anchor)
 		if shared.TerminalNotice("to a reused pid") {
 			t.Errorf("%q: shown", anchor)
 		}
@@ -410,7 +410,7 @@ func TestARememberedTerminalWhoseAnchorStartedAtAnotherTimeGetsNothing(t *testin
 	if shown := terminal.shown(500 * time.Millisecond); len(shown) != 0 {
 		t.Errorf("%q", shown)
 	}
-	t.Setenv("MUX_NOTICE_TTY_ANCHOR", "4242 "+started)
+	t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", "4242 "+started)
 	if !shared.TerminalNotice("to the anchor's block") ||
 		!bytes.Contains(terminal.shown(5*time.Second), []byte("\x1b]9;to the anchor's block\x07")) {
 		t.Error("not shown to the anchor's block")
@@ -435,9 +435,9 @@ func TestOnlyACharacterDeviceUnderDevIsOpened(t *testing.T) {
 	syscall.Mkfifo(fifo, 0o644)
 	link := tmp + "/link-to-tty"
 	os.Symlink(terminal.path, link)
-	os.Unsetenv("MUX_NOTICE_TTY_ANCHOR")
+	os.Unsetenv("LOOMUX_NOTICE_TTY_ANCHOR")
 	for _, path := range []string{plain, fifo, link, "/dev/stdin", "/dev/no-such-device", "relative", "/dev/null"} {
-		t.Setenv("MUX_NOTICE_TTY", path)
+		t.Setenv("LOOMUX_NOTICE_TTY", path)
 		done := make(chan bool, 1)
 		go func() { done <- shared.TerminalNotice("not a terminal") }() // a FIFO opened for writing would block
 		select {
@@ -489,7 +489,7 @@ func runPtyProbe(t *testing.T, text string, remember bool, tool, rex string) ([]
 		writeScript(t, answer, `{"child": {"pid": 999999}}`)
 	}
 	var environ []string
-	dropped := map[string]bool{"MUX_NOTICE_TTY": true, "MUX_NOTICE_TTY_ANCHOR": true, "HERDR_ENV": true,
+	dropped := map[string]bool{"LOOMUX_NOTICE_TTY": true, "LOOMUX_NOTICE_TTY_ANCHOR": true, "HERDR_ENV": true,
 		"HERDR_PANE_ID": true, "TMUX": true, "STY": true, "ZELLIJ": true, "SSH_TTY": true, "SSH_CONNECTION": true,
 		"PROBE_REX_FAIL": true, testChildEnv: true}
 	for _, entry := range os.Environ() {

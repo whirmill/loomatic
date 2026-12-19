@@ -265,7 +265,7 @@ func fakeJobHerdr(args []string) int {
 	return 0
 }
 
-// dumped is this process's HERDR_/MUX_/LANE_ variables, the test's own markers left out.
+// dumped is this process's HERDR_/LOOMUX_/LANE_ variables, the test's own markers left out.
 func dumped() map[string]string {
 	found := map[string]string{}
 	for _, entry := range os.Environ() {
@@ -273,7 +273,7 @@ func dumped() map[string]string {
 		if key == childMarker {
 			continue
 		}
-		if strings.HasPrefix(key, "HERDR_") || strings.HasPrefix(key, "MUX_") || strings.HasPrefix(key, "LANE_") {
+		if strings.HasPrefix(key, "HERDR_") || strings.HasPrefix(key, "LOOMUX_") || strings.HasPrefix(key, "LANE_") {
 			found[key] = value
 		}
 	}

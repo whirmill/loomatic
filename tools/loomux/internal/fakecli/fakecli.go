@@ -18,7 +18,7 @@ import (
 )
 
 // MarkerEnv names the fake a wrapper runs.
-const MarkerEnv = "MUX_GO_FAKE_CLI"
+const MarkerEnv = "LOOMUX_GO_FAKE_CLI"
 
 // Dispatch runs the fake MarkerEnv names and exits with its status; without the marker it returns.
 func Dispatch() {

@@ -1,6 +1,6 @@
 package dispatch
 
-// tools/mux/tests/tools/test_mux_hosts.py: `mux hosts [--json]` over the providers' listings, against fake rex and
+// tools/mux/tests/tools/test_mux_hosts.py: `loomux hosts [--json]` over the providers' listings, against fake rex and
 // herdr CLIs on the environment's PATH, in this process.
 
 import (
@@ -89,7 +89,7 @@ func (h *hostsCase) run(args []string, env ...string) (int, string, string) {
 		values[key] = value
 	}
 	var out, errs bytes.Buffer
-	code := Main("mux", append([]string{"hosts"}, args...), Deps{Stdout: &out, Stderr: &errs, Env: values})
+	code := Main("loomux", append([]string{"hosts"}, args...), Deps{Stdout: &out, Stderr: &errs, Env: values})
 	return code, out.String(), errs.String()
 }
 
@@ -159,7 +159,7 @@ func TestBothBackendsListedInBackendsOrderAndNeverMerged(t *testing.T) {
 	h.herdr([]any{obj{"id": "m1", "label": "box2", "target": "me@box2", "enabled": true},
 		obj{"id": "m2", "target": "me@m2", "enabled": false}, obj{"id": "m3", "label": "no-target"},
 		obj{"target": "me@box3"}, obj{"id": "m4", "label": "opt", "target": "-oProxyCommand=x"}}, "0")
-	doc := h.registry(0, nil, "MUX_BACKEND=herdr")
+	doc := h.registry(0, nil, "LOOMUX_BACKEND=herdr")
 	want(t, []any{doc.Schema, *doc.Backend}, []any{1, "herdr"})
 	want(t, doc.Listings, obj{"rex": obj{"command": "rex hosts", "status": "listed", "error": nil},
 		"herdr": obj{"command": "herdr machine list", "status": "listed", "error": nil}})
@@ -189,7 +189,7 @@ func TestRex101NestedRowsFlatRowsAndDisabledHosts(t *testing.T) {
 		obj{"label": "paused", "endpoints": []any{"ssh://me@paused"}, "enabled": false},
 		obj{"label": "gone", "endpoints": []any{"ssh://me@gone"}, "disabled": true},
 		obj{"label": "self", "this_machine": true, "endpoints": []any{"ssh://me@self"}}}, "0", true)
-	want(t, h.registry(0, nil, "MUX_BACKEND=rex").Hosts, []any{hostRow("rex", "flat", "me@flat"),
+	want(t, h.registry(0, nil, "LOOMUX_BACKEND=rex").Hosts, []any{hostRow("rex", "flat", "me@flat"),
 		hostRow("rex", "paused", "me@paused", "enabled", false), hostRow("rex", "gone", "me@gone", "enabled", false)})
 }
 
@@ -200,7 +200,7 @@ func TestRexFromTheAppBundle(t *testing.T) {
 	bundled := filepath.Join(h.home, shared.RexAppBin)
 	os.MkdirAll(filepath.Dir(bundled), 0o755)
 	os.Rename(filepath.Join(h.bin, "rex"), bundled)
-	doc := h.registry(0, nil, "MUX_BACKEND=rex")
+	doc := h.registry(0, nil, "LOOMUX_BACKEND=rex")
 	want(t, doc.Listings["rex"]["status"], "listed")
 	want(t, doc.Hosts, []any{hostRow("rex", "box", "me@box")})
 }
@@ -213,7 +213,7 @@ func TestNoBackendChosenStillListsAndAnInvalidChoiceIsNoneWithAWarning(t *testin
 	doc := h.registry(0, nil)
 	want(t, []any{doc.Backend, doc.Hosts}, []any{nil, []any{hostRow("herdr", "m1", "me@m1", "id", "m1")}})
 	want(t, *h.registry(0, nil, "REX_BLOCK=block:1").Backend, "rex")
-	config := filepath.Join(h.home, ".config/mux/config.toml")
+	config := filepath.Join(h.home, ".config/loomux/config.toml")
 	os.MkdirAll(filepath.Dir(config), 0o755)
 	os.WriteFile(config, []byte("backend = \"herdr\"\n"), 0o644)
 	want(t, *h.registry(0, nil).Backend, "herdr")
@@ -223,13 +223,13 @@ func TestNoBackendChosenStillListsAndAnInvalidChoiceIsNoneWithAWarning(t *testin
 		var doc registryDoc
 		json.Unmarshal([]byte(out), &doc)
 		want(t, []any{code, doc.Backend}, []any{0, nil})
-		has(t, errs, "mux hosts: no backend:")
+		has(t, errs, "loomux hosts: no backend:")
 	}
-	code, out, errs := h.run([]string{"--json"}, "MUX_BACKEND=tmux")
+	code, out, errs := h.run([]string{"--json"}, "LOOMUX_BACKEND=tmux")
 	var parsed registryDoc
 	json.Unmarshal([]byte(out), &parsed)
 	want(t, []any{code, len(parsed.Hosts)}, []any{0, 1})
-	has(t, errs, "MUX_BACKEND='tmux' is not one of rex, herdr")
+	has(t, errs, "LOOMUX_BACKEND='tmux' is not one of rex, herdr")
 }
 
 // test_a_missing_cli_fails_clearly
@@ -242,8 +242,8 @@ func TestAMissingCLIFailsClearly(t *testing.T) {
 	json.Unmarshal([]byte(out), &doc)
 	want(t, doc.Listings["rex"], obj{"command": "rex hosts", "status": "missing", "error": "rex not found (PATH, Rex.app)"})
 	want(t, len(doc.Hosts), 1)
-	has(t, errs, "mux hosts: rex hosts: not installed: rex not found")
-	code, out, errs = h.run([]string{"--json"}, "MUX_BACKEND=rex")
+	has(t, errs, "loomux hosts: rex hosts: not installed: rex not found")
+	code, out, errs = h.run([]string{"--json"}, "LOOMUX_BACKEND=rex")
 	want(t, code, 69)
 	has(t, errs, "rex hosts: not installed (this machine's backend)")
 	json.Unmarshal([]byte(out), &doc)
@@ -275,7 +275,7 @@ func TestAFailingOrHungCLIIsAnErrorForItsBackendOnly(t *testing.T) {
 	want(t, doc.Listings["rex"], obj{"command": "rex hosts", "status": "failed",
 		"error": "rex hosts failed: rex: cannot reach the server"})
 	want(t, len(doc.Hosts), 1)
-	has(t, errs, "mux hosts: rex hosts: rex hosts failed: rex: cannot reach the server")
+	has(t, errs, "loomux hosts: rex hosts: rex hosts failed: rex: cannot reach the server")
 	h.write("rex.code", "0")
 	h.write("rex.out", "not json")
 	want(t, h.registry(1, nil).Listings["rex"]["error"], "rex hosts failed: its output is not JSON")
@@ -361,7 +361,7 @@ func TestHerdrWithoutAPathIsLookedUpOnTheDefaultPath(t *testing.T) {
 	saved := shared.DefaultPath
 	shared.DefaultPath = h.bin
 	t.Cleanup(func() { shared.DefaultPath = saved })
-	listing := provider.NewHerdr("mux-hosts").ListHosts(10, shared.Env{"HOME": h.home})
+	listing := provider.NewHerdr("loomux-hosts").ListHosts(10, shared.Env{"HOME": h.home})
 	want(t, []any{listing.Status, *listing.Hosts[0].SSHTarget}, []any{"listed", "me@m1"})
 }
 
@@ -372,7 +372,7 @@ func TestTheHerdrListingReadsPathNeverHerdrBinPath(t *testing.T) {
 		0o755)
 	other := filepath.Join(h.base, "pane-herdr")
 	os.WriteFile(other, []byte("#!/bin/sh\necho '[{\"id\": \"m2\", \"target\": \"me@m2\"}]'\n"), 0o755)
-	listing := provider.NewHerdr("mux-hosts").ListHosts(10, shared.Env{"PATH": h.bin, "HOME": h.home,
+	listing := provider.NewHerdr("loomux-hosts").ListHosts(10, shared.Env{"PATH": h.bin, "HOME": h.home,
 		"HERDR_BIN_PATH": other})
 	want(t, []any{listing.Status, *listing.Hosts[0].SSHTarget}, []any{"listed", "me@m1"})
 }
@@ -406,7 +406,7 @@ func TestATargetWithANulOrAControlCharacterIsListedUnusable(t *testing.T) {
 func TestAListingCommandSubprocessRefusesIsAFailedListing(t *testing.T) {
 	h := newHosts(t)
 	h.fake("rex")
-	listing := provider.NewRex("mux-hosts").ListHosts(10, shared.Env{"PATH": h.bin, "HOME": h.home, "BAD": "a\x00b"})
+	listing := provider.NewRex("loomux-hosts").ListHosts(10, shared.Env{"PATH": h.bin, "HOME": h.home, "BAD": "a\x00b"})
 	want(t, listing.Status, "failed")
 	has(t, *listing.Error, "cannot list the saved Rex hosts")
 }
@@ -428,7 +428,7 @@ func TestThePlainListing(t *testing.T) {
 // test_docs_describe_the_schema
 func TestDocsDescribeTheSchema(t *testing.T) {
 	h := newHosts(t)
-	text, err := os.ReadFile(gokit.RepoPath(t, "docs/mux.md"))
+	text, err := os.ReadFile(gokit.RepoPath(t, "docs/loomux.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +454,7 @@ func TestDocsDescribeTheSchema(t *testing.T) {
 	}
 	for _, key := range append(keys, "listed", "missing", "failed") {
 		if !documented[key] {
-			t.Errorf("%s is not in docs/mux.md's Machine registry", key)
+			t.Errorf("%s is not in docs/loomux.md's Machine registry", key)
 		}
 	}
 }

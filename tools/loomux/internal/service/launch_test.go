@@ -56,7 +56,7 @@ func TestAStrayLabeledPaneAnywhereIsRefusedWithTheProvidersReadHint(t *testing.T
 	svc, fake, _ := service(t)
 	stray := fake.addPane("svc-web", "ws2")
 	_, err := start(svc, root, "web", nil, startOptions{})
-	want(t, fmt.Sprint(err), fmt.Sprintf("pane %s is labeled svc-web but mux-service has no record of it (left over or "+
+	want(t, fmt.Sprint(err), fmt.Sprintf("pane %s is labeled svc-web but loomux-service has no record of it (left over or "+
 		"started by hand); read it (fake read %s) and close it yourself, then start again", stray, stray))
 	if svc.Store.Read("web") != nil || !fake.called("list_panes", nil) {
 		t.Fatal("a record, or not every workspace listed")
@@ -168,7 +168,7 @@ func TestRestartStopsItAndStartsAgainWithTheRecordedSpecLaneAndPin(t *testing.T)
 		t.Fatal(pyjson.Dump(third))
 	}
 	_, err = svc.Restart("ghost", nil, nil)
-	refused(t, err, "ghost was not started by mux-service; start it with mux-service start")
+	refused(t, err, "ghost was not started by loomux-service; start it with loomux-service start")
 }
 
 // test_restart_refuses_a_pinned_workspace_that_is_gone_before_stopping_and_takes_an_override

@@ -1,7 +1,7 @@
 package lane
 
 // tools/mux/tests/lane/test_lane_coordination.py, part 3: start --wt-branch, one writer per worktree, --force, the
-// mux-job checks and the budget hint.
+// loomux-job checks and the budget hint.
 
 import (
 	"encoding/json"
@@ -116,7 +116,7 @@ func TestARunningJobInTheWorktreeKeepsItFromAnotherWriter(t *testing.T) {
 	pid := detachedSleep(t)
 	writeJob(t, l.base+"/xdg", "build", "some-other-lane", "running", "herdr", pid, "", 60, map[string]any{"summary": "pnpm test", "cwd": l.base + "/link/src"})
 	refused := l.start("lane-t", []string{"--kind", "claude", "--cwd", repo, "--wt-branch", "feat/x"}, env...)
-	if refused.code != 1 || !strings.Contains(refused.stderr, "mux-job build (herdr, running in "+l.base+"/link/src; stop: MUX_BACKEND=herdr mux-job "+
+	if refused.code != 1 || !strings.Contains(refused.stderr, "loomux-job build (herdr, running in "+l.base+"/link/src; stop: LOOMUX_BACKEND=herdr loomux-job "+
 		"stop build) already works in "+tree+": one writer per worktree") || exists(l.lanes()+"/lane-t/.meta/lane.json") || len(l.callsOf("tab create")) != 0 {
 		t.Fatal(refused)
 	}
@@ -130,16 +130,16 @@ func TestAMuxJobStatusThatCannotAnswerKeepsTheWorktreeFromAWriter(t *testing.T) 
 	l := newLifecycle(t)
 	repo, env := l.withWT()
 	tree := l.base + "/wt-feat-x"
-	jobs := l.base + "/xdg/mux-job/herdr"
+	jobs := l.base + "/xdg/loomux-job/herdr"
 	os.MkdirAll(jobs, 0o755)
 	os.WriteFile(jobs+"/bad.json", []byte("not json"), 0o644)
 	refused := l.start("lane-t", []string{"--kind", "claude", "--cwd", repo, "--wt-branch", "feat/x"}, env...)
-	if refused.code != 1 || !strings.Contains(refused.stderr, "cannot tell whether a mux-job works in "+tree+" (mux-job status (herdr) failed (exit 1): ") ||
+	if refused.code != 1 || !strings.Contains(refused.stderr, "cannot tell whether a loomux-job works in "+tree+" (loomux-job status (herdr) failed (exit 1): ") ||
 		!strings.Contains(refused.stderr, "one writer per worktree. Pick another --wt-branch") || strings.Contains(refused.stderr, "panic") ||
 		exists(l.lanes()+"/lane-t/.meta/lane.json") || len(l.callsOf("tab create")) != 0 {
 		t.Fatal(refused)
 	}
-	if warned := l.start("lane-r", l.cwdArgs("claude")); warned.code != 0 || !strings.Contains(warned.stdout, "warning: cannot tell whether a mux-job works in "+l.realCwd()+" (") {
+	if warned := l.start("lane-r", l.cwdArgs("claude")); warned.code != 0 || !strings.Contains(warned.stdout, "warning: cannot tell whether a loomux-job works in "+l.realCwd()+" (") {
 		t.Fatal(warned)
 	}
 	os.Remove(jobs + "/bad.json")
@@ -151,7 +151,7 @@ func TestAMuxJobStatusThatCannotAnswerKeepsTheWorktreeFromAWriter(t *testing.T) 
 func TestJobRowsFailsClosedWhenMuxJobCannotAnswer(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
-	jobs := state + "/mux-job/herdr"
+	jobs := state + "/loomux-job/herdr"
 	os.MkdirAll(jobs, 0o755)
 	saved := jobStatus
 	t.Cleanup(func() { jobStatus = saved })

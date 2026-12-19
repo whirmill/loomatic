@@ -28,9 +28,9 @@ case "$1 $2" in
 esac
 `
 
-// laneguardService logs its call, its MUX_BACKEND and its PATH's first entry (FAKE_SERVICE).
+// laneguardService logs its call, its LOOMUX_BACKEND and its PATH's first entry (FAKE_SERVICE).
 const laneguardService = `#!/bin/sh
-echo "mux-service $* MUX_BACKEND=$MUX_BACKEND PATH=${PATH%%:*}" >> "$FAKE_LOG"
+echo "loomux-service $* LOOMUX_BACKEND=$LOOMUX_BACKEND PATH=${PATH%%:*}" >> "$FAKE_LOG"
 `
 
 const (
@@ -53,12 +53,12 @@ func newGuardHook(t *testing.T) *guardHook {
 		os.MkdirAll(directory, 0o755)
 	}
 	writeScript(t, h.herdr, laneguardHerdr)
-	writeScript(t, base+"/mux-service", laneguardService)
+	writeScript(t, base+"/loomux-service", laneguardService)
 	os.WriteFile(h.lanes+"/fix-auth/.meta/lane.json", []byte(`{"pane_id": "w1:p4", "kind": "codex"}`), 0o644)
 	environ, err := gokit.Constants([]string{"HOME=" + base + "/home", "PATH=" + gokit.SystemPath(),
 		"HERDR_BIN_PATH=" + h.herdr, "FAKE_LOG=" + h.log, "XDG_STATE_HOME=" + base + "/state", "FAKE_LABEL=",
 		"FAKE_AGENTS=" + h.agents, "LANE_GUARD_SETTLE_S=0"}, map[string]any{"laneguard.LAUNCHER": base + "/missing",
-		"mux_lane.guard.SERVICE_BIN": base + "/mux-service"})
+		"mux_lane.guard.SERVICE_BIN": base + "/loomux-service"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
 			Command []string `toml:"command"`
 		} `toml:"events"`
 	}
-	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/mux/herdr-plugins/laneguard/herdr-plugin.toml"), &manifest); err != nil {
+	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/loomux/herdr-plugins/laneguard/herdr-plugin.toml"), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	launcher := `py="$HOME/.local/lib/loomatic/python3"; [ -f "$py" ] && [ -x "$py" ] || py=python3; ` +
@@ -169,16 +169,16 @@ func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
 	}
 	var roots []map[string]any
 	for _, root := range installer.Components["herdr"].SyncRoots {
-		if strings.HasPrefix(root["source"].(string), "tools/mux/herdr-plugins/laneguard") {
+		if strings.HasPrefix(root["source"].(string), "tools/loomux/herdr-plugins/laneguard") {
 			roots = append(roots, root)
 		}
 	}
-	if !reflect.DeepEqual(roots, []map[string]any{{"source": "tools/mux/herdr-plugins/laneguard",
+	if !reflect.DeepEqual(roots, []map[string]any{{"source": "tools/loomux/herdr-plugins/laneguard",
 		"target": "~/.local/share/herdr/plugins/laneguard", "type": "dir", "delete": true}}) {
 		t.Errorf("roots %v", roots)
 	}
 	manifests, _ := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(gokit.RepoPath(t,
-		"tools/mux/herdr-plugins/laneguard/herdr-plugin.toml"))), "*", "herdr-plugin.toml"))
+		"tools/loomux/herdr-plugins/laneguard/herdr-plugin.toml"))), "*", "herdr-plugin.toml"))
 	count := 0
 	for _, path := range manifests {
 		var other struct {
@@ -209,20 +209,20 @@ func TestAGoneServicePaneGoesToMuxServiceClosedOnHerdrUnlessStoppedDeliberately(
 	h := newGuardHook(t)
 	record := h.svcs + "/tunnel.json"
 	os.WriteFile(record, []byte(`{"pane_id": "w1:p6", "token": "generation", "command": ["ssh", "-N", "box"]}`), 0o644)
-	called := []string{"mux-service closed w1:p6 --name tunnel --token generation MUX_BACKEND=herdr PATH=" + h.bin}
+	called := []string{"loomux-service closed w1:p6 --name tunnel --token generation LOOMUX_BACKEND=herdr PATH=" + h.bin}
 	for _, kind := range []string{"pane_exited", "pane_closed"} {
-		if got := h.fire("w1:p6", "", kind, "mux-service"); !reflect.DeepEqual(got, called) {
+		if got := h.fire("w1:p6", "", kind, "loomux-service"); !reflect.DeepEqual(got, called) {
 			t.Errorf("%s: %q", kind, got)
 		}
 	}
-	if got := h.fire("w1:p6", "", "pane_closed", "mux-service", "HERDR_PLUGIN_EVENT=pane.closed"); !reflect.DeepEqual(got, called) {
+	if got := h.fire("w1:p6", "", "pane_closed", "loomux-service", "HERDR_PLUGIN_EVENT=pane.closed"); !reflect.DeepEqual(got, called) {
 		t.Errorf("named event: %q", got)
 	}
-	if got := h.fire("w1:p6", "blocked", "", "mux-service"); len(got) != 0 {
+	if got := h.fire("w1:p6", "blocked", "", "loomux-service"); len(got) != 0 {
 		t.Errorf("blocked: %q", got)
 	}
 	os.WriteFile(record, []byte(`{"pane_id": "w1:p6", "token": "generation", "stopped_at": 1}`), 0o644)
-	if got := h.fire("w1:p6", "", "pane_exited", "mux-service"); len(got) != 0 {
+	if got := h.fire("w1:p6", "", "pane_exited", "loomux-service"); len(got) != 0 {
 		t.Errorf("a deliberate stop: %q", got)
 	}
 }

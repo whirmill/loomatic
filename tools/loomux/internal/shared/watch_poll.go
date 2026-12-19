@@ -4,7 +4,7 @@ package shared
 
 import "time"
 
-// No kqueue here (Linux): the watch is a stat poll, as mux-job's wait has always run there.
+// No kqueue here (Linux): the watch is a stat poll, as loomux-job's wait has always run there.
 type kqueueState struct{}
 
 func (w *FileWatcher) openKqueue() {}

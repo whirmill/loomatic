@@ -82,7 +82,7 @@ func TestAHangupRecordsThePaneGoneAndTells(t *testing.T) {
 				return
 			}
 			want(t, fake.notices(), []fakes.Notice{{Title: "Service web: its pane closed", Body: fmt.Sprintf("Pane %s "+
-				"closed while the service ran (closed by hand, or its shell ended). Restart: mux-service restart web",
+				"closed while the service ran (closed by hand, or its shell ended). Restart: loomux-service restart web",
 				pane), Sound: "request", Whole: true}})
 		})
 	}
@@ -113,7 +113,7 @@ func TestUpIsToldOnceAndBackUpAfterDown(t *testing.T) {
 			want(t, len(notices), 1)
 			if !notices[0].Whole || notices[0].Title != "Service web is back up" ||
 				!strings.HasPrefix(notices[0].Body, "Up again at ") ||
-				!strings.HasSuffix(notices[0].Body, ". Stop it: mux-service stop web") {
+				!strings.HasSuffix(notices[0].Body, ". Stop it: loomux-service stop web") {
 				t.Fatalf("%+v", notices[0])
 			}
 		})
@@ -127,8 +127,8 @@ func TestReadinessCountsOnlyTheServicesOwnLinesAfterTheRunsMarker(t *testing.T) 
 	svc.Store.Write("web", object("token", "tok1", "health", "starting", "ready", "policy", "timeout_s", int64(5),
 		"cwd", "/srv", "command", []any{"x"}))
 	screens := []string{"policy loaded (an earlier run)\nmux-service web (tok1): restart policy: runs once",
-		"mux-service web (tok1): run 1 (tok1.1.5)\nmux-service web (tok1): restart policy: runs once",
-		"mux-service web (tok1): run 1 (tok1.1.5)\nbooting\npolicy loaded"}
+		"loomux-service web (tok1): run 1 (tok1.1.5)\nmux-service web (tok1): restart policy: runs once",
+		"loomux-service web (tok1): run 1 (tok1.1.5)\nbooting\npolicy loaded"}
 	var seen []string
 	var asked []int
 	output := func(lines int) string {
@@ -283,5 +283,5 @@ func TestTheRunnerNamesASignalInItsExitLineAndSaysAStop(t *testing.T) {
 		`[0-9.]+ s\); a Ctrl-C by hand ends it$`, lines[2])
 	matches(`^exited with code 143 \(SIGTERM\); runs again in [0-9.]+ s \(Ctrl-C stops it for good\)$`, lines[4])
 	matches(`^started .* \(run 2\) in /srv$`, lines[5])
-	want(t, lines[len(lines)-1], "exited with code 0; not run again (stopped by mux-service stop)")
+	want(t, lines[len(lines)-1], "exited with code 0; not run again (stopped by loomux-service stop)")
 }

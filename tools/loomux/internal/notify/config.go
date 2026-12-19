@@ -1,7 +1,7 @@
-// Package notify is `mux notify` (mux_notify.py): root-session questions to ntfy (docs/notify.md). Off by default;
-// the machine-local ${XDG_CONFIG_HOME:-~/.config}/mux/notify.toml switches it on, the token stays in the environment
-// or secrets.zsh (read, never run). A harness hook (`mux notify hook HARNESS`) forwards a root's question through a
-// detached sender (this binary again, `--as=mux-notify send`), never a lane's.
+// Package notify is `loomux notify` (mux_notify.py): root-session questions to ntfy (docs/notify.md). Off by default;
+// the machine-local ${XDG_CONFIG_HOME:-~/.config}/loomux/notify.toml switches it on, the token stays in the environment
+// or secrets.zsh (read, never run). A harness hook (`loomux notify hook HARNESS`) forwards a root's question through a
+// detached sender (this binary again, `--as=loomux-notify send`), never a lane's.
 package notify
 
 import (
@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	prog            = "mux notify"
+	prog            = "loomux notify"
 	defaultTokenEnv = "NTFY_TOKEN"
 	defaultPriority = 4
 	sendTimeoutS    = 5.0
@@ -37,24 +37,18 @@ var (
 	harnesses  = map[string]string{"claude": "Claude Code", "codex": "Codex", "pi": "Pi", "agy": "Antigravity"}
 )
 
-// Error is a notify failure said as `mux notify: <message>`.
+// Error is a notify failure said as `loomux notify: <message>`.
 type Error struct{ Message string }
 
 func (e *Error) Error() string { return e.Message }
 
-func configPath(env shared.Env) string {
-	base := env.Get("XDG_CONFIG_HOME")
-	if base == "" {
-		home := env.Get("HOME")
-		if home == "" {
-			home = shared.Home()
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "mux", "notify.toml")
-}
+func configPath(env shared.Env) string { return shared.ConfigFile(env, "notify.toml") }
 
-func stateDir(env shared.Env) string { return filepath.Join(shared.StateHome(env), "mux-notify") }
+// configWritePath is where `loomux notify on|off` writes notify.toml: the loomux config directory, whichever file
+// configPath read (a former mux/notify.toml is left as it is).
+func configWritePath(env shared.Env) string { return shared.ConfigWriteFile(env, "notify.toml") }
+
+func stateDir(env shared.Env) string { return shared.StateDir(env, "notify") }
 
 // Config is notify.toml.
 type Config struct {
@@ -105,10 +99,10 @@ func splitURL(text string) (scheme, host string) {
 func (c Config) problems() []string {
 	var found []string
 	if scheme, host := splitURL(c.Server); (scheme != "http" && scheme != "https") || host == "" {
-		found = append(found, "server must be an http(s) URL with a host (`mux notify on --server URL`)")
+		found = append(found, "server must be an http(s) URL with a host (`loomux notify on --server URL`)")
 	}
 	if !topicRule.MatchString(c.Topic) {
-		found = append(found, "topic must be 1-64 letters, digits, - or _ (`mux notify on --topic NAME`)")
+		found = append(found, "topic must be 1-64 letters, digits, - or _ (`loomux notify on --topic NAME`)")
 	}
 	if !envName.MatchString(c.TokenEnv) {
 		found = append(found, "token_env must be an environment variable name")
@@ -196,7 +190,7 @@ func saveConfig(config Config, path string) error {
 	if config.Enabled {
 		enabled = "true"
 	}
-	text := "# mux notify (docs/notify.md): machine-local, never committed. The token is not here: token_env names\n" +
+	text := "# loomux notify (docs/notify.md): machine-local, never committed. The token is not here: token_env names\n" +
 		"# the variable ~/.config/zsh/secrets.zsh exports.\n" +
 		"enabled = " + enabled + "\n" +
 		"server = " + pyjson.Dump(config.Server) + "\n" +

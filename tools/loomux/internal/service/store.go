@@ -1,11 +1,11 @@
-// Package service is mux-service's provider-neutral core (mux_service/core.py and runner.py): the command lifecycle,
+// Package service is loomux-service's provider-neutral core (mux_service/core.py and runner.py): the command lifecycle,
 // records and locks, the state texts, exits and respawn backoff, readiness scanning, the lane a service runs for, the
-// command line and the `list` output, and the runner in the service's pane (docs/mux.md, mux-service).
+// command line and the `list` output, and the runner in the service's pane (docs/loomux.md, loomux-service).
 //
 // A Core runs over a provider (internal/provider: Rex or Herdr), the one interface to the multiplexer: the service's
 // pane is the provider's OpenPane (or OpenWorkspace for a new `services` workspace) labeled svc-<name>, running the
 // runner, followed with Locate, checked with PaneBusy, interrupted with SendKeys, read with Capture and closed with
-// ClosePane. The entries (mux-service on Rex, herdr-service) build one Core over their provider and Entry and run its
+// ClosePane. The entries (loomux-service on Rex, herdr-service) build one Core over their provider and Entry and run its
 // Main: an Entry says only the command's name, help and record directory.
 package service
 
@@ -33,7 +33,7 @@ const DefaultWorkspace = "services"
 // Name is a service name: lowercase kebab, at most 28 characters.
 var Name = regexp.MustCompile(`^[a-z][a-z0-9-]{0,27}$`)
 
-// knobs are MUX_SERVICE_<name>'s defaults, in the Python's order.
+// knobs are LOOMUX_SERVICE_<name>'s defaults, in the Python's order.
 var knobs = []struct {
 	name  string
 	value float64
@@ -131,7 +131,7 @@ func NewStore(pretty bool, parts ...string) *Store {
 
 // Dir is the record directory.
 func (s *Store) Dir() string {
-	return filepath.Join(append([]string{shared.StateHome(nil)}, s.Parts...)...)
+	return shared.StatePath(shared.StateHome(nil), s.Parts...)
 }
 
 // Path is name's record.

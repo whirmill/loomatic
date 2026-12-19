@@ -1,6 +1,6 @@
 package job
 
-// tools/mux/tests/tools/test_mux_job_generic.py, the in-process half: mux-job's generic logic against the in-memory
+// tools/mux/tests/tools/test_mux_job_generic.py, the in-process half: loomux-job's generic logic against the in-memory
 // fake provider (internal/fakes), the runner's log text and titles, the record watcher, the knobs.
 
 import (
@@ -37,16 +37,16 @@ func home(t *testing.T) string {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		for _, prefix := range []string{"LOOMATIC_LANE", "DOTFILES_LANE", "MUX_JOB_", "CODEX_", "CLAUDE_CODE_"} {
+		for _, prefix := range []string{"LOOMATIC_LANE", "DOTFILES_LANE", "LOOMUX_JOB_", "CODEX_", "CLAUDE_CODE_"} {
 			if strings.HasPrefix(key, prefix) {
 				t.Setenv(key, "")
 				os.Unsetenv(key)
 			}
 		}
 	}
-	t.Setenv("MUX_JOB_CLOSE_DELAY_S", "0")
-	t.Setenv("MUX_JOB_AUTO_PRUNE", "0")
-	t.Setenv("MUX_JOB_STOP_RECORD_S", "0.2")
+	t.Setenv("LOOMUX_JOB_CLOSE_DELAY_S", "0")
+	t.Setenv("LOOMUX_JOB_AUTO_PRUNE", "0")
+	t.Setenv("LOOMUX_JOB_STOP_RECORD_S", "0.2")
 	os.Mkdir(filepath.Join(root, "project"), 0o755)
 	return root
 }
@@ -148,7 +148,7 @@ func TestAStrayLabeledPaneIsRefusedWithTheProvidersReadHint(t *testing.T) {
 	stray := fake.AddPane("job-api", "")
 	jobs, _ := newCore(fake)
 	err := runJob(jobs, root, "api", []string{"true"}, false, false, "")
-	want(t, fmt.Sprint(err), fmt.Sprintf("pane %s is labeled job-api but mux-job has no record of it (left over or "+
+	want(t, fmt.Sprint(err), fmt.Sprintf("pane %s is labeled job-api but loomux-job has no record of it (left over or "+
 		"started by hand); read it (fake read %s) and close it yourself, then run again", stray, stray))
 	if jobs.Store.ReadRecord("api") != nil || len(fake.CallsNamed("open_pane")) > 0 {
 		t.Fatal("a record or a pane was made")
@@ -163,7 +163,7 @@ func TestAStrayLabeledPaneInAnotherWorkspaceIsRefusedToo(t *testing.T) {
 	stray := fake.AddPane("job-api", "ws2")
 	jobs, _ := newCore(fake)
 	refused(t, runJob(jobs, root, "api", []string{"true"}, false, false, ""),
-		"pane "+stray+" is labeled job-api but mux-job has no record of it")
+		"pane "+stray+" is labeled job-api but loomux-job has no record of it")
 	if !fake.Called("list_panes", nil) || jobs.Store.ReadRecord("api") != nil {
 		t.Fatal("every workspace was not listed, or a record was made")
 	}
@@ -233,7 +233,7 @@ func TestTheEndNotifiesWithNotifyOrAlwaysWithoutProgramStatus(t *testing.T) {
 				t.Fatal("it did not close its own pane")
 			}
 			want(t, jobs.Store.ReadRecord("build").Value("state"), "done")
-			result, _ := os.ReadFile(filepath.Join(root, "state/mux-job/fake/build.result"))
+			result, _ := os.ReadFile(filepath.Join(root, "state/loomux-job/fake/build.result"))
 			if !strings.HasSuffix(string(result), "RESULT: done\n") {
 				t.Fatal(string(result))
 			}
@@ -250,17 +250,17 @@ func TestAFailureReportsTheErrorWithTheLogHintOnlyInTheNotification(t *testing.T
 	want(t, runRunner(jobs, fake, "tests"), 3)
 	report := fake.Sidebar[len(fake.Sidebar)-1]
 	want(t, report.State, "error")
-	if !strings.HasSuffix(report.Text, ". Log: mux-job log tests") ||
+	if !strings.HasSuffix(report.Text, ". Log: loomux-job log tests") ||
 		!strings.HasPrefix(report.Title, "job-tests: sh failed at") || strings.Contains(report.Title, "Log:") {
 		t.Fatalf("report %+v", report)
 	}
 	want(t, len(fake.Notices), 1)
 	notice := fake.Notices[0]
 	want(t, []string{notice.Title, notice.Sound}, []string{"Job tests failed", "request"})
-	if !strings.Contains(notice.Body, "exit 3") || !strings.HasSuffix(notice.Body, "Log: mux-job log tests") {
+	if !strings.Contains(notice.Body, "exit 3") || !strings.HasSuffix(notice.Body, "Log: loomux-job log tests") {
 		t.Fatal(notice.Body)
 	}
-	result, _ := os.ReadFile(filepath.Join(root, "state/mux-job/fake/tests.result"))
+	result, _ := os.ReadFile(filepath.Join(root, "state/loomux-job/fake/tests.result"))
 	contains(t, string(result), "RESULT: BLOCKED exit 3")
 }
 
@@ -345,10 +345,10 @@ func TestADetachingWaitPreparesItsNoticesAndAFailedWakeNotifies(t *testing.T) {
 	jobs.Detach = func() (bool, error) { return false, nil }
 	want(t, jobs.Main([]string{"wait", "quick", "--thread", "thread-1"}), 0)
 	want(t, fake.Prepared, 1)
-	contains(t, captured.out.String(), "armed: mux-job wait quick wakes Codex thread thread-1")
+	contains(t, captured.out.String(), "armed: loomux-job wait quick wakes Codex thread thread-1")
 	t.Setenv("PATH", filepath.Join(root, "empty"))
 	jobs.WakeCodex("thread-1", "outcome line")
-	want(t, fake.Notices, []fakes.Notice{{Title: "mux-job wait could not wake Codex thread thread-1",
+	want(t, fake.Notices, []fakes.Notice{{Title: "loomux-job wait could not wake Codex thread thread-1",
 		Body: "outcome line", Sound: "request"}})
 }
 
@@ -445,7 +445,7 @@ func TestAnUnfinishedLineReachesTheLogAfterPartialS(t *testing.T) {
 // test_the_state_file_watcher_wakes_on_an_atomic_replace_natively_and_by_a_forced_poll
 func TestTheStateFileWatcherWakesOnAnAtomicReplaceNativelyAndByAForcedPoll(t *testing.T) {
 	root := home(t)
-	directory := filepath.Join(root, "state/mux-job/fake")
+	directory := filepath.Join(root, "state/loomux-job/fake")
 	os.MkdirAll(directory, 0o700)
 	record := filepath.Join(directory, "atomic.json")
 	os.WriteFile(record, []byte(`{"state": "running"}`+"\n"), 0o600)
@@ -485,13 +485,13 @@ func TestTheStateFileWatcherWakesOnAnAtomicReplaceNativelyAndByAForcedPoll(t *te
 // test_the_knobs_are_the_neutral_mux_job_names
 func TestTheKnobsAreTheNeutralMuxJobNames(t *testing.T) {
 	home(t)
-	t.Setenv("MUX_JOB_STOP_S", "3")
-	t.Setenv("MUX_JOB_POLL_S", "9")
+	t.Setenv("LOOMUX_JOB_STOP_S", "3")
+	t.Setenv("LOOMUX_JOB_POLL_S", "9")
 	want(t, []float64{knob("STOP_S"), knob("POLL_S")}, []float64{3, 9})
-	t.Setenv("MUX_JOB_CLOSE_DELAY_S", "")
-	t.Setenv("MUX_JOB_AUTO_PRUNE", "")
-	t.Setenv("MUX_JOB_STOP_RECORD_S", "")
-	want(t, KnobEnv(), []kv{{"MUX_JOB_STOP_S", "3"}, {"MUX_JOB_POLL_S", "9"}})
+	t.Setenv("LOOMUX_JOB_CLOSE_DELAY_S", "")
+	t.Setenv("LOOMUX_JOB_AUTO_PRUNE", "")
+	t.Setenv("LOOMUX_JOB_STOP_RECORD_S", "")
+	want(t, KnobEnv(), []kv{{"LOOMUX_JOB_STOP_S", "3"}, {"LOOMUX_JOB_POLL_S", "9"}})
 }
 
 type refusingProvider struct{ *fakes.Provider }
@@ -509,7 +509,7 @@ func TestAFailedOpenDropsTheRecord(t *testing.T) {
 	if jobs.Store.ReadRecord("bad") != nil {
 		t.Fatal("record kept")
 	}
-	if _, err := os.Stat(filepath.Join(root, "state/mux-job/fake/bad.log")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, "state/loomux-job/fake/bad.log")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("log kept")
 	}
 }
@@ -533,7 +533,7 @@ func TestTheWaitLogIsPrivate(t *testing.T) {
 	jobs, _ := newCore(newFake())
 	jobs.WakeCodex("thread-1", "outcome")
 	unix.Umask(old)
-	path := filepath.Join(root, "state/mux-job/fake/wait.log")
+	path := filepath.Join(root, "state/loomux-job/fake/wait.log")
 	text, _ := os.ReadFile(path)
 	contains(t, string(text), "codex queue --thread thread-1 failed")
 	info, _ := os.Stat(path)
@@ -548,7 +548,7 @@ func TestACodexWakeThatFailsIsANoticeAndNeverSpooled(t *testing.T) {
 	jobs, _ := newCore(fake)
 	spool := filepath.Join(root, "state/lane/notices.jsonl")
 	jobs.WakeCodex("thread-1", "outcome line")
-	want(t, fake.Notices, []fakes.Notice{{Title: "mux-job wait could not wake Codex thread thread-1",
+	want(t, fake.Notices, []fakes.Notice{{Title: "loomux-job wait could not wake Codex thread thread-1",
 		Body: "outcome line", Sound: "request"}})
 	if _, err := os.Stat(spool); err == nil {
 		t.Fatal("spooled")
@@ -562,6 +562,6 @@ func TestACodexWakeThatFailsIsANoticeAndNeverSpooled(t *testing.T) {
 	if _, err := os.Stat(spool); err == nil {
 		t.Fatal("spooled under an older guard's lock")
 	}
-	text, _ := os.ReadFile(filepath.Join(root, "state/mux-job/fake/wait.log"))
+	text, _ := os.ReadFile(filepath.Join(root, "state/loomux-job/fake/wait.log"))
 	want(t, strings.Count(string(text), "codex queue --thread thread-1 failed"), 2)
 }

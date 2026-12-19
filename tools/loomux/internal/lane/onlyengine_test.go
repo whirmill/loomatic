@@ -64,7 +64,7 @@ func cleanEnv(t *testing.T, home string, bins []string, extra ...string) []strin
 	base := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + home + "/.config", "XDG_STATE_HOME=" + home + "/.local/state",
 		"PATH=" + gokit.SystemPath(bins...), "LANG=C.UTF-8", "LC_ALL=C.UTF-8", fmt.Sprintf("FAKE_SHELL_PID=%d", shellStandIn()),
 		testChildEnv + "=1"}
-	return gokit.With(withoutKeys(gokit.Env(t), "MUX_BACKEND", "REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV", backendEnv), append(base, extra...)...)
+	return gokit.With(withoutKeys(gokit.Env(t), "LOOMUX_BACKEND", "REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV", backendEnv), append(base, extra...)...)
 }
 
 // runInput runs program with args in environ, input on its stdin.
@@ -104,7 +104,7 @@ func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) 
 			writeScript(t, bin+"/ssh", "#!/bin/sh\n"+laneFakeEnv+"=ssh-capture exec '"+self+"' \"$@\"\n")
 			writeScript(t, bin+"/rex", fakeWireRex)
 			writeScript(t, bin+"/herdr", fakeWireHerdr)
-			base := []string{"MUX_BACKEND=" + backend, "FAKE_SSH_LOG=" + sshLog}
+			base := []string{"LOOMUX_BACKEND=" + backend, "FAKE_SSH_LOG=" + sshLog}
 			if backend == "rex" {
 				base = append(base, "REX_BLOCK=block:00", "LANE_REX="+bin+"/rex")
 			} else {
@@ -173,7 +173,7 @@ func TestForwardedCommandOnAnUnchosenMachineDrivesALaneThroughItsRecordsBackend(
 			writeScript(t, bin+"/rex", fakeReadRex)
 			writeScript(t, bin+"/herdr", fakeReadHerdr)
 			writeScript(t, bin+"/claude", fakeClaudeLoggedIn)
-			if exists(home + "/.config/mux/config.toml") {
+			if exists(home + "/.config/loomux/config.toml") {
 				t.Fatal("a mux config")
 			}
 			environ := cleanEnv(t, home, []string{bin}, "LANE_REX="+bin+"/rex")
@@ -208,7 +208,7 @@ func TestRemotePauseResumeAndStatusAreNeverTakenForTheRetiredProtocol(t *testing
 	os.MkdirAll(home, 0o755)
 	laneBin := installLane(t, root+"/bin")
 	remote := func(args ...string) laneRun {
-		return runProgram(t, laneBin, append([]string{"remote"}, args...), cleanEnv(t, home, nil, "MUX_BACKEND=herdr"))
+		return runProgram(t, laneBin, append([]string{"remote"}, args...), cleanEnv(t, home, nil, "LOOMUX_BACKEND=herdr"))
 	}
 	if shown := remote("status", "--json"); strings.TrimSpace(shown.stdout) != "null" {
 		t.Fatal(shown)

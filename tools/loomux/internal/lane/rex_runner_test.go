@@ -56,8 +56,8 @@ func TestTheParentAndChildSetpgidRaceNeverFailsAStart(t *testing.T) {
 // rexProbe is the Rex backend's settings in env (the names under test unset first).
 func rexProbe(t *testing.T, env map[string]string) map[string]any {
 	t.Helper()
-	for _, key := range []string{"LANE_CALL_S", "MUX_CALL_S", "LANE_REX_PASTE_SETTLE_S", "LANE_REX_QUIET_READY_S",
-		"LANE_REX_SUBMIT_S", "LANE_REX", "LANE_REX_RUNNER", "MUX_SERVICE_REX", gokitConstants} {
+	for _, key := range []string{"LANE_CALL_S", "LOOMUX_CALL_S", "LANE_REX_PASTE_SETTLE_S", "LANE_REX_QUIET_READY_S",
+		"LANE_REX_SUBMIT_S", "LANE_REX", "LANE_REX_RUNNER", "LOOMUX_SERVICE_REX", gokitConstants} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
@@ -82,8 +82,8 @@ func TestBackendRexReadsTheNeutralNameFirst(t *testing.T) {
 	}
 	service := t.TempDir() + "/service-rex"
 	writeScript(t, service, "#!/bin/sh\n")
-	if got := rexProbe(t, map[string]string{"MUX_SERVICE_REX": service})["REX"]; got != service {
-		t.Errorf("MUX_SERVICE_REX: %v", got)
+	if got := rexProbe(t, map[string]string{"LOOMUX_SERVICE_REX": service})["REX"]; got != service {
+		t.Errorf("LOOMUX_SERVICE_REX: %v", got)
 	}
 }
 
@@ -111,12 +111,12 @@ func TestBackendRexTuningIsModuleConstantsOnlyTheTestSeamChanges(t *testing.T) {
 }
 
 func TestTheCallBoundReachesLaneUnderEachName(t *testing.T) {
-	for _, name := range []string{"LANE_CALL_S", "MUX_CALL_S"} {
+	for _, name := range []string{"LANE_CALL_S", "LOOMUX_CALL_S"} {
 		if got := rexProbe(t, map[string]string{name: "3"})["CALL_S"]; got != 3.0 {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if got := rexProbe(t, map[string]string{"LANE_CALL_S": "1", "MUX_CALL_S": "2"})["CALL_S"]; got != 1.0 {
+	if got := rexProbe(t, map[string]string{"LANE_CALL_S": "1", "LOOMUX_CALL_S": "2"})["CALL_S"]; got != 1.0 {
 		t.Errorf("both: %v", got)
 	}
 	f := newRexFixture(t)
@@ -124,9 +124,9 @@ func TestTheCallBoundReachesLaneUnderEachName(t *testing.T) {
 	os.MkdirAll(slow, 0o755)
 	writeScript(t, slow+"/rex", "#!/bin/sh\nexec sleep 30\n")
 	delete(f.constants, "mux_lane.api.HEAVY_BIN")
-	for _, env := range [][]string{{"LANE_CALL_S=0.5"}, {"MUX_CALL_S=0.5"}, {"LANE_CALL_S=0.5", "MUX_CALL_S=60"}} {
+	for _, env := range [][]string{{"LANE_CALL_S=0.5"}, {"LOOMUX_CALL_S=0.5"}, {"LANE_CALL_S=0.5", "LOOMUX_CALL_S=60"}} {
 		began := time.Now()
-		done := f.lane([]string{"status"}, append(env, "LANE_REX="+slow+"/rex", "MUX_BACKEND=rex")...)
+		done := f.lane([]string{"status"}, append(env, "LANE_REX="+slow+"/rex", "LOOMUX_BACKEND=rex")...)
 		own := strings.SplitN(done.stdout, "\n", 2)[0]
 		if done.code != 0 || !strings.HasPrefix(own, "own pane: unknown (") || !strings.Contains(own, "rex_unresponsive") ||
 			time.Since(began) > 15*time.Second {

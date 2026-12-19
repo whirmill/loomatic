@@ -16,7 +16,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/pty"
 )
 
-// ptyRecords opens a terminal for MUX_NOTICE_TTY and returns its name and a function reading what was written.
+// ptyRecords opens a terminal for LOOMUX_NOTICE_TTY and returns its name and a function reading what was written.
 func ptyRecords(t *testing.T) (string, func() []byte) {
 	master, slave, err := pty.Open()
 	if err != nil {
@@ -63,7 +63,7 @@ func TestRexSlotsAndWaitersRecordLaneAndProjectIncludingPaneRecordLookup(t *test
 	var holder *exec.Cmd
 	l.in(holderTree, func() { holder = l.hold(nil, "REX_BLOCK=block:01-holder", "LOOMATIC_LANE=rex-holder") })
 	tty, read := ptyRecords(t)
-	waiter := l.waiter(waiterTree, "REX_BLOCK=block:01-waiter", "MUX_NOTICE_TTY="+tty)
+	waiter := l.waiter(waiterTree, "REX_BLOCK=block:01-waiter", "LOOMUX_NOTICE_TTY="+tty)
 	report := l.status()
 	want(t, labelsOf(rows(report, "slots")[0]),
 		[]any{holder.Process.Pid, "block:01-holder", "rex-holder", "merlin-repo"})
@@ -146,7 +146,7 @@ func TestZeroWaitProbeNeverEmitsRexQueuedNoticeOrTicket(t *testing.T) {
 	release := filepath.Join(l.base, "release-rex")
 	holder := l.hold(l.holdCommand(release))
 	tty, read := ptyRecords(t)
-	rex := []string{"REX_BLOCK=block:01-zero", "MUX_NOTICE_TTY=" + tty}
+	rex := []string{"REX_BLOCK=block:01-zero", "LOOMUX_NOTICE_TTY=" + tty}
 	flag := l.run([]string{"--wait-min", "0", "--", "true"}, rex...)
 	saved := l.env
 	l.env, _ = gokitConstants(l.env, map[string]any{"mux_heavy.WAIT_MIN": 0})

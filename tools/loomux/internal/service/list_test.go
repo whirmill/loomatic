@@ -42,14 +42,14 @@ func TestListSaysEachStateWithTheCommandToActOnIt(t *testing.T) {
 	if !strings.HasPrefix(rows["idle"][1], "exited (code 3 at ") || !strings.HasSuffix(rows["idle"][1], ", shell idle)") {
 		t.Fatal(rows["idle"])
 	}
-	want(t, rows["idle"][4], "restart: mux-service restart idle; stop: mux-service stop idle")
+	want(t, rows["idle"][4], "restart: loomux-service restart idle; stop: loomux-service stop idle")
 	if !strings.HasPrefix(rows["gone"][1], "gone (closed by hand at ") {
 		t.Fatal(rows["gone"])
 	}
 	want(t, rows["lost"][1:3], []string{"gone", "ws1:p98"})
 	want(t, rows["away"][1], fmt.Sprintf("running, detached (Fake no longer finds pane ws1:p97; runner pid %d still "+
 		"runs)", os.Getpid()))
-	want(t, rows["away"][4], fmt.Sprintf("stop: kill %d (its runner), then mux-service stop away", os.Getpid()))
+	want(t, rows["away"][4], fmt.Sprintf("stop: kill %d (its runner), then loomux-service stop away", os.Getpid()))
 }
 
 // test_closed_records_a_gone_pane_once_and_needs_the_pane_state_hook
@@ -87,7 +87,7 @@ func TestClosedRecordsAGonePaneOnceAndNeedsThePaneStateHook(t *testing.T) {
 				t.Fatal("not gone")
 			}
 			want(t, fake.notices(), []fakes.Notice{{Title: "Service web: its pane closed", Body: fmt.Sprintf("Pane %s "+
-				"closed while the service ran (closed by hand, or its shell ended). Restart: mux-service restart web",
+				"closed while the service ran (closed by hand, or its shell ended). Restart: loomux-service restart web",
 				pane), Sound: "request", Whole: true}})
 			want(t, svc.Main([]string{"closed", pane}), 0)
 			want(t, len(fake.notices()), 1)
@@ -118,7 +118,7 @@ func TestTheLifecycleRoutesEachActionAndSaysErrorsAsProgAction(t *testing.T) {
 	contains(t, stdout, "svc: already stopped")
 	want(t, svc.Main([]string{"restart", "nope"}), 1)
 	_, stderr := out.take()
-	want(t, stderr, "mux-service restart: nope was not started by mux-service; start it with mux-service start\n")
+	want(t, stderr, "loomux-service restart: nope was not started by loomux-service; start it with loomux-service start\n")
 	want(t, svc.Main([]string{"start", "Bad_Name", "--cwd", "/tmp", "--", "true"}), 2)
 	_, stderr = out.take()
 	contains(t, stderr, "the name must be lowercase kebab, at most 28 characters (the pane is svc-<name>)")
@@ -138,7 +138,7 @@ func TestARunningServiceIsListedWithItsStopAndAStartOutsideAnyPaneOpensInService
 	out.take()
 	svc.List()
 	stdout, _ := out.take()
-	want(t, stdout, fmt.Sprintf("web\trunning\t%s\tsh -c 'exec sleep 600'\tstop: mux-service stop web\n",
+	want(t, stdout, fmt.Sprintf("web\trunning\t%s\tsh -c 'exec sleep 600'\tstop: loomux-service stop web\n",
 		record.Str("pane_id")))
 }
 

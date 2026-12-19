@@ -74,7 +74,7 @@ func ThisMachine() string {
 	return orDefault(strings.SplitN(host, ".", 2)[0], "coordinator")
 }
 
-// Resolve is the saved machine of `mux hosts`: the launcher's backend's listing first, then the other's.
+// Resolve is the saved machine of `loomux hosts`: the launcher's backend's listing first, then the other's.
 func Resolve(machine string) (Target, error) {
 	var order []string
 	if contains(shared.BackendNames, LauncherBackend) {
@@ -119,7 +119,7 @@ func Resolve(machine string) (Target, error) {
 	if what == "" {
 		what = "no saved machine " + pyjson.Quote(machine)
 	}
-	return Target{}, Fail("%s (mux hosts): saving one is the user's: rex server install --label %s ssh://USER@HOST, "+
+	return Target{}, Fail("%s (loomux hosts): saving one is the user's: rex server install --label %s ssh://USER@HOST, "+
 		"or herdr machine add", what, machine)
 }
 

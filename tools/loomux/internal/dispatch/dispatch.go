@@ -20,7 +20,7 @@ type Deps struct {
 	Here           string     // the launcher's directory (the Herdr tools beside it)
 	// Lane runs the lane engine with the backend for new lanes ("" for none chosen).
 	Lane func(argv []string, backend string) int
-	// Heavy runs lane-heavy; Notify runs `mux notify`.
+	// Heavy runs lane-heavy; Notify runs `loomux notify`.
 	Heavy  func(argv []string) int
 	Notify func(argv []string) int
 	// RexJob and RexService run the tool on the Rex backend in this process.
@@ -34,12 +34,12 @@ type Deps struct {
 
 // tools are the neutral tools a backend runs and the Herdr command each runs on the Herdr backend ("": a recorded
 // parity gap, exit 69 on Herdr).
-var tools = map[string]string{"mux-service": "herdr-service", "mux-job": "herdr-job"}
+var tools = map[string]string{"loomux-service": "herdr-service", "loomux-job": "herdr-job"}
 
 // recordDirs are where each backend keeps a tool's records under the state home.
 var recordDirs = map[string]map[string][]string{
-	"mux-job":     {"rex": {"mux-job", "rex"}, "herdr": {"mux-job", "herdr"}},
-	"mux-service": {"rex": {"mux-service", "rex"}, "herdr": {"herdr-service"}},
+	"loomux-job":     {"rex": {"loomux-job", "rex"}, "herdr": {"loomux-job", "herdr"}},
+	"loomux-service": {"rex": {"loomux-service", "rex"}, "herdr": {"herdr-service"}},
 }
 
 var recordName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,27}$`)
@@ -60,9 +60,9 @@ func set(values ...string) map[string]bool {
 // recordCommands are, per tool and subcommand, the options that take a value and whether the subcommand without names
 // lists every record.
 var recordCommands = map[string]map[string]recordCommand{
-	"mux-job": {"wait": {set("--timeout-min", "--thread"), false}, "log": {set("--lines"), false},
+	"loomux-job": {"wait": {set("--timeout-min", "--thread"), false}, "log": {set("--lines"), false},
 		"stop": {set(), false}, "status": {set(), true}, "clean": {set(), true}, "prune": {set(), true}},
-	"mux-service": {"stop": {set("--machine"), false}, "restart": {set("--workspace", "--session", "--machine"), false},
+	"loomux-service": {"stop": {set("--machine"), false}, "restart": {set("--workspace", "--session", "--machine"), false},
 		"list": {set("--machine"), true}},
 }
 
@@ -140,7 +140,7 @@ func recordBackend(tool string, argv []string, env shared.Env) (*Selection, erro
 	state := stateHome(env)
 	places := map[string]string{}
 	for backend, parts := range recordDirs[tool] {
-		places[backend] = filepath.Join(append([]string{state}, parts...)...)
+		places[backend] = shared.StatePath(state, parts...)
 	}
 	if len(names) == 0 {
 		if !spec.listing {
@@ -207,7 +207,7 @@ func contains(values []string, value string) bool {
 // emptyListing is a listing with no record under either backend and none chosen: the empty answer, the hint on
 // stderr.
 func (d Deps) emptyListing(tool string, argv []string, env shared.Env) int {
-	if tool == "mux-job" && contains(argv, "status") && contains(argv, "--json") {
+	if tool == "loomux-job" && contains(argv, "status") && contains(argv, "--json") {
 		fmt.Fprintln(d.Stdout, "{\n  \"jobs\": []\n}")
 	}
 	fmt.Fprintf(d.Stderr, "%s: nothing recorded here; %s\n", tool, NoChoice(env))
@@ -215,8 +215,8 @@ func (d Deps) emptyListing(tool string, argv []string, env shared.Env) int {
 }
 
 func (d Deps) helpWithoutChoice(tool string, env shared.Env) int {
-	fmt.Fprintf(d.Stdout, "usage: %s ... (%s)\n\nEach backend's help: MUX_BACKEND=rex %s --help, MUX_BACKEND=herdr %s "+
-		"--help. Without a choice, the commands on existing records still run on their records' backend (docs/mux.md, "+
+	fmt.Fprintf(d.Stdout, "usage: %s ... (%s)\n\nEach backend's help: LOOMUX_BACKEND=rex %s --help, LOOMUX_BACKEND=herdr %s "+
+		"--help. Without a choice, the commands on existing records still run on their records' backend (docs/loomux.md, "+
 		"Backend choice).\n", tool, NoChoice(env), tool, tool)
 	return 0
 }
@@ -237,12 +237,12 @@ func (d Deps) herdrTool(name string, env shared.Env) (string, error) {
 	if found := shared.LookPathIn(name, path); found != "" {
 		return found, nil
 	}
-	return "", fail(127, "%s not found: sync the herdr component (Loomatic bootstrap) or choose MUX_BACKEND=rex", name)
+	return "", fail(127, "%s not found: sync the herdr component (Loomatic bootstrap) or choose LOOMUX_BACKEND=rex", name)
 }
 
 func unixExecutable(path string) bool { return syscall.Access(path, 1) == nil }
 
-// Main runs tool (lane, lane-heavy, mux-job, mux-service or mux) with argv: the exit status.
+// Main runs tool (lane, lane-heavy, loomux-job, loomux-service or mux) with argv: the exit status.
 func Main(tool string, argv []string, d Deps) int {
 	if d.Stdout == nil {
 		d.Stdout = os.Stdout
@@ -268,7 +268,7 @@ func Main(tool string, argv []string, d Deps) int {
 
 func (d Deps) route(tool string, argv []string, env shared.Env) (int, error) {
 	switch tool {
-	case "mux":
+	case "loomux":
 		return d.muxCommand(argv, env)
 	case "lane":
 		chosen, err := SelectBackend(env)
@@ -285,7 +285,7 @@ func (d Deps) route(tool string, argv []string, env shared.Env) (int, error) {
 	}
 	herdr, known := tools[tool]
 	if !known {
-		return 0, fail(2, "unknown launcher name %s (expected one of mux, lane, mux-service, mux-job, lane-heavy)",
+		return 0, fail(2, "unknown launcher name %s (expected one of loomux, lane, loomux-service, loomux-job, lane-heavy)",
 			pyjson.Quote(tool))
 	}
 	selection, err := SelectBackend(env)
@@ -305,7 +305,7 @@ func (d Deps) route(tool string, argv []string, env shared.Env) (int, error) {
 	}
 	if selection.Backend == "herdr" && herdr == "" {
 		return 0, fail(shared.ExUnavailable, "%s has no Herdr backend (Rex only; backend herdr: %s): run it in a Rex "+
-			"terminal or with MUX_BACKEND=rex, or use herdr-service or a Herdr pane instead", tool, selection.Reason)
+			"terminal or with LOOMUX_BACKEND=rex, or use herdr-service or a Herdr pane instead", tool, selection.Reason)
 	}
 	if selection.Backend == "herdr" {
 		path, err := d.herdrTool(herdr, env)
@@ -321,7 +321,7 @@ func (d Deps) route(tool string, argv []string, env shared.Env) (int, error) {
 		}
 		return 0, nil
 	}
-	if tool == "mux-job" {
+	if tool == "loomux-job" {
 		return d.RexJob(argv), nil
 	}
 	return d.RexService(argv), nil

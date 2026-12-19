@@ -138,7 +138,7 @@ func TestEventsRunOnTheProvidersOwnCLIAndFailAsItsError(t *testing.T) {
 	each(t, real, func(t *testing.T, h *harness) {
 		if h.name == "rex" {
 			t.Setenv("LANE_REX", filepath.Join(h.base, "no-such-rex"))
-			t.Setenv("MUX_SERVICE_REX", filepath.Join(h.base, "no-such-rex"))
+			t.Setenv("LOOMUX_SERVICE_REX", filepath.Join(h.base, "no-such-rex"))
 			stream, err := h.p.Events([]string{h.caller})
 			if err != nil {
 				t.Fatal(err)
@@ -230,7 +230,7 @@ func TestTheFakesEventFailuresCarryTheirCodes(t *testing.T) {
 // (herdr_events.go), never missing; a socket that is not there is the same error with the same code.
 func TestHerdrEventsWithoutASocketAreTheProvidersError(t *testing.T) {
 	t.Setenv("HERDR_SOCKET_PATH", filepath.Join(t.TempDir(), "h.sock"))
-	_, err := provider.New("herdr", "mux-job").Events([]string{"w1:p1"})
+	_, err := provider.New("herdr", "loomux-job").Events([]string{"w1:p1"})
 	if err == nil || !strings.HasPrefix(err.Error(), "herdr events: ") {
 		t.Fatal(err)
 	}

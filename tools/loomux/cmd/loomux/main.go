@@ -1,10 +1,12 @@
-// Command mux is the mux unit's one binary (Go port, #310): installed once and linked under each launcher name, it
-// runs the command its name says (lane, lane-heavy, mux, mux-job, mux-service, herdr-job, herdr-service); an internal
-// entry comes as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which
-// is how a runner re-runs this binary, and the hooks (mux-notify: the notifier's harness hooks and its detached
+// Command loomux is the loomux unit's one binary (Go port, #310; the multiplexer layer, named mux until #310's
+// rename): installed once as ~/.local/bin/loomux and linked under each command name, it runs the command its name
+// says (loomux, loomux-job, loomux-service, lane, lane-heavy, herdr-job, herdr-service, git-ff-default; for one
+// release also the former names mux, mux-job and mux-service, which run their loomux command). An internal entry comes
+// as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which is how a runner
+// re-runs this binary, and the hooks (loomux-notify, formerly mux-notify: the notifier's harness hooks and its detached
 // sender; lane-session: the lane session hook; herdr-autoname: the autoname Herdr plugin; lane-runner: the Rex lane
-// runner; herdr_laneguard: the laneguard Herdr plugin). One binary
-// keeps the launchers, runners and hooks one install, one version.
+// runner; herdr_laneguard: the laneguard Herdr plugin). One binary keeps the launchers, runners and hooks one install,
+// one version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
 package main
@@ -18,6 +20,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/autoname"
 	"github.com/whirmill/loomatic/tools/loomux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/loomux/internal/entries"
+	"github.com/whirmill/loomatic/tools/loomux/internal/gitff"
 	"github.com/whirmill/loomatic/tools/loomux/internal/heavy"
 	"github.com/whirmill/loomatic/tools/loomux/internal/lane"
 	"github.com/whirmill/loomatic/tools/loomux/internal/lanesession"
@@ -25,12 +28,22 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-func main() { os.Exit(run(os.Args)) }
+func main() {
+	shared.AdoptLegacyEnv()
+	os.Exit(run(os.Args))
+}
+
+// Former names, for one release (#310): each runs its loomux command (docs/cleanup.md drops them after it).
+var formerNames = map[string]string{"mux": "loomux", "mux-job": "loomux-job", "mux-service": "loomux-service",
+	"mux-notify": notify.Entry}
 
 func run(args []string) int {
 	name, argv := filepath.Base(args[0]), args[1:]
 	if len(argv) > 0 && strings.HasPrefix(argv[0], "--as=") {
 		name, argv = strings.TrimPrefix(argv[0], "--as="), argv[1:]
+	}
+	if current, former := formerNames[name]; former {
+		name = current
 	}
 	deps := dispatch.Deps{
 		Here:       launcherDir(args[0]),
@@ -41,8 +54,10 @@ func run(args []string) int {
 		RexService: func(argv []string) int { return entries.Service("rex").Main(argv) },
 	}
 	switch name {
-	case "lane", "lane-heavy", "mux", "mux-job", "mux-service":
+	case "lane", "lane-heavy", "loomux", "loomux-job", "loomux-service":
 		return dispatch.Main(name, argv, deps)
+	case "git-ff-default":
+		return gitff.Main(argv, gitff.Deps{})
 	case entries.RexJob:
 		return entries.Job("rex").Main(argv)
 	case entries.HerdrJob:
@@ -62,8 +77,8 @@ func run(args []string) int {
 	case lane.LaneguardEntry: // the laneguard Herdr plugin's hook
 		return lane.LaneguardMain()
 	}
-	fmt.Fprintf(os.Stderr, "mux: unknown command name %q (expected lane, lane-heavy, mux, mux-job, mux-service, "+
-		"herdr-job or herdr-service)\n", name)
+	fmt.Fprintf(os.Stderr, "loomux: unknown command name %q (expected loomux, loomux-job, loomux-service, lane, "+
+		"lane-heavy, herdr-job, herdr-service or git-ff-default)\n", name)
 	return 2
 }
 

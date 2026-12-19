@@ -17,9 +17,10 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/job"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// jobFinal are mux-job's finished states.
+// jobFinal are loomux-job's finished states.
 var jobFinal = []string{"done", "failed", "stopped", "gone"}
 
 // runText runs argv (stdin closed) bounded by timeout: exit code, stdout, stderr; err when it cannot start or timed
@@ -262,13 +263,13 @@ func MakeWorktree(repo, branch string, base *string) (*pyjson.Object, error) {
 	return result, nil
 }
 
-// JobBackends are mux-job's record directories, one per backend.
+// JobBackends are loomux-job's record directories, one per backend.
 var JobBackends = []string{"rex", "herdr"}
 
-// JobRows is every job of this machine as `mux-job status --json` reports it, both backends, each row with its
+// JobRows is every job of this machine as `loomux-job status --json` reports it, both backends, each row with its
 // "backend"; a backend with no record is not asked. A LaneError when one cannot answer.
 func JobRows() ([]*pyjson.Object, error) {
-	state := filepath.Join(stateHomeOf(), "mux-job")
+	state := shared.StatePath(stateHomeOf(), "loomux-job")
 	var rows []*pyjson.Object
 	for _, backend := range JobBackends {
 		matches, _ := filepath.Glob(filepath.Join(globEscape(filepath.Join(state, backend)), "*.json"))
@@ -277,24 +278,24 @@ func JobRows() ([]*pyjson.Object, error) {
 		}
 		code, stdoutText, stderrText, err := jobStatus(backend)
 		if err != nil {
-			return nil, Fail("mux-job status (%s) failed: %s", backend, errText(err))
+			return nil, Fail("loomux-job status (%s) failed: %s", backend, errText(err))
 		}
 		var found []any
 		ok := false
 		if code == 0 {
 			payload, err := pyjson.Loads(stdoutText)
 			if err != nil {
-				return nil, Fail("mux-job status (%s) failed: %s", backend, errText(err))
+				return nil, Fail("loomux-job status (%s) failed: %s", backend, errText(err))
 			}
 			object, isObject := payload.(*pyjson.Object)
 			if !isObject {
-				return nil, Fail("mux-job status (%s) failed: '%s' object has no attribute 'get'", backend, pyjson.TypeName(payload))
+				return nil, Fail("loomux-job status (%s) failed: '%s' object has no attribute 'get'", backend, pyjson.TypeName(payload))
 			}
 			found, ok = pyjson.List(object.Value("jobs"))
 		}
 		if !ok {
 			detail := tail(collapseSpaces(orDefault(stderrText, stdoutText)), 200)
-			return nil, Fail("mux-job status (%s) failed (exit %d): %s", backend, code, orDefault(detail, "no answer"))
+			return nil, Fail("loomux-job status (%s) failed (exit %d): %s", backend, code, orDefault(detail, "no answer"))
 		}
 		for _, item := range found {
 			if row, ok := item.(*pyjson.Object); ok && row.Truthy("name") {
@@ -305,11 +306,11 @@ func JobRows() ([]*pyjson.Object, error) {
 	return rows, nil
 }
 
-// jobStatus is `mux-job status --json` on backend, run in process: (exit status, stdout, stderr, why it could not run)
+// jobStatus is `loomux-job status --json` on backend, run in process: (exit status, stdout, stderr, why it could not run)
 // (a seam: the Python test patches checkouts.subprocess.run).
 var jobStatus = func(backend string) (int, string, string, error) {
 	var out, errOut bytes.Buffer
-	core := job.New(provider.New(backend, "mux-job"), "", nil)
+	core := job.New(provider.New(backend, "loomux-job"), "", nil)
 	core.Stdout, core.Stderr = &out, &errOut
 	code := core.Main([]string{"status", "--json"})
 	return code, out.String(), errOut.String(), nil
@@ -348,7 +349,7 @@ func Within(path any, tree string) bool {
 	return inside
 }
 
-// CwdTaken is who holds cwd here: another live lane recorded in it, else a running mux-job in it; "" for nobody.
+// CwdTaken is who holds cwd here: another live lane recorded in it, else a running loomux-job in it; "" for nobody.
 func CwdTaken(name, cwd string, down []string) (string, error) {
 	same := func(recorded any) bool {
 		text, ok := recorded.(string)
@@ -375,7 +376,7 @@ func CwdTaken(name, cwd string, down []string) (string, error) {
 	for _, row := range jobs {
 		if Within(row.Value("cwd"), cwd) {
 			backend := pyjson.Str(row.Value("backend"))
-			return fmt.Sprintf("mux-job %s (%s, %s in %s; stop: MUX_BACKEND=%s mux-job stop %s)",
+			return fmt.Sprintf("loomux-job %s (%s, %s in %s; stop: LOOMUX_BACKEND=%s loomux-job stop %s)",
 				pyjson.Str(row.Value("name")), backend, pyjson.Str(row.Value("state")), pyjson.Str(row.Value("cwd")),
 				backend, pyjson.Str(row.Value("name"))), nil
 		}

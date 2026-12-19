@@ -1,6 +1,6 @@
 package shared
 
-// test_mux_provider_contract.py: the capability table against docs/mux.md, require_capability's exit 69, the seams.
+// test_mux_provider_contract.py: the capability table against docs/loomux.md, require_capability's exit 69, the seams.
 
 import (
 	"bytes"
@@ -14,9 +14,9 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-// docsCapabilityTable is docs/mux.md's "### Capability differences" table: (capability, flag cell, rex, herdr).
+// docsCapabilityTable is docs/loomux.md's "### Capability differences" table: (capability, flag cell, rex, herdr).
 func docsCapabilityTable(t *testing.T) [][4]string {
-	data, err := os.ReadFile(gokit.RepoPath(t, "docs/mux.md"))
+	data, err := os.ReadFile(gokit.RepoPath(t, "docs/loomux.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func docsCapabilityTable(t *testing.T) [][4]string {
 		}
 	}
 	if start < 0 {
-		t.Fatal("no Capability differences section in docs/mux.md")
+		t.Fatal("no Capability differences section in docs/loomux.md")
 	}
 	var table []string
 	for _, line := range lines[start+1:] {
@@ -67,7 +67,7 @@ func docsCapabilityTable(t *testing.T) [][4]string {
 func TestCapabilitiesEnumMatchesDocsMuxTableRowByRow(t *testing.T) {
 	rows := docsCapabilityTable(t)
 	if len(rows) != len(AllCapabilities) {
-		t.Fatalf("docs/mux.md has %d capability rows, the code %d", len(rows), len(AllCapabilities))
+		t.Fatalf("docs/loomux.md has %d capability rows, the code %d", len(rows), len(AllCapabilities))
 	}
 	flag := regexp.MustCompile("^`([a-z0-9-]+)`$")
 	for index, row := range rows {
@@ -133,7 +133,7 @@ func TestRequireCapabilityExits69WithGapTextWhenMissing(t *testing.T) {
 			}
 			gap := CapabilityGap(backend, capability, "mux-test sub")
 			for _, part := range []string{"mux-test: " + gap, capability.Flag, capability.Gap, BackendLabels[backend],
-				"docs/mux.md", "nothing was changed (not a lane result)"} {
+				"docs/loomux.md", "nothing was changed (not a lane result)"} {
 				if !strings.Contains(stderr.String(), part) {
 					t.Fatalf("%q not in %q", part, stderr.String())
 				}
@@ -152,7 +152,7 @@ func TestUnknownBackendHasNoCapability(t *testing.T) {
 
 // test_seam_env_isolates_backend_and_sets_cli_vars
 func TestSeamEnvIsolatesBackendAndSetsCLIVars(t *testing.T) {
-	for _, tool := range []string{"lane", "mux-job", "mux-service"} {
+	for _, tool := range []string{"lane", "loomux-job", "loomux-service"} {
 		for _, backend := range BackendNames {
 			other := "rex"
 			if backend == "rex" {

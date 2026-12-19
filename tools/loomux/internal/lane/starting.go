@@ -904,7 +904,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 				if !isLane(err) {
 					return up, err
 				}
-				takenText = fmt.Sprintf("cannot tell whether a mux-job works in %s (%s): one writer per worktree", cwd,
+				takenText = fmt.Sprintf("cannot tell whether a loomux-job works in %s (%s): one writer per worktree", cwd,
 					errText(err))
 			}
 			other = holder

@@ -39,7 +39,7 @@ func TestARunningJobThereKeepsItsWorktreeFromAForwardedWriter(t *testing.T) {
 	pid := detachedSleep(t)
 	writeJob(t, filepath.Dir(w.peer), "build", "someone", "running", "herdr", pid, "", 60, map[string]any{"summary": "pnpm test", "cwd": w.tree + "/src"})
 	refused := w.writer("fix-x", false)
-	if refused.code == 0 || !strings.Contains(refused.stdout+refused.stderr, "mux-job build (herdr, running in "+w.tree+"/src; stop: MUX_BACKEND=herdr mux-job stop "+
+	if refused.code == 0 || !strings.Contains(refused.stdout+refused.stderr, "loomux-job build (herdr, running in "+w.tree+"/src; stop: LOOMUX_BACKEND=herdr loomux-job stop "+
 		"build) already works in "+w.tree+": one writer per worktree") || exists(w.lanes+"/fix-x/.meta/forward.json") || exists(w.peer+"/fix-x/.meta/lane.json") {
 		t.Fatal(refused)
 	}

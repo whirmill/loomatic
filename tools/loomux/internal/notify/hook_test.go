@@ -118,7 +118,7 @@ func TestTheHookReturnsBeforeTheServerAnswers(t *testing.T) {
 	f.ntfy.set(200, 2*time.Second)
 	started := time.Now()
 	done := f.hook("claude", obj{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": askArgs(),
-		"cwd": f.tmp}, "MUX_NOTIFY_SYNC=")
+		"cwd": f.tmp}, "LOOMUX_NOTIFY_SYNC=")
 	elapsed := time.Since(started)
 	if done.code != 0 {
 		t.Fatalf("hook: %+v", done)
@@ -143,7 +143,7 @@ func TestAFailureIsLoggedOnceAndClearedByASuccess(t *testing.T) {
 			t.Fatalf("hook: %+v", done)
 		}
 	}
-	log := f.read(filepath.Join(f.state, "mux-notify/errors.log"))
+	log := f.read(filepath.Join(f.state, "loomux-notify/errors.log"))
 	if lines := strings.Split(strings.TrimRight(log, "\n"), "\n"); len(lines) != 1 {
 		t.Fatalf("errors.log %q", log)
 	}
@@ -155,7 +155,7 @@ func TestAFailureIsLoggedOnceAndClearedByASuccess(t *testing.T) {
 	}
 	f.ntfy.set(200, 0)
 	f.hook("claude", payload)
-	if exists(filepath.Join(f.state, "mux-notify/last-error")) {
+	if exists(filepath.Join(f.state, "loomux-notify/last-error")) {
 		t.Fatal("a success left last-error")
 	}
 }
@@ -243,7 +243,7 @@ func TestAHerdrRootNamesItsWorkspaceAndPaneEvenInsideARexTerminal(t *testing.T) 
 		}
 		os.WriteFile(log, nil, 0o644)
 	}
-	if exists(filepath.Join(f.state, "mux-notify/sent")) {
+	if exists(filepath.Join(f.state, "loomux-notify/sent")) {
 		t.Fatal("a stamp for the retired Rex lane guard")
 	}
 }

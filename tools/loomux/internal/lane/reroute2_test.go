@@ -54,8 +54,8 @@ type startupQuotaRex struct{ *rexFixture }
 
 func newStartupQuotaRex(t *testing.T) *startupQuotaRex {
 	f := newRexFixture(t)
-	os.MkdirAll(f.home+"/.config/mux", 0o755)
-	os.WriteFile(f.home+"/.config/mux/routing.toml", []byte(reviewChain2), 0o644)
+	os.MkdirAll(f.home+"/.config/loomux", 0o755)
+	os.WriteFile(f.home+"/.config/loomux/routing.toml", []byte(reviewChain2), 0o644)
 	return &startupQuotaRex{f}
 }
 
@@ -119,7 +119,7 @@ func TestASilentHarnessOnItsQuotaBannerPinnedStopsRolledBack(t *testing.T) {
 
 func TestAMeteredEntryRolledBackAtStartupPrintsNoBillingLine(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	os.WriteFile(s.home+"/.config/mux/routing.toml", []byte("[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\n"+
+	os.WriteFile(s.home+"/.config/loomux/routing.toml", []byte("[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\n"+
 		"provider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n"+
 		"\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"), 0o644)
 	done := s.lane([]string{"start", "rev-m", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle", "FAKE_AGENT_MODE_PI=start-error",

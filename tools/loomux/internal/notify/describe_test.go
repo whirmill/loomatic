@@ -29,7 +29,7 @@ func TestTheNotifierNamesTheTerminalThroughDescribe(t *testing.T) {
 		"Rex loomatic / coord on ") {
 		t.Fatalf("%q", m.body)
 	}
-	if !slices.Equal(asked, [][2]string{{"herdr", "mux-notify"}, {"rex", "mux-notify"}}) {
+	if !slices.Equal(asked, [][2]string{{"herdr", "loomux-notify"}, {"rex", "loomux-notify"}}) {
 		t.Fatalf("asked %v", asked)
 	}
 	fake.Vanish(pane)

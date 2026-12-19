@@ -199,7 +199,7 @@ func TestAGoneServicePaneGoesToMuxServiceClosedForTheProvider(t *testing.T) {
 			}
 			records := s.services
 			if name == "rex" {
-				records = s.state + "/mux-service/rex"
+				records = s.state + "/loomux-service/rex"
 			}
 			os.MkdirAll(records, 0o755)
 			writeJSONFile(t, records+"/tunnel.json", map[string]any{keys[0]: "w1:p6", "token": "generation"})
@@ -207,7 +207,7 @@ func TestAGoneServicePaneGoesToMuxServiceClosedForTheProvider(t *testing.T) {
 				os.Remove(s.services + "/tunnel.json")
 				writeJSONFile(t, records+"/other.json", map[string]any{"pane_id": "w1:p6", "token": "not-rex"})
 			}
-			called := "closed w1:p6 --name tunnel --token generation MUX_BACKEND=" + name + " PATH=" + s.base + "/cli-bin"
+			called := "closed w1:p6 --name tunnel --token generation LOOMUX_BACKEND=" + name + " PATH=" + s.base + "/cli-bin"
 			for _, kind := range []string{"pane.exited", "pane.closed", "pane_closed"} {
 				os.Remove(s.log)
 				if told := s.fire("w1:p6", "", kind); len(told) != 0 || strings.Join(s.servicesCalled(), "|") != called {
@@ -223,7 +223,7 @@ func TestADeliberatelyStoppedOrGoneServiceAndOtherPanesAreNotPassedOn(t *testing
 	s.fake.name = "herdr"
 	record := s.services + "/tunnel.json"
 	s.fire("w1:p6", "", "pane.closed")
-	if called := strings.Join(s.servicesCalled(), "|"); called != "closed w1:p6 MUX_BACKEND=herdr PATH=/fake" {
+	if called := strings.Join(s.servicesCalled(), "|"); called != "closed w1:p6 LOOMUX_BACKEND=herdr PATH=/fake" {
 		t.Fatal(called)
 	}
 	for _, stopped := range []string{"stopped_at", "gone_at"} {

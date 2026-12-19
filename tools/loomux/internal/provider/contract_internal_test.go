@@ -13,20 +13,20 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// standIn puts a herdr script answering every call with answer (a shell case body may refine it) on MUX_JOB_HERDR.
+// standIn puts a herdr script answering every call with answer (a shell case body may refine it) on LOOMUX_JOB_HERDR.
 func standIn(t *testing.T, script string) string {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls.log")
 	os.WriteFile(filepath.Join(bin, "herdr"), []byte("#!/bin/sh\necho \"$*\" >> '"+log+"'\n"+script), 0o755)
-	t.Setenv("MUX_JOB_HERDR", filepath.Join(bin, "herdr"))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH")) // mux-service's seam has no variable: PATH finds it first
+	t.Setenv("LOOMUX_JOB_HERDR", filepath.Join(bin, "herdr"))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH")) // loomux-service's seam has no variable: PATH finds it first
 	return log
 }
 
 // test_herdr_identity_never_takes_a_bool_for_a_pid
 func TestHerdrIdentityNeverTakesABoolForAPid(t *testing.T) {
 	standIn(t, `echo '{"result": {"process_info": {"shell_pid": true}}}'`+"\n")
-	p := NewHerdr("mux-job")
+	p := NewHerdr("loomux-job")
 	if pid := p.PanePID("w1:p2"); pid != 0 {
 		t.Fatalf("a bool taken for pid %d", pid)
 	}
@@ -44,7 +44,7 @@ func TestHerdrIdentityNeverTakesABoolForAPid(t *testing.T) {
 
 // test_rex_names_only_a_missing_session_workspace_gone
 func TestRexNamesOnlyAMissingSessionWorkspaceGone(t *testing.T) {
-	p := NewRex("mux-job")
+	p := NewRex("loomux-job")
 	for _, c := range []struct {
 		message string
 		status  int
@@ -69,7 +69,7 @@ func TestHerdrOpenWorkspaceRefusesAnAnswerWithoutAWorkspaceAndClosesItsIdlePane(
   *) echo '{"result": {}}' ;;
 esac
 `)
-	p := NewHerdr("mux-service")
+	p := NewHerdr("loomux-service")
 	_, err := p.OpenWorkspace("services", "svc-web", "/tmp", []string{"true"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "herdr workspace create returned no workspace_id") {
 		t.Fatal(err)
@@ -119,11 +119,11 @@ func TestRexAgentStateIsTheLatestRootRecordWhateverItsStampsForm(t *testing.T) {
 	}
 }
 
-// test_all_tool_backends_expose_matching_capabilities (mux-job's and mux-service's providers; the lane engine's
+// test_all_tool_backends_expose_matching_capabilities (loomux-job's and loomux-service's providers; the lane engine's
 // backends are the engine lane's)
 func TestAllToolBackendsExposeMatchingCapabilities(t *testing.T) {
 	for _, backend := range shared.BackendNames {
-		for _, tool := range []string{"mux-job", "mux-service"} {
+		for _, tool := range []string{"loomux-job", "loomux-service"} {
 			got := New(backend, tool).Capabilities()
 			if len(got) != len(shared.Capabilities[backend]) {
 				t.Fatalf("%s %s: %v", backend, tool, got)

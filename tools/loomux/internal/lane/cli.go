@@ -29,8 +29,8 @@ var RetiredRemoteOps = map[string]bool{"version": true, "preflight": true, "stat
 	"poll": true, "lanes": true, "status-batch": true, "session": true}
 
 // GuardRetired is `lane guard`'s retirement text (mux_rex/lane.py).
-const GuardRetired = "lane: `lane guard` is retired: Rex has no lane guard any more (docs/mux.md). Stop a leftover " +
-	"one with: mux-service stop lane-guard"
+const GuardRetired = "lane: `lane guard` is retired: Rex has no lane guard any more (docs/loomux.md). Stop a leftover " +
+	"one with: loomux-service stop lane-guard"
 
 // RetiredRemote is whether `remote <rest>` is a call of the retired remote protocol.
 func RetiredRemote(rest []string) bool {
@@ -131,7 +131,7 @@ func buildParser() *parsed {
 	kinds := sortedStringKeys(Access)
 	p.kindOpt = begin.String(&p.kind, "the harness (required without --role)", "--kind").Choices(kinds...)
 	p.roleOpt = begin.String(&p.role, "take --kind, --model and --effort from this role's route in the routing table "+
-		"(${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml); explicit --model/--effort win and pin it, an explicit --kind "+
+		"(${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml); explicit --model/--effort win and pin it, an explicit --kind "+
 		"must be the role's (coordinator without a route: explicit --kind, --model and --effort, all three); it walks "+
 		"the role's route chain, skipping an entry on a failed login check or a quota marker, always printed "+
 		"(FALLBACK:)", "--role").Choices(Roles...)

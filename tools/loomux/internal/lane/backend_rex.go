@@ -56,9 +56,9 @@ var codexDialogs = []*regexp.Regexp{
 
 var agySigningIn = regexp.MustCompile(`\bSigning in\.\.\.`)
 
-// RexBin is LANE_REX, else MUX_SERVICE_REX, else rex on PATH, else the one inside Rex.app.
+// RexBin is LANE_REX, else LOOMUX_SERVICE_REX, else rex on PATH, else the one inside Rex.app.
 func RexBin() (string, error) {
-	if found := provider.FindRex([]string{"LANE_REX", "MUX_SERVICE_REX"}, nil, true, false); found != "" {
+	if found := provider.FindRex([]string{"LANE_REX", "LOOMUX_SERVICE_REX"}, nil, true, false); found != "" {
 		return found, nil
 	}
 	return "", Fail("rex not found: install Rex, or set LANE_REX to its CLI")

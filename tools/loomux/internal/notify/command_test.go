@@ -1,6 +1,6 @@
 package notify
 
-// test_mux_notify.py, the command: `mux notify on|off|status|test` (off by default, the token never in the config or
+// test_mux_notify.py, the command: `loomux notify on|off|status|test` (off by default, the token never in the config or
 // the output, refused in a lane).
 
 import (
@@ -17,7 +17,7 @@ import (
 func TestOffByDefaultThenOnStatusTestOff(t *testing.T) {
 	f := newFixture(t)
 	status := f.mux([]string{"status"})
-	if status.code != 0 || !strings.Contains(status.stdout, "mux notify: off (not configured") {
+	if status.code != 0 || !strings.Contains(status.stdout, "loomux notify: off (not configured") {
 		t.Fatalf("status: %+v", status)
 	}
 	if code := f.mux([]string{"test"}).code; code != 2 {
@@ -66,7 +66,7 @@ func TestOffByDefaultThenOnStatusTestOff(t *testing.T) {
 		t.Fatalf("%d requests", count)
 	}
 	sent := f.ntfy.last(t)
-	if sent.path != "/" || sent.body["topic"] != "loomatic-test" || sent.body["title"] != "mux notify test" ||
+	if sent.path != "/" || sent.body["topic"] != "loomatic-test" || sent.body["title"] != "loomux notify test" ||
 		sent.headers.Get("Authorization") != "Bearer "+testToken {
 		t.Fatalf("sent %+v", sent)
 	}
@@ -77,7 +77,7 @@ func TestOffByDefaultThenOnStatusTestOff(t *testing.T) {
 	if _, err := toml.Decode(f.read(f.configFile()), &data); err != nil || data["enabled"] != false {
 		t.Fatalf("after off: %v %v", data, err)
 	}
-	if out := f.mux([]string{"status"}).stdout; !strings.Contains(out, "mux notify: off, server 127.0.0.1") {
+	if out := f.mux([]string{"status"}).stdout; !strings.Contains(out, "loomux notify: off, server 127.0.0.1") {
 		t.Fatalf("status after off: %q", out)
 	}
 }
@@ -153,7 +153,7 @@ func TestF13UnnamedPreRenameAndEnvStrippedLanesAreRefused(t *testing.T) {
 			t.Errorf("hook must stay silent for %s: %+v", marker, done)
 		}
 	}
-	// `env -u LOOMATIC_LANE mux notify ...` in a lane's pane: no lane variable, only REX_BLOCK naming a local lane
+	// `env -u LOOMATIC_LANE loomux notify ...` in a lane's pane: no lane variable, only REX_BLOCK naming a local lane
 	// record, and a rex answering whoami.
 	meta := filepath.Join(f.state, "lane/lane-x/.meta")
 	if err := os.MkdirAll(meta, 0o755); err != nil {

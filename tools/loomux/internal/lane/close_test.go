@@ -1,7 +1,7 @@
 package lane
 
 // tools/mux/tests/lane/test_lane_close.py: close (its directory archived, old archives pruned), close --wait and
-// --close-on-done, the claim, the lane's mux-jobs listed.
+// --close-on-done, the claim, the lane's loomux-jobs listed.
 
 import (
 	"encoding/json"

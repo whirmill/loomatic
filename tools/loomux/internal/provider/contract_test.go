@@ -21,7 +21,7 @@ func allCapabilities() []shared.Capability { return shared.AllCapabilities }
 // test_each_capability_is_declared_and_a_missing_one_exits_69_naming_the_gap
 func TestEachCapabilityIsDeclaredAndAMissingOneExits69NamingTheGap(t *testing.T) {
 	for _, name := range shared.BackendNames {
-		p := provider.New(name, "mux-job")
+		p := provider.New(name, "loomux-job")
 		want(t, p.Capabilities(), shared.Capabilities[name])
 		for _, capability := range allCapabilities() {
 			declared := false
@@ -54,7 +54,7 @@ func TestEachCapabilityIsDeclaredAndAMissingOneExits69NamingTheGap(t *testing.T)
 // test_the_named_providers_are_the_backends_and_an_unknown_one_is_refused
 func TestTheNamedProvidersAreTheBackendsAndAnUnknownOneIsRefused(t *testing.T) {
 	for _, name := range shared.BackendNames {
-		p := provider.New(name, "mux-job")
+		p := provider.New(name, "loomux-job")
 		want(t, []string{p.Name(), p.Label()}, []string{name, shared.BackendLabels[name]})
 	}
 	defer func() {
@@ -62,14 +62,14 @@ func TestTheNamedProvidersAreTheBackendsAndAnUnknownOneIsRefused(t *testing.T) {
 			t.Fatal("tmux accepted")
 		}
 	}()
-	provider.New("tmux", "mux-job")
+	provider.New("tmux", "loomux-job")
 }
 
 // test_mux_backend_and_its_variable_select_the_provider
 func TestMuxBackendAndItsVariableSelectTheProvider(t *testing.T) {
 	base := t.TempDir()
-	os.MkdirAll(filepath.Join(base, "mux"), 0o755)
-	os.WriteFile(filepath.Join(base, "mux/config.toml"), []byte("backend = \"herdr\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(base, "loomux"), 0o755)
+	os.WriteFile(filepath.Join(base, "loomux/config.toml"), []byte("backend = \"herdr\"\n"), 0o644)
 	env := shared.Env{"XDG_CONFIG_HOME": base, "HOME": base}
 	selected := func(env shared.Env) string {
 		chosen, err := dispatch.SelectBackend(env)
@@ -82,12 +82,12 @@ func TestMuxBackendAndItsVariableSelectTheProvider(t *testing.T) {
 		return chosen.Backend
 	}
 	want(t, selected(env), "herdr")
-	env["MUX_BACKEND"] = "rex"
+	env["LOOMUX_BACKEND"] = "rex"
 	want(t, selected(env), "rex")
 	want(t, selected(shared.Env{"HOME": filepath.Join(base, "none")}), "")
-	env["MUX_BACKEND"] = "tmux"
+	env["LOOMUX_BACKEND"] = "tmux"
 	_, err := dispatch.SelectBackend(env)
-	errorWith(t, err, "MUX_BACKEND='tmux'")
+	errorWith(t, err, "LOOMUX_BACKEND='tmux'")
 }
 
 // test_own_ids_name_this_process_terminal

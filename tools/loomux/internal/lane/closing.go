@@ -288,11 +288,11 @@ func closeLaneWait(name string, snapshot *pyjson.Object, waitMin float64, force 
 	return closed, message, err
 }
 
-// jobsNote is the close message's tail: the running mux-jobs of this lane instance here.
+// jobsNote is the close message's tail: the running loomux-jobs of this lane instance here.
 func jobsNote(name string, snapshot *pyjson.Object) string {
 	rows, err := JobRows()
 	if err != nil {
-		return fmt.Sprintf("; its mux-jobs could not be listed (%s): mux-job status", errText(err))
+		return fmt.Sprintf("; its loomux-jobs could not be listed (%s): loomux-job status", errText(err))
 	}
 	generation := snapshot.Value("generation")
 	var running []*pyjson.Object
@@ -317,7 +317,7 @@ func jobsNote(name string, snapshot *pyjson.Object) string {
 		if row.Truthy("summary") {
 			part += ", " + pyjson.Str(row.Value("summary"))
 		}
-		part += fmt.Sprintf("; stop: MUX_BACKEND=%s mux-job stop %s)", pyjson.Str(row.Value("backend")),
+		part += fmt.Sprintf("; stop: LOOMUX_BACKEND=%s loomux-job stop %s)", pyjson.Str(row.Value("backend")),
 			pyjson.Str(row.Value("name")))
 		parts = append(parts, part)
 	}
@@ -325,7 +325,7 @@ func jobsNote(name string, snapshot *pyjson.Object) string {
 	if len(running) == 1 {
 		plural = ""
 	}
-	return fmt.Sprintf("; its mux-job%s left running: %s", plural, strings.Join(parts, "; "))
+	return fmt.Sprintf("; its loomux-job%s left running: %s", plural, strings.Join(parts, "; "))
 }
 
 // strerrorOf is OSError.strerror, else str(error).

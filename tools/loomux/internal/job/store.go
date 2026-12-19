@@ -1,7 +1,7 @@
-// Package job is mux-job's provider-neutral core (the Python's mux_job.core, docs/mux.md, mux-job): records, the
+// Package job is loomux-job's provider-neutral core (the Python's mux_job.core, docs/loomux.md, loomux-job): records, the
 // runner, wait, status, log, stop, clean and prune over one provider. The job's window or tab is the provider's
 // OpenPane (labeled job-<name>); everything else is the same on both providers: the state layout
-// (${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/, 0700: <name>.json, <name>.log, <name>.result), the result
+// (${XDG_STATE_HOME:-~/.local/state}/loomux-job/<backend>/, 0700: <name>.json, <name>.log, <name>.result), the result
 // file, the auto-close, the stop rules, the owner each record keeps, the lane-scoped clean and the expiry.
 package job
 
@@ -22,16 +22,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Prog is the command's name in messages; Source who reports a job's status.
+// Prog is the command's name in messages; Source who reports a job's status (its former mux name kept: a runner of
+// either release reports and clears the same status).
 const (
-	Prog   = "mux-job"
+	Prog   = "loomux-job"
 	Source = "loomatic:mux-job"
 )
 
 // Name is a job's name.
 var Name = regexp.MustCompile(`^[a-z][a-z0-9-]{0,27}$`)
 
-// Knobs are the MUX_JOB_* tuning values and their defaults.
+// Knobs are the LOOMUX_JOB_* tuning values and their defaults.
 var Knobs = map[string]float64{"STOP_S": 10.0, "KILL_S": 5.0, "STOP_RECORD_S": 3.0, "POLL_S": 1.0,
 	"LOG_MAX_BYTES": 64.0 * 1024 * 1024, "CLOSE_DELAY_S": 0.5, "PRUNE_DONE_H": 24.0, "PRUNE_FAILED_D": 7.0,
 	"PRUNE_MAX_JOBS": 100.0, "PRUNE_MAX_BYTES": 1024.0 * 1024 * 1024}
@@ -45,8 +46,8 @@ const (
 	ResultLines     = 20
 	CoalesceS       = 1.0
 	EventBackstopS  = 5.0
-	KnobPrefix      = "MUX_JOB_"
-	WaitStatPollEnv = "MUX_JOB_WAIT_STAT_POLL"
+	KnobPrefix      = "LOOMUX_JOB_"
+	WaitStatPollEnv = "LOOMUX_JOB_WAIT_STAT_POLL"
 )
 
 // Final are the states a job ends in.
@@ -60,7 +61,7 @@ const AsyncRefusal = "refused: this runs as `... &` inside a compound shell comm
 	"command it runs, not of a job inside it. Run one wait per command, never `a & b & wait`: in Claude Code one " +
 	"run_in_background command. (LANE_ASYNC_OK=1 skips this check.)"
 
-// Error is a mux-job failure shown as `mux-job <action>: <message>` (exit 1).
+// Error is a loomux-job failure shown as `loomux-job <action>: <message>` (exit 1).
 type Error struct{ Message string }
 
 func (e *Error) Error() string { return e.Message }
@@ -70,7 +71,7 @@ func fail(format string, args ...any) error { return &Error{fmt.Sprintf(format, 
 // Record is a job's record.
 type Record = *pyjson.Object
 
-// Knob is MUX_JOB_<name> as a number, else its default.
+// Knob is LOOMUX_JOB_<name> as a number, else its default.
 func Knob(name string) (float64, error) {
 	if value := os.Getenv(KnobPrefix + name); value != "" {
 		number, err := shared.PyFloat(value)
@@ -215,12 +216,13 @@ var (
 var SubcommandPrograms = map[string]bool{}
 
 func init() {
-	for _, name := range strings.Fields(`agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima
-conda deno direnv dnf docker doctl dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil
-hatch hcloud helm herdr herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl make
-mamba mise mux-job mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl packer pacman pdm pi-memory pip
-pip3 pipx playwright pnpm podman poetry prisma pulumi railway rex ruff rustup service snap supabase svn swift
-systemctl tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite wrangler wt yarn yum zellij zig`) {
+	for _, name := range strings.Fields(`agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
+dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr
+herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomux loomux-job
+loomux-service make mamba mise mux mux-job mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl
+packer pacman pdm pi-memory pip pip3 pipx playwright pnpm podman poetry prisma pulumi railway rex ruff rustup
+service snap supabase svn swift systemctl tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite
+wrangler wt yarn yum zellij zig`) {
 		SubcommandPrograms[name] = true
 	}
 }
@@ -306,11 +308,13 @@ func indexOf(list []string, value string) int {
 	return -1
 }
 
-// Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/mux-job/<provider>/ (0700).
+// Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/loomux-job/<provider>/ (0700).
 type Store struct{ Backend string }
 
 // StateDir is the record directory.
-func (s *Store) StateDir() string { return filepath.Join(shared.StateHome(nil), "mux-job", s.Backend) }
+func (s *Store) StateDir() string {
+	return shared.StatePath(shared.StateHome(nil), "loomux-job", s.Backend)
+}
 
 // PrivateDir is the record directory, made 0700.
 func (s *Store) PrivateDir() (string, error) {

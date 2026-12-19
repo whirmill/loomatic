@@ -107,7 +107,7 @@ func assign(t *testing.T, directory, lane string, sent float64, resultFile, send
 	return record
 }
 
-// detachedSleep is a process in its own group whose parent exits at once (a running mux-job's runner and job group);
+// detachedSleep is a process in its own group whose parent exits at once (a running loomux-job's runner and job group);
 // it is killed with the test.
 func detachedSleep(t *testing.T) int {
 	t.Helper()
@@ -124,12 +124,12 @@ func detachedSleep(t *testing.T) int {
 	return pid
 }
 
-// writeJob writes a mux-job record (mux_job's layout) owned by lane ("" for none), with its log and, when finished,
+// writeJob writes a loomux-job record (mux_job's layout) owned by lane ("" for none), with its log and, when finished,
 // its result.
 func writeJob(t *testing.T, root, name, lane, state, backend string, pid int, log string, endedAgo float64,
 	extra map[string]any) string {
 	t.Helper()
-	directory := filepath.Join(root, "mux-job", backend)
+	directory := filepath.Join(root, "loomux-job", backend)
 	os.MkdirAll(filepath.Join(directory, name, ".meta"), 0o700)
 	now := float64(time.Now().UnixNano()) / 1e9
 	record := map[string]any{"name": name, "token": "tok-" + name, "state": state, "summary": "pytest",
@@ -145,7 +145,7 @@ func writeJob(t *testing.T, root, name, lane, state, backend string, pid int, lo
 			code, outcome = 0, "done"
 		}
 		record["ended_at"], record["duration_s"], record["exit_code"] = now-endedAgo, 30.0, code
-		os.WriteFile(filepath.Join(directory, name+".result"), []byte("mux-job "+name+"\nRESULT: "+outcome+"\n"), 0o644)
+		os.WriteFile(filepath.Join(directory, name+".result"), []byte("loomux-job "+name+"\nRESULT: "+outcome+"\n"), 0o644)
 	}
 	for key, value := range extra {
 		record[key] = value

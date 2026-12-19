@@ -51,8 +51,8 @@ func (q *quotaRules) record(lane string, fields map[string]any) {
 }
 
 func (q *quotaRules) routingTable(text string) {
-	os.MkdirAll(q.state+"/config/mux", 0o755)
-	os.WriteFile(q.state+"/config/mux/routing.toml", []byte(text), 0o644)
+	os.MkdirAll(q.state+"/config/loomux", 0o755)
+	os.WriteFile(q.state+"/config/loomux/routing.toml", []byte(text), 0o644)
 }
 
 func TestThePatternTableMatchesPisOwnQuotaTextsOnly(t *testing.T) {

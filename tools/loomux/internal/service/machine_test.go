@@ -33,12 +33,13 @@ func TestMachineRoutesThroughTheProvidersSavedMachines(t *testing.T) {
 	_, _, err = svc.machineRoute("off")
 	refused(t, err, "the saved machine off is disabled")
 	_, _, err = svc.machineRoute("lan")
-	refused(t, err, `the saved machine lan has no usable ssh:// endpoint \(tcp://10\.0\.0\.2:7000\): mux-service `+
+	refused(t, err, `the saved machine lan has no usable ssh:// endpoint \(tcp://10\.0\.0\.2:7000\): loomux-service `+
 		`--machine runs over SSH`)
 	entry := testEntry
 	entry.RemoteBackend = true
 	remote := New(fake, entry)
 	_, env, _ = remote.machineRoute("box2")
+	// The former names during the compatibility release (#310): a machine of either release reads them.
 	want(t, env, []string{"MUX_BACKEND=fake", "MUX_SERVICE_MACHINE=Box2"})
 }
 
@@ -49,7 +50,7 @@ const fakeSSH = "#!/bin/sh\nfor last; do :; done\necho \"ssh $*\" >> \"$FAKE_SSH
 // test_machine_runs_the_whole_command_there_over_ssh
 func TestMachineRunsTheWholeCommandThereOverSSH(t *testing.T) {
 	for _, remoteBackend := range []bool{true, false} {
-		t.Run(map[bool]string{true: "mux-service", false: "herdr-service"}[remoteBackend], func(t *testing.T) {
+		t.Run(map[bool]string{true: "loomux-service", false: "herdr-service"}[remoteBackend], func(t *testing.T) {
 			root := home(t)
 			os.Mkdir(filepath.Join(root, "bin"), 0o755)
 			os.WriteFile(filepath.Join(root, "bin/ssh"), []byte(fakeSSH), 0o755)
@@ -136,16 +137,16 @@ func TestMachineRunsTheWholeCommandThereOverSSH(t *testing.T) {
 // test_on_the_machine_the_hints_name_it_and_a_forwarded_lane_is_kept
 func TestOnTheMachineTheHintsNameItAndAForwardedLaneIsKept(t *testing.T) {
 	root := home(t)
-	os.Setenv("MUX_SERVICE_MACHINE", "box2")
+	os.Setenv("LOOMUX_SERVICE_MACHINE", "box2")
 	svc, _, out := service(t)
 	mustStart(t, svc, root, "web", nil, startOptions{})
 	stdout, _ := out.take()
-	contains(t, stdout, "stop with: mux-service stop web --machine box2")
+	contains(t, stdout, "stop with: loomux-service stop web --machine box2")
 	_, err := start(svc, root, "web", nil, startOptions{})
-	refused(t, err, "restart it: mux-service restart web --machine box2")
+	refused(t, err, "restart it: loomux-service restart web --machine box2")
 	svc.List()
 	stdout, _ = out.take()
-	contains(t, stdout, "\tstop: mux-service stop web --machine box2")
+	contains(t, stdout, "\tstop: loomux-service stop web --machine box2")
 	if code := svc.Main([]string{"restart", "web", "--lane-guard=lane-x", "--lane-allow=merge"}); code != 0 {
 		_, stderr := out.take()
 		t.Fatal(stderr)
@@ -155,7 +156,7 @@ func TestOnTheMachineTheHintsNameItAndAForwardedLaneIsKept(t *testing.T) {
 	out.take()
 	svc.List()
 	stdout, _ = out.take()
-	contains(t, stdout, "\trestart: mux-service restart web --machine box2")
+	contains(t, stdout, "\trestart: loomux-service restart web --machine box2")
 }
 
 // test_machine_refusals_name_the_providers_saved_machines
@@ -182,8 +183,8 @@ func TestMachineRefusalsNameTheProvidersSavedMachines(t *testing.T) {
 // test_the_knobs_are_the_neutral_mux_service_names
 func TestTheKnobsAreTheNeutralMuxServiceNames(t *testing.T) {
 	home(t)
-	os.Setenv("MUX_SERVICE_STOP_S", "3")
-	os.Setenv("MUX_SERVICE_FAST_S", "9")
+	os.Setenv("LOOMUX_SERVICE_STOP_S", "3")
+	os.Setenv("LOOMUX_SERVICE_FAST_S", "9")
 	svc, _, _ := service(t)
 	want(t, []float64{Knob("STOP_S"), Knob("FAST_S")}, []float64{3, 9})
 	env, err := svc.RunnerEnv()
@@ -192,9 +193,9 @@ func TestTheKnobsAreTheNeutralMuxServiceNames(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, kv := range env {
-		if kv.Key == "MUX_SERVICE_STOP_S" || kv.Key == "MUX_SERVICE_FAST_S" {
+		if kv.Key == "LOOMUX_SERVICE_STOP_S" || kv.Key == "LOOMUX_SERVICE_FAST_S" {
 			got[kv.Key] = kv.Value
 		}
 	}
-	want(t, got, map[string]string{"MUX_SERVICE_STOP_S": "3", "MUX_SERVICE_FAST_S": "9"})
+	want(t, got, map[string]string{"LOOMUX_SERVICE_STOP_S": "3", "LOOMUX_SERVICE_FAST_S": "9"})
 }

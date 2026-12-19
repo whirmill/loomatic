@@ -1,5 +1,5 @@
 // Package lanesession is the lane session hook (lane_session.py): it records the session a lane's Codex or agy runs
-// (docs/mux.md), run by the harness from its own process in the lane's environment as `mux --as=lane-session
+// (docs/loomux.md), run by the harness from its own process in the lane's environment as `mux --as=lane-session
 // codex|agy` (the hook payload, JSON, on stdin).
 //
 // It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>/.meta/session, 0600 (atomic replace):

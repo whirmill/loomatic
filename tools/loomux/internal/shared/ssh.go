@@ -30,8 +30,8 @@ var socketDirPattern = regexp.MustCompile(`^/[A-Za-z0-9._/+-]+$`)
 
 // SSHControlDir is the private directory of the lane tooling's SSH master sockets, or "" (no multiplexing).
 func SSHControlDir() string {
-	for _, directory := range []string{filepath.Join(StateHome(nil), "mux-ssh"),
-		filepath.Join(SSHControlTmp, fmt.Sprintf("mux-ssh-%d", os.Getuid()))} {
+	for _, directory := range []string{filepath.Join(StateHome(nil), "loomux-ssh"),
+		filepath.Join(SSHControlTmp, fmt.Sprintf("loomux-ssh-%d", os.Getuid()))} {
 		if len(directory)+SSHControlSuffix > SSHSocketMax || !socketDirPattern.MatchString(directory) {
 			continue
 		}

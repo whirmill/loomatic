@@ -1,4 +1,4 @@
-// Package entries builds the mux unit's tools over their providers: mux-job and mux-service on Rex (mux_rex/job.py,
+// Package entries builds the mux unit's tools over their providers: loomux-job and loomux-service on Rex (mux_rex/job.py,
 // mux_rex/service.py) and on Herdr (herdr-job, herdr-service). A job's or a service's pane runs this same program
 // again as its runner: the program, then `--as=<entry>` (the entry that runs it), then the runner's arguments.
 package entries
@@ -35,25 +35,25 @@ func Self() string {
 // Runner is what a pane runs to start this program as entry.
 func Runner(entry string) []string { return []string{Self(), "--as=" + entry} }
 
-// Job is mux-job on backend ("rex" | "herdr").
+// Job is loomux-job on backend ("rex" | "herdr").
 func Job(backend string) *job.Core {
 	if backend == "herdr" {
-		return job.New(provider.New("herdr", "mux-job"), HerdrJobDoc, Runner(HerdrJob))
+		return job.New(provider.New("herdr", "loomux-job"), HerdrJobDoc, Runner(HerdrJob))
 	}
-	return job.New(provider.New("rex", "mux-job"), RexJobDoc, Runner(RexJob))
+	return job.New(provider.New("rex", "loomux-job"), RexJobDoc, Runner(RexJob))
 }
 
-// Service is mux-service on backend ("rex" | "herdr").
+// Service is loomux-service on backend ("rex" | "herdr").
 func Service(backend string) *service.Core {
 	if backend == "herdr" {
-		return service.New(provider.New("herdr", "mux-service"), service.Entry{Prog: "herdr-service",
+		return service.New(provider.New("herdr", "loomux-service"), service.Entry{Prog: "herdr-service",
 			Doc: HerdrServiceDoc, Runner: Runner(HerdrService), StateParts: []string{"herdr-service"},
 			StartWorkspaceHelp:   "the workspace to open the tab in (default: services)",
 			RestartWorkspaceHelp: "start it in this workspace instead of the default/recorded one",
 			MachineHelp:          "a saved Herdr machine: run this command there", LegacyHooks: true})
 	}
-	return service.New(provider.New("rex", "mux-service"), service.Entry{Prog: "mux-service", Doc: RexServiceDoc,
-		Runner: Runner(RexService), StateParts: []string{"mux-service", "rex"}, Pretty: true,
+	return service.New(provider.New("rex", "loomux-service"), service.Entry{Prog: "loomux-service", Doc: RexServiceDoc,
+		Runner: Runner(RexService), StateParts: []string{"loomux-service", "rex"}, Pretty: true,
 		StartWorkspaceHelp:   "the Rex session to open the window in (default: services)",
 		RestartWorkspaceHelp: "start it in this Rex session instead of the default/recorded one",
 		MachineHelp:          "a Rex host (rex hosts): run this command there", RemoteBackend: true})

@@ -1,7 +1,7 @@
 package main
 
 // test_mux_launchers.py's cases over the one binary: every launcher name runs it (the launchers are one file),
-// lane-heavy runs in this process on both backends, mux-service and mux-job run their Rex entries, and lane-heavy
+// lane-heavy runs in this process on both backends, loomux-service and loomux-job run their Rex entries, and lane-heavy
 // needs no backend. The binary is this test binary in its child mode, linked under each launcher's name.
 
 import (
@@ -13,25 +13,26 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/gitff"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-const childMarker = "MUX_CMD_TEST_CHILD"
+const childMarker = "LOOMUX_CMD_TEST_CHILD"
 
 func TestMain(m *testing.M) {
 	if code, ok := runFake(); ok { // a fake CLI first: a tool's own marker reaches the fakes it runs
 		os.Exit(code)
 	}
 	if os.Getenv(childMarker) == "1" {
-		if filepath.Base(os.Args[0]) == "git-ff-default" { // its own binary: the differential test links it here
-			os.Exit(gitff.Main(os.Args[1:], gitff.Deps{}))
-		}
+		shared.AdoptLegacyEnv() // as main does
 		os.Exit(run(os.Args))
 	}
 	os.Exit(gokit.Main(m))
 }
 
-var launcherNames = []string{"lane", "lane-heavy", "mux-service", "mux-job", "mux"}
+var launcherNames = []string{"lane", "lane-heavy", "loomux-service", "loomux-job", "loomux", "git-ff-default"}
+
+// formerLaunchers are the names the binary keeps for one release (#310), each running its loomux command.
+var formerLaunchers = map[string]string{"mux": "loomux", "mux-job": "loomux-job", "mux-service": "loomux-service"}
 
 const fakeHerdrTool = `#!/bin/sh
 echo "tool=$(basename "$0")"
@@ -56,7 +57,7 @@ func newLaunchers(t *testing.T) *launchers {
 	for _, dir := range []string{l.home, l.bin, l.herdr} {
 		os.MkdirAll(dir, 0o755)
 	}
-	for _, name := range launcherNames {
+	for _, name := range append(append([]string{}, launcherNames...), "mux", "mux-job", "mux-service") {
 		if err := os.Symlink(self, filepath.Join(l.bin, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +98,7 @@ func TestLaunchersAreOneFile(t *testing.T) {
 		if err != nil || target != self {
 			t.Fatalf("%s: %s %v", name, target, err)
 		}
-		code, stdout, stderr := l.run(name, []string{"--help"}, "MUX_BACKEND=rex", "LANE_HEAVY_DIR="+filepath.Join(l.tmp, "h"))
+		code, stdout, stderr := l.run(name, []string{"--help"}, "LOOMUX_BACKEND=rex", "LANE_HEAVY_DIR="+filepath.Join(l.tmp, "h"))
 		want := "usage: " + name
 		if name == "lane-heavy" { // its help is its docstring, as the Python's
 			want = "Run a heavy local command only when one of a few machine-wide slots is free."
@@ -112,7 +113,7 @@ func TestLaunchersAreOneFile(t *testing.T) {
 func TestLaneHeavyRunsInProcessOnBothBackends(t *testing.T) {
 	l := newLaunchers(t)
 	heavy := filepath.Join(l.tmp, "heavy")
-	for _, env := range []string{"HERDR_ENV=1", "REX_BLOCK=block:1", "MUX_BACKEND=rex"} {
+	for _, env := range []string{"HERDR_ENV=1", "REX_BLOCK=block:1", "LOOMUX_BACKEND=rex"} {
 		code, stdout, stderr := l.run("lane-heavy", []string{"status", "--json"}, "LANE_HEAVY_DIR="+heavy,
 			"LANE_HEAVY_MAX=3", "LANE_HEAVY_LANE_BUDGET=5", env)
 		var report map[string]any
@@ -136,13 +137,13 @@ func TestLaneHeavyRunsInProcessOnBothBackends(t *testing.T) {
 // test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode (no bytecode: a Go binary writes none)
 func TestMuxServiceOnRexRunsTheRexBackend(t *testing.T) {
 	l := newLaunchers(t)
-	code, stdout, stderr := l.run("mux-service", []string{"list"}, "MUX_BACKEND=rex",
+	code, stdout, stderr := l.run("loomux-service", []string{"list"}, "LOOMUX_BACKEND=rex",
 		"XDG_STATE_HOME="+filepath.Join(l.tmp, "state"))
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("list: %d %q %q", code, stdout, stderr)
 	}
-	code, stdout, stderr = l.run("mux-service", []string{"--help"}, "MUX_BACKEND=rex")
-	if code != 0 || !strings.Contains(stdout, "Rex backend of mux-service") {
+	code, stdout, stderr = l.run("loomux-service", []string{"--help"}, "LOOMUX_BACKEND=rex")
+	if code != 0 || !strings.Contains(stdout, "Rex backend of loomux-service") {
 		t.Fatalf("--help: %d %q %q", code, stdout, stderr)
 	}
 }
@@ -150,17 +151,17 @@ func TestMuxServiceOnRexRunsTheRexBackend(t *testing.T) {
 // test_mux_job_runs_herdr_job_on_herdr: its Rex help (the Herdr pass-through is dispatch's test)
 func TestMuxJobHelpOnRex(t *testing.T) {
 	l := newLaunchers(t)
-	code, stdout, stderr := l.run("mux-job", []string{"--help"}, "MUX_BACKEND=rex")
-	if code != 0 || !strings.Contains(stdout, "usage: mux-job") {
+	code, stdout, stderr := l.run("loomux-job", []string{"--help"}, "LOOMUX_BACKEND=rex")
+	if code != 0 || !strings.Contains(stdout, "usage: loomux-job") {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
-	code, stdout, _ = l.run("mux-job", []string{"status", "--json"}, "MUX_BACKEND=herdr")
+	code, stdout, _ = l.run("loomux-job", []string{"status", "--json"}, "LOOMUX_BACKEND=herdr")
 	if code != 0 || !strings.HasPrefix(stdout, "tool=herdr-job\narg=status\narg=--json\n") {
 		t.Fatalf("on Herdr: %d %q", code, stdout)
 	}
 }
 
-// A launcher run by a bare name (argv[0] "mux-job", as execvp and exec.Command pass it) finds its Herdr tools
+// A launcher run by a bare name (argv[0] "loomux-job", as execvp and exec.Command pass it) finds its Herdr tools
 // beside the file PATH ran, never in the working directory: a decoy herdr-job there must not run, and a sibling
 // herdr-job beside the launcher wins over one earlier on PATH (review A1 of PR #323).
 func TestBareLauncherNameNeverRunsTheWorkingDirectorysTool(t *testing.T) {
@@ -169,10 +170,10 @@ func TestBareLauncherNameNeverRunsTheWorkingDirectorysTool(t *testing.T) {
 	os.MkdirAll(decoy, 0o755)
 	os.WriteFile(filepath.Join(decoy, "herdr-job"), []byte("#!/bin/sh\necho decoy\n"), 0o755)
 	bare := func(path string) (int, string) {
-		command := exec.Command(filepath.Join(l.bin, "mux-job"), "status", "--json")
-		command.Args[0] = "mux-job"
+		command := exec.Command(filepath.Join(l.bin, "loomux-job"), "status", "--json")
+		command.Args[0] = "loomux-job"
 		command.Dir = decoy
-		command.Env = gokit.Env(t, "PATH="+path, "HOME="+l.home, childMarker+"=1", "MUX_BACKEND=herdr")
+		command.Env = gokit.Env(t, "PATH="+path, "HOME="+l.home, childMarker+"=1", "LOOMUX_BACKEND=herdr")
 		var stdout, stderr strings.Builder
 		command.Stdout, command.Stderr = &stdout, &stderr
 		err := command.Run()
@@ -203,7 +204,7 @@ func TestNoChoiceLaneHeavyNeedsNoBackend(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("%d %q", code, stderr)
 	}
-	if _, err := os.Stat(filepath.Join(l.home, ".config/mux/config.toml")); err == nil {
+	if _, err := os.Stat(filepath.Join(l.home, ".config/loomux/config.toml")); err == nil {
 		t.Fatal("a backend was chosen")
 	}
 }

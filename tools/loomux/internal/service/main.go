@@ -97,7 +97,7 @@ func (c *Core) Parser() *parsed {
 	return p
 }
 
-// Main is the command line of mux-service (herdr-service) on this provider: the exit status.
+// Main is the command line of loomux-service (herdr-service) on this provider: the exit status.
 func (c *Core) Main(argv []string) (code int) {
 	p := c.Parser()
 	split := len(argv)

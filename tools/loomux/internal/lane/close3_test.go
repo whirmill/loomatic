@@ -219,8 +219,8 @@ func TestCloseListsItsRunningJobsWithTheirStopCommandAndLeavesThemRunning(t *tes
 	writeJob(t, xdg, "theirs", "lane-z", "running", "herdr", detachedSleep(t), "", 60, map[string]any{"summary": "pnpm test"})
 	writeJob(t, xdg, "lint", "lane-j", "failed", "herdr", 0, "", 60, map[string]any{"owner_generation": generation})
 	done := l.lane([]string{"close", "lane-j"})
-	if done.code != 0 || !strings.Contains(done.stdout, "lane-j: pane w1:p2 closed and released; its mux-job left running: build (running ") ||
-		!strings.Contains(done.stdout, ", pnpm test; stop: MUX_BACKEND=herdr mux-job stop build)") {
+	if done.code != 0 || !strings.Contains(done.stdout, "lane-j: pane w1:p2 closed and released; its loomux-job left running: build (running ") ||
+		!strings.Contains(done.stdout, ", pnpm test; stop: LOOMUX_BACKEND=herdr loomux-job stop build)") {
 		t.Fatal(done)
 	}
 	for _, other := range []string{"old", "theirs", "lint"} {
@@ -233,7 +233,7 @@ func TestCloseListsItsRunningJobsWithTheirStopCommandAndLeavesThemRunning(t *tes
 		t.Error("closed lane or job")
 	}
 	for _, name := range []string{"build", "old", "theirs", "lint"} {
-		if !exists(xdg + "/mux-job/herdr/" + name + ".json") {
+		if !exists(xdg + "/loomux-job/herdr/" + name + ".json") {
 			t.Errorf("%s record gone", name)
 		}
 	}

@@ -24,9 +24,9 @@ var BackendLabels = map[string]string{"herdr": "Herdr", "rex": "Rex"}
 const ExUnavailable = 69
 
 // SelectEnv selects the backend of a mux tool before anything else.
-const SelectEnv = "MUX_BACKEND"
+const SelectEnv = "LOOMUX_BACKEND"
 
-// Capability is one row of docs/mux.md's capability table.
+// Capability is one row of docs/loomux.md's capability table.
 type Capability struct {
 	Flag string // the table's Flag column
 	Row  string // the start of the row's first cell
@@ -72,7 +72,7 @@ func HasCapability(backend string, capability Capability) bool {
 // CapabilityGap is the refusal of command on a backend without capability.
 func CapabilityGap(backend string, capability Capability, command string) string {
 	return fmt.Sprintf("%s needs %s: the %s backend lacks capability %s "+
-		"(docs/mux.md, Capability differences); it is not emulated", command, capability.Gap, BackendLabels[backend],
+		"(docs/loomux.md, Capability differences); it is not emulated", command, capability.Gap, BackendLabels[backend],
 		capability.Flag)
 }
 
@@ -126,20 +126,20 @@ type Seam struct {
 var Seams = map[string]map[string]Seam{
 	"lane": {
 		"herdr": {CLI: "herdr", PaneEnv: []string{"HERDR_PANE_ID", "HERDR_ENV"}},
-		"rex":   {CLI: "rex", CLIEnv: []string{"LANE_REX", "MUX_SERVICE_REX"}, PaneEnv: []string{"REX_BLOCK"}},
+		"rex":   {CLI: "rex", CLIEnv: []string{"LANE_REX", "LOOMUX_SERVICE_REX"}, PaneEnv: []string{"REX_BLOCK"}},
 	},
-	"mux-job": {
-		"herdr": {"herdr", []string{"MUX_JOB_HERDR"}, []string{"HERDR_PANE_ID", "HERDR_ENV"}, []string{"mux-job", "herdr"}},
-		"rex":   {"rex", []string{"MUX_JOB_REX"}, []string{"REX_BLOCK"}, []string{"mux-job", "rex"}},
+	"loomux-job": {
+		"herdr": {"herdr", []string{"LOOMUX_JOB_HERDR"}, []string{"HERDR_PANE_ID", "HERDR_ENV"}, []string{"loomux-job", "herdr"}},
+		"rex":   {"rex", []string{"LOOMUX_JOB_REX"}, []string{"REX_BLOCK"}, []string{"loomux-job", "rex"}},
 	},
-	"mux-service": {
+	"loomux-service": {
 		"herdr": {"herdr", nil, []string{"HERDR_PANE_ID", "HERDR_ENV"}, []string{"herdr-service"}},
-		"rex":   {"rex", []string{"MUX_SERVICE_REX"}, []string{"REX_BLOCK"}, []string{"mux-service", "rex"}},
+		"rex":   {"rex", []string{"LOOMUX_SERVICE_REX"}, []string{"REX_BLOCK"}, []string{"loomux-service", "rex"}},
 	},
 }
 
 // SeamEnv is the environment that runs tool through its launcher on backend against the multiplexer CLI in binDir:
-// env with MUX_BACKEND set, binDir first on PATH (then commandsDir), every CLIEnv variable naming binDir/<cli>, the
+// env with LOOMUX_BACKEND set, binDir first on PATH (then commandsDir), every CLIEnv variable naming binDir/<cli>, the
 // other backend's pane variables removed.
 func SeamEnv(tool, backend, binDir string, env Env, commandsDir string) Env {
 	base := Env{}
@@ -187,7 +187,7 @@ type Host struct {
 	Unusable  *string
 }
 
-// Object is the host as `mux hosts --json` prints it (dataclasses.asdict).
+// Object is the host as `loomux hosts --json` prints it (dataclasses.asdict).
 func (h Host) Object() *pyjson.Object {
 	optional := func(value *string) any {
 		if value == nil {

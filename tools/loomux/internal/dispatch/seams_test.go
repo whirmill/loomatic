@@ -14,8 +14,8 @@ func TestSeamsAlignWithDispatchToolsAndRecordDirs(t *testing.T) {
 	for tool := range shared.Seams {
 		names = append(names, tool)
 	}
-	if len(shared.Seams) != 3 || shared.Seams["lane"] == nil || shared.Seams["mux-job"] == nil ||
-		shared.Seams["mux-service"] == nil {
+	if len(shared.Seams) != 3 || shared.Seams["lane"] == nil || shared.Seams["loomux-job"] == nil ||
+		shared.Seams["loomux-service"] == nil {
 		t.Fatal(names)
 	}
 	for tool, backends := range shared.Seams {

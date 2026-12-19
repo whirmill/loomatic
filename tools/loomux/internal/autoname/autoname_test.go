@@ -184,7 +184,7 @@ func TestManifestSubscribesOneEvent(t *testing.T) {
 			Command []string `toml:"command"`
 		} `toml:"events"`
 	}
-	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/mux/herdr-plugins/autoname/herdr-plugin.toml"), &manifest); err != nil {
+	if _, err := toml.DecodeFile(gokit.RepoPath(t, "tools/loomux/herdr-plugins/autoname/herdr-plugin.toml"), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	if manifest.ID != "loomatic.autoname" || len(manifest.Events) != 1 || manifest.Events[0].On != "pane.agent_status_changed" {

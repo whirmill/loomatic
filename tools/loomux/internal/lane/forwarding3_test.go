@@ -301,8 +301,8 @@ const (
 
 func (f *forward) roleTable(here string) {
 	for _, root := range [][2]string{{f.base + "/config", here}, {f.base + "/peer-config", peerRoutes}} {
-		os.MkdirAll(root[0]+"/mux", 0o755)
-		os.WriteFile(root[0]+"/mux/routing.toml", []byte(root[1]), 0o644)
+		os.MkdirAll(root[0]+"/loomux", 0o755)
+		os.WriteFile(root[0]+"/loomux/routing.toml", []byte(root[1]), 0o644)
 	}
 }
 

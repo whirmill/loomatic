@@ -43,14 +43,14 @@ func home(t *testing.T) string {
 	os.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		for _, prefix := range []string{"LOOMATIC_LANE", "DOTFILES_LANE", "MUX_SERVICE_", "REX_", "HERDR_"} {
+		for _, prefix := range []string{"LOOMATIC_LANE", "DOTFILES_LANE", "LOOMUX_SERVICE_", "REX_", "HERDR_"} {
 			if strings.HasPrefix(key, prefix) {
 				os.Unsetenv(key)
 			}
 		}
 	}
-	os.Setenv("MUX_SERVICE_STOP_S", "2")
-	os.Setenv("MUX_SERVICE_POLL_S", "0.02")
+	os.Setenv("LOOMUX_SERVICE_STOP_S", "2")
+	os.Setenv("LOOMUX_SERVICE_POLL_S", "0.02")
 	os.Setenv("SHELL", "/bin/sh")
 	os.Mkdir(filepath.Join(root, "project"), 0o755)
 	return root
@@ -401,7 +401,7 @@ func waitGone(proc *exec.Cmd) {
 	}
 }
 
-var testEntry = Entry{Prog: "mux-service", Doc: "Run a service.\n\nMore.", Runner: []string{"/lib/mux-service-runner"},
+var testEntry = Entry{Prog: "loomux-service", Doc: "Run a service.\n\nMore.", Runner: []string{"/lib/loomux-service-runner"},
 	StateParts: []string{"svc"}}
 
 type captured struct{ out, err bytes.Buffer }

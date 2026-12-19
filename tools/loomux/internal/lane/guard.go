@@ -3,7 +3,7 @@ package lane
 // The lane guard (guard.py): the generic handler of a multiplexer's pane-state hook (Herdr's laneguard plugin). A
 // lane with no armed wait that turns blocked, or settles with a fresh RESULT: line nobody waits for; a coordinator
 // pane that settles while its lanes need a wait nothing will arm, or that is gone with open lanes; a gone service
-// pane, handed to `mux-service closed`. Hook never fails loudly.
+// pane, handed to `loomux-service closed`. Hook never fails loudly.
 
 import (
 	"context"
@@ -30,7 +30,7 @@ var (
 const (
 	SettleDefaultS  = 3.0
 	SettleMaxS      = 5.0
-	ServiceBin      = "" // the mux-service to run, a constant only the test kit sets
+	ServiceBin      = "" // the loomux-service to run, a constant only the test kit sets
 	ServiceTimeoutS = 20
 )
 
@@ -272,10 +272,10 @@ func claimSpell(pane string, lanes []string) (bool, error) {
 	return true, nil
 }
 
-// serviceTool is the mux-service to hand a gone service pane to ("" for none).
+// serviceTool is the loomux-service to hand a gone service pane to ("" for none).
 func serviceTool() string {
 	for _, candidate := range []string{shared.ConstantString("mux_lane.guard.SERVICE_BIN", ServiceBin),
-		shared.LookPath("mux-service"), filepath.Join(userHome(), ".local/bin/mux-service")} {
+		shared.LookPath("loomux-service"), filepath.Join(userHome(), ".local/bin/loomux-service")} {
 		if candidate != "" && isFile(candidate) {
 			return candidate
 		}
@@ -482,9 +482,9 @@ func (g *Guard) coordinatorGone(pane string) {
 			strings.Join(lanes, ", "), Tool, Tool))
 }
 
-// serviceGone hands a pane one of this provider's service records names to `mux-service closed`.
+// serviceGone hands a pane one of this provider's service records names to `loomux-service closed`.
 func (g *Guard) serviceGone(pane string) {
-	seam, ok := shared.Seams["mux-service"][g.Provider.Name()]
+	seam, ok := shared.Seams["loomux-service"][g.Provider.Name()]
 	if !ok || len(seam.Records) == 0 {
 		return
 	}

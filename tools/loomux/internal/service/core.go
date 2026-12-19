@@ -18,10 +18,10 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// Entry is one command running this core over its provider (mux-service on Rex, herdr-service on Herdr): its name,
+// Entry is one command running this core over its provider (loomux-service on Rex, herdr-service on Herdr): its name,
 // help, record directory and format, the command its runner is, and its option help. Presentation and layout only.
 type Entry struct {
-	Prog                 string   // mux-service | herdr-service
+	Prog                 string   // loomux-service | herdr-service
 	Doc                  string   // the help: its first paragraph the description, the rest the epilog
 	Runner               []string // what the pane runs before `run <name> --token T -- <command>`
 	StateParts           []string // the record directory under XDG_STATE_HOME
@@ -29,11 +29,11 @@ type Entry struct {
 	StartWorkspaceHelp   string
 	RestartWorkspaceHelp string
 	MachineHelp          string
-	RemoteBackend        bool // --machine runs the remote command with MUX_BACKEND=<provider> (mux-service)
+	RemoteBackend        bool // --machine runs the remote command with LOOMUX_BACKEND=<provider> (loomux-service)
 	LegacyHooks          bool // herdr-service: the hooks of panes started before the generic runner
 }
 
-// Core is mux-service over one provider: the whole lifecycle, the same on every provider.
+// Core is loomux-service over one provider: the whole lifecycle, the same on every provider.
 type Core struct {
 	Provider      provider.Provider
 	Entry         Entry
@@ -60,7 +60,7 @@ func New(p provider.Provider, entry Entry) *Core {
 	c := &Core{Provider: p, Entry: entry, Prog: entry.Prog, Store: NewStore(entry.Pretty, entry.StateParts...),
 		paneKey: keys[0], workspaceKey: keys[len(keys)-1], workspaceNoun: strings.ToLower(p.WorkspaceMetavar()),
 		Stdout: os.Stdout, Stderr: os.Stderr}
-	c.machine = os.Getenv("MUX_SERVICE_MACHINE")
+	c.machine = os.Getenv("LOOMUX_SERVICE_MACHINE")
 	if c.machine != "" {
 		c.viaMachine = " --machine " + c.machine
 	}
@@ -79,17 +79,17 @@ func (c *Core) sleep(duration time.Duration) {
 
 // Knobs ---------------------------------------------------------------------------------------------------------
 
-// Knob is MUX_SERVICE_<name> as a number, else its default; a value that is no number panics with an *Error (the
+// Knob is LOOMUX_SERVICE_<name> as a number, else its default; a value that is no number panics with an *Error (the
 // command line says it).
 func Knob(name string) float64 {
 	for _, knob := range knobs {
 		if knob.name != name {
 			continue
 		}
-		if value := os.Getenv("MUX_SERVICE_" + name); value != "" {
+		if value := os.Getenv("LOOMUX_SERVICE_" + name); value != "" {
 			number, err := shared.PyFloat(value)
 			if err != nil {
-				panic(fail("MUX_SERVICE_%s=%s is not a number", name, pyjson.Quote(value)))
+				panic(fail("LOOMUX_SERVICE_%s=%s is not a number", name, pyjson.Quote(value)))
 			}
 			return number
 		}
@@ -102,7 +102,7 @@ func Knob(name string) float64 {
 func KnobsSet() []string {
 	var set []string
 	for _, knob := range knobs {
-		if os.Getenv("MUX_SERVICE_"+knob.name) != "" {
+		if os.Getenv("LOOMUX_SERVICE_"+knob.name) != "" {
 			set = append(set, knob.name)
 		}
 	}
@@ -596,21 +596,32 @@ func (c *Core) machineRoute(label string) (string, []string, error) {
 		}
 		return "", nil, fail("the %s %s %s: %s --machine runs over SSH", kind, host.Name, detail, c.Prog)
 	}
+	// The former names (#310), for the compatibility release: a machine not yet synced runs the Python mux-service,
+	// which reads only them; a synced one takes them for its loomux names.
 	var env []string
 	if c.Entry.RemoteBackend {
-		env = append(env, "MUX_BACKEND="+c.Provider.Name())
+		env = append(env, shared.LegacyEnvPrefix+"BACKEND="+c.Provider.Name())
 	}
-	return *host.SSHTarget, append(env, "MUX_SERVICE_MACHINE="+host.Name), nil
+	return *host.SSHTarget, append(env, shared.LegacyEnvPrefix+"SERVICE_MACHINE="+host.Name), nil
 }
 
-// onMachine runs this command on machine label's own mux-service over SSH.
+// remoteProg is the command a machine runs for this one: the former mux-service for loomux-service during the
+// compatibility release (#310), so a machine of either release has it; any other name as it is.
+func remoteProg(prog string) string {
+	if tool, ok := strings.CutPrefix(prog, shared.StatePrefix); ok {
+		return shared.LegacyStatePrefix + tool
+	}
+	return prog
+}
+
+// onMachine runs this command on machine label's own loomux-service over SSH.
 func (c *Core) onMachine(label string, argv []string) (int, error) {
 	target, env, err := c.machineRoute(label)
 	if err != nil {
 		return 0, err
 	}
 	lane, inLane := shared.LaneCaller(nil)
-	remote := append(append(append([]string{"env"}, env...), c.Prog), RemoteArgs(argv, lane, inLane)...)
+	remote := append(append(append([]string{"env"}, env...), remoteProg(c.Prog)), RemoteArgs(argv, lane, inLane)...)
 	run := c.SSH
 	if run == nil {
 		run = shared.SSHRun
@@ -815,7 +826,7 @@ func (c *Core) RunnerEnv() ([]provider.KV, error) {
 		env = setKV(env, "XDG_STATE_HOME", state)
 	}
 	for _, name := range KnobsSet() {
-		env = setKV(env, "MUX_SERVICE_"+name, pyjson.FormatG(Knob(name)))
+		env = setKV(env, "LOOMUX_SERVICE_"+name, pyjson.FormatG(Knob(name)))
 	}
 	return env, nil
 }
@@ -1124,7 +1135,7 @@ func (c *Core) requireOwn(name string, runToken any) (Record, error) {
 	return data, nil
 }
 
-// waitUntilIdle is true once the runner ended within MUX_SERVICE_STOP_S (the record first; a provider probe only
+// waitUntilIdle is true once the runner ended within LOOMUX_SERVICE_STOP_S (the record first; a provider probe only
 // when no runner_pid was ever recorded).
 func (c *Core) waitUntilIdle(name string, runToken any) (bool, error) {
 	deadline := time.Now().Add(time.Duration(Knob("STOP_S") * float64(time.Second)))

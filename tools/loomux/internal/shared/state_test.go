@@ -17,7 +17,7 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-// test_mux_job_waits_through_the_shared_watcher: mux-job's wait builds shared.NewFileWatcher (job/core.go) over its
+// test_mux_job_waits_through_the_shared_watcher: loomux-job's wait builds shared.NewFileWatcher (job/core.go) over its
 // records; the job package's TestTheStateFileWatcherWakesOnAnAtomicReplaceNativelyAndByAForcedPoll runs it.
 
 // test_state_home_is_xdg_state_home_else_home_local_state
@@ -240,7 +240,7 @@ func detach(t *testing.T, remember bool) map[string]any {
 }
 
 // test_detach_remembers_the_terminal_before_it_forks_only_when_asked (outside a Rex terminal, remembering one is
-// MUX_NOTICE_TTY=none in the detached copy)
+// LOOMUX_NOTICE_TTY=none in the detached copy)
 func TestDetachRemembersTheTerminalBeforeItForksOnlyWhenAsked(t *testing.T) {
 	for _, remember := range []bool{true, false} {
 		expected := ""
@@ -248,7 +248,7 @@ func TestDetachRemembersTheTerminalBeforeItForksOnlyWhenAsked(t *testing.T) {
 			expected = "none"
 		}
 		if got := detach(t, remember)["tty"]; got != expected {
-			t.Fatalf("remember %v: MUX_NOTICE_TTY %q in the detached copy", remember, got)
+			t.Fatalf("remember %v: LOOMUX_NOTICE_TTY %q in the detached copy", remember, got)
 		}
 	}
 }

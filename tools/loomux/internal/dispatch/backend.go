@@ -1,5 +1,5 @@
 // Package dispatch is the multiplexer-neutral launchers (mux_dispatch/core.py and hosts.py): choose Rex or Herdr,
-// then run the tool on that backend; `mux backend [set]`, `mux hosts` and `mux notify` (docs/mux.md).
+// then run the tool on that backend; `loomux backend [set]`, `loomux hosts` and `loomux notify` (docs/loomux.md).
 package dispatch
 
 import (
@@ -21,7 +21,7 @@ import (
 var Backends = []string{"rex", "herdr"}
 
 // SetHint is the command that records this machine's choice.
-const SetHint = "mux backend set rex|herdr"
+const SetHint = "loomux backend set rex|herdr"
 
 // ExUsage is a usage error's exit status.
 const ExUsage = 2
@@ -49,27 +49,18 @@ func isBackend(value any) bool {
 	return ok && (text == "rex" || text == "herdr")
 }
 
-// ConfigPath is this machine's mux config: ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml.
-func ConfigPath(env shared.Env) string {
-	base := env.Get("XDG_CONFIG_HOME")
-	if base == "" {
-		home := env.Get("HOME")
-		if home == "" {
-			home = shared.Home()
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "mux", "config.toml")
-}
+// ConfigPath is this machine's loomux config: ${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml, else for one release
+// the former mux/config.toml while only that one exists (shared.ConfigFile).
+func ConfigPath(env shared.Env) string { return shared.ConfigFile(env, "config.toml") }
 
-// SelectBackend is the first of MUX_BACKEND, a Herdr pane, a Rex terminal, the config file; nil when none chooses
+// SelectBackend is the first of LOOMUX_BACKEND, a Herdr pane, a Rex terminal, the config file; nil when none chooses
 // (there is no built-in backend). A Herdr pane wins over a Rex terminal (Herdr inside Rex inherits REX_BLOCK).
 func SelectBackend(env shared.Env) (*Selection, error) {
-	if explicit := strings.TrimSpace(env.Get("MUX_BACKEND")); explicit != "" {
+	if explicit := strings.TrimSpace(env.Get("LOOMUX_BACKEND")); explicit != "" {
 		if !isBackend(explicit) {
-			return nil, fail(2, "MUX_BACKEND=%s is not one of rex, herdr", pyjson.Quote(explicit))
+			return nil, fail(2, "LOOMUX_BACKEND=%s is not one of rex, herdr", pyjson.Quote(explicit))
 		}
-		return &Selection{explicit, "MUX_BACKEND"}, nil
+		return &Selection{explicit, "LOOMUX_BACKEND"}, nil
 	}
 	if env.Get("HERDR_ENV") == "1" {
 		return &Selection{"herdr", "inside a Herdr pane (HERDR_ENV=1)"}, nil
@@ -109,8 +100,8 @@ func tomlValue(value any) any {
 
 // NoChoice is why there is no backend, and the fix.
 func NoChoice(env shared.Env) string {
-	return fmt.Sprintf("no backend chosen (not inside Rex or Herdr, no MUX_BACKEND, no backend in %s); there is no "+
-		"built-in one: run `%s` on this machine, or set MUX_BACKEND=rex|herdr", ConfigPath(env), SetHint)
+	return fmt.Sprintf("no backend chosen (not inside Rex or Herdr, no LOOMUX_BACKEND, no backend in %s); there is no "+
+		"built-in one: run `%s` on this machine, or set LOOMUX_BACKEND=rex|herdr", ConfigPath(env), SetHint)
 }
 
 var (
@@ -194,12 +185,13 @@ func writeConfig(path, text string) error {
 	return shared.ReplaceFile(path, []byte(text), true, mode)
 }
 
-// SetBackend is `mux backend set`: this machine's choice, in ConfigPath(env).
+// SetBackend is `loomux backend set`: this machine's choice, read from ConfigPath(env) and written to the loomux
+// config (a former mux/config.toml is copied there with the choice, and left as it is).
 func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	if !isBackend(backend) {
 		return fail(2, "backend %s is not one of rex, herdr (usage: %s)", pyjson.Quote(backend), SetHint)
 	}
-	path := ConfigPath(env)
+	path, target := ConfigPath(env), shared.ConfigWriteFile(env, "config.toml")
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return fail(2, "%s is a symlink: set backend = \"%s\" in the file it points to, or replace the link with "+
@@ -221,13 +213,13 @@ func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if updated == text {
+	if updated == text && path == target {
 		fmt.Fprintf(out, "backend = \"%s\" already in %s\n", backend, path)
 	} else {
-		if err := writeConfig(path, updated); err != nil {
-			return fail(2, "cannot write %s: %s", path, shared.OSErrorText(err))
+		if err := writeConfig(target, updated); err != nil {
+			return fail(2, "cannot write %s: %s", target, shared.OSErrorText(err))
 		}
-		fmt.Fprintf(out, "backend = \"%s\" written to %s\n", backend, path)
+		fmt.Fprintf(out, "backend = \"%s\" written to %s\n", backend, target)
 	}
 	selection, err := SelectBackend(env)
 	if err != nil {
@@ -235,7 +227,7 @@ func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	}
 	if selection != nil && selection.Reason != path {
 		fmt.Fprintf(out, "here %s still wins (%s); this machine's choice applies outside a Rex or Herdr session and "+
-			"without MUX_BACKEND\n", selection.Backend, selection.Reason)
+			"without LOOMUX_BACKEND\n", selection.Backend, selection.Reason)
 	}
 	return nil
 }

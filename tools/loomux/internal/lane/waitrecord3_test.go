@@ -1,6 +1,6 @@
 package lane
 
-// tools/mux/tests/lane/test_lane_wait_record.py, part 3: pre-submit idles, a reconnect, a lane's own mux-job, and a
+// tools/mux/tests/lane/test_lane_wait_record.py, part 3: pre-submit idles, a reconnect, a lane's own loomux-job, and a
 // quota failure kept for reroute.
 
 import (
@@ -79,7 +79,7 @@ func TestIdleOnAnInstanceFilteredMuxJobSuppressesSettle(t *testing.T) {
 		muxJobRows = func() ([]*pyjson.Object, error) { return rows, nil }
 		trackerJob = func(lane, pane string, since float64) *Job { return OwnMuxJob(lane, pane, since) } // own_job: none
 		if code, out, errs := e.run("wait", "lane-j", "--foreground", "--timeout-min", "0.005"); code != 0 || !strings.Contains(out, "wait timed out") ||
-			!strings.Contains(fileText(e.statePath("lane-j", ".log")), "own background job pid 0 (mux-job, tests)") {
+			!strings.Contains(fileText(e.statePath("lane-j", ".log")), "own background job pid 0 (loomux-job, tests)") {
 			t.Fatal(out, errs)
 		}
 		rows = rows[:2]

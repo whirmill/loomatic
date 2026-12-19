@@ -22,7 +22,7 @@ func TestStopMarksInterruptsWaitsClosesAndKeepsAStoppedRecord(t *testing.T) {
 	out.take()
 	want(t, svc.Stop([]string{"web", "other"}), 1)
 	stdout, _ := out.take()
-	want(t, stdout, fmt.Sprintf("web: stopped, pane %s closed\nother: not started by mux-service\n", pane))
+	want(t, stdout, fmt.Sprintf("web: stopped, pane %s closed\nother: not started by loomux-service\n", pane))
 	if !fake.called("send_keys", pane, "ctrl+c") || fake.has(pane) {
 		t.Fatal("not interrupted and closed")
 	}
@@ -45,13 +45,13 @@ func TestStopMarksInterruptsWaitsClosesAndKeepsAStoppedRecord(t *testing.T) {
 	}
 	svc.List()
 	stdout, _ = out.take()
-	want(t, stdout, "web\tstopped\t-\tsleep 60\trestart: mux-service restart web\n")
+	want(t, stdout, "web\tstopped\t-\tsleep 60\trestart: loomux-service restart web\n")
 }
 
 // test_a_service_that_ignores_ctrl_c_is_reported_and_its_mark_cleared
 func TestAServiceThatIgnoresCtrlCIsReportedAndItsMarkCleared(t *testing.T) {
 	root := home(t)
-	os.Setenv("MUX_SERVICE_STOP_S", "0.3")
+	os.Setenv("LOOMUX_SERVICE_STOP_S", "0.3")
 	svc, fake, out := service(t)
 	fake.stubborn = true
 	mustStart(t, svc, root, "web", nil, startOptions{})
@@ -156,7 +156,7 @@ func TestAStopThatFailsClearsOnlyItsOwnMarkAndKeepsANewerRecord(t *testing.T) {
 	out.take()
 	want(t, svc.Stop([]string{"web"}), 1)
 	stdout, _ := out.take()
-	want(t, stdout, "web: its record changed during stop (a newer start?); run mux-service list; record kept\n")
+	want(t, stdout, "web: its record changed during stop (a newer start?); run loomux-service list; record kept\n")
 	if !same(svc.Store.Read("web"), newer) || fake.has(pane) {
 		t.Fatal("the newer record changed, or the pane is open")
 	}

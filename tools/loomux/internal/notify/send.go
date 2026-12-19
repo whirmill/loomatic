@@ -36,7 +36,7 @@ func post(config Config, m message, env shared.Env) error {
 		return &Error{fmt.Sprintf("%s unreachable: ValueError", config.host())}
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "mux-notify")
+	request.Header.Set("User-Agent", "loomux-notify")
 	if secret := token(config, env); secret != "" {
 		request.Header.Set("Authorization", "Bearer "+secret)
 	}
@@ -180,10 +180,10 @@ func panicName(recovered any) string {
 }
 
 // sendJob hands the job to a detached sender (its own session, stdio closed: this binary again as
-// `--as=mux-notify send`) and returns at once; MUX_NOTIFY_SYNC=1 sends in this process instead (tests).
+// `--as=loomux-notify send`) and returns at once; LOOMUX_NOTIFY_SYNC=1 sends in this process instead (tests).
 func sendJob(job *pyjson.Object, d Deps) {
 	env := d.Env
-	if env.Get("MUX_NOTIFY_SYNC") == "1" {
+	if env.Get("LOOMUX_NOTIFY_SYNC") == "1" {
 		deliver(job, env)
 		return
 	}

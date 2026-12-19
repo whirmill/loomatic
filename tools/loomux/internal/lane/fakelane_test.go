@@ -392,7 +392,7 @@ func newEngine(t *testing.T, name string) *engine {
 			unsetenv(t, variable)
 		}
 	}
-	for _, variable := range []string{"REX_SESSION", "MUX_BACKEND", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
+	for _, variable := range []string{"REX_SESSION", "LOOMUX_BACKEND", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID",
 		"ANTIGRAVITY_CONVERSATION_ID", "LANE_SUB", "LOOMATIC_LANE", "LANE_MAX_DEPTH"} {
 		unsetenv(t, variable)
 	}

@@ -1,8 +1,8 @@
 package notify
 
 // The fixture of test_mux_notify.py: a fake ntfy server on 127.0.0.1, a temporary home and state, a rex that knows
-// no block (never the machine's own), and this test binary re-run as the mux binary (`mux notify ...`, `mux
-// --as=mux-notify hook|send ...`) in a hermetic environment.
+// no block (never the machine's own), and this test binary re-run as the mux binary (`loomux notify ...`, `mux
+// --as=loomux-notify hook|send ...`) in a hermetic environment.
 
 import (
 	"bytes"
@@ -21,9 +21,9 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-// childMarker makes this test binary the mux binary: `notify ARGS` is `mux notify ARGS`, `--as=mux-notify ARGS` the
+// childMarker makes this test binary the mux binary: `notify ARGS` is `loomux notify ARGS`, `--as=loomux-notify ARGS` the
 // notifier's entry (the hooks and the detached sender re-run it so).
-const childMarker = "MUX_NOTIFY_TEST_CHILD"
+const childMarker = "LOOMUX_NOTIFY_TEST_CHILD"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childMarker) == "1" {
@@ -139,10 +139,10 @@ func (f *fixture) script(name, text string) {
 	}
 }
 
-// env is the child's environment; an empty value drops the variable (MUX_NOTIFY_SYNC="" detaches the sender).
+// env is the child's environment; an empty value drops the variable (LOOMUX_NOTIFY_SYNC="" detaches the sender).
 func (f *fixture) env(extra ...string) []string {
 	entries := append([]string{"HOME=" + f.home, "PATH=" + gokit.SystemPath(f.bin), "XDG_STATE_HOME=" + f.state,
-		"LANG=C.UTF-8", "MUX_NOTIFY_SYNC=1", "MUX_BACKEND=rex", childMarker + "=1"}, extra...)
+		"LANG=C.UTF-8", "LOOMUX_NOTIFY_SYNC=1", "LOOMUX_BACKEND=rex", childMarker + "=1"}, extra...)
 	var kept []string
 	for _, entry := range gokit.Env(f.t, entries...) {
 		if !strings.HasSuffix(entry, "=") {
@@ -179,12 +179,12 @@ func (f *fixture) run(args []string, stdin string, extra ...string) result {
 	return result{code, stdout.String(), stderr.String()}
 }
 
-// mux is `mux notify ARGS`.
+// mux is `loomux notify ARGS`.
 func (f *fixture) mux(args []string, extra ...string) result {
 	return f.run(append([]string{"notify"}, args...), "", extra...)
 }
 
-// hook is what a harness hook runs: `mux --as=mux-notify hook HARNESS`, the payload on stdin.
+// hook is what a harness hook runs: `mux --as=loomux-notify hook HARNESS`, the payload on stdin.
 func (f *fixture) hook(harness string, payload any, extra ...string) result {
 	data, _ := json.Marshal(payload)
 	return f.run([]string{"--as=" + Entry, "hook", harness}, string(data), extra...)
@@ -204,7 +204,7 @@ func (f *fixture) switchOn(extra ...string) {
 	}
 }
 
-func (f *fixture) configFile() string { return filepath.Join(f.home, ".config/mux/notify.toml") }
+func (f *fixture) configFile() string { return filepath.Join(f.home, ".config/loomux/notify.toml") }
 
 func (f *fixture) read(path string) string {
 	f.t.Helper()

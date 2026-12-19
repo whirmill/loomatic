@@ -56,7 +56,7 @@ func TestHerdrBackendWithoutHerdrLaneStartSendWaitCloseAndHelp(t *testing.T) {
 		t.Fatal("state directories")
 	}
 	home := t.TempDir()
-	for _, backend := range [][]string{{"MUX_BACKEND=herdr"}, {"MUX_BACKEND=rex"}, nil} {
+	for _, backend := range [][]string{{"LOOMUX_BACKEND=herdr"}, {"LOOMUX_BACKEND=rex"}, nil} {
 		shown := runProgram(t, l.laneBin, []string{"help", "all"}, cleanEnv(t, home, []string{l.bin}, backend...))
 		if shown.code != 0 {
 			t.Fatal(shown)
@@ -93,7 +93,7 @@ func TestLaneEnvNeutralWorksAndHerdrLaneAliasesIgnored(t *testing.T) {
 		t.Fatal("a " + legacyLaneEnv + " alias took effect")
 	}
 	writeScript(t, bin+"/rex", fakeWireRex)
-	listed := runProgram(t, laneBin, []string{"status"}, cleanEnv(t, home, []string{bin}, "MUX_BACKEND=rex", "REX_BLOCK=block:00",
+	listed := runProgram(t, laneBin, []string{"status"}, cleanEnv(t, home, []string{bin}, "LOOMUX_BACKEND=rex", "REX_BLOCK=block:00",
 		legacyLaneEnv+"REX=/nonexistent/stale-rex"))
 	if listed.code != 0 || !strings.HasPrefix(listed.stdout, "own pane: block:00") {
 		t.Error(listed)

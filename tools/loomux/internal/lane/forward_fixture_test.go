@@ -77,7 +77,7 @@ func newForward(t *testing.T) *forward {
 }
 
 func (f *forward) env(extra ...string) []string {
-	environ := gokit.Env(f.t, "MUX_BACKEND=herdr", "PATH="+gokit.SystemPath(f.bin), "HOME="+f.base+"/home", "XDG_STATE_HOME="+f.state,
+	environ := gokit.Env(f.t, "LOOMUX_BACKEND=herdr", "PATH="+gokit.SystemPath(f.bin), "HOME="+f.base+"/home", "XDG_STATE_HOME="+f.state,
 		"XDG_CONFIG_HOME="+f.base+"/config", "FAKE_LOG="+f.calls, "FAKE_DIR="+f.base, "FAKE_ROUTE_LOG="+f.base+"/r.log",
 		"FAKE_PEER_STATE="+filepath.Dir(f.peer), "FAKE_PEER_HOME="+f.peerHome, "FAKE_SSH_ARGV="+f.base+"/ssh-argv.log",
 		"FAKE_PANE_LABEL=coordinator", "HERDR_SOCKET_PATH="+f.base+"/no.sock", "HERDR_PANE_ID=w9:p1", fmt.Sprintf("FAKE_SHELL_PID=%d", shellStandIn()), testChildEnv+"=1")

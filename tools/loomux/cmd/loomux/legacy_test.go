@@ -154,7 +154,7 @@ func TestALaneServicesPaneShellKeepsTheLanesMarkersAfterItsCommand(t *testing.T)
 func TestAServiceThatIgnoresCtrlCIsReportedNotKilled(t *testing.T) {
 	l := newLegacy(t)
 	l.start("stubborn", args("--cwd", "/tmp", "--", "./daemon"), nil)
-	result := l.tool_(args("stop", "stubborn"), "FAKE_STUBBORN=1", "MUX_SERVICE_STOP_S=1")
+	result := l.tool_(args("stop", "stubborn"), "FAKE_STUBBORN=1", "LOOMUX_SERVICE_STOP_S=1")
 	if result.code != 1 || !strings.Contains(result.stdout, "still running in w1:p1 after Ctrl-C") ||
 		slices.Contains(l.calls(), "pane close w1:p1") || !strings.Contains(l.tool_(args("list")).stdout, "running") {
 		t.Fatalf("%+v", result)
@@ -226,7 +226,7 @@ func TestRespawnBacksOffNotifiesOnceAndNeverGivesUp(t *testing.T) {
 		t.Fatalf("line %q", line)
 	}
 	runs := filepath.Join(l.base, "runs")
-	shell := l.command(args(zshPath(t), "-f", "-c", line), "RUNS="+runs, "MUX_SERVICE_BACKOFF_MAX_S=0.4")
+	shell := l.command(args(zshPath(t), "-f", "-c", line), "RUNS="+runs, "LOOMUX_SERVICE_BACKOFF_MAX_S=0.4")
 	if err := shell.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestBackUpWhenTheReadyLineMatchesAgainOnANewRun(t *testing.T) {
 	if down := l.notifications(); len(down) != 1 || !strings.Contains(down[0], "Last output: connect failed: Connection refused It keeps") {
 		t.Fatalf("down %v", down) // not the debug lines
 	}
-	runner := l.command(args(l.tool, "run", "tunnel", "--token", token, "--", "sleep", "30"), "MUX_SERVICE_POLL_S=0.1")
+	runner := l.command(args(l.tool, "run", "tunnel", "--token", token, "--", "sleep", "30"), "LOOMUX_SERVICE_POLL_S=0.1")
 	runner.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	pipe, _ := runner.StdoutPipe()
 	if err := runner.Start(); err != nil {

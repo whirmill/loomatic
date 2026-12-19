@@ -45,9 +45,9 @@ func TestRexLaneAndServiceRecordsHoldTheCheckoutLikeHerdrOnes(t *testing.T) {
 	f.record("lane", "rex-lane/.meta/lane.json", obj{"backend": "rex", "pane_id": "block:01a1-lane", "cwd": f.clone})
 	f.record("lane", "rex-closed/.meta/lane.json", obj{"backend": "rex", "pane_id": "block:01a1-gone", "cwd": f.clone})
 	f.record("lane", "rex-me/.meta/lane.json", obj{"backend": "rex", "pane_id": "block:01a1-me", "cwd": f.clone})
-	f.record("mux-service/rex", "web.json", obj{"block_id": "block:01a1-web", "cwd": filepath.Join(f.clone, "sub"),
+	f.record("loomux-service/rex", "web.json", obj{"block_id": "block:01a1-web", "cwd": filepath.Join(f.clone, "sub"),
 		"command": []any{"serve"}})
-	f.record("mux-service/rex", "old.json", obj{"block_id": "block:01a1-web", "cwd": f.clone, "stopped_at": 1})
+	f.record("loomux-service/rex", "old.json", obj{"block_id": "block:01a1-web", "cwd": f.clone, "stopped_at": 1})
 	f.installRex("", obj{"blocks": []any{rexBlock("block:01a1-lane", "rex-lane", ""), rexBlock("block:01a1-web", "web", ""),
 		rexBlock("block:01a1-me", "shell", "")}, "pwd": obj{"block:01a1-web": obj{"pwd": f.clone}}})
 	f.writePanes([]map[string]any{}) // a Herdr server that lists no pane never drops a Rex record
@@ -133,12 +133,12 @@ func TestRecordReadersMirrorHerdrBackendLaneAndHerdrService(t *testing.T) {
 	if !slices.Equal(found, owners) || !slices.Equal(found, []string{"lane a", "lane f", "service web"}) {
 		t.Fatalf("users.of %v, the owners' readers %v", found, owners)
 	}
-	// Rex mux-service's records: the directory its store keeps them in.
-	if dir := entries.Service("rex").Store.Dir(); dir != filepath.Join(f.state, "mux-service/rex") {
-		t.Fatalf("Rex mux-service's store %s", dir)
+	// Rex loomux-service's records: the directory its store keeps them in.
+	if dir := entries.Service("rex").Store.Dir(); dir != filepath.Join(f.state, "loomux-service/rex") {
+		t.Fatalf("Rex loomux-service's store %s", dir)
 	}
-	if !slices.ContainsFunc(recordFolders, func(r recordFolder) bool { return r.folder == "mux-service/rex" }) {
-		t.Fatal("git-ff-default does not read mux-service/rex")
+	if !slices.ContainsFunc(recordFolders, func(r recordFolder) bool { return r.folder == "loomux-service/rex" }) {
+		t.Fatal("git-ff-default does not read loomux-service/rex")
 	}
 }
 
