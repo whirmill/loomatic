@@ -28,8 +28,8 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); VM may still be billi
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-# The kit's Go commands (gpu-helper, gpu-bench and its profiles command, installed into ~/.local/bin by the
-# bootstrap) run by name; its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
+# The kit's Go commands (gpu-helper and colab-profiles, installed into ~/.local/bin by the bootstrap) run by
+# name; its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
 export GPU_KIT_DIR="$DIR"
 # The shared flow's logging and formatting (the generic layer): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib). Colab's own state, tunnel and polling below replace the rest of it.
