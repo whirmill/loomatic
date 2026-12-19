@@ -479,6 +479,29 @@ func TestTheElevenUnitsAndSixteenWorkflowFiles(t *testing.T) {
 	}
 }
 
+// zshTightening is the line every apt install of zsh runs next: the Ubuntu image leaves some zsh function directories
+// group-writable, and compinit refuses them ("insecure directories"), so tests/dotfiles' TestSingleCompinit fails.
+const zshTightening = `zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w`
+
+func TestEveryZshInstallTightensWhatCompauditLists(t *testing.T) {
+	installs := 0
+	for _, file := range names(t, filepath.Join(repoRoot(t), ".github/workflows")) {
+		text := workflow(t, file)
+		for _, step := range strings.Split(text, "- name: ")[1:] {
+			if !strings.Contains(step, "apt-get install -y -q zsh") {
+				continue
+			}
+			installs++
+			if !strings.Contains(step, zshTightening) {
+				t.Errorf("%s installs zsh without tightening compaudit's directories:\n%s", file, step)
+			}
+		}
+	}
+	if installs < 2 { // pr-gate's and _go-unit's
+		t.Errorf("found %d zsh installs", installs)
+	}
+}
+
 func TestNoWorkflowRunsPython(t *testing.T) {
 	// #312: Loomatic runs no Python; its CI sets up none and runs no pytest, ruff or uv (the GPU kits' remote scripts
 	// run on the rented machine; Semgrep's Python rules read them as text).
