@@ -483,22 +483,59 @@ func TestTheElevenUnitsAndSixteenWorkflowFiles(t *testing.T) {
 // group-writable, and compinit refuses them ("insecure directories"), so tests/dotfiles' TestSingleCompinit fails.
 const zshTightening = `zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w`
 
+// aptZsh is an apt install whose packages include zsh itself.
+var aptZsh = regexp.MustCompile(`\bapt(?:-get)?\s+install\b[^\n]*\szsh(?:\s|$)`)
+
+// zshInstallSteps is a workflow's steps (as their code: comments dropped) that apt-install zsh, each with whether it
+// runs zshTightening.
+func zshInstallSteps(text string) map[string]bool {
+	found := map[string]bool{}
+	var steps []string
+	var current []string
+	for _, line := range strings.Split(text, "\n") {
+		code, _, _ := strings.Cut(line, " #")
+		if strings.HasPrefix(strings.TrimLeft(code, " \t"), "#") {
+			continue
+		}
+		if strings.HasPrefix(strings.TrimLeft(code, " "), "- ") && strings.HasPrefix(code, "      - ") {
+			steps = append(steps, strings.Join(current, "\n"))
+			current = nil
+		}
+		current = append(current, code)
+	}
+	steps = append(steps, strings.Join(current, "\n"))
+	for _, step := range steps[1:] {
+		if aptZsh.MatchString(step) {
+			name, _, _ := strings.Cut(strings.TrimSpace(step), "\n")
+			found[name] = strings.Contains(step, zshTightening)
+		}
+	}
+	return found
+}
+
 func TestEveryZshInstallTightensWhatCompauditLists(t *testing.T) {
 	installs := 0
 	for _, file := range names(t, filepath.Join(repoRoot(t), ".github/workflows")) {
-		text := workflow(t, file)
-		for _, step := range strings.Split(text, "- name: ")[1:] {
-			if !strings.Contains(step, "apt-get install -y -q zsh") {
-				continue
-			}
+		for step, tightened := range zshInstallSteps(workflow(t, file)) {
 			installs++
-			if !strings.Contains(step, zshTightening) {
-				t.Errorf("%s installs zsh without tightening compaudit's directories:\n%s", file, step)
+			if !tightened {
+				t.Errorf("%s: %s installs zsh without tightening compaudit's directories", file, step)
 			}
 		}
 	}
 	if installs < 2 { // pr-gate's and _go-unit's
 		t.Errorf("found %d zsh installs", installs)
+	}
+}
+
+func TestTheZshInstallFinderReadsCodeOnly(t *testing.T) {
+	text := "steps:\n      # sudo apt-get install -y -q zsh: a comment\n      - name: A\n        run: sudo apt-get install -y -q git zsh\n" +
+		"          # " + zshTightening + "\n      - name: B\n        run: |\n          sudo apt install -yq zsh\n          " +
+		zshTightening + "\n      - name: C\n        run: sudo apt-get install -y zsh-autosuggestions # not zsh\n" +
+		"      - uses: x/y@z\n        with:\n          zsh: true\n"
+	want := map[string]bool{"- name: A": false, "- name: B": true}
+	if got := zshInstallSteps(text); !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
