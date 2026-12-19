@@ -269,11 +269,10 @@ var JobBackends = []string{"rex", "herdr"}
 // JobRows is every job of this machine as `loomux-job status --json` reports it, both backends, each row with its
 // "backend"; a backend with no record is not asked. A LaneError when one cannot answer.
 func JobRows() ([]*pyjson.Object, error) {
-	state := shared.StatePath(stateHomeOf(), "loomux-job")
 	var rows []*pyjson.Object
 	for _, backend := range JobBackends {
-		matches, _ := filepath.Glob(filepath.Join(globEscape(filepath.Join(state, backend)), "*.json"))
-		if len(matches) == 0 {
+		// the former mux-job directory too (#310): a job started before the switch holds its worktree as well
+		if len(shared.StateGlob(shared.StateDirs(stateHomeOf(), "loomux-job", backend), "*.json")) == 0 {
 			continue
 		}
 		code, stdoutText, stderrText, err := jobStatus(backend)

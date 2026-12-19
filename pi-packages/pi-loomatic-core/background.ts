@@ -127,14 +127,12 @@ export function readTail(path: string, bytes = KEEP_CHARS): string {
 }
 
 /**
- * The job runner's state directory: loomux-job's, else (for one release, #310) the former mux-job's where only that
- * exists, as loomux itself resolves it (shared.StatePath): jobs started before the switch keep their records there.
+ * The job runner's state directories: loomux-job's, then (for one release, #310) the former mux-job's, read beside it
+ * as loomux itself reads them (shared.StateDirs): jobs started before the switch keep their records there.
  */
-export function jobStateDir(env: NodeJS.ProcessEnv, home: string): string {
+export function jobStateDirs(env: NodeJS.ProcessEnv, home: string): string[] {
 	const state = env.XDG_STATE_HOME || join(home, ".local/state");
-	const current = join(state, "loomux-job");
-	const former = join(state, "mux-job");
-	return !existsSync(current) && existsSync(former) ? former : current;
+	return [join(state, "loomux-job"), join(state, "mux-job")];
 }
 
 /** The job runner a /jobs stop runs: ~/.local/bin/loomux-job, else its former name mux-job there, else loomux-job. */
@@ -147,23 +145,32 @@ export function jobCommand(home: string): string {
 }
 
 /**
- * Running loomux-job jobs started from this pane (or this lane): the records under its state directory whose
+ * Running loomux-job jobs started from this pane (or this lane): the records under its state directories whose
  * owner pane is this pane's ID for their backend (REX_BLOCK, HERDR_PANE_ID). Outside a pane of a backend only its
- * records without an owner pane count, so another multiplexer's or another pane's jobs never show here.
+ * records without an owner pane count, so another multiplexer's or another pane's jobs never show here. A name
+ * recorded under both directories is loomux-job's (its record wins).
  */
 export function muxJobs(env: NodeJS.ProcessEnv, home: string, now = Date.now()): MuxJob[] {
-	const root = jobStateDir(env, home);
 	const lane = env.LOOMATIC_LANE || null;
 	const jobs: MuxJob[] = [];
 	for (const [backend, paneVar] of [["rex", "REX_BLOCK"], ["herdr", "HERDR_PANE_ID"]] as const) {
-		let files: string[] = [];
-		try {
-			files = readdirSync(join(root, backend)).filter((file) => file.endsWith(".json") && !file.startsWith("."));
-		} catch {
-			continue;
+		const seen = new Set<string>();
+		const files: [string, string][] = [];
+		for (const root of jobStateDirs(env, home)) {
+			let names: string[] = [];
+			try {
+				names = readdirSync(join(root, backend)).filter((file) => file.endsWith(".json") && !file.startsWith("."));
+			} catch {
+				continue;
+			}
+			for (const file of names.sort()) {
+				if (seen.has(file)) continue;
+				seen.add(file);
+				files.push([root, file]);
+			}
 		}
 		const pane = env[paneVar] || null;
-		for (const file of files) {
+		for (const [root, file] of files) {
 			let record: Record<string, unknown>;
 			try {
 				record = JSON.parse(readFileSync(join(root, backend, file), "utf8"));

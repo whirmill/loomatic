@@ -417,10 +417,10 @@ func (c *Core) WaitFor(names []string, minutes float64) string {
 	deadline := Monotonic() + minutes*60
 	poll := knob("POLL_S")
 	var watcher *shared.FileWatcher
-	if directory, err := c.Store.PrivateDir(); err == nil {
+	if _, err := c.Store.PrivateDir(); err == nil {
 		var paths []string
 		for _, name := range names {
-			paths = append(paths, filepath.Join(directory, name+".json"))
+			paths = append(paths, c.Store.PathOf(name, ".json")) // a job started before the switch: its former record
 		}
 		watcher = shared.NewFileWatcher(paths, os.Getenv(WaitStatPollEnv) == "1")
 	}

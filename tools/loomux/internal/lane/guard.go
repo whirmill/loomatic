@@ -488,9 +488,9 @@ func (g *Guard) serviceGone(pane string) {
 	if !ok || len(seam.Records) == 0 {
 		return
 	}
-	directory := filepath.Join(append([]string{shared.StateHome(nil)}, seam.Records...)...)
 	key := g.Provider.IDKeys()[0]
-	paths, _ := filepath.Glob(filepath.Join(globEscape(directory), "*.json"))
+	// the former mux-service directory too (#310), one record per name, the loomux one winning
+	paths := shared.StateGlob(shared.StateDirs(shared.StateHome(nil), seam.Records...), "*.json")
 	sort.Strings(paths)
 	var data *pyjson.Object
 	var found string

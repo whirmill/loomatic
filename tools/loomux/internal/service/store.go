@@ -79,40 +79,60 @@ func number(value any) (float64, bool) { return pyjson.Float(value) }
 
 // Records and locks ---------------------------------------------------------------------------------------------
 
-// fileLock is an exclusive flock on one file of the record directory, exclusive across the process's goroutines too
+// fileLock is an exclusive flock on one file of the record directory, and of the former record directory where it
+// exists (#310: the one a service started before the switch locks), exclusive across the process's goroutines too
 // (a runner's readiness watcher writes the record). Not re-entrant: a caller holding it never takes it again.
 type fileLock struct {
 	mu       sync.Mutex
-	dir      func() string
+	dirs     func() []string
 	filename string
 }
 
 func (l *fileLock) with(fn func() error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	directory := l.dir()
-	if err := os.MkdirAll(directory, 0o777); err != nil {
-		return err
-	}
-	fd, err := unix.Open(filepath.Join(directory, l.filename), unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_CLOEXEC,
-		0o666)
+	directories, err := lockDirs(l.dirs())
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
-	for {
-		if err := unix.Flock(fd, unix.LOCK_EX); !errors.Is(err, unix.EINTR) {
-			if err != nil {
-				return err
+	for _, directory := range directories {
+		fd, err := unix.Open(filepath.Join(directory, l.filename),
+			unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_CLOEXEC, 0o666)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		for {
+			if err := unix.Flock(fd, unix.LOCK_EX); !errors.Is(err, unix.EINTR) {
+				if err != nil {
+					return err
+				}
+				break
 			}
-			break
 		}
 	}
 	return fn()
 }
 
+// lockDirs are the directories a lock is taken in, in order: the record directory (made), then each former one that
+// exists.
+func lockDirs(dirs []string) ([]string, error) {
+	if err := os.MkdirAll(dirs[0], 0o777); err != nil {
+		return nil, err
+	}
+	out := []string{dirs[0]}
+	for _, former := range dirs[1:] {
+		if info, err := os.Stat(former); err == nil && info.IsDir() {
+			out = append(out, former)
+		}
+	}
+	return out, nil
+}
+
 // Store is a backend's service records: ${XDG_STATE_HOME:-~/.local/state}/<parts...>/<name>.json, written as
-// json.dumps renders them (indented and sorted, or on one line in insertion order), atomically.
+// json.dumps renders them (indented and sorted, or on one line in insertion order), atomically. Under loomux-service,
+// the former mux-service directory is read beside it for one release (#310): a service started before the switch
+// stays listed and stoppable, its record updated where it is; a new start writes its record under loomux-service.
 type Store struct {
 	Parts  []string
 	Pretty bool
@@ -125,17 +145,18 @@ type Store struct {
 // NewStore is the store under parts.
 func NewStore(pretty bool, parts ...string) *Store {
 	s := &Store{Parts: parts, Pretty: pretty, locks: map[string]*fileLock{}}
-	s.record = &fileLock{dir: s.Dir, filename: ".lock"}
+	s.record = &fileLock{dirs: s.Dirs, filename: ".lock"}
 	return s
 }
 
-// Dir is the record directory.
-func (s *Store) Dir() string {
-	return shared.StatePath(shared.StateHome(nil), s.Parts...)
-}
+// Dirs are the record directories: the one a new record is written in first, then the former one.
+func (s *Store) Dirs() []string { return shared.StateDirs(shared.StateHome(nil), s.Parts...) }
 
-// Path is name's record.
-func (s *Store) Path(name string) string { return filepath.Join(s.Dir(), name+".json") }
+// Dir is the record directory a new record is written in.
+func (s *Store) Dir() string { return s.Dirs()[0] }
+
+// Path is name's record: where it is (the loomux one winning), else in Dir.
+func (s *Store) Path(name string) string { return shared.StateFile(s.Dirs(), name+".json") }
 
 // Read is name's record (nil when there is none, or it is not a JSON object).
 func (s *Store) Read(name string) Record { return shared.ReadJSON(s.Path(name)) }
@@ -148,22 +169,37 @@ func (s *Store) Dumps(data Record) string {
 	return pyjson.Dump(data)
 }
 
-// Write replaces name's record.
+// Write replaces name's record where it is.
 func (s *Store) Write(name string, data Record) error {
+	path := s.Path(name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		return err
+	}
+	return shared.ReplaceFile(path, []byte(s.Dumps(data)), true, 0o644)
+}
+
+// WriteNew writes a new start's record in Dir, removing a former directory's record of the name it replaces (under
+// the record lock).
+func (s *Store) WriteNew(name string, data Record) error {
 	if err := os.MkdirAll(s.Dir(), 0o777); err != nil {
 		return err
 	}
-	return shared.ReplaceFile(s.Path(name), []byte(s.Dumps(data)), true, 0o644)
+	if err := shared.ReplaceFile(filepath.Join(s.Dir(), name+".json"), []byte(s.Dumps(data)), true, 0o644); err != nil {
+		return err
+	}
+	for _, former := range s.Dirs()[1:] {
+		os.Remove(filepath.Join(former, name+".json"))
+	}
+	return nil
 }
 
-// Names are the recorded services, sorted.
+// Names are the recorded services of both record directories, once each, sorted.
 func (s *Store) Names() []string {
-	matches, _ := filepath.Glob(filepath.Join(s.Dir(), "*.json"))
-	sort.Strings(matches)
 	var names []string
-	for _, path := range matches {
+	for _, path := range shared.StateGlob(s.Dirs(), "*.json") {
 		names = append(names, strings.TrimSuffix(filepath.Base(path), ".json"))
 	}
+	sort.Strings(names)
 	return names
 }
 
@@ -181,7 +217,7 @@ func (s *Store) Lock(filename string) func(fn func() error) error {
 	defer s.mu.Unlock()
 	lock, ok := s.locks[filename]
 	if !ok {
-		lock = &fileLock{dir: s.Dir, filename: filename}
+		lock = &fileLock{dirs: s.Dirs, filename: filename}
 		s.locks[filename] = lock
 	}
 	return lock.with
@@ -190,21 +226,23 @@ func (s *Store) Lock(filename string) func(fn func() error) error {
 // Operation runs fn serialized with every start, stop and restart of name, without blocking hooks or other
 // services: another one under way is refused.
 func (s *Store) Operation(name string, fn func() error) error {
-	directory := s.Dir()
-	if err := os.MkdirAll(directory, 0o777); err != nil {
-		return err
-	}
-	fd, err := unix.Open(filepath.Join(directory, "."+name+".operation.lock"),
-		unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_CLOEXEC, 0o666)
+	directories, err := lockDirs(s.Dirs())
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return fail("%s: another start, stop or restart is in progress", name)
+	for _, directory := range directories {
+		fd, err := unix.Open(filepath.Join(directory, "."+name+".operation.lock"),
+			unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_CLOEXEC, 0o666)
+		if err != nil {
+			return err
 		}
-		return err
+		defer unix.Close(fd)
+		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			if errors.Is(err, unix.EWOULDBLOCK) {
+				return fail("%s: another start, stop or restart is in progress", name)
+			}
+			return err
+		}
 	}
 	return fn()
 }

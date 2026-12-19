@@ -181,7 +181,7 @@ func statusReport(config Config, env shared.Env) *pyjson.Object {
 	report := pyjson.NewObject().Set("enabled", config.Enabled).Set("config", configPath(env)).
 		Set("server_host", config.host()).Set("topic", topic).Set("token_env", config.TokenEnv).Set("token", found).
 		Set("priority", config.Priority).Set("problems", problems)
-	if data, err := os.ReadFile(filepath.Join(stateDir(env), "last-error")); err == nil {
+	if data, err := os.ReadFile(shared.StateFile(stateDirs(env), "last-error")); err == nil {
 		report.Set("last_error", strip(string(data)))
 	}
 	return report
@@ -288,7 +288,7 @@ func Command(argv []string, d Deps) int {
 		}
 		if last := report.Str("last_error"); last != "" {
 			fmt.Fprintf(stdout, "%s: last error: %s (log: %s)\n", prog, last,
-				filepath.Join(stateDir(env), "errors.log"))
+				filepath.Join(filepath.Dir(shared.StateFile(stateDirs(env), "last-error")), "errors.log"))
 		}
 		return 0
 	}

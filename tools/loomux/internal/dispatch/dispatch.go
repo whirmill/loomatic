@@ -103,14 +103,28 @@ func stateHome(env shared.Env) string {
 	return filepath.Join(home, ".local/state")
 }
 
-func hasRecords(place string) bool {
-	matches, _ := filepath.Glob(filepath.Join(place, "*.json"))
-	for _, path := range matches {
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return true
+// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories, the loomux one and
+// the former one read beside it (#310).
+func recordsIn(dirs []string) string {
+	for _, place := range dirs {
+		matches, _ := filepath.Glob(filepath.Join(shared.GlobEscape(place), "*.json"))
+		for _, path := range matches {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				return place
+			}
 		}
 	}
-	return false
+	return ""
+}
+
+// recordIn is the record directory of dirs holding name's record ("" for none), the loomux one first.
+func recordIn(dirs []string, name string) string {
+	for _, place := range dirs {
+		if info, err := os.Stat(filepath.Join(place, name+".json")); err == nil && info.Mode().IsRegular() {
+			return place
+		}
+	}
+	return ""
 }
 
 // recordBackend is, with no backend chosen, the backend a command keyed by records runs on, from where its records
@@ -138,41 +152,41 @@ func recordBackend(tool string, argv []string, env shared.Env) (*Selection, erro
 		return nil, fail(ExUsage, "%s", NoChoice(env))
 	}
 	state := stateHome(env)
-	places := map[string]string{}
+	places := map[string][]string{}
 	for backend, parts := range recordDirs[tool] {
-		places[backend] = shared.StatePath(state, parts...)
+		places[backend] = shared.StateDirs(state, parts...)
 	}
 	if len(names) == 0 {
 		if !spec.listing {
 			return nil, fail(ExUsage, "%s", NoChoice(env))
 		}
-		var holding []string
+		var holding, dirs []string
 		for _, backend := range Backends {
-			if hasRecords(places[backend]) {
+			if place := recordsIn(places[backend]); place != "" {
 				holding = append(holding, backend)
+				dirs = append(dirs, place)
 			}
 		}
 		switch len(holding) {
 		case 0:
 			return nil, nil
 		case 1:
-			return &Selection{holding[0], fmt.Sprintf("its records (%s)", places[holding[0]])}, nil
-		}
-		var dirs []string
-		for _, backend := range holding {
-			dirs = append(dirs, places[backend])
+			return &Selection{holding[0], fmt.Sprintf("its records (%s)", dirs[0])}, nil
 		}
 		return nil, fail(ExUsage, "records under both %s (%s) and %s", strings.Join(holding, " and "),
 			strings.Join(dirs, ", "), NoChoice(env))
 	}
 	var chosen []string
 	var split []string
+	first := ""
 	for _, name := range names {
 		var backends []string
 		for _, backend := range Backends {
-			if info, err := os.Stat(filepath.Join(places[backend], name+".json")); recordName.MatchString(name) &&
-				err == nil && info.Mode().IsRegular() {
+			if place := recordIn(places[backend], name); recordName.MatchString(name) && place != "" {
 				backends = append(backends, backend)
+				if first == "" {
+					first = place
+				}
 			}
 		}
 		if len(backends) != 1 {
@@ -191,8 +205,7 @@ func recordBackend(tool string, argv []string, env shared.Env) (*Selection, erro
 		return nil, fail(ExUsage, "the records are on different backends (%s): name one backend's at a time, or %s",
 			strings.Join(split, ", "), NoChoice(env))
 	}
-	return &Selection{chosen[0], fmt.Sprintf("the record of %s (%s)", strings.Join(names, ", "),
-		places[chosen[0]])}, nil
+	return &Selection{chosen[0], fmt.Sprintf("the record of %s (%s)", strings.Join(names, ", "), first)}, nil
 }
 
 func contains(values []string, value string) bool {

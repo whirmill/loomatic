@@ -50,6 +50,12 @@ func configWritePath(env shared.Env) string { return shared.ConfigWriteFile(env,
 
 func stateDir(env shared.Env) string { return shared.StateDir(env, "notify") }
 
+// stateDirs are the notify state directories: loomux-notify (written) and the former mux-notify, read beside it for
+// one release (#310).
+func stateDirs(env shared.Env) []string {
+	return shared.StateDirs(shared.StateHome(env), shared.StatePrefix+"notify")
+}
+
 // Config is notify.toml.
 type Config struct {
 	Enabled  bool

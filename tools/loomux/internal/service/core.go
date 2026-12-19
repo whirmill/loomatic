@@ -966,7 +966,7 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 		} else {
 			data.Set("machine", nil)
 		}
-		if err := c.Store.Locked(func() error { return c.Store.Write(name, data) }); err != nil {
+		if err := c.Store.Locked(func() error { return c.Store.WriteNew(name, data) }); err != nil {
 			return err
 		}
 		argv := c.RunnerArgv(name, runToken, args.Command)

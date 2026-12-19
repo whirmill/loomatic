@@ -308,12 +308,22 @@ func indexOf(list []string, value string) int {
 	return -1
 }
 
-// Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/loomux-job/<provider>/ (0700).
+// Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/loomux-job/<provider>/ (0700), and the
+// former mux-job/<provider>/ read beside it for one release (#310): a job started before the switch stays listed,
+// waitable and stoppable, its record updated where it is; a new job is always written under loomux-job.
 type Store struct{ Backend string }
 
-// StateDir is the record directory.
-func (s *Store) StateDir() string {
-	return shared.StatePath(shared.StateHome(nil), "loomux-job", s.Backend)
+// Dirs are the record directories: the loomux one (written) first, then the former one.
+func (s *Store) Dirs() []string {
+	return shared.StateDirs(shared.StateHome(nil), "loomux-job", s.Backend)
+}
+
+// StateDir is the record directory a new job is written in.
+func (s *Store) StateDir() string { return s.Dirs()[0] }
+
+// DirOf is the directory of name's record: where its record is (the loomux one winning), else StateDir.
+func (s *Store) DirOf(name string) string {
+	return filepath.Dir(shared.StateFile(s.Dirs(), name+".json"))
 }
 
 // PrivateDir is the record directory, made 0700.
@@ -336,7 +346,7 @@ func (s *Store) PrivateDir() (string, error) {
 }
 
 // PathOf is <name><suffix> in the record directory.
-func (s *Store) PathOf(name, suffix string) string { return filepath.Join(s.StateDir(), name+suffix) }
+func (s *Store) PathOf(name, suffix string) string { return filepath.Join(s.DirOf(name), name+suffix) }
 
 // ReadRecord is the job's record, nil for none.
 func (s *Store) ReadRecord(name string) Record { return shared.ReadJSON(s.PathOf(name, ".json")) }
@@ -354,26 +364,35 @@ func (s *Store) WriteRecord(name string, data Record) error {
 	return s.WritePrivate(s.PathOf(name, ".json"), pyjson.DumpIndent(data, 2, true)+"\n")
 }
 
-// Locked runs fn under the one lock of every read-modify-write of the records.
+// Locked runs fn under the lock of every read-modify-write of the records: the record directory's, then the former
+// directory's where it exists (the one a job started before the switch updates its record under).
 func (s *Store) Locked(fn func() error) error {
 	directory, err := s.PrivateDir()
 	if err != nil {
 		return err
 	}
-	fd, err := unix.Open(filepath.Join(directory, ".lock"), unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_CLOEXEC,
-		0o600)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	for {
-		err = unix.Flock(fd, unix.LOCK_EX)
-		if !errors.Is(err, unix.EINTR) {
-			break
+	directories := []string{directory}
+	for _, former := range s.Dirs()[1:] {
+		if info, err := os.Stat(former); err == nil && info.IsDir() {
+			directories = append(directories, former)
 		}
 	}
-	if err != nil {
-		return err
+	for _, each := range directories {
+		fd, err := unix.Open(filepath.Join(each, ".lock"), unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_CLOEXEC,
+			0o600)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		for {
+			err = unix.Flock(fd, unix.LOCK_EX)
+			if !errors.Is(err, unix.EINTR) {
+				break
+			}
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return fn()
 }
@@ -410,8 +429,9 @@ func apply(data Record, changes ...any) {
 // RemoveFiles removes the job's files: the names removed.
 func (s *Store) RemoveFiles(name string) []string {
 	var removed []string
+	directory := s.DirOf(name)
 	for _, suffix := range []string{".log", ".log.1", ".result", ".json"} {
-		path := s.PathOf(name, suffix)
+		path := filepath.Join(directory, name+suffix)
 		if _, err := os.Lstat(path); err == nil {
 			if os.Remove(path) == nil {
 				removed = append(removed, filepath.Base(path))
@@ -421,26 +441,14 @@ func (s *Store) RemoveFiles(name string) []string {
 	return removed
 }
 
-// AllNames is every recorded job, sorted.
+// AllNames is every recorded job of both record directories, once each, sorted.
 func (s *Store) AllNames() []string {
-	matches, _ := filepath.Glob(filepath.Join(globEscape(s.StateDir()), "*.json"))
 	var names []string
-	for _, path := range matches {
+	for _, path := range shared.StateGlob(s.Dirs(), "*.json") {
 		names = append(names, strings.TrimSuffix(filepath.Base(path), ".json"))
 	}
 	sort.Strings(names)
 	return names
-}
-
-func globEscape(path string) string {
-	var out strings.Builder
-	for _, r := range path {
-		if strings.ContainsRune(`*?[\`, r) {
-			out.WriteRune('\\')
-		}
-		out.WriteRune(r)
-	}
-	return out.String()
 }
 
 // LogTail is the last count lines of the job's output (all with count 0), reaching into <name>.log.1.

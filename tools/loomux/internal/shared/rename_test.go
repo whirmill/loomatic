@@ -1,7 +1,8 @@
 package shared
 
-// The loomux rename's one-release compatibility (#310): the former state directories and configuration files are
-// read while the loomux ones do not exist; a former MUX_* variable stands in for its unset LOOMUX_* one.
+// The loomux rename's one-release compatibility (#310): the former state directories are read beside the loomux ones,
+// the former configuration files while the loomux ones do not exist; a former MUX_* variable stands in for its unset
+// LOOMUX_* one.
 
 import (
 	"os"
@@ -11,32 +12,59 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-func TestAStateDirectoryIsTheFormerOneOnlyWhileTheLoomuxOneIsAbsent(t *testing.T) {
+func TestAStateDirectoryIsReadWithTheFormerOneBesideIt(t *testing.T) {
 	home := gokit.Home(t)
-	if got := StatePath(home, "loomux-job", "rex"); got != filepath.Join(home, "loomux-job", "rex") {
-		t.Errorf("neither: %s", got)
+	jobs := StateDirs(home, "loomux-job", "rex")
+	if want := []string{filepath.Join(home, "loomux-job", "rex"), filepath.Join(home, "mux-job", "rex")}; !equal(jobs, want) {
+		t.Errorf("loomux-job: %v", jobs)
 	}
-	os.MkdirAll(filepath.Join(home, "mux-job", "rex"), 0o700)
-	if got := StatePath(home, "loomux-job", "rex"); got != filepath.Join(home, "mux-job", "rex") {
-		t.Errorf("only the former: %s", got)
+	if got := StateDirs(home, "herdr-service"); !equal(got, []string{filepath.Join(home, "herdr-service")}) {
+		t.Errorf("a directory the rename kept has no former one: %v", got)
 	}
-	if got := StatePath(home, "loomux-service", "rex"); got != filepath.Join(home, "loomux-service", "rex") {
-		t.Errorf("another tool's former directory is not this one's: %s", got)
+	if got := StateDirs(home, "lane", "loomux-job"); !equal(got, []string{filepath.Join(home, "lane", "loomux-job")}) {
+		t.Errorf("only a first part is renamed: %v", got)
 	}
-	if got := StatePath(home, "herdr-service"); got != filepath.Join(home, "herdr-service") {
-		t.Errorf("a directory the rename kept: %s", got)
+	if got := StateFile(jobs, "a.json"); got != filepath.Join(jobs[0], "a.json") {
+		t.Errorf("neither: a new record is written under loomux-job: %s", got)
 	}
-	os.MkdirAll(filepath.Join(home, "loomux-job"), 0o700)
-	if got := StatePath(home, "loomux-job", "rex"); got != filepath.Join(home, "loomux-job", "rex") {
-		t.Errorf("both: the loomux one wins: %s", got)
+	write := func(path string) {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, []byte("{}\n"), 0o600)
 	}
-	if _, err := os.Stat(filepath.Join(home, "mux-job", "rex")); err != nil {
+	write(filepath.Join(jobs[1], "a.json"))
+	if got := StateFile(jobs, "a.json"); got != filepath.Join(jobs[1], "a.json") {
+		t.Errorf("only the former record: %s", got)
+	}
+	write(filepath.Join(jobs[0], "b.json"))
+	if got := StateFile(jobs, "a.json"); got != filepath.Join(jobs[1], "a.json") {
+		t.Errorf("the former record stays read once loomux-job exists: %s", got)
+	}
+	write(filepath.Join(jobs[1], "b.json"))
+	write(filepath.Join(jobs[1], "c.json"))
+	got := StateGlob(jobs, "*.json")
+	want := []string{filepath.Join(jobs[0], "b.json"), filepath.Join(jobs[1], "a.json"), filepath.Join(jobs[1], "c.json")}
+	if !equal(got, want) {
+		t.Errorf("both, once per name, the loomux record winning: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(jobs[1], "b.json")); err != nil {
 		t.Errorf("the former directory is never moved or deleted: %v", err)
 	}
 	t.Setenv("XDG_STATE_HOME", home)
 	if got := StateDir(nil, "job"); got != filepath.Join(home, "loomux-job") {
-		t.Errorf("StateDir: %s", got)
+		t.Errorf("StateDir is the one written, the former one existing or not: %s", got)
 	}
+}
+
+func equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func TestAConfigFileIsTheFormerOneOnlyWhileTheLoomuxOneIsAbsent(t *testing.T) {

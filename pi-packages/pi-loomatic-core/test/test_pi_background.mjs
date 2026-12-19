@@ -49,7 +49,7 @@ registerHooks({
 	},
 });
 globalThis.piBuffer = [];
-const { createBackground, tailLines, muxJobs, duration, stateDir, readTail, WIDGET, MESSAGE_TYPE, jobStateDir, jobCommand } =
+const { createBackground, tailLines, muxJobs, duration, stateDir, readTail, WIDGET, MESSAGE_TYPE, jobStateDirs, jobCommand } =
 	await import(`${pkg}/background.ts`);
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-bg-test-"));
@@ -319,17 +319,30 @@ try {
 		await h.fire("session_shutdown");
 	}
 
-	// ---- the loomux rename (#310): loomux-job's state and command, the former mux-job's where only that exists ----
+	// ---- the loomux rename (#310): loomux-job's state read with the former mux-job's beside it; its command, the ----
+	// ---- former mux-job where only that exists ----
 	{
 		const renamed = path.join(base, "renamed");
 		const env = { XDG_STATE_HOME: path.join(renamed, "state") };
 		const renamedHome = path.join(renamed, "home");
-		assert.equal(jobStateDir(env, renamedHome), path.join(renamed, "state", "loomux-job"));
-		mkdirSync(path.join(renamed, "state", "mux-job"), { recursive: true });
-		assert.equal(jobStateDir(env, renamedHome), path.join(renamed, "state", "mux-job"));
-		mkdirSync(path.join(renamed, "state", "loomux-job"), { recursive: true });
-		assert.equal(jobStateDir(env, renamedHome), path.join(renamed, "state", "loomux-job"));
-		assert.equal(jobStateDir({}, renamedHome), path.join(renamedHome, ".local/state", "loomux-job"));
+		// a job started before the switch (mux-job) stays listed after a new one is recorded under loomux-job; a name in
+		// both is loomux-job's record
+		const job = (dir, name, summary) => {
+			mkdirSync(path.join(renamed, "state", dir, "rex"), { recursive: true });
+			writeFileSync(path.join(renamed, "state", dir, "rex", `${name}.json`), JSON.stringify({
+				name, state: "running", runner_pid: process.pid, owner_pane: "block:r1", summary }));
+		};
+		job("mux-job", "before", "old run");
+		const listed = () => muxJobs({ ...env, REX_BLOCK: "block:r1" }, renamedHome).map((entry) => `${entry.name} ${entry.summary}`);
+		assert.deepEqual(listed(), ["before old run"]);
+		job("loomux-job", "after", "new run");
+		job("mux-job", "both", "former record");
+		job("loomux-job", "both", "loomux record");
+		assert.deepEqual(listed(), ["after new run", "before old run", "both loomux record"]);
+		assert.deepEqual(jobStateDirs(env, renamedHome),
+			[path.join(renamed, "state", "loomux-job"), path.join(renamed, "state", "mux-job")]);
+		assert.deepEqual(jobStateDirs({}, renamedHome),
+			[path.join(renamedHome, ".local/state", "loomux-job"), path.join(renamedHome, ".local/state", "mux-job")]);
 		assert.equal(jobCommand(renamedHome), "loomux-job");
 		mkdirSync(path.join(renamedHome, ".local/bin"), { recursive: true });
 		writeFileSync(path.join(renamedHome, ".local/bin/mux-job"), "");

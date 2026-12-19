@@ -105,7 +105,7 @@ func logError(text string, env shared.Env) {
 		return
 	}
 	last := filepath.Join(directory, "last-error")
-	if data, err := os.ReadFile(last); err == nil && string(data) == text {
+	if data, err := os.ReadFile(shared.StateFile(stateDirs(env), "last-error")); err == nil && string(data) == text {
 		return
 	}
 	handle, err := os.OpenFile(filepath.Join(directory, "errors.log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
@@ -164,7 +164,9 @@ func deliver(job *pyjson.Object, env shared.Env) (code int) {
 		logError(err.Error(), env)
 		return 1
 	}
-	os.Remove(filepath.Join(stateDir(env), "last-error"))
+	for _, directory := range stateDirs(env) {
+		os.Remove(filepath.Join(directory, "last-error"))
+	}
 	return 0
 }
 

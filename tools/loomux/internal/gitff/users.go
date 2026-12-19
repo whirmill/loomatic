@@ -348,7 +348,8 @@ func (u *users) of(top, ownPane string) []string {
 		state = filepath.Join(home(), ".local/state")
 	}
 	for _, kind := range recordFolders {
-		records, _ := filepath.Glob(filepath.Join(globEscape(shared.StatePath(state, strings.Split(kind.folder, "/")...)), kind.pattern))
+		// the former mux-service/rex beside loomux-service/rex (#310), one record per name
+		records := shared.StateGlob(shared.StateDirs(state, strings.Split(kind.folder, "/")...), kind.pattern)
 		for _, record := range records {
 			stem := strings.TrimSuffix(filepath.Base(record), ".json")
 			if kind.kind == "lane" {
