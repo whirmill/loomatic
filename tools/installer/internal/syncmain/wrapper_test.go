@@ -291,3 +291,46 @@ func TestChangedSourcesRebuildAndReplaceOnlyFormerBuilds(t *testing.T) {
 		}
 	}
 }
+
+// installer/sync.py is a forwarding stub for one release (#311): any python3 runs installer/sync with the same
+// arguments, under the name sync.py, with its exit status; it imports nothing but os and sys.
+func TestTheSyncPyStubForwardsToTheWrapper(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 on PATH")
+	}
+	data, err := os.ReadFile(gokit.RepoPath(t, "installer/sync.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if (strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "from ")) && line != "import os" &&
+			line != "import sys" {
+			t.Fatalf("the stub imports %q", line)
+		}
+	}
+	h := newWrapperHome(t, true)
+	checkout := gokit.RepoPath(t, ".")
+	for _, args := range [][]string{{"--help"}, {"install", "--no-such-flag"}} {
+		command := exec.Command(python, append([]string{"-I", "-S", filepath.Join(checkout, "installer/sync.py")},
+			args...)...)
+		command.Env, command.Dir = h.env, t.TempDir()
+		var stdout, stderr bytes.Buffer
+		command.Stdout, command.Stderr = &stdout, &stderr
+		err := command.Run()
+		code := 0
+		if exit, ok := err.(*exec.ExitError); ok {
+			code = exit.ExitCode()
+		}
+		switch args[0] {
+		case "--help":
+			if code != 0 || !strings.Contains(stdout.String(), "usage: sync.py [-h] {install,doctor,preview,list}") {
+				t.Fatalf("--help: %d\n%s\n%s", code, stdout.String(), stderr.String())
+			}
+		default:
+			if code != 2 || !strings.Contains(stderr.String(), "sync.py: error: unrecognized arguments: --no-such-flag") {
+				t.Fatalf("%v: %d\n%s", args, code, stderr.String())
+			}
+		}
+	}
+}
