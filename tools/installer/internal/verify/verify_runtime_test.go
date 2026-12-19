@@ -175,7 +175,8 @@ func TestLiveChangedFiltersTheCodexAndProviderProbes(t *testing.T) {
 	}
 }
 
-// GF-1: these are adapters for the former repository CLIs, but only a recorded Codex component may dispatch them.
+// GF-1: the Codex diagnostics (Go probes since the #311 cutover, never a Python) run only for a recorded Codex
+// component, through this binary's check.
 func TestLiveCodexKeepsTheThreeExistingRuntimeDiagnosticsComponentAware(t *testing.T) {
 	v := newVerifyRun(t, "/repo", "codex")
 	v.record(components("codex"))
@@ -184,11 +185,12 @@ func TestLiveCodexKeepsTheThreeExistingRuntimeDiagnosticsComponentAware(t *testi
 	var codex [][]string
 	for _, command := range v.ran {
 		if strings.HasPrefix(CheckName(command), "check_codex_") {
-			codex = append(codex, argv(command))
+			codex = append(codex, command)
 		}
 	}
-	if want := [][]string{{"/repo/tests/repo/check_codex_agents.py", "--runtime-models"},
-		{"/repo/tests/repo/check_codex_plugins.py"}, {"/repo/tests/repo/check_codex_skills.py"}}; !reflect.DeepEqual(codex, want) {
+	if want := [][]string{{"/fake/loomatic-sync", "check", "check_codex_agents.py", "--runtime-models"},
+		{"/fake/loomatic-sync", "check", "check_codex_plugins.py"}, {"/fake/loomatic-sync", "check",
+			"check_codex_skills.py"}}; !reflect.DeepEqual(codex, want) {
 		t.Errorf("codex %v", codex)
 	}
 }

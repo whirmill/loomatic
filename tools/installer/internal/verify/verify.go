@@ -1,7 +1,7 @@
 // Package verify is `installer/sync verify`: the installed-runtime probes, with --live the live ones. Loomatic's own
-// probes are Go (tools/installer/internal/checks), run as `<this binary> check NAME` under their former script names;
-// the Codex live diagnostics are tests/repo's CLIs (check_codex_*.py), run on the first python3 3.11+ on PATH and
-// skipped (never passing) without one; the Pi and GPU kit probes (installer/checks/*.mjs) run on node.
+// probes are Go (tools/installer/internal/checks), run as `<this binary> check NAME` under their former script names,
+// the Codex live diagnostics included (#311: no probe runs a Python); the Pi and GPU kit probes (installer/checks/*.mjs)
+// run on node.
 package verify
 
 import (
@@ -33,7 +33,6 @@ const (
 	CIRefusal = 3
 	engine    = "tools/installer/internal/" // the installer's packages
 	checksDir = "installer/checks/"
-	codexCLIs = "tests/repo/" // the Codex live diagnostics' CLIs
 	// Description is the command's description.
 	Description = "`installer/sync verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
 		"(stage 15)."
@@ -46,8 +45,6 @@ type Deps struct {
 	Home           string // "": $HOME
 	Environ        []string
 	Stdout, Stderr io.Writer
-	// Python is the interpreter of the Python probes ("": hconfig.BootstrapPython on Environ's PATH).
-	Python string
 	// Runtime overrides the Go probes' queries (tests): nil for the real ones.
 	PinnedClaude          func() (bool, string)
 	MissingRexCLI         func() string
@@ -118,7 +115,7 @@ var Runtime = []Entry{
 
 // LiveOnly is the components with a live probe only.
 var LiveOnly = []Entry{{"codex", join([]string{"dotfiles/codex/", "skills/", "contracts/",
-	engine + "codexinv/", engine + "codexcfg/", engine + "skills/", engine + "app/codex.go", "tests/repo/check_codex_", "tests/repo/codex_prompt_skills.py"},
+	engine + "codexinv/", engine + "codexcfg/", engine + "skills/", engine + "app/codex.go", engine + "checks/codex.go"},
 	harnessConfig), []string{"codex"}}}
 
 // Live is component -> its live probes, in order.
@@ -289,21 +286,9 @@ func (r *runner) run(command []string, quiet bool) error {
 	return nil
 }
 
-// probeCommand is a probe's command line: a Go probe through this binary, a Python one on python3 ("" when there is
-// none).
+// probeCommand is a probe's command line: a Go probe, through this binary.
 func (r *runner) probeCommand(script string, arguments ...string) []string {
-	if _, ok := checks.Probes[script]; ok {
-		return append([]string{r.deps.Self, "check", script}, arguments...)
-	}
-	python := r.deps.Python
-	if python == "" {
-		path, _ := r.lookup("PATH")
-		python = hconfig.BootstrapPython(path)
-	}
-	if python == "" {
-		return nil
-	}
-	return append([]string{python, filepath.Join(r.deps.Root, codexCLIs, script)}, arguments...)
+	return append([]string{r.deps.Self, "check", script}, arguments...)
 }
 
 // InstallRecord is this home's install record (format 1), nil when missing or unreadable.
@@ -570,13 +555,7 @@ func (r *runner) RuntimeChecks(ref string, live bool) ([]string, []string, error
 			skip(name, fmt.Sprintf("Skipped %s runtime check: %s is not installed", name, command))
 			continue
 		default:
-			probe := r.probeCommand("check_" + name + "_runtime.py")
-			if probe == nil {
-				skip(name, fmt.Sprintf("Skipped %s runtime check: python3 3.11+ is not on PATH (check_%s_runtime.py "+
-					"stays Python until its unit's Go port)", name, name))
-				continue
-			}
-			if err := r.run(probe, false); err != nil {
+			if err := r.run(r.probeCommand("check_"+name+"_runtime.py"), false); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -642,22 +621,8 @@ func (r *runner) liveChecks(changes *Changes, home string, backends map[string]b
 			*skipped = append(*skipped, label)
 			continue
 		}
-		var commands [][]string
 		for _, probe := range entry.Probes {
-			command := r.probeCommand(probe[0], probe[1:]...)
-			if command == nil {
-				break
-			}
-			commands = append(commands, command)
-		}
-		if len(commands) != len(entry.Probes) {
-			fmt.Fprintf(r.out, "%sSkipped %s live check: python3 3.11+ is not on PATH (%s stays Python until its unit's "+
-				"Go port)\n", Prefix, entry.Name, entry.Probes[0][0])
-			*skipped = append(*skipped, label)
-			continue
-		}
-		for _, command := range commands {
-			if err := r.run(command, false); err != nil {
+			if err := r.run(r.probeCommand(probe[0], probe[1:]...), false); err != nil {
 				return err
 			}
 		}

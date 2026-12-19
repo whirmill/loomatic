@@ -3,14 +3,10 @@ skill_selection and codex_source_inventory they imported are the Go installer's 
 
 load() reads the selection as the installer does: [skills] (name = [files]) always installed, [optional.<name>]
 (component, files) where its component is installed. selected_skill_dirs() is the source view the checks validate
-(every selected skill's directory, sorted by name; optional: only those optional ones); installed_skill_names() asks
-the installer which ones a home has (`installer/sync codex-source-inventory --home HOME`, the live checks only).
-Standard library only: the CLIs beside it import it.
+(every selected skill's directory, sorted by name; optional: only those optional ones). Standard library only.
 """
 from __future__ import annotations
 
-import json
-import subprocess
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -52,9 +48,3 @@ def selected_skill_dirs(repo: Path = ROOT, optional: Iterable[str] | None = None
     enabled = set(selection.optional) if optional is None else set(optional)
     return [repo / "skills" / name for name in sorted(names) if name not in selection.optional or name in enabled]
 
-
-def installed_skill_names(repo: Path, home: Path) -> list[str]:
-    """The shared skills a sync installs into home (its enabled optional ones), from the installer itself."""
-    result = subprocess.run([str(repo / "installer/sync"), "codex-source-inventory", "--home", str(home)],
-                            capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
-    return list(json.loads(result.stdout)["runtime_skills"])

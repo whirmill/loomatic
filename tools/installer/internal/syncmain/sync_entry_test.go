@@ -191,7 +191,7 @@ func TestSyncVerifyRunsTheRuntimeProbesWithoutPython(t *testing.T) {
 
 // The Go counterpart of test_the_runtime_probes_reach_the_engine_on_a_bare_interpreter: every probe of Loomatic's
 // own is in the binary (`check <name>`, #311: installer/checks keeps only the Node probes), each live probe verify
-// dispatches but the Codex diagnostics (tests/repo's CLIs) among them, and an unknown name exits 2.
+// dispatches among them (the Codex diagnostics included: no probe runs a Python), and an unknown name exits 2.
 func TestTheRuntimeProbesAreInTheBinary(t *testing.T) {
 	f := newEntryFixture(t)
 	scripts, _ := filepath.Glob(filepath.Join(f.repo, "installer/checks/*.py"))
@@ -207,7 +207,7 @@ func TestTheRuntimeProbesAreInTheBinary(t *testing.T) {
 	}
 	for _, live := range verify.Live {
 		for _, probe := range live.Probes {
-			if !slices.Contains(checks.Names(), probe[0]) && !strings.HasPrefix(probe[0], "check_codex_") {
+			if !slices.Contains(checks.Names(), probe[0]) {
 				t.Errorf("live probe %s is not in the binary", probe[0])
 			}
 		}

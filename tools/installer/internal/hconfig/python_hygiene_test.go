@@ -13,18 +13,14 @@ import (
 
 	"github.com/whirmill/loomatic/tools/installer/internal/app"
 	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
-	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 )
 
 // formerHookPython is the link's path before the project was renamed from dotfiles, frozen: never edit. No reader
 // and no install uses it (since stage 8c, #171, no install removes it either: docs/cleanup.md).
 const formerHookPython = ".local/lib/dotfiles/python3"
 
-// A python3 stub answering the version probe as Python 3.9 (fakeOld) or 3.12 (recorded).
-const (
-	fakeOld  = "#!/bin/sh\necho 3 9\n"
-	recorded = "#!/bin/sh\necho 3 12\n"
-)
+// fakeOld is a python3 stub answering a version probe as Python 3.9 (an old python3 first on PATH, never run).
+const fakeOld = "#!/bin/sh\necho 3 9\n"
 
 type hygiene struct {
 	base, home, bin string
@@ -62,11 +58,6 @@ func executable(t *testing.T, path, text string) string {
 	return path
 }
 
-// python is an absolute interpreter file (the Python suite's sys.executable).
-func (h *hygiene) python(t *testing.T) string {
-	return executable(t, filepath.Join(h.base, "real-python"), recorded)
-}
-
 func readlink(t *testing.T, path string) string {
 	t.Helper()
 	target, err := os.Readlink(path)
@@ -99,11 +90,4 @@ func newApp(t *testing.T, home string, stubs *app.Stubs) *app.App {
 		t.Fatal(err)
 	}
 	return a
-}
-
-// useBootstrapPython makes python the interpreter BootstrapPython finds, for the test's duration.
-func useBootstrapPython(t *testing.T, python string) {
-	saved := hconfig.BootstrapPython
-	t.Cleanup(func() { hconfig.BootstrapPython = saved })
-	hconfig.BootstrapPython = func(string) string { return python }
 }

@@ -198,7 +198,6 @@ func TestEngramSyncReplacesTheBarePython3HookWithExactlyOne(t *testing.T) {
 // invocation under the rule, though no sync drops it any more (stage 8c).
 func TestAHomeSyncedBeforeTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testing.T) {
 	h := newHygiene(t)
-	useBootstrapPython(t, h.python(t))
 	home := h.home
 	old := map[string]*py.Object{
 		"claude_guard":      group(preRename(preMoveGuard, home, "claude"), 15, "^Bash$"),
@@ -251,7 +250,6 @@ func TestAHomeSyncedBeforeTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 // rule, though no sync drops the retired guard's group any more (stage 8c).
 func TestAHomeSyncedBeforeTheGuardFailedClosedEndsWithOneManagedGroupPerEvent(t *testing.T) {
 	h := newHygiene(t)
-	useBootstrapPython(t, h.python(t))
 	home := h.home
 	old := map[string]*py.Object{
 		"claude_guard":      group(preFailClosed(preMoveGuard, home, "claude"), 15, "^Bash$"),
@@ -326,7 +324,6 @@ func TestAHomeSyncedDuringTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 		})
 	}
 	h := newHygiene(t)
-	useBootstrapPython(t, h.python(t))
 	home := h.home
 	notify := must(hconfig.NotifyHooks(home))
 	beforeLoomux := hconfig.BeforeLoomuxFixture(home)

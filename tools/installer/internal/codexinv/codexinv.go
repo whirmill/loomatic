@@ -91,6 +91,21 @@ func (i *Inventory) SelectedSkillNames(optional *skills.Optional) ([]string, err
 	return out, nil
 }
 
+// RuntimeSkills is the shared skills a sync installs into home for Codex: every always-installed one and the optional
+// ones home has enabled (`installer/sync codex-source-inventory --home HOME`, the Codex skills diagnostic).
+func RuntimeSkills(repo, home string) ([]string, error) {
+	enabled, err := skills.EnabledOptional(repo, home, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for name := range enabled {
+		names = append(names, name)
+	}
+	optional := skills.Optional(names)
+	return (&Inventory{RepoRoot: repo}).SelectedSkillNames(&optional)
+}
+
 // collectSkillSources is CollectSkillSources (a variable: the suites count the reads of skills/).
 var collectSkillSources = CollectSkillSources
 

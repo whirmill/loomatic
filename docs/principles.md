@@ -177,7 +177,7 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   `docker` (no vendor or service CLI), not that each allowed subcommand only reads. That matters only under an
   approval policy that asks: the shipped baseline sets `approval_policy = "never"`, so nothing prompts unless
   you tighten it locally.
-- `tests/repo/test_codex_plugins.py` fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
+- `tests/repo/test_codex_sources.py` (the Go `check_codex_plugins.py`) fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
   plugin `mcp_servers` override, so the portable baseline launches no global MCP server; a deliberate
   machine-wide one belongs in `~/.codex/config.local.toml`.
 - `dotfiles/codex/.codex/config.toml` keeps `features.plugins` and `features.apps` off; the same check fails otherwise.
@@ -279,7 +279,7 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `tools/installer/internal/app/claude_test.go` checks all three.
 - Codex: `multi_agent` and `multi_agent_v2` are off in `dotfiles/codex/.codex/config.toml`, checked by
-  `tools/installer/internal/codexcfg/render_test.go`; `tests/repo/test_codex_agents.py` checks that the contract says so.
+  `tools/installer/internal/codexcfg/render_test.go`; `tests/repo/test_codex_sources.py` (the Go `check_codex_agents.py`) checks that the contract says so.
 - Pi: no subagent package (`tools/installer/internal/app/pi_test.go`).
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and

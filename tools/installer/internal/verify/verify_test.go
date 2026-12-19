@@ -6,7 +6,7 @@ package verify
 // and run are the changedPaths and runProbe variables here, its patch of shutil.which a PATH of stubs, of
 // pinned_claude and missing_rex_cli Deps' PinnedClaude and MissingRexCLI. N/A for Go: the wheel import of verify
 // without installer/checks (the probes are in the binary: syncmain's TestTheRuntimeProbesAreInTheBinary) and the
-// Codex adapters' forwarding (installer/checks/codex_live.py stays Python, its test with it).
+// Codex adapters' forwarding (the Codex diagnostics are Go probes since the #311 cutover: checks' codex_test.go).
 
 import (
 	"bytes"
@@ -22,9 +22,6 @@ import (
 )
 
 func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
-
-// fakePython is the Python probes' interpreter in the suites that never run one.
-const fakePython = "/fake/python3"
 
 // verifyRun is one runner on a temporary home with a PATH of stubs for the named commands.
 type verifyRun struct {
@@ -47,7 +44,7 @@ func newVerifyRun(t *testing.T, root string, commands ...string) *verifyRun {
 	}
 	v.which(commands...)
 	v.deps = Deps{Root: root, Self: "/fake/loomatic-sync", Home: v.home, Environ: []string{"PATH=" + v.bin},
-		Stdout: &v.out, Stderr: &v.out, Python: fakePython,
+		Stdout: &v.out, Stderr: &v.out,
 		PinnedClaude:  func() (bool, string) { t.Error("pinned_claude was asked"); return false, "" },
 		MissingRexCLI: func() string { return "" }}
 	saved := runProbe

@@ -11,11 +11,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -50,7 +48,7 @@ const (
 		`c="${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"; grep -qE '` + NotifyOn + `' "$c"; }`
 )
 
-// MinPython is the oldest Python the hooks run on (tomllib).
+// MinPython is the oldest Python the hooks of earlier installs ran on (tomllib; the frozen HookPythonMissing line).
 var MinPython = [2]int{3, 11}
 
 // Write is a planned file write.
@@ -85,41 +83,6 @@ func LookPath(name, path string) string {
 	return ""
 }
 
-// BootstrapPython is the interpreter the hooks run on when no pinned one was verified (the Python's own
-// interpreter there; the Go installer has none): the first python3 in an absolute directory of pathEnv (the run's
-// PATH; empty and relative entries are skipped, as UVExecutable's), when it is Python 3.11+, else "". A deliberate
-// difference of the Go port: the Python recorded itself.
-var BootstrapPython = func(pathEnv string) string {
-	for _, dir := range filepath.SplitList(pathEnv) {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		candidate := filepath.Join(dir, "python3")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			if !PythonAtLeast(candidate, MinPython) {
-				return ""
-			}
-			return candidate
-		}
-	}
-	return ""
-}
-
-// PythonAtLeast reports python runs and is at least version.
-func PythonAtLeast(python string, version [2]int) bool {
-	output, err := exec.Command(python, "-I", "-c", "import sys; print(*sys.version_info[:2])").Output()
-	if err != nil {
-		return false
-	}
-	fields := strings.Fields(string(output))
-	if len(fields) != 2 {
-		return false
-	}
-	major, err1 := strconv.Atoi(fields[0])
-	minor, err2 := strconv.Atoi(fields[1])
-	return err1 == nil && err2 == nil && (major > version[0] || (major == version[0] && minor >= version[1]))
-}
-
 func isLink(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode()&os.ModeSymlink != 0
@@ -147,18 +110,6 @@ func parts(path, home string) []string {
 		return nil
 	}
 	return strings.Split(relative, string(filepath.Separator))
-}
-
-// PythonVersion is python's version (sys.version's first word), "" when it does not run.
-func PythonVersion(python string) string {
-	if python == "" {
-		return ""
-	}
-	output, err := exec.Command(python, "-I", "-c", "import sys; print(sys.version.split()[0])").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(output))
 }
 
 // HookPythonRefusal is the shell answer of a hook without its interpreter: HookPythonMissing on stderr, exit 2.

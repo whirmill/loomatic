@@ -695,8 +695,8 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   record lists it also runs `check_claude_auth.py` (`claude auth
   status --json` only), `check_pi_credentials.py` (Pi's local `auth.json`, offline, nothing printed but a count) and
   the three Codex diagnostics (`check_codex_agents.py --runtime-models`, `check_codex_plugins.py`,
-  `check_codex_skills.py`, which run `tests/repo`'s CLIs). The probes keep their former file names; each is in the
-  installer's binary (`tools/installer/internal/checks`) but the Node `installer/checks/*.mjs` and the Codex CLIs. No login, token refresh, model prompt, install or
+  `check_codex_skills.py`). The probes keep their former file names; each is in the installer's binary
+  (`tools/installer/internal/checks`, #311: no probe runs a Python) but the Node `installer/checks/*.mjs`. No login, token refresh, model prompt, install or
   sync. A live probe whose command is missing, or whose component the record does not list (or with no record), is
   skipped and never passing; `--changed` selects live probes as it does the others, and they get the same retry.
   Sync `$HOME` first (`install --yes --skip-dependency-install`) so the installed helpers match the tree it checks.

@@ -14,7 +14,6 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonout"
 	"github.com/whirmill/loomatic/tools/installer/internal/codexcfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/codexinv"
-	"github.com/whirmill/loomatic/tools/installer/internal/skills"
 )
 
 const (
@@ -71,21 +70,13 @@ func codexSourceInventory(argv []string, prog, root string, stdout, stderr io.Wr
 	if resolved, err := filepath.EvalSymlinks(repoRoot); err == nil {
 		repoRoot = resolved
 	}
-	var optional *skills.Optional
+	var names []string
+	var err error
 	if home != "" {
-		enabled, err := skills.EnabledOptional(repoRoot, home, nil, nil)
-		if err != nil {
-			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
-			return 1
-		}
-		var names []string
-		for name := range enabled {
-			names = append(names, name)
-		}
-		set := skills.Optional(names)
-		optional = &set
+		names, err = codexinv.RuntimeSkills(repoRoot, home)
+	} else {
+		names, err = (&codexinv.Inventory{RepoRoot: repoRoot}).SelectedSkillNames(nil)
 	}
-	names, err := (&codexinv.Inventory{RepoRoot: repoRoot}).SelectedSkillNames(optional)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 		return 1

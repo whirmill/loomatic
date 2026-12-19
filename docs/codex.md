@@ -232,7 +232,7 @@ installer/sync codex-source-inventory --home ~         # the ones a home's sync 
 
 ## MCP
 
-The baseline defines no global MCP server (`tests/repo/test_codex_plugins.py` fails on any
+The baseline defines no global MCP server (`check_codex_plugins.py` fails on any
 `[mcp_servers]` entry or plugin `mcp_servers` override). The formerly agent-scoped servers
 (ClickUp, Context7, Figma, Medusa, Notion, 1Password, Railway, Sentry, shadcn)
 retired with the agent catalog. Use an
@@ -265,17 +265,19 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 ## Verification
 
 ```sh
-uv run pytest tests/repo/test_codex_agents.py tests/repo/test_codex_skills.py tests/repo/test_codex_plugins.py
+uv run pytest tests/repo/test_codex_sources.py  # the repository's sources, through the Go probes
+go test ./tools/installer/internal/checks/ -run 'Codex|Skill|Plugin'  # the diagnostics' logic, on fixtures
 go test ./tools/installer/internal/codexcfg/ ./tools/installer/internal/app/ -run 'Codex'  # the render, the integrity
-python3 tests/repo/check_codex_agents.py
-python3 tests/repo/check_codex_skills.py
-python3 tests/repo/check_codex_plugins.py
+installer/sync check check_codex_agents.py
+installer/sync check check_codex_skills.py
+installer/sync check check_codex_plugins.py
 ```
 
-The pytest suites check the repository source and run in pr-gate with `tests/repo`.
-The three `check_codex_*.py` scripts inspect the installed runtime; `installer/sync verify --live` runs them (the
-agents one with `--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never
-under CI ([Validation](bootstrap.md#validation)). Each repeats the source checks first, and
+The three diagnostics are Go probes of the installer (`tools/installer/internal/checks/codex.go`, #311: formerly
+`tests/repo`'s Python CLIs). `tests/repo/test_codex_sources.py` runs their source halves on the repository in pr-gate;
+the installed runtime is theirs alone: `installer/sync verify --live` runs them (the agents one with
+`--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never under CI
+([Validation](bootstrap.md#validation)). Each repeats the source checks first, and
 `--source-only` stops `check_codex_skills` and `check_codex_plugins` there. Run
 without it, those two inspect the installed runtime (`--strict-prompt-discovery`
 makes missing plugin skills fail; with `features.plugins` off, `check_codex_plugins`
